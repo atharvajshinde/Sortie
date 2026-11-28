@@ -1,0 +1,20 @@
+Sortie
+Copyright (c) 2026 The Sortie contributors
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE) or
+the MIT licence (LICENSE-MIT), at your option.
+
+Acknowledgements
+----------------
+
+Sortie is an independent project. It was inspired by Linux Air Combat (LAC),
+the GPLv2 WWII combat flight simulator by Robert J. Bosen, itself descended
+from GL-117 by Thomas A. Drexl. LAC's public source was read as reference
+material to understand which features its players value; notes are kept, in
+our own words, in docs/reference-notes/. No LAC or GL-117 code, data, assets
+or text is included in Sortie, and Sortie does not read LAC file formats or
+speak its network protocol.
+
+Third-party crates and their licences are listed by `cargo deny list` and
+checked against deny.toml. Shipped art and sound assets, when present, are
+credited in assets/CREDITS.md.
