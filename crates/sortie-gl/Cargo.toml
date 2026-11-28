@@ -1,0 +1,18 @@
+[package]
+name = "sortie-gl"
+description = "Sortie's thin, audited OpenGL 3.1 / GLES 3.0 layer. The only crate that contains unsafe code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+glow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sdl2.workspace = true
+
+[lints]
+workspace = true
+

@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["The Sortie contributors"]
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+sortie-core = { path = "crates/sortie-core" }
+sortie-gl = { path = "crates/sortie-gl" }
+sortie-render = { path = "crates/sortie-render" }
+
+# External crates. Every entry is justified in docs/decisions.md.
+glow = "0.18"
+png = "0.18"
+sdl2 = { version = "0.39", features = ["bundled", "static-link"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi", "std"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+
+[profile.dev]
+# Keep debug builds usable for interactive testing of a real-time renderer.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

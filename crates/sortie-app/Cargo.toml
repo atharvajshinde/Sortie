@@ -1,0 +1,24 @@
+[package]
+name = "sortie-app"
+description = "The Sortie game binary: window, GL context, main loop."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sortie"
+path = "src/main.rs"
+
+[dependencies]
+sortie-core.workspace = true
+sortie-gl.workspace = true
+sortie-render.workspace = true
+png.workspace = true
+sdl2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,65 @@
+# cargo-deny configuration: licence policy, advisories, bans and sources.
+# Run with `cargo deny check` (part of `just lint`).
+#
+# Licence policy: Sortie is MIT OR Apache-2.0 and must stay redistributable
+# under those terms, so only permissive licences are allowed. Copyleft
+# licences (GPL, LGPL, AGPL, MPL) are rejected by omission from `allow`.
+
+[graph]
+# Platforms Sortie ships on (PLAN.md §8 M12): Linux x86_64/aarch64 first,
+# with the code kept portable to Windows and macOS.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Known-vulnerable or unmaintained crates fail the check unless listed here
+# with a justification.
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Zlib",        # SDL2 itself
+    "Unicode-3.0", # unicode-ident and friends
+]
+# Add further permissive licences only when a reviewed dependency needs one.
+confidence-threshold = 0.9
+exceptions = []
+
+[licenses.private]
+# Workspace crates are unpublished; their licence is declared in Cargo.toml.
+ignore = true
+registries = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies (all crates are `publish = false`) are fine.
+allow-wildcard-paths = true
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow-workspace = false
+# Heavy engine frameworks are out of scope by project decision (CLAUDE.md §6).
+deny = [
+    { crate = "bevy", reason = "No heavy engine frameworks (CLAUDE.md §6)" },
+    { crate = "wgpu", reason = "Default path is GL 3.1/GLES 3.0 via glow (CLAUDE.md §3)" },
+]
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
