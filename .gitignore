@@ -1,3 +1,10 @@
 /target
 *.png.tmp
 .claude/settings.local.json
+
+# Editor and OS clutter
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/
