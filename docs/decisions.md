@@ -108,6 +108,73 @@ section. Format: **ID: decision.** Reason. (Milestone)
   the Bf 109 G-6 if engine variety matters more now. Full data and gaps:
   `docs/reference-notes/hero-aircraft.md`. (M0)
 
+## Networking
+
+Design in `docs/reference-notes/network.md`.
+
+- **D-060: Client/server, server-authoritative multiplayer.** Clients send
+  inputs and requests only; the server simulates everything with headless
+  `sortie-sim`. The dedicated server and an in-process listen server (2-player
+  direct connect) share one code path. Lockstep and peer-to-peer are rejected:
+  slowest-link latency, desync on cross-platform float drift, no referee for
+  hits, and rollback cost on a Pi. (M0, implemented in M10)
+- **D-061: Own UDP transport over `std::net`.** 1 200-byte payload cap (IPv6
+  minimum MTU with margin), 13-byte header with 16-bit wrapping sequences and
+  a 32-bit ack field, reliable-ordered `Control`/`Events` channels and
+  unreliable `Snapshot`/`Input`/`Time` channels, fragmentation for reliable
+  messages only. Hand-written bit-packed little-endian codec, not `serde`, for
+  per-field bit widths. (M0, implemented in M10)
+- **D-062: Stateless challenge-token handshake.** Salted session tag, requests
+  padded so replies never amplify, 5 s timeout, disconnect sent 3 times.
+  Protocol version, sim version and the content manifest hash must match or
+  the connection is rejected with the reason; content is not downloaded over
+  the game protocol in v1. (M0, implemented in M10)
+- **D-063: Rates: server tick 120 Hz, snapshots 30 Hz (15 Hz on constrained
+  links), client input packets 60 Hz carrying the last 8 ticks.** Inputs are
+  quantised before local use; levers are sent as states and one-shot actions
+  as counters, so loss cannot drop or double an action. (M0, implemented in
+  M10)
+- **D-064: Snapshots use per-entity delta coding against the client's acked
+  baseline**, with integer predictive position deltas, quantisation of 1/64 m
+  position, 12-bit smallest-three attitude (≈ 0.034°), 1/32 m/s velocity,
+  separate high-precision owner records, and a priority accumulator with
+  distance bands (30/10/3/1 Hz). Snapshots never fragment. (M0, implemented
+  in M10)
+- **D-065: The player's own aircraft is fully predicted and reconciled.** A
+  state hash per snapshot detects mismatch; the client rewinds to the server
+  state and re-simulates its stored inputs, smoothing the visual error with
+  τ = 0.1 s. Cross-platform bit-exactness reduces corrections but is not
+  required. (M0, implemented in M10)
+- **D-066: Remote aircraft are interpolated ≈ 100 ms in the past** (adaptive
+  70–250 ms, Hermite position from position and velocity, slerp attitude),
+  with second-order extrapolation capped at 250 ms, fading to 1 s, then held
+  with a "link lost" marker. No AI takeover of remote players. (M0,
+  implemented in M10)
+- **D-067: Hits are resolved only on the server, with lag compensation inside
+  `sortie-sim`.** Each projectile carries the shooter's view lag, validated
+  against the server's estimate and capped at 250 ms, and is collided against
+  a 64-tick pose history. Lag offsets travel with the inputs, so session
+  replays reproduce hits exactly. (M0, implemented in M10)
+- **D-068: Clock synchronisation by 4 Hz ping/pong** with RFC 6298-style
+  SRTT/RTTVAR, a min-RTT server-time estimate and slewed (not stepped)
+  corrections. The client's prediction lead is held by a controller on
+  server-reported input slack, with ±2 % tick-schedule dilation. (M0,
+  implemented in M10)
+- **D-069: Security posture: never trust client state.** Bounded,
+  non-panicking decoders, size checks before parsing, per-address and
+  per-client rate limits, `view_lag` clamping, no encryption in v1,
+  keyed-hash challenge token and password proof (hash crate justified when
+  added), local-only server administration. (M0, implemented in M10)
+- **D-070: Network testing through a `Transport` trait** with in-memory and
+  seeded, simulated-clock link-conditioner implementations (latency, jitter,
+  bursty loss, reorder, duplication, bandwidth cap), server session tapes for
+  deterministic replay, golden wire vectors, `proptest`, and `cargo-fuzz` in
+  a nightly-only fuzz crate outside the workspace. (M0, implemented in M10)
+- **D-071: The dedicated server is a `sortie-server` binary target of
+  `sortie-net` behind a `server` feature**, linking `sortie-sim`,
+  `sortie-terrain` and `sortie-script` but no SDL, GL or audio, so it runs on a
+  headless Pi. PLAN §3 layout unchanged. (M0, implemented in M10)
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
