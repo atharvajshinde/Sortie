@@ -8,6 +8,7 @@ use glow::HasContext;
 
 use crate::caps::{self, Api, Capabilities, TimerQuerySupport};
 use crate::error::{GlError, error_name};
+use crate::state::StateCache;
 use crate::stats::DrawStats;
 
 /// Shared state behind every [`Gl`] clone and every resource.
@@ -15,9 +16,9 @@ pub(crate) struct Inner {
     pub(crate) raw: glow::Context,
     pub(crate) caps: Capabilities,
     pub(crate) stats: Cell<DrawStats>,
-    /// Program currently bound with `glUseProgram`, to skip redundant binds.
-    pub(crate) bound_program: Cell<Option<glow::Program>>,
-    /// Bytes of texture storage currently allocated through this context.
+    /// Cached driver state, to skip redundant GL calls.
+    pub(crate) cache: StateCache,
+    /// Bytes of texture and render-target storage currently allocated.
     pub(crate) texture_bytes: Cell<usize>,
 }
 
@@ -71,7 +72,7 @@ impl Gl {
                 raw,
                 caps,
                 stats: Cell::new(DrawStats::default()),
-                bound_program: Cell::new(None),
+                cache: StateCache::default(),
                 texture_bytes: Cell::new(0),
             }),
         })
@@ -88,7 +89,8 @@ impl Gl {
         self.inner.stats.replace(DrawStats::default())
     }
 
-    /// Bytes of texture storage currently allocated by live textures.
+    /// Bytes of texture and render-target storage currently allocated
+    /// (level 0 of live textures plus depth renderbuffers).
     pub fn texture_bytes(&self) -> usize {
         self.inner.texture_bytes.get()
     }
@@ -127,6 +129,16 @@ impl Gl {
 
     pub(crate) fn raw(&self) -> &glow::Context {
         &self.inner.raw
+    }
+
+    pub(crate) fn add_gpu_bytes(&self, bytes: usize) {
+        let total = self.inner.texture_bytes.get() + bytes;
+        self.inner.texture_bytes.set(total);
+    }
+
+    pub(crate) fn sub_gpu_bytes(&self, bytes: usize) {
+        let total = self.inner.texture_bytes.get();
+        self.inner.texture_bytes.set(total.saturating_sub(bytes));
     }
 
     pub(crate) fn add_stats(&self, draw_calls: u32, triangles: u64) {

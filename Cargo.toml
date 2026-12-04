@@ -16,6 +16,7 @@ sortie-gl = { path = "crates/sortie-gl" }
 sortie-render = { path = "crates/sortie-render" }
 
 # External crates. Every entry is justified in docs/decisions.md.
+glam = "0.34"
 glow = "0.18"
 png = "0.18"
 sdl2 = { version = "0.39", features = ["bundled", "static-link"] }

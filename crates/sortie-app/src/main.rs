@@ -6,7 +6,6 @@
 #![forbid(unsafe_code)]
 
 mod cli;
-mod platform;
 mod screenshot;
 
 use std::process::ExitCode;
@@ -19,13 +18,16 @@ use sortie_render::camera::{CameraBasis, direction};
 use sortie_render::profiler::ProfilerSummary;
 use sortie_render::sky::{SkyPalette, SkyView};
 
+use sortie_gl::{GlWindow, WindowConfig, WindowError};
+
 use crate::cli::{Command, Options};
-use crate::platform::{Platform, PlatformError};
 
 #[derive(Debug, thiserror::Error)]
 enum AppError {
+    #[error("SDL initialisation failed: {0}")]
+    Sdl(String),
     #[error(transparent)]
-    Platform(#[from] PlatformError),
+    Window(#[from] WindowError),
     #[error(transparent)]
     Render(#[from] sortie_render::RenderError),
     #[error(transparent)]
@@ -78,8 +80,26 @@ fn main() -> ExitCode {
 }
 
 fn run(opts: &Options) -> Result<(), AppError> {
-    let (mut platform, gl) = Platform::create(opts)?;
-    let mut renderer = Renderer::new(gl)?;
+    let sdl = sdl2::init().map_err(AppError::Sdl)?;
+    let video = sdl.video().map_err(AppError::Sdl)?;
+    let mut event_pump = sdl.event_pump().map_err(AppError::Sdl)?;
+    tracing::info!(
+        "SDL {} video driver `{}`",
+        sdl2::version::version(),
+        video.current_video_driver()
+    );
+    let window = GlWindow::create(
+        &video,
+        &WindowConfig {
+            title: "Sortie".to_owned(),
+            width: opts.width,
+            height: opts.height,
+            fullscreen: opts.fullscreen,
+            vsync: opts.vsync,
+            api: opts.gl,
+        },
+    )?;
+    let mut renderer = Renderer::new(window.gl().clone())?;
     let palette = SkyPalette::TEMPERATE_MORNING;
 
     let mut frame: u64 = 0;
@@ -90,7 +110,7 @@ fn run(opts: &Options) -> Result<(), AppError> {
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
 
-        for event in platform.event_pump.poll_iter() {
+        for event in event_pump.poll_iter() {
             match event {
                 Event::Quit { .. }
                 | Event::KeyDown {
@@ -106,14 +126,14 @@ fn run(opts: &Options) -> Result<(), AppError> {
                     win_event: WindowEvent::SizeChanged(..),
                     ..
                 } => {
-                    let (w, h) = platform.window.drawable_size();
+                    let (w, h) = window.drawable_size();
                     tracing::debug!("drawable resized to {w}x{h}");
                 }
                 _ => {}
             }
         }
 
-        let (width, height) = platform.drawable_size();
+        let (width, height) = window.drawable_size();
         renderer.render(width, height, &title_view(width, height), &palette)?;
         frame += 1;
         let last_frame = opts.frames.is_some_and(|n| frame >= n);
@@ -138,7 +158,7 @@ fn run(opts: &Options) -> Result<(), AppError> {
                 path.display()
             );
         }
-        platform.window.gl_swap_window();
+        window.swap();
         // The first frame has no predecessor, so it has no interval.
         if let Some(interval) = interval {
             renderer.record_frame(cpu, interval);
@@ -153,14 +173,17 @@ fn run(opts: &Options) -> Result<(), AppError> {
     if let Some(summary) = renderer.profiler.summary() {
         log_summary(&summary, frame, elapsed);
         if opts.bench {
-            print_bench(&summary, &renderer, &platform, opts, frame, elapsed);
+            print_bench(&summary, &renderer, &window, opts, frame, elapsed);
         }
     }
 
-    // Release GL objects while the context is still alive, then the context,
-    // window and SDL in that order (see `Platform` field order).
+    // Release GL objects while the context is still alive, then the context
+    // and window, then SDL.
     drop(renderer);
-    drop(platform);
+    drop(window);
+    drop(event_pump);
+    drop(video);
+    drop(sdl);
     tracing::info!("clean shutdown after {frame} frames");
     Ok(())
 }
@@ -190,13 +213,13 @@ fn log_summary(s: &ProfilerSummary, frames: u64, elapsed: Duration) {
 fn print_bench(
     s: &ProfilerSummary,
     renderer: &Renderer,
-    platform: &Platform,
+    window: &GlWindow,
     opts: &Options,
     frames: u64,
     elapsed: Duration,
 ) {
     let caps = renderer.gl().caps();
-    let (w, h) = platform.drawable_size();
+    let (w, h) = window.drawable_size();
     let gpu = |d: Option<Duration>| d.map_or_else(|| "n/a".to_owned(), |d| format!("{:.3}", ms(d)));
     println!(
         "bench renderer=\"{}\" api=\"{}\" size={}x{} vsync={} frames={} wall_s={:.2} \

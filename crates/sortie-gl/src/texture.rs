@@ -63,8 +63,9 @@ pub struct TextureDesc<'a> {
     pub filter: Filter,
     /// Wrap mode.
     pub wrap: Wrap,
-    /// Tightly packed rows, bottom row first (GL convention).
-    pub data: &'a [u8],
+    /// Tightly packed rows, bottom row first (GL convention), or `None` to
+    /// allocate uninitialised storage (render targets).
+    pub data: Option<&'a [u8]>,
 }
 
 /// A 2D texture.
@@ -88,11 +89,13 @@ impl Gl {
             });
         }
         let expected = desc.width as usize * desc.height as usize * desc.format.bytes_per_texel();
-        if desc.data.len() != expected {
+        if let Some(data) = desc.data
+            && data.len() != expected
+        {
             return Err(GlError::SizeMismatch {
                 what: "texture data",
                 expected,
-                actual: desc.data.len(),
+                actual: data.len(),
             });
         }
         let w = to_gl_i32("texture width", desc.width as usize)?;
@@ -107,16 +110,27 @@ impl Gl {
             Wrap::Repeat => glow::REPEAT,
         } as i32;
         let gl = self.raw();
-        // SAFETY: (current) (sized) `desc.data` holds exactly
-        // width*height*bpp bytes, checked above, and UNPACK_ALIGNMENT is set to
-        // 1 so GL reads tightly packed rows, i.e. exactly that many bytes.
-        let raw = unsafe {
-            let raw = gl.create_texture().map_err(|message| GlError::Create {
-                kind: "texture",
-                message,
-            })?;
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(raw));
+        // SAFETY: (current) creating a texture name has no preconditions.
+        let raw = unsafe { gl.create_texture() }.map_err(|message| GlError::Create {
+            kind: "texture",
+            message,
+        })?;
+        // Wrap immediately so the name is deleted on every error path below.
+        let texture = Texture2d {
+            gl: self.clone(),
+            raw,
+            width: desc.width,
+            height: desc.height,
+            format: desc.format,
+        };
+        self.bind_texture_raw(0, Some(raw))?;
+        // SAFETY: (current) (owned) `raw` is live and bound to unit 0 above.
+        // (sized) `desc.data`, when present, holds exactly width*height*bpp
+        // bytes (checked above) and UNPACK_ALIGNMENT is 1 so GL reads tightly
+        // packed rows, i.e. exactly that many bytes; `None` makes GL allocate
+        // storage without reading host memory. No pixel-unpack buffer is ever
+        // bound.
+        unsafe {
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             gl.tex_image_2d(
                 glow::TEXTURE_2D,
@@ -127,7 +141,7 @@ impl Gl {
                 0,
                 format,
                 glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(desc.data)),
+                glow::PixelUnpackData::Slice(desc.data),
             );
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter);
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter);
@@ -136,18 +150,8 @@ impl Gl {
             // No mip chain is uploaded, so restrict sampling to level 0 to keep
             // the texture complete on every driver.
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            raw
-        };
-        let texture = Texture2d {
-            gl: self.clone(),
-            raw,
-            width: desc.width,
-            height: desc.height,
-            format: desc.format,
-        };
-        let total = self.inner.texture_bytes.get() + texture.size_bytes();
-        self.inner.texture_bytes.set(total);
+        }
+        self.add_gpu_bytes(texture.size_bytes());
         Ok(texture)
     }
 }
@@ -168,25 +172,23 @@ impl Texture2d {
         self.width as usize * self.height as usize * self.format.bytes_per_texel()
     }
 
-    /// Binds the texture to texture unit `unit` (0-based).
-    pub fn bind(&self, unit: u32) {
-        // SAFETY: (current) (owned) the texture is live; GL 3.1 and GLES 3.0
-        // both guarantee at least 16 fragment texture units and an invalid
-        // unit only raises GL_INVALID_ENUM.
-        unsafe {
-            self.gl.raw().active_texture(glow::TEXTURE0 + unit);
-            self.gl.raw().bind_texture(glow::TEXTURE_2D, Some(self.raw));
-        }
+    /// Binds the texture to texture unit `unit` (0-based, below
+    /// [`crate::MAX_TEXTURE_UNITS`]).
+    pub fn bind(&self, unit: u32) -> Result<(), GlError> {
+        self.gl.bind_texture_raw(unit, Some(self.raw))
+    }
+
+    pub(crate) fn raw(&self) -> glow::Texture {
+        self.raw
     }
 }
 
 impl Drop for Texture2d {
     fn drop(&mut self) {
-        let total = self.gl.inner.texture_bytes.get();
-        self.gl
-            .inner
-            .texture_bytes
-            .set(total.saturating_sub(self.size_bytes()));
+        self.gl.sub_gpu_bytes(self.size_bytes());
+        for slot in &self.gl.inner.cache.textures {
+            crate::state::forget(slot, self.raw);
+        }
         // SAFETY: (current) (owned) the texture is live and dropped exactly once.
         unsafe { self.gl.raw().delete_texture(self.raw) };
     }

@@ -1,20 +1,47 @@
 //! SDL2 window and GL context creation with an API fallback chain.
+//!
+//! Callers own SDL initialisation and the event pump; this module creates the
+//! window and context and wraps the context in a [`Gl`].
 
+use sdl2::VideoSubsystem;
 use sdl2::video::{GLContext, GLProfile, SwapInterval, Window};
-use sdl2::{EventPump, Sdl, VideoSubsystem};
-use sortie_gl::{Gl, GlError};
 
-use crate::cli::{GlRequest, Options};
+use crate::context::Gl;
 
-/// Errors while bringing up the window and context.
+/// Which GL API family to request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiRequest {
+    /// Desktop GL first, then GLES.
+    Auto,
+    /// Desktop OpenGL only.
+    Desktop,
+    /// OpenGL ES only.
+    Es,
+}
+
+/// Window parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowConfig {
+    /// Window title.
+    pub title: String,
+    /// Width in screen coordinates.
+    pub width: u32,
+    /// Height in screen coordinates.
+    pub height: u32,
+    /// Borderless fullscreen at desktop resolution.
+    pub fullscreen: bool,
+    /// Wait for vertical sync when presenting.
+    pub vsync: bool,
+    /// API family to request.
+    pub api: ApiRequest,
+}
+
+/// Errors while creating the window and context.
 #[derive(Debug, thiserror::Error)]
-pub enum PlatformError {
-    #[error("SDL initialisation failed: {0}")]
-    Sdl(String),
+pub enum WindowError {
+    /// Every attempt in the fallback chain failed.
     #[error("no usable GL context; attempts:\n{0}")]
     NoContext(String),
-    #[error(transparent)]
-    Gl(#[from] GlError),
 }
 
 /// One context configuration to try.
@@ -50,95 +77,73 @@ const ES_30: Attempt = Attempt {
     forward_compatible: false,
 };
 
-fn attempts(request: GlRequest) -> &'static [Attempt] {
+fn attempts(request: ApiRequest) -> &'static [Attempt] {
     match request {
-        GlRequest::Auto => &[DESKTOP_31, DESKTOP_32_CORE, ES_30],
-        GlRequest::Desktop => &[DESKTOP_31, DESKTOP_32_CORE],
-        GlRequest::Es => &[ES_30],
+        ApiRequest::Auto => &[DESKTOP_31, DESKTOP_32_CORE, ES_30],
+        ApiRequest::Desktop => &[DESKTOP_31, DESKTOP_32_CORE],
+        ApiRequest::Es => &[ES_30],
     }
 }
 
-/// The live window, its GL context and the event pump.
+/// A window with a current GL context.
 ///
-/// Field order matters: the context must be dropped before the window, and
-/// both before the SDL handles.
-pub struct Platform {
-    /// Held so the context outlives every GL call; never read directly.
-    _gl_context: GLContext,
-    pub window: Window,
-    pub event_pump: EventPump,
-    pub video: VideoSubsystem,
-    /// Held so SDL is shut down last; never read directly.
-    _sdl: Sdl,
-    /// Which attempt succeeded.
-    pub context_label: &'static str,
+/// Field order matters: the GL handle is released before the context, and
+/// the context before the window.
+pub struct GlWindow {
+    gl: Gl,
+    _context: GLContext,
+    window: Window,
+    context_label: &'static str,
 }
 
-impl std::fmt::Debug for Platform {
+impl std::fmt::Debug for GlWindow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Platform")
-            .field("video_driver", &self.video.current_video_driver())
+        f.debug_struct("GlWindow")
             .field("context", &self.context_label)
+            .field("gl", &self.gl)
             .finish_non_exhaustive()
     }
 }
 
-impl Platform {
-    /// Initialises SDL, then creates a window and GL context, trying each
-    /// API in the fallback chain until one works and meets Sortie's minimum.
-    pub fn create(opts: &Options) -> Result<(Self, Gl), PlatformError> {
-        let sdl = sdl2::init().map_err(PlatformError::Sdl)?;
-        let video = sdl.video().map_err(PlatformError::Sdl)?;
-        let event_pump = sdl.event_pump().map_err(PlatformError::Sdl)?;
-        tracing::info!(
-            "SDL {} video driver `{}`",
-            sdl2::version::version(),
-            video.current_video_driver()
-        );
-
+impl GlWindow {
+    /// Creates the window and context, trying each API in the fallback chain
+    /// until one works and meets Sortie's minimum (GL 3.1 / GLES 3.0).
+    pub fn create(video: &VideoSubsystem, config: &WindowConfig) -> Result<Self, WindowError> {
         let mut failures = String::new();
-        for attempt in attempts(opts.gl) {
-            match try_attempt(&video, opts, *attempt) {
-                Ok((window, gl_context, gl)) => {
-                    tracing::info!("created {} context", attempt.label);
-                    let platform = Self {
-                        _gl_context: gl_context,
+        for attempt in attempts(config.api) {
+            match try_attempt(video, config, *attempt) {
+                Ok((window, context, gl)) => {
+                    tracing::info!(target: "sortie_gl", "created {} context", attempt.label);
+                    apply_vsync(video, config.vsync);
+                    return Ok(Self {
+                        gl,
+                        _context: context,
                         window,
-                        event_pump,
-                        video,
-                        _sdl: sdl,
                         context_label: attempt.label,
-                    };
-                    platform.apply_vsync(opts.vsync);
-                    return Ok((platform, gl));
+                    });
                 }
                 Err(e) => {
-                    tracing::warn!("{} unavailable: {e}", attempt.label);
+                    tracing::warn!(target: "sortie_gl", "{} unavailable: {e}", attempt.label);
                     failures.push_str(&format!("  {}: {e}\n", attempt.label));
                 }
             }
         }
-        Err(PlatformError::NoContext(failures))
+        Err(WindowError::NoContext(failures))
     }
 
-    fn apply_vsync(&self, vsync: bool) {
-        let interval = if vsync {
-            // Prefer adaptive vsync (late frames tear instead of halving the
-            // frame rate); fall back to classic vsync.
-            if self
-                .video
-                .gl_set_swap_interval(SwapInterval::LateSwapTearing)
-                .is_ok()
-            {
-                return;
-            }
-            SwapInterval::VSync
-        } else {
-            SwapInterval::Immediate
-        };
-        if let Err(e) = self.video.gl_set_swap_interval(interval) {
-            tracing::warn!("could not set swap interval {interval:?}: {e}");
-        }
+    /// The GL handle for this window's context.
+    pub fn gl(&self) -> &Gl {
+        &self.gl
+    }
+
+    /// The SDL window.
+    pub fn window(&self) -> &Window {
+        &self.window
+    }
+
+    /// Which context request succeeded.
+    pub fn context_label(&self) -> &'static str {
+        self.context_label
     }
 
     /// Size of the drawable in pixels (differs from the window size on
@@ -146,11 +151,35 @@ impl Platform {
     pub fn drawable_size(&self) -> (u32, u32) {
         self.window.drawable_size()
     }
+
+    /// Presents the back buffer.
+    pub fn swap(&self) {
+        self.window.gl_swap_window();
+    }
+}
+
+fn apply_vsync(video: &VideoSubsystem, vsync: bool) {
+    let interval = if vsync {
+        // Prefer adaptive vsync (late frames tear instead of halving the
+        // frame rate); fall back to classic vsync.
+        if video
+            .gl_set_swap_interval(SwapInterval::LateSwapTearing)
+            .is_ok()
+        {
+            return;
+        }
+        SwapInterval::VSync
+    } else {
+        SwapInterval::Immediate
+    };
+    if let Err(e) = video.gl_set_swap_interval(interval) {
+        tracing::info!(target: "sortie_gl", "swap interval {interval:?} not supported: {e}");
+    }
 }
 
 fn try_attempt(
     video: &VideoSubsystem,
-    opts: &Options,
+    config: &WindowConfig,
     attempt: Attempt,
 ) -> Result<(Window, GLContext, Gl), String> {
     {
@@ -175,16 +204,16 @@ fn try_attempt(
         attr.set_multisample_buffers(0);
         attr.set_multisample_samples(0);
     }
-    let mut builder = video.window("Sortie", opts.width, opts.height);
+    let mut builder = video.window(&config.title, config.width, config.height);
     builder.opengl().allow_highdpi().position_centered();
-    if opts.fullscreen {
+    if config.fullscreen {
         builder.fullscreen_desktop();
     } else {
         builder.resizable();
     }
     let window = builder.build().map_err(|e| e.to_string())?;
-    let gl_context = window.gl_create_context()?;
-    window.gl_make_current(&gl_context)?;
-    let gl = Gl::from_sdl(video, &gl_context).map_err(|e| e.to_string())?;
-    Ok((window, gl_context, gl))
+    let context = window.gl_create_context()?;
+    window.gl_make_current(&context)?;
+    let gl = Gl::from_sdl(video, &context).map_err(|e| e.to_string())?;
+    Ok((window, context, gl))
 }

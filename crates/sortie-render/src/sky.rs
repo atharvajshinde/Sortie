@@ -1,6 +1,8 @@
 //! Analytic sky and distant-haze background pass.
 
-use sortie_gl::{BlendMode, Gl, GlError, Program, ProgramDesc, Uniform, VertexArray};
+use sortie_gl::{
+    BlendMode, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, Uniform, VertexArray,
+};
 
 use crate::camera::CameraBasis;
 use crate::color::Srgb8;
@@ -113,7 +115,8 @@ impl SkyPass {
         p.set_f32(&self.u_camera_altitude_m, view.camera_altitude_m);
         p.set_f32(&self.u_haze_density_per_m, palette.haze_density_per_m);
         gl.set_blend(BlendMode::Opaque);
-        gl.set_depth_test(false);
+        gl.set_depth(DepthMode::Disabled);
+        gl.set_cull(CullMode::None);
         p.bind();
         gl.draw_triangles(&self.vao, 0, 3)
     }

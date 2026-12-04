@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 sortie-core.workspace = true
 sortie-gl.workspace = true
+glam.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

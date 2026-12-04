@@ -2,9 +2,9 @@
 //! one draw call over the finished frame.
 
 use sortie_gl::{
-    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, Filter, Gl, GlError, Program,
-    ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray, VertexAttribute,
-    Wrap,
+    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
+    GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
+    VertexAttribute, Wrap,
 };
 
 use crate::color::Rgba8;
@@ -57,11 +57,12 @@ impl Overlay {
             format: TextureFormat::R8,
             filter: Filter::Nearest,
             wrap: Wrap::Clamp,
-            data: &font.pixels,
+            data: Some(&font.pixels),
         })?;
         let vertex_buffer = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
         let vao = gl.create_vertex_array(
             &vertex_buffer,
+            None,
             STRIDE,
             &[
                 VertexAttribute {
@@ -157,8 +158,9 @@ impl Overlay {
         }
         self.vertex_buffer.upload(&self.vertices)?;
         gl.set_blend(BlendMode::Alpha);
-        gl.set_depth_test(false);
-        self.atlas_texture.bind(0);
+        gl.set_depth(DepthMode::Disabled);
+        gl.set_cull(CullMode::None);
+        self.atlas_texture.bind(0)?;
         let p = &self.program;
         p.set_i32(&self.u_atlas, 0);
         p.set_vec2(

@@ -265,11 +265,7 @@ impl Program {
 
     /// Binds the program for drawing (skipped if already bound).
     pub fn bind(&self) {
-        if self.gl.inner.bound_program.get() != Some(self.raw) {
-            // SAFETY: (current) (owned) `self.raw` is a live, linked program.
-            unsafe { self.gl.raw().use_program(Some(self.raw)) };
-            self.gl.inner.bound_program.set(Some(self.raw));
-        }
+        self.gl.bind_program_raw(Some(self.raw));
     }
 
     fn location<'u>(&self, uniform: &'u Uniform) -> Option<&'u glow::UniformLocation> {
@@ -309,6 +305,22 @@ impl Program {
         unsafe { self.gl.raw().uniform_4_f32(loc, v[0], v[1], v[2], v[3]) };
     }
 
+    /// Sets a `mat3` uniform from 9 column-major floats.
+    pub fn set_mat3(&self, uniform: &Uniform, m: &[f32; 9]) {
+        let loc = self.location(uniform);
+        // SAFETY: (current) the program owning `loc` is bound by `location`;
+        // the slice holds exactly one mat3.
+        unsafe { self.gl.raw().uniform_matrix_3_f32_slice(loc, false, m) };
+    }
+
+    /// Sets a `mat4` uniform from 16 column-major floats.
+    pub fn set_mat4(&self, uniform: &Uniform, m: &[f32; 16]) {
+        let loc = self.location(uniform);
+        // SAFETY: (current) the program owning `loc` is bound by `location`;
+        // the slice holds exactly one mat4.
+        unsafe { self.gl.raw().uniform_matrix_4_f32_slice(loc, false, m) };
+    }
+
     /// Sets an `int` or sampler uniform.
     pub fn set_i32(&self, uniform: &Uniform, v: i32) {
         let loc = self.location(uniform);
@@ -319,9 +331,7 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
-        if self.gl.inner.bound_program.get() == Some(self.raw) {
-            self.gl.inner.bound_program.set(None);
-        }
+        crate::state::forget(&self.gl.inner.cache.program, self.raw);
         // SAFETY: (current) (owned) the program is live and dropped exactly once.
         unsafe { self.gl.raw().delete_program(self.raw) };
     }

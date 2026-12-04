@@ -15,6 +15,7 @@ path = "src/main.rs"
 sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-render.workspace = true
+glam.workspace = true
 png.workspace = true
 sdl2.workspace = true
 thiserror.workspace = true

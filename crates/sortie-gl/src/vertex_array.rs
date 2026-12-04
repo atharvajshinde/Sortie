@@ -1,4 +1,5 @@
-//! Vertex array objects: how vertex buffers feed shader attributes.
+//! Vertex array objects: how vertex (and index) buffers feed shader
+//! attributes, plus the draw calls that use them.
 
 use glow::HasContext;
 
@@ -13,13 +14,15 @@ pub enum AttribKind {
     F32,
     /// Unsigned bytes normalised to `0.0..=1.0` (e.g. RGBA8 colours).
     U8Norm,
+    /// Signed bytes normalised to `-1.0..=1.0` (e.g. packed normals).
+    I8Norm,
 }
 
 impl AttribKind {
     fn size_bytes(self) -> usize {
         match self {
             Self::F32 => 4,
-            Self::U8Norm => 1,
+            Self::U8Norm | Self::I8Norm => 1,
         }
     }
 }
@@ -37,15 +40,42 @@ pub struct VertexAttribute {
     pub offset: usize,
 }
 
+/// Index element type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexType {
+    /// 16-bit indices (up to 65 536 vertices per mesh).
+    U16,
+    /// 32-bit indices (core in both GL 3.1 and GLES 3.0).
+    U32,
+}
+
+impl IndexType {
+    fn gl_enum(self) -> u32 {
+        match self {
+            Self::U16 => glow::UNSIGNED_SHORT,
+            Self::U32 => glow::UNSIGNED_INT,
+        }
+    }
+
+    /// Bytes per index.
+    pub fn size_bytes(self) -> usize {
+        match self {
+            Self::U16 => 2,
+            Self::U32 => 4,
+        }
+    }
+}
+
 /// A vertex array object.
 ///
-/// It records which buffer feeds each attribute. An array with no
-/// attributes is valid and is used for attribute-less draws that compute
-/// positions from `gl_VertexID` (e.g. full-screen triangles).
+/// It records which buffers feed each attribute and, optionally, the index
+/// buffer. An array with no attributes is valid and is used for
+/// attribute-less draws that compute positions from `gl_VertexID`.
 #[derive(Debug)]
 pub struct VertexArray {
     gl: Gl,
     pub(crate) raw: glow::VertexArray,
+    index_type: Option<IndexType>,
 }
 
 impl Gl {
@@ -60,15 +90,18 @@ impl Gl {
         Ok(VertexArray {
             gl: self.clone(),
             raw,
+            index_type: None,
         })
     }
 
-    /// Creates a vertex array reading interleaved vertices from `vertices`.
+    /// Creates a vertex array reading interleaved vertices from `vertices`
+    /// and, if given, indices of the given type from an index buffer.
     ///
     /// Each attribute must fit within `stride` bytes.
     pub fn create_vertex_array(
         &self,
         vertices: &Buffer,
+        indices: Option<(&Buffer, IndexType)>,
         stride: usize,
         attributes: &[VertexAttribute],
     ) -> Result<VertexArray, GlError> {
@@ -76,6 +109,14 @@ impl Gl {
             return Err(GlError::Create {
                 kind: "vertex array",
                 message: "attribute source must be a vertex buffer".to_owned(),
+            });
+        }
+        if let Some((ib, _)) = indices
+            && ib.kind() != BufferKind::Index
+        {
+            return Err(GlError::Create {
+                kind: "vertex array",
+                message: "index source must be an index buffer".to_owned(),
             });
         }
         let stride_gl = to_gl_i32("vertex stride", stride)?;
@@ -88,38 +129,39 @@ impl Gl {
                 });
             }
         }
-        let vao = self.create_empty_vertex_array()?;
+        let mut vao = self.create_empty_vertex_array()?;
+        vao.index_type = indices.map(|(_, t)| t);
+        self.bind_vertex_array_raw(Some(vao.raw));
         let gl = self.raw();
-        // SAFETY: (current) (owned) `vao.raw` and `vertices.raw` are live; the
-        // layout was validated above so every attribute lies inside a vertex;
-        // the VAO is unbound again before returning.
+        let mut offsets = Vec::with_capacity(attributes.len());
+        for a in attributes {
+            offsets.push(to_gl_i32("attribute offset", a.offset)?);
+        }
+        // SAFETY: (current) (owned) `vao.raw`, `vertices.raw` and the index
+        // buffer are live; the layout was validated above so every attribute
+        // lies inside a vertex. The element-array binding is recorded in the
+        // VAO, which is bound (through the cache) above.
         unsafe {
-            gl.bind_vertex_array(Some(vao.raw));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices.raw));
-            for a in attributes {
-                let offset = to_gl_i32("attribute offset", a.offset)?;
-                let size = i32::from(a.components);
-                gl.enable_vertex_attrib_array(a.location);
-                match a.kind {
-                    AttribKind::F32 => gl.vertex_attrib_pointer_f32(
-                        a.location,
-                        size,
-                        glow::FLOAT,
-                        false,
-                        stride_gl,
-                        offset,
-                    ),
-                    AttribKind::U8Norm => gl.vertex_attrib_pointer_f32(
-                        a.location,
-                        size,
-                        glow::UNSIGNED_BYTE,
-                        true,
-                        stride_gl,
-                        offset,
-                    ),
-                }
+            if let Some((ib, _)) = indices {
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ib.raw));
             }
-            gl.bind_vertex_array(None);
+            for (a, offset) in attributes.iter().zip(offsets) {
+                let (ty, normalized) = match a.kind {
+                    AttribKind::F32 => (glow::FLOAT, false),
+                    AttribKind::U8Norm => (glow::UNSIGNED_BYTE, true),
+                    AttribKind::I8Norm => (glow::BYTE, true),
+                };
+                gl.enable_vertex_attrib_array(a.location);
+                gl.vertex_attrib_pointer_f32(
+                    a.location,
+                    i32::from(a.components),
+                    ty,
+                    normalized,
+                    stride_gl,
+                    offset,
+                );
+            }
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
         }
         Ok(vao)
@@ -139,22 +181,53 @@ impl Gl {
         }
         let first_gl = to_gl_i32("first vertex", first)?;
         let count_gl = to_gl_i32("vertex count", vertex_count)?;
-        // SAFETY: (current) (owned) the VAO is live. Every enabled attribute
-        // sources a GPU buffer object (no client-side arrays are ever set up),
-        // so an out-of-range vertex can only read undefined *values*, never
-        // host memory.
-        unsafe {
-            self.raw().bind_vertex_array(Some(vertex_array.raw));
-            self.raw().draw_arrays(glow::TRIANGLES, first_gl, count_gl);
-            self.raw().bind_vertex_array(None);
-        }
+        self.bind_vertex_array_raw(Some(vertex_array.raw));
+        // SAFETY: (current) (owned) the VAO is live and bound. Every enabled
+        // attribute sources a GPU buffer object (no client-side arrays are
+        // ever set up), so an out-of-range vertex can only read undefined
+        // *values*, never host memory.
+        unsafe { self.raw().draw_arrays(glow::TRIANGLES, first_gl, count_gl) };
         self.add_stats(1, (vertex_count / 3) as u64);
+        Ok(())
+    }
+
+    /// Draws `index_count` indices, starting at index `first_index`, from the
+    /// vertex array's index buffer as a triangle list.
+    ///
+    /// The program must already be bound ([`crate::Program::bind`]).
+    pub fn draw_indexed_triangles(
+        &self,
+        vertex_array: &VertexArray,
+        first_index: usize,
+        index_count: usize,
+    ) -> Result<(), GlError> {
+        let Some(index_type) = vertex_array.index_type else {
+            return Err(GlError::Create {
+                kind: "indexed draw",
+                message: "vertex array has no index buffer".to_owned(),
+            });
+        };
+        if index_count == 0 {
+            return Ok(());
+        }
+        let count_gl = to_gl_i32("index count", index_count)?;
+        let offset_gl = to_gl_i32("index offset", first_index * index_type.size_bytes())?;
+        self.bind_vertex_array_raw(Some(vertex_array.raw));
+        // SAFETY: (current) (owned) the VAO is live and bound and records a
+        // live index buffer. Indices are read from that GPU buffer at a byte
+        // offset, not from host memory.
+        unsafe {
+            self.raw()
+                .draw_elements(glow::TRIANGLES, count_gl, index_type.gl_enum(), offset_gl)
+        };
+        self.add_stats(1, (index_count / 3) as u64);
         Ok(())
     }
 }
 
 impl Drop for VertexArray {
     fn drop(&mut self) {
+        crate::state::forget(&self.gl.inner.cache.vertex_array, self.raw);
         // SAFETY: (current) (owned) the VAO is live and dropped exactly once.
         unsafe { self.gl.raw().delete_vertex_array(self.raw) };
     }

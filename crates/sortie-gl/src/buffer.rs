@@ -94,12 +94,12 @@ impl Buffer {
         to_gl_i32("buffer size", data.len())?;
         let gl = self.gl.raw();
         let target = self.kind.target();
+        if self.kind == BufferKind::Index {
+            self.gl.bind_vertex_array_raw(None);
+        }
         // SAFETY: (current) (owned) `self.raw` is live; `data` is a valid
         // slice whose length GL reads exactly.
         unsafe {
-            if self.kind == BufferKind::Index {
-                gl.bind_vertex_array(None);
-            }
             gl.bind_buffer(target, Some(self.raw));
             gl.buffer_data_u8_slice(target, data, self.usage.gl_enum());
             gl.bind_buffer(target, None);

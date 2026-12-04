@@ -2,16 +2,7 @@
 
 use std::path::PathBuf;
 
-/// Which GL API family to request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GlRequest {
-    /// Desktop GL first, then GLES.
-    Auto,
-    /// Desktop OpenGL only.
-    Desktop,
-    /// OpenGL ES only.
-    Es,
-}
+use sortie_gl::ApiRequest as GlRequest;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
