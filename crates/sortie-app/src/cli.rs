@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use sortie_gl::ApiRequest as GlRequest;
+use sortie_render::scene::TestScene;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +19,12 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
     /// Print a timing summary to stdout on exit.
     pub bench: bool,
+    /// Scene to show.
+    pub scene: TestScene,
+    /// Start with the profiler panel hidden.
+    pub no_profiler: bool,
+    /// Freeze scene time at this many seconds (reproducible frames).
+    pub time_s: Option<f32>,
 }
 
 impl Default for Options {
@@ -31,6 +38,9 @@ impl Default for Options {
             frames: None,
             screenshot: None,
             bench: false,
+            scene: TestScene::LitMesh,
+            no_profiler: false,
+            time_s: None,
         }
     }
 }
@@ -57,6 +67,9 @@ Options:
   --no-vsync              Do not wait for vertical sync
   --frames <N>            Exit after N frames
   --screenshot <PATH>     Save the last frame as PNG (implies --frames 60 unless given)
+  --scene <NAME>          Scene to show: sky, lit-mesh (default: lit-mesh)
+  --no-profiler           Start with the profiler panel hidden
+  --time <SECONDS>        Freeze scene time (reproducible screenshots)
   --bench                 Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help              Show this help
   -V, --version           Show the version
@@ -107,6 +120,21 @@ where
             }
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
+            "--no-profiler" => opts.no_profiler = true,
+            "--scene" => {
+                let v = value("--scene")?;
+                opts.scene =
+                    TestScene::from_name(&v).ok_or_else(|| format!("unknown scene `{v}`"))?;
+            }
+            "--time" => {
+                let v = value("--time")?;
+                let t: f32 = v
+                    .parse()
+                    .ok()
+                    .filter(|t: &f32| t.is_finite())
+                    .ok_or_else(|| format!("--time expects seconds, got `{v}`"))?;
+                opts.time_s = Some(t);
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -155,8 +183,14 @@ mod tests {
             "10",
             "--bench",
             "--fullscreen",
+            "--scene",
+            "sky",
+            "--time",
+            "2.5",
         ])
         .expect("valid");
+        assert_eq!(o.scene, TestScene::Sky);
+        assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
         assert_eq!((o.width, o.height), (800, 600));
         assert!(!o.vsync && o.bench && o.fullscreen);
@@ -179,6 +213,8 @@ mod tests {
         assert!(run(&["--frames", "0"]).is_err());
         assert!(run(&["--frames"]).is_err());
         assert!(run(&["--wat"]).is_err());
+        assert!(run(&["--scene", "moon"]).is_err());
+        assert!(run(&["--time", "NaN"]).is_err());
     }
 
     #[test]

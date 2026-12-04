@@ -1,0 +1,136 @@
+//! `sortie-tools`: developer tools.
+//!
+//! * `shots` renders every verification scene headlessly into an offscreen
+//!   render target at a fixed size and scene time, and writes PNGs.
+//! * `golden` does the same and compares each image against the committed
+//!   golden image in `tests/golden/` (or replaces them with `--update`).
+//! * `compare` compares two PNG files.
+//!
+//! Reference renderer: Mesa llvmpipe through SDL's offscreen driver
+//! (`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1`), which needs no
+//! display or GPU. See PLAN.md §9.
+
+#![forbid(unsafe_code)]
+
+mod args;
+mod harness;
+
+use std::process::ExitCode;
+
+use sortie_render::capture::{self, Tolerance};
+
+use crate::args::{Command, CompareArgs, GoldenArgs, RenderArgs};
+use crate::harness::{Harness, HarnessError};
+
+fn main() -> ExitCode {
+    let command = match args::parse(std::env::args().skip(1)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("sortie-tools: {e}\n\n{}", args::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(e) = sortie_core::logging::init() {
+        eprintln!("sortie-tools: {e}");
+    }
+    let result = match command {
+        Command::Help => {
+            eprintln!("{}", args::USAGE);
+            Ok(true)
+        }
+        Command::Shots(a) => shots(&a).map(|()| true),
+        Command::Golden(a) => golden(&a),
+        Command::Compare(a) => compare(&a),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            tracing::error!("{e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn shots(a: &RenderArgs) -> Result<(), HarnessError> {
+    let mut harness = Harness::new(a.api, a.width, a.height)?;
+    for scene in sortie_render::scene::TestScene::ALL {
+        let image = harness.render(scene, a.time_s)?;
+        let path = a.out_dir.join(format!("{}.png", scene.name()));
+        capture::write_png(&path, &image)?;
+        tracing::info!("{} -> {}", scene.name(), path.display());
+    }
+    Ok(())
+}
+
+/// Returns `Ok(false)` when any scene differs from its golden image.
+fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
+    let mut harness = Harness::new(a.render.api, a.render.width, a.render.height)?;
+    let tol = Tolerance::CROSS_DRIVER;
+    let label = harness.label();
+    let mut all_ok = true;
+    for scene in sortie_render::scene::TestScene::ALL {
+        let actual = harness.render(scene, a.render.time_s)?;
+        let golden_path = a.golden_dir.join(format!("{}.png", scene.name()));
+        if a.update {
+            capture::write_png(&golden_path, &actual)?;
+            tracing::info!("updated {} from {label}", golden_path.display());
+            continue;
+        }
+        let actual_path = a.render.out_dir.join(format!("{}.png", scene.name()));
+        capture::write_png(&actual_path, &actual)?;
+        let expected = capture::read_png(&golden_path)?;
+        let Some((diff, vis)) = capture::compare(&expected, &actual, &tol) else {
+            tracing::error!(
+                "{}: size {}x{} differs from golden {}x{}",
+                scene.name(),
+                actual.width,
+                actual.height,
+                expected.width,
+                expected.height
+            );
+            all_ok = false;
+            continue;
+        };
+        let diff_path = a.render.out_dir.join(format!("{}-diff.png", scene.name()));
+        capture::write_png(&diff_path, &vis)?;
+        let verdict = if diff.within(&tol) { "ok" } else { "FAIL" };
+        tracing::info!(
+            "{verdict} {} on {label}: max {} mean {:.3} outliers {:.3}% (limits: mean {:.1}, outliers {:.1}% over {})",
+            scene.name(),
+            diff.max_channel,
+            diff.mean_channel,
+            diff.outlier_fraction * 100.0,
+            tol.max_mean_channel,
+            tol.max_outlier_fraction * 100.0,
+            tol.pixel_threshold,
+        );
+        all_ok &= diff.within(&tol);
+    }
+    Ok(all_ok)
+}
+
+fn compare(a: &CompareArgs) -> Result<bool, HarnessError> {
+    let tol = Tolerance::CROSS_DRIVER;
+    let first = capture::read_png(&a.first)?;
+    let second = capture::read_png(&a.second)?;
+    let Some((diff, vis)) = capture::compare(&first, &second, &tol) else {
+        tracing::error!("image sizes differ");
+        return Ok(false);
+    };
+    if let Some(path) = &a.diff_out {
+        capture::write_png(path, &vis)?;
+    }
+    tracing::info!(
+        "{}: max {} mean {:.3} outliers {:.3}%",
+        if diff.within(&tol) {
+            "within tolerance"
+        } else {
+            "DIFFERENT"
+        },
+        diff.max_channel,
+        diff.mean_channel,
+        diff.outlier_fraction * 100.0
+    );
+    Ok(diff.within(&tol))
+}

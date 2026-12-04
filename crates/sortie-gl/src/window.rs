@@ -34,6 +34,9 @@ pub struct WindowConfig {
     pub vsync: bool,
     /// API family to request.
     pub api: ApiRequest,
+    /// Create the window hidden (offscreen rendering into render targets,
+    /// e.g. the screenshot harness on a desktop session).
+    pub hidden: bool,
 }
 
 /// Errors while creating the window and context.
@@ -206,6 +209,9 @@ fn try_attempt(
     }
     let mut builder = video.window(&config.title, config.width, config.height);
     builder.opengl().allow_highdpi().position_centered();
+    if config.hidden {
+        builder.hidden();
+    }
     if config.fullscreen {
         builder.fullscreen_desktop();
     } else {

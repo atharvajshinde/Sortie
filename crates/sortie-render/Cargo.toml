@@ -11,6 +11,7 @@ publish.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
 glam.workspace = true
+png.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

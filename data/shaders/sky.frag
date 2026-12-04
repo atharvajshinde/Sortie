@@ -3,8 +3,8 @@
 // Cheap stand-in for aerial perspective (PLAN.md §5.3.1): a zenith-to-horizon
 // gradient, a forward-scattering glow around the sun that is strongest through
 // the long light paths near the horizon, and flat distant ground seen through
-// exponential haze. All maths in linear light; output is sRGB-encoded with
-// triangular dither so 8-bit gradients do not band.
+// exponential haze. All maths in linear light; output goes through
+// encode_output() from common.frag.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -49,26 +49,6 @@ vec3 sky(vec3 d, float mu) {
     return c;
 }
 
-// Soft shoulder above `knee` so the sun glow rolls off instead of clipping;
-// colours below the knee (the whole palette) are untouched.
-vec3 soft_clip(vec3 c) {
-    const float knee = 0.8;
-    vec3 over = max(c - knee, 0.0);
-    vec3 rolled = knee + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
-    return mix(c, rolled, step(knee, c));
-}
-
-vec3 linear_to_srgb(vec3 c) {
-    vec3 lo = c * 12.92;
-    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-    return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
-// Interleaved gradient noise (Jimenez 2014) in [0, 1).
-float ign(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
 void main() {
     vec3 d = normalize(u_cam_forward
                        + v_ndc.x * u_tan_half_fov.x * u_cam_right
@@ -98,9 +78,5 @@ void main() {
         c = mix(haze, u_ground, transmittance);
     }
 
-    c = soft_clip(c);
-    vec3 srgb = linear_to_srgb(clamp(c, 0.0, 1.0));
-    // Triangular-PDF dither of +-1 LSB.
-    float n = ign(gl_FragCoord.xy) + ign(gl_FragCoord.xy + vec2(17.0, 59.0)) - 1.0;
-    frag_color = vec4(srgb + n / 255.0, 1.0);
+    frag_color = encode_output(c);
 }

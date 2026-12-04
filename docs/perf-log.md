@@ -37,3 +37,34 @@ Observations:
   revisit with presentation timing in M11.
 - Image agreement: hardware vs llvmpipe GL vs llvmpipe GLES differ by at most
   4/255 per channel (mean 0.005), only at the anti-aliased sun edge.
+
+## M1: renderer core, lit test mesh (2026-12-04)
+
+Scene `lit-mesh`: analytic sky pass, one lit torus (2 304 triangles,
+20-byte vertices, per-pixel key + hemisphere ambient + specular + haze) and
+the profiler overlay. 1280×720, `just bench 600 lit-mesh`.
+
+| Renderer | API / dialect | frame_cost mean | p99 | GPU time | Draws | Tris | Texture |
+|----------|---------------|-----------------|-----|----------|-------|------|---------|
+| Iris Xe (ADL GT2) | GL 4.6 / GLSL 140 | 0.88 ms | 1.48 ms | 0.44 ms (p99 0.44) | 3 | 3 207 | 5.1 KB |
+| llvmpipe (256-bit) | GL 4.6 / GLSL 140 | *23.6 ms (provisional)* | *28.5 ms* | n/a | 3 | 3 183 | 5.1 KB |
+| llvmpipe (256-bit) | GLES 3.2 / ESSL 300 | *23.9 ms (provisional)* | *29.7 ms* | n/a | 3 | 3 191 | 5.1 KB |
+
+**The llvmpipe rows are not valid absolute numbers.** A game was using
+about two CPU cores during the run (load average 14.7 on 12 threads), and
+llvmpipe rasterises on the CPU. The `sky` scene, which measured 9.7 ms in
+M0, measured 21.0 ms in the same conditions. The relative cost of the
+lit-mesh pass under that load was about +5.6 ms (sky 21.0 → lit-mesh 26.6
+in a back-to-back 300-frame pair). Re-measure on an idle machine at the
+start of M2, before the terrain budget work. The hardware GPU-timer figure
+(0.44 ms) is unaffected and is the same as M0's sky-only 0.49 ms within
+noise, so the torus costs almost nothing on a GPU.
+
+Golden-image agreement (D-032), 640×360, scene time 2 s, against goldens
+rendered on llvmpipe GL:
+
+| Renderer / API | sky: max / mean | lit-mesh: max / mean | outliers > 8/255 |
+|----------------|-----------------|----------------------|------------------|
+| llvmpipe GLES | 0 / 0.000 | 0 / 0.000 | 0 |
+| Iris Xe GL 3.1 context | 7 / 0.005 | 58 / 0.004 | < 0.001% (silhouette pixels) |
+| Iris Xe GLES 3.0 context | 7 / 0.005 | 58 / 0.004 | < 0.001% (silhouette pixels) |

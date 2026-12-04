@@ -32,6 +32,16 @@ section. Format: **ID: decision.** Reason. (Milestone)
   (`--screenshot`, `--frames`, `--bench`). The golden-image harness and
   scripted flythrough benchmarks move to `sortie-tools` in M1/M2 when there is
   a scene to fly through. (M0)
+- **D-013: `sortie-tools` created in M1 with `shots`, `golden` and
+  `compare`.** Verification scenes (`sortie_render::scene::TestScene`) are
+  pure functions of time and viewport size, rendered into a fixed-size
+  offscreen `RenderTarget` from a hidden window, so captures do not depend on
+  window size, desktop or profiler text. The game binary keeps
+  `--screenshot`/`--bench` for live frames and gains `--scene`, `--time` and
+  `--no-profiler`. Scripted flythrough benchmarks follow in M2. (M1)
+- **D-014: The SDL window and context setup lives in `sortie-gl`**
+  (`GlWindow`), shared by the game and the harness. SDL initialisation and the
+  event pump stay with each binary. (M1)
 
 ## Rendering platform
 
@@ -83,6 +93,37 @@ section. Format: **ID: decision.** Reason. (Milestone)
   along −Z.** The simulation uses local NED with FRD body axes
   (`docs/reference-notes/flight-dynamics.md` §1); conversion happens in one
   `frames` module when the sim exists (M3). (M0)
+
+- **D-032: Golden images are rendered on llvmpipe at 640×360, scene time
+  2 s, and compared with a cross-driver tolerance**: a pixel is an outlier
+  when any channel differs by more than 8/255; at most 0.5% outliers and a
+  mean channel difference of at most 1.0. Measured in M1: llvmpipe GLES vs
+  the llvmpipe GL goldens is bit-identical; Iris Xe (GL and GLES) differs by
+  at most 58/255 on a few silhouette pixels (outliers < 0.001%, mean 0.004).
+  The `cargo test` suite runs the comparison through both API paths. (M1)
+- **D-033: Scene-colour fragment shaders share `data/shaders/common.frag`**
+  (highlight roll-off, sRGB encode, triangular dither), prepended at compile
+  time with `concat!`, so every pass encodes identically. No runtime
+  `#include` mechanism until content shaders need one. (M1)
+- **D-034: Camera-relative rendering from the first mesh.** Instances carry
+  a camera-relative f32 position (`MeshInstance::position_rel_m`) and the
+  view matrix has no translation (PLAN §4.2). View and projection matrices
+  are written out explicitly (standard GL `-1..1` depth) rather than through
+  glam's camera helpers, and are unit-tested. Near/far for pre-terrain scenes
+  are 0.25 m / 20 km; the depth-precision plan for 15–50 km terrain is an M2
+  decision. (M1)
+- **D-035: Lit-mesh vertex format is 20 bytes**: position `3×f32`, normal
+  `3×i8` normalised (+1 pad byte), linear albedo + baked AO `4×u8`
+  normalised. Normals are renormalised per fragment, which also hides the
+  GL 3.1 vs GLES 3.0 difference in signed-normalised conversion. (M1)
+- **D-036: Lit shading model (Medium/High path)**: warm directional key from
+  the palette's sun colour, hemisphere ambient (palette sky average × 1.3
+  from above, sun-lit ground bounce × 0.55 from below) multiplied by baked AO,
+  a weak normalised Blinn-Phong specular for semi-matte paint, and the same
+  Beer-Lambert haze as the sky. Ambient scale was raised from 0.9 after the
+  M1 screenshot critique: shaded olive paint crushed to near black, losing
+  the cool shadow tone the art bible asks for. The Potato per-vertex variant
+  arrives with the material system in M4. (M1)
 
 ## Simulation
 
@@ -186,7 +227,8 @@ Each crate added to the workspace, with its justification.
 | `thiserror` 2 | all libs | Locked convention for library error types. |
 | `tracing` 0.1 | all | Locked convention for logs. |
 | `tracing-subscriber` 0.3 (`fmt`, `env-filter`, `ansi`) | core | Formats `tracing` output and reads `RUST_LOG`; default features trimmed. |
-| `png` 0.18 | app | Writes screenshots for the visual-verification loop. Pure Rust, small; `image` would pull many unused codecs. |
+| `png` 0.18 | render | Reads and writes screenshots and golden images for the visual-verification loop. Pure Rust, small; `image` would pull many unused codecs. (Moved from app to render in M1, where capture now lives.) |
+| `glam` 0.34 | render (later sim, app) | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,
 ban and source checks (`deny.toml`); `just` for task running.

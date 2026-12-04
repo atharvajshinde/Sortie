@@ -327,8 +327,6 @@ dependencies = [
 name = "sortie-app"
 version = "0.1.0"
 dependencies = [
- "glam",
- "png",
  "sdl2",
  "sortie-core",
  "sortie-gl",
@@ -361,8 +359,21 @@ name = "sortie-render"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "png",
  "sortie-core",
  "sortie-gl",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "sortie-tools"
+version = "0.1.0"
+dependencies = [
+ "sdl2",
+ "sortie-core",
+ "sortie-gl",
+ "sortie-render",
  "thiserror",
  "tracing",
 ]

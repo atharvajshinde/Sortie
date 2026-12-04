@@ -6,7 +6,6 @@
 #![forbid(unsafe_code)]
 
 mod cli;
-mod screenshot;
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -14,9 +13,8 @@ use std::time::{Duration, Instant};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Keycode;
 use sortie_render::Renderer;
-use sortie_render::camera::{CameraBasis, direction};
+use sortie_render::capture;
 use sortie_render::profiler::ProfilerSummary;
-use sortie_render::sky::{SkyPalette, SkyView};
 
 use sortie_gl::{GlWindow, WindowConfig, WindowError};
 
@@ -33,19 +31,7 @@ enum AppError {
     #[error(transparent)]
     Gl(#[from] sortie_gl::GlError),
     #[error(transparent)]
-    Screenshot(#[from] screenshot::ScreenshotError),
-}
-
-/// The M0 establishing view: from 1.5 km, looking slightly up towards a
-/// late-morning sun off the right shoulder.
-fn title_view(width: u32, height: u32) -> SkyView {
-    SkyView {
-        camera: CameraBasis::from_heading_pitch(0.0, 10f32.to_radians()),
-        vertical_fov_rad: 55f32.to_radians(),
-        aspect: width as f32 / height.max(1) as f32,
-        camera_altitude_m: 1500.0,
-        sun_dir: direction(32f32.to_radians(), 24f32.to_radians()),
-    }
+    Capture(#[from] capture::CaptureError),
 }
 
 fn main() -> ExitCode {
@@ -97,10 +83,11 @@ fn run(opts: &Options) -> Result<(), AppError> {
             fullscreen: opts.fullscreen,
             vsync: opts.vsync,
             api: opts.gl,
+            hidden: false,
         },
     )?;
     let mut renderer = Renderer::new(window.gl().clone())?;
-    let palette = SkyPalette::TEMPERATE_MORNING;
+    renderer.profiler.visible = !opts.no_profiler;
 
     let mut frame: u64 = 0;
     let mut previous_start: Option<Instant> = None;
@@ -134,7 +121,12 @@ fn run(opts: &Options) -> Result<(), AppError> {
         }
 
         let (width, height) = window.drawable_size();
-        renderer.render(width, height, &title_view(width, height), &palette)?;
+        // A fixed --time renders the same frame every time (screenshots);
+        // otherwise scenes animate in wall-clock time.
+        let time_s = opts
+            .time_s
+            .unwrap_or_else(|| run_started.elapsed().as_secs_f32());
+        renderer.render(width, height, &opts.scene.frame(time_s, width, height))?;
         frame += 1;
         let last_frame = opts.frames.is_some_and(|n| frame >= n);
 
@@ -150,7 +142,7 @@ fn run(opts: &Options) -> Result<(), AppError> {
         let cpu = start.elapsed();
         if last_frame && let Some(path) = &opts.screenshot {
             let image = renderer.gl().read_pixels_rgba(width, height)?;
-            screenshot::write_png(path, &image)?;
+            capture::write_png(path, &image)?;
             tracing::info!(
                 "wrote {}x{} screenshot to {}",
                 width,

@@ -8,6 +8,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 headless := "SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1"
 sortie := "./target/release/sortie"
+tools := "./target/release/sortie-tools"
 
 default:
     @just --list
@@ -26,22 +27,35 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo deny check
 
-# Reference screenshots on llvmpipe, desktop GL and GLES paths, into target/shots/.
+# Reference screenshots on llvmpipe: every verification scene through the
+# desktop GL and GLES paths (sortie-tools, offscreen target), plus a live
+# 1080p frame from the game binary with the profiler, into target/shots/.
 shots:
-    cargo build --release -p sortie-app
-    mkdir -p target/shots
-    {{headless}} {{sortie}} --gl desktop --frames 60 --screenshot target/shots/sky-llvmpipe-gl.png
-    {{headless}} {{sortie}} --gl es --frames 60 --screenshot target/shots/sky-llvmpipe-gles.png
-    {{headless}} {{sortie}} --gl desktop --size 1920x1080 --frames 60 --screenshot target/shots/sky-llvmpipe-gl-1080p.png
+    cargo build --release -p sortie-app -p sortie-tools
+    {{headless}} {{tools}} shots --gl desktop --out target/shots/llvmpipe-gl
+    {{headless}} {{tools}} shots --gl es --out target/shots/llvmpipe-gles
+    {{headless}} {{sortie}} --gl desktop --size 1920x1080 --time 2 --screenshot target/shots/game-llvmpipe-1080p.png
+
+# Compare every scene with tests/golden/ on llvmpipe (GL and GLES).
+golden:
+    cargo build --release -p sortie-tools
+    {{headless}} {{tools}} golden --gl desktop --out target/golden/gl
+    {{headless}} {{tools}} golden --gl es --out target/golden/gles
+
+# Re-render the golden images after an intentional visual change. Look at
+# them (and the diff against the old ones) before committing.
+golden-update:
+    cargo build --release -p sortie-tools
+    {{headless}} {{tools}} golden --gl desktop --update
 
 # Frame-cost benchmark (glFinish per frame, vsync off): llvmpipe GL and GLES,
 # plus the default hardware driver when a display is available.
-bench frames="600":
+bench frames="600" scene="lit-mesh":
     cargo build --release -p sortie-app
-    {{headless}} {{sortie}} --gl desktop --no-vsync --bench --frames {{frames}} 2>/dev/null
-    {{headless}} {{sortie}} --gl es --no-vsync --bench --frames {{frames}} 2>/dev/null
+    {{headless}} {{sortie}} --scene {{scene}} --gl desktop --no-vsync --bench --frames {{frames}} 2>/dev/null
+    {{headless}} {{sortie}} --scene {{scene}} --gl es --no-vsync --bench --frames {{frames}} 2>/dev/null
     if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then \
-        {{sortie}} --no-vsync --bench --frames {{frames}} 2>/dev/null; \
+        {{sortie}} --scene {{scene}} --no-vsync --bench --frames {{frames}} 2>/dev/null; \
     else \
         echo "bench: no display, skipping hardware run"; \
     fi
