@@ -1,6 +1,6 @@
 [package]
 name = "sortie-tools"
-description = "Sortie developer tools: headless screenshot harness and golden-image comparison."
+description = "Sortie developer tools: headless screenshot harness, golden-image comparison and the terrain generator."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,8 @@ path = "src/main.rs"
 sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-render.workspace = true
+sortie-terrain.workspace = true
+glam.workspace = true
 sdl2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -5,6 +5,8 @@
 //! * `golden` does the same and compares each image against the committed
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
 //! * `compare` compares two PNG files.
+//! * `terrain` runs the offline Vale terrain generator and can write a
+//!   shaded top-down preview of the result.
 //!
 //! Reference renderer: Mesa llvmpipe through SDL's offscreen driver
 //! (`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1`), which needs no
@@ -14,6 +16,7 @@
 
 mod args;
 mod harness;
+mod terrain;
 
 use std::process::ExitCode;
 
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Command::Shots(a) => shots(&a).map(|()| true),
         Command::Golden(a) => golden(&a),
         Command::Compare(a) => compare(&a),
+        Command::Terrain(a) => terrain::run(&a).map(|()| true),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,

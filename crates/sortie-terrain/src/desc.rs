@@ -1,0 +1,190 @@
+//! `terrain.ron`: what a terrain is made of and how it is coloured.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use glam::DVec2;
+use serde::{Deserialize, Serialize};
+
+use crate::error::TerrainError;
+use crate::heightfield::Heightfield;
+use crate::landuse::{LandUse, LandUseMap};
+
+/// Description of one terrain, read from `<dir>/terrain.ron`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerrainDesc {
+    /// Display name.
+    pub name: String,
+    /// Where the data came from and under what licence.
+    pub provenance: String,
+    /// Elevation raster.
+    pub heightfield: HeightfieldDesc,
+    /// Land-use raster file (8-bit greyscale PNG, see [`crate::landuse`]),
+    /// relative to the terrain directory.
+    pub land_use_file: String,
+    /// Elevation of the plain beyond the map edge, in metres. The edge of the
+    /// heightfield blends down to it, and the sky pass draws flat ground at
+    /// this level out to the horizon.
+    pub base_level_m: f64,
+    /// Width of the band along the map edge where colours blend into the
+    /// distant-plain albedo, in metres.
+    pub edge_blend_m: f64,
+    /// Theatre palette: how each land-use class looks.
+    pub palette: LandPalette,
+}
+
+/// The elevation raster.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeightfieldDesc {
+    /// 16-bit greyscale PNG, relative to the terrain directory.
+    pub file: String,
+    /// Distance between samples in metres.
+    pub spacing_m: f64,
+    /// Height of sample value 0, in metres.
+    pub min_m: f64,
+    /// Height of sample value 65535, in metres.
+    pub max_m: f64,
+}
+
+/// Appearance of one land-use class.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ClassStyle {
+    /// Base albedo, 8-bit sRGB, as seen from altitude.
+    pub albedo: [u8; 3],
+    /// Per-field tint spread (0 = every field identical), as a fraction of
+    /// the albedo applied across the 16 variants.
+    pub variation: f32,
+    /// Amplitude of fine within-field mottling in the macro texture.
+    pub mottle: f32,
+}
+
+/// Colours of every land-use class for one theatre.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandPalette {
+    /// Style per class. Every class must be present.
+    pub classes: BTreeMap<LandUse, ClassStyle>,
+    /// Albedo of the featureless plain beyond the map edge (8-bit sRGB).
+    pub distant_plain: [u8; 3],
+}
+
+impl LandPalette {
+    /// The style of `class`.
+    pub fn style(&self, class: LandUse) -> Option<&ClassStyle> {
+        self.classes.get(&class)
+    }
+
+    fn validate(&self) -> Result<(), TerrainError> {
+        for class in LandUse::ALL {
+            let Some(s) = self.classes.get(&class) else {
+                return Err(TerrainError::Invalid(format!(
+                    "palette has no style for {class:?}"
+                )));
+            };
+            if !(0.0..=1.0).contains(&s.variation) || !(0.0..=1.0).contains(&s.mottle) {
+                return Err(TerrainError::Invalid(format!(
+                    "palette style for {class:?} has out-of-range variation or mottle"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A loaded terrain: description, elevations and land use.
+#[derive(Debug, Clone)]
+pub struct Terrain {
+    /// The parsed description.
+    pub desc: TerrainDesc,
+    /// Directory it was loaded from.
+    pub dir: PathBuf,
+    /// Elevations.
+    pub heightfield: Heightfield,
+    /// Land use.
+    pub land_use: LandUseMap,
+}
+
+/// File name of the description inside a terrain directory.
+pub const DESC_FILE: &str = "terrain.ron";
+
+impl TerrainDesc {
+    /// Parses a description from RON text.
+    pub fn parse(text: &str, path: &Path) -> Result<Self, TerrainError> {
+        let desc: Self = ron::from_str(text).map_err(|e| TerrainError::Description {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        desc.palette.validate()?;
+        if !(desc.edge_blend_m >= 0.0 && desc.edge_blend_m.is_finite()) {
+            return Err(TerrainError::Invalid(format!(
+                "edge_blend_m {}",
+                desc.edge_blend_m
+            )));
+        }
+        Ok(desc)
+    }
+
+    /// Serialises to pretty RON.
+    pub fn to_ron(&self) -> Result<String, TerrainError> {
+        let config = ron::ser::PrettyConfig::new()
+            .depth_limit(4)
+            .struct_names(true)
+            .separate_tuple_members(false);
+        ron::ser::to_string_pretty(self, config).map_err(|e| TerrainError::Description {
+            path: PathBuf::from(DESC_FILE),
+            message: e.to_string(),
+        })
+    }
+}
+
+impl Terrain {
+    /// Loads `<dir>/terrain.ron` and the rasters it names. The map is
+    /// centred on the world origin.
+    pub fn load(dir: &Path) -> Result<Self, TerrainError> {
+        let desc_path = dir.join(DESC_FILE);
+        let text =
+            std::fs::read_to_string(&desc_path).map_err(|e| TerrainError::io(&desc_path, e))?;
+        let desc = TerrainDesc::parse(&text, &desc_path)?;
+        let h = &desc.heightfield;
+        let heightfield = Heightfield::load_png(
+            &dir.join(&h.file),
+            h.spacing_m,
+            DVec2::ZERO,
+            h.min_m,
+            h.max_m,
+        )?;
+        // Centre the map on the world origin.
+        let half = heightfield.extent_m() * 0.5;
+        let heightfield = heightfield.with_origin(DVec2::splat(-half));
+        let land_use = LandUseMap::load_png(&dir.join(&desc.land_use_file))?;
+        Self::from_parts(desc, dir.to_path_buf(), heightfield, land_use)
+    }
+
+    /// Assembles a terrain from already-loaded parts, checking that the
+    /// rasters fit together.
+    pub fn from_parts(
+        desc: TerrainDesc,
+        dir: PathBuf,
+        heightfield: Heightfield,
+        land_use: LandUseMap,
+    ) -> Result<Self, TerrainError> {
+        if !(heightfield.size() - 1).is_power_of_two() {
+            return Err(TerrainError::Invalid(format!(
+                "heightfield size {} is not 2^n + 1",
+                heightfield.size()
+            )));
+        }
+        if !land_use.size().is_multiple_of(heightfield.size() - 1) {
+            return Err(TerrainError::Invalid(format!(
+                "land-use size {} is not a multiple of the {} heightfield cells",
+                land_use.size(),
+                heightfield.size() - 1
+            )));
+        }
+        Ok(Self {
+            desc,
+            dir,
+            heightfield,
+            land_use,
+        })
+    }
+}

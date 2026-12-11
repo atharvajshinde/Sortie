@@ -216,6 +216,31 @@ Design in `docs/reference-notes/network.md`.
   `sortie-terrain` and `sortie-script` but no SDL, GL or audio, so it runs on a
   headless Pi. PLAN §3 layout unchanged. (M0, implemented in M10)
 
+## Terrain
+
+- **D-080: Terrain is generated offline and committed as data.** The Vale
+  generator (`sortie_terrain::generate`, run by `sortie-tools terrain`)
+  writes `data/terrain/vale/` once; the game only loads files. Players on
+  different versions therefore always share the same ground, and the
+  generator can change without silently changing a shipped map. (M2)
+- **D-081: The Vale map is 2049² heights at 20 m (40.96 km square)** stored
+  as 16-bit PNG over −20…600 m (9.5 mm steps), with a 4096² land-use map
+  (10 m texels, 4-bit class plus 4-bit field variant, 16 classes including
+  water). 20 m matches the LOD chunking (`32·2^6 + 1`) and keeps every
+  node's static vertex stream within the Potato budget. (M2)
+- **D-082: Fields are laid out in farm blocks.** A 1.5 km Voronoi diagram
+  of farms gives each block an orientation, elongation and field size;
+  fields are a low-jitter Voronoi in the farm's stretched frame, so they
+  come out as near-rectangular strips with consistent orientation inside a
+  farm, as in enclosed European farmland. Farm boundaries carry thick,
+  mostly continuous hedges; internal boundaries thinner, gappier ones.
+  Villages string out along the roads (ribbon development). A uniform
+  Voronoi was tried first and read as stained glass from altitude. (M2)
+- **D-083: Hydraulic erosion is the droplet model described by Beyer
+  (2015)**, implemented from the description, in grid-spacing units so the
+  parameters do not depend on map scale. The river bed is cut back in after
+  erosion so the water surface stays level. (M2)
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
@@ -228,6 +253,8 @@ Each crate added to the workspace, with its justification.
 | `tracing` 0.1 | all | Locked convention for logs. |
 | `tracing-subscriber` 0.3 (`fmt`, `env-filter`, `ansi`) | core | Formats `tracing` output and reads `RUST_LOG`; default features trimmed. |
 | `png` 0.18 | render | Reads and writes screenshots and golden images for the visual-verification loop. Pure Rust, small; `image` would pull many unused codecs. (Moved from app to render in M1, where capture now lives.) |
+| `serde` 1 (`derive`) | terrain (later sim, assets) | Locked decision (data files via `serde`). |
+| `ron` 0.12 | terrain | Locked decision for human-edited data files (`terrain.ron`). |
 | `glam` 0.34 | render (later sim, app) | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,

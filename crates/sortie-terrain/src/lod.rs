@@ -1,0 +1,1041 @@
+//! Terrain level of detail: a quadtree of fixed-size chunks drawn from
+//! static vertex buffers, with distance-based height morphing and skirts.
+//!
+//! # Scheme
+//!
+//! The heightfield (`2^n + 1` samples per side) is cut into square **nodes**
+//! of [`CHUNK_CELLS`] cells. Level 0 nodes sample every heightfield point;
+//! each coarser level doubles the node size and the sample stride, so every
+//! node has the same 33 x 33 vertex grid. The root covers the whole map.
+//!
+//! Selection follows the distance-range scheme of Strugar's CDLOD (2009): a
+//! node of level `L` is drawn where it lies beyond the range of level `L-1`
+//! but within the range of level `L`, and each quadrant can be handed to a
+//! finer child independently. Ranges double per level.
+//!
+//! Unlike CDLOD, heights are **baked into static vertex streams** (no vertex
+//! texture fetch, PLAN.md §5.3.3). Every vertex carries two heights: its own
+//! and the height of the next-coarser level's surface at the same point (its
+//! **morph target**). The vertex shader blends between them by camera
+//! distance, reaching the coarser surface exactly at the level's range. A
+//! node therefore turns into its parent's shape before the parent replaces
+//! it, which removes popping, and along a border with a coarser neighbour the
+//! fine side has already collapsed onto the coarse surface, which removes
+//! cracks. [`LodRanges::validate`] checks the distance conditions that make
+//! both guarantees hold; skirts hang below every quadrant edge to cover
+//! sub-centimetre rounding gaps.
+//!
+//! Every cell is split along its north-west to south-east diagonal, at every
+//! level, so a fully morphed fine cell lies exactly inside one coarse
+//! triangle.
+
+use glam::{DVec2, DVec3};
+
+use crate::heightfield::Heightfield;
+
+/// Cells per node side.
+pub const CHUNK_CELLS: u32 = 32;
+/// Vertices per node side.
+pub const CHUNK_VERTS: u32 = CHUNK_CELLS + 1;
+/// Grid vertices per node (without skirts).
+const GRID_VERTS: u32 = CHUNK_VERTS * CHUNK_VERTS;
+/// Skirt lines: the four node edges plus the middle row and column, which
+/// border the quadrants.
+const SKIRT_LINES: u32 = 6;
+/// Vertices per node including skirts.
+pub const NODE_VERTS: u32 = GRID_VERTS + SKIRT_LINES * CHUNK_VERTS;
+/// Half a node side, in cells: one quadrant.
+const HALF: u32 = CHUNK_CELLS / 2;
+
+/// Skirt line indices.
+const LINE_NORTH: u32 = 0;
+const LINE_SOUTH: u32 = 1;
+const LINE_WEST: u32 = 2;
+const LINE_EAST: u32 = 3;
+const LINE_MID_ROW: u32 = 4;
+const LINE_MID_COL: u32 = 5;
+
+/// Quadrants in ring order (north-west, north-east, south-east, south-west)
+/// as `(qx, qz)` offsets. Ring order makes any run of neighbouring quadrants
+/// contiguous in the index buffer (which repeats the first quadrant at the
+/// end).
+pub const QUADRANTS: [(u32, u32); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
+
+/// One vertex of the shared node grid: grid X, grid Z (0..=32) and a skirt
+/// flag (1 for skirt vertices).
+pub type GridVertex = [u8; 4];
+
+/// Topology shared by every node: grid vertices and the index buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkGrid {
+    /// [`NODE_VERTS`] grid vertices.
+    pub vertices: Vec<GridVertex>,
+    /// Triangle-list indices: quadrants in ring order, then the first
+    /// quadrant again, each block [`ChunkGrid::QUADRANT_INDICES`] long.
+    pub indices: Vec<u16>,
+}
+
+impl ChunkGrid {
+    /// Indices per quadrant block: surface plus four skirts.
+    pub const QUADRANT_INDICES: usize = (HALF * HALF * 6 + 4 * HALF * 6) as usize;
+
+    /// Builds the shared grid.
+    pub fn new() -> Self {
+        let mut vertices = Vec::with_capacity(NODE_VERTS as usize);
+        for j in 0..CHUNK_VERTS {
+            for i in 0..CHUNK_VERTS {
+                vertices.push([i as u8, j as u8, 0, 0]);
+            }
+        }
+        for line in 0..SKIRT_LINES {
+            for t in 0..CHUNK_VERTS {
+                let (i, j) = skirt_line_position(line, t);
+                vertices.push([i as u8, j as u8, 1, 0]);
+            }
+        }
+        let mut blocks: Vec<Vec<u16>> = QUADRANTS
+            .iter()
+            .map(|&(qx, qz)| quadrant_indices(qx, qz))
+            .collect();
+        let first = blocks[0].clone();
+        blocks.push(first);
+        Self {
+            vertices,
+            indices: blocks.concat(),
+        }
+    }
+}
+
+impl Default for ChunkGrid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Grid position of point `t` along skirt line `line`.
+fn skirt_line_position(line: u32, t: u32) -> (u32, u32) {
+    match line {
+        LINE_NORTH => (t, 0),
+        LINE_SOUTH => (t, CHUNK_CELLS),
+        LINE_WEST => (0, t),
+        LINE_EAST => (CHUNK_CELLS, t),
+        LINE_MID_ROW => (t, HALF),
+        _ => (HALF, t),
+    }
+}
+
+fn grid_index(i: u32, j: u32) -> u16 {
+    (j * CHUNK_VERTS + i) as u16
+}
+
+fn skirt_index(line: u32, t: u32) -> u16 {
+    (GRID_VERTS + line * CHUNK_VERTS + t) as u16
+}
+
+fn quadrant_indices(qx: u32, qz: u32) -> Vec<u16> {
+    let (i0, j0) = (qx * HALF, qz * HALF);
+    let mut out = Vec::with_capacity(ChunkGrid::QUADRANT_INDICES);
+    for j in j0..j0 + HALF {
+        for i in i0..i0 + HALF {
+            let a = grid_index(i, j);
+            let b = grid_index(i + 1, j);
+            let c = grid_index(i, j + 1);
+            let d = grid_index(i + 1, j + 1);
+            // Counter-clockwise seen from above, split along a-d (NW-SE).
+            out.extend_from_slice(&[a, c, d, a, d, b]);
+        }
+    }
+    // Skirts: for an edge walked a -> b with "outward x down" pointing away
+    // from the quadrant, triangles (a, b, b') and (a, b', a') face outwards.
+    let north = if qz == 0 { LINE_NORTH } else { LINE_MID_ROW };
+    let south = if qz == 0 { LINE_MID_ROW } else { LINE_SOUTH };
+    let west = if qx == 0 { LINE_WEST } else { LINE_MID_COL };
+    let east = if qx == 0 { LINE_MID_COL } else { LINE_EAST };
+    let mut skirt = |a: (u16, u16), b: (u16, u16)| {
+        // (grid index, skirt index) pairs.
+        out.extend_from_slice(&[a.0, b.0, b.1, a.0, b.1, a.1]);
+    };
+    for k in 0..HALF {
+        // North edge, walked towards +X (outward is -Z).
+        let (ia, ib) = (i0 + k, i0 + k + 1);
+        skirt(
+            (grid_index(ia, j0), skirt_index(north, ia)),
+            (grid_index(ib, j0), skirt_index(north, ib)),
+        );
+        // South edge, walked towards -X (outward is +Z).
+        let (ia, ib) = (i0 + k + 1, i0 + k);
+        let js = j0 + HALF;
+        skirt(
+            (grid_index(ia, js), skirt_index(south, ia)),
+            (grid_index(ib, js), skirt_index(south, ib)),
+        );
+        // West edge, walked towards -Z (outward is -X).
+        let (ja, jb) = (j0 + k + 1, j0 + k);
+        skirt(
+            (grid_index(i0, ja), skirt_index(west, ja)),
+            (grid_index(i0, jb), skirt_index(west, jb)),
+        );
+        // East edge, walked towards +Z (outward is +X).
+        let (ja, jb) = (j0 + k, j0 + k + 1);
+        let ie = i0 + HALF;
+        skirt(
+            (grid_index(ie, ja), skirt_index(east, ja)),
+            (grid_index(ie, jb), skirt_index(east, jb)),
+        );
+    }
+    out
+}
+
+/// Precomputed per-node facts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NodeInfo {
+    /// Lowest vertex height in metres.
+    pub min_h_m: f32,
+    /// Highest vertex height in metres.
+    pub max_h_m: f32,
+    /// Largest difference between a vertex's height and its morph target,
+    /// in metres (how far the node's shape moves while morphing).
+    pub max_morph_m: f32,
+}
+
+/// An axis-aligned world-space box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aabb {
+    /// Minimum corner.
+    pub min: DVec3,
+    /// Maximum corner.
+    pub max: DVec3,
+}
+
+impl Aabb {
+    /// Distance from `p` to the box (zero inside).
+    pub fn distance_to(&self, p: DVec3) -> f64 {
+        let d = (self.min - p).max(p - self.max).max(DVec3::ZERO);
+        d.length()
+    }
+
+    /// Length of the box diagonal.
+    pub fn diagonal(&self) -> f64 {
+        (self.max - self.min).length()
+    }
+}
+
+/// The node quadtree over one heightfield.
+#[derive(Debug, Clone)]
+pub struct LodTree {
+    levels: u32,
+    origin_m: DVec2,
+    spacing_m: f64,
+    min_m: f64,
+    quantum_m: f64,
+    /// Index of the first node of each level in [`Self::nodes`].
+    level_base: Vec<usize>,
+    nodes: Vec<NodeInfo>,
+    /// Heights and morph targets, [`NODE_VERTS`] pairs per node, node order.
+    heights: Vec<[u16; 2]>,
+}
+
+impl LodTree {
+    /// Builds the tree and every node's vertex heights. The heightfield must
+    /// have `32 * 2^k + 1` samples per side.
+    pub fn build(hf: &Heightfield) -> Option<Self> {
+        let cells = hf.size() - 1;
+        if cells < CHUNK_CELLS || !cells.is_power_of_two() {
+            return None;
+        }
+        let levels = (cells / CHUNK_CELLS).trailing_zeros() + 1;
+        let mut level_base = Vec::with_capacity(levels as usize);
+        let mut count = 0usize;
+        for level in 0..levels {
+            level_base.push(count);
+            let n = (cells / (CHUNK_CELLS << level)) as usize;
+            count += n * n;
+        }
+        let mut nodes = Vec::with_capacity(count);
+        let mut heights = Vec::with_capacity(count * NODE_VERTS as usize);
+        let mut scratch = Vec::with_capacity(NODE_VERTS as usize);
+        for level in 0..levels {
+            let n = cells / (CHUNK_CELLS << level);
+            for iz in 0..n {
+                for ix in 0..n {
+                    let info = node_heights(hf, levels, level, ix, iz, &mut scratch);
+                    nodes.push(info);
+                    heights.extend_from_slice(&scratch);
+                }
+            }
+        }
+        Some(Self {
+            levels,
+            origin_m: hf.origin_m(),
+            spacing_m: hf.spacing_m(),
+            min_m: hf.min_m(),
+            quantum_m: hf.quantum_m(),
+            level_base,
+            nodes,
+            heights,
+        })
+    }
+
+    /// Number of levels; the root is level `levels() - 1`.
+    pub fn levels(&self) -> u32 {
+        self.levels
+    }
+
+    /// The root level.
+    pub fn root_level(&self) -> u32 {
+        self.levels - 1
+    }
+
+    /// Nodes per side at `level`.
+    pub fn nodes_per_side(&self, level: u32) -> u32 {
+        1 << (self.root_level() - level)
+    }
+
+    /// Total number of nodes over all levels.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Flat index of node `(level, ix, iz)` (also its vertex block number).
+    pub fn node_index(&self, level: u32, ix: u32, iz: u32) -> usize {
+        self.level_base[level as usize] + (iz * self.nodes_per_side(level) + ix) as usize
+    }
+
+    /// Facts about a node.
+    pub fn node(&self, level: u32, ix: u32, iz: u32) -> &NodeInfo {
+        &self.nodes[self.node_index(level, ix, iz)]
+    }
+
+    /// Height and morph-target pairs for every node, [`NODE_VERTS`] per node
+    /// in [`Self::node_index`] order: the GPU vertex stream.
+    pub fn vertex_heights(&self) -> &[[u16; 2]] {
+        &self.heights
+    }
+
+    /// Cell size at `level` in metres.
+    pub fn cell_size_m(&self, level: u32) -> f64 {
+        self.spacing_m * f64::from(1u32 << level)
+    }
+
+    /// Node side length at `level` in metres.
+    pub fn node_size_m(&self, level: u32) -> f64 {
+        self.cell_size_m(level) * f64::from(CHUNK_CELLS)
+    }
+
+    /// World X/Z of node `(level, ix, iz)`'s north-west corner.
+    pub fn node_origin(&self, level: u32, ix: u32, iz: u32) -> DVec2 {
+        self.origin_m + DVec2::new(f64::from(ix), f64::from(iz)) * self.node_size_m(level)
+    }
+
+    /// World bounds of a node.
+    pub fn node_bounds(&self, level: u32, ix: u32, iz: u32) -> Aabb {
+        let o = self.node_origin(level, ix, iz);
+        let s = self.node_size_m(level);
+        let n = self.node(level, ix, iz);
+        Aabb {
+            min: DVec3::new(o.x, f64::from(n.min_h_m), o.y),
+            max: DVec3::new(o.x + s, f64::from(n.max_h_m), o.y + s),
+        }
+    }
+
+    /// Bounds of quadrant `q` (ring order) of a node. Uses the node's
+    /// height range, which contains the quadrant's.
+    fn quadrant_bounds(&self, level: u32, ix: u32, iz: u32, q: usize) -> Aabb {
+        let mut b = self.node_bounds(level, ix, iz);
+        let half = self.node_size_m(level) * 0.5;
+        let (qx, qz) = QUADRANTS[q];
+        b.min.x += f64::from(qx) * half;
+        b.min.z += f64::from(qz) * half;
+        b.max.x = b.min.x + half;
+        b.max.z = b.min.z + half;
+        b
+    }
+
+    /// Height of the quantisation zero, in metres.
+    pub fn height_offset_m(&self) -> f64 {
+        self.min_m
+    }
+
+    /// Metres per height step.
+    pub fn height_quantum_m(&self) -> f64 {
+        self.quantum_m
+    }
+
+    /// Selects the nodes to draw for a camera at `camera` (world metres),
+    /// appending them to `out` (cleared first). `visible` decides whether a
+    /// box can be seen (frustum culling); boxes it rejects are skipped.
+    pub fn select(
+        &self,
+        camera: DVec3,
+        ranges: &LodRanges,
+        visible: &mut dyn FnMut(&Aabb) -> bool,
+        out: &mut Vec<ChunkDraw>,
+    ) {
+        out.clear();
+        let root = self.root_level();
+        // The root's range is unbounded, so the whole map is always covered.
+        self.select_node(root, 0, 0, camera, ranges, visible, out);
+    }
+
+    /// Returns true when the node's area has been handled (drawn or culled),
+    /// false when it lies beyond this level's range and the parent must draw
+    /// it.
+    #[allow(clippy::too_many_arguments)]
+    fn select_node(
+        &self,
+        level: u32,
+        ix: u32,
+        iz: u32,
+        camera: DVec3,
+        ranges: &LodRanges,
+        visible: &mut dyn FnMut(&Aabb) -> bool,
+        out: &mut Vec<ChunkDraw>,
+    ) -> bool {
+        let bounds = self.node_bounds(level, ix, iz);
+        let dist = bounds.distance_to(camera);
+        if dist > ranges.range_m(level) {
+            return false;
+        }
+        if !visible(&bounds) {
+            return true;
+        }
+        let finest = ranges.finest_level().min(self.root_level());
+        if level <= finest || dist > ranges.range_m(level - 1) {
+            out.push(ChunkDraw {
+                level,
+                ix,
+                iz,
+                quadrants: ChunkDraw::ALL_QUADRANTS,
+            });
+            return true;
+        }
+        let mut own = 0u8;
+        for (q, &(qx, qz)) in QUADRANTS.iter().enumerate() {
+            let handled = self.select_node(
+                level - 1,
+                ix * 2 + qx,
+                iz * 2 + qz,
+                camera,
+                ranges,
+                visible,
+                out,
+            );
+            if !handled && visible(&self.quadrant_bounds(level, ix, iz, q)) {
+                own |= 1 << q;
+            }
+        }
+        if own != 0 {
+            out.push(ChunkDraw {
+                level,
+                ix,
+                iz,
+                quadrants: own,
+            });
+        }
+        true
+    }
+
+    /// The height a drawn node shows at world X/Z for a camera at `camera`,
+    /// computed exactly as the vertex shader does (morph by vertex distance,
+    /// then interpolation on the node's triangles). For tests and tools.
+    pub fn rendered_height(
+        &self,
+        draw: &ChunkDraw,
+        ranges: &LodRanges,
+        camera: DVec3,
+        x: f64,
+        z: f64,
+    ) -> f64 {
+        let level = draw.level;
+        let o = self.node_origin(level, draw.ix, draw.iz);
+        let cell = self.cell_size_m(level);
+        let gx = ((x - o.x) / cell).clamp(0.0, f64::from(CHUNK_CELLS));
+        let gz = ((z - o.y) / cell).clamp(0.0, f64::from(CHUNK_CELLS));
+        let i = gx.floor().min(f64::from(CHUNK_CELLS - 1));
+        let j = gz.floor().min(f64::from(CHUNK_CELLS - 1));
+        let (u, v) = (gx - i, gz - j);
+        let (i, j) = (i as u32, j as u32);
+        let base = self.node_index(level, draw.ix, draw.iz) * NODE_VERTS as usize;
+        let h = |ii: u32, jj: u32| {
+            let [q, qm] = self.heights[base + (jj * CHUNK_VERTS + ii) as usize];
+            let h0 = self.min_m + f64::from(q) * self.quantum_m;
+            let hm = self.min_m + f64::from(qm) * self.quantum_m;
+            let p = DVec3::new(o.x + f64::from(ii) * cell, h0, o.y + f64::from(jj) * cell);
+            let m = ranges.morph(level, p.distance(camera));
+            h0 + (hm - h0) * m
+        };
+        let (ha, hb, hc, hd) = (h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1));
+        if u >= v {
+            ha + (hb - ha) * u + (hd - hb) * v
+        } else {
+            ha + (hc - ha) * v + (hd - hc) * u
+        }
+    }
+}
+
+/// Builds one node's height pairs into `out` and returns its facts.
+fn node_heights(
+    hf: &Heightfield,
+    levels: u32,
+    level: u32,
+    ix: u32,
+    iz: u32,
+    out: &mut Vec<[u16; 2]>,
+) -> NodeInfo {
+    out.clear();
+    let stride = 1i64 << level;
+    let x0 = i64::from(ix * CHUNK_CELLS) * stride;
+    let z0 = i64::from(iz * CHUNK_CELLS) * stride;
+    let q = |i: i64, j: i64| hf.sample(x0 + i * stride, z0 + j * stride);
+    let avg = |a: u16, b: u16| ((u32::from(a) + u32::from(b)).div_ceil(2)) as u16;
+    let is_root = level + 1 == levels;
+    let (mut lo, mut hi, mut morph) = (u16::MAX, 0u16, 0u16);
+    for j in 0..i64::from(CHUNK_VERTS) {
+        for i in 0..i64::from(CHUNK_VERTS) {
+            let h = q(i, j);
+            // The coarser level's surface at this vertex: the vertex itself
+            // where it survives, else the midpoint of the coarse edge or
+            // NW-SE diagonal it lies on.
+            let target = if is_root {
+                h
+            } else {
+                match (i % 2 == 1, j % 2 == 1) {
+                    (false, false) => h,
+                    (true, false) => avg(q(i - 1, j), q(i + 1, j)),
+                    (false, true) => avg(q(i, j - 1), q(i, j + 1)),
+                    (true, true) => avg(q(i - 1, j - 1), q(i + 1, j + 1)),
+                }
+            };
+            lo = lo.min(h);
+            hi = hi.max(h);
+            morph = morph.max(h.abs_diff(target));
+            out.push([h, target]);
+        }
+    }
+    for line in 0..SKIRT_LINES {
+        for t in 0..CHUNK_VERTS {
+            let (i, j) = skirt_line_position(line, t);
+            out.push(out[(j * CHUNK_VERTS + i) as usize]);
+        }
+    }
+    NodeInfo {
+        min_h_m: hf.dequantise(lo) as f32,
+        max_h_m: hf.dequantise(hi) as f32,
+        max_morph_m: (f64::from(morph) * hf.quantum_m()) as f32,
+    }
+}
+
+/// One node to draw, with the quadrants it covers itself (the rest are
+/// covered by finer children or culled).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkDraw {
+    /// Level.
+    pub level: u32,
+    /// Node column.
+    pub ix: u32,
+    /// Node row.
+    pub iz: u32,
+    /// Bit `q` set when quadrant `q` (ring order, [`QUADRANTS`]) is drawn.
+    pub quadrants: u8,
+}
+
+impl ChunkDraw {
+    /// Mask with every quadrant set.
+    pub const ALL_QUADRANTS: u8 = 0b1111;
+
+    /// Index ranges to draw, as `(first quadrant block, block count)` pairs
+    /// into [`ChunkGrid::indices`]. Runs of ring-adjacent quadrants are
+    /// merged (the buffer repeats block 0 after block 3), so most masks need
+    /// one draw and only diagonal pairs need two.
+    pub fn runs(&self) -> impl Iterator<Item = (usize, usize)> {
+        let m = self.quadrants & 0b1111;
+        let mut runs = [(0usize, 0usize); 2];
+        let mut n = 0;
+        if m == 0b1111 {
+            runs[0] = (0, 4);
+            n = 1;
+        } else if m != 0 {
+            // Start each run at a set quadrant whose ring predecessor is
+            // clear; with at most three set there is always such a start.
+            for start in 0..4 {
+                let prev = (start + 3) % 4;
+                if m & (1 << start) != 0 && m & (1 << prev) == 0 {
+                    let mut len = 0;
+                    while len < 4 && m & (1 << ((start + len) % 4)) != 0 {
+                        len += 1;
+                    }
+                    runs[n] = (start, len);
+                    n += 1;
+                }
+            }
+        }
+        runs.into_iter().take(n)
+    }
+
+    /// True if the point at world X/Z lies in a quadrant this draw covers.
+    pub fn covers(&self, tree: &LodTree, x: f64, z: f64) -> bool {
+        let o = tree.node_origin(self.level, self.ix, self.iz);
+        let s = tree.node_size_m(self.level);
+        let (fx, fz) = ((x - o.x) / s, (z - o.y) / s);
+        if !(0.0..1.0).contains(&fx) || !(0.0..1.0).contains(&fz) {
+            return false;
+        }
+        let q = QUADRANTS
+            .iter()
+            .position(|&(qx, qz)| (fx >= 0.5) == (qx == 1) && (fz >= 0.5) == (qz == 1))
+            .unwrap_or(0);
+        self.quadrants & (1 << q) != 0
+    }
+}
+
+/// Distance ranges and morph zones per level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LodRanges {
+    finest: u32,
+    range: Vec<f64>,
+    morph_start: Vec<f64>,
+}
+
+/// Tunables for [`LodRanges`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LodSettings {
+    /// Finest level drawn (0 = full heightfield resolution).
+    pub finest_level: u32,
+    /// Range of the finest level in metres; each coarser level doubles it.
+    pub finest_range_m: f64,
+    /// Where morphing starts within each level's band, as a fraction from
+    /// the previous range to this one (0.7 = the last 30 %).
+    pub morph_start_ratio: f64,
+}
+
+impl LodRanges {
+    /// Ranges for `levels` levels.
+    pub fn new(levels: u32, s: &LodSettings) -> Self {
+        let finest = s.finest_level.min(levels.saturating_sub(1));
+        let mut range = Vec::with_capacity(levels as usize);
+        let mut morph_start = Vec::with_capacity(levels as usize);
+        for level in 0..levels {
+            let r = if level + 1 == levels {
+                f64::INFINITY
+            } else if level <= finest {
+                s.finest_range_m
+            } else {
+                s.finest_range_m * f64::from(1u32 << (level - finest))
+            };
+            let prev = if level <= finest {
+                0.0
+            } else {
+                range[level as usize - 1]
+            };
+            range.push(r);
+            morph_start.push(prev + (r - prev) * s.morph_start_ratio);
+        }
+        Self {
+            finest,
+            range,
+            morph_start,
+        }
+    }
+
+    /// Finest level drawn.
+    pub fn finest_level(&self) -> u32 {
+        self.finest
+    }
+
+    /// Range of `level` in metres (infinite for the root).
+    pub fn range_m(&self, level: u32) -> f64 {
+        self.range[level as usize]
+    }
+
+    /// Morph zone of `level`: `(start, end)` in metres. Infinite for the
+    /// root, which has nothing to morph into.
+    pub fn morph_zone_m(&self, level: u32) -> (f64, f64) {
+        (self.morph_start[level as usize], self.range[level as usize])
+    }
+
+    /// Morph factor of a vertex of `level` at `distance_m` from the camera:
+    /// 0 = own height, 1 = coarser level's surface.
+    pub fn morph(&self, level: u32, distance_m: f64) -> f64 {
+        let (start, end) = self.morph_zone_m(level);
+        if !end.is_finite() {
+            return 0.0;
+        }
+        ((distance_m - start) / (end - start)).clamp(0.0, 1.0)
+    }
+
+    /// Checks the distance conditions behind the no-crack, no-pop guarantee
+    /// for every level of `tree`: a node of level `L` reaches at most one
+    /// node diagonal beyond `range(L)`, and that distance must still lie
+    /// before level `L+1` starts morphing. This also keeps neighbouring
+    /// levels within one of each other.
+    pub fn validate(&self, tree: &LodTree) -> Result<(), String> {
+        for level in self.finest..tree.root_level() {
+            let n = tree.nodes_per_side(level);
+            let mut diag: f64 = 0.0;
+            for iz in 0..n {
+                for ix in 0..n {
+                    diag = diag.max(tree.node_bounds(level, ix, iz).diagonal());
+                }
+            }
+            let reach = self.range[level as usize] + diag;
+            let next_start = self.morph_start[level as usize + 1];
+            if reach > next_start {
+                return Err(format!(
+                    "level {level}: nodes reach {reach:.0} m but level {} starts morphing at {next_start:.0} m; raise the finest range",
+                    level + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::Fractal;
+
+    /// A 257 x 257 hilly test heightfield (4 levels), 20 m spacing.
+    fn hills() -> Heightfield {
+        let n = 257u32;
+        let f = Fractal::fbm(5);
+        let h: Vec<f32> = (0..n * n)
+            .map(|k| {
+                let (x, z) = (f64::from(k % n), f64::from(k / n));
+                150.0 + 120.0 * f.sample(4, x / 40.0, z / 40.0)
+            })
+            .collect();
+        Heightfield::from_heights(n, 20.0, DVec2::splat(-2560.0), 0.0, 400.0, &h).expect("valid")
+    }
+
+    fn settings() -> LodSettings {
+        LodSettings {
+            finest_level: 0,
+            finest_range_m: 1400.0,
+            morph_start_ratio: 0.7,
+        }
+    }
+
+    #[test]
+    fn grid_topology() {
+        let g = ChunkGrid::new();
+        assert_eq!(g.vertices.len(), NODE_VERTS as usize);
+        assert_eq!(g.indices.len(), 5 * ChunkGrid::QUADRANT_INDICES);
+        assert!(g.indices.iter().all(|&i| u32::from(i) < NODE_VERTS));
+        // The repeated block equals the first.
+        let q = ChunkGrid::QUADRANT_INDICES;
+        assert_eq!(g.indices[..q], g.indices[4 * q..]);
+    }
+
+    #[test]
+    fn surface_faces_up_and_skirts_face_out_of_their_quadrant() {
+        let g = ChunkGrid::new();
+        let pos = |k: u16| {
+            let v = g.vertices[k as usize];
+            DVec3::new(f64::from(v[0]), -f64::from(v[2]), f64::from(v[1]))
+        };
+        let q = ChunkGrid::QUADRANT_INDICES;
+        for (block, &(qx, qz)) in QUADRANTS.iter().enumerate() {
+            let centre = DVec3::new(
+                (f64::from(qx) + 0.5) * f64::from(HALF),
+                0.0,
+                (f64::from(qz) + 0.5) * f64::from(HALF),
+            );
+            for tri in g.indices[block * q..(block + 1) * q].as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(pos);
+                let n = (b - a).cross(c - a);
+                let skirt = tri.iter().any(|&k| g.vertices[k as usize][2] == 1);
+                if skirt {
+                    // Outward: away from the quadrant centre, horizontal.
+                    let mid = (a + b + c) / 3.0;
+                    let out = DVec3::new(mid.x - centre.x, 0.0, mid.z - centre.z);
+                    assert!(n.dot(out) > 0.0, "skirt faces inwards in quadrant {block}");
+                    assert!(n.y.abs() < 1e-9);
+                } else {
+                    assert!(n.y > 0.0, "surface triangle faces down");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tree_shape_and_morph_targets() {
+        let hf = hills();
+        let tree = LodTree::build(&hf).expect("valid size");
+        assert_eq!(tree.levels(), 4);
+        assert_eq!(tree.node_count(), 64 + 16 + 4 + 1);
+        assert_eq!(
+            tree.vertex_heights().len(),
+            tree.node_count() * NODE_VERTS as usize
+        );
+        // Level 0 vertices sample the heightfield directly; even vertices
+        // are their own morph target.
+        let block = &tree.vertex_heights()[tree.node_index(0, 2, 3) * NODE_VERTS as usize..];
+        let v = block[(4 * CHUNK_VERTS + 6) as usize];
+        assert_eq!(v[0], hf.sample(2 * 32 + 6, 3 * 32 + 4));
+        assert_eq!(v[0], v[1]);
+        // The root does not morph.
+        let root = tree.node(3, 0, 0);
+        assert_eq!(root.max_morph_m, 0.0);
+        assert!(tree.node(0, 0, 0).max_morph_m > 0.0);
+        // Skirt vertices copy their edge vertex.
+        let skirt = block[(GRID_VERTS + LINE_EAST * CHUNK_VERTS + 7) as usize];
+        assert_eq!(skirt, block[(7 * CHUNK_VERTS + 32) as usize]);
+        // Bounds contain every vertex.
+        for (k, info) in tree.nodes.iter().enumerate() {
+            let hs = &tree.vertex_heights()[k * NODE_VERTS as usize..(k + 1) * NODE_VERTS as usize];
+            for &[h, _] in hs {
+                let m = hf.dequantise(h) as f32;
+                assert!(m >= info.min_h_m - 1e-3 && m <= info.max_h_m + 1e-3);
+            }
+        }
+        assert!(
+            LodTree::build(
+                &Heightfield::from_heights(5, 1.0, DVec2::ZERO, 0.0, 1.0, &[0.0; 25])
+                    .expect("valid")
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn morph_ranges() {
+        let r = LodRanges::new(4, &settings());
+        assert_eq!(r.range_m(0), 1400.0);
+        assert_eq!(r.range_m(2), 5600.0);
+        assert!(r.range_m(3).is_infinite());
+        assert_eq!(r.morph(0, 0.0), 0.0);
+        // The zone starts at 0.7 * 1400 = 980 m.
+        assert_eq!(r.morph(0, 979.0), 0.0);
+        assert!((r.morph(0, 1190.0) - 0.5).abs() < 1e-9);
+        assert_eq!(r.morph(0, 1400.0), 1.0);
+        assert_eq!(r.morph(3, 1e9), 0.0);
+        let coarse = LodRanges::new(
+            4,
+            &LodSettings {
+                finest_level: 1,
+                ..settings()
+            },
+        );
+        assert_eq!(coarse.range_m(0), 1400.0);
+        assert_eq!(coarse.range_m(1), 1400.0);
+        assert_eq!(coarse.range_m(2), 2800.0);
+    }
+
+    #[test]
+    fn validation_rejects_short_ranges() {
+        let tree = LodTree::build(&hills()).expect("valid");
+        assert!(LodRanges::new(4, &settings()).validate(&tree).is_ok());
+        let short = LodSettings {
+            finest_range_m: 600.0,
+            ..settings()
+        };
+        assert!(LodRanges::new(4, &short).validate(&tree).is_err());
+    }
+
+    #[test]
+    fn runs_merge_ring_neighbours() {
+        let runs = |m: u8| {
+            ChunkDraw {
+                level: 0,
+                ix: 0,
+                iz: 0,
+                quadrants: m,
+            }
+            .runs()
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(0b1111), vec![(0, 4)]);
+        assert_eq!(runs(0b0001), vec![(0, 1)]);
+        assert_eq!(runs(0b0011), vec![(0, 2)]);
+        assert_eq!(runs(0b1001), vec![(3, 2)]);
+        assert_eq!(runs(0b1101), vec![(2, 3)]);
+        assert_eq!(runs(0b0101), vec![(0, 1), (2, 1)]);
+        assert_eq!(runs(0), vec![]);
+    }
+
+    /// Every point of the map is covered by exactly one drawn quadrant.
+    fn assert_partition(tree: &LodTree, draws: &[ChunkDraw]) {
+        let n = 64;
+        let ext = tree.node_size_m(tree.root_level());
+        for a in 0..n {
+            for b in 0..n {
+                let x = tree.origin_m.x + (f64::from(a) + 0.37) / f64::from(n) * ext;
+                let z = tree.origin_m.y + (f64::from(b) + 0.61) / f64::from(n) * ext;
+                let c = draws.iter().filter(|d| d.covers(tree, x, z)).count();
+                assert_eq!(c, 1, "point {x},{z} covered {c} times");
+            }
+        }
+    }
+
+    fn cameras() -> Vec<DVec3> {
+        vec![
+            DVec3::new(0.0, 300.0, 0.0),
+            DVec3::new(-2400.0, 180.0, 1900.0),
+            DVec3::new(900.0, 2500.0, -700.0),
+            DVec3::new(5000.0, 400.0, 0.0),
+            DVec3::new(-1234.5, 260.0, -2020.25),
+        ]
+    }
+
+    #[test]
+    fn selection_partitions_the_map() {
+        let tree = LodTree::build(&hills()).expect("valid");
+        let ranges = LodRanges::new(tree.levels(), &settings());
+        let mut draws = Vec::new();
+        for cam in cameras() {
+            tree.select(cam, &ranges, &mut |_| true, &mut draws);
+            assert!(!draws.is_empty());
+            assert_partition(&tree, &draws);
+            // Near the camera the finest level is used.
+            let below = draws.iter().find(|d| {
+                d.covers(
+                    &tree,
+                    cam.x.clamp(-2559.0, 2559.0),
+                    cam.z.clamp(-2559.0, 2559.0),
+                )
+            });
+            if cam.y < 1000.0 && cam.x.abs() < 2560.0 {
+                assert_eq!(below.map(|d| d.level), Some(0));
+            }
+        }
+    }
+
+    #[test]
+    fn culling_skips_invisible_boxes() {
+        let tree = LodTree::build(&hills()).expect("valid");
+        let ranges = LodRanges::new(tree.levels(), &settings());
+        let mut all = Vec::new();
+        let mut east = Vec::new();
+        let cam = DVec3::new(0.0, 300.0, 0.0);
+        tree.select(cam, &ranges, &mut |_| true, &mut all);
+        tree.select(cam, &ranges, &mut |b| b.max.x > 0.0, &mut east);
+        assert!(east.len() < all.len());
+        for d in &east {
+            let o = tree.node_origin(d.level, d.ix, d.iz);
+            assert!(o.x + tree.node_size_m(d.level) > 0.0);
+        }
+    }
+
+    /// The rendered surface on both sides of every border between drawn
+    /// regions agrees (no cracks), for several cameras.
+    #[test]
+    fn borders_are_watertight() {
+        let hf = hills();
+        let tree = LodTree::build(&hf).expect("valid");
+        let ranges = LodRanges::new(tree.levels(), &settings());
+        let tol = 2.0 * tree.height_quantum_m() + 1e-6;
+        let mut draws = Vec::new();
+        for cam in cameras() {
+            tree.select(cam, &ranges, &mut |_| true, &mut draws);
+            let mut worst: f64 = 0.0;
+            let mut level_gap = 0;
+            // Walk every quadrant border; sample points just either side.
+            for d in &draws {
+                let o = tree.node_origin(d.level, d.ix, d.iz);
+                let s = tree.node_size_m(d.level);
+                let step = tree.cell_size_m(0) * 0.5;
+                let steps = (s / step) as u32;
+                for k in 0..=steps {
+                    let t = f64::from(k) * step;
+                    for (x, z, nx, nz) in [
+                        (o.x + t, o.y, 0.0, -1.0),
+                        (o.x + t, o.y + s, 0.0, 1.0),
+                        (o.x, o.y + t, -1.0, 0.0),
+                        (o.x + s, o.y + t, 1.0, 0.0),
+                        (o.x + t, o.y + s * 0.5, 0.0, 1.0),
+                        (o.x + s * 0.5, o.y + t, 1.0, 0.0),
+                    ] {
+                        let eps = 1e-4;
+                        let (xi, zi) = (x - nx * eps, z - nz * eps);
+                        let (xo, zo) = (x + nx * eps, z + nz * eps);
+                        let inside = draws.iter().find(|e| e.covers(&tree, xi, zi));
+                        let outside = draws.iter().find(|e| e.covers(&tree, xo, zo));
+                        let (Some(a), Some(b)) = (inside, outside) else {
+                            continue;
+                        };
+                        if a == b {
+                            continue;
+                        }
+                        level_gap = level_gap.max(a.level.abs_diff(b.level));
+                        let ha = tree.rendered_height(a, &ranges, cam, xi, zi);
+                        let hb = tree.rendered_height(b, &ranges, cam, xo, zo);
+                        worst = worst.max((ha - hb).abs());
+                    }
+                }
+            }
+            assert!(
+                level_gap <= 1,
+                "neighbours {level_gap} levels apart at {cam}"
+            );
+            assert!(worst <= tol, "crack of {worst:.4} m at camera {cam}");
+        }
+    }
+
+    /// The surface under fixed ground points changes smoothly as the camera
+    /// moves: no LOD pops. The same check without morphing must fail, which
+    /// shows the test can see pops.
+    #[test]
+    fn surface_is_continuous_while_flying() {
+        let hf = hills();
+        let tree = LodTree::build(&hf).expect("valid");
+        let ranges = LodRanges::new(tree.levels(), &settings());
+        let probes: Vec<(f64, f64)> = (0..40)
+            .map(|k| {
+                let a = f64::from(k) * 0.7;
+                (
+                    a.cos() * (300.0 + 55.0 * f64::from(k)),
+                    a.sin() * (300.0 + 50.0 * f64::from(k)),
+                )
+            })
+            .collect();
+        let height_under = |cam: DVec3, x: f64, z: f64, morph: bool, draws: &[ChunkDraw]| {
+            let d = draws.iter().find(|d| d.covers(&tree, x, z)).copied();
+            d.map(|d| {
+                if morph {
+                    tree.rendered_height(&d, &ranges, cam, x, z)
+                } else {
+                    // Unmorphed: each level's own vertices.
+                    let flat = LodRanges::new(
+                        tree.levels(),
+                        &LodSettings {
+                            finest_range_m: 1e12,
+                            ..settings()
+                        },
+                    );
+                    tree.rendered_height(&d, &flat, cam, x, z)
+                }
+            })
+        };
+        let mut draws = Vec::new();
+        for morph in [true, false] {
+            let mut prev: Option<Vec<Option<f64>>> = None;
+            let mut worst: f64 = 0.0;
+            // Fly 4 km east at 220 m in 2 m steps.
+            for step in 0..2000 {
+                let cam = DVec3::new(-2000.0 + f64::from(step) * 2.0, 220.0, 150.0);
+                tree.select(cam, &ranges, &mut |_| true, &mut draws);
+                let now: Vec<Option<f64>> = probes
+                    .iter()
+                    .map(|&(x, z)| height_under(cam, x, z, morph, &draws))
+                    .collect();
+                if let Some(p) = &prev {
+                    for (a, b) in p.iter().zip(&now) {
+                        if let (Some(a), Some(b)) = (a, b) {
+                            worst = worst.max((a - b).abs());
+                        }
+                    }
+                }
+                prev = Some(now);
+            }
+            if morph {
+                assert!(worst < 0.25, "surface jumped {worst:.3} m in one 2 m step");
+            } else {
+                assert!(
+                    worst > 1.0,
+                    "control: expected pops without morphing, worst {worst:.3}"
+                );
+            }
+        }
+    }
+}

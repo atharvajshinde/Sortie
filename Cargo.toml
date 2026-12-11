@@ -14,11 +14,14 @@ publish = false
 sortie-core = { path = "crates/sortie-core" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-render = { path = "crates/sortie-render" }
+sortie-terrain = { path = "crates/sortie-terrain" }
 
 # External crates. Every entry is justified in docs/decisions.md.
 glam = "0.34"
 glow = "0.18"
 png = "0.18"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
 sdl2 = { version = "0.39", features = ["bundled", "static-link"] }
 thiserror = "2"
 tracing = "0.1"

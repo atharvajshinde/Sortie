@@ -23,6 +23,9 @@ pub enum HarnessError {
     /// Image file failure.
     #[error(transparent)]
     Capture(#[from] CaptureError),
+    /// Terrain generation or loading failure.
+    #[error(transparent)]
+    Terrain(#[from] sortie_terrain::TerrainError),
 }
 
 /// A hidden window whose context renders scenes into a fixed-size target,
