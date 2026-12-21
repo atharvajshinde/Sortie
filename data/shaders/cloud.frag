@@ -1,0 +1,53 @@
+// Cumulus puff: a noise-shaped disc lit as if it were a sphere, so each
+// puff has a bright sun side and a cool shaded side. The cloud base is a
+// world-height plane, which gives the flat bottoms of fair-weather cumulus,
+// and the underside is darker than the tops. Haze comes from the shared
+// aerial perspective.
+
+in vec3 v_rel_pos;
+in vec2 v_corner;
+in vec2 v_tile;
+in float v_fade;
+out vec4 frag_color;
+
+uniform sampler2D u_puffs;  // 2x2 atlas: density, density gradient x and y
+uniform vec3 u_cam_right;
+uniform vec3 u_cam_up;
+uniform vec2 u_layer_m;     // cloud base and top heights, metres MSL
+
+void main() {
+    float r2 = dot(v_corner, v_corner);
+    if (r2 >= 1.0) {
+        discard;
+    }
+    vec4 puff = texture(u_puffs, (v_corner * 0.5 + 0.5 + v_tile) * 0.5);
+    float dens = puff.r;
+    float y = v_rel_pos.y + u_camera_y_m;
+    float base = smoothstep(u_layer_m.x - 40.0, u_layer_m.x + 160.0, y);
+    float a = smoothstep(0.12, 0.62, dens) * base * v_fade;
+    if (a < 0.004) {
+        discard;
+    }
+
+    float dist = length(v_rel_pos);
+    vec3 view_dir = v_rel_pos / dist;
+    // Sphere normal, tilted away from rising density so each billow is lit
+    // on its own sun side.
+    vec2 grad = puff.gb * 2.0 - 1.0;
+    vec3 n = normalize((v_corner.x - 1.6 * grad.x) * u_cam_right
+        + (v_corner.y - 1.6 * grad.y) * u_cam_up - sqrt(1.0 - r2) * view_dir);
+    float h = clamp((y - u_layer_m.x) / (u_layer_m.y - u_layer_m.x), 0.0, 1.0);
+
+    // Wrapped diffuse for the sun side, self-shadowing that deepens towards
+    // the base, and a thin silver edge when looking towards the sun.
+    float wrap = clamp((dot(n, u_sun_dir) + 0.25) / 1.25, 0.0, 1.0);
+    float self_shadow = mix(0.35, 1.0, h) * mix(0.75, 1.0, dens);
+    float mu = max(dot(view_dir, u_sun_dir), 0.0);
+    float mu2 = mu * mu;
+    float silver = mu2 * mu2 * mu2 * (1.0 - smoothstep(0.2, 0.8, dens)) * 1.2;
+    vec3 light = u_sun_color * (wrap * self_shadow + silver)
+        + u_sky_ambient * mix(0.55, 0.9, h)
+        + u_ground_ambient * 0.3 * (1.0 - h);
+    vec3 c = apply_aerial(light * 0.82, view_dir, dist);
+    frag_color = vec4(encode_output(c).rgb, a);
+}

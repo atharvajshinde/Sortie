@@ -16,6 +16,9 @@ uniform samplerCube u_sky_cube; // sRGB-encoded sky environment
 uniform float u_surface_texels; // surface texels per side (one per height sample)
 uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
+#ifdef CLOUD_SHADOWS
+uniform sampler2D u_cloud_shadow; // 1 = full sun; same mapping as u_macro
+#endif
 // First airfield: runway midpoint (world x, z), unit direction of its
 // heading, (length, width) in metres, and the designator digits (tens,
 // units) for the end landed on along the heading, then for the reciprocal
@@ -292,6 +295,9 @@ void main() {
     // Warm key, cool fill: a stronger sun and a lower, bluer sky term than
     // the shared matte model, so slopes facing away from the sun fall into
     // blue shade the way they do in clear mountain air.
+#ifdef CLOUD_SHADOWS
+    key_occ *= texture(u_cloud_shadow, v_uv).r;
+#endif
     vec3 key = u_sun_color * 1.18 * max(dot(n_lit, u_sun_dir), 0.0) * key_occ;
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n_lit.y) * ao;

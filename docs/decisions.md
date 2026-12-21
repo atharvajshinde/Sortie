@@ -388,6 +388,19 @@ Design in `docs/reference-notes/network.md`.
   rock above 2,700 m, a warmer valley floor below 1,700 m, darker scree on steep slopes) cost. A third
   large-scale detail fetch was tried and dropped: +3 to +5 ms on llvmpipe. Net on Potato llvmpipe:
   terrain -4.2 ms, runway -4.3 ms, chase -7.9 ms (medians of three alternating runs against task 5).
+- **D-156: Cumulus as lit puff billboards above the peaks; shadows from a baked map.** Clusters of 12 puffs
+  are placed on a jittered 6.5 km grid (half the cells filled) over the map and 14 km beyond it. The base is
+  350 m above the highest terrain (4,790 m MSL on Sierra), so no puff can cut into a mountain; a
+  world-height fade gives flat bases. Each puff samples a 2 x 2 RGBA atlas (density plus its gradient,
+  generated at load from value noise) and is lit as a sphere tilted by the gradient, so billows have their
+  own sun and shade sides; undersides are darker and haze is the shared aerial perspective. All puffs go
+  in one alpha-blended draw call, sorted back to front on the CPU, fading near the camera and at the draw
+  distance. Potato draws 5 puffs per cluster to 32 km, Medium 8 to 45 km, High 12 to 60 km. Medium and
+  High bake a 256² cloud-shadow map over the terrain (puffs projected along the sun, splatted, blurred;
+  rebaked only when the sun moves) and the terrain shader multiplies its sunlight by it. The shadow
+  lookup is a separate compiled terrain variant: as a uniform branch it cost about 4 ms on Potato
+  llvmpipe, which apparently ran the fetch anyway. Clouds are static. Measured on Potato llvmpipe:
+  +0.5 to +1.0 ms in flight scenes, 1 extra draw call, about 200 triangles, 0.3 MB texture.
 
 ## Dependencies
 
