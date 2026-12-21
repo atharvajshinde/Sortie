@@ -52,6 +52,7 @@ pub struct Renderer {
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
     clouds: Option<crate::clouds::CloudLayer>,
+    scenery: Option<crate::scenery::SceneryLayer>,
     aircraft_pass: AircraftPass,
     cockpit_pass: CockpitPass,
     hero_aircraft: Option<AircraftGpu>,
@@ -91,6 +92,7 @@ impl Renderer {
             terrain_pass,
             terrain_gpu: None,
             clouds: None,
+            scenery: None,
             aircraft_pass,
             cockpit_pass,
             hero_aircraft: None,
@@ -113,6 +115,7 @@ impl Renderer {
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
         self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
+        self.scenery = Some(crate::scenery::SceneryLayer::new(&self.gl, terrain, tier)?);
         self.tier = tier;
         self.sky_cube_key = None;
         self.gl.check_errors("terrain upload")?;
@@ -278,6 +281,10 @@ impl Renderer {
                 &self.sky_cube,
                 cloud_shadow,
             )?;
+            if let Some(scenery) = &mut self.scenery {
+                scenery.prepare(scene)?;
+                scenery.draw(&self.gl, scene, view_proj)?;
+            }
         }
 
         if let Some(instance) = &scene.test_mesh {
