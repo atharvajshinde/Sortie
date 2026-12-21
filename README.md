@@ -1,7 +1,8 @@
 # Sortie
 
-A free, open-source WWII combat flight simulator for Linux, written from scratch
-in Rust. The goal is realistic flight, detailed aircraft and online dogfights,
+A free, open-source modern jet combat flight simulator for Linux, written from scratch
+in Rust. The goal is realistic supersonic/transonic flight, detailed modern tactical aircraft,
+glass cockpits and HUDs, missiles and rotary cannons, and online dogfights,
 with good-looking graphics at a steady 60 fps on very modest hardware: old Intel
 integrated graphics, a Raspberry Pi 5, a Steam Deck on battery, or even a
 software renderer.

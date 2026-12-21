@@ -135,7 +135,7 @@ The command for one tick, quantised **on the client before the client's own sim 
 | Field | Bits | Note |
 |---|---|---|
 | pitch, roll, yaw | 3 × 12 | signed, step 1/2047 of full travel |
-| throttle, propeller/RPM lever | 2 × 10 | |
+| throttle, airbrake/flap command | 2 × 10 | |
 | trim targets (pitch, roll, yaw) | 3 × 10 | |
 | left/right brake | 2 × 6 | |
 | lever states | 16 | gear lever, flap lever position (3 bits), WEP, canopy, trigger groups 1–2, … |
@@ -177,7 +177,7 @@ Remote record (NED world frame, `flight-dynamics.md` §1):
 | angular velocity | 3 × 13-bit signed, 1/512 rad/s | ±8 rad/s | ±0.001 rad/s |
 | aileron, elevator, rudder | 3 × 6 bits | ±δ_max | 1.6 % of travel |
 | flaps, gear (per leg), canopy | 4 + 3 × 4 + 3 bits | 0–1 | visual only |
-| propeller speed | 10 bits, 4 rpm | 0–4 092 rpm | ±2 rpm |
+| engine N2 / afterburner stage | 10 bits | 0–100 % N2 + AB | ±0.2 % |
 | throttle (for sound) | 6 bits | 0–1 | visual/audio only |
 | state flags | 8 bits | trigger groups, engine running, smoke, fire, … | |
 
@@ -222,7 +222,7 @@ Each (client, entity) pair has a priority accumulator. Each snapshot adds the en
 | 10–25 km | 3 Hz |
 | > 25 km | 1 Hz (map and radar picture) |
 
-Boosts: the client's selected target, anything that shot at or hit the client in the last 5 s, and anything inside a 15° cone around the client's gun line move up one band. The < 3 km band comfortably covers the effective range of every WWII aircraft gun (≲ 1 km), so lag compensation (§9) only ever deals with full-rate targets.
+Boosts: the client's selected target, anything that shot at or hit the client in the last 5 s, and anything inside a 15° cone around the client's gun line move up one band. The < 3 km band covers visual gun engagement range (≲ 1.5 km), so lag compensation (§9) deals with full-rate targets while medium-range missile tracks live in the 10 Hz band.
 
 ## 7. Own aircraft: prediction, reconciliation and determinism
 
@@ -282,7 +282,7 @@ The shooter's own aircraft is predicted (§7), so its guns fire from where the s
 - AI shooters run on the server with zero lag and use L = 0.
 
 ### 9.3 Consequences and limits
-- The usual trade-off: a victim who broke hard may still be hit up to 250 ms after the break from their point of view. At WWII closure rates and gun ranges this is small, and the cap bounds it. Shooters beyond the cap get partial compensation and must lead for the rest.
+- The usual trade-off: a victim who broke hard may still be hit up to 250 ms after the break from their point of view. The 250 ms cap bounds this; shooters beyond the cap get partial compensation and must lead for the rest.
 - The shooter's client simulates its own projectiles against its interpolated targets for tracers and cosmetic sparks. Because the server uses the same time offset, what the shooter sees and what the server decides almost always agree. Confirmed hits and all damage come from `Hit` and `Damage` events.
 - Remote shooters' tracers are spawned on other clients from `FireStart`/`FireStop` using the interpolated shooter pose: visual only.
 - Lag compensation lives **in `sortie-sim`** (the history buffer and the per-projectile L), not in `sortie-net`. The L values arrive with the inputs, so a server session tape replays the exact same hits (§14.2).

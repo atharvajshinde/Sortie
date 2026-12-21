@@ -7,11 +7,13 @@ light.
 
 ## Principles
 
-1. **Painterly realism, period colour.** The reference is wartime and
-   immediate-post-war colour film of aircraft in flight: slightly desaturated
-   greens, deep but not electric blues overhead, warm skin-tone highlights on
-   metal and canvas, and a milky, luminous haze towards the horizon. Not the
-   saturated look of modern digital photography and not a sepia filter.
+1. **Crisp modern aviation realism.** The reference is modern high-altitude
+   air-to-air photography: clean, natural daylight greens and earth tones, deep
+   clear sky blues overhead transitioning smoothly into bright atmospheric
+   Rayleigh/Mie horizon haze, realistic brushed/matte low-visibility tactical
+   grey finishes on modern composite and aluminium airframes, and vivid
+   incandescent orange-blue afterburner plumes and crisp white contrails.
+   Neither cartoonishly over-saturated nor washed in a sepia/vintage filter.
 2. **Warm key, cool fill.** Sunlight is warm white; shadows and the sky's
    ambient are cool. Never neutral grey lighting.
 3. **Aerial perspective everywhere.** Distance is shown by haze that brightens
@@ -50,7 +52,7 @@ light.
 
 | Role | sRGB | Notes |
 |------|------|-------|
-| Zenith | 52, 92, 150 | Period-film blue: deep, slightly greyed, no cyan |
+| Zenith | 52, 92, 150 | Deep clear high-altitude sky blue, no artificial cyan |
 | Horizon haze | 190, 205, 212 | Pale milky grey-blue with a faint green-cyan lean, so the mid-sky blend does not drift to lavender |
 | Sun | 255, 240, 214 | Warm white |
 | Distant ground albedo | 68, 84, 54 | Muted farmland olive before haze |
@@ -67,5 +69,5 @@ Critique history:
   dimming for a visible horizon line. Accepted as the M0 backdrop: reads as a
   hazy summer morning seen from 1.5 km.
 
-Desert, Mountain/Alpine, Pacific and Winter palettes arrive with their
+Desert, Mountain/Alpine, Maritime/Island and Winter palettes arrive with their
 theatres (M8).

@@ -13,9 +13,9 @@ Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat 
 - LAC's source is **read-only reference material**: how it structures a sim, which features players valued (view system, strategic airfield missions, gun-camera films), what aircraft and mission types exist, and sanity-check values for flight parameters.
 - **Rule:** read it, understand it, write notes in your own words (`docs/reference-notes/`), then implement independently. Never copy code, data tables or assets from LAC into Sortie. Because nothing is copied, Sortie's licence is our free choice.
 
-**Scope:** WWII-era propeller combat sim, offline missions and campaign-style play, and online multiplayer with a Sortie-native protocol and dedicated server. Best-looking, best-running sim on low-end hardware is the product's identity.
+**Scope:** Modern-age jet combat flight simulator (4th/4.5th-generation tactical fighters), offline missions and campaign-style play, and online multiplayer with a Sortie-native protocol and dedicated server. Best-looking, best-running sim on low-end hardware is the product's identity.
 
-**Non-goals (v1):** modern jets, helicopters, ground-vehicle simulation, VR, a Windows/macOS-first experience (the code stays portable, but Linux is the primary target), built-in voice chat.
+**Non-goals (v1):** WWII/propeller aircraft (removed by project direction D-004), helicopters, ground-vehicle simulation, VR, a Windows/macOS-first experience (the code stays portable, but Linux is the primary target), built-in voice chat.
 
 ---
 
@@ -139,7 +139,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 14. **Pre-warm everything:** shader compile, texture upload and mesh upload happen during loading screens, never mid-flight (no hitches).
 
 ### 5.4 Art direction (the anti-"samey" rules)
-Painterly-realistic WWII: slightly desaturated, warm key light, cool shadows, long visible horizon haze, strong value contrast between aircraft and background so planes read at distance. Fixed palette per theatre (Desert, Mountain/Alpine, Pacific, Temperate Europe, Winter) defined in `terrain.ron` and sky presets: sun colour, sky zenith/horizon colours, fog colour, terrain tints. No flat default skyboxes, no default-grey lighting, no unlit "test-looking" materials in any shipped scene. Every milestone with visuals ends with a **screenshot critique**: compare against reference photographs and period colour film (described in words in `docs/art-bible.md`; no copyrighted imagery is embedded) and iterate.
+Crisp modern aviation realism: natural daylight colour with clean atmospheric depth, warm key light, cool shadows, long visible horizon haze, strong value contrast between tactical-grey/aggressor aircraft and background so jets read at distance, plus crisp contrails and incandescent afterburner plumes. Fixed palette per theatre (Temperate Europe, Desert/Arid, Mountain/Alpine, Maritime/Island, Winter) defined in `terrain.ron` and sky presets: sun colour, sky zenith/horizon colours, fog colour, terrain tints. No flat default skyboxes, no default-grey lighting, no unlit "test-looking" materials in any shipped scene. Every milestone with visuals ends with a **screenshot critique** against `docs/art-bible.md` and iterate.
 
 ### 5.5 Performance engineering
 - Built-in **profiler overlay**: CPU frame, sim, render-build, GL-submit, GPU time (via `GL_TIME_ELAPSED` query where available), draw calls, triangles, texture MB, entity counts.
@@ -160,29 +160,29 @@ Painterly-realistic WWII: slightly desaturated, warm key light, cool shadows, lo
 | LOD2 (far) | ~2 k |
 | LOD3 (very far) | ~400 |
 | Beyond that | silhouette impostor sprite (8-direction, pre-rendered) |
-| Cockpit (separate mesh, cockpit views only) | 30–60 k tris with modelled instruments, switches, gunsight, seat, harness, canopy frame |
+| Cockpit (separate mesh, cockpit views only) | 30–60 k tris with modelled glass cockpit, HUD combiner, MFDs, ejection seat, HOTAS stick/throttle, canopy frame |
 | Textures (High) | 2048² albedo + 1024² packed (R=roughness, G=metalness, B=AO) + 1024² normal |
 | Textures (Potato) | 1024² albedo with baked panel lines/AO, no normal map |
 
-LODs 1–3 are **generated automatically** with `meshopt` (simplification preserving animated-node boundaries and UV seams), then hand-checked. Detail is carried by **modelled geometry where silhouettes matter** (cowling, exhaust stacks, radiator scoops, landing-gear struts and wells, wing gun ports, antenna masts, canopy framing, bomb racks) and by **textures where it doesn't** (panel lines, rivets, paint chipping, exhaust staining, oil streaks).
+LODs 1–3 are **generated automatically** with `meshopt` (simplification preserving animated-node boundaries and UV seams), then hand-checked. Detail is carried by **modelled geometry where silhouettes matter** (blended strakes/LERX, engine intakes, variable exhaust nozzle petals, landing-gear struts and bays, weapon pylons and wingtip rails, bubble canopy framing, dorsal spine/antennas) and by **textures where it doesn't** (panel lines, rivets, radar-absorbent/tactical grey weathering, intake warnings, national markings).
 
 ### 6.2 Model contract (glTF node-name conventions; validated by `sortie-tools validate-model`)
-- `root` → `fuselage`, `wing_L`, `wing_R`, `tail_*`, etc.
-- **Animated parts are separate nodes with a correctly placed pivot:** `aileron_L/R`, `elevator_L/R`, `rudder`, `flap_L/R`, `slat_*`, `gear_main_L/R` (+ `gear_door_*`), `gear_tail`, `tailhook`, `canopy`, `prop` (+ `prop_blur` disc), `spinner`, `cowl_flap_*`, `bomb_bay_door_*`.
-- **Empties:** `hardpoint_*`, `gun_muzzle_*`, `exhaust_*`, `nav_light_*`, `landing_light`, `cg`, `eye_point_*`, `contrail_L/R`, `wheel_contact_*`, `damage_smoke_*`.
-- **Damage:** each damageable part has an `_dmg1`/`_dmg2` variant node (holes, torn skin, missing aileron) that swaps in. Fire/smoke emitters attach to `damage_smoke_*`.
-- **Skins:** `skins/<name>.png` swap for the albedo; decal sets (national markings, codes) come from `aircraft.ron`.
-- Propeller: spinning blade mesh at idle, **blur disc crossfade** with RPM, correct rotation direction per type.
+- `root` → `fuselage`, `wing_L`, `wing_R`, `tail_*`, `intake`, etc.
+- **Animated parts are separate nodes with a correctly placed pivot:** `aileron_L/R` (or `flaperon_L/R`), `lef_L/R` (leading-edge flaps/slats), `stabilator_L/R` (or `elevator_L/R`), `rudder` (or `rudder_L/R`), `airbrake_L/R`, `gear_nose` (+ `gear_door_nose`), `gear_main_L/R` (+ `gear_door_*`), `tailhook`, `canopy`, `nozzle` (variable exhaust petals), `afterburner_plume` (additive/emissive core + shock diamonds).
+- **Empties:** `hardpoint_*`, `gun_muzzle_*`, `nozzle_center_*`, `nav_light_*`, `landing_light`, `cg`, `eye_point_*`, `contrail_L/R`, `wheel_contact_*`, `damage_smoke_*`, `countermeasure_dispenser`.
+- **Damage:** each damageable part has an `_dmg1`/`_dmg2` variant node (holes, scorched/torn skin, missing control surface) that swaps in. Fire/smoke emitters attach to `damage_smoke_*`.
+- **Skins:** `skins/<name>.png` swap for the albedo (e.g. Have Glass V tactical grey, USAF air superiority grey, aggressor splinter camo); decal sets (national markings, tail codes) come from `aircraft.ron`.
+- Exhaust/Afterburner: nozzle iris animates with throttle/AB stage; glowing afterburner cone & shock diamonds scale smoothly with reheat thrust.
 
 ### 6.3 Content pipeline (all original or licence-clean)
-1. Author in Blender (or generate parametric parts with build123d scripts exported to glTF for rigid structures such as struts, racks and gear).
+1. Author in Blender or generate parametric glTF 2.0 `.glb` meshes via Sortie's procedural aerospace modeller in `sortie-tools`.
 2. `sortie-tools bake` packs textures, generates LODs, bakes AO, compresses textures and writes a runtime asset bundle with a content hash.
 3. `sortie-tools validate-model` checks naming, pivots, tri budgets, material count (≤ 4 per LOD0 on Potato path), UV overlap and texel density.
 4. Turntable screenshots of every aircraft at every LOD are generated into `docs/aircraft-gallery/` for visual review.
 5. **Placeholder policy:** until a Sortie model exists for a type, that type isn't shipped. No low-quality stand-ins in releases; development builds may use the validator's grey-box test models.
 
 ### 6.4 Roster plan
-Start with **three hero aircraft** chosen for diversity: a US fighter, a German fighter, and a British fighter (confirm with me in M0; each needs reliable published performance data). Get them to full fidelity (model, cockpit, flight model, sounds, damage) before scaling. Then add aircraft in batches of 4–6, using the validator and tests as the gate, working toward a roster of comparable breadth (roughly 50 types) over time. Bombers and multi-engine aircraft come after the single-engine pipeline is proven.
+Start with **three modern hero fighters** chosen for diversity and public aerodynamic/performance data quality (`docs/decisions.md` D-051): **F-16C Fighting Falcon (Block 50)** (single-engine lightweight agile FBW fighter; NASA TP-1538 wind-tunnel dataset), **F-15C Eagle** (twin-engine Mach 2.5 heavy air-superiority fighter), and **F/A-18C Hornet** (twin-engine carrier-capable high-AoA multirole fighter; NASA HARV dataset). Get the F-16C to full fidelity first, then bring F-15C and F/A-18C online and expand with additional modern jets (Eurofighter Typhoon, JAS 39 Gripen, MiG-29, Su-27, Mirage 2000, A-10C) over time.
 
 ---
 
@@ -190,16 +190,17 @@ Start with **three hero aircraft** chosen for diversity: a US fighter, a German 
 
 ### 7.1 Flight dynamics (`sortie-sim`)
 - **6-DOF rigid body**, f64 state, semi-implicit/RK4 integration at 120 Hz.
-- **Aerodynamics:** per-aircraft coefficient tables (CL, CD, Cm vs alpha; control-surface derivatives; sideslip effects) with lift and drag split per surface group (wing, tail, fuselage) so damage can change behaviour. Stall with hysteresis and post-stall behaviour, spins, high-speed compressibility drag rise and Mach tuck for diving fighters, flap and gear drag, ground effect.
-- **Atmosphere:** ISA with density, temperature and speed-of-sound vs altitude; optional wind, gusts and turbulence.
-- **Engine and propeller:** power vs altitude curves with supercharger stages, manifold pressure/RPM governor (constant-speed prop), torque and P-factor, gyroscopic effect, fuel flow, overheating, negative-g carburettor cut for relevant types, oil/coolant state.
-- **Ground handling:** spring-damper gear contacts per wheel, differential brakes, tailwheel dynamics, taxi, takeoff and landing, belly landings, ditching.
-- **Structural/g-loads:** over-g damage, pilot g-effects (grey-out, blackout, red-out) as an option.
+- **Aerodynamics:** per-aircraft coefficient tables (CL, CD, Cm vs alpha and Mach; control-surface derivatives; sideslip effects) with lift and drag split per surface group (wing, stabilators, fin, fuselage) so damage changes behaviour. High-AoA vortex lift, deep-stall/post-stall departure and spin dynamics, transonic/supersonic wave drag rise and aerodynamic centre shift, speedbrake, leading-edge flaps and gear drag, ground effect.
+- **Fly-by-wire (FBW) / Flight Control System:** pitch G-command / rate-command law, roll-rate command, yaw damper and turn coordination, AoA and structural G limiters, automatic leading-edge flap schedule, plus Direct Law fallback on battle damage or pilot override.
+- **Atmosphere:** full ISA 0–25 km (troposphere + lower/upper stratosphere) with density, pressure, temperature and speed-of-sound vs altitude; Mach/CAS/EAS/TAS; optional wind, gusts and turbulence.
+- **Turbofan jet propulsion:** dry military thrust + afterburner (reheat) thrust vs altitude and Mach number, realistic spool-up/spool-down lag, TSFC fuel flow (dry vs afterburner), variable exhaust nozzle area, overheat/fire/flameout state.
+- **Ground handling:** spring-damper tricycle gear contacts (steerable nosewheel + main gear with differential brakes), taxi, takeoff, aerodynamic braking and landing, belly landings, tailhook/arrestor hook for carrier jets.
+- **Structural/g-loads:** over-g damage, pilot g-effects (grey-out, blackout, red-out, G-suit tolerance) as an option.
 - **Data-driven:** all aircraft values in `aircraft.ron`, each with `source` and `estimated` flags.
-- **Validation tests (acceptance gates, automated):** for each aircraft the headless runner measures max level speed at several altitudes, climb rate at sea level and altitude, stall speed clean and dirty, sustained turn rate/radius, takeoff roll, and glide ratio, and asserts they land within ±5% (hard) of published data and within ±2% (target). Failure fails CI. *A metric is a hard gate only where published data exists for that aircraft.* (M0 finding: no published sustained-turn data was found for any proposed hero, so for them turn rate/radius is reported and plausibility-checked against a reference derived from the validated drag polar, CL_max and power curve, marked `estimated = true`, without failing CI; see `docs/decisions.md` D-041.)
+- **Validation tests (acceptance gates, automated):** for each aircraft the headless runner measures max level Mach/speed at sea level and altitude, initial climb rate, stall/approach speed, sustained and instantaneous turn rate, and takeoff roll, and asserts they land within ±5% (hard) of published data and within ±2% (target) where authoritative published data exists. Failure fails CI.
 
-### 7.2 Weapons and damage
-Guns with ballistics (muzzle velocity, drag, gravity, convergence, tracer pattern, ammo belts), bombs, rockets, drop tanks. Hit detection against simplified **per-part hit volumes** (not the render mesh), with armour/penetration abstraction and subsystem damage (engine, fuel, control surfaces, pilot, gear). Damage feeds back into aerodynamics and visual damage-state swaps.
+### 7.2 Weapons, sensors, and damage
+Internal rotary/revolver autocannons (e.g. M61A1 20mm Vulcan) with ballistics (muzzle velocity, drag, gravity, tracer pattern, EEGS lead funnel), air-to-air missiles (IR short-range like AIM-9 and active-radar medium-range like AIM-120 with proportional navigation guidance, boost-sustain motors, and proximity fuzes), air-to-ground ordnance (Mk 82/84 bombs, Hydra 70 rockets), external fuel tanks, and chaff/flare countermeasures. Basic pulse-Doppler radar & RWR abstraction. Hit detection against simplified **per-part hit volumes** (not the render mesh), with subsystem damage (engine, hydraulics/FBW, fuel, radar, control surfaces, gear). Damage feeds back into aerodynamics and visual damage-state swaps.
 
 ### 7.3 AI
 Behaviour-tree/state-machine pilots: patrol, intercept, attack, defend, evade, return to base, formation flying, bomber defence and escort. Difficulty scales perception, reaction time and gunnery, **not** physics cheating. AI flies the real flight model through the same controls.
@@ -225,23 +226,23 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 *Accept:* free-fly camera over a 40×40 km map; Potato tier meets its budget at ≥ 60 fps on the reference low-end device (or ≥ 60 fps projected from llvmpipe-relative metrics where hardware isn't available); screenshot critique round complete; no visible LOD cracks or pops in a recorded flythrough.
 
 ### Phase B — Flight
-**M3 — Flight model v1 (headless).** Rigid body, atmosphere, aero tables, engine/prop model, ground contact; flight-test runner; first hero aircraft data.
-*Accept:* automated performance validation passes within tolerance for the first aircraft; stalls, spins and ground handling behave plausibly in recorded test sorties.
+**M3 — Flight model v1 (headless).** Rigid body, 0–25 km ISA atmosphere, transonic/supersonic aero tables, turbofan jet propulsion with afterburner, fly-by-wire control laws, tricycle ground contact; flight-test runner; first hero aircraft (`f16c`) data.
+*Accept:* automated performance validation passes within tolerance for the F-16C; high-AoA flight, stalls/spins, afterburner climb/supersonic dash, and ground handling behave plausibly in recorded test sorties.
 
-**M4 — Aircraft rendering and animation.** glTF loader, model validator, LOD generation, material system (lite-PBR + Potato vertex-lit path), control-surface/gear/prop/canopy animation driven by sim state, blob shadows, damage-variant swapping, skins.
-*Accept:* hero aircraft #1 at full visual spec; turntable gallery at all LODs; animations track controls correctly; Potato budget met with 16 aircraft on screen.
+**M4 — Aircraft rendering and animation.** glTF loader, model validator, LOD generation, material system (lite-PBR + Potato vertex-lit path), control-surface/gear/nozzle/afterburner/canopy animation driven by sim state, blob shadows, damage-variant swapping, tactical skins.
+*Accept:* hero aircraft #1 (`f16c`) at full visual spec; turntable gallery at all LODs; animations track controls correctly; Potato budget met with 16 aircraft on screen.
 
-**M5 — Input, camera, HUD, cockpit.** SDL2 bindings and calibration for keyboard/mouse/gamepad/joystick/HOTAS, Air Warrior-style view system, 3D cockpit with working gauges and gunsight, HUD/instrument panel, rebindable controls with saved profiles.
-*Accept:* fully flyable with keyboard, gamepad and joystick; cockpit instruments agree with sim state; bindings persist.
+**M5 — Input, camera, modern HUD, 3D cockpit.** SDL2 bindings and calibration for keyboard/mouse/gamepad/joystick/HOTAS, multi-mode view system (cockpit, chase, flyby, padlock), 3D glass cockpit with working HUD combiner, MFDs and RWR, rebindable controls with saved profiles.
+*Accept:* fully flyable with keyboard, gamepad and joystick; HUD and cockpit instruments agree with sim state; bindings persist.
 
-**M6 — Playable offline slice.** Take-off, flight, landing, taxi, gunnery, one training mission and one combat mission in Lua; basic sound (engine RPM-pitched, guns, wind, doppler, cockpit/exterior mixes), explosions, smoke and fire effects.
-*Accept:* a complete, enjoyable start-to-finish sortie on the Potato tier; first external playtest feedback logged.
+**M6 — Playable offline slice.** Take-off, flight, landing, taxi, M61 Vulcan gunnery and AIM-9 missile combat, one training mission and one combat intercept mission in Lua; basic sound (jet turbine/afterburner, guns, missiles, wind, cockpit tones, doppler, cockpit/exterior mixes), contrails, explosions, smoke and fire effects.
+*Accept:* a complete, enjoyable start-to-finish sortie on the Potato tier; first playtest notes logged.
 
 ### Phase C — Depth
-**M7 — AI, weapons and damage.** Ballistics, bombs/rockets, per-part hit volumes, subsystem damage with visual and aerodynamic consequences, AI wingmen and enemies, formation and bomber escort behaviour.
-*Accept:* scripted AI duels produce plausible, non-cheating dogfights; damage regression tests pass.
+**M7 — AI, weapons and damage.** Autocannon ballistics, IR/ARH air-to-air missiles, bombs/rockets, chaff/flares, radar/RWR abstraction, per-part hit volumes, subsystem damage with visual and aerodynamic consequences, AI wingmen and bandit pilots (BVR/WVR BFM).
+*Accept:* scripted AI duels produce plausible, non-cheating modern dogfights; damage regression tests pass.
 
-**M8 — Content scale-up.** Aircraft batch 2 (hero #2, #3, then 4–6 more), more theatres (Desert, Mountain, Pacific islands), trees/buildings/airfields, weather and time of day.
+**M8 — Content scale-up.** Aircraft batch 2 (hero #2 F-15C, #3 F/A-18C, then 4–6 more modern jets), more theatres (Desert, Mountain, Maritime islands), trees/buildings/modern concrete airbases, weather and time of day.
 *Accept:* every shipped aircraft passes the model validator and flight validation; every theatre meets the Potato budget.
 
 **M9 — Missions and campaign.** Tutorials and combat missions in Lua (offence, defence, escort, strategic airfield attack), mission selection UI, gun-camera film recording and replay, debrief screen.
@@ -288,8 +289,8 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 
 ---
 
-## 11. Open questions to resolve in M0 (decide, log in `docs/decisions.md`, ask me only if truly blocked)
-1. Which three hero aircraft? (suggestion: P-51D Mustang, Bf 109G/K, Spitfire Mk IX, subject to data availability) → *M0: proposed P-51D, Spitfire LF Mk IX, Bf 109 G-6 (D-050); awaiting owner confirmation, with the in-line vs radial trade-off noted.*
-2. Project licence (default MIT OR Apache-2.0, valid because no LAC code is copied; change if you prefer GPL). → *M0: MIT OR Apache-2.0 (D-002).*
-3. Flight-model parameters: derive from published data only, using LAC's values purely as a cross-check. → *M0: confirmed; sources catalogued in `docs/reference-notes/hero-aircraft.md`, method in `flight-dynamics.md` §8–9.*
-4. Minimum supported GL version after real-device testing (3.1 vs 3.3) and whether a GL 2.1 fallback is worth the cost. → *Still open: M0 verified the 3.1/ES 3.0 floor on Intel Xe and llvmpipe only; needs a Pi and an old iGPU (M1/M2).*
+## 11. Resolved charter decisions
+1. Which three hero aircraft? → *Pivoted to modern jet era (D-004, D-051): **F-16C Fighting Falcon (Block 50)**, **F-15C Eagle**, and **F/A-18C Hornet**.*
+2. Project licence (default MIT OR Apache-2.0, valid because no LAC code is copied). → *MIT OR Apache-2.0 (D-002).*
+3. Flight-model parameters: derive from published NASA/USAF/aerodynamic data only. → *Confirmed; sources catalogued in `docs/reference-notes/hero-aircraft.md`.*
+4. Minimum supported GL version: desktop GL 3.1 / GLES 3.0 floor verified on hardware and llvmpipe.

@@ -1,4 +1,4 @@
-//! Sortie: a WWII combat flight simulator.
+//! Sortie: a modern jet combat flight simulator.
 //!
 //! This binary brings up the window and GL context, runs the main loop and
 //! shuts down cleanly. All rendering lives in `sortie-render`.

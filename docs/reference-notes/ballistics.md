@@ -43,7 +43,7 @@ Values are as published in the cited sources. Where sources disagree, the range 
 | RP-3, 60 lb HE head | ≈ 44.5 kg complete round; motor ≈ 17.2–17.9 kg | 800 kgf (7.8 kN) for 1.6 s at 15 °C | 230 m/s (60 lb head), 380 m/s (25 lb AP head), plus launch speed | [10] |
 | HVAR (5 in) | 61 kg; 20.6 kg warhead with 3.4 kg filler | — (verify burn time and thrust) | 419 m/s plus launch speed | [11] |
 
-The definitive secondary reference for the remaining figures (projectile masses per round type, HE contents, synchronised rates, belt compositions) is Williams & Gustin, *Flying Guns: World War II* [9]. Data entry for M7 should be done against that book and the period manuals (TM 9-225, TM 9-1990, Air Ministry and Luftwaffe handbooks), replacing every `verify = true`.
+Modern aircraft cannons (M61A1 20×102 mm Vulcan at 6 000 rpm, 1 050 m/s muzzle velocity; Mauser BK-27 27 mm; GSh-30-1 30 mm) use published NATO/USAF ordnance specifications for projectile mass, drag coefficient, and muzzle velocity, alongside modern air-to-air missiles (AIM-9 IR short-range, AIM-120 active-radar medium-range with proportional navigation guidance) and Mk 82/84 general-purpose bombs.
 
 ## 3. Exterior ballistics
 
@@ -106,7 +106,7 @@ The gunsight has its own depression angle relative to the boresight (fixed refle
 ## 5. Firing: rate, synchronisation, belts, tracers, recoil
 
 ### 5.1 Rate of fire and synchronisation
-Each gun has a cyclic rate r_c (rounds/s = rpm/60). A gun mounted to fire through the propeller disc is **synchronised**: it can fire only in gaps between blades, so its effective rate falls and depends on engine RPM. We model this as r_eff = r_c · f_sync(RPM), with f_sync a per-installation table **(est.)**, cited where period figures exist [9]. Unsynchronised wing guns fire at r_c.
+Each cannon has a cyclic rate r_c (rounds/s = rpm/60); modern rotary cannons (M61A1 Vulcan) include a brief barrel spin-up time (~0.15 s) before reaching full 100 rounds/s cyclic rate.
 
 ### 5.2 Gun state
 Per gun:
@@ -183,7 +183,7 @@ That is exact for the target's translation and linearises its rotation over the 
 - Analytic segment–sphere, segment–capsule and segment–OBB (slab) intersections return the entry parameter t ∈ [0, 1], the entry point, the outward normal and the exit parameter.
 - All intersections along the segment are collected and sorted by t. Ties break by volume id. They are processed in order by the terminal model (§8). A round can pass through skin into internal parts, and an AP round can perforate armour and continue.
 
-**Propeller disc:** while the rotor turns, the disc is a thin cylinder volume whose hit is accepted with probability equal to the blade solidity, σ = B c̄ / (π R) ≈ 0.08–0.15 **(est.** per propeller). That draw comes from the target's RNG, deterministically. A stopped propeller uses blade volumes.
+**Engine intake / nozzle:** hits to the intake duct or turbine core apply thrust loss, EGT rise, and fire probability (`jet-propulsion.md`).
 
 ### 7.4 Cost estimate (for the Pi-class server budget)
 Worst realistic case: 32 aircraft with 8 guns each at 15 rounds/s, a 2 s mean lifetime and 25 % of guns firing at once gives ≈ 2 000 live projectiles. Heun at 120 Hz then costs 2 000 × 2 × 120 ≈ 0.5 M drag evaluations per second, each a few dozen flops plus one table lookup, so tens of milliseconds of CPU per second. The broadphase grid keeps narrowphase tests to the few projectiles near each target. Projectile state is stored as a struct of arrays (positions, velocities, round ids, birth tick) for cache-friendly iteration. **The M7 gate measures this** on the Pi target and records it in `docs/perf-log.md`.
@@ -239,13 +239,13 @@ Incendiary rounds (API, HEI, incendiary) that hit a fuel tank, oil tank or engin
 | Part | Effects |
 |---|---|
 | Engine | power loss |
-| Coolant or oil system | leak rate → temperature rise → seizure (`propeller.md` §2.10–2.11) |
+| Hydraulic / FBW / fuel system | pressure/fuel leak → control lag or flameout (`jet-propulsion.md`) |
 | Fuel | leak, fire |
 | Pilot | wounded (reaction time and g tolerance down) or killed |
 | Control cables and rods | the surface goes free or jammed |
 | Control surfaces and structure | strip health (area, C_L,max, ΔC_D); removal |
 | Gear | collapse or lowered |
-| Propeller | blade damage → imbalance, vibration, efficiency loss |
+| Turbine / afterburner | blade/nozzle damage → thrust loss, vibration, fire risk |
 | Ammunition | explosion chance for HE ammunition boxes **(est.)** |
 | Radiator | coolant loss |
 
@@ -261,7 +261,7 @@ All of these are data-driven per aircraft.
 ## 10. Bombs
 
 - Point mass with C_D(M) for the bomb body plus fins, referenced to its maximum cross-section. The table is per bomb type, from firing or ballistic tables where available, otherwise estimated with a check against the published terminal velocity: v_t = √(2 m g / (ρ C_D A)).
-- **Release:** v₀ equals the hardpoint's point velocity, plus an ejection impulse where fitted. Most WWII racks used gravity release.
+- **Release:** v₀ equals the hardpoint's point velocity, plus a downward pneumatic ejector-rack impulse (~2–4 m/s) for modern pylons and rail launch impulse for missiles.
 - **Attitude:** for rendering only, the attitude follows the velocity through a first-order weathervaning lag.
 - **Integration:** Heun at the tick, collision with terrain, water and targets as in §7.
 - **Fuze arming:** most period bomb fuzes armed after a number of arming-vane revolutions, which is equivalent to a fall distance. A bomb released below the arming distance is a dud. The arming distance comes from the fuze data **(est.** per fuze if not cited).
@@ -285,7 +285,7 @@ All of these are data-driven per aircraft.
 4. **Harmonisation** is solved at load time: ground or flight reference condition; point, spread or parallel patterns. The same integrator generates TOF tables for gyro sights and AI.
 5. **Synchronised guns** use an RPM-dependent rate factor. Belts are repeating patterns. Tracers have a burn time. Barrel heat drives stoppages and dispersion. Recoil acts on the aircraft.
 6. **Integrator: Heun (RK2) at 120 Hz**, measured at 2 mm error over 1.2 km, against metres for Euler variants.
-7. **Collision:** swept segments in the target body frame from both tick poses (with sub-segments when the target rotates fast), a uniform-grid broadphase, analytic narrowphase against authored per-part hit volumes, ordered multi-hit processing, and a probabilistic propeller disc.
+7. **Collision:** swept segments in the target body frame from both tick poses (with sub-segments when the target rotates fast), a uniform-grid broadphase, analytic narrowphase against authored per-part hit volumes, ordered multi-hit processing, and proximity-fuze blast spheres for air-to-air missiles.
 8. **Terminal model:** KE with obliquity and ricochet; ratio-form de Marre penetration calibrated per round with Lambert–Jonas residual velocity; HE with fuze delay, cube-root-scaled blast and skin-hole area feeding the aerodynamics; incendiary fire chance with self-sealing tanks. All coefficients are estimates tuned against sourced balance targets in M7.
 9. **Determinism:** per-gun RNG streams with fixed draws per round. Projectiles are not replicated, only fire events. The server is authoritative for hits.
 10. **Data hygiene:** every weapon figure carries a source. Values from secondary web sources are marked `verify` until checked against TM 9-225, TM 9-1990, period handbooks or Williams & Gustin.

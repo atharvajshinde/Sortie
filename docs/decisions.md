@@ -15,6 +15,11 @@ section. Format: **ID: decision.** Reason. (Milestone)
 - **D-003: Rust edition 2024, workspace resolver 3, stable toolchain.**
   Developed on rustc 1.100. No `rust-toolchain.toml`: distro Rust is used and
   no nightly features are needed. (M0)
+- **D-004: Modern-age jet combat pivot.** Sortie drops all WWII/propeller
+  elements and targets modern-era tactical jet aviation (4th/4.5th-gen
+  fighters, turbofan engines with afterburners, fly-by-wire flight controls,
+  transonic/supersonic aerodynamics, glass cockpits/HUDs, rotary autocannons
+  and guided missiles). Supersedes the WWII scope from M0. (M2)
 
 ## Workspace
 
@@ -132,22 +137,28 @@ section. Format: **ID: decision.** Reason. (Milestone)
   f64 state, unit-quaternion attitude, semi-implicit Euler at 120 Hz with a
   documented step order, hybrid strip aerodynamics. (M0, implemented in M3)
 - **D-041: Sustained-turn performance is a hard flight-validation gate only
-  where published turn data exists.** None was found for the three proposed
-  heroes. For them, turn rate and radius are reported by the flight-test
-  runner and checked for plausibility against a reference derived from the
-  validated drag polar, CL_max and power curve, marked `estimated = true`;
-  they do not fail CI. PLAN §7.1 updated accordingly. (M0)
+  where published turn data exists.** Where exact sustained-turn charts are not
+  publicly tabulated for a specific weight/configuration, turn rate and radius
+  are checked against the validated drag polar, CL_max and thrust curve and
+  marked `estimated = true`. (M0, updated M2)
+- **D-042: Modern turbofan propulsion and fly-by-wire control laws.** Replaces
+  the M0 piston/propeller model (`propeller.md` replaced by
+  `jet-propulsion.md`). Engines model dry military + afterburner thrust across
+  altitude and Mach number with realistic spool lag and TSFC; modern fighters
+  include a pitch G-command / roll-rate FBW system with AoA and G limiters plus
+  a toggleable Direct Law mode. (M2, implemented in M3)
 
 ## Content
 
-- **D-050: Proposed hero aircraft (awaiting owner confirmation, PLAN §6.4):
-  P-51D Mustang (data quality A), Spitfire LF Mk IX with Merlin 66 (A),
-  Bf 109 G-6 with DB 605A (B).** Best-documented fighter of each nation,
-  contemporaries over north-west Europe in 1944, with distinct handling.
-  Trade-off: all three are liquid-cooled V-12s; the Fw 190 A-8 (radial,
-  quality B) is the recommended first type of the next batch, or a swap for
-  the Bf 109 G-6 if engine variety matters more now. Full data and gaps:
-  `docs/reference-notes/hero-aircraft.md`. (M0)
+- **D-050 (superseded by D-051):** Original WWII hero shortlist retired under
+  the modern-age pivot (D-004).
+- **D-051: Modern hero aircraft roster: F-16C Fighting Falcon (Block 50,
+  F110-GE-129), F-15C Eagle (2× F100-PW-220), and F/A-18C Hornet (2×
+  F404-GE-400).** Diverse modern roles (agile lightweight FBW multirole,
+  Mach 2.5 twin-engine air-superiority heavy, carrier-capable high-AoA
+  multirole), backed by authoritative open NASA/USAF data (NASA TP-1538 for
+  F-16, NASA HARV for F/A-18, USAF flight manuals for F-15C/F-16C). Full data
+  in `docs/reference-notes/hero-aircraft.md`. (M2)
 
 ## Networking
 

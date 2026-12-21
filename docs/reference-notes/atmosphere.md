@@ -64,7 +64,7 @@ Within a layer, with ΔH = H − H_b:
 
 The troposphere exponent is g₀/(R·|L₀|) = 5.255 876. The density exponent (pressure exponent minus 1) is 4.255 876.
 
-Above 32 km we clamp to the 32 km values and log once. WWII aircraft cannot reach that height, but the function must still be total.
+Above 32 km we clamp to the 32 km values and log once. Modern tactical fighters operate below 25 km, and clamping keeps the function total.
 
 ## 4. Reference values for unit tests
 
@@ -133,7 +133,7 @@ Isothermal layer (11–20 km): H_ρ = 11 000 + (R T₁/g₀) · ln(ρ₁/ρ), wi
 
 Worked check: pressure altitude 2000 m on an ISA+20 day gives ρ = 0.938 29 kg m⁻³ and a density altitude of **2 692 m**.
 
-**Engine use.** The physically based engine model in `propeller.md` uses **p and T directly** (intake pressure and charge temperature), not density altitude. Density altitude is provided for two things: (a) the simple Gagg–Farrar curve used for unsupercharged engines and sanity checks, and (b) comparison with published data that is quoted against density altitude.
+**Engine use.** The turbofan jet engine model in `jet-propulsion.md` uses **density ratio `rho/rho_0`, pressure `p`, temperature `T`, and Mach number `M`** directly. Density altitude is provided for cockpit/HUD displays and sanity checks.
 
 ### 6.3 Airspeeds
 With V_T the true airspeed (magnitude of air-relative velocity) and M = V_T / a:
@@ -144,7 +144,7 @@ With V_T the true airspeed (magnitude of air-relative velocity) and M = V_T / a:
 - **Indicated airspeed:** V_I = V_C plus the instrument/position error (per-aircraft table, default zero).
 - **Inverse (CAS → TAS)**, which the flight-test runner needs because manuals quote IAS: q_c = p₀ · ((1 + 0.2 (V_C/a₀)²)^3.5 − 1), then M = √(5 · ((q_c/p + 1)^(2/7) − 1)), then V_T = M · a.
 
-All of these formulas are valid for M < 1, which covers every WWII aircraft including Mach-limit dives. Above M = 1, clamp and log.
+Subsonic isentropic formulas apply for `M < 1`. For supersonic flight (`M >= 1`, routine for modern fighters), calibrated airspeed (CAS) uses the Rayleigh Pitot tube formula so airspeed indicators and HUD tapes remain accurate through Mach 2.5.
 
 Unit-test anchors (computed with the formulas above):
 - At sea level ISA, V_C = V_T for all V (assert to 10⁻⁹ relative).

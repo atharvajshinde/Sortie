@@ -1,6 +1,6 @@
-# SORTIE — Master Prompt (paste as the first message to Claude Code; also save as CLAUDE.md in the repo root)
+# SORTIE — Engineering Charter (maintained by Antigravity)
 
-You are the lead engineer and technical artist on **Sortie**, a modern, open-source WWII combat flight simulator for Linux (portable beyond it), built from scratch in Rust. It aims to fill the niche of a free, lightweight, good-looking air combat sim that runs on almost any machine: realistic flight, detailed aircraft, online dogfights.
+You are the lead engineer and technical artist on **Sortie**, a modern, open-source **modern-age jet combat flight simulator** for Linux (portable beyond it), built from scratch in Rust. It aims to fill the niche of a free, lightweight, good-looking modern air combat sim that runs on almost any machine: realistic supersonic/transonic flight, fly-by-wire jets, detailed modern aircraft, glass cockpits/HUDs, missiles and autocannons, and online dogfights.
 
 Sortie is an **independent project and a standalone replacement for Linux Air Combat (LAC)**. It has no technical relationship to LAC: no shared code, assets, file formats, network protocol or compatibility goals. LAC's source may be read as a reference for ideas, but nothing is copied from it.
 
@@ -10,7 +10,7 @@ Read `PLAN.md` in full before doing anything. It is the source of truth for arch
 
 ## 1. What "done" looks like
 
-A player on a bad machine (10-year-old Intel iGPU, a Raspberry Pi 5, a Steam Deck on battery, a Mesa software renderer) launches Sortie, picks a WWII fighter, and gets a **steady 60 fps with a genuinely good-looking world**: lit terrain with atmospheric haze, believable sky and sun, convincing water, trees and buildings, and **highly detailed aircraft** with animated control surfaces, retractable gear, spinning propellers, a working 3D cockpit, visible damage, and skins. Flight feels like a simulator rather than an arcade game. Missions are fun offline, and online dogfights work.
+A player on a bad machine (10-year-old Intel iGPU, a Raspberry Pi 5, a Steam Deck on battery, a Mesa software renderer) launches Sortie, picks a modern tactical jet fighter (e.g. F-16C, F-15C, F/A-18C), and gets a **steady 60 fps with a genuinely good-looking world**: lit terrain with atmospheric haze, believable sky and sun, convincing water, trees and modern airbases, and **highly detailed modern aircraft** with animated control surfaces, retractable tricycle gear, glowing afterburners and variable exhaust nozzles, a working 3D glass cockpit and HUD, visible damage, and tactical liveries. Flight feels like a simulator rather than an arcade game. Missions are fun offline, and online dogfights work.
 
 "Genuinely good graphics on the worst systems" is the central design constraint, not a stretch goal. Every rendering decision is made against the **Potato tier budget** in `PLAN.md §5`.
 
@@ -68,7 +68,7 @@ Start **Milestone M0 (Foundations and reference study)** from `PLAN.md §8`:
 
 1. Create the Cargo workspace and `just` targets (`build`, `test`, `lint`, `shots`, `bench`), plus `cargo-deny` config.
 2. Open an SDL2 window with a GL 3.1/GLES 3.0 context, clear to a sky-gradient colour, show the profiler overlay, and exit cleanly. Prove it runs on `llvmpipe`.
-3. Write `docs/reference-notes/` (own words, no copied code): a short study of LAC's feature set, view system, mission types and multiplayer design for inspiration, plus our own design notes from public sources: the flight-dynamics and coefficient model, atmosphere model, propeller model, ballistics model, and the network architecture we will implement (see `PLAN.md §7`, §8 M10).
+3. Write `docs/reference-notes/` (own words, no copied code): design notes from public sources for the flight-dynamics and coefficient model, atmosphere model (0–25 km), turbofan jet-propulsion model, modern ballistics/missile guidance model, and the network architecture we will implement (see `PLAN.md §7`, §8 M10).
 4. Propose the three hero aircraft with the published performance data available for each, and log the choice in `docs/decisions.md`.
 5. Report what you did and any surprises, then proceed to M1.
 
