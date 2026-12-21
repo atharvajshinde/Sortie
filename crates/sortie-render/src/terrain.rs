@@ -97,9 +97,15 @@ impl Frustum {
 /// `LodRanges::validate` holds (no cracks, no pops) on any heightfield spacing
 /// while keeping Potato comfortably inside its draw-call and triangle budgets.
 pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
-    // Use a generous 50% morph zone so even 3,400 m alpine cliffs stay
-    // watertight without inflating draw counts or triangle budgets.
-    let morph_start_ratio = 0.50;
+    // Morphing starts this far through each level's band. A node may reach
+    // one diagonal beyond its range, and that must still be before the next
+    // level starts morphing, so the finest range must be at least
+    // diagonal / ratio. Potato starts later (a 38% morph zone) for a ~20%
+    // shorter range and fewer terrain triangles; the others keep 50%.
+    let morph_start_ratio = match tier {
+        QualityTier::Potato => 0.62,
+        QualityTier::Medium | QualityTier::High => 0.50,
+    };
     let (finest_level, target_cells) = match tier {
         QualityTier::Potato => (2u32.min(tree.root_level()), 52.0),
         QualityTier::Medium => (1u32.min(tree.root_level()), 56.0),
@@ -116,7 +122,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
             }
         }
     }
-    let min_safe_range = max_diag / (1.0 - morph_start_ratio) * 1.03;
+    let min_safe_range = max_diag / morph_start_ratio * 1.03;
     let finest_range_m = (target_cells * tree.cell_size_m(finest_level)).max(min_safe_range);
     LodSettings {
         finest_level,
