@@ -10,6 +10,7 @@ use glam::{DMat3, DQuat, DVec3, Quat, Vec3};
 
 use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use crate::atmosphere::QualityTier;
+use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
@@ -342,6 +343,16 @@ impl TestScene {
                             canopy_open: 0.0,
                         },
                         hud,
+                        avionics: AvionicsState {
+                            engine: EngineReadout {
+                                rpm_frac: 0.94,
+                                egt_c: 640.0,
+                                nozzle_open: 0.18,
+                                fuel_flow_kg_s: 1.1,
+                                running: true,
+                            },
+                            ..AvionicsState::default()
+                        },
                     }),
                     hud: None,
                     time_s,

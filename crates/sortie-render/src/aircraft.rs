@@ -21,6 +21,7 @@ use sortie_gl::{
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::avionics::AvionicsState;
 use crate::cockpit_displays::CockpitDisplays;
 use crate::hud::HudState;
 use crate::shaders;
@@ -162,6 +163,8 @@ pub struct CockpitInstance {
     pub controls: CockpitControls,
     /// Telemetry rendered onto `mfd_L`, `mfd_R`, `rwr`, and `ded`.
     pub hud: HudState,
+    /// Engine, radar, threat, weapon and warning data for the cockpit.
+    pub avionics: AvionicsState,
 }
 
 #[derive(Debug)]

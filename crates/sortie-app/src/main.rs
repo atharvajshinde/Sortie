@@ -22,6 +22,7 @@ use sortie_gl::{GlWindow, WindowConfig, WindowError};
 use sortie_render::QualityTier;
 use sortie_render::Renderer;
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
+use sortie_render::avionics::{AvionicsState, EngineReadout};
 use sortie_render::camera::{CameraBasis, direction};
 use sortie_render::capture;
 use sortie_render::hud::HudState;
@@ -435,6 +436,16 @@ impl FlightSession {
                             canopy_open: anim.canopy_open,
                         },
                         hud: cockpit_hud,
+                        avionics: AvionicsState {
+                            engine: EngineReadout {
+                                rpm_frac: self.state.engine.n2 as f32,
+                                egt_c: self.state.engine.egt_c as f32,
+                                nozzle_open: self.state.engine.nozzle_open as f32,
+                                fuel_flow_kg_s: self.state.engine.fuel_flow_kg_s as f32,
+                                running: self.state.engine.running,
+                            },
+                            ..AvionicsState::default()
+                        },
                     }),
                     hud: None,
                     time_s: self.time_s,

@@ -9,6 +9,7 @@
 
 pub mod aircraft;
 pub mod atmosphere;
+pub mod avionics;
 pub mod camera;
 pub mod capture;
 pub mod cockpit_displays;

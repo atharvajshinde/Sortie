@@ -1,0 +1,128 @@
+//! Avionics snapshot shown by the 3D cockpit (dials, MFDs, RWR, DED, lamps).
+//!
+//! This is the boundary between the game (which fills it from the simulation
+//! and combat systems) and the cockpit renderer (which only reads it). Lists are
+//! fixed-size so a snapshot is `Copy` and building one never allocates.
+
+/// Most radar contacts shown at once.
+pub const MAX_CONTACTS: usize = 8;
+/// Most RWR threats shown at once.
+pub const MAX_THREATS: usize = 8;
+
+/// Engine readings for the right-hand gauges.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EngineReadout {
+    /// Core rotor speed as a fraction of maximum (`1.0` = 100% RPM).
+    pub rpm_frac: f32,
+    /// Exhaust gas temperature in degrees Celsius.
+    pub egt_c: f32,
+    /// Exhaust nozzle opening `0.0..=1.0`.
+    pub nozzle_open: f32,
+    /// Fuel flow in kg/s.
+    pub fuel_flow_kg_s: f32,
+    /// True while the engine is running.
+    pub running: bool,
+}
+
+/// One aircraft seen by the player's radar.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RadarContact {
+    /// Bearing from the nose in radians (`+` right).
+    pub azimuth_rad: f32,
+    /// Elevation from the nose in radians (`+` up).
+    pub elevation_rad: f32,
+    /// Slant range in metres.
+    pub range_m: f32,
+    /// Closing speed in m/s (`+` = getting closer).
+    pub closure_mps: f32,
+    /// True for the locked target.
+    pub locked: bool,
+    /// True if identified as friendly.
+    pub friendly: bool,
+}
+
+/// How dangerous an RWR threat is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThreatLevel {
+    /// Radar is searching.
+    #[default]
+    Search,
+    /// Radar is tracking the player.
+    Track,
+    /// A missile is in the air.
+    Launch,
+}
+
+/// One emitter heard by the radar warning receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RwrThreat {
+    /// Bearing from the nose in radians (`+` right).
+    pub azimuth_rad: f32,
+    /// Signal strength `0.0..=1.0`; stronger is drawn nearer the centre.
+    pub strength: f32,
+    /// Threat level.
+    pub level: ThreatLevel,
+}
+
+/// Weapon selected on the stick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectedWeapon {
+    /// Nothing selected (navigation mode).
+    #[default]
+    None,
+    /// M61A1 cannon.
+    Gun,
+    /// AIM-9 infrared missile.
+    Aim9,
+}
+
+/// Weapon state for the stores page.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StoresReadout {
+    /// Master arm switch.
+    pub master_arm: bool,
+    /// Selected weapon.
+    pub selected: SelectedWeapon,
+    /// Cannon rounds left.
+    pub gun_rounds: u16,
+    /// AIM-9 missiles left.
+    pub aim9_count: u8,
+    /// True when the selected missile's seeker sees a target.
+    pub seeker_lock: bool,
+    /// Flares left.
+    pub flares: u16,
+    /// Chaff bundles left.
+    pub chaff: u16,
+}
+
+/// Warning and caution lamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WarningLamps {
+    /// Red master warning / amber master caution on the glare shield.
+    pub master_caution: bool,
+    /// Engine fire.
+    pub engine_fire: bool,
+    /// Engine failure or flame-out.
+    pub engine_fail: bool,
+    /// Low fuel.
+    pub fuel_low: bool,
+    /// Flight-control fault or degraded law.
+    pub flcs_fault: bool,
+    /// Stall or high-AoA warning.
+    pub stall: bool,
+}
+
+/// Everything the cockpit shows beyond [`crate::hud::HudState`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AvionicsState {
+    /// Engine gauges.
+    pub engine: EngineReadout,
+    /// Radar contacts; empty slots are `None`.
+    pub contacts: [Option<RadarContact>; MAX_CONTACTS],
+    /// RWR threats; empty slots are `None`.
+    pub threats: [Option<RwrThreat>; MAX_THREATS],
+    /// Weapons.
+    pub stores: StoresReadout,
+    /// Warning lamps.
+    pub lamps: WarningLamps,
+}
