@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 # Internal crates
 sortie-assets = { path = "crates/sortie-assets" }
+sortie-audio = { path = "crates/sortie-audio" }
 sortie-core = { path = "crates/sortie-core" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-input = { path = "crates/sortie-input" }

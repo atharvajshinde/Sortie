@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 sortie-assets.workspace = true
+sortie-audio.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-input.workspace = true

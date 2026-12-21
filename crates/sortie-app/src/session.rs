@@ -1,6 +1,7 @@
 //! Live playable combat & flight session state, 120 Hz stepping and scene assembly.
 
 use glam::{DVec3, Vec3};
+use sortie_audio::{AudioFrameInput, SeekerAudioMode};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
@@ -227,6 +228,37 @@ impl FlightSession {
         self.mission
             .as_ref()
             .map_or(MissionOutcome::Active, |m| m.latest.outcome)
+    }
+
+    /// Builds per-frame audio telemetry from the latest simulation state and events.
+    pub fn audio_frame(&self, paused: bool) -> AudioFrameInput {
+        let player = self.world.player();
+        let st = &player.state;
+        let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock);
+        let warning_active = player.damage.on_fire
+            || !st.engine.running
+            || st.engine.health < 0.35
+            || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
+            || st.fuel_kg < self.world.spec.mass.max_internal_fuel_kg * 0.15;
+        let seeker_mode = match self.seeker_tone {
+            SeekerTone::Silent => SeekerAudioMode::Silent,
+            SeekerTone::Growl => SeekerAudioMode::Growl,
+            SeekerTone::Lock => SeekerAudioMode::Lock,
+        };
+        AudioFrameInput {
+            paused,
+            in_cockpit,
+            rpm_frac: st.engine.n2 as f32,
+            engine_running: st.engine.running,
+            afterburner: st.engine.afterburner as f32,
+            cas_mps: st.cas_mps as f32,
+            firing_gun: self.frame_events.player_gun_fired,
+            seeker_mode,
+            warning_active,
+            trigger_missile: self.frame_events.player_missile_launched,
+            trigger_flare: self.frame_events.player_flare_deployed,
+            trigger_explosion: !self.frame_events.explosions.is_empty(),
+        }
     }
 
     /// Resets the session to the airborne Owens Valley spawn.

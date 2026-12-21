@@ -1,0 +1,282 @@
+//! Deterministic procedural DSP synthesis for fighter jet and combat sounds.
+//!
+//! Every waveform is original and generated deterministically using
+//! [`sortie_core::rng::SplitMix64`] at 44.1 kHz mono `f32`.
+
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+use sortie_core::rng::SplitMix64;
+
+/// Audio synthesis sample rate in Hz.
+pub const SAMPLE_RATE: u32 = 44_100;
+
+/// Immutable mono PCM sound buffer generated at [`SAMPLE_RATE`].
+#[derive(Debug, Clone)]
+pub struct SoundBuffer {
+    pub sample_rate: u32,
+    pub samples: Arc<[f32]>,
+    pub looping: bool,
+}
+
+impl SoundBuffer {
+    /// Duration of the buffer in seconds.
+    pub fn duration_s(&self) -> f32 {
+        self.samples.len() as f32 / self.sample_rate.max(1) as f32
+    }
+}
+
+/// Synthesises a seamless looping low-bypass turbofan turbine sound (2.0 s).
+pub fn synth_engine_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE * 2) as usize;
+    let mut rng = SplitMix64::new(0xE110_0001);
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        // Two-stage lowpass for warm jet exhaust rumble.
+        lp1 += (white - lp1) * 0.09;
+        lp2 += (lp1 - lp2) * 0.06;
+        // Subtle compressor turbine whine harmonics (exact integer cycles over 2 s for seamless loop).
+        let whine = 0.14 * (TAU * 520.0 * t).sin()
+            + 0.07 * (TAU * 1040.0 * t).sin()
+            + 0.04 * (TAU * 1560.0 * t).sin();
+        let rumble = 0.20 * (TAU * 75.0 * t).sin() + 0.12 * (TAU * 112.5 * t).sin();
+        let s = (lp2 * 1.45 + whine + rumble * 0.45).clamp(-0.95, 0.95) * 0.45;
+        samples.push(s);
+    }
+    make_looping(samples)
+}
+
+/// Synthesises a seamless looping afterburner reheat roar (2.0 s).
+pub fn synth_afterburner_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE * 2) as usize;
+    let mut rng = SplitMix64::new(0xAB_0002);
+    let mut lp = 0.0_f32;
+    let mut sub = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        lp += (white - lp) * 0.14;
+        sub += (lp - sub) * 0.035;
+        let crackle = (white * white * white) * 0.25;
+        let flutter = 0.85 + 0.15 * (TAU * 18.0 * t).sin();
+        let s = ((sub * 2.4 + lp * 0.55 + crackle) * flutter).clamp(-0.95, 0.95) * 0.55;
+        samples.push(s);
+    }
+    make_looping(samples)
+}
+
+/// Synthesises a seamless looping high-speed airflow / cockpit wind rush (2.0 s).
+pub fn synth_wind_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE * 2) as usize;
+    let mut rng = SplitMix64::new(0x111D_0003);
+    let mut lp = 0.0_f32;
+    let mut hp_prev = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        lp += (white - lp) * 0.22;
+        let bp = lp - hp_prev * 0.88;
+        hp_prev = lp;
+        let swell = 0.92 + 0.08 * (TAU * 1.5 * t).sin();
+        let s = (bp * 1.6 * swell).clamp(-0.95, 0.95) * 0.35;
+        samples.push(s);
+    }
+    make_looping(samples)
+}
+
+/// Synthesises a seamless 100 Hz (6,000 rpm) M61A1 Vulcan rotary cannon loop (0.5 s).
+pub fn synth_vulcan_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE / 2) as usize;
+    let mut rng = SplitMix64::new(0x61A1_0004);
+    let mut lp = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        // 100 Hz impulse envelope (100 rounds/sec = 6,000 rpm).
+        let phase = (t * 100.0).fract();
+        let env = (-phase * 6.5).exp();
+        let white = rng.next_f32() * 2.0 - 1.0;
+        lp += (white - lp) * 0.35;
+        let buzz = (TAU * 100.0 * t).sin() * 0.45 + (TAU * 200.0 * t).sin() * 0.28;
+        let crack = lp * env * 1.4;
+        let s = ((buzz + crack) * 0.65).clamp(-0.95, 0.95);
+        samples.push(s);
+    }
+    make_looping(samples)
+}
+
+/// Synthesises the AIM-9 Sidewinder caged search growl loop (1.0 s).
+pub fn synth_seeker_growl_loop() -> SoundBuffer {
+    let n = SAMPLE_RATE as usize;
+    let mut samples = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let am = 0.65 + 0.35 * (TAU * 28.0 * t).sin();
+        let tone = 0.55 * (TAU * 310.0 * t).sin()
+            + 0.30 * (TAU * 465.0 * t).sin()
+            + 0.15 * (TAU * 620.0 * t).sin();
+        samples.push((tone * am * 0.25).clamp(-0.9, 0.9));
+    }
+    make_looping(samples)
+}
+
+/// Synthesises the AIM-9 Sidewinder high-pitched IR lock tone loop (0.5 s).
+pub fn synth_seeker_lock_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE / 2) as usize;
+    let mut samples = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let warble = (TAU * 8.0 * t).sin() * 18.0;
+        let tone = 0.72 * (TAU * (980.0 + warble) * t).sin() + 0.28 * (TAU * 1960.0 * t).sin();
+        samples.push((tone * 0.28).clamp(-0.9, 0.9));
+    }
+    make_looping(samples)
+}
+
+/// Synthesises a one-shot AIM-9 rocket launch whoosh (1.6 s).
+pub fn synth_missile_launch() -> SoundBuffer {
+    let n = (SAMPLE_RATE as f32 * 1.6) as usize;
+    let mut rng = SplitMix64::new(0x0909_0005);
+    let mut lp = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        lp += (white - lp) * (0.28 - 0.16 * (t / 1.6).min(1.0));
+        let attack = (t / 0.04).min(1.0);
+        let decay = (-t * 2.1).exp();
+        let pop = (-t * 45.0).exp() * (TAU * 140.0 * t).sin() * 0.6;
+        let s = ((lp * 1.6 + pop) * attack * decay).clamp(-0.95, 0.95) * 0.75;
+        samples.push(s);
+    }
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
+/// Synthesises a one-shot IR flare ejection pop & sizzle (0.35 s).
+pub fn synth_flare_pop() -> SoundBuffer {
+    let n = (SAMPLE_RATE as f32 * 0.35) as usize;
+    let mut rng = SplitMix64::new(0xF1A2_0006);
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        let pop = (-t * 60.0).exp() * (TAU * 220.0 * t).sin() * 0.8;
+        let sizzle = (-t * 10.0).exp() * white * 0.35;
+        let s = (pop + sizzle).clamp(-0.95, 0.95) * 0.55;
+        samples.push(s);
+    }
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
+/// Synthesises a one-shot explosion boom & shockwave rumble (1.8 s).
+pub fn synth_explosion() -> SoundBuffer {
+    let n = (SAMPLE_RATE as f32 * 1.8) as usize;
+    let mut rng = SplitMix64::new(0xB00A_0007);
+    let mut lp = 0.0_f32;
+    let mut sub = 0.0_f32;
+    let mut samples = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let white = rng.next_f32() * 2.0 - 1.0;
+        lp += (white - lp) * 0.08;
+        sub += (lp - sub) * 0.025;
+        let thump = (-t * 12.0).exp() * (TAU * (62.0 - 25.0 * t.min(1.0)) * t).sin();
+        let blast = (-t * 1.9).exp() * (sub * 3.0 + lp * 0.5);
+        let s = ((thump * 0.9 + blast) * 0.85).clamp(-0.98, 0.98);
+        samples.push(s);
+    }
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
+/// Synthesises a crisp cockpit warning dual-tone beep (0.28 s).
+pub fn synth_warning_beep() -> SoundBuffer {
+    let n = (SAMPLE_RATE as f32 * 0.28) as usize;
+    let mut samples = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let freq = if t < 0.14 { 880.0 } else { 660.0 };
+        let env = (t / 0.008).min(1.0) * ((0.28 - t) / 0.015).clamp(0.0, 1.0);
+        let s = (TAU * freq * t).sin() * env * 0.30;
+        samples.push(s);
+    }
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
+/// Crossfades the last 20 ms into the start so loops have zero click artefacts.
+fn make_looping(mut samples: Vec<f32>) -> SoundBuffer {
+    let xfade = (SAMPLE_RATE / 50) as usize; // 20 ms
+    if samples.len() > xfade * 2 {
+        let len = samples.len();
+        for i in 0..xfade {
+            let a = i as f32 / xfade as f32;
+            let tail = samples[len - xfade + i];
+            let head = samples[i];
+            samples[len - xfade + i] = tail * (1.0 - a) + head * a;
+        }
+    }
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_synthesised_sounds_are_finite_and_audible() {
+        let sounds = [
+            ("engine", synth_engine_loop()),
+            ("afterburner", synth_afterburner_loop()),
+            ("wind", synth_wind_loop()),
+            ("vulcan", synth_vulcan_loop()),
+            ("growl", synth_seeker_growl_loop()),
+            ("lock", synth_seeker_lock_loop()),
+            ("missile", synth_missile_launch()),
+            ("flare", synth_flare_pop()),
+            ("explosion", synth_explosion()),
+            ("warning", synth_warning_beep()),
+        ];
+        for (name, buf) in sounds {
+            assert!(!buf.samples.is_empty(), "{name} should have samples");
+            let mut peak = 0.0_f32;
+            for &s in buf.samples.iter() {
+                assert!(s.is_finite(), "{name} produced non-finite sample");
+                peak = peak.max(s.abs());
+            }
+            assert!(peak > 0.05, "{name} peak too quiet: {peak}");
+            assert!(peak <= 1.0, "{name} clipped above 1.0: {peak}");
+        }
+    }
+}

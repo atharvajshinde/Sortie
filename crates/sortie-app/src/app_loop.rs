@@ -6,6 +6,7 @@ use glam::{DVec3, Vec3};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Scancode};
 use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
+use sortie_audio::AudioEngine;
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::{ButtonAction, InputConfig, InputMapper, SdlInputHub};
 use sortie_render::QualityTier;
@@ -162,6 +163,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         let snap = input_hub.poll_snapshot(&event_pump);
         rebind_ui.open(&snap);
     }
+
+    let mut audio = if opts.bench || opts.screenshot.is_some() || opts.frames.is_some() {
+        AudioEngine::silent()
+    } else {
+        AudioEngine::new_or_silent(&sdl)
+    };
 
     let mut free_cam = FreeCamera::default_start();
     let mut free_cam_override = opts.free_fly;
@@ -331,7 +338,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     menu_ui.set_screen(MenuScreen::Debrief);
                 }
             }
-            fl.build_scene(t, &free_cam, width, height, dt_s)
+            let paused = rebind_ui.open || menu_ui.screen != MenuScreen::Playing;
+            let scene = fl.build_scene(t, &free_cam, width, height, dt_s);
+            let audio_in = fl.audio_frame(paused);
+            audio.update(&audio_in, dt_s as f32);
+            scene
         } else {
             let test_scene = opts
                 .scene
@@ -424,6 +435,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
     }
 
+    drop(audio);
     drop(renderer);
     drop(window);
     drop(event_pump);
