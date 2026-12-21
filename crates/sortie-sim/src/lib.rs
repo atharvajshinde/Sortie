@@ -22,6 +22,7 @@ pub mod fbw;
 pub mod flight_test;
 pub mod frames;
 pub mod gear;
+pub mod gun;
 pub mod propulsion;
 pub mod sensors;
 pub mod table;
