@@ -1,7 +1,7 @@
 //! Start menu, pause menu, mission objectives banner and post-sortie debrief UI.
 
 use sdl2::keyboard::Keycode;
-use sortie_render::ui_overlay::{UiBanner, UiPanel, UiRow};
+use sortie_render::ui_overlay::{PanelKind, UiBanner, UiPanel, UiRow};
 use sortie_script::{MissionOutcome, MissionUpdate, desc::MissionEntry};
 use sortie_sim::combat::CombatWorld;
 
@@ -61,6 +61,11 @@ impl MenuUi {
     pub fn set_screen(&mut self, screen: MenuScreen) {
         self.screen = screen;
         self.selected = 0;
+    }
+
+    /// Moves the cursor to item `index` (mouse hover).
+    pub fn select(&mut self, index: usize) {
+        self.selected = index;
     }
 
     /// Remembers the current screen before opening Controls.
@@ -156,47 +161,50 @@ impl MenuUi {
                 }
                 let base = missions.len();
                 rows.push(UiRow {
-                    label: "FREE FLIGHT: SIERRA RANGE".to_owned(),
-                    value: "AIRBORNE F-16C OVER OWENS VALLEY & MT. WHITNEY".to_owned(),
+                    label: "Free flight".to_owned(),
+                    value:
+                        "Start airborne over the Owens Valley, below Mount Whitney. No objectives."
+                            .to_owned(),
                     selected: self.selected == base,
                     accent: false,
                     ..UiRow::default()
                 });
                 rows.push(UiRow {
-                    label: "CONTROLS & CALIBRATION".to_owned(),
-                    value: "REBIND KEYBOARD, MOUSE, GAMEPAD & HOTAS [F2]".to_owned(),
+                    label: "Controls".to_owned(),
+                    value: "Bind keys, gamepad, stick and throttle; set deadzones and curves."
+                        .to_owned(),
                     selected: self.selected == base + 1,
                     accent: false,
                     ..UiRow::default()
                 });
                 rows.push(UiRow {
-                    label: "QUIT SORTIE".to_owned(),
-                    value: "EXIT TO DESKTOP".to_owned(),
+                    label: "Quit".to_owned(),
+                    value: "Close Sortie.".to_owned(),
                     selected: self.selected == base + 2,
                     accent: false,
                     ..UiRow::default()
                 });
                 Some(UiPanel {
-                    title: "SORTIE - MODERN JET COMBAT SIMULATOR".to_owned(),
-                    subtitle: "F-16C BLOCK 50 | SIERRA RANGE THEATRE (OWENS VALLEY)".to_owned(),
+                    title: "Sortie".to_owned(),
+                    subtitle: "F-16C Block 50 · Sierra Range".to_owned(),
                     rows,
                     footer: vec![
-                        "UP/DOWN SELECT | ENTER LAUNCH | F2 CONTROLS | ESC QUIT".to_owned(),
+                        "Up/Down Select | Enter Start | F2 Controls | Esc Quit".to_owned(),
                     ],
-                    dim_background: true,
+                    dim_background: false,
                     ..UiPanel::default()
                 })
             }
             MenuScreen::Pause => {
                 let items = [
-                    ("RESUME SORTIE", "RETURN TO COCKPIT / FLIGHT"),
-                    ("RESTART SORTIE", "RELOAD ACTIVE MISSION FROM START"),
+                    ("Resume", "Return to the flight."),
+                    ("Restart", "Start this mission again from the beginning."),
                     (
-                        "CONTROLS & CALIBRATION",
-                        "REBIND AXES, BUTTONS, CURVES & INVERT",
+                        "Controls",
+                        "Bind keys, gamepad, stick and throttle; set deadzones and curves.",
                     ),
-                    ("MAIN MENU", "SELECT ANOTHER MISSION OR FREE FLIGHT"),
-                    ("QUIT SORTIE", "EXIT TO DESKTOP"),
+                    ("Main menu", "Leave this flight and choose another."),
+                    ("Quit", "Close Sortie."),
                 ];
                 let rows = items
                     .iter()
@@ -210,10 +218,10 @@ impl MenuUi {
                     })
                     .collect();
                 Some(UiPanel {
-                    title: "SORTIE PAUSED".to_owned(),
-                    subtitle: mission_title.unwrap_or("FREE FLIGHT").to_owned(),
+                    title: "Paused".to_owned(),
+                    subtitle: mission_title.unwrap_or("Free flight").to_owned(),
                     rows,
-                    footer: vec!["UP/DOWN SELECT | ENTER CONFIRM | ESC RESUME".to_owned()],
+                    footer: vec!["Up/Down Select | Enter Confirm | Esc Resume".to_owned()],
                     dim_background: true,
                     ..UiPanel::default()
                 })
@@ -228,64 +236,62 @@ impl MenuUi {
                     .saturating_sub(p.gun.rounds_left);
                 let aim9_used = 2u8.saturating_sub(p.aim9_count);
                 let status_str = if p.damage.destroyed || p.state.gear.crashed {
-                    "AIRCRAFT LOST"
+                    "Aircraft lost"
                 } else if p.state.gear.weight_on_wheels {
-                    "LANDED SAFELY"
+                    "Landed safely"
                 } else {
-                    "AIRBORNE"
+                    "Airborne"
                 };
 
                 let mut rows = vec![
                     UiRow {
-                        label: "RESULT".to_owned(),
+                        label: "Result".to_owned(),
                         value: mission_update
                             .map(|u| u.message.clone())
-                            .unwrap_or_else(|| "SORTIE ENDED".to_owned()),
+                            .unwrap_or_else(|| "Sortie ended".to_owned()),
                         selected: false,
                         accent: !won,
                         ..UiRow::default()
                     },
                     UiRow {
-                        label: "FLIGHT TIME".to_owned(),
-                        value: format!("{:.1} S", world.sim_time_s),
+                        label: "Flight time".to_owned(),
+                        value: format_duration(world.sim_time_s),
                         selected: false,
                         accent: false,
                         ..UiRow::default()
                     },
                     UiRow {
-                        label: "AIR-TO-AIR KILLS / HITS".to_owned(),
-                        value: format!(
-                            "{} KILLS  /  {} HITS",
-                            world.player_kills, world.player_hits
-                        ),
+                        label: "Kills and hits".to_owned(),
+                        value: format!("{} kills, {} hits", world.player_kills, world.player_hits),
                         selected: false,
                         accent: false,
                         ..UiRow::default()
                     },
                     UiRow {
-                        label: "ORDNANCE EXPENDED".to_owned(),
-                        value: format!("{}x 20MM  |  {}x AIM-9M", rounds_used, aim9_used),
+                        label: "Rounds and missiles fired".to_owned(),
+                        value: format!("{rounds_used} × 20 mm, {aim9_used} × AIM-9M"),
                         selected: false,
                         accent: false,
                         ..UiRow::default()
                     },
                     UiRow {
-                        label: "FUEL / AIRFRAME".to_owned(),
-                        value: format!("{:.0} KG  |  {}", p.state.fuel_kg, status_str),
+                        label: "Fuel and airframe".to_owned(),
+                        value: format!("{:.0} kg, {}", p.state.fuel_kg, status_str.to_lowercase()),
                         selected: false,
                         accent: false,
                         ..UiRow::default()
                     },
                 ];
 
+                let info_rows = rows.len();
                 let actions = [
-                    ("RESTART MISSION", "FLY THIS SORTIE AGAIN"),
-                    ("MAIN MENU", "RETURN TO MISSION SELECT"),
-                    ("QUIT SORTIE", "EXIT TO DESKTOP"),
+                    ("Fly again", "Fly this sortie again"),
+                    ("Main menu", "Return to mission select"),
+                    ("Quit", "Close Sortie"),
                 ];
                 for (i, &(lbl, val)) in actions.iter().enumerate() {
                     rows.push(UiRow {
-                        label: format!("> {lbl}"),
+                        label: lbl.to_owned(),
                         value: val.to_owned(),
                         selected: self.selected == i,
                         accent: false,
@@ -295,15 +301,16 @@ impl MenuUi {
 
                 Some(UiPanel {
                     title: if won {
-                        "DEBRIEF: MISSION ACCOMPLISHED".to_owned()
+                        "Mission accomplished".to_owned()
                     } else {
-                        "DEBRIEF: MISSION FAILED".to_owned()
+                        "Mission failed".to_owned()
                     },
-                    subtitle: mission_title.unwrap_or("SORTIE").to_owned(),
+                    subtitle: mission_title.unwrap_or("Sortie").to_owned(),
                     rows,
-                    footer: vec!["UP/DOWN SELECT | ENTER CONFIRM | ESC MAIN MENU".to_owned()],
+                    footer: vec!["Up/Down Select | Enter Confirm | Esc Main menu".to_owned()],
                     dim_background: true,
-                    ..UiPanel::default()
+                    kind: PanelKind::Report { info_rows },
+                    sections: Vec::new(),
                 })
             }
         }
@@ -311,14 +318,25 @@ impl MenuUi {
 }
 
 /// Builds the top-center non-blocking mission objective banner during live flight.
-pub fn build_objective_banner(mission_title: &str, update: &MissionUpdate) -> UiBanner {
+/// The mission title is on the pause screen; the banner keeps to the objective.
+pub fn build_objective_banner(_mission_title: &str, update: &MissionUpdate) -> UiBanner {
     UiBanner {
-        header: format!("{mission_title}  |  {}", update.objective),
+        header: update.objective.clone(),
         lines: if update.message.is_empty() {
             Vec::new()
         } else {
             vec![update.message.clone()]
         },
         accent: update.outcome != MissionOutcome::Active,
+    }
+}
+
+/// Flight time as minutes and seconds, e.g. `4 min 07 s`.
+fn format_duration(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    if total < 60 {
+        format!("{total} s")
+    } else {
+        format!("{} min {:02} s", total / 60, total % 60)
     }
 }

@@ -180,6 +180,11 @@ impl Renderer {
             .map_or(0, AircraftGpu::texture_bytes)
     }
 
+    /// The UI font metrics, for laying out and hit-testing menus.
+    pub fn ui_font(&self) -> &crate::font::FontAtlas {
+        self.overlay.font()
+    }
+
     /// The GL handle.
     pub fn gl(&self) -> &Gl {
         &self.gl

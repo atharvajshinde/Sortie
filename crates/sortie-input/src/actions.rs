@@ -58,14 +58,14 @@ impl AxisAction {
     /// Human-readable label for the controls screen.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Pitch => "PITCH",
-            Self::Roll => "ROLL",
-            Self::Yaw => "YAW / RUDDER",
-            Self::Throttle => "THROTTLE",
-            Self::WheelBrake => "WHEEL BRAKE",
-            Self::LookYaw => "HEAD LOOK YAW",
-            Self::LookPitch => "HEAD LOOK PITCH",
-            Self::Zoom => "CAMERA ZOOM",
+            Self::Pitch => "Pitch",
+            Self::Roll => "Roll",
+            Self::Yaw => "Yaw / rudder",
+            Self::Throttle => "Throttle",
+            Self::WheelBrake => "Wheel brake",
+            Self::LookYaw => "Head look yaw",
+            Self::LookPitch => "Head look pitch",
+            Self::Zoom => "Camera zoom",
         }
     }
 
@@ -217,27 +217,27 @@ impl ButtonAction {
     /// Human-readable label for the controls screen.
     pub fn label(self) -> &'static str {
         match self {
-            Self::FireGun => "FIRE CANNON",
-            Self::FireMissile => "LAUNCH MISSILE",
-            Self::CycleWeapon => "WEAPON / HUD MODE",
-            Self::DeployFlare => "DEPLOY FLARE",
-            Self::ToggleMasterArm => "MASTER ARM",
-            Self::ToggleGear => "LANDING GEAR",
-            Self::ToggleAirbrake => "AIRBRAKE",
-            Self::ToggleFbw => "FLCS / DIRECT LAW",
-            Self::CycleCamera => "CYCLE CAMERA",
-            Self::CameraCockpit => "VIEW: COCKPIT",
-            Self::CameraChase => "VIEW: CHASE",
-            Self::CameraFlyby => "VIEW: FLYBY",
-            Self::CameraPadlock => "VIEW: PADLOCK",
-            Self::FreeLook => "COCKPIT FREE LOOK",
-            Self::CenterView => "CENTER VIEW / ZOOM",
-            Self::CycleTarget => "CYCLE TARGET",
-            Self::ToggleHelp => "TOGGLE HELP",
-            Self::OpenControls => "CONTROLS MENU",
-            Self::ResetAirborne => "RESET AIRBORNE",
-            Self::ResetRunway => "RESET RUNWAY",
-            Self::Pause => "PAUSE / MENU",
+            Self::FireGun => "Fire cannon",
+            Self::FireMissile => "Launch missile",
+            Self::CycleWeapon => "Weapon / HUD mode",
+            Self::DeployFlare => "Deploy flare",
+            Self::ToggleMasterArm => "Master arm",
+            Self::ToggleGear => "Landing gear",
+            Self::ToggleAirbrake => "Airbrake",
+            Self::ToggleFbw => "FLCS / direct law",
+            Self::CycleCamera => "Cycle camera",
+            Self::CameraCockpit => "View: cockpit",
+            Self::CameraChase => "View: chase",
+            Self::CameraFlyby => "View: flyby",
+            Self::CameraPadlock => "View: padlock",
+            Self::FreeLook => "Cockpit free look",
+            Self::CenterView => "Centre view / zoom",
+            Self::CycleTarget => "Cycle target",
+            Self::ToggleHelp => "Toggle help",
+            Self::OpenControls => "Controls menu",
+            Self::ResetAirborne => "Reset airborne",
+            Self::ResetRunway => "Reset runway",
+            Self::Pause => "Pause / menu",
         }
     }
 }

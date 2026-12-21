@@ -22,6 +22,7 @@ use sortie_terrain::Terrain;
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
+use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::menu_ui::{MenuAction, MenuScreen, MenuUi, build_objective_banner};
 use crate::rebind_ui::RebindUi;
 use crate::session::FlightSession;
@@ -152,7 +153,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         || opts.bench
         || opts.screenshot.is_some()
         || opts.camera.is_some();
-    let initial_screen = if flight.is_some() && (opts.open_menu || !direct_launch) {
+    let initial_screen = if flight.is_some() && opts.open_screen.as_deref() == Some("pause") {
+        MenuScreen::Pause
+    } else if flight.is_some() && opts.open_screen.as_deref() == Some("debrief") {
+        MenuScreen::Debrief
+    } else if flight.is_some() && (opts.open_menu || !direct_launch) {
         MenuScreen::Start
     } else {
         MenuScreen::Playing
@@ -170,6 +175,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         AudioEngine::new_or_silent(&sdl)
     };
 
+    let mut menu_pointer = MenuPointer::default();
     let mut free_cam = FreeCamera::default_start();
     let mut free_cam_override = opts.free_fly;
     let mut frame: u64 = 0;
@@ -181,8 +187,26 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         previous_start = Some(start);
 
         let mut pending_keys: Vec<Keycode> = Vec::new();
+        let menu_open =
+            rebind_ui.open || (flight.is_some() && menu_ui.screen != MenuScreen::Playing);
         for event in event_pump.poll_iter() {
             input_hub.handle_event(&event);
+            if menu_open {
+                match menu_pointer.handle(renderer.ui_font(), &event) {
+                    Some(MenuInput::Focus(i)) if rebind_ui.open => rebind_ui.select(i),
+                    Some(MenuInput::Focus(i)) => menu_ui.select(i),
+                    Some(MenuInput::Activate(i)) => {
+                        if rebind_ui.open {
+                            rebind_ui.select(i);
+                        } else {
+                            menu_ui.select(i);
+                        }
+                        pending_keys.push(Keycode::Return);
+                    }
+                    Some(MenuInput::Key(k)) => pending_keys.push(k),
+                    None => {}
+                }
+            }
             match event {
                 Event::Quit { .. } => break 'main,
                 Event::KeyDown {
@@ -339,7 +363,15 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 }
             }
             let paused = rebind_ui.open || menu_ui.screen != MenuScreen::Playing;
-            let scene = fl.build_scene(t, &free_cam, width, height, dt_s);
+            fl.menu_orbit_s = (menu_ui.screen == MenuScreen::Start).then(|| {
+                opts.time_s
+                    .map_or_else(|| run_started.elapsed().as_secs_f64(), f64::from)
+            });
+            let mut scene = fl.build_scene(t, &free_cam, width, height, dt_s);
+            if paused {
+                // Menus own the screen; the flight HUD would only add noise.
+                scene.hud = None;
+            }
             let audio_in = fl.audio_frame(paused);
             audio.update(&audio_in, dt_s as f32);
             scene
@@ -398,6 +430,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         }
 
+        menu_pointer.set_frame(
+            scene.ui_overlay.as_ref().and_then(|u| u.panel.as_ref()),
+            (width, height),
+            window.window().size(),
+        );
         renderer.prepare_sky_cube(&scene)?;
         renderer.render(width, height, &scene)?;
         frame += 1;

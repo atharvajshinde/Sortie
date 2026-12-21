@@ -38,6 +38,7 @@ pub struct Options {
     pub open_controls: bool,
     /// Open the Start Menu overlay immediately on launch (for interactive or screenshot use).
     pub open_menu: bool,
+    pub open_screen: Option<String>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
@@ -64,6 +65,7 @@ impl Default for Options {
             camera: None,
             open_controls: false,
             open_menu: false,
+            open_screen: None,
             mission: None,
             combat_demo: false,
         }
@@ -101,6 +103,7 @@ Options:
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
   --open-menu                  Open the mission start menu on launch
+  --open-screen <pause|debrief>  Open the pause or debrief screen (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --no-profiler                Start with the profiler panel hidden
@@ -171,6 +174,13 @@ where
             }
             "--open-controls" => opts.open_controls = true,
             "--open-menu" => opts.open_menu = true,
+            "--open-screen" => {
+                let v = value("--open-screen")?;
+                if !matches!(v.as_str(), "pause" | "debrief") {
+                    return Err(format!("--open-screen expects pause or debrief, got `{v}`"));
+                }
+                opts.open_screen = Some(v);
+            }
             "--mission" => opts.mission = Some(value("--mission")?),
             "--combat-demo" => opts.combat_demo = true,
             "--scene" => {
