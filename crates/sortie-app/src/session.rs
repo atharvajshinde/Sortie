@@ -97,7 +97,8 @@ impl FlightSession {
             hud_mode: HudMode::Nav,
             master_arm: true,
             locked_target_id: None,
-            show_help: true,
+            // Hidden at start: a small hint in the corner says H shows it.
+            show_help: false,
             effects: CombatEffects::new(),
             seeker_tone: SeekerTone::Silent,
             frame_events: CombatTickEvents::default(),

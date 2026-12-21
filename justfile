@@ -34,7 +34,7 @@ shots:
     cargo build --release -p sortie-app -p sortie-tools
     {{headless}} {{tools}} shots --gl desktop --out target/shots/llvmpipe-gl
     {{headless}} {{tools}} shots --gl es --out target/shots/llvmpipe-gles
-    {{headless}} {{sortie}} --gl desktop --size 1920x1080 --time 2 --screenshot target/shots/game-llvmpipe-1080p.png
+    {{headless}} {{sortie}} --gl desktop --size 1920x1080 --time 2 --profiler --screenshot target/shots/game-llvmpipe-1080p.png
 
 # Compare every scene with tests/golden/ on llvmpipe (GL and GLES).
 golden:

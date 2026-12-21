@@ -7,6 +7,7 @@
 //! and advisory warnings in a single batched draw call.
 
 use crate::color::Rgba8;
+use crate::font::Face;
 use crate::overlay::Overlay;
 
 /// Active F-16C HUD master/weapon mode.
@@ -193,33 +194,58 @@ impl Default for HudState {
     }
 }
 
-const HUD_GREEN: Rgba8 = Rgba8([56, 255, 108, 238]);
-const HUD_DIM: Rgba8 = Rgba8([44, 210, 88, 170]);
-const HUD_AB: Rgba8 = Rgba8([255, 162, 48, 245]);
-const HUD_WARN: Rgba8 = Rgba8([255, 64, 48, 248]);
-const HUD_FRIEND: Rgba8 = Rgba8([88, 210, 255, 240]);
-const HUD_SHADOW: Rgba8 = Rgba8([0, 14, 6, 190]);
-const HUD_BG: Rgba8 = Rgba8([4, 16, 10, 128]);
+const HUD_GREEN: Rgba8 = Rgba8([92, 255, 132, 240]);
+const HUD_DIM: Rgba8 = Rgba8([78, 220, 112, 185]);
+const HUD_AB: Rgba8 = Rgba8([255, 176, 64, 245]);
+const HUD_WARN: Rgba8 = Rgba8([255, 84, 64, 250]);
+const HUD_FRIEND: Rgba8 = Rgba8([110, 200, 255, 240]);
+/// Soft dark halo behind HUD symbols: keeps green legible on bright sky and
+/// snow without the boxed look of a panel.
+const HUD_HALO: Rgba8 = Rgba8([0, 18, 8, 150]);
 
-/// Appends the fighter HUD quads to `overlay` for a `width` x `height` viewport.
+/// HUD text: Roboto Mono, so figures keep their place as they change.
+fn hud_text(o: &mut Overlay, x: f32, y: f32, size: f32, color: Rgba8, text: &str) -> f32 {
+    o.text_halo(x, y, Face::Mono, size, color, HUD_HALO, 1.2, text)
+}
+
+/// Right-aligned HUD text ending at `right`.
+fn hud_text_right(o: &mut Overlay, right: f32, y: f32, size: f32, color: Rgba8, text: &str) {
+    let w = o.text_width(Face::Mono, size, text);
+    hud_text(o, right - w, y, size, color, text);
+}
+
+/// Centred HUD text.
+fn hud_text_centre(o: &mut Overlay, cx: f32, y: f32, size: f32, color: Rgba8, text: &str) {
+    let w = o.text_width(Face::Mono, size, text);
+    hud_text(o, cx - w * 0.5, y, size, color, text);
+}
+
+/// Appends the fighter HUD to `overlay` for a `width` x `height` viewport.
+/// Green is HUD symbology; the systems readout and key help at the bottom
+/// corners use the neutral UI theme, because they are not part of the HUD.
 pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let w = width as f32;
     let ht = height as f32;
     let cx = w * 0.5;
     let cy = ht * 0.5;
     let px_per_rad = (ht * 0.5) / (h.vertical_fov_rad * 0.5).tan().max(0.1);
-    let scale = (ht / 720.0).clamp(1.0, 2.0).round() as u32;
+    // Continuous scale from 720p, so 1080p and 4K keep the same proportions.
+    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let big = (19.0 * s).round();
+    let body = (14.0 * s).round();
+    let small = (12.0 * s).round();
+    let lw = (2.0 * s).max(1.5);
     let bounds = [16.0, 16.0, w - 16.0, ht - 16.0];
 
-    // 1. Boresight gun-cross at screen center.
-    draw_gun_cross(overlay, cx, cy, 3.0, 10.0);
+    // 1. Boresight gun cross at screen centre.
+    draw_gun_cross(overlay, cx, cy, 3.0 * s, 10.0 * s);
 
-    // 2. Flight Path Marker (velocity vector) shifted by +alpha down, +beta right.
+    // 2. Flight path marker (velocity vector) shifted by +alpha down, +beta right.
     let fpm_x = (cx + h.beta_rad * px_per_rad).clamp(cx - w * 0.28, cx + w * 0.28);
     let fpm_y = (cy + h.alpha_rad * px_per_rad).clamp(cy - ht * 0.30, cy + ht * 0.30);
-    draw_fpm(overlay, fpm_x, fpm_y, 6.0, 10.0);
+    draw_fpm(overlay, fpm_x, fpm_y, 6.0 * s, 10.0 * s);
 
-    // 3. Artificial horizon + pitch ladder rungs (-30..+30 deg in 10 deg steps).
+    // 3. Horizon and pitch ladder (-30..+30 deg in 10 deg steps).
     let (sr, cr) = (-h.roll_rad).sin_cos();
     let mut draw_rung = |deg: i32, half_span: f32, gap: f32, color: Rgba8| {
         let dy_local = (h.pitch_rad - (deg as f32).to_radians()) * px_per_rad;
@@ -237,266 +263,404 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
                 let b = a + span / dashes as f32 * if dashes > 1 { 0.6 } else { 1.0 };
                 let (x0, y0) = to_screen(side * a);
                 let (x1, y1) = to_screen(side * b);
-                overlay.line(x0, y0, x1, y1, 2.0, color);
+                overlay.line(x0, y0, x1, y1, lw, color);
             }
             if deg != 0 {
                 // Short end tick pointing towards the horizon.
                 let (x0, y0) = to_screen(side * half_span);
-                let tick = if deg > 0 { 7.0 } else { -7.0 };
-                overlay.line(x0, y0, x0 - tick * sr, y0 + tick * cr, 2.0, color);
+                let tick = if deg > 0 { 7.0 * s } else { -7.0 * s };
+                overlay.line(x0, y0, x0 - tick * sr, y0 + tick * cr, lw, color);
             }
         }
         if deg != 0 {
-            let label = format!("{deg:+}");
-            let lx = half_span + 8.0;
+            let label = format!("{}", deg.abs());
+            let lx = half_span + 8.0 * s;
             let sx = cx + lx * cr - dy_local * sr;
             let sy = cy + lx * sr + dy_local * cr;
             if (sx - cx).abs() < w * 0.28 && (sy - cy).abs() < ht * 0.34 {
-                overlay.shadowed_text(sx, sy - 4.0, scale, color, HUD_SHADOW, &label);
+                hud_text(overlay, sx, sy - small * 0.6, small, color, &label);
             }
         }
     };
-    draw_rung(0, 145.0, 26.0, HUD_GREEN);
+    draw_rung(0, 145.0 * s, 26.0 * s, HUD_GREEN);
     for deg in [-30, -20, -10, 10, 20, 30] {
-        draw_rung(deg, 78.0, 26.0, HUD_DIM);
+        draw_rung(deg, 78.0 * s, 26.0 * s, HUD_DIM);
     }
 
-    // 4. Mode-specific F-16C weapons / nav symbology.
-    draw_mode_symbology(overlay, w, ht, cx, cy, px_per_rad, scale, bounds, h);
+    // 4. Mode-specific weapons / nav symbology.
+    draw_mode_symbology(overlay, w, ht, cx, cy, px_per_rad, small, bounds, h);
 
-    // 5. Top Heading Tape Box (+ steerpoint caret in NAV mode).
-    let hdg_box_w = 132.0;
-    overlay.rect(cx - hdg_box_w * 0.5, 14.0, hdg_box_w, 28.0, HUD_BG);
-    overlay.rect(cx - hdg_box_w * 0.5, 42.0, hdg_box_w, 2.0, HUD_GREEN);
-    let hdg_str = format!("HDG {:03.0}", h.heading_deg.rem_euclid(360.0));
-    overlay.shadowed_text(
-        cx - 46.0,
-        20.0,
-        scale.max(2),
-        HUD_GREEN,
-        HUD_SHADOW,
-        &hdg_str,
-    );
-    if let Some(sp) = &h.steerpoint {
-        let mut rel_deg = (sp.bearing_deg - h.heading_deg + 540.0).rem_euclid(360.0) - 180.0;
-        rel_deg = rel_deg.clamp(-30.0, 30.0);
-        let caret_x = cx + (rel_deg / 30.0) * (hdg_box_w * 0.45);
-        overlay.rect(caret_x - 3.0, 44.0, 6.0, 4.0, HUD_GREEN);
-    }
+    // 5. Heading tape across the top, with the steerpoint caret below it.
+    draw_heading_tape(overlay, cx, 22.0 * s, s, h);
 
-    // 6. Left Airspeed / Mach / G / AoA / Mode & Arm Box.
-    let left_x = w * 0.14;
-    overlay.rect(left_x - 8.0, cy - 36.0, 124.0, 32.0, HUD_BG);
-    overlay.rect(left_x + 114.0, cy - 36.0, 2.0, 32.0, HUD_GREEN);
-    overlay.shadowed_text(
-        left_x,
-        cy - 28.0,
-        scale.max(2),
+    // 6. Airspeed box and the data block under it, left of the ladder.
+    let speed_right = cx - 196.0 * s;
+    let box_w = 76.0 * s;
+    let box_h = big * 1.45;
+    let box_y = cy - box_h * 0.5;
+    overlay.rect_outline(
+        speed_right - box_w,
+        box_y,
+        box_w,
+        box_h,
+        lw * 0.75,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("{:4.0} KT", h.cas_kt),
     );
-    overlay.shadowed_text(
-        left_x,
-        cy + 8.0,
-        scale,
+    hud_text_right(
+        overlay,
+        speed_right - 6.0 * s,
+        box_y + (box_h - big * 1.17) * 0.5,
+        big,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("M {:4.2}", h.mach),
+        &format!("{:.0}", h.cas_kt.max(0.0)),
     );
+    hud_text_right(
+        overlay,
+        speed_right - box_w - 5.0 * s,
+        box_y + (box_h - small * 1.17) * 0.5,
+        small,
+        HUD_DIM,
+        "KT",
+    );
+    let aoa_deg = h.alpha_rad.to_degrees();
     let g_col = if h.nz_g > 7.5 || h.nz_g < -1.5 {
         HUD_WARN
     } else {
         HUD_GREEN
     };
-    overlay.shadowed_text(
-        left_x,
-        cy + 24.0,
-        scale,
-        g_col,
-        HUD_SHADOW,
-        &format!("G {:+4.1}", h.nz_g),
-    );
-    let aoa_deg = h.alpha_rad.to_degrees();
     let aoa_col = if aoa_deg > 20.0 { HUD_AB } else { HUD_GREEN };
-    overlay.shadowed_text(
+    let left_x = speed_right - box_w;
+    let line = body * 1.4;
+    let mut y = box_y + box_h + 8.0 * s;
+    hud_text(
+        overlay,
         left_x,
-        cy + 40.0,
-        scale,
+        y,
+        body,
+        HUD_GREEN,
+        &format!("M {:.2}", h.mach),
+    );
+    y += line;
+    hud_text(
+        overlay,
+        left_x,
+        y,
+        body,
+        g_col,
+        &format!("G {:+.1}", h.nz_g),
+    );
+    y += line;
+    hud_text(
+        overlay,
+        left_x,
+        y,
+        body,
         aoa_col,
-        HUD_SHADOW,
-        &format!("AOA {:4.1}", aoa_deg),
+        &format!("AOA {aoa_deg:.1}"),
     );
-    // Master Arm + Mode + Stores block (F-16 lower-left HUD data block).
+    y += line * 1.5;
     let arm_col = if h.master_arm { HUD_GREEN } else { HUD_AB };
-    let wpn_str = match h.mode {
+    let wpn = match h.mode {
         HudMode::Nav => "NAV".to_owned(),
-        HudMode::Gun => format!("EEGS {:03}", h.gun_rounds),
-        HudMode::Aim9 => format!("SRM {}x9M", h.aim9_count),
+        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
+        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
     };
-    overlay.shadowed_text(
+    hud_text(
+        overlay,
         left_x,
-        cy + 62.0,
-        scale,
+        y,
+        body,
         arm_col,
-        HUD_SHADOW,
-        &format!("{}  {}", if h.master_arm { "ARM" } else { "SAFE" }, wpn_str),
+        if h.master_arm { "ARM" } else { "SAFE" },
     );
-    overlay.shadowed_text(
+    y += line;
+    hud_text(overlay, left_x, y, body, HUD_GREEN, &wpn);
+    y += line;
+    hud_text(
+        overlay,
         left_x,
-        cy + 78.0,
-        scale,
+        y,
+        body,
         HUD_DIM,
-        HUD_SHADOW,
         &format!("FLR {:02}", h.flares),
     );
 
-    // 7. Right Altitude / AGL / Climb Rate / Target Range Box.
-    let right_x = w * 0.86 - 124.0;
-    overlay.rect(right_x - 8.0, cy - 36.0, 134.0, 32.0, HUD_BG);
-    overlay.rect(right_x - 8.0, cy - 36.0, 2.0, 32.0, HUD_GREEN);
-    overlay.shadowed_text(
-        right_x,
-        cy - 28.0,
-        scale.max(2),
+    // 7. Altitude box and the data block under it, right of the ladder.
+    let alt_left = cx + 196.0 * s;
+    let alt_w = 88.0 * s;
+    overlay.rect_outline(alt_left, box_y, alt_w, box_h, lw * 0.75, HUD_GREEN);
+    hud_text_right(
+        overlay,
+        alt_left + alt_w - 6.0 * s,
+        box_y + (box_h - big * 1.17) * 0.5,
+        big,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("{:5.0} M", h.altitude_m),
+        &format!("{:.0}", h.altitude_m),
     );
-    overlay.shadowed_text(
-        right_x,
-        cy + 8.0,
-        scale,
-        if h.agl_m < 120.0 && h.gear_deploy < 0.5 {
-            HUD_WARN
-        } else {
-            HUD_GREEN
-        },
-        HUD_SHADOW,
-        &format!("AGL {:4.0} M", h.agl_m),
+    hud_text(
+        overlay,
+        alt_left + alt_w + 5.0 * s,
+        box_y + (box_h - small * 1.17) * 0.5,
+        small,
+        HUD_DIM,
+        "M",
     );
-    overlay.shadowed_text(
-        right_x,
-        cy + 24.0,
-        scale,
+    let low = h.agl_m < 120.0 && h.gear_deploy < 0.5;
+    let mut y = box_y + box_h + 8.0 * s;
+    hud_text(
+        overlay,
+        alt_left,
+        y,
+        body,
+        if low { HUD_WARN } else { HUD_GREEN },
+        &format!("R {:.0}", h.agl_m),
+    );
+    y += line;
+    hud_text(
+        overlay,
+        alt_left,
+        y,
+        body,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("VSI {:+4.0} M/S", h.climb_mps),
+        &format!("VS {:+.0}", h.climb_mps),
     );
+    y += line * 1.5;
     if let Some(tgt) = &h.target {
-        let km = tgt.range_m / 1000.0;
-        let vc_kt = tgt.closure_mps * 1.943844;
-        overlay.shadowed_text(
-            right_x,
-            cy + 46.0,
-            scale,
-            if tgt.friendly { HUD_FRIEND } else { HUD_GREEN },
-            HUD_SHADOW,
-            &format!("RNG {:4.1} KM", km),
+        let col = if tgt.friendly { HUD_FRIEND } else { HUD_GREEN };
+        hud_text(
+            overlay,
+            alt_left,
+            y,
+            body,
+            col,
+            &format!("RNG {:.1}", tgt.range_m / 1000.0),
         );
-        overlay.shadowed_text(
-            right_x,
-            cy + 62.0,
-            scale,
+        y += line;
+        hud_text(
+            overlay,
+            alt_left,
+            y,
+            body,
             HUD_GREEN,
-            HUD_SHADOW,
-            &format!("VC  {:+4.0} KT", vc_kt),
+            &format!("VC {:+.0}", tgt.closure_mps * 1.943_844),
         );
     } else if let Some(sp) = &h.steerpoint {
-        overlay.shadowed_text(
-            right_x,
-            cy + 46.0,
-            scale,
+        hud_text(overlay, alt_left, y, body, HUD_GREEN, sp.label);
+        y += line;
+        hud_text(
+            overlay,
+            alt_left,
+            y,
+            body,
             HUD_GREEN,
-            HUD_SHADOW,
-            &format!("{} {:4.1} KM", sp.label, sp.distance_m / 1000.0),
+            &format!("{:.1} KM", sp.distance_m / 1000.0),
         );
     }
 
-    // 8. Bottom-Left Aircraft Systems & Throttle / Afterburner Bar.
-    let bx = 18.0;
-    let by = ht - 92.0;
-    overlay.rect(bx - 6.0, by - 6.0, 290.0, 82.0, HUD_BG);
-    overlay.shadowed_text(
-        bx,
-        by,
-        scale,
+    // 8. Warnings under the boresight, most urgent first.
+    let warn = (22.0 * s).round();
+    let wy = cy + 84.0 * s;
+    if h.crashed {
+        draw_notice(
+            overlay,
+            w,
+            ht,
+            s,
+            "Crashed",
+            "Press R to restart airborne or T for the runway.",
+        );
+    } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
+        hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
+    } else if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
+        hud_text_centre(overlay, cx, wy, warn, HUD_AB, "SHOOT");
+    } else if aoa_deg > 22.5 {
+        hud_text_centre(overlay, cx, wy, warn, HUD_AB, "AOA LIMIT");
+    }
+
+    // 9. External-view readouts in the neutral UI theme.
+    draw_systems_panel(overlay, w, ht, h);
+    draw_help_box(overlay, width, height, h.show_help);
+}
+
+/// Heading tape: ticks every 5 degrees across +-25 degrees, labels every 10
+/// in tens of degrees (`30` = 300), the current heading boxed in the middle.
+fn draw_heading_tape(overlay: &mut Overlay, cx: f32, y: f32, s: f32, h: &HudState) {
+    let span_deg = 25.0;
+    let half_w = 150.0 * s;
+    let px_per_deg = half_w / span_deg;
+    let hdg = h.heading_deg.rem_euclid(360.0);
+    let lw = (1.5 * s).max(1.0);
+    let small = (12.0 * s).round();
+    let base = y + 22.0 * s;
+    let first = ((hdg - span_deg) / 5.0).ceil() as i32;
+    let last = ((hdg + span_deg) / 5.0).floor() as i32;
+    for k in first..=last {
+        let deg = k as f32 * 5.0;
+        let x = cx + (deg - hdg) * px_per_deg;
+        let major = k.rem_euclid(2) == 0;
+        let len = if major { 8.0 * s } else { 4.0 * s };
+        overlay.line(x, base, x, base - len, lw, HUD_GREEN);
+        if major && (x - cx).abs() > 26.0 * s {
+            let label = format!("{:02}", (deg.rem_euclid(360.0) / 10.0).round() as i32 % 36);
+            hud_text_centre(
+                overlay,
+                x,
+                base - 10.0 * s - small * 1.2,
+                small,
+                HUD_DIM,
+                &label,
+            );
+        }
+    }
+    overlay.line(cx - half_w, base, cx + half_w, base, lw, HUD_DIM);
+    let big = (16.0 * s).round();
+    let bw = 46.0 * s;
+    let bh = big * 1.4;
+    let by = base - 10.0 * s - bh;
+    overlay.rect_outline(cx - bw * 0.5, by, bw, bh, lw, HUD_GREEN);
+    hud_text_centre(
+        overlay,
+        cx,
+        by + (bh - big * 1.17) * 0.5,
+        big,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!(
-            "F-16C [{} | {} | {}]",
-            h.camera_label,
-            h.mode.label(),
-            if h.fbw_normal { "FLCS" } else { "DIRECT" }
-        ),
+        &format!("{:03.0}", hdg.round() % 360.0),
     );
-    let thr_col = if h.afterburner > 0.05 {
-        HUD_AB
-    } else {
-        HUD_GREEN
-    };
-    let thr_txt = if h.afterburner > 0.05 {
+    if let Some(sp) = &h.steerpoint {
+        let rel =
+            ((sp.bearing_deg - hdg + 540.0).rem_euclid(360.0) - 180.0).clamp(-span_deg, span_deg);
+        let x = cx + rel * px_per_deg;
+        let c = 5.0 * s;
+        overlay.polyline(
+            &[
+                [x - c, base + 2.0 * c],
+                [x, base + c * 0.4],
+                [x + c, base + 2.0 * c],
+            ],
+            lw,
+            HUD_GREEN,
+        );
+    }
+}
+
+/// Bottom-left systems readout for external views: aircraft and view, a
+/// throttle bar with the afterburner range, fuel, gear and airbrake.
+fn draw_systems_panel(overlay: &mut Overlay, w: f32, ht: f32, h: &HudState) {
+    use crate::ui::colors;
+    let m = crate::ui::UiMetrics::new(w as u32, ht as u32);
+    let u = m.unit;
+    let pw = (64.0 * u).round();
+    let line = (m.small * 1.5).round();
+    let ph = (4.0 * u + line * 3.0 + 3.0 * u).round();
+    let (px, py) = ((6.0 * u).round(), (ht - 6.0 * u - ph).round());
+    overlay.rect(px, py, pw, ph, colors::PANEL);
+    overlay.rect_outline(px, py, pw, ph, 1.0, colors::BORDER);
+    let x = px + 4.0 * u;
+    let inner = pw - 8.0 * u;
+    let mut y = py + 2.0 * u;
+    let view = format!(
+        "F-16C · {} · {}",
+        title_case(h.camera_label),
+        if h.fbw_normal {
+            "FLCS normal"
+        } else {
+            "FLCS direct"
+        }
+    );
+    overlay.text(x, y, Face::UiMedium, m.small, colors::TEXT, &view);
+    y += line;
+    // Throttle: 0..75% is military power, above that the afterburner.
+    let ab = h.afterburner > 0.05;
+    let label = if ab {
         format!(
-            "THR {:3.0}% [AB {:2.0}%]",
+            "Throttle {:.0}%  AB {:.0}%",
             h.throttle * 100.0,
             h.afterburner * 100.0
         )
     } else {
-        format!("THR {:3.0}% [MIL]", h.throttle * 100.0)
+        format!("Throttle {:.0}%", h.throttle * 100.0)
     };
-    overlay.shadowed_text(bx, by + 16.0, scale, thr_col, HUD_SHADOW, &thr_txt);
-    overlay.rect(bx, by + 32.0, 180.0, 6.0, HUD_DIM);
+    overlay.text(x, y, Face::Ui, m.small, colors::TEXT_DIM, &label);
+    let bar_y = y + line - 1.0 * u;
+    let frac = h.throttle.clamp(0.0, 1.0);
+    overlay.rect(x, bar_y, inner, 2.0, colors::BORDER);
     overlay.rect(
-        bx,
-        by + 32.0,
-        180.0 * h.throttle.clamp(0.0, 1.0),
-        6.0,
-        thr_col,
+        x,
+        bar_y,
+        inner * frac,
+        2.0,
+        if ab {
+            colors::CAUTION
+        } else {
+            colors::TEXT_DIM
+        },
     );
-    overlay.rect(bx + 180.0 * 0.75, by + 30.0, 2.0, 10.0, HUD_GREEN);
-    overlay.shadowed_text(
-        bx,
-        by + 46.0,
-        scale,
-        HUD_GREEN,
-        HUD_SHADOW,
-        &format!(
-            "FUEL {:4.0} KG  GEAR:{}  BRK:{:2.0}%",
-            h.fuel_kg,
-            if h.gear_deploy > 0.9 {
-                "DN"
-            } else if h.gear_deploy < 0.1 {
-                "UP"
-            } else {
-                ".."
-            },
-            h.airbrake * 100.0
-        ),
+    overlay.rect(
+        (x + inner * 0.75).round(),
+        bar_y - 3.0,
+        1.0,
+        8.0,
+        colors::TEXT_FAINT,
     );
+    y += line + 2.0 * u;
+    let gear = if h.gear_deploy > 0.9 {
+        "down"
+    } else if h.gear_deploy < 0.1 {
+        "up"
+    } else {
+        "moving"
+    };
+    let status = format!(
+        "Fuel {:.0} kg · Gear {gear} · Brake {:.0}%",
+        h.fuel_kg,
+        h.airbrake * 100.0
+    );
+    overlay.text(x, y, Face::Ui, m.small, colors::TEXT_DIM, &status);
+}
 
-    // 9. Center Warnings (PULL UP / AOA LIM / SHOOT / CRASHED).
-    if h.crashed {
-        overlay.rect(cx - 170.0, cy + 72.0, 340.0, 34.0, HUD_BG);
-        overlay.shadowed_text(
-            cx - 154.0,
-            cy + 80.0,
-            2,
-            HUD_WARN,
-            HUD_SHADOW,
-            "CRASHED - PRESS R OR T",
-        );
-    } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
-        overlay.shadowed_text(cx - 50.0, cy + 76.0, 2, HUD_WARN, HUD_SHADOW, "PULL UP");
-    } else if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
-        overlay.shadowed_text(cx - 34.0, cy + 76.0, 2, HUD_AB, HUD_SHADOW, "SHOOT");
-    } else if aoa_deg > 22.5 {
-        overlay.shadowed_text(cx - 50.0, cy + 76.0, 2, HUD_AB, HUD_SHADOW, "AOA LIM");
+/// `"CHASE"` -> `"Chase"`, for camera labels written in capitals.
+fn title_case(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for (i, ch) in label.chars().enumerate() {
+        if i == 0 {
+            out.extend(ch.to_uppercase());
+        } else {
+            out.extend(ch.to_lowercase());
+        }
     }
+    out
+}
 
-    // 10. Bottom-Right Controls Legend (toggle with H).
-    if h.show_help {
-        draw_help_box(overlay, w, ht, scale);
-    }
+/// A centred notice in the UI theme (e.g. after a crash).
+fn draw_notice(overlay: &mut Overlay, w: f32, ht: f32, _s: f32, title: &str, detail: &str) {
+    use crate::ui::colors;
+    let m = crate::ui::UiMetrics::new(w as u32, ht as u32);
+    let u = m.unit;
+    let tw = overlay
+        .text_width(Face::Ui, m.body, detail)
+        .max(overlay.text_width(Face::UiMedium, m.heading, title));
+    let pw = (tw + 12.0 * u).round();
+    let ph = (m.heading * 1.4 + m.body * 1.5 + 6.0 * u).round();
+    let (px, py) = (((w - pw) * 0.5).round(), (ht * 0.5 + 24.0 * u).round());
+    overlay.rect(px, py, pw, ph, colors::PANEL);
+    overlay.rect_outline(px, py, pw, ph, 1.0, colors::BORDER);
+    overlay.rect(px, py, (0.75 * u).max(3.0), ph, colors::DANGER);
+    overlay.text(
+        px + 6.0 * u,
+        py + 3.0 * u,
+        Face::UiMedium,
+        m.heading,
+        colors::TEXT,
+        title,
+    );
+    overlay.text(
+        px + 6.0 * u,
+        py + 3.0 * u + m.heading * 1.4,
+        Face::Ui,
+        m.body,
+        colors::TEXT_DIM,
+        detail,
+    );
 }
 
 /// Draws collimated cockpit HUD symbology aligned strictly inside the projected
@@ -552,6 +716,9 @@ pub fn draw_cockpit_hud(
         }
     }
 
+    // Text scales with the combiner's size on screen, not the viewport.
+    let t = ((ly1 - ly0) * 0.075).clamp(9.0, 40.0).round();
+
     // 4. Mode-specific weapon/target symbols clipped to the combiner glass.
     draw_mode_symbology(
         overlay,
@@ -560,75 +727,75 @@ pub fn draw_cockpit_hud(
         cx,
         cy,
         px_per_rad,
-        1,
+        t,
         [lx0, ly0, lx1, ly1],
         h,
     );
 
-    // 5. Compact combiner readouts: heading top, airspeed left, altitude right, mode/Mach/G bottom.
+    // 5. Compact combiner readouts: heading top, airspeed left, altitude
+    //    right, mode, Mach and G along the bottom.
     let mid_x = 0.5 * (lx0 + lx1);
     let mid_y = 0.5 * (ly0 + ly1);
-    overlay.shadowed_text(
-        mid_x - 14.0,
+    let lh = t * 1.25;
+    hud_text_centre(
+        overlay,
+        mid_x,
         ly0 + 2.0,
-        1,
+        t,
         HUD_GREEN,
-        HUD_SHADOW,
         &format!("{:03.0}", h.heading_deg.rem_euclid(360.0)),
     );
-    overlay.shadowed_text(
+    hud_text(
+        overlay,
         lx0 + 2.0,
-        mid_y - 4.0,
-        1,
+        mid_y - t * 0.6,
+        t,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("{:3.0}", h.cas_kt.clamp(0.0, 999.0)),
+        &format!("{:.0}", h.cas_kt.clamp(0.0, 999.0)),
     );
-    overlay.shadowed_text(
-        (lx1 - 32.0).max(lx0 + 2.0),
-        mid_y - 4.0,
-        1,
+    hud_text_right(
+        overlay,
+        lx1 - 2.0,
+        mid_y - t * 0.6,
+        t,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("{:4.0}", h.altitude_m.clamp(0.0, 9999.0)),
+        &format!("{:.0}", h.altitude_m.clamp(0.0, 99_999.0)),
     );
     let mode_tag = match h.mode {
         HudMode::Nav => "NAV".to_owned(),
-        HudMode::Gun => format!("GUN{:03}", h.gun_rounds),
-        HudMode::Aim9 => format!("9M x{}", h.aim9_count),
+        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
+        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
     };
-    overlay.shadowed_text(
+    let bottom = (ly1 - lh).max(ly0 + 2.0);
+    hud_text(
+        overlay,
         lx0 + 2.0,
-        (ly1 - 22.0).max(ly0 + 2.0),
-        1,
+        bottom - lh,
+        t,
         if h.master_arm { HUD_GREEN } else { HUD_AB },
-        HUD_SHADOW,
         &mode_tag,
     );
-    overlay.shadowed_text(
+    hud_text(
+        overlay,
         lx0 + 2.0,
-        (ly1 - 12.0).max(ly0 + 2.0),
-        1,
+        bottom,
+        t,
         HUD_GREEN,
-        HUD_SHADOW,
-        &format!("M{:4.2}", h.mach),
+        &format!("M {:.2}", h.mach),
     );
-    overlay.shadowed_text(
-        (lx1 - 36.0).max(lx0 + 2.0),
-        (ly1 - 12.0).max(ly0 + 2.0),
-        1,
+    hud_text_right(
+        overlay,
+        lx1 - 2.0,
+        bottom,
+        t,
         if h.nz_g > 7.5 { HUD_WARN } else { HUD_GREEN },
-        HUD_SHADOW,
-        &format!("{:+3.1}G", h.nz_g),
+        &format!("{:+.1}G", h.nz_g),
     );
     if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
-        overlay.shadowed_text(mid_x - 16.0, ly1 - 22.0, 1, HUD_AB, HUD_SHADOW, "SHOOT");
+        hud_text_centre(overlay, mid_x, bottom - lh, t, HUD_AB, "SHOOT");
     }
 
-    if h.show_help {
-        let scale = (height as f32 / 720.0).clamp(1.0, 2.0).round() as u32;
-        draw_help_box(overlay, width as f32, height as f32, scale);
-    }
+    draw_help_box(overlay, width, height, h.show_help);
 }
 
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {
@@ -684,7 +851,7 @@ fn draw_mode_symbology(
     cx: f32,
     cy: f32,
     px_per_rad: f32,
-    scale: u32,
+    text_px: f32,
     bounds: [f32; 4],
     h: &HudState,
 ) {
@@ -700,7 +867,14 @@ fn draw_mode_symbology(
             draw_box_outline(overlay, tx, ty, 14.0, 2.0, col);
             let rng_txt = format!("{:.1}K", tgt.range_m / 1000.0);
             if inside(tx + 16.0, ty - 4.0) {
-                overlay.shadowed_text(tx + 16.0, ty - 4.0, scale, col, HUD_SHADOW, &rng_txt);
+                hud_text(
+                    overlay,
+                    tx + 16.0,
+                    ty - text_px * 0.6,
+                    text_px,
+                    col,
+                    &rng_txt,
+                );
             }
         } else {
             // Edge-clamped target locator cue showing direction to off-HUD target.
@@ -714,12 +888,12 @@ fn draw_mode_symbology(
             let px = (cx + ux * r_x).clamp(bx0 + 14.0, bx1 - 14.0);
             let py = (cy + uy * r_y).clamp(by0 + 14.0, by1 - 14.0);
             draw_diamond(overlay, px, py, 7.0, col);
-            overlay.shadowed_text(
-                px - 10.0,
+            hud_text_centre(
+                overlay,
+                px,
                 py + 10.0,
-                scale,
+                text_px,
                 col,
-                HUD_SHADOW,
                 &format!("{:02.0}", tgt.off_boresight_deg.clamp(0.0, 180.0)),
             );
         }
@@ -848,48 +1022,55 @@ fn draw_reticle_ring(overlay: &mut Overlay, cx: f32, cy: f32, r: f32, color: Rgb
     overlay.circle(cx, cy, r, 2.0, color);
 }
 
-fn draw_help_box(overlay: &mut Overlay, w: f32, ht: f32, scale: u32) {
-    let hx = w - 344.0;
-    let hy = ht - 104.0;
-    overlay.rect(hx - 6.0, hy - 6.0, 336.0, 96.0, HUD_BG);
-    overlay.shadowed_text(
-        hx,
-        hy,
-        scale,
-        HUD_DIM,
-        HUD_SHADOW,
-        "W/S PITCH  A/D ROLL  Q/E YAW",
+/// Bottom-right flight key help (toggle with H), drawn as theme key caps.
+/// When hidden, a single key cap says how to show it.
+fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, expanded: bool) {
+    use crate::ui::{Painter, Rect, colors};
+    let mut p = Painter::new(overlay, width, height);
+    let u = p.m.unit;
+    if !expanded {
+        let hint = [("H".to_owned(), "Flight keys".to_owned())];
+        let w = p.overlay.text_width(Face::Ui, p.m.small, "Flight keys") + 12.0 * u;
+        let h = (p.m.small * 1.55).round();
+        p.key_hints(
+            width as f32 - 6.0 * u - w,
+            height as f32 - 6.0 * u - h,
+            w,
+            &hint,
+        );
+        return;
+    }
+    let hints: Vec<(String, String)> = [
+        ("W/S", "Pitch"),
+        ("A/D", "Roll"),
+        ("Q/E", "Yaw"),
+        ("Shift/Ctrl", "Throttle"),
+        ("G", "Gear"),
+        ("B", "Airbrake"),
+        ("Space", "Gun"),
+        ("Enter", "AIM-9"),
+        ("M", "Weapon"),
+        ("X", "Flare"),
+        ("Tab", "Target"),
+        ("1-4/V", "View"),
+        ("F", "FLCS"),
+        ("R/T", "Reset"),
+        ("F2", "Controls"),
+        ("H", "Hide"),
+    ]
+    .iter()
+    .map(|(k, a)| ((*k).to_owned(), (*a).to_owned()))
+    .collect();
+    let pw = (86.0 * u).round();
+    let ph = (5.0 * ((p.m.small * 1.55).round() + 2.0 * u) + 5.0 * u).round();
+    let r = Rect::new(
+        width as f32 - 6.0 * u - pw,
+        height as f32 - 6.0 * u - ph,
+        pw,
+        ph,
     );
-    overlay.shadowed_text(
-        hx,
-        hy + 15.0,
-        scale,
-        HUD_DIM,
-        HUD_SHADOW,
-        "SHIFT/CTRL THR  G GEAR  B BRK",
-    );
-    overlay.shadowed_text(
-        hx,
-        hy + 30.0,
-        scale,
-        HUD_DIM,
-        HUD_SHADOW,
-        "SPC GUN  ENT AIM-9  M MODE  X FLR",
-    );
-    overlay.shadowed_text(
-        hx,
-        hy + 45.0,
-        scale,
-        HUD_DIM,
-        HUD_SHADOW,
-        "1-4/V CAM  TAB TGT  F2 CONTROLS",
-    );
-    overlay.shadowed_text(
-        hx,
-        hy + 60.0,
-        scale,
-        HUD_DIM,
-        HUD_SHADOW,
-        "F FLCS  R AIR  T RWY  H HELP",
-    );
+    p.overlay.rect(r.x, r.y, r.w, r.h, colors::PANEL);
+    p.overlay
+        .rect_outline(r.x, r.y, r.w, r.h, 1.0, colors::BORDER);
+    p.key_hints(r.x + 4.0 * u, r.y + 3.0 * u, r.w - 8.0 * u, &hints);
 }

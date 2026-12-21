@@ -60,7 +60,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         },
     )?;
     let mut renderer = Renderer::new(window.gl().clone())?;
-    renderer.profiler.visible = !opts.no_profiler;
+    // The profiler is a developer tool: hidden unless asked for.
+    renderer.profiler.visible = opts.profiler && !opts.no_profiler;
 
     let flight_mode = opts.scene.is_none();
     let needs_terrain = flight_mode || opts.scene.is_some_and(|s| s.needs_terrain());

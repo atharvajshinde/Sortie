@@ -28,6 +28,7 @@ pub struct Options {
     pub tier: QualityTier,
     /// Start with the profiler panel hidden.
     pub no_profiler: bool,
+    pub profiler: bool,
     /// Freeze scene time at this many seconds (reproducible frames).
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
@@ -60,6 +61,7 @@ impl Default for Options {
             runway: false,
             tier: QualityTier::Medium,
             no_profiler: false,
+            profiler: false,
             time_s: None,
             free_fly: false,
             camera: None,
@@ -106,7 +108,8 @@ Options:
   --open-screen <pause|debrief>  Open the pause or debrief screen (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
-  --no-profiler                Start with the profiler panel hidden
+  --profiler                   Start with the profiler panel shown (F3 toggles it)
+  --no-profiler                Keep the profiler hidden (the default)
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
@@ -164,6 +167,7 @@ where
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
             "--no-profiler" => opts.no_profiler = true,
+            "--profiler" => opts.profiler = true,
             "--free-fly" => opts.free_fly = true,
             "--camera" => {
                 let v = value("--camera")?;
