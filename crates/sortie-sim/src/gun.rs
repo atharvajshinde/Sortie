@@ -281,6 +281,9 @@ pub struct Projectile {
     pub mass_kg: f64,
     /// Reference cross-sectional area in m^2.
     pub area_m2: f64,
+    /// True on the emission tick after its partial sub-tick step so `step_projectiles`
+    /// tests hits without double-stepping a full extra `dt_s`.
+    pub freshly_emitted: bool,
 }
 
 /// Target targetable by swept projectile intersection.
@@ -397,6 +400,7 @@ pub fn step_gun_fire(
             tracer_remaining_s: if is_tracer { spec.tracer_burn_s } else { 0.0 },
             mass_kg: spec.projectile_mass_kg,
             area_m2: area,
+            freshly_emitted: true,
         };
         *next_proj_id += 1;
 
@@ -506,7 +510,11 @@ where
 
     for i in 0..projectiles.len() {
         let mut proj = projectiles[i];
-        heun_step_projectile(spec, &mut proj, wind_ned_mps, dt_s);
+        if proj.freshly_emitted {
+            proj.freshly_emitted = false;
+        } else {
+            heun_step_projectile(spec, &mut proj, wind_ned_mps, dt_s);
+        }
 
         // Swept test against every candidate target in deterministic target order.
         let mut struck = false;
@@ -644,6 +652,7 @@ mod tests {
             tracer_remaining_s: 2.5,
             mass_kg: spec.projectile_mass_kg,
             area_m2: spec.ref_area_m2(),
+            freshly_emitted: false,
         };
         let mut prev_vx = p.vel_ned_mps.x;
         for _ in 0..180 {
@@ -680,6 +689,7 @@ mod tests {
             tracer_remaining_s: 0.0,
             mass_kg: spec.projectile_mass_kg,
             area_m2: spec.ref_area_m2(),
+            freshly_emitted: false,
         };
         let steps = 240; // 2.0 s
         for _ in 0..steps {
@@ -759,6 +769,7 @@ mod tests {
             tracer_remaining_s: 1.0,
             mass_kg: spec.projectile_mass_kg,
             area_m2: spec.ref_area_m2(),
+            freshly_emitted: false,
         };
         let hit = sweep_projectile_vs_target(&wing_proj, &tgt).expect("wing hit");
         assert_eq!(hit.part, HitPart::WingRight);

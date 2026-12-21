@@ -60,6 +60,33 @@ impl CombatEffects {
         }
         self.puffs.retain(|p| p.age_s < p.lifetime_s);
 
+        // 2. Continuous Mach-2 AIM-9 rocket-motor smoke trails placed every ~7.5 m along path
+        // (runs every frame independent of `emit_accum_s` so trails never look dotted).
+        for m in &world.missiles {
+            if m.motor_burning {
+                let p0 = frames::ned_to_render_pos(m.prev_pos_ned_m);
+                let p1 = frames::ned_to_render_pos(m.pos_ned_m);
+                let seg_len = (p1 - p0).length();
+                let spacing_m = 7.5_f64;
+                let count = ((seg_len / spacing_m).ceil() as usize).clamp(1, 8);
+                for i in 1..=count {
+                    let frac = i as f64 / count as f64;
+                    let pos_r = p0.lerp(p1, frac);
+                    self.push_puff(SmokePuff {
+                        pos_render_m: pos_r,
+                        vel_render_mps: DVec3::new(0.0, 1.2, 0.0),
+                        radius_m: 1.45,
+                        grow_rate_mps: 2.0,
+                        age_s: 0.0,
+                        lifetime_s: 2.8,
+                        base_rgb: [232, 234, 238],
+                        base_alpha: 185,
+                        additive: false,
+                    });
+                }
+            }
+        }
+
         self.emit_accum_s += dt;
         if self.emit_accum_s < 0.032 {
             return;
@@ -121,24 +148,6 @@ impl CombatEffects {
             }
         }
 
-        // 2. Active AIM-9 missile dense white rocket-motor smoke trails.
-        for m in &world.missiles {
-            if m.motor_burning {
-                let pos_r = frames::ned_to_render_pos(m.pos_ned_m);
-                self.push_puff(SmokePuff {
-                    pos_render_m: pos_r,
-                    vel_render_mps: DVec3::new(0.0, 1.5, 0.0),
-                    radius_m: 1.35,
-                    grow_rate_mps: 2.2,
-                    age_s: 0.0,
-                    lifetime_s: 3.0,
-                    base_rgb: [232, 234, 238],
-                    base_alpha: 185,
-                    additive: false,
-                });
-            }
-        }
-
         // 3. Burning IR flare smoke puffs.
         for fl in &world.flares {
             let pos_r = frames::ned_to_render_pos(fl.pos_ned_m);
@@ -173,7 +182,46 @@ impl CombatEffects {
                 + world.explosions.len() * 6,
         );
 
-        // 1. M61A1 burning 20 mm tracers as crisp elongated glowing streaks.
+        // 1. High-priority layered explosions FIRST so Potato's particle cap never drops them.
+        for exp in &world.explosions {
+            let rel = (frames::ned_to_render_pos(exp.pos_ned_m) - camera_pos_m).as_vec3();
+            let t = (exp.age_s / exp.duration_s.max(0.1)).clamp(0.0, 1.0) as f32;
+            let r0 = exp.radius_m as f32;
+            let grow = 0.35 + 1.15 * t.sqrt();
+
+            // Outer dark smoke cloud (lingers longest).
+            let smoke_a = ((1.0 - t).powf(0.8) * 215.0) as u8;
+            particles.push(BillboardParticle {
+                pos_rel_m: rel + Vec3::new(0.0, t * r0 * 0.45, 0.0),
+                radius_m: r0 * grow * 1.25,
+                color: Rgba8([34, 30, 28, smoke_a]),
+                additive: false,
+            });
+
+            // Orange-red fireball (fades over first 75% of duration).
+            let fire_f = (1.0 - t / 0.78).clamp(0.0, 1.0);
+            if fire_f > 0.02 {
+                particles.push(BillboardParticle {
+                    pos_rel_m: rel,
+                    radius_m: r0 * (0.4 + 0.85 * t.sqrt()),
+                    color: Rgba8([255, 118, 28, (fire_f * 250.0) as u8]),
+                    additive: true,
+                });
+            }
+
+            // White-gold flash core (first 38% of duration).
+            let flash_f = (1.0 - t / 0.38).clamp(0.0, 1.0);
+            if flash_f > 0.02 {
+                particles.push(BillboardParticle {
+                    pos_rel_m: rel,
+                    radius_m: r0 * (0.25 + 0.55 * t.sqrt()),
+                    color: Rgba8([255, 246, 200, (flash_f * 255.0) as u8]),
+                    additive: true,
+                });
+            }
+        }
+
+        // 2. M61A1 burning 20 mm tracers as crisp elongated glowing streaks.
         for p in &world.projectiles {
             if p.tracer_remaining_s <= 0.0 {
                 continue;
@@ -194,23 +242,6 @@ impl CombatEffects {
                 end_rel_m: rel_head,
                 half_width_m: width,
                 color: Rgba8([255, 224, 128, 255]),
-            });
-        }
-
-        // 2. Persistent smoke / contrail / fire puffs.
-        for pf in &self.puffs {
-            let rel = (pf.pos_render_m - camera_pos_m).as_vec3();
-            let life_frac = (pf.age_s / pf.lifetime_s.max(0.01)).clamp(0.0, 1.0);
-            let fade = (1.0 - life_frac).powf(1.25);
-            let a = (f32::from(pf.base_alpha) * fade) as u8;
-            if a < 4 {
-                continue;
-            }
-            particles.push(BillboardParticle {
-                pos_rel_m: rel,
-                radius_m: pf.radius_m,
-                color: Rgba8([pf.base_rgb[0], pf.base_rgb[1], pf.base_rgb[2], a]),
-                additive: pf.additive,
             });
         }
 
@@ -261,43 +292,21 @@ impl CombatEffects {
             });
         }
 
-        // 5. Layered explosions (expanding fireball + incandescent core + billowing dark smoke).
-        for exp in &world.explosions {
-            let rel = (frames::ned_to_render_pos(exp.pos_ned_m) - camera_pos_m).as_vec3();
-            let t = (exp.age_s / exp.duration_s.max(0.1)).clamp(0.0, 1.0) as f32;
-            let r0 = exp.radius_m as f32;
-            let grow = 0.35 + 1.15 * t.sqrt();
-
-            // Outer dark smoke cloud (lingers longest).
-            let smoke_a = ((1.0 - t).powf(0.8) * 215.0) as u8;
+        // 5. Persistent smoke / contrail / fire puffs (lowest priority if Potato cap trims).
+        for pf in &self.puffs {
+            let rel = (pf.pos_render_m - camera_pos_m).as_vec3();
+            let life_frac = (pf.age_s / pf.lifetime_s.max(0.01)).clamp(0.0, 1.0);
+            let fade = (1.0 - life_frac).powf(1.25);
+            let a = (f32::from(pf.base_alpha) * fade) as u8;
+            if a < 4 {
+                continue;
+            }
             particles.push(BillboardParticle {
-                pos_rel_m: rel + Vec3::new(0.0, t * r0 * 0.45, 0.0),
-                radius_m: r0 * grow * 1.25,
-                color: Rgba8([34, 30, 28, smoke_a]),
-                additive: false,
+                pos_rel_m: rel,
+                radius_m: pf.radius_m,
+                color: Rgba8([pf.base_rgb[0], pf.base_rgb[1], pf.base_rgb[2], a]),
+                additive: pf.additive,
             });
-
-            // Orange-red fireball (fades over first 75% of duration).
-            let fire_f = (1.0 - t / 0.78).clamp(0.0, 1.0);
-            if fire_f > 0.02 {
-                particles.push(BillboardParticle {
-                    pos_rel_m: rel,
-                    radius_m: r0 * (0.4 + 0.85 * t.sqrt()),
-                    color: Rgba8([255, 118, 28, (fire_f * 250.0) as u8]),
-                    additive: true,
-                });
-            }
-
-            // White-gold flash core (first 38% of duration).
-            let flash_f = (1.0 - t / 0.38).clamp(0.0, 1.0);
-            if flash_f > 0.02 {
-                particles.push(BillboardParticle {
-                    pos_rel_m: rel,
-                    radius_m: r0 * (0.25 + 0.55 * t.sqrt()),
-                    color: Rgba8([255, 246, 200, (flash_f * 255.0) as u8]),
-                    additive: true,
-                });
-            }
         }
 
         EffectScene { tracers, particles }

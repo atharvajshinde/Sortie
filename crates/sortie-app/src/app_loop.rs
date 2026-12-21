@@ -326,7 +326,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                         let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
                         free_cam.update(&keys, dt_s, ground_y);
                     } else {
-                        fl.apply_action_frame(&actions);
+                        fl.apply_action_frame(&actions, t);
                     }
                 }
                 if opts.combat_demo {

@@ -15,10 +15,12 @@ use crate::gun::{
     step_gun_fire, step_projectiles,
 };
 use crate::missile::{
-    ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, MissileTrack,
-    SeekerStatus, evaluate_seeker, step_flares, step_missiles,
+    ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
+    evaluate_seeker, step_flares, step_missiles,
 };
-use crate::sensors::{DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, scan_radar};
+use crate::sensors::{
+    DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
+};
 
 /// Entity id reserved for the player's aircraft.
 pub const PLAYER_ID: u32 = 1;
@@ -284,8 +286,15 @@ impl CombatWorld {
         self.aircraft.iter().find(|a| a.id == id)
     }
 
-    /// Scans real non-player aircraft inside the player's forward radar cone.
-    pub fn player_radar_contacts(&self, locked_id: Option<u32>) -> Vec<RadarContactSim> {
+    /// Scans real non-player aircraft inside the player's forward radar cone with terrain LOS.
+    pub fn player_radar_contacts<F>(
+        &self,
+        locked_id: Option<u32>,
+        ground_height_m: &F,
+    ) -> Vec<RadarContactSim>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
         let p = self.player();
         let targets: Vec<SensorTarget> = self
             .aircraft
@@ -306,11 +315,20 @@ impl CombatWorld {
             &targets,
             locked_id,
             DEFAULT_RADAR_RANGE_M,
+            ground_height_m,
         )
     }
 
-    /// Evaluates the player's rail-mounted AIM-9 seeker against real aircraft.
-    pub fn player_seeker(&self, locked_id: Option<u32>, master_arm: bool) -> SeekerStatus {
+    /// Evaluates the player's rail-mounted AIM-9 seeker against real aircraft with terrain LOS.
+    pub fn player_seeker<F>(
+        &self,
+        locked_id: Option<u32>,
+        master_arm: bool,
+        ground_height_m: &F,
+    ) -> SeekerStatus
+    where
+        F: Fn(f64, f64) -> f64,
+    {
         let p = self.player();
         let sources: Vec<IrAircraftSource> = self
             .aircraft
@@ -327,11 +345,17 @@ impl CombatWorld {
             &sources,
             master_arm,
             p.aim9_count,
+            ground_height_m,
         )
     }
 
-    /// Computes live RWR threats heard by the player from hostile radars and incoming missiles.
-    pub fn player_rwr_threats(&self) -> Vec<RwrThreatSim> {
+    /// Computes live RWR threats heard by the player from hostile radar emitters
+    /// with unobstructed terrain LOS. Passive IR missiles (AIM-9) emit no radar
+    /// and therefore do not trigger RWR launch warnings.
+    pub fn player_rwr_threats<F>(&self, ground_height_m: &F) -> Vec<RwrThreatSim>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
         let p = self.player();
         let att_inv = p.state.att.conjugate();
         let mut out = Vec::new();
@@ -344,10 +368,13 @@ impl CombatWorld {
             if dist < 1.0 || dist > 35_000.0 {
                 continue;
             }
+            if !has_terrain_los(p.state.pos_ned_m, a.state.pos_ned_m, ground_height_m) {
+                continue;
+            }
             let rel_body = att_inv * rel_ned;
             let az = rel_body.y.atan2(rel_body.x);
             let strength = (1.0 - dist / 35_000.0).clamp(0.15, 0.95);
-            // Enemy looking at player within 35 deg inside 12 km -> Track, else Search.
+            // Enemy radar looking at player within ~35 deg inside 14 km -> Track, else Search.
             let enemy_to_player = (-rel_ned) / dist;
             let enemy_fwd = (a.state.att * DVec3::X).normalize();
             let tracking = enemy_fwd.dot(enemy_to_player) > 0.82 && dist < 14_000.0;
@@ -356,24 +383,6 @@ impl CombatWorld {
                 strength,
                 level: if tracking { 1 } else { 0 },
             });
-        }
-        // Incoming missiles targeting the player appear as Launch (level 2) warnings.
-        for m in &self.missiles {
-            if m.shooter_id == PLAYER_ID {
-                continue;
-            }
-            if matches!(m.track, MissileTrack::Aircraft(PLAYER_ID)) {
-                let rel_ned = m.pos_ned_m - p.state.pos_ned_m;
-                let dist = rel_ned.length().max(1.0);
-                let rel_body = att_inv * rel_ned;
-                let az = rel_body.y.atan2(rel_body.x);
-                let strength = (1.0 - dist / 10_000.0).clamp(0.45, 1.0);
-                out.push(RwrThreatSim {
-                    azimuth_rad: az,
-                    strength,
-                    level: 2,
-                });
-            }
         }
         out
     }
@@ -453,19 +462,23 @@ impl CombatWorld {
                     &ir_pre,
                     player_cmds.master_arm,
                     self.aircraft[idx].aim9_count,
+                    ground_height_m,
                 );
+                // Honest IR guidance: AIM-9 only tracks a target actually locked by its IR seeker.
                 fire_orders.push((
                     idx,
                     player_cmds.master_arm && player_cmds.fire_gun,
                     player_cmds.master_arm && player_cmds.fire_missile,
                     player_cmds.deploy_flare,
-                    seeker.locked_target_id.or(player_cmds.locked_target_id),
+                    seeker.locked_target_id,
                 ));
             } else {
-                // Find nearest live hostile aircraft & nearest incoming missile for this AI.
+                // Honest AI sensing: forward radar scan + 6 km visual sphere, both terrain-LOS masked.
                 let own_friendly = self.aircraft[idx].friendly;
                 let own_pos = self.aircraft[idx].state.pos_ned_m;
-                let nearest_enemy = self
+                let own_vel = self.aircraft[idx].state.vel_ned_mps;
+                let own_att = self.aircraft[idx].state.att;
+                let hostile_targets: Vec<SensorTarget> = self
                     .aircraft
                     .iter()
                     .filter(|other| {
@@ -473,17 +486,47 @@ impl CombatWorld {
                             && other.is_alive()
                             && other.state.agl_m >= 80.0
                     })
-                    .min_by(|a, b| {
-                        (a.state.pos_ned_m - own_pos)
-                            .length_squared()
-                            .total_cmp(&(b.state.pos_ned_m - own_pos).length_squared())
+                    .map(|other| SensorTarget {
+                        id: other.id,
+                        pos_ned_m: other.state.pos_ned_m,
+                        vel_ned_mps: other.state.vel_ned_mps,
+                        friendly: other.friendly,
+                        alive: true,
                     })
-                    .map(|e| (e.id, e.state.pos_ned_m, e.state.vel_ned_mps));
+                    .collect();
+                let radar_seen = scan_radar(
+                    own_pos,
+                    own_vel,
+                    own_att,
+                    &hostile_targets,
+                    None,
+                    DEFAULT_RADAR_RANGE_M,
+                    ground_height_m,
+                );
+                let nearest_enemy = hostile_targets
+                    .iter()
+                    .filter(|t| {
+                        let on_radar = radar_seen.iter().any(|c| c.id == t.id);
+                        let visual = (t.pos_ned_m - own_pos).length() <= 6_000.0
+                            && has_terrain_los(own_pos, t.pos_ned_m, ground_height_m);
+                        on_radar || visual
+                    })
+                    .min_by(|a, b| {
+                        (a.pos_ned_m - own_pos)
+                            .length_squared()
+                            .total_cmp(&(b.pos_ned_m - own_pos).length_squared())
+                    })
+                    .map(|e| (e.id, e.pos_ned_m, e.vel_ned_mps));
 
+                // Visual missile-plume spotting only within 4.5 km with unobstructed terrain LOS.
                 let incoming_missile = self
                     .missiles
                     .iter()
-                    .filter(|m| matches!(m.track, MissileTrack::Aircraft(tid) if tid == ac_id))
+                    .filter(|m| {
+                        m.shooter_id != ac_id
+                            && (m.pos_ned_m - own_pos).length() <= 4_500.0
+                            && has_terrain_los(own_pos, m.pos_ned_m, ground_height_m)
+                    })
                     .min_by(|a, b| {
                         (a.pos_ned_m - own_pos)
                             .length_squared()
@@ -494,13 +537,14 @@ impl CombatWorld {
                 let seeker = evaluate_seeker(
                     &self.aim9_spec,
                     ac_id,
-                    self.aircraft[idx].state.pos_ned_m,
-                    self.aircraft[idx].state.vel_ned_mps,
-                    self.aircraft[idx].state.att,
+                    own_pos,
+                    own_vel,
+                    own_att,
                     nearest_enemy.map(|(id, _, _)| id),
                     &ir_pre,
                     true,
                     self.aircraft[idx].aim9_count,
+                    ground_height_m,
                 );
 
                 let sit = AiSituation {
@@ -544,7 +588,7 @@ impl CombatWorld {
             let ac = &mut self.aircraft[idx];
             let pose_start = ac.prev_pose;
             let pose_end = ac.pose();
-            let (emitted, _recoil_n) = step_gun_fire(
+            let (emitted, recoil_n) = step_gun_fire(
                 &self.gun_spec,
                 &mut ac.gun,
                 fire_gun,
@@ -554,6 +598,11 @@ impl CombatWorld {
                 &mut self.projectiles,
                 dt_s,
             );
+            if emitted > 0 && recoil_n.abs() > 0.0 {
+                let mass_kg = (self.spec.mass.empty_mass_kg + ac.state.fuel_kg).max(1_000.0);
+                let dv_body_x = (recoil_n / mass_kg) * dt_s;
+                ac.state.vel_ned_mps += ac.state.att * DVec3::new(dv_body_x, 0.0, 0.0);
+            }
             if ac.is_player && emitted > 0 {
                 events.player_gun_fired = true;
             }
@@ -725,6 +774,8 @@ mod tests {
 
     use super::*;
     use crate::SIM_DT_S;
+    use crate::missile::MissileTrack;
+    use glam::DQuat;
 
     fn load_f16c() -> AircraftSpec {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -788,5 +839,66 @@ mod tests {
         assert_eq!(kills_a, kills_b);
         assert_eq!(dead_a, dead_b);
         assert_eq!(pos_a, pos_b, "CombatWorld must be bit-exact deterministic");
+    }
+
+    #[test]
+    fn passive_aim9_does_not_trigger_rwr_launch_and_unguarded_shot_does_not_track_beyond_ir() {
+        let spec = load_f16c();
+        let flat = |_: f64, _: f64| 0.0;
+        let player =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3500.0), 0.0, 250.0, 0.65, 0.85);
+        let mut world = CombatWorld::new(spec.clone(), player, 99);
+        // Bandit 20 km ahead (well beyond AIM-9 IR lock range, inside radar range).
+        let bandit = AircraftState::airborne(
+            &spec,
+            DVec3::new(20_000.0, 0.0, -3500.0),
+            std::f64::consts::PI,
+            240.0,
+            0.65,
+            0.9,
+        );
+        let bandit_id = world.spawn_ai(
+            "BANDIT 1",
+            false,
+            bandit,
+            DVec3::new(20_000.0, 0.0, -3500.0),
+        );
+
+        // Player fires AIM-9 at 20 km with radar lock only -> missile must launch Lost (no IR track).
+        let inputs = ControlInputs {
+            throttle: 0.85,
+            ..ControlInputs::default()
+        };
+        let cmds = PlayerCombatCommands {
+            master_arm: true,
+            fire_gun: false,
+            fire_missile: true,
+            deploy_flare: false,
+            locked_target_id: Some(bandit_id),
+        };
+        world.step_tick(&inputs, &cmds, &flat, SIM_DT_S);
+        assert_eq!(world.missiles.len(), 1);
+        assert_eq!(
+            world.missiles[0].track,
+            MissileTrack::Lost,
+            "AIM-9 fired beyond IR seeker range must not cheat-track radar id"
+        );
+
+        // Enemy fires a passive IR AIM-9 at player -> RWR must NOT report level-2 Launch.
+        world.missiles.push(ActiveMissile::launch(
+            99,
+            bandit_id,
+            Some(PLAYER_ID),
+            DVec3::new(2_000.0, 0.0, -3500.0),
+            DVec3::new(-400.0, 0.0, 0.0),
+            DQuat::IDENTITY,
+            1.0,
+            7,
+        ));
+        let threats = world.player_rwr_threats(&flat);
+        assert!(
+            threats.iter().all(|t| t.level < 2),
+            "passive IR AIM-9 must not trigger RWR Launch warning"
+        );
     }
 }

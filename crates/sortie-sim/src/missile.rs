@@ -17,6 +17,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
+use crate::sensors::has_terrain_los;
 use crate::table::Table1D;
 
 /// Cockpit audio state of the AIM-9 seeker head.
@@ -283,9 +284,9 @@ pub struct SeekerStatus {
 }
 
 /// Evaluates the rail-mounted AIM-9 seeker against real aircraft (and optionally
-/// uncages onto `designated_id` within gimbal limits).
+/// uncages onto `designated_id` within gimbal limits) with terrain LOS masking.
 #[allow(clippy::too_many_arguments)]
-pub fn evaluate_seeker(
+pub fn evaluate_seeker<F>(
     spec: &Aim9Spec,
     own_id: u32,
     own_pos_ned: DVec3,
@@ -295,7 +296,11 @@ pub fn evaluate_seeker(
     targets: &[IrAircraftSource],
     master_arm: bool,
     missiles_left: u8,
-) -> SeekerStatus {
+    ground_height_m: &F,
+) -> SeekerStatus
+where
+    F: Fn(f64, f64) -> f64,
+{
     if missiles_left == 0 {
         return SeekerStatus::default();
     }
@@ -327,6 +332,9 @@ pub fn evaluate_seeker(
             spec.caged_cone_rad
         };
         if off_bore > max_cone {
+            continue;
+        }
+        if !has_terrain_los(own_pos_ned, t.pos_ned_m, ground_height_m) {
             continue;
         }
         let az = rel_body.y.atan2(rel_body.x);
@@ -504,8 +512,11 @@ where
                     let fl_dist = fl_rel.length().max(1.0);
                     let fl_dir = fl_rel / fl_dist;
                     let off_bore = fwd.dot(fl_dir).clamp(-1.0, 1.0).acos();
-                    // Flare must lie within seeker's tracking FOV (~14 deg) and close enough.
-                    if off_bore < 14.0f64.to_radians() && fl_dist < 4_500.0 {
+                    // Flare must lie within seeker's tracking FOV (~14 deg), range, and terrain LOS.
+                    if off_bore < 14.0f64.to_radians()
+                        && fl_dist < 4_500.0
+                        && has_terrain_los(m.pos_ned_m, fl.pos_ned_m, ground_height_m)
+                    {
                         let fl_ir = fl.ir_strength() / (fl_dist * fl_dist);
                         let ratio = fl_ir / (fl_ir + tgt_ir).max(1e-18);
                         // High-IR flare vs non-AB jet -> high decoy probability per check.
@@ -520,15 +531,24 @@ where
             }
         }
 
-        // 2. Resolve tracked target position & velocity, checking seeker gimbal limits.
+        // 2. Resolve tracked target position & velocity, enforcing IR range, terrain LOS & gimbal limits.
         let tracked_kinematics: Option<(DVec3, DVec3)> = match m.track {
             MissileTrack::Aircraft(tid) => targets
                 .iter()
                 .find(|t| t.id == tid && t.alive)
+                .filter(|t| {
+                    let d = (t.pos_ned_m - m.pos_ned_m).length();
+                    let max_track = t.lock_range_m(m.pos_ned_m) * 1.15;
+                    d <= max_track && has_terrain_los(m.pos_ned_m, t.pos_ned_m, ground_height_m)
+                })
                 .map(|t| (t.pos_ned_m, t.vel_ned_mps)),
             MissileTrack::Flare(fid) => flares
                 .iter()
                 .find(|f| f.id == fid && f.ir_strength() > 0.1)
+                .filter(|f| {
+                    (f.pos_ned_m - m.pos_ned_m).length() <= 5_000.0
+                        && has_terrain_los(m.pos_ned_m, f.pos_ned_m, ground_height_m)
+                })
                 .map(|f| (f.pos_ned_m, f.vel_ned_mps)),
             MissileTrack::Lost => None,
         };
@@ -674,6 +694,7 @@ mod tests {
             rpm_frac: 1.0,
             alive: true,
         };
+        let flat = |_: f64, _: f64| 0.0;
         let st = evaluate_seeker(
             &spec,
             1,
@@ -684,10 +705,35 @@ mod tests {
             &[tgt_ahead],
             true,
             2,
+            &flat,
         );
         assert_eq!(st.tone, SeekerTone::Lock);
         assert_eq!(st.locked_target_id, Some(2));
         assert!(st.in_shoot_zone);
+
+        // Target behind a 4,000 m mountain ridge: seeker cannot acquire.
+        let ridge = |_rx: f64, rz: f64| {
+            let north = -rz;
+            if (800.0..=1400.0).contains(&north) {
+                4_000.0
+            } else {
+                0.0
+            }
+        };
+        let st_blocked = evaluate_seeker(
+            &spec,
+            1,
+            own_pos,
+            own_vel,
+            own_att,
+            Some(2),
+            &[tgt_ahead],
+            true,
+            2,
+            &ridge,
+        );
+        assert_eq!(st_blocked.locked_target_id, None);
+        assert_eq!(st_blocked.tone, SeekerTone::Growl);
 
         // Target 20 deg off boresight without radar designation: caged growl only.
         let tgt_off = IrAircraftSource {
@@ -704,6 +750,7 @@ mod tests {
             &[tgt_off],
             true,
             2,
+            &flat,
         );
         assert_eq!(st_off.tone, SeekerTone::Growl);
         assert_eq!(st_off.locked_target_id, None);

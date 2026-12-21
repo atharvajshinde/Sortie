@@ -48,17 +48,45 @@ pub struct RadarContactSim {
     pub friendly: bool,
 }
 
+/// Tests unobstructed terrain line-of-sight between two NED points by marching
+/// samples along the segment and checking altitude against `ground_height_m(render_x, render_z)`.
+pub fn has_terrain_los<F>(a_ned: DVec3, b_ned: DVec3, ground_height_m: &F) -> bool
+where
+    F: Fn(f64, f64) -> f64,
+{
+    let dist = (b_ned - a_ned).length();
+    if dist < 20.0 {
+        return true;
+    }
+    let steps = ((dist / 250.0).ceil() as usize).clamp(8, 64);
+    for i in 1..steps {
+        let t = i as f64 / steps as f64;
+        let p = a_ned.lerp(b_ned, t);
+        let alt_m = -p.z;
+        // Render coords: x = East = ned.y, z = South = -ned.x.
+        let ground_y = ground_height_m(p.y, -p.x);
+        if alt_m < ground_y + 2.0 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Scans `targets` from `(own_pos_ned, own_vel_ned, own_att)` and returns all
-/// live targets inside the forward radar volume, sorted deterministically
-/// (locked target first, then nearest slant range).
-pub fn scan_radar(
+/// live targets inside the forward radar volume with unobstructed terrain LOS,
+/// sorted deterministically (locked target first, then nearest slant range).
+pub fn scan_radar<F>(
     own_pos_ned: DVec3,
     own_vel_ned: DVec3,
     own_att: DQuat,
     targets: &[SensorTarget],
     locked_id: Option<u32>,
     max_range_m: f64,
-) -> Vec<RadarContactSim> {
+    ground_height_m: &F,
+) -> Vec<RadarContactSim>
+where
+    F: Fn(f64, f64) -> f64,
+{
     let att_inv = own_att.conjugate();
     let mut out = Vec::new();
     for t in targets {
@@ -78,6 +106,9 @@ pub fn scan_radar(
         let horiz = rel_body.x.hypot(rel_body.y).max(1e-6);
         let el = (-rel_body.z).atan2(horiz);
         if az.abs() > RADAR_MAX_AZ_RAD || el.abs() > RADAR_MAX_EL_RAD {
+            continue;
+        }
+        if !has_terrain_los(own_pos_ned, t.pos_ned_m, ground_height_m) {
             continue;
         }
         let los_unit = rel_ned / range_m;
@@ -137,6 +168,7 @@ mod tests {
 
     #[test]
     fn empty_world_produces_no_contacts() {
+        let flat = |_: f64, _: f64| 0.0;
         let contacts = scan_radar(
             DVec3::ZERO,
             DVec3::new(200.0, 0.0, 0.0),
@@ -144,12 +176,14 @@ mod tests {
             &[],
             None,
             DEFAULT_RADAR_RANGE_M,
+            &flat,
         );
         assert!(contacts.is_empty());
     }
 
     #[test]
     fn detects_ahead_right_high_target_and_filters_behind() {
+        let flat = |_: f64, _: f64| 0.0;
         let own_pos = DVec3::new(0.0, 0.0, -2000.0);
         let own_vel = DVec3::new(250.0, 0.0, 0.0);
         let own_att = frames::quat_from_euler_ned(0.0, 0.0, 0.0);
@@ -186,6 +220,7 @@ mod tests {
             &targets,
             Some(1),
             DEFAULT_RADAR_RANGE_M,
+            &flat,
         );
         assert_eq!(res.len(), 1);
         let c = res[0];
@@ -194,6 +229,47 @@ mod tests {
         assert!(c.azimuth_rad > 0.0 && c.azimuth_rad < 0.35);
         assert!(c.elevation_rad > 0.0 && c.elevation_rad < 0.2);
         assert!(c.closure_mps > 450.0);
+    }
+
+    #[test]
+    fn mountain_ridge_blocks_terrain_los_and_radar() {
+        // 3,000 m mountain ridge across north = 2,000..3,000 m (render z = -3,000..-2,000).
+        let ridge = |_rx: f64, rz: f64| {
+            let north = -rz;
+            if (2_000.0..=3_000.0).contains(&north) {
+                3_000.0
+            } else {
+                500.0
+            }
+        };
+        let own_pos = DVec3::new(0.0, 0.0, -1_800.0);
+        let tgt_pos = DVec3::new(5_000.0, 0.0, -1_800.0);
+        assert!(!has_terrain_los(own_pos, tgt_pos, &ridge));
+        assert!(has_terrain_los(
+            DVec3::new(0.0, 0.0, -3_500.0),
+            DVec3::new(5_000.0, 0.0, -3_500.0),
+            &ridge
+        ));
+        let targets = [SensorTarget {
+            id: 7,
+            pos_ned_m: tgt_pos,
+            vel_ned_mps: DVec3::ZERO,
+            friendly: false,
+            alive: true,
+        }];
+        let contacts = scan_radar(
+            own_pos,
+            DVec3::new(220.0, 0.0, 0.0),
+            DQuat::IDENTITY,
+            &targets,
+            None,
+            DEFAULT_RADAR_RANGE_M,
+            &ridge,
+        );
+        assert!(
+            contacts.is_empty(),
+            "radar must not see through mountain ridge"
+        );
     }
 
     #[test]

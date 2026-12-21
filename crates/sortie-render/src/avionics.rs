@@ -125,4 +125,6 @@ pub struct AvionicsState {
     pub stores: StoresReadout,
     /// Warning lamps.
     pub lamps: WarningLamps,
+    /// Elapsed simulation time in seconds (drives cockpit clock).
+    pub elapsed_s: f32,
 }

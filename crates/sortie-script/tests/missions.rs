@@ -363,7 +363,7 @@ fn intercept_mission_scripted_win_and_lose() {
             1 => {
                 let bandit = world.aircraft[1].state;
                 let lead = bandit.pos_ned_m + bandit.vel_ned_mps * 1.0;
-                let seeker = world.player_seeker(Some(bandit_id), true);
+                let seeker = world.player_seeker(Some(bandit_id), true, &ground);
                 if seeker.in_shoot_zone && missile_cd <= 0.0 && world.player().aim9_count > 0 {
                     cmds.fire_missile = true;
                     missile_cd = 6.0;

@@ -18,7 +18,7 @@ use sortie_script::{
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::animation::AircraftAnimationState;
-use sortie_sim::combat::{CombatTickEvents, CombatWorld, PLAYER_ID, PlayerCombatCommands};
+use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_sim::missile::SeekerTone;
@@ -111,12 +111,13 @@ impl FlightSession {
     }
 
     /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
+    /// The bandit spawns with 0 flares so the player's real AIM-9 achieves a genuine proximity-fuze kill.
     pub fn setup_combat_demo(&mut self) {
         let p = self.world.player().state;
         let fwd_ned = (p.att * DVec3::X).normalize();
         let right_ned = (p.att * DVec3::Y).normalize();
         let bandit_pos =
-            p.pos_ned_m + fwd_ned * 480.0 + right_ned * 35.0 + DVec3::new(0.0, 0.0, -25.0);
+            p.pos_ned_m + fwd_ned * 620.0 + right_ned * 20.0 + DVec3::new(0.0, 0.0, -15.0);
         let bandit_state = AircraftState::airborne(
             &self.world.spec,
             bandit_pos,
@@ -128,16 +129,19 @@ impl FlightSession {
         let id = self
             .world
             .spawn_ai("BANDIT 1", false, bandit_state, p.pos_ned_m);
+        if let Some(b) = self.world.aircraft.get_mut(1) {
+            b.flares_left = 0;
+        }
         self.locked_target_id = Some(id);
         self.hud_mode = HudMode::Gun;
         self.master_arm = true;
     }
 
-    /// Drives live weapon inputs during `--combat-demo` (gun burst, AIM-9 launch, flare, explosion).
+    /// Drives live weapon inputs during `--combat-demo` (real gun burst, real AIM-9 launch & kill, flares).
     pub fn drive_combat_demo_frame(&mut self, frame: u64) {
         self.inputs.throttle = 0.92;
-        self.pending_fire_gun = (2..=45).contains(&frame);
-        if frame == 6 {
+        self.pending_fire_gun = (2..=55).contains(&frame);
+        if frame == 4 {
             self.pending_fire_missile = true;
         }
         if frame == 10 || frame == 18 {
@@ -145,19 +149,6 @@ impl FlightSession {
         }
         if frame == 24 {
             self.hud_mode = HudMode::Aim9;
-        }
-        // Trigger a realistic mid-air explosion puff near the bandit at frame 32 if still intact.
-        if frame == 32
-            && let Some(b) = self.world.aircraft.get(1)
-        {
-            self.world
-                .explosions
-                .push(sortie_sim::combat::ActiveExplosion {
-                    pos_ned_m: b.state.pos_ned_m,
-                    radius_m: 24.0,
-                    age_s: 0.15,
-                    duration_s: 3.0,
-                });
         }
     }
 
@@ -185,17 +176,8 @@ impl FlightSession {
             fbw_mode: self.inputs.fbw_mode,
             ..ControlInputs::default()
         };
-        self.locked_target_id = self
-            .world
-            .aircraft
-            .iter()
-            .find(|a| a.id != PLAYER_ID && !a.friendly && a.is_alive())
-            .map(|a| a.id);
-        self.hud_mode = if self.locked_target_id.is_some() {
-            HudMode::Aim9
-        } else {
-            HudMode::Nav
-        };
+        self.locked_target_id = None;
+        self.hud_mode = HudMode::Nav;
         self.master_arm = true;
         self.effects.clear();
         self.mission_eval_accum_s = 0.0;
@@ -293,24 +275,24 @@ impl FlightSession {
         self.snap_camera();
     }
 
-    /// Cycles locked target across live non-player aircraft.
-    pub fn cycle_target(&mut self) {
-        let live_ids: Vec<u32> = self
+    /// Cycles locked target strictly across aircraft currently detected on the player's radar.
+    pub fn cycle_target(&mut self, terrain: &Terrain) {
+        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let detected_ids: Vec<u32> = self
             .world
-            .aircraft
-            .iter()
-            .filter(|a| a.id != PLAYER_ID && a.is_alive())
-            .map(|a| a.id)
+            .player_radar_contacts(self.locked_target_id, &ground)
+            .into_iter()
+            .map(|c| c.id)
             .collect();
-        if live_ids.is_empty() {
+        if detected_ids.is_empty() {
             self.locked_target_id = None;
             return;
         }
         let next_idx = self
             .locked_target_id
-            .and_then(|cur| live_ids.iter().position(|&id| id == cur))
-            .map_or(0, |i| (i + 1) % live_ids.len());
-        self.locked_target_id = Some(live_ids[next_idx]);
+            .and_then(|cur| detected_ids.iter().position(|&id| id == cur))
+            .map_or(0, |i| (i + 1) % detected_ids.len());
+        self.locked_target_id = Some(detected_ids[next_idx]);
     }
 
     fn snap_camera(&mut self) {
@@ -321,7 +303,7 @@ impl FlightSession {
     }
 
     /// Applies an evaluated [`ActionFrame`] to continuous flight and combat inputs.
-    pub fn apply_action_frame(&mut self, frame: &ActionFrame) {
+    pub fn apply_action_frame(&mut self, frame: &ActionFrame, terrain: &Terrain) {
         apply_flight_axes(frame, &mut self.inputs);
         self.pending_fire_gun = frame.is_held(ButtonAction::FireGun);
         if frame.just_pressed(ButtonAction::FireMissile) {
@@ -331,7 +313,7 @@ impl FlightSession {
             self.pending_deploy_flare = true;
         }
         if frame.just_pressed(ButtonAction::CycleTarget) {
-            self.cycle_target();
+            self.cycle_target(terrain);
         }
     }
 
@@ -481,8 +463,16 @@ impl FlightSession {
             })
         });
 
-        // Live radar contacts (real aircraft only), RWR threats and AIM-9 seeker.
-        let radar_sim = self.world.player_radar_contacts(self.locked_target_id);
+        // Live radar contacts (real aircraft in forward cone with terrain LOS), RWR and AIM-9 seeker.
+        let radar_sim = self
+            .world
+            .player_radar_contacts(self.locked_target_id, &ground);
+        // Drop radar lock honestly when the target leaves the radar picture or drops behind terrain.
+        if let Some(tid) = self.locked_target_id
+            && !radar_sim.iter().any(|c| c.id == tid)
+        {
+            self.locked_target_id = None;
+        }
         let mut contacts = [None; MAX_CONTACTS];
         for (slot, c) in contacts.iter_mut().zip(radar_sim.iter()) {
             *slot = Some(RadarContact {
@@ -495,7 +485,7 @@ impl FlightSession {
             });
         }
 
-        let rwr_sim = self.world.player_rwr_threats();
+        let rwr_sim = self.world.player_rwr_threats(&ground);
         let mut threats = [None; MAX_THREATS];
         for (slot, th) in threats.iter_mut().zip(rwr_sim.iter()) {
             *slot = Some(RwrThreat {
@@ -511,7 +501,7 @@ impl FlightSession {
 
         let seeker = self
             .world
-            .player_seeker(self.locked_target_id, self.master_arm);
+            .player_seeker(self.locked_target_id, self.master_arm, &ground);
         self.seeker_tone = if self.hud_mode == HudMode::Aim9 {
             seeker.tone
         } else {
@@ -659,6 +649,7 @@ impl FlightSession {
                 flcs_fault,
                 stall,
             },
+            elapsed_s: self.time_s,
         };
 
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
