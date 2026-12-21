@@ -7,6 +7,7 @@ use sortie_terrain::Terrain;
 
 use crate::aircraft::{AircraftGpu, AircraftPass, CockpitGpu};
 use crate::atmosphere::QualityTier;
+use crate::effects::EffectsPass;
 use crate::hud;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
@@ -52,6 +53,7 @@ pub struct Renderer {
     tier: QualityTier,
     lit: LitPass,
     test_mesh: GpuMesh,
+    effects: EffectsPass,
     overlay: Overlay,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
@@ -70,6 +72,7 @@ impl Renderer {
             &gl,
             &MeshData::livery_torus(1.0, 0.35, TEST_TORUS_RINGS, TEST_TORUS_SIDES),
         )?;
+        let effects = EffectsPass::new(&gl)?;
         let overlay = Overlay::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
@@ -86,6 +89,7 @@ impl Renderer {
             tier: QualityTier::Medium,
             lit,
             test_mesh,
+            effects,
             overlay,
             profiler,
         })
@@ -278,6 +282,13 @@ impl Renderer {
             &scene.palette,
             plain_albedo,
             plain_y_m,
+        )?;
+        self.effects.draw(
+            &self.gl,
+            &scene.effects,
+            &scene.view.camera,
+            view_proj,
+            self.tier,
         )?;
 
         let mut combiner_proj = None;
