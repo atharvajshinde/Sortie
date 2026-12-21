@@ -17,7 +17,12 @@ sortie-gl.workspace = true
 sortie-render.workspace = true
 sortie-terrain.workspace = true
 glam.workspace = true
+gltf.workspace = true
+meshopt.workspace = true
+ron.workspace = true
 sdl2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

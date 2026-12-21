@@ -41,6 +41,34 @@ pub struct TerrainArgs {
     pub test_map: bool,
 }
 
+/// Quality tier for `bake` and `validate-model`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BakeTier {
+    High,
+    Potato,
+}
+
+/// `bake` options (PLAN.md §6.3, D-052).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BakeArgs {
+    pub input: PathBuf,
+    pub out_dir: PathBuf,
+    pub id: String,
+    pub tier: BakeTier,
+    pub cockpit: bool,
+    pub lod_targets: [usize; 4],
+}
+
+/// `validate-model` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidateArgs {
+    pub input: PathBuf,
+    pub tier: BakeTier,
+    pub cockpit: bool,
+    pub max_tris: Option<usize>,
+    pub expected_length_m: Option<f32>,
+}
+
 /// A parsed command.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -48,6 +76,8 @@ pub enum Command {
     Terrain(TerrainArgs),
     Golden(GoldenArgs),
     Compare(CompareArgs),
+    Bake(BakeArgs),
+    ValidateModel(ValidateArgs),
     Help,
 }
 
@@ -65,6 +95,10 @@ Usage:
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
+  sortie-tools bake <IN.glb> --id <ID> --out <DIR> [--tier high|potato] [--cockpit]
+                                                   Run meshopt optimization & LOD baking
+  sortie-tools validate-model <IN.glb> [--tier high|potato] [--cockpit] [--max-tris N] [--length-m L]
+                                                   Validate a glTF 2.0 model against §6.1-6.3
 
 Render options:
   --gl <auto|desktop|es>  GL API (default: auto)
@@ -162,8 +196,129 @@ where
             }
             Ok(Command::Terrain(t))
         }
+        "bake" => parse_bake(&rest),
+        "validate-model" => parse_validate(&rest),
         other => Err(format!("unknown command `{other}`")),
     }
+}
+
+fn parse_tier(v: &str) -> Result<BakeTier, String> {
+    match v {
+        "high" => Ok(BakeTier::High),
+        "potato" => Ok(BakeTier::Potato),
+        other => Err(format!(
+            "unknown --tier value `{other}` (expected high|potato)"
+        )),
+    }
+}
+
+fn parse_bake(rest: &[String]) -> Result<Command, String> {
+    let mut input: Option<PathBuf> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut id: Option<String> = None;
+    let mut tier = BakeTier::High;
+    let mut cockpit = false;
+    let mut lod_targets = [32_000usize, 8_000, 2_000, 400];
+
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match a.as_str() {
+            "--out" => out_dir = Some(PathBuf::from(value("--out")?)),
+            "--id" => id = Some(value("--id")?),
+            "--tier" => tier = parse_tier(&value("--tier")?)?,
+            "--cockpit" => cockpit = true,
+            "--lod0" => {
+                lod_targets[0] = value("--lod0")?
+                    .parse()
+                    .map_err(|_| "--lod0 expects a positive integer")?;
+            }
+            "--lod1" => {
+                lod_targets[1] = value("--lod1")?
+                    .parse()
+                    .map_err(|_| "--lod1 expects a positive integer")?;
+            }
+            "--lod2" => {
+                lod_targets[2] = value("--lod2")?
+                    .parse()
+                    .map_err(|_| "--lod2 expects a positive integer")?;
+            }
+            "--lod3" => {
+                lod_targets[3] = value("--lod3")?
+                    .parse()
+                    .map_err(|_| "--lod3 expects a positive integer")?;
+            }
+            other if other.starts_with("--") => return Err(format!("unknown argument `{other}`")),
+            pos if input.is_none() => input = Some(PathBuf::from(pos)),
+            other => return Err(format!("unexpected positional argument `{other}`")),
+        }
+    }
+
+    let input = input.ok_or("bake needs an input .glb path")?;
+    let id = id.ok_or("bake requires --id <AIRCRAFT_ID>")?;
+    let out_dir = out_dir.ok_or("bake requires --out <DIR>")?;
+    if cockpit && lod_targets[0] == 32_000 {
+        lod_targets[0] = 55_000;
+    }
+    Ok(Command::Bake(BakeArgs {
+        input,
+        out_dir,
+        id,
+        tier,
+        cockpit,
+        lod_targets,
+    }))
+}
+
+fn parse_validate(rest: &[String]) -> Result<Command, String> {
+    let mut input: Option<PathBuf> = None;
+    let mut tier = BakeTier::Potato;
+    let mut cockpit = false;
+    let mut max_tris = None;
+    let mut expected_length_m = None;
+
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match a.as_str() {
+            "--tier" => tier = parse_tier(&value("--tier")?)?,
+            "--cockpit" => cockpit = true,
+            "--max-tris" => {
+                max_tris = Some(
+                    value("--max-tris")?
+                        .parse()
+                        .map_err(|_| "--max-tris expects an integer")?,
+                );
+            }
+            "--length-m" => {
+                expected_length_m = Some(
+                    value("--length-m")?
+                        .parse()
+                        .map_err(|_| "--length-m expects a number in metres")?,
+                );
+            }
+            other if other.starts_with("--") => return Err(format!("unknown argument `{other}`")),
+            pos if input.is_none() => input = Some(PathBuf::from(pos)),
+            other => return Err(format!("unexpected positional argument `{other}`")),
+        }
+    }
+
+    let input = input.ok_or("validate-model needs an input .glb path")?;
+    Ok(Command::ValidateModel(ValidateArgs {
+        input,
+        tier,
+        cockpit,
+        max_tris,
+        expected_length_m,
+    }))
 }
 
 fn reject_extra(extra: &[String]) -> Result<(), String> {
@@ -283,10 +438,36 @@ mod tests {
     }
 
     #[test]
+    fn bake_and_validate_options() {
+        let Ok(Command::Bake(b)) = p(&[
+            "bake", "in.glb", "--id", "f16c", "--out", "out", "--tier", "potato", "--lod1", "7500",
+        ]) else {
+            panic!("bake should parse");
+        };
+        assert_eq!(b.id, "f16c");
+        assert_eq!(b.tier, BakeTier::Potato);
+        assert_eq!(b.lod_targets[1], 7500);
+
+        let Ok(Command::ValidateModel(v)) = p(&[
+            "validate-model",
+            "f16c.glb",
+            "--tier",
+            "high",
+            "--length-m",
+            "15.06",
+        ]) else {
+            panic!("validate-model should parse");
+        };
+        assert_eq!(v.tier, BakeTier::High);
+        assert_eq!(v.expected_length_m, Some(15.06));
+    }
+
+    #[test]
     fn rejects_bad_input() {
         assert!(p(&["shots", "--update"]).is_err());
         assert!(p(&["shots", "--size", "1x1"]).is_err());
         assert!(p(&["shots", "--time", "inf"]).is_err());
         assert!(p(&["bake"]).is_err());
+        assert!(p(&["bogus"]).is_err());
     }
 }

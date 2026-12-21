@@ -1,14 +1,34 @@
 # Asset credits
 
 Every asset shipped with Sortie is original work of the Sortie contributors or
-licensed CC0 / CC-BY, and is listed here with its source and licence.
+licensed CC0 / CC-BY (strictly permissive and compatible with `MIT OR Apache-2.0`;
+no GPL, no NC/ND, no game rips), and is listed here with its exact author,
+licence, and source URL.
+
+## Built-in Engine Assets
 
 | Asset | Author | Licence | Source |
 |-------|--------|---------|--------|
 | Built-in 5x8 bitmap font (`crates/sortie-render/src/font.rs`) | The Sortie contributors | MIT OR Apache-2.0 (with the code) | Original design |
-| Sierra Range elevation (`data/terrain/sierra/height.png`, `normal_ao.png`) | U.S. Geological Survey (3DEP 10 m DEM) | U.S. Federal Public Domain (17 U.S.C. 105) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer |
-| Sierra Range satellite orthophoto (`data/terrain/sierra/albedo.png`) | U.S. Geological Survey (The National Map `USGSImageryOnly` / NAIP) | U.S. Federal Public Domain (17 U.S.C. 105) | https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer |
-| Terrain detail — rock (`aerial_rocks_02`) | Poly Haven (Rob Tuytel) | CC0 1.0 | https://polyhaven.com/a/aerial_rocks_02 |
-| Terrain detail — grass/foliage (`aerial_grass_rock`) | Poly Haven (Rob Tuytel) | CC0 1.0 | https://polyhaven.com/a/aerial_grass_rock |
-| Terrain detail — desert sand (`sand_01`) | Poly Haven (Dimitrios Savva / Rob Tuytel) | CC0 1.0 | https://polyhaven.com/a/sand_01 |
-| Terrain detail — alpine snow (`snow_02`) | Poly Haven (Rob Tuytel) | CC0 1.0 | https://polyhaven.com/a/snow_02 |
+
+## Hero Aircraft External Models (M4)
+
+| Asset | Local Path | Author | Licence | Source URL |
+|-------|------------|--------|---------|------------|
+| **F-16C Fighting Falcon** ("F16") | `assets/raw/f16c/source_manilov_f16.glb` → `assets/prepared/f16c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f16-4eecf423b8454c2ba2a371a7bfe9f157 (Objaverse mirror `glbs/000-122/4eecf423b8454c2ba2a371a7bfe9f157.glb`) |
+| **F-15C Eagle** ("F15") | `assets/raw/f15c/source_manilov_f15.glb` → `assets/prepared/f15c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f15-41f899ab2bef4cc3a1a40929569d5f96 (Objaverse mirror `glbs/000-099/41f899ab2bef4cc3a1a40929569d5f96.glb`) |
+| **F/A-18C Hornet** ("F18") | `assets/raw/fa18c/source_manilov_f18.glb` → `assets/prepared/fa18c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f18-1078f49726f34447ba5ec116b6ee50d0 (Objaverse mirror `glbs/000-133/1078f49726f34447ba5ec116b6ee50d0.glb`) |
+
+## 3D Cockpit Hardware & Ordnance Components (M4 / M5 / M7)
+
+| Asset | Local Path | Author | Licence | Source URL |
+|-------|------------|--------|---------|------------|
+| **Modern Fighter Ejection Seat** ("Ejection Seat") | `assets/raw/shared/ejection_seat_lm.glb` | `lm9241221` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/ejection-seat-4073d1a99a264958943948318f5d79f3 (Objaverse mirror `glbs/000-073/4073d1a99a264958943948318f5d79f3.glb`) |
+| **HOTAS Flight Control Stick** ("Phaze Flight Stick") | `assets/raw/shared/stick_pquijano.glb` | `PQuijano` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/phaze-flight-stick-55df0a71f0714e5eaa6ee8e8db52fece (Objaverse mirror `glbs/000-078/55df0a71f0714e5eaa6ee8e8db52fece.glb`) |
+| **HOTAS Dual-Engine Throttle Grips** ("F/A-18 Super Hornet Throttle Grips") | `assets/raw/shared/throttle_fa18.glb` | `RightRudder_LeftStick` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/fa-18-super-hornet-throttle-grips-741c3b6d01314ed6b7897d1103d8b15a (Objaverse mirror `glbs/000-001/741c3b6d01314ed6b7897d1103d8b15a.glb`) |
+| **Glass-Cockpit Avionics & Gauges** ("accurate aircraft avionics pack (WIP ver IV)") | `assets/raw/shared/avionics_tonywony.glb` | `TonyWony` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/accurate-aircraft-avionics-pack-wip-ver-iv-c011fbefd6ae4a8a88fbceefd14d57fa (Objaverse mirror `glbs/000-057/c011fbefd6ae4a8a88fbceefd14d57fa.glb`) |
+| **Fighter Ordnance Pack** ("Simple GameReady Weapons for Fighter Jet Games") | `assets/raw/shared/weapons_pack.glb` | `ekmekarasikodlamayan` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/simple-gameready-weapons-for-fighter-jet-games-4c231dda5e8a4db39c2f53c3e16f57e9 (Objaverse mirror `glbs/000-067/4c231dda5e8a4db39c2f53c3e16f57e9.glb`) |
+
+## Modifications Made
+
+All sourced `.glb` models are normalized (real-world metre scale, `+Z` forward / `+Y` up, CG origin), stripped of unused attributes, separated into §6.2 animated sub-nodes and empties, material-consolidated (`≤ 4` external Potato / `≤ 6` cockpit), texture-packed (`1024²` Potato / `2048²` High), and simplified to multi-LOD meshes via `tools/blender/` and `sortie-tools bake` (`meshopt`).

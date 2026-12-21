@@ -308,6 +308,9 @@ Each crate added to the workspace, with its justification.
 | `serde` 1 (`derive`) | terrain (later sim, assets) | Locked decision (data files via `serde`). |
 | `ron` 0.12 | terrain | Locked decision for human-edited data files (`terrain.ron`). |
 | `glam` 0.34 | render (later sim, app) | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
+| `gltf` 1.4 (`utils`, `names`, `extras`) | tools (later assets) | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
+| `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
+| `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,
 ban and source checks (`deny.toml`); `just` for task running.
