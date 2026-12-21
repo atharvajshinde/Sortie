@@ -23,6 +23,7 @@ pub mod flight_test;
 pub mod frames;
 pub mod gear;
 pub mod propulsion;
+pub mod sensors;
 pub mod table;
 
 use std::path::PathBuf;

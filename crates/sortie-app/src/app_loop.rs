@@ -205,6 +205,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     if actions.just_pressed(ButtonAction::ToggleAirbrake) {
                         fl.inputs.airbrake = if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
                     }
+                    if actions.just_pressed(ButtonAction::CycleWeapon) {
+                        fl.hud_mode = fl.hud_mode.next();
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleMasterArm) {
+                        fl.master_arm = !fl.master_arm;
+                    }
                     let prev_cam_mode = fl.camera.mode;
                     fl.camera.apply_input(&actions, dt_s);
                     if fl.camera.mode == CameraMode::FreeFly && prev_cam_mode != CameraMode::FreeFly

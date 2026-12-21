@@ -287,6 +287,7 @@ impl TestScene {
                         vertical_fov_rad: 50f32.to_radians(),
                         camera_label: "CHASE",
                         show_help: false,
+                        ..HudState::default()
                     }),
                     ui_overlay: None,
                     time_s,
@@ -326,6 +327,7 @@ impl TestScene {
                     vertical_fov_rad: fov,
                     camera_label: "COCKPIT",
                     show_help: false,
+                    ..HudState::default()
                 };
                 Scene {
                     view: SkyView {
