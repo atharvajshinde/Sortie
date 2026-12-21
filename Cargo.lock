@@ -373,10 +373,12 @@ dependencies = [
 name = "sortie-app"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "sdl2",
  "sortie-core",
  "sortie-gl",
  "sortie-render",
+ "sortie-terrain",
  "thiserror",
  "tracing",
 ]
@@ -408,6 +410,7 @@ dependencies = [
  "png",
  "sortie-core",
  "sortie-gl",
+ "sortie-terrain",
  "thiserror",
  "tracing",
 ]

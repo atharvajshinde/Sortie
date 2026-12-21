@@ -50,12 +50,12 @@ golden-update:
 
 # Frame-cost benchmark (glFinish per frame, vsync off): llvmpipe GL and GLES,
 # plus the default hardware driver when a display is available.
-bench frames="600" scene="lit-mesh":
+bench frames="300" scene="terrain" tier="potato":
     cargo build --release -p sortie-app
-    {{headless}} {{sortie}} --scene {{scene}} --gl desktop --no-vsync --bench --frames {{frames}} 2>/dev/null
-    {{headless}} {{sortie}} --scene {{scene}} --gl es --no-vsync --bench --frames {{frames}} 2>/dev/null
+    {{headless}} {{sortie}} --scene {{scene}} --tier {{tier}} --gl desktop --no-vsync --bench --frames {{frames}} 2>/dev/null
+    {{headless}} {{sortie}} --scene {{scene}} --tier {{tier}} --gl es --no-vsync --bench --frames {{frames}} 2>/dev/null
     if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then \
-        {{sortie}} --scene {{scene}} --no-vsync --bench --frames {{frames}} 2>/dev/null; \
+        {{sortie}} --scene {{scene}} --tier {{tier}} --no-vsync --bench --frames {{frames}} 2>/dev/null; \
     else \
         echo "bench: no display, skipping hardware run"; \
     fi

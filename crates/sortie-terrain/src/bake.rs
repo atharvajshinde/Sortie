@@ -21,6 +21,8 @@ use glam::DVec2;
 use sortie_core::rng::hash2_unit;
 
 use crate::desc::Terrain;
+use crate::error::TerrainError;
+use crate::image_io;
 use crate::landuse::LandUse;
 use crate::noise::Fractal;
 use crate::par;
@@ -122,6 +124,33 @@ pub fn material_alpha(class: LandUse) -> u8 {
 }
 
 const SEED_MOTTLE: u64 = 0x4D4F_5454;
+
+/// Loads a pre-baked `albedo_file` if named in `terrain.ron`, otherwise bakes
+/// the macro colour on CPU from `land_use`.
+pub fn load_or_bake_macro_color(t: &Terrain) -> Result<RgbaRaster, TerrainError> {
+    if let Some(rel) = &t.desc.albedo_file {
+        return image_io::read_rgba8(&t.dir.join(rel));
+    }
+    Ok(macro_color(t))
+}
+
+/// Loads a pre-baked `surface_file` (normals + AO) if named in `terrain.ron`,
+/// otherwise bakes it on CPU from `heightfield`.
+pub fn load_or_bake_surface(t: &Terrain) -> Result<RgbaRaster, TerrainError> {
+    if let Some(rel) = &t.desc.surface_file {
+        return image_io::read_rgba8(&t.dir.join(rel));
+    }
+    Ok(surface(t))
+}
+
+/// Loads a pre-baked `detail_file` (4-channel CC0 micro-detail) if named in
+/// `terrain.ron`, otherwise synthesises the procedural detail texture.
+pub fn load_or_bake_detail(t: &Terrain) -> Result<RgbaRaster, TerrainError> {
+    if let Some(rel) = &t.desc.detail_file {
+        return image_io::read_rgba8(&t.dir.join(rel));
+    }
+    Ok(detail())
+}
 
 /// Bakes the macro colour at land-use resolution.
 pub fn macro_color(t: &Terrain) -> RgbaRaster {

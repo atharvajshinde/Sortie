@@ -76,7 +76,7 @@ impl ShaderDialect {
                 "#version 300 es\n#define SORTIE_GLES 1\nprecision highp float;\nprecision highp int;\n"
             }
             (Self::Essl300, Stage::Fragment) => {
-                "#version 300 es\n#define SORTIE_GLES 1\nprecision highp float;\nprecision highp int;\nprecision mediump sampler2D;\n"
+                "#version 300 es\n#define SORTIE_GLES 1\nprecision highp float;\nprecision highp int;\nprecision mediump sampler2D;\nprecision mediump samplerCube;\n"
             }
         }
     }

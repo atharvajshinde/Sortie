@@ -31,6 +31,7 @@ impl Gl {
             format: TextureFormat::Rgba8,
             filter: Filter::Linear,
             wrap: Wrap::Clamp,
+            anisotropy: 1.0,
             data: None,
         })?;
         let w = to_gl_i32("render target width", width as usize)?;

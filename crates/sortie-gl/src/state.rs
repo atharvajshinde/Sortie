@@ -71,6 +71,10 @@ pub enum CullMode {
     Back,
 }
 
+/// Cached texture binding for one unit: `(GL target, texture handle)`, or
+/// `None` if unbound. Wrapped in an outer `Option` when the cache is unknown.
+pub(crate) type TextureSlot = Cell<Option<Option<(u32, glow::Texture)>>>;
+
 /// Cached driver state; `None` means unknown.
 #[derive(Debug, Default)]
 pub(crate) struct StateCache {
@@ -82,7 +86,9 @@ pub(crate) struct StateCache {
     pub(crate) vertex_array: Cell<Option<Option<glow::VertexArray>>>,
     pub(crate) framebuffer: Cell<Option<Option<glow::Framebuffer>>>,
     pub(crate) active_unit: Cell<Option<u32>>,
-    pub(crate) textures: [Cell<Option<Option<glow::Texture>>>; MAX_TEXTURE_UNITS as usize],
+    /// Per unit: the bound texture and its target (`TEXTURE_2D` or
+    /// `TEXTURE_CUBE_MAP`). Sortie binds at most one texture per unit.
+    pub(crate) textures: [TextureSlot; MAX_TEXTURE_UNITS as usize],
 }
 
 /// Records `value` in `cell`; returns true when it differs from the cached
@@ -233,12 +239,15 @@ impl Gl {
         }
     }
 
-    /// Binds `texture` to `unit`; units beyond [`MAX_TEXTURE_UNITS`] are
-    /// rejected.
+    /// Binds `texture` (a `target` texture, `TEXTURE_2D` or
+    /// `TEXTURE_CUBE_MAP`) to `unit`; units beyond [`MAX_TEXTURE_UNITS`]
+    /// are rejected. A different-target texture already on the unit is
+    /// unbound first, so every unit has at most one texture bound.
     pub(crate) fn bind_texture_raw(
         &self,
         unit: u32,
-        texture: Option<glow::Texture>,
+        target: u32,
+        texture: glow::Texture,
     ) -> Result<(), GlError> {
         let slot = self
             .inner
@@ -249,18 +258,47 @@ impl Gl {
                 what: "texture unit",
                 value: u64::from(unit),
             })?;
-        if slot.get() == Some(texture) {
+        let current = slot.get();
+        if current == Some(Some((target, texture))) {
             return Ok(());
         }
         if update(&self.inner.cache.active_unit, unit) {
             // SAFETY: (current) unit < MAX_TEXTURE_UNITS, which GL guarantees.
             unsafe { self.raw().active_texture(glow::TEXTURE0 + unit) };
         }
-        // SAFETY: (current) (owned) callers pass live textures or None.
-        unsafe { self.raw().bind_texture(glow::TEXTURE_2D, texture) };
-        slot.set(Some(texture));
+        match current {
+            Some(Some((old_target, _))) if old_target != target => {
+                // SAFETY: (current) unbinding has no preconditions.
+                unsafe { self.raw().bind_texture(old_target, None) };
+            }
+            // Unknown: clear the other target so no stale binding lingers.
+            None => {
+                let other = if target == glow::TEXTURE_2D {
+                    glow::TEXTURE_CUBE_MAP
+                } else {
+                    glow::TEXTURE_2D
+                };
+                // SAFETY: (current) unbinding has no preconditions.
+                unsafe { self.raw().bind_texture(other, None) };
+            }
+            _ => {}
+        }
+        // SAFETY: (current) (owned) callers pass live textures of `target`.
+        unsafe { self.raw().bind_texture(target, Some(texture)) };
+        slot.set(Some(Some((target, texture))));
         self.count_state_change();
         Ok(())
+    }
+
+    /// Forgets every cached unit binding of `texture` (it is being deleted).
+    pub(crate) fn forget_texture(&self, texture: glow::Texture) {
+        for slot in &self.inner.cache.textures {
+            if let Some(Some((_, t))) = slot.get()
+                && t == texture
+            {
+                slot.set(None);
+            }
+        }
     }
 }
 

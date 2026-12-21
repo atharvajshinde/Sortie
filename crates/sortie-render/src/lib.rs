@@ -1,11 +1,13 @@
 //! `sortie-render`: Sortie's renderer.
 //!
-//! Owns render passes (the analytic sky, lit meshes and the screen-space
-//! overlay), the built-in profiler, verification scenes and frame capture. All GPU access goes through
-//! `sortie-gl`; this crate contains no `unsafe`.
+//! Owns render passes (terrain, analytic sky + environment cube, lit meshes
+//! and the screen-space overlay), the built-in profiler, verification scenes
+//! and frame capture. All GPU access goes through `sortie-gl`; this crate
+//! contains no `unsafe`.
 
 #![forbid(unsafe_code)]
 
+pub mod atmosphere;
 pub mod camera;
 pub mod capture;
 pub mod color;
@@ -18,5 +20,7 @@ mod renderer;
 pub mod scene;
 mod shaders;
 pub mod sky;
+pub mod terrain;
 
+pub use atmosphere::QualityTier;
 pub use renderer::{RenderError, Renderer};

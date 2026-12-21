@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use sortie_gl::ApiRequest as GlRequest;
+use sortie_render::QualityTier;
 use sortie_render::scene::TestScene;
 
 /// Parsed command-line options.
@@ -21,10 +22,14 @@ pub struct Options {
     pub bench: bool,
     /// Scene to show.
     pub scene: TestScene,
+    /// Rendering quality tier.
+    pub tier: QualityTier,
     /// Start with the profiler panel hidden.
     pub no_profiler: bool,
     /// Freeze scene time at this many seconds (reproducible frames).
     pub time_s: Option<f32>,
+    /// Start in free-fly camera mode over the terrain.
+    pub free_fly: bool,
 }
 
 impl Default for Options {
@@ -38,9 +43,11 @@ impl Default for Options {
             frames: None,
             screenshot: None,
             bench: false,
-            scene: TestScene::LitMesh,
+            scene: TestScene::Terrain,
+            tier: QualityTier::Medium,
             no_profiler: false,
             time_s: None,
+            free_fly: false,
         }
     }
 }
@@ -61,20 +68,22 @@ pub const USAGE: &str = "\
 Usage: sortie [OPTIONS]
 
 Options:
-  --gl <auto|desktop|es>  GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
-  --size <WxH>            Window size in pixels (default: 1280x720)
-  --fullscreen            Borderless fullscreen at desktop resolution
-  --no-vsync              Do not wait for vertical sync
-  --frames <N>            Exit after N frames
-  --screenshot <PATH>     Save the last frame as PNG (implies --frames 60 unless given)
-  --scene <NAME>          Scene to show: sky, lit-mesh (default: lit-mesh)
-  --no-profiler           Start with the profiler panel hidden
-  --time <SECONDS>        Freeze scene time (reproducible screenshots)
-  --bench                 Print a timing summary on exit (use with --frames and --no-vsync)
-  -h, --help              Show this help
-  -V, --version           Show the version
+  --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
+  --size <WxH>                 Window size in pixels (default: 1280x720)
+  --fullscreen                 Borderless fullscreen at desktop resolution
+  --no-vsync                   Do not wait for vertical sync
+  --frames <N>                 Exit after N frames
+  --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
+  --scene <NAME>               Scene to show: sky, lit-mesh, terrain (default: terrain)
+  --tier <potato|medium|high>  Quality tier (default: medium)
+  --free-fly                   Start with free-fly camera controls enabled
+  --no-profiler                Start with the profiler panel hidden
+  --time <SECONDS>             Freeze scene time (reproducible screenshots)
+  --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
+  -h, --help                   Show this help
+  -V, --version                Show the version
 
-Keys: Esc quits, F3 toggles the profiler.
+Keys: Esc quits, F3 toggles the profiler, WASD + Arrows + Space/C free-fly over terrain (Shift = fast).
 Environment: RUST_LOG sets log filtering; LIBGL_ALWAYS_SOFTWARE=1 forces Mesa llvmpipe;
 SDL_VIDEODRIVER=offscreen renders without a window (EGL).";
 
@@ -121,10 +130,16 @@ where
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
             "--no-profiler" => opts.no_profiler = true,
+            "--free-fly" => opts.free_fly = true,
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =
                     TestScene::from_name(&v).ok_or_else(|| format!("unknown scene `{v}`"))?;
+            }
+            "--tier" => {
+                let v = value("--tier")?;
+                opts.tier =
+                    QualityTier::from_name(&v).ok_or_else(|| format!("unknown tier `{v}`"))?;
             }
             "--time" => {
                 let v = value("--time")?;
@@ -185,11 +200,16 @@ mod tests {
             "--fullscreen",
             "--scene",
             "sky",
+            "--tier",
+            "potato",
+            "--free-fly",
             "--time",
             "2.5",
         ])
         .expect("valid");
         assert_eq!(o.scene, TestScene::Sky);
+        assert_eq!(o.tier, QualityTier::Potato);
+        assert!(o.free_fly);
         assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
         assert_eq!((o.width, o.height), (800, 600));
@@ -214,6 +234,7 @@ mod tests {
         assert!(run(&["--frames"]).is_err());
         assert!(run(&["--wat"]).is_err());
         assert!(run(&["--scene", "moon"]).is_err());
+        assert!(run(&["--tier", "ultra"]).is_err());
         assert!(run(&["--time", "NaN"]).is_err());
     }
 

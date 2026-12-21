@@ -23,7 +23,7 @@ pub mod lod;
 pub mod noise;
 mod par;
 
-pub use desc::{Terrain, TerrainDesc};
+pub use desc::{AirfieldDesc, Terrain, TerrainDesc};
 pub use error::TerrainError;
 pub use heightfield::Heightfield;
 pub use landuse::{Cover, LandUse, LandUseMap};

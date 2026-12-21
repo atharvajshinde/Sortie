@@ -170,6 +170,15 @@ fn query_capabilities(raw: &glow::Context) -> Capabilities {
         )
     };
     let timer_query = TimerQuerySupport::detect(api, version.major, version.minor, &extensions);
+    let anisotropic = extensions.contains("GL_EXT_texture_filter_anisotropic")
+        || extensions.contains("GL_ARB_texture_filter_anisotropic");
+    let max_anisotropy = if anisotropic {
+        // SAFETY: (current) the enum is valid because the extension is
+        // advertised.
+        unsafe { raw.get_parameter_f32(glow::MAX_TEXTURE_MAX_ANISOTROPY_EXT) }.max(1.0)
+    } else {
+        1.0
+    };
     Capabilities {
         api,
         major: version.major,
@@ -181,6 +190,7 @@ fn query_capabilities(raw: &glow::Context) -> Capabilities {
         renderer,
         extensions,
         max_texture_size: u32::try_from(max_texture_size).unwrap_or(0),
+        max_anisotropy,
         timer_query,
     }
 }

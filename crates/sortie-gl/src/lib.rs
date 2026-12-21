@@ -57,7 +57,7 @@ pub use render_target::RenderTarget;
 pub use shader::{Program, ProgramDesc, ShaderDialect, Uniform};
 pub use state::{BlendMode, CullMode, DepthMode, MAX_TEXTURE_UNITS, Viewport};
 pub use stats::DrawStats;
-pub use texture::{Filter, Texture2d, TextureDesc, TextureFormat, Wrap};
+pub use texture::{CUBE_FACES, CubeTarget, Filter, Texture2d, TextureDesc, TextureFormat, Wrap};
 pub use timer::GpuTimer;
 pub use vertex_array::{AttribKind, IndexType, VertexArray, VertexAttribute};
 pub use window::{ApiRequest, GlWindow, WindowConfig, WindowError};

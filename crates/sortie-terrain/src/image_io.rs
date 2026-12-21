@@ -15,6 +15,37 @@ pub(crate) struct GrayImage<T> {
     pub pixels: Vec<T>,
 }
 
+/// Reads an 8-bit RGB or RGBA PNG into an [`crate::bake::RgbaRaster`].
+pub(crate) fn read_rgba8(path: &Path) -> Result<crate::bake::RgbaRaster, TerrainError> {
+    let (info, data) = decode(path)?;
+    if info.bit_depth != png::BitDepth::Eight {
+        return Err(TerrainError::image(
+            path,
+            format!("expected 8-bit image, found {:?}", info.bit_depth),
+        ));
+    }
+    let texels = match info.color_type {
+        png::ColorType::Rgba => data.as_chunks::<4>().0.to_vec(),
+        png::ColorType::Rgb => data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[r, g, b]| [r, g, b, 255])
+            .collect(),
+        other => {
+            return Err(TerrainError::image(
+                path,
+                format!("expected RGB or RGBA image, found {other:?}"),
+            ));
+        }
+    };
+    Ok(crate::bake::RgbaRaster {
+        width: info.width,
+        height: info.height,
+        texels,
+    })
+}
+
 /// Reads an 8-bit greyscale PNG.
 pub(crate) fn read_gray8(path: &Path) -> Result<GrayImage<u8>, TerrainError> {
     let (info, data) = decode(path)?;

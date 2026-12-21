@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 sortie-core.workspace = true
 sortie-gl.workspace = true
+sortie-terrain.workspace = true
 glam.workspace = true
 png.workspace = true
 thiserror.workspace = true

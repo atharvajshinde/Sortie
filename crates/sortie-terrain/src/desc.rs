@@ -10,6 +10,25 @@ use crate::error::TerrainError;
 use crate::heightfield::Heightfield;
 use crate::landuse::{LandUse, LandUseMap};
 
+/// An airfield runway baked into a terrain map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AirfieldDesc {
+    /// Display name (e.g. `"Sierra Range AFB (RWY 16/34)"`).
+    pub name: String,
+    /// Runway midpoint X in world metres.
+    pub center_x_m: f64,
+    /// Runway midpoint Z in world metres.
+    pub center_z_m: f64,
+    /// Flattened runway elevation in metres MSL.
+    pub elevation_m: f64,
+    /// True heading along the runway in degrees (0 = North/-Z, 90 = East/+X).
+    pub heading_deg: f64,
+    /// Runway length in metres.
+    pub length_m: f64,
+    /// Runway width in metres.
+    pub width_m: f64,
+}
+
 /// Description of one terrain, read from `<dir>/terrain.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainDesc {
@@ -22,6 +41,18 @@ pub struct TerrainDesc {
     /// Land-use raster file (8-bit greyscale PNG, see [`crate::landuse`]),
     /// relative to the terrain directory.
     pub land_use_file: String,
+    /// Optional pre-baked satellite macro albedo + material-alpha PNG (8-bit RGBA).
+    /// When absent, [`crate::bake::macro_color`] synthesises one from `land_use`.
+    #[serde(default)]
+    pub albedo_file: Option<String>,
+    /// Optional pre-baked surface normals (RG) + horizon AO (B) PNG (8-bit RGBA).
+    /// When absent, [`crate::bake::surface`] bakes one on CPU at load time.
+    #[serde(default)]
+    pub surface_file: Option<String>,
+    /// Optional tiling micro-detail RGBA PNG (R=rock, G=grass/forest, B=sand, A=snow).
+    /// When absent, [`crate::bake::detail`] synthesises a procedural detail map.
+    #[serde(default)]
+    pub detail_file: Option<String>,
     /// Elevation of the plain beyond the map edge, in metres. The edge of the
     /// heightfield blends down to it, and the sky pass draws flat ground at
     /// this level out to the horizon.
@@ -29,6 +60,9 @@ pub struct TerrainDesc {
     /// Width of the band along the map edge where colours blend into the
     /// distant-plain albedo, in metres.
     pub edge_blend_m: f64,
+    /// Airfield runways flattened into this map.
+    #[serde(default)]
+    pub airfields: Vec<AirfieldDesc>,
     /// Theatre palette: how each land-use class looks.
     pub palette: LandPalette,
 }

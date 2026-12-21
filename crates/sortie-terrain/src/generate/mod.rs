@@ -242,8 +242,12 @@ pub fn generate_vale(p: &ValeParams) -> Result<Generated, TerrainError> {
             max_m: hi,
         },
         land_use_file: LAND_USE_FILE.to_owned(),
+        albedo_file: None,
+        surface_file: None,
+        detail_file: None,
         base_level_m: p.base_level_m,
         edge_blend_m: p.edge_falloff_m,
+        airfields: Vec::new(),
         palette: temperate_summer_palette(),
     };
     Ok(Generated {

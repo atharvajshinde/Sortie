@@ -16,13 +16,30 @@ pub enum AttribKind {
     U8Norm,
     /// Signed bytes normalised to `-1.0..=1.0` (e.g. packed normals).
     I8Norm,
+    /// Unsigned bytes converted to float without normalising (`0.0..=255.0`),
+    /// e.g. small grid coordinates.
+    U8,
+    /// Unsigned 16-bit integers converted to float without normalising
+    /// (`0.0..=65535.0`, exact), e.g. quantised heights.
+    U16,
 }
 
 impl AttribKind {
     fn size_bytes(self) -> usize {
         match self {
             Self::F32 => 4,
-            Self::U8Norm | Self::I8Norm => 1,
+            Self::U8Norm | Self::I8Norm | Self::U8 => 1,
+            Self::U16 => 2,
+        }
+    }
+
+    fn gl_type(self) -> (u32, bool) {
+        match self {
+            Self::F32 => (glow::FLOAT, false),
+            Self::U8Norm => (glow::UNSIGNED_BYTE, true),
+            Self::I8Norm => (glow::BYTE, true),
+            Self::U8 => (glow::UNSIGNED_BYTE, false),
+            Self::U16 => (glow::UNSIGNED_SHORT, false),
         }
     }
 }
@@ -147,11 +164,7 @@ impl Gl {
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ib.raw));
             }
             for (a, offset) in attributes.iter().zip(offsets) {
-                let (ty, normalized) = match a.kind {
-                    AttribKind::F32 => (glow::FLOAT, false),
-                    AttribKind::U8Norm => (glow::UNSIGNED_BYTE, true),
-                    AttribKind::I8Norm => (glow::BYTE, true),
-                };
+                let (ty, normalized) = a.kind.gl_type();
                 gl.enable_vertex_attrib_array(a.location);
                 gl.vertex_attrib_pointer_f32(
                     a.location,
@@ -165,6 +178,65 @@ impl Gl {
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
         }
         Ok(vao)
+    }
+
+    /// Re-points one attribute of `vertex_array` at `buffer`, starting
+    /// `base_offset` bytes in, with the given stride. Used to draw many
+    /// blocks of one large vertex buffer with a shared index buffer, which
+    /// GL 3.1 / GLES 3.0 cannot do with a base-vertex draw.
+    ///
+    /// The caller guarantees the draws that follow read only vertices that
+    /// lie inside `buffer` from `base_offset`; reads beyond the store are
+    /// GPU-side and yield undefined values, never host memory.
+    pub fn set_vertex_attribute_source(
+        &self,
+        vertex_array: &VertexArray,
+        buffer: &Buffer,
+        attribute: &VertexAttribute,
+        stride: usize,
+        base_offset: usize,
+    ) -> Result<(), GlError> {
+        if buffer.kind() != BufferKind::Vertex {
+            return Err(GlError::Create {
+                kind: "vertex attribute",
+                message: "attribute source must be a vertex buffer".to_owned(),
+            });
+        }
+        let end =
+            attribute.offset + usize::from(attribute.components) * attribute.kind.size_bytes();
+        if !(1..=4).contains(&attribute.components) || end > stride {
+            return Err(GlError::OutOfRange {
+                what: "vertex attribute layout",
+                value: end as u64,
+            });
+        }
+        let offset = to_gl_i32("attribute offset", base_offset + attribute.offset)?;
+        if base_offset + end > buffer.len_bytes() {
+            return Err(GlError::OutOfRange {
+                what: "attribute base offset",
+                value: base_offset as u64,
+            });
+        }
+        let stride_gl = to_gl_i32("vertex stride", stride)?;
+        self.bind_vertex_array_raw(Some(vertex_array.raw));
+        let (ty, normalized) = attribute.kind.gl_type();
+        let gl = self.raw();
+        // SAFETY: (current) (owned) the VAO and buffer are live and the VAO is
+        // bound; the attribute layout and offset were validated above.
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer.raw));
+            gl.enable_vertex_attrib_array(attribute.location);
+            gl.vertex_attrib_pointer_f32(
+                attribute.location,
+                i32::from(attribute.components),
+                ty,
+                normalized,
+                stride_gl,
+                offset,
+            );
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        }
+        Ok(())
     }
 
     /// Draws `vertex_count` vertices as a triangle list.

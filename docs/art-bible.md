@@ -68,6 +68,21 @@ Critique history:
 - M0 pass 3: 45 km visibility, darker farmland, cyan-leaning horizon, haze
   dimming for a visible horizon line. Accepted as the M0 backdrop: reads as a
   hazy summer morning seen from 1.5 km.
+- M2 pass 1 (Sierra Range, D-084): replaced procedural Voronoi Vale with real
+  40.96 km USGS 3DEP + National Map satellite imagery over Owens Valley &
+  Mt. Whitney (4,418 m) plus 4 Poly Haven CC0 micro-detail maps. Huge leap in
+  realism, but sub-texel runway edge stripes aliased at 10 m texel scale and
+  shadowed valley greens were slightly washed out by a +0.008 linear pedestal.
+- M2 pass 2 (Sierra Range): anti-aliased runway geometry & markings, removed
+  linear pedestal, added +14% natural saturation, framed RWY 16/34 leading into
+  Owens River, Alabama Hills and Mt. Whitney. Zoom inspection caught shadowed
+  ridge pixels above 2,500 m misclassified as water (producing sky-blue grazing
+  reflection on one peak) and Potato triangle count over budget (299 k).
+- M2 pass 3 (Sierra Range): gated water classification by AO/elevation and
+  downward view angle in `terrain.frag`, and tuned LOD morph ratio (0.50) +
+  tier levels (Potato 42 draws / 100 k tris / 28.1 MB, 0.08 m max border gap).
+  All peaks solid, water reflections clean, GL 3.1 vs GLES 3.0 agree within
+  1/255 (mean 0.026). Accepted for M2.
 
 Desert, Mountain/Alpine, Maritime/Island and Winter palettes arrive with their
 theatres (M8).

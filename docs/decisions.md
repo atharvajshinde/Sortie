@@ -177,7 +177,15 @@ section. Format: **ID: decision.** Reason. (Milestone)
   Potato) and downscale/pack textures (1024² Potato / 2048² High) to hold the
   16-aircraft Potato budget (≤ 150 draws, ≤ 150 k tris, ≤ 128 MB textures);
   preserve or cleanly split animated sub-nodes/pivots and attach afterburner,
-  contrail and hardpoint empties. (M2, implemented in M4)
+  contrail and hardpoint empties. Each aircraft splits into two outputs:
+  `external.glb` (LOD0–LOD3 with heavy interior geometry stripped to a cheap
+  proxy tub + pilot silhouette behind tinted glass) and `cockpit.glb`
+  (first-person only: 30–60 k tris, ≤ 6 draw calls, 2048² High / 1024² Potato,
+  detailed glare shield, canopy frame, ejection seat and side consoles,
+  separated `stick`/`throttle`/`pedals`/`canopy` pivots, clean UV-mapped
+  `hud_combiner`/`mfd_L`/`mfd_R`/`rwr`/`ded` display quads and
+  `eye_point_cockpit` empty for M5 live glass-cockpit rendering). (M2,
+  implemented in M4)
 
 ## Networking
 
@@ -270,6 +278,20 @@ Design in `docs/reference-notes/network.md`.
   (2015)**, implemented from the description, in grid-spacing units so the
   parameters do not depend on map scale. The river bed is cut back in after
   erosion so the water surface stays level. (M2)
+- **D-084: Real-world open terrain data replaces procedural Voronoi for the
+  shipped M2 theatre ("Sierra Range").** Procedural Voronoi fields looked too
+  flat and basic for modern high-speed jet combat. `scripts/fetch_terrain.py`
+  downloads 100% Public Domain U.S. Geological Survey 3DEP elevation (2049²,
+  20 m spacing, 40.96 × 40.96 km over Owens Valley & Eastern Sierra Nevada, CA:
+  Mt. Whitney 4,418 m to Owens Valley 1,123 m, UTM 11N EPSG:26911) and USGS The
+  National Map `USGSImageryOnly` orthophotography (4096² `albedo.png`), bakes
+  offline 2049² surface normals + 12-direction horizon AO (`normal_ao.png`) and
+  derived land-use (`landuse.png`), flattens and paints a 3,000 m modern
+  military runway (`Sierra Range AFB RWY 16/34`) on the valley floor, and packs
+  4 Poly Haven CC0 photographic micro-detail maps (`aerial_rocks_02`,
+  `aerial_grass_rock`, `sand_01`, `snow_02`) into `detail.png` for slope- and
+  biome-blended shading in `terrain.frag`. Pre-baking offline also cuts terrain
+  load time by ~10× while keeping Potato strictly inside budget. (M2)
 
 ## Dependencies
 

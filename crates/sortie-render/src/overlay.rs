@@ -57,6 +57,7 @@ impl Overlay {
             format: TextureFormat::R8,
             filter: Filter::Nearest,
             wrap: Wrap::Clamp,
+            anisotropy: 1.0,
             data: Some(&font.pixels),
         })?;
         let vertex_buffer = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;

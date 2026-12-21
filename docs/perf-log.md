@@ -68,3 +68,37 @@ rendered on llvmpipe GL:
 | llvmpipe GLES | 0 / 0.000 | 0 / 0.000 | 0 |
 | Iris Xe GL 3.1 context | 7 / 0.005 | 58 / 0.004 | < 0.001% (silhouette pixels) |
 | Iris Xe GLES 3.0 context | 7 / 0.005 | 58 / 0.004 | < 0.001% (silhouette pixels) |
+
+## M2: real-world Sierra Range terrain, shared atmosphere, sky cubemap (2026-12-21)
+
+Scene `terrain`: 40.96 × 40.96 km **Sierra Range** (real-world U.S. Geological
+Survey 3DEP 2049² elevation 990–4,440 m over Owens Valley & Mt. Whitney +
+4096² USGS satellite orthophotography `albedo.png` + offline-baked 2049²
+normals/12-direction horizon AO `normal_ao.png` + 4 Poly Haven CC0 micro-detail
+textures packed into `detail.png`, flattened 3,000 m Sierra Range AFB RWY 16/34,
+64² sky environment cubemap for fresnel water reflection + sun glint, shared
+exponential aerial perspective, drawn before the sky pass for early-Z
+rejection) plus profiler overlay. 1280×720.
+
+| Renderer | API / tier | frame_cost mean | p99 | fps (serialised) | GPU time | Draws | Tris | Texture |
+|----------|------------|-----------------|-----|------------------|----------|-------|------|---------|
+| llvmpipe (256-bit) | GL 4.6 / sky | 6.58 ms | 8.29 ms | 149.3 | n/a (software) | 2 | 871 | 0.13 MB |
+| llvmpipe (256-bit) | GL 4.6 / lit-mesh | 7.86 ms | 14.24 ms | 120.9 | n/a (software) | 3 | 3 187 | 0.13 MB |
+| llvmpipe (256-bit) | GL 4.6 / Sierra Potato | 49.37 ms | 80.38 ms | 20.1 | n/a (software) | 42 | 100 099 | 28.13 MB |
+| llvmpipe (256-bit) | GLES 3.2 / Sierra Potato | 71.94 ms | 116.67 ms | 13.7 | n/a (software) | 42 | 99 467 | 28.13 MB |
+| Iris Xe (ADL GT2) | GL 4.6 / Sierra Potato | 2.43 ms | 6.84 ms | 403.3 | 1.86 ms (p99 5.23) | 43 | 100 119 | 28.13 MB |
+| Iris Xe (ADL GT2) | GL 4.6 / Sierra Medium | 2.83 ms | 6.50 ms | 346.7 | 1.99 ms (p99 5.33) | 65 | 155 163 | 108.15 MB |
+
+Observations:
+
+- **Potato budget met with large headroom even over 3,400 m alpine relief:**
+  42–43 draw calls (budget ≤ 150), ~100 k triangles (budget ≤ 150 k), 28.1 MB
+  texture memory (budget ≤ 128 MB), max LOD border gap 0.08 m. Iris Xe runs
+  Potato at 1.86 ms GPU (403 fps) and Medium at 1.99 ms GPU (347 fps).
+- **Offline pre-bake wins:** loading pre-baked `albedo.png` + `normal_ao.png` +
+  `detail.png` cut terrain load/upload time by ~10× (from 3.8 s to 333–493 ms).
+- **Early-Z sky skip works:** drawing opaque terrain/meshes before the sky at
+  depth `1.0` (`DepthMode::TestOnly`) eliminates sky shading over terrain
+  pixels, bringing `lit-mesh` on llvmpipe down to 7.86 ms (121 fps).
+- **GL 3.1 vs GLES 3.0 agreement on Sierra Range (1280×720):** max channel
+  difference 1/255, mean 0.026, 0.000% outliers.

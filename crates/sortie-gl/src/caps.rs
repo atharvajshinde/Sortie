@@ -69,6 +69,9 @@ pub struct Capabilities {
     pub extensions: BTreeSet<String>,
     /// `GL_MAX_TEXTURE_SIZE` in texels.
     pub max_texture_size: u32,
+    /// Largest anisotropic filtering ratio, 1.0 when
+    /// `EXT/ARB_texture_filter_anisotropic` is unavailable.
+    pub max_anisotropy: f32,
     /// GPU timer-query support.
     pub timer_query: TimerQuerySupport,
     /// True for CPU rasterisers (llvmpipe, softpipe, SwiftShader...).

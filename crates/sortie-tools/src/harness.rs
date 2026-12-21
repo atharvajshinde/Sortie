@@ -3,7 +3,8 @@
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
 use sortie_render::scene::TestScene;
-use sortie_render::{RenderError, Renderer};
+use sortie_render::{QualityTier, RenderError, Renderer};
+use sortie_terrain::Terrain;
 
 /// Errors from the harness.
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +27,9 @@ pub enum HarnessError {
     /// Terrain generation or loading failure.
     #[error(transparent)]
     Terrain(#[from] sortie_terrain::TerrainError),
+    /// Data directory could not be located.
+    #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
+    MissingDataDir,
 }
 
 /// A hidden window whose context renders scenes into a fixed-size target,
@@ -96,9 +100,23 @@ impl Harness {
 
     /// Renders `scene` at `time_s` and reads the image back.
     pub fn render(&mut self, scene: TestScene, time_s: f32) -> Result<RgbaImage, HarnessError> {
+        if scene.needs_terrain() && !self.renderer.has_terrain() {
+            let data_dir =
+                sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
+            let sierra = data_dir.join("terrain/sierra");
+            let terrain_dir = if sierra.join("terrain.ron").is_file() {
+                sierra
+            } else {
+                data_dir.join("terrain/vale")
+            };
+            let terrain = Terrain::load(&terrain_dir)?;
+            self.renderer.load_terrain(&terrain, QualityTier::Medium)?;
+        }
+        let frame = scene.frame(time_s, self.width, self.height);
+        // Bake sky environment cube before binding the capture target.
+        self.renderer.prepare_sky_cube(&frame)?;
         let gl = self.renderer.gl().clone();
         gl.bind_render_target(Some(&self.target));
-        let frame = scene.frame(time_s, self.width, self.height);
         self.renderer.render(self.width, self.height, &frame)?;
         let image = gl.read_pixels_rgba(self.width, self.height)?;
         gl.bind_render_target(None);
