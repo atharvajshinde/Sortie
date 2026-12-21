@@ -1,0 +1,307 @@
+//! Aircraft battle damage, fires, fuel leaks, explosions and destruction states.
+//!
+//! Feeds directly into `AircraftState::health` ([`crate::aero::SurfaceHealth`])
+//! and `AircraftState::engine.health`, so wing/tail/engine hits immediately
+//! change aerodynamic handling, thrust and cockpit warnings.
+
+use glam::DVec3;
+use sortie_core::rng::SplitMix64;
+
+use crate::aircraft::AircraftState;
+use crate::gun::{HitPart, ProjectileHit};
+
+/// Battle-damage state attached to one aircraft.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DamageState {
+    /// Overall structural airframe integrity (`1.0` = intact, `0.0` = destroyed).
+    pub airframe_hp: f64,
+    /// Active fuel leak rate in kg/s (`0.0` = sealed).
+    pub fuel_leak_kg_s: f64,
+    /// True when emitting dark/grey damage smoke trail.
+    pub smoking: bool,
+    /// True when an active engine or fuel fire is burning.
+    pub on_fire: bool,
+    /// True when flight-control hydraulics / surfaces are degraded.
+    pub flcs_degraded: bool,
+    /// True once the aircraft has been destroyed (combat kill or terrain impact).
+    pub destroyed: bool,
+    /// True once the terminal explosion event has been emitted.
+    pub exploded: bool,
+    /// Total projectile/missile impacts sustained.
+    pub hits_taken: u32,
+}
+
+impl Default for DamageState {
+    fn default() -> Self {
+        Self {
+            airframe_hp: 1.0,
+            fuel_leak_kg_s: 0.0,
+            smoking: false,
+            on_fire: false,
+            flcs_degraded: false,
+            destroyed: false,
+            exploded: false,
+            hits_taken: 0,
+        }
+    }
+}
+
+/// One-shot explosion event emitted when an aircraft is destroyed or a missile detonates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExplosionEvent {
+    /// World position in NED metres.
+    pub pos_ned_m: DVec3,
+    /// Visual/blast scale radius in metres.
+    pub radius_m: f64,
+    /// True if this explosion is a full aircraft kill/crash fireball (larger than missile puff).
+    pub is_aircraft_kill: bool,
+}
+
+/// Applies a single 20 mm cannon impact to `state` and `damage`.
+///
+/// Damage values are estimated (`ballistics.md` §8) to match realistic modern
+/// 20 mm HEI lethality (~6–10 direct hits to down a tactical fighter).
+pub fn apply_gun_hit(
+    hit: &ProjectileHit,
+    state: &mut AircraftState,
+    damage: &mut DamageState,
+    rng: &mut SplitMix64,
+) -> Option<ExplosionEvent> {
+    if damage.destroyed {
+        return None;
+    }
+    damage.hits_taken += 1;
+    // Reference 20 mm M56A3 impact energy at 1,050 m/s ≈ 56 kJ; clamp multiplier for glancing/head-on hits.
+    let ke_scale = (hit.kinetic_energy_j / 56_000.0).clamp(0.45, 1.85);
+    let base = 0.11 * ke_scale;
+
+    match hit.part {
+        HitPart::WingLeft => {
+            state.health.wing_l = (state.health.wing_l - base * 1.45).max(0.0);
+            damage.airframe_hp = (damage.airframe_hp - base * 0.85).max(0.0);
+            if state.health.wing_l < 0.65 {
+                damage.flcs_degraded = true;
+            }
+            if rng.next_f64() < 0.25 {
+                damage.fuel_leak_kg_s += 1.2;
+            }
+        }
+        HitPart::WingRight => {
+            state.health.wing_r = (state.health.wing_r - base * 1.45).max(0.0);
+            damage.airframe_hp = (damage.airframe_hp - base * 0.85).max(0.0);
+            if state.health.wing_r < 0.65 {
+                damage.flcs_degraded = true;
+            }
+            if rng.next_f64() < 0.25 {
+                damage.fuel_leak_kg_s += 1.2;
+            }
+        }
+        HitPart::Stabilator => {
+            state.health.stabilator = (state.health.stabilator - base * 1.7).max(0.0);
+            damage.airframe_hp = (damage.airframe_hp - base * 0.75).max(0.0);
+            if state.health.stabilator < 0.7 {
+                damage.flcs_degraded = true;
+            }
+        }
+        HitPart::Fin => {
+            state.health.fin = (state.health.fin - base * 1.7).max(0.0);
+            damage.airframe_hp = (damage.airframe_hp - base * 0.65).max(0.0);
+            if state.health.fin < 0.65 {
+                damage.flcs_degraded = true;
+            }
+        }
+        HitPart::Engine => {
+            state.engine.health = (state.engine.health - base * 2.1).max(0.0);
+            damage.airframe_hp = (damage.airframe_hp - base * 1.05).max(0.0);
+            damage.smoking = true;
+            if state.engine.health < 0.60 && rng.next_f64() < 0.45 {
+                damage.on_fire = true;
+            }
+        }
+        HitPart::Fuselage => {
+            damage.airframe_hp = (damage.airframe_hp - base * 1.25).max(0.0);
+            if rng.next_f64() < 0.35 {
+                damage.fuel_leak_kg_s += 1.8;
+            }
+            if damage.airframe_hp < 0.65 {
+                damage.smoking = true;
+            }
+            if damage.airframe_hp < 0.50 && rng.next_f64() < 0.30 {
+                damage.on_fire = true;
+            }
+        }
+        HitPart::Cockpit => {
+            damage.airframe_hp = (damage.airframe_hp - base * 2.8).max(0.0);
+            damage.smoking = true;
+        }
+    }
+
+    evaluate_destruction(state, damage)
+}
+
+/// Applies an AIM-9 WDU-17/B proximity blast at `distance_m` from target CG.
+pub fn apply_missile_blast(
+    distance_m: f64,
+    blast_radius_m: f64,
+    state: &mut AircraftState,
+    damage: &mut DamageState,
+    rng: &mut SplitMix64,
+) -> Option<ExplosionEvent> {
+    if damage.destroyed || distance_m > blast_radius_m {
+        return None;
+    }
+    damage.hits_taken += 1;
+    // Proximity intensity: >= 0.55 inside 9 m fuze radius -> catastrophic kill.
+    let norm = (1.0 - distance_m / blast_radius_m.max(1.0)).clamp(0.0, 1.0);
+    let sev = (norm * 1.85).clamp(0.15, 1.0);
+
+    damage.airframe_hp = (damage.airframe_hp - sev * 1.25).max(0.0);
+    state.engine.health = (state.engine.health - sev * 1.15).max(0.0);
+    state.health.wing_l = (state.health.wing_l - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
+    state.health.wing_r = (state.health.wing_r - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
+    state.health.stabilator = (state.health.stabilator - sev * 0.75).max(0.0);
+    state.health.fin = (state.health.fin - sev * 0.75).max(0.0);
+    damage.smoking = true;
+    damage.flcs_degraded = true;
+    if sev > 0.35 {
+        damage.on_fire = true;
+    }
+
+    evaluate_destruction(state, damage)
+}
+
+/// Advances ongoing fires, fuel leaks and crash destruction for one tick.
+pub fn step_damage(
+    state: &mut AircraftState,
+    damage: &mut DamageState,
+    dt_s: f64,
+) -> Option<ExplosionEvent> {
+    if damage.fuel_leak_kg_s > 0.0 {
+        state.fuel_kg = (state.fuel_kg - damage.fuel_leak_kg_s * dt_s).max(0.0);
+    }
+    if damage.on_fire && !damage.destroyed {
+        damage.smoking = true;
+        state.engine.health = (state.engine.health - 0.06 * dt_s).max(0.0);
+        damage.airframe_hp = (damage.airframe_hp - 0.045 * dt_s).max(0.0);
+    }
+    if state.engine.health < 0.70 || damage.airframe_hp < 0.75 {
+        damage.smoking = true;
+    }
+    evaluate_destruction(state, damage)
+}
+
+fn evaluate_destruction(
+    state: &mut AircraftState,
+    damage: &mut DamageState,
+) -> Option<ExplosionEvent> {
+    let wing_sheared = state.health.wing_l < 0.12 || state.health.wing_r < 0.12;
+    let tail_sheared = state.health.stabilator < 0.10;
+    if !damage.destroyed
+        && (damage.airframe_hp <= 0.0 || wing_sheared || tail_sheared || state.gear.crashed)
+    {
+        damage.destroyed = true;
+        damage.smoking = true;
+        damage.on_fire = true;
+        state.engine.health = 0.0;
+        state.engine.running = false;
+    }
+    if damage.destroyed && !damage.exploded {
+        damage.exploded = true;
+        return Some(ExplosionEvent {
+            pos_ned_m: state.pos_ned_m,
+            radius_m: 26.0,
+            is_aircraft_kill: true,
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::SIM_DT_S;
+    use crate::aircraft::{AircraftSpec, ControlInputs, step_aircraft};
+
+    fn load_f16c() -> AircraftSpec {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
+            .expect("load f16c spec")
+    }
+
+    #[test]
+    fn wing_hits_reduce_surface_health_and_induce_roll_asymmetry() {
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -2500.0), 0.0, 230.0, 0.65, 0.75);
+        let mut dmg = DamageState::default();
+        let mut rng = SplitMix64::new(1);
+
+        let hit = ProjectileHit {
+            projectile_id: 1,
+            shooter_id: 1,
+            target_id: 2,
+            part: HitPart::WingRight,
+            pos_ned_m: st.pos_ned_m,
+            impact_speed_mps: 1050.0,
+            kinetic_energy_j: 56_000.0,
+        };
+        for _ in 0..3 {
+            apply_gun_hit(&hit, &mut st, &mut dmg, &mut rng);
+        }
+        assert!(st.health.wing_r < 0.65, "wing_r={}", st.health.wing_r);
+        assert_eq!(st.health.wing_l, 1.0);
+        assert!(dmg.flcs_degraded);
+
+        // Fly hands-off in Direct Law: asymmetric lift (left > right) must roll right (+p).
+        let inputs = ControlInputs {
+            fbw_mode: crate::fbw::FbwMode::Direct,
+            ..ControlInputs::default()
+        };
+        let ground = |_: f64, _: f64| 0.0;
+        for _ in 0..60 {
+            step_aircraft(&spec, &mut st, &inputs, DVec3::ZERO, &ground, SIM_DT_S);
+        }
+        let (_, _, roll) = st.euler_rad();
+        assert!(
+            roll > 0.05,
+            "expected right roll from damaged right wing, got {roll}"
+        );
+    }
+
+    #[test]
+    fn engine_fire_burns_down_to_explosion_and_missile_kills_cleanly() {
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -2500.0), 0.0, 230.0, 0.65, 0.75);
+        let mut dmg = DamageState::default();
+        let mut rng = SplitMix64::new(7);
+
+        let exp = apply_missile_blast(4.0, 18.0, &mut st, &mut dmg, &mut rng);
+        assert!(
+            exp.is_some(),
+            "close AIM-9 blast should destroy and explode aircraft"
+        );
+        assert!(dmg.destroyed && dmg.exploded && dmg.on_fire);
+        assert_eq!(st.engine.health, 0.0);
+
+        // Fire alone eventually destroys a crippled airframe.
+        let mut st2 =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -2500.0), 0.0, 230.0, 0.65, 0.75);
+        let mut dmg2 = DamageState {
+            airframe_hp: 0.25,
+            on_fire: true,
+            ..DamageState::default()
+        };
+        let mut fire_exp = None;
+        for _ in 0..(10 * 120) {
+            if let Some(e) = step_damage(&mut st2, &mut dmg2, SIM_DT_S) {
+                fire_exp = Some(e);
+                break;
+            }
+        }
+        assert!(fire_exp.is_some());
+        assert!(dmg2.destroyed);
+    }
+}

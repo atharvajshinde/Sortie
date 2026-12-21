@@ -19,6 +19,8 @@ pub mod ai;
 pub mod aircraft;
 pub mod animation;
 pub mod atmosphere;
+pub mod combat;
+pub mod damage;
 pub mod fbw;
 pub mod flight_test;
 pub mod frames;
