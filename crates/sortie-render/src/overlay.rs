@@ -258,21 +258,6 @@ impl Overlay {
         self.text(right - w, y, face, size_px, color, text)
     }
 
-    /// Transitional helper for screens not yet moved to the theme in
-    /// `ui.rs`: Roboto Mono at 12 px per old bitmap scale step, with a halo.
-    pub fn shadowed_text(
-        &mut self,
-        x: f32,
-        y: f32,
-        scale: u32,
-        color: Rgba8,
-        shadow: Rgba8,
-        text: &str,
-    ) -> f32 {
-        let size = 12.0 * scale.max(1) as f32;
-        self.text_halo(x, y, Face::Mono, size, color, shadow, 1.0, text)
-    }
-
     /// Uploads and draws everything queued since [`Overlay::clear`].
     pub fn draw(
         &mut self,
