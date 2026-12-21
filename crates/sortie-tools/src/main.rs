@@ -4,6 +4,7 @@
 //!   render target at a fixed size and scene time, and writes PNGs.
 //! * `golden` does the same and compares each image against the committed
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
+//! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `compare` compares two PNG files.
 //! * `terrain` runs the offline Vale terrain generator and can write a
 //!   shaded top-down preview of the result.
@@ -16,6 +17,7 @@
 
 mod args;
 mod bake;
+mod cockpit_views;
 mod harness;
 mod terrain;
 mod validate;
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
         }
         Command::Shots(a) => shots(&a).map(|()| true),
         Command::Golden(a) => golden(&a),
+        Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),
         Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {

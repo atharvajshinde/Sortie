@@ -37,6 +37,7 @@
 mod buffer;
 mod caps;
 mod context;
+mod depth_target;
 mod error;
 mod readback;
 mod render_target;
@@ -51,6 +52,7 @@ mod window;
 pub use buffer::{Buffer, BufferKind, BufferUsage};
 pub use caps::{Api, Capabilities, TimerQuerySupport};
 pub use context::Gl;
+pub use depth_target::DepthTarget;
 pub use error::GlError;
 pub use readback::RgbaImage;
 pub use render_target::RenderTarget;

@@ -61,3 +61,13 @@ pub const AFTERBURNER_FRAG: &str = include_str!("../../../data/shaders/afterburn
 pub const BLOB_SHADOW_VERT: &str = include_str!("../../../data/shaders/blob_shadow.vert");
 /// Soft radial darkening mask for Potato blob shadows.
 pub const BLOB_SHADOW_FRAG: &str = include_str!("../../../data/shaders/blob_shadow.frag");
+/// 3D cockpit (Medium/High): normal map, sun shadow, displays and glass.
+pub const COCKPIT_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/cockpit.frag"),
+);
+/// Cockpit depth pass from the sun.
+pub const COCKPIT_SHADOW_VERT: &str = include_str!("../../../data/shaders/cockpit_shadow.vert");
+/// Cockpit depth pass from the sun.
+pub const COCKPIT_SHADOW_FRAG: &str = include_str!("../../../data/shaders/cockpit_shadow.frag");

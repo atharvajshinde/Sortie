@@ -167,3 +167,46 @@ Release build (`target/release/sortie`, `--tier potato --size 1280x720 --no-vsyn
 
 - **Effects budget:** `EffectsPass` adds at most 2 draw calls (1 alpha-blended smoke/contrails + 1 additive tracers/flares/explosions), 0 texture bytes, and < 3,000 triangles on Potato; total combat scene stays at **54–56 draws, 136.7–139.0k tris, 38.99 MB textures**.
 - **Headless mission throughput:** All 4 automated end-to-end Lua mission runs (`01_training` win & lose, `02_intercept` win & lose) at 120 Hz on real Sierra Range terrain complete in ~0.20 s wall time in `cargo test`.
+
+---
+
+## M5: scripted F-16C cockpit (`sortie-render::cockpit`) (2026-12-21)
+
+Same PC as above, Mesa llvmpipe, `aircraft-cockpit`, 1280×720, no vsync,
+`glFinish` per frame. The old build (`main`) and the new one were run in turn,
+4 times each on GL 4.6: 60 frames per run on Potato, 20 on Medium and High.
+
+| Tier | Old frame cost, 4 runs | New frame cost, 4 runs | Change of the median |
+|------|------------------------|------------------------|----------------------|
+| Potato | 37.5, 63.5, 62.6, 72.6 ms | 38.7, 60.8, 59.3, 59.8 ms | 63.0 → 59.6 ms, within the noise |
+| Medium | 150.6, 152.1, 151.8, 150.6 ms | 163.2, 162.8, 164.6, 165.4 ms | 151.2 → 163.9 ms (+8%) |
+| High | 215.6, 216.0, 219.0, 217.7 ms | 215.6, 217.3, 214.7, 216.6 ms | 216.9 → 216.1 ms, no change |
+
+The first Potato pair ran much faster than the rest, before the CPU settled, so
+Potato numbers are only good to about ±10%. Not measured on a hardware GPU.
+
+| Tier | Draws old → new | Triangles in frame old → new | Texture MB old → new |
+|------|-----------------|------------------------------|----------------------|
+| Potato | 58 → 73 (limit 150) | 149,948 → 137,578 (limit 150,000) | 39.0 → 45.7 (limit 128) |
+| High | 123 → 158 | 294,608 → 367,241 | 161.7 → 248.4 (limit 1 GB) |
+
+| Cockpit model | Old | New |
+|---------------|-----|-----|
+| High triangles | 34,455 | 54,241 |
+| Potato triangles | 34,455 | 22,117 |
+| Materials High / Potato | - | 5 / 4 |
+
+GL and GLES pictures on High differ by at most 4 of 255 levels in the forward,
+down, left and right views. The High and Medium triangle counts include a
+second pass over the cockpit for the shadow map.
+
+Looked at in rounds, with the faults found and fixed:
+
+1. Sky showed around the panel edges and under the deck; the interior was too
+   blue; tapes and belts were hard to read.
+2. The new block under the deck hid the top row of up-front keys and the
+   corners of the RWR and DED; the headrest was blank.
+3. Mach and altitude windows were buried behind the dial faces; gauge titles
+   overlapped their numbers; lamp text sizes were uneven.
+4. Lit lamps bled into their neighbours on Potato; canopy reflections were too
+   weak to see.

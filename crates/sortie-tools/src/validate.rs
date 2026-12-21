@@ -223,7 +223,11 @@ pub fn validate_glb(
         ));
     }
 
-    let max_tris = max_tris_override.unwrap_or(if cockpit { 60_000 } else { 40_000 });
+    let max_tris = max_tris_override.unwrap_or(match (cockpit, tier) {
+        (true, BakeTier::Potato) => 35_000,
+        (true, _) => 120_000,
+        _ => 40_000,
+    });
     if triangles > max_tris {
         errors.push(format!(
             "triangle count {triangles} exceeds budget {max_tris}"
