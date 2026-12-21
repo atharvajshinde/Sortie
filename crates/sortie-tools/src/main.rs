@@ -4,7 +4,7 @@
 //!   render target at a fixed size and scene time, and writes PNGs.
 //! * `golden` does the same and compares each image against the committed
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
-//! * `cockpit-views` renders the F-16C cockpit looking in six directions.
+//! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `compare` compares two PNG files.
 //! * `terrain` runs the offline Vale terrain generator and can write a
 //!   shaded top-down preview of the result.

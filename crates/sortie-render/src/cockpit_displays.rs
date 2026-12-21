@@ -439,7 +439,9 @@ fn lamp(c: &mut Canvas, cell: u32, on: bool, col: Rgb, text: &str) {
     } else {
         ([13, 14, 14], [66, 70, 68])
     };
-    c.fill(x, y, w, h, back);
+    // A dark rim keeps a lit lamp from bleeding into its neighbours' mips.
+    c.fill(x, y, w, h, [8, 8, 8]);
+    c.fill(x + 3.0, y + 3.0, w - 6.0, h - 6.0, back);
     let n = text.split('\n').count() as f32;
     let widest = text.split('\n').map(stroke_font::width).fold(1.0, f32::max);
     let cap = ((w - 8.0) / widest * stroke_font::CAP_HEIGHT)
@@ -789,7 +791,7 @@ pub(crate) mod tests {
         a.engine.running = true;
         let centre = |c: &Canvas, cell: u32| {
             let (x, y) = cell_origin(cell);
-            px(c, x as u32 + 2, y as u32 + 2)
+            px(c, x as u32 + 4, y as u32 + 4)
         };
         let dark = painted(4, &h, &a);
         assert_eq!(centre(&dark, 0), [13, 14, 14]);

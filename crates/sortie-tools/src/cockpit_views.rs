@@ -1,4 +1,4 @@
-//! `cockpit-views`: the F-16C cockpit seen in six head directions.
+//! `cockpit-views`: a 3D cockpit seen in seven head directions.
 
 use glam::{Quat, Vec3};
 use sortie_render::avionics::{
@@ -13,19 +13,21 @@ use crate::args::CockpitViewsArgs;
 use crate::harness::{Harness, HarnessError};
 
 /// Name, head yaw (+ right), head pitch (+ up), vertical field of view (deg).
-const VIEWS: [(&str, f32, f32, f32); 6] = [
+const VIEWS: [(&str, f32, f32, f32); 7] = [
     ("forward", 0.0, -9.0, 68.0),
     ("down", 0.0, -52.0, 68.0),
     ("left", -58.0, -42.0, 68.0),
     ("right", 58.0, -42.0, 68.0),
     ("panel", 0.0, -30.0, 38.0),
     ("back", 150.0, -12.0, 68.0),
+    ("up", 125.0, 28.0, 68.0),
 ];
 
 /// Renders every view into `<out>/<name>.png`.
 pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
     let mut harness = Harness::new(r.api, r.width, r.height)?;
+    harness.set_aircraft(&a.aircraft);
     let scene = TestScene::AircraftCockpit;
     let base = scene.frame(r.time_s, r.width, r.height);
     for (name, yaw, pitch, fov) in VIEWS {

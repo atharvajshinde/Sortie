@@ -49,6 +49,7 @@ pub struct Harness {
     height: u32,
     loaded_tier: Option<QualityTier>,
     loaded_cockpit: bool,
+    aircraft: String,
 }
 
 impl std::fmt::Debug for Harness {
@@ -97,6 +98,7 @@ impl Harness {
             height,
             loaded_tier: None,
             loaded_cockpit: false,
+            aircraft: "f16c".to_owned(),
         })
     }
 
@@ -104,6 +106,11 @@ impl Harness {
     pub fn label(&self) -> String {
         let caps = self.renderer.gl().caps();
         format!("{} [{}]", caps.renderer, caps.api_label())
+    }
+
+    /// Chooses the aircraft whose models the scenes use. Call before rendering.
+    pub fn set_aircraft(&mut self, id: &str) {
+        id.clone_into(&mut self.aircraft);
     }
 
     /// Renders `scene` at `time_s` and reads the image back.
@@ -139,14 +146,14 @@ impl Harness {
         {
             let data_dir =
                 sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
-            let ac_dir = data_dir.join("aircraft/f16c");
+            let ac_dir = data_dir.join("aircraft").join(&self.aircraft);
             let asset_tier = match tier {
                 QualityTier::Potato => AircraftAssetTier::Potato,
                 QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
             };
-            let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
+            let bundle = load_external_bundle(&ac_dir, &self.aircraft, asset_tier)?;
             let cp = if need_cp {
-                Some(load_cockpit(&ac_dir, "f16c", asset_tier)?)
+                Some(load_cockpit(&ac_dir, &self.aircraft, asset_tier)?)
             } else {
                 None
             };

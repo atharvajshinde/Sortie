@@ -77,19 +77,21 @@ vec3 fresnel_schlick(float cos_theta, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
-// Thin coated pane: a faint tint plus a Fresnel reflection. Rays that bounce
-// down into the tub meet dark cockpit instead of sky.
+// Thin coated pane: a faint tint plus a Fresnel reflection, doubled because the
+// inner and outer faces both reflect. Rays that bounce down into the tub meet
+// the sunlit glare shield and panels instead of sky.
 vec4 shade_glass(vec3 n, vec3 view_dir) {
     n = dot(n, view_dir) > 0.0 ? -n : n;
     float f = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, -view_dir), 0.0, 1.0), 5.0);
     vec3 r = reflect(view_dir, n);
     float open_sky = smoothstep(-0.30, 0.25, dot(r, u_cockpit_up));
-    vec3 seen = mix(u_sky_ambient * 0.05, texture(u_sky_cube, r).rgb, open_sky);
-    float glint = pow(max(dot(r, u_sun_dir), 0.0), 900.0) * open_sky;
+    vec3 inside = u_sky_ambient * 0.10 + u_sun_color * 0.05 * max(dot(u_cockpit_up, u_sun_dir), 0.0);
+    vec3 seen = mix(inside, texture(u_sky_cube, r).rgb, open_sky);
+    float glint = pow(max(dot(r, u_sun_dir), 0.0), 500.0) * open_sky;
     // Light scattered by fine scratches when looking towards the sun.
     float veil = 0.05 * pow(max(dot(view_dir, u_sun_dir), 0.0), 24.0);
     float tint = u_base_color_factor.a;
-    float reflect_a = clamp(f * 0.75, 0.0, 0.55);
+    float reflect_a = clamp(2.0 * f / (1.0 + f), 0.0, 0.7);
     float a = clamp(tint + reflect_a + veil, 0.0, 0.85);
     vec3 c = (u_base_color_factor.rgb * u_sky_ambient * tint + seen * reflect_a + u_sun_color * (veil + glint)) / max(a, 1e-3);
     return vec4(encode_output(c).rgb, a);
