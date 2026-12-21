@@ -759,7 +759,7 @@ fn draw_mode_symbology(
             if let Some(tgt) = &h.target
                 && h.aim9.r_max_m > 100.0
             {
-                let dlz_x = (bx1 - 24.0).min(cx + (bx1 - bx0) * 0.30);
+                let dlz_x = (bx1 - 24.0).min(cx + (bx1 - bx0) * 0.21);
                 let dlz_h = (by1 - by0).min(180.0) * 0.55;
                 let dlz_y0 = cy - dlz_h * 0.5;
                 let scale_max = (h.aim9.r_max_m * 1.25).max(1000.0);

@@ -230,32 +230,32 @@ impl CombatEffects {
             if m.motor_burning {
                 particles.push(BillboardParticle {
                     pos_rel_m: rel_tail,
-                    radius_m: 3.4,
-                    color: Rgba8([255, 196, 92, 255]),
+                    radius_m: 2.0,
+                    color: Rgba8([255, 196, 92, 245]),
                     additive: true,
                 });
                 particles.push(BillboardParticle {
                     pos_rel_m: rel_tail,
-                    radius_m: 1.6,
+                    radius_m: 0.9,
                     color: Rgba8([255, 248, 224, 255]),
                     additive: true,
                 });
             }
         }
 
-        // 4. Burning IR flare cores (blinding white-amber halo).
+        // 4. Burning IR flare cores (crisp white-amber glow).
         for fl in &world.flares {
             let rel = (frames::ned_to_render_pos(fl.pos_ned_m) - camera_pos_m).as_vec3();
             let intensity = (fl.ir_strength() / 2.6).clamp(0.0, 1.0) as f32;
             particles.push(BillboardParticle {
                 pos_rel_m: rel,
-                radius_m: 3.2 * (0.5 + 0.5 * intensity),
-                color: Rgba8([255, 200, 90, (240.0 * intensity) as u8]),
+                radius_m: 1.7 * (0.5 + 0.5 * intensity),
+                color: Rgba8([255, 200, 90, (230.0 * intensity) as u8]),
                 additive: true,
             });
             particles.push(BillboardParticle {
                 pos_rel_m: rel,
-                radius_m: 1.4 * (0.5 + 0.5 * intensity),
+                radius_m: 0.75 * (0.5 + 0.5 * intensity),
                 color: Rgba8([255, 252, 232, (255.0 * intensity) as u8]),
                 additive: true,
             });

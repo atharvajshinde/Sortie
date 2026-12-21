@@ -468,7 +468,11 @@ impl CombatWorld {
                 let nearest_enemy = self
                     .aircraft
                     .iter()
-                    .filter(|other| other.friendly != own_friendly && other.is_alive())
+                    .filter(|other| {
+                        other.friendly != own_friendly
+                            && other.is_alive()
+                            && other.state.agl_m >= 80.0
+                    })
                     .min_by(|a, b| {
                         (a.state.pos_ned_m - own_pos)
                             .length_squared()

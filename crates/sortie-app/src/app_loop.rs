@@ -1,4 +1,4 @@
-//! SDL2 window, resource loading, main event/render loop and benchmark output.
+//! SDL2 window, resource loading, main event/render loop, menus and benchmark output.
 
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use sortie_render::Renderer;
 use sortie_render::capture;
 use sortie_render::profiler::ProfilerSummary;
 use sortie_render::ui_overlay::UiOverlay;
+use sortie_script::{MissionOutcome, discover_missions};
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
 use sortie_terrain::Terrain;
@@ -20,6 +21,7 @@ use sortie_terrain::Terrain;
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
+use crate::menu_ui::{MenuAction, MenuScreen, MenuUi, build_objective_banner};
 use crate::rebind_ui::RebindUi;
 use crate::session::FlightSession;
 
@@ -67,6 +69,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         Some(sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir)?)
     } else {
         None
+    };
+
+    let missions = if flight_mode && let Some(dir) = &data_dir {
+        discover_missions(dir)?
+    } else {
+        Vec::new()
     };
 
     let terrain = if needs_terrain && let Some(dir) = &data_dir {
@@ -118,11 +126,37 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         let mut session = FlightSession::new(spec, t, eye_point_local, opts.runway, initial_camera);
         if opts.combat_demo {
             session.setup_combat_demo();
+        } else if let Some(mid) = &opts.mission {
+            if let Some((idx, entry)) = missions.iter().enumerate().find(|(_, m)| m.desc.id == *mid)
+            {
+                session.start_mission(idx, entry, t)?;
+            } else {
+                tracing::warn!("unknown mission id `{mid}`; starting free flight");
+            }
         }
         Some(session)
     } else {
         None
     };
+
+    // Show the Start Menu on normal interactive launch (or when `--open-menu` is given),
+    // while keeping headless/CLI direct-launch flags (`--mission`, `--runway`, `--combat-demo`,
+    // `--open-controls`, `--frames`, `--bench`, `--screenshot`) non-blocking.
+    let direct_launch = opts.runway
+        || opts.free_fly
+        || opts.combat_demo
+        || opts.open_controls
+        || opts.mission.is_some()
+        || opts.frames.is_some()
+        || opts.bench
+        || opts.screenshot.is_some()
+        || opts.camera.is_some();
+    let initial_screen = if flight.is_some() && (opts.open_menu || !direct_launch) {
+        MenuScreen::Start
+    } else {
+        MenuScreen::Playing
+    };
+    let mut menu_ui = MenuUi::new(initial_screen);
 
     if opts.open_controls {
         let snap = input_hub.poll_snapshot(&event_pump);
@@ -171,6 +205,54 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 rebind_ui.handle_key(key, &mut mapper.config, &snap);
             }
             rebind_ui.poll_capture(&mut mapper.config, &snap);
+            if !rebind_ui.open {
+                menu_ui.restore_after_controls();
+            }
+        } else if flight.is_some() && menu_ui.screen != MenuScreen::Playing {
+            for key in pending_keys {
+                if key == Keycode::F2 {
+                    menu_ui.note_opening_controls();
+                    rebind_ui.open(&snap);
+                    break;
+                }
+                if let Some(act) = menu_ui.handle_key(key, missions.len()) {
+                    match act {
+                        MenuAction::StartMission(idx) => {
+                            if let (Some(fl), Some(t), Some(entry)) =
+                                (&mut flight, &terrain, missions.get(idx))
+                            {
+                                fl.start_mission(idx, entry, t)?;
+                                menu_ui.set_screen(MenuScreen::Playing);
+                            }
+                        }
+                        MenuAction::StartFreeFlight => {
+                            if let Some(fl) = &mut flight {
+                                fl.start_free_flight();
+                                menu_ui.set_screen(MenuScreen::Playing);
+                            }
+                        }
+                        MenuAction::Resume => menu_ui.set_screen(MenuScreen::Playing),
+                        MenuAction::Restart => {
+                            if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
+                                if let Some(idx) = fl.active_mission_idx
+                                    && let Some(entry) = missions.get(idx)
+                                {
+                                    fl.start_mission(idx, entry, t)?;
+                                } else {
+                                    fl.reset_airborne();
+                                }
+                                menu_ui.set_screen(MenuScreen::Playing);
+                            }
+                        }
+                        MenuAction::OpenControls => {
+                            menu_ui.note_opening_controls();
+                            rebind_ui.open(&snap);
+                        }
+                        MenuAction::BackToStart => menu_ui.set_screen(MenuScreen::Start),
+                        MenuAction::Quit => break 'main,
+                    }
+                }
+            }
         } else {
             for key in pending_keys {
                 if key == Keycode::Escape && flight.is_none() {
@@ -189,12 +271,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             .unwrap_or(1.0 / 60.0);
 
         let mut scene = if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
-            if !rebind_ui.open {
+            if !rebind_ui.open && menu_ui.screen == MenuScreen::Playing {
                 let actions = mapper.evaluate(&snap, dt_s, fl.inputs.throttle);
                 if actions.just_pressed(ButtonAction::Pause) {
-                    break 'main;
-                }
-                if actions.just_pressed(ButtonAction::OpenControls) {
+                    menu_ui.set_screen(MenuScreen::Pause);
+                } else if actions.just_pressed(ButtonAction::OpenControls) {
+                    menu_ui.note_opening_controls();
                     rebind_ui.open(&snap);
                 } else {
                     if actions.just_pressed(ButtonAction::ToggleGear) {
@@ -244,6 +326,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     fl.drive_combat_demo_frame(frame);
                 }
                 fl.step_sim(t, dt_s);
+
+                if fl.mission_outcome() != MissionOutcome::Active {
+                    menu_ui.set_screen(MenuScreen::Debrief);
+                }
             }
             fl.build_scene(t, &free_cam, width, height, dt_s)
         } else {
@@ -282,6 +368,23 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 panel: Some(rebind_ui.build_panel(&mapper.config, &devices)),
                 banner: None,
             });
+        } else if let Some(fl) = &flight {
+            let panel = menu_ui.build_panel(
+                &missions,
+                fl.mission_title(),
+                fl.mission_update(),
+                &fl.world,
+            );
+            let banner = if menu_ui.screen == MenuScreen::Playing
+                && let (Some(title), Some(upd)) = (fl.mission_title(), fl.mission_update())
+            {
+                Some(build_objective_banner(title, upd))
+            } else {
+                None
+            };
+            if panel.is_some() || banner.is_some() {
+                scene.ui_overlay = Some(UiOverlay { panel, banner });
+            }
         }
 
         renderer.prepare_sky_cube(&scene)?;

@@ -79,11 +79,11 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
 }
 
 fn draw_banner(overlay: &mut Overlay, w: f32, scale: u32, banner: &UiBanner) {
-    let bx = 18.0;
-    let by = 52.0;
     let line_h = 14.0 * scale as f32;
-    let box_w = (w * 0.36).clamp(300.0, 520.0);
-    let box_h = 16.0 + line_h * (1 + banner.lines.len()) as f32;
+    let box_w = (w * 0.42).clamp(320.0, 560.0);
+    let bx = (w - box_w) * 0.5;
+    let by = 52.0;
+    let box_h = 14.0 + line_h * (1 + banner.lines.len()) as f32;
     overlay.rect(bx - 6.0, by - 6.0, box_w, box_h, PANEL_BG);
     overlay.rect(bx - 6.0, by - 6.0, 3.0, box_h, BORDER);
     let head_col = if banner.accent { ACCENT_COL } else { TITLE_COL };

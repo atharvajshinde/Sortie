@@ -1,0 +1,35 @@
+MissionDesc(
+    id: "02_intercept",
+    title: "02: OWENS VALLEY INTERCEPT",
+    briefing: "SCRAMBLE FROM RWY 34, SPLASH BANDIT 1 WITH GUN OR AIM-9, RETURN AND LAND.",
+    script_file: "mission.lua",
+    seed: 2002,
+    player_start: Runway,
+    enemies: [
+        EnemySpawn(
+            callsign: "BANDIT 1",
+            friendly: false,
+            render_x_m: 7200.0,
+            altitude_m: 2800.0,
+            render_z_m: 1400.0,
+            heading_deg: 240.0,
+            speed_mps: 225.0,
+            flares: 12,
+            aim9_count: 2,
+        ),
+    ],
+    waypoints: [
+        WaypointDef(
+            label: "CAP 1",
+            render_x_m: 7200.0,
+            altitude_m: 2800.0,
+            render_z_m: 1400.0,
+        ),
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 9840.0,
+            altitude_m: 1130.0,
+            render_z_m: 7680.0,
+        ),
+    ],
+)

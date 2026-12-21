@@ -16,6 +16,7 @@ sortie-core = { path = "crates/sortie-core" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-input = { path = "crates/sortie-input" }
 sortie-render = { path = "crates/sortie-render" }
+sortie-script = { path = "crates/sortie-script" }
 sortie-sim = { path = "crates/sortie-sim" }
 sortie-terrain = { path = "crates/sortie-terrain" }
 
@@ -24,6 +25,7 @@ glam = "0.34"
 glow = "0.18"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 meshopt = "0.7"
+mlua = { version = "0.12", features = ["lua54", "vendored"] }
 png = "0.18"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

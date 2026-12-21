@@ -13,6 +13,7 @@ mod cameras;
 mod cli;
 mod effects_sim;
 mod input;
+mod menu_ui;
 mod rebind_ui;
 mod session;
 
@@ -41,6 +42,8 @@ pub(crate) enum AppError {
     Sim(#[from] sortie_sim::SimError),
     #[error(transparent)]
     Asset(#[from] sortie_assets::AssetError),
+    #[error(transparent)]
+    Script(#[from] sortie_script::ScriptError),
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
 }

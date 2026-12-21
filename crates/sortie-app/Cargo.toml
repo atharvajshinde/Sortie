@@ -17,6 +17,7 @@ sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-input.workspace = true
 sortie-render.workspace = true
+sortie-script.workspace = true
 sortie-sim.workspace = true
 sortie-terrain.workspace = true
 glam.workspace = true

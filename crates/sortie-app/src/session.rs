@@ -11,6 +11,9 @@ use sortie_render::camera::direction;
 use sortie_render::hud::{HudAim9Cue, HudMode, HudState, HudSteerpoint, HudTargetCue};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
+use sortie_script::{
+    MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
+};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::animation::AircraftAnimationState;
@@ -47,6 +50,11 @@ pub struct FlightSession {
     pub seeker_tone: SeekerTone,
     /// Accumulated player combat events from the latest render frame.
     pub frame_events: CombatTickEvents,
+    /// Active Lua mission runtime (`None` in free flight).
+    pub mission: Option<MissionRuntime>,
+    /// Index of the active mission in the discovered list (for restart).
+    pub active_mission_idx: Option<usize>,
+    mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
     time_s: f32,
@@ -89,6 +97,9 @@ impl FlightSession {
             effects: CombatEffects::new(),
             seeker_tone: SeekerTone::Silent,
             frame_events: CombatTickEvents::default(),
+            mission: None,
+            active_mission_idx: None,
+            mission_eval_accum_s: 0.0,
             accumulator_s: 0.0,
             eye_point_local,
             time_s: 0.0,
@@ -147,6 +158,75 @@ impl FlightSession {
                     duration_s: 3.0,
                 });
         }
+    }
+
+    /// Starts a Lua mission from `entry`, rebuilding the combat world and Lua VM.
+    pub fn start_mission(
+        &mut self,
+        idx: usize,
+        entry: &MissionEntry,
+        terrain: &Terrain,
+    ) -> Result<(), ScriptError> {
+        let runway_pos = terrain
+            .desc
+            .airfields
+            .first()
+            .map_or(DVec3::new(9840.0, 1123.4, 7680.0), |af| {
+                DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m)
+            });
+        let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
+        let spec = self.world.spec.clone();
+        self.world = rt.build_world(spec, terrain);
+        let on_runway = matches!(entry.desc.player_start, sortie_script::PlayerStart::Runway);
+        self.inputs = ControlInputs {
+            throttle: if on_runway { 0.0 } else { 0.78 },
+            gear_down: on_runway,
+            fbw_mode: self.inputs.fbw_mode,
+            ..ControlInputs::default()
+        };
+        self.locked_target_id = self
+            .world
+            .aircraft
+            .iter()
+            .find(|a| a.id != PLAYER_ID && !a.friendly && a.is_alive())
+            .map(|a| a.id);
+        self.hud_mode = if self.locked_target_id.is_some() {
+            HudMode::Aim9
+        } else {
+            HudMode::Nav
+        };
+        self.master_arm = true;
+        self.effects.clear();
+        self.mission_eval_accum_s = 0.0;
+        let _ = rt.evaluate(&self.world)?;
+        self.mission = Some(rt);
+        self.active_mission_idx = Some(idx);
+        self.snap_camera();
+        Ok(())
+    }
+
+    /// Leaves any active Lua mission and returns to airborne free flight.
+    pub fn start_free_flight(&mut self) {
+        self.mission = None;
+        self.active_mission_idx = None;
+        self.reset_airborne();
+    }
+
+    /// Returns the active mission's latest update, if a Lua mission is running.
+    pub fn mission_update(&self) -> Option<&MissionUpdate> {
+        self.mission.as_ref().map(|m| &m.latest)
+    }
+
+    /// Returns the active mission's title, if any.
+    pub fn mission_title(&self) -> Option<&str> {
+        self.mission.as_ref().map(|m| m.desc.title.as_str())
+    }
+
+    /// Returns the active mission's outcome (`Active` in free flight).
+    pub fn mission_outcome(&self) -> MissionOutcome {
+        self.mission
+            .as_ref()
+            .map_or(MissionOutcome::Active, |m| m.latest.outcome)
     }
 
     /// Resets the session to the airborne Owens Valley spawn.
@@ -260,6 +340,16 @@ impl FlightSession {
         }
         self.frame_events = merged;
         self.effects.update(&self.world, clamped_dt as f32);
+
+        if let Some(rt) = &mut self.mission {
+            self.mission_eval_accum_s += clamped_dt;
+            if self.mission_eval_accum_s >= 0.1 {
+                self.mission_eval_accum_s = 0.0;
+                if let Err(e) = rt.evaluate(&self.world) {
+                    tracing::error!("Lua mission evaluation failed: {e}");
+                }
+            }
+        }
     }
 
     /// Extracts a render-ready [`Scene`] snapshot for the active camera mode.
@@ -303,27 +393,60 @@ impl FlightSession {
             dt_s,
         );
 
-        let steerpoint = terrain.desc.airfields.first().map(|af| {
-            let af_pos = DVec3::new(af.center_x_m, af.elevation_m + 5.0, af.center_z_m);
-            let rel = af_pos - pose.pos_m;
+        let mission_wp = self.mission.as_ref().and_then(|rt| {
+            let idx = rt.latest.active_waypoint?;
+            let wp = rt.desc.waypoints.get(idx)?;
+            let pos = DVec3::new(wp.render_x_m, wp.altitude_m, wp.render_z_m);
+            let rel = pos - pose.pos_m;
             let dist = rel.length() as f32;
             let bearing = (rel.x.atan2(-rel.z))
                 .rem_euclid(std::f64::consts::TAU)
                 .to_degrees() as f32;
-            HudSteerpoint {
+            let label: &'static str = match wp.label.as_str() {
+                "GATE 1" => "GATE1",
+                "CAP 1" => "CAP 1",
+                "RWY34" => "RWY34",
+                _ => "STPT",
+            };
+            Some(HudSteerpoint {
                 screen_uv: project_world_to_uv(
                     &pose.basis,
                     pose.pos_m,
                     pose.vertical_fov_rad,
                     aspect,
-                    af_pos,
+                    pos,
                 )
                 .filter(|&(_, _, in_front)| in_front)
                 .map(|(u, v, _)| [u, v]),
                 bearing_deg: bearing,
                 distance_m: dist,
-                label: "RWY34",
-            }
+                label,
+            })
+        });
+
+        let steerpoint = mission_wp.or_else(|| {
+            terrain.desc.airfields.first().map(|af| {
+                let af_pos = DVec3::new(af.center_x_m, af.elevation_m + 5.0, af.center_z_m);
+                let rel = af_pos - pose.pos_m;
+                let dist = rel.length() as f32;
+                let bearing = (rel.x.atan2(-rel.z))
+                    .rem_euclid(std::f64::consts::TAU)
+                    .to_degrees() as f32;
+                HudSteerpoint {
+                    screen_uv: project_world_to_uv(
+                        &pose.basis,
+                        pose.pos_m,
+                        pose.vertical_fov_rad,
+                        aspect,
+                        af_pos,
+                    )
+                    .filter(|&(_, _, in_front)| in_front)
+                    .map(|(u, v, _)| [u, v]),
+                    bearing_deg: bearing,
+                    distance_m: dist,
+                    label: "RWY34",
+                }
+            })
         });
 
         // Live radar contacts (real aircraft only), RWR threats and AIM-9 seeker.
