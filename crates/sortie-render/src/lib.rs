@@ -29,6 +29,7 @@ mod shaders;
 pub mod sky;
 pub mod stroke_font;
 pub mod terrain;
+pub mod ui;
 pub mod ui_overlay;
 
 pub use atmosphere::QualityTier;

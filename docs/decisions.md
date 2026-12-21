@@ -357,6 +357,13 @@ Design in `docs/reference-notes/network.md`.
 - **D-151: Anti-aliased overlay lines in the same draw call.** Each overlay vertex carries a pixel distance
   across its stroke, so lines, circles and the HUD ladder get a one-pixel soft edge with no extra pass or
   MSAA. Rectangles and text share the batch, so the whole 2D layer stays one draw call.
+- **D-152: One calm UI theme in `ui.rs`.** Near-black flat panels with 1 px borders, Roboto text, spacing in
+  4 px units scaled by `min(w/1280, h/720)`, so 720p and the Steam Deck (1280 x 800) get the same layout and
+  4K gets three times the size. One blue accent marks focus and the main action; amber means waiting or
+  caution, red means failure. No glow, gradients, rounded pills or animation. Layout is a pure function
+  (`layout_panel`), shared by drawing and mouse hit-testing, and unit-tested to fit 720p to 4K. Panels
+  come in three kinds: a left menu column that leaves the game visible, a tabbed settings table, and a
+  centred report.
 
 ## Dependencies
 
