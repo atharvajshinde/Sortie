@@ -177,7 +177,15 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     };
 
     let mut menu_pointer = MenuPointer::default();
-    let mut free_cam = FreeCamera::default_start();
+    let start_cam = || match opts.view {
+        Some([x, y, z, hdg, pitch]) => FreeCamera {
+            pos_m: DVec3::new(x, y, z),
+            heading_rad: (hdg as f32).to_radians(),
+            pitch_rad: (pitch as f32).to_radians(),
+        },
+        None => FreeCamera::default_start(),
+    };
+    let mut free_cam = start_cam();
     let mut free_cam_override = opts.free_fly;
     let mut frame: u64 = 0;
     let mut previous_start: Option<Instant> = None;
@@ -291,7 +299,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     break 'main;
                 }
                 if key == Keycode::R && flight.is_none() {
-                    free_cam = FreeCamera::default_start();
+                    free_cam = start_cam();
                     free_cam_override = opts.free_fly;
                 }
             }

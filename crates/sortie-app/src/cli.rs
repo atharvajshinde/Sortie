@@ -33,6 +33,8 @@ pub struct Options {
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
     pub free_fly: bool,
+    /// Free-fly camera start: x, altitude, z (m), heading, pitch (deg).
+    pub view: Option<[f64; 5]>,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
     pub camera: Option<String>,
     /// Open the Controls & Calibration overlay immediately on launch.
@@ -64,6 +66,7 @@ impl Default for Options {
             profiler: false,
             time_s: None,
             free_fly: false,
+            view: None,
             camera: None,
             open_controls: false,
             open_menu: false,
@@ -102,6 +105,7 @@ Options:
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
+  --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
   --open-menu                  Open the mission start menu on launch
@@ -169,6 +173,15 @@ where
             "--no-profiler" => opts.no_profiler = true,
             "--profiler" => opts.profiler = true,
             "--free-fly" => opts.free_fly = true,
+            "--view" => {
+                let v = value("--view")?;
+                let parts: Vec<f64> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                let pose: [f64; 5] = parts
+                    .try_into()
+                    .map_err(|_| format!("--view expects x,alt,z,hdg,pitch, got `{v}`"))?;
+                opts.view = Some(pose);
+                opts.free_fly = true;
+            }
             "--camera" => {
                 let v = value("--camera")?;
                 match v.as_str() {
