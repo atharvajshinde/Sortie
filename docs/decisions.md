@@ -364,6 +364,13 @@ Design in `docs/reference-notes/network.md`.
   (`layout_panel`), shared by drawing and mouse hit-testing, and unit-tested to fit 720p to 4K. Panels
   come in three kinds: a left menu column that leaves the game visible, a tabbed settings table, and a
   centred report.
+- **D-153: Sun glare in the sky shader only; a cheap grade in the shared output.** Glare (a bright core a few
+  degrees wide and six faint spikes) is added to sky pixels within 20 degrees of the sun, so terrain,
+  aircraft and the canopy frame occlude it with no depth read, query or extra pass. The grade is +8%
+  saturation in linear light and a polynomial S-curve (10% towards smoothstep) in display space; a first
+  version with `pow()` per pixel cost 6 to 8% on llvmpipe and was replaced. Terrain gets a 1.18x key and a
+  lower, bluer sky fill than the shared matte model (warm key, cool fill); aircraft and cockpit shaders are
+  untouched. Measured cost on Potato llvmpipe: +0.1 to +1.0 ms (0.2 to 2%).
 
 ## Dependencies
 

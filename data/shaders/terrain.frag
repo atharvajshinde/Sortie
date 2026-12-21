@@ -62,7 +62,13 @@ void main() {
 
     // Forest canopies self-shade; alpine snow catches crisp bright key & cool sky fill.
     float key_occ = mix(1.0, 0.80, forest);
-    vec3 land = light_matte(albedo, n_lit, ao, key_occ);
+    // Warm key, cool fill: a stronger sun and a lower, bluer sky term than
+    // the shared matte model, so slopes facing away from the sun fall into
+    // blue shade the way they do in clear mountain air.
+    vec3 key = u_sun_color * 1.18 * max(dot(n_lit, u_sun_dir), 0.0) * key_occ;
+    vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
+    vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n_lit.y) * ao;
+    vec3 land = albedo * (key + fill);
 
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {

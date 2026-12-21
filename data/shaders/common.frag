@@ -22,10 +22,25 @@ float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-// Linear scene colour to the display: roll-off, sRGB encode and a
-// triangular-PDF dither of +-1 LSB so 8-bit gradients do not band.
+// The look, part 1 (linear light): a little more saturation, so hazy
+// daylight reads crisp instead of milky.
+vec3 saturate_look(vec3 c) {
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return max(mix(vec3(luma), c, 1.08), 0.0);
+}
+
+// The look, part 2 (display space): a gentle S-curve, 10% of the way to
+// smoothstep. Polynomial on purpose: pow() per pixel costs measurable time
+// on software renderers. Palette colours move by a few levels.
+vec3 contrast_look(vec3 s) {
+    return mix(s, s * s * (3.0 - 2.0 * s), 0.10);
+}
+
+// Linear scene colour to the display: saturation, roll-off, sRGB encode,
+// contrast and a triangular-PDF dither of +-1 LSB so 8-bit gradients do not
+// band.
 vec4 encode_output(vec3 linear_color) {
-    vec3 srgb = linear_to_srgb(clamp(soft_clip(linear_color), 0.0, 1.0));
+    vec3 srgb = contrast_look(linear_to_srgb(clamp(soft_clip(saturate_look(linear_color)), 0.0, 1.0)));
     float n = ign(gl_FragCoord.xy) + ign(gl_FragCoord.xy + vec2(17.0, 59.0)) - 1.0;
     return vec4(srgb + n / 255.0, 1.0);
 }
