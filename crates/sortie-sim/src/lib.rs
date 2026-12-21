@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aero;
+pub mod ai;
 pub mod aircraft;
 pub mod animation;
 pub mod atmosphere;
