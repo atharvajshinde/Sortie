@@ -151,3 +151,19 @@ Observations:
 - **Potato vertex-lit shader vs Medium lite-PBR:** ~2.4× faster on software
   llvmpipe (`51.5 ms` vs `124.1 ms` in `aircraft-chase`) while preserving
   identical warm-key/cool-fill palette and aerial haze.
+
+---
+
+## M5–M6 — Controls, cameras, combat effects, Lua missions & audio (Gemini, `m5-flight`)
+
+Release build (`target/release/sortie`, `--tier potato --size 1280x720 --no-vsync --no-profiler --bench`, `glFinish()` every frame) on headless `SDL_VIDEODRIVER=offscreen`, `LIBGL_ALWAYS_SOFTWARE=1` (Mesa llvmpipe LLVM 23.1.7, GL 4.6 / GLSL 140):
+
+| Scenario | Frames | Mean `frame_cost` (ms) | p99 `frame_cost` (ms) | FPS (llvmpipe) | Draw calls (≤ 150) | Triangles (≤ 150k) | Texture MB (≤ 128) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `--scene terrain` (Sierra Range baseline) | 120 | 35.26 | 38.79 | 28.2 | 40 | 98,561 | 28.13 |
+| `--combat-demo` (2× F-16C + M61A1 tracers + AIM-9 smoke + flares + kill fireball) | 120 | 39.02 | 43.89 | 25.6 | 54 | 136,686 | 38.99 |
+| `--mission 02_intercept` (RWY 34 scramble + AI bandit + Lua 5.4 VM + HUD/banner) | 120 | 34.99 | 38.86 | 28.5 | 56 | 138,992 | 38.99 |
+| `--open-menu` (Start Menu overlay + live Sierra Range 3D backdrop) | 60 | 41.01 | 45.17 | 24.3 | 51 | 137,020 | 38.99 |
+
+- **Effects budget:** `EffectsPass` adds at most 2 draw calls (1 alpha-blended smoke/contrails + 1 additive tracers/flares/explosions), 0 texture bytes, and < 3,000 triangles on Potato; total combat scene stays at **54–56 draws, 136.7–139.0k tris, 38.99 MB textures**.
+- **Headless mission throughput:** All 4 automated end-to-end Lua mission runs (`01_training` win & lose, `02_intercept` win & lose) at 120 Hz on real Sierra Range terrain complete in ~0.20 s wall time in `cargo test`.
