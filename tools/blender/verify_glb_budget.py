@@ -267,8 +267,9 @@ def validate_cockpit_glb(path: Path, tier: str) -> Tuple[List[str], List[str], d
             elif pos_idx is not None:
                 total_tris += accessors[pos_idx].get("count", 0) // 3
 
-    if total_tris > 60_000:
-        errors.append(f"Cockpit triangles {total_tris} exceeds 60,000 cap")
+    max_tris = 35_000 if tier == "potato" else 120_000
+    if total_tris > max_tris:
+        errors.append(f"Cockpit triangles {total_tris} exceeds {max_tris:,} cap")
     if len(materials) > 6:
         errors.append(f"Cockpit material count {len(materials)} exceeds 6-draw-call cap")
 

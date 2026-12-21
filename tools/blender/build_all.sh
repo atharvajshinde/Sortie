@@ -24,14 +24,20 @@ for id in f16c f15c fa18c; do
     --out-dir "assets/prepared/$id" \
     --tier both --split-surfaces --generate-preview-lods
 
-  blender --background --python tools/blender/preprocess_cockpit.py -- \
-    --aircraft "$id" \
-    --seat assets/raw/shared/ejection_seat_lm.glb \
-    --stick assets/raw/shared/stick_pquijano.glb \
-    --throttle assets/raw/shared/throttle_fa18.glb \
-    --avionics assets/raw/shared/avionics_tonywony.glb \
-    --out-dir "assets/prepared/$id" \
-    --tier both
+  if [[ "$id" == f16c ]]; then
+    # The F-16C cockpit is modelled by script and uses no downloaded parts.
+    blender --background --python-exit-code 3 --python tools/blender/cockpit_f16c.py -- \
+      --out-dir "assets/prepared/$id" --tier both
+  else
+    blender --background --python tools/blender/preprocess_cockpit.py -- \
+      --aircraft "$id" \
+      --seat assets/raw/shared/ejection_seat_lm.glb \
+      --stick assets/raw/shared/stick_pquijano.glb \
+      --throttle assets/raw/shared/throttle_fa18.glb \
+      --avionics assets/raw/shared/avionics_tonywony.glb \
+      --out-dir "assets/prepared/$id" \
+      --tier both
+  fi
 
   python3 tools/blender/verify_glb_budget.py \
     --spec tools/blender/aircraft_specs.json \

@@ -29,6 +29,14 @@ licence, and source URL.
 | **Glass-Cockpit Avionics & Gauges** ("accurate aircraft avionics pack (WIP ver IV)") | `assets/raw/shared/avionics_tonywony.glb` | `TonyWony` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/accurate-aircraft-avionics-pack-wip-ver-iv-c011fbefd6ae4a8a88fbceefd14d57fa (Objaverse mirror `glbs/000-057/c011fbefd6ae4a8a88fbceefd14d57fa.glb`) |
 | **Fighter Ordnance Pack** ("Simple GameReady Weapons for Fighter Jet Games") | `assets/raw/shared/weapons_pack.glb` | `ekmekarasikodlamayan` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/simple-gameready-weapons-for-fighter-jet-games-4c231dda5e8a4db39c2f53c3e16f57e9 (Objaverse mirror `glbs/000-067/4c231dda5e8a4db39c2f53c3e16f57e9.glb`) |
 
+## Original Cockpit Model (M5)
+
+| Asset | Local Path | Origin | Licence |
+|-------|------------|--------|---------|
+| **F-16C Block 50 cockpit** (geometry, textures, labels) | `data/aircraft/f16c/f16c_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_f16c.py`; uses none of the downloaded parts above | `MIT OR Apache-2.0`, as Sortie |
+
+Its panel labels are drawn with the font Liberation Sans Bold (SIL Open Font License 1.1). Only the drawn text is in the textures; the font file is not shipped. The display font in `crates/sortie-render/src/stroke_font.rs` is original.
+
 ## Modifications Made
 
 All sourced `.glb` models are normalized (real-world metre scale, `+Z` forward / `+Y` up, CG origin), stripped of unused attributes, separated into §6.2 animated sub-nodes and empties, material-consolidated (`≤ 4` external Potato / `≤ 6` cockpit), texture-packed (`1024²` Potato / `2048²` High), and simplified to multi-LOD meshes via `tools/blender/` and `sortie-tools bake` (`meshopt`).
