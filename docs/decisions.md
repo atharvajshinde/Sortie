@@ -344,6 +344,20 @@ Design in `docs/reference-notes/network.md`.
 - **D-126: Procedural fighter audio in `sortie-audio` backed by `sdl2::audio` instead of `kira`.**
   Evaluated `kira 0.12` (pulls in `triple_buffer` under MPL-2.0, violating D-002 / `deny.toml`) and `kira 0.8` (pulls in `ringbuf 0.3.3` with RUSTSEC-2026-0293). Built a deterministic 44.1 kHz procedural DSP synthesiser (turbofan, afterburner, wind, 100 Hz M61A1 Vulcan, AIM-9 growl/lock tones, missile launch, flare pop, explosion, cockpit warning beep) with a smooth-interpolated stereo `FighterMixer` on `sdl2::audio` — zero new crates, zero `deny.toml` exceptions, and silent no-op fallback when no audio device exists. (M6)
 
+## Graphics and UI (M5, graphics session)
+
+- **D-150: Roboto, Roboto Medium and Roboto Mono Medium in one signed-distance-field atlas.**
+  The 5 x 8 bitmap font looked like debug output and only scaled in whole steps. Roboto (SIL OFL 1.1) is
+  plain and very legible on small screens; Roboto Mono keeps HUD digits from shifting. `sortie-tools bake-font`
+  rasterises each glyph at 160 px per em, runs an exact Euclidean distance transform and samples it to 40 px
+  per em with a 5 px range: 306 glyphs in a 1024 x 512 R8 texture (0.5 MB). The overlay shader spreads the
+  edge over one screen pixel with `fwidth`, so text is sharp from 720p to 4K, and draws halos by lowering
+  the threshold. The atlas and metrics are embedded like the engine shaders. No kerning (Roboto 3 keeps it
+  in GPOS, which `ab_glyph` does not read); spacing is good enough for UI text without it.
+- **D-151: Anti-aliased overlay lines in the same draw call.** Each overlay vertex carries a pixel distance
+  across its stroke, so lines, circles and the HUD ladder get a one-pixel soft edge with no extra pass or
+  MSAA. Rectangles and text share the batch, so the whole 2D layer stays one draw call.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
@@ -362,6 +376,7 @@ Each crate added to the workspace, with its justification.
 | `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
 | `mlua` 0.12 (`lua54`, `vendored`) | script | Locked decision (PLAN §2, D-125). Sandboxed Lua 5.4 mission runtime statically vendored with zero system Lua requirement. |
+| `ab_glyph` 0.2 | tools | Reads TrueType outlines and rasterises them for `bake-font` (D-150). Pure Rust, Apache-2.0, two small dependencies (`ab_glyph_rasterizer`, `ttf-parser`); not linked into the game. |
 | `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,

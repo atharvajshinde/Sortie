@@ -212,10 +212,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let bounds = [16.0, 16.0, w - 16.0, ht - 16.0];
 
     // 1. Boresight gun-cross at screen center.
-    overlay.rect(cx - 10.0, cy - 1.0, 7.0, 2.0, HUD_GREEN);
-    overlay.rect(cx + 3.0, cy - 1.0, 7.0, 2.0, HUD_GREEN);
-    overlay.rect(cx - 1.0, cy - 10.0, 2.0, 7.0, HUD_GREEN);
-    overlay.rect(cx - 1.0, cy + 3.0, 2.0, 7.0, HUD_GREEN);
+    draw_gun_cross(overlay, cx, cy, 3.0, 10.0);
 
     // 2. Flight Path Marker (velocity vector) shifted by +alpha down, +beta right.
     let fpm_x = (cx + h.beta_rad * px_per_rad).clamp(cx - w * 0.28, cx + w * 0.28);
@@ -229,16 +226,24 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         if dy_local.abs() > ht * 0.34 {
             return;
         }
-        let steps = if deg == 0 { 26 } else { 12 };
+        // Rungs are solid above the horizon and dashed below it, as on real
+        // fighter HUDs, so attitude reads at a glance.
+        let to_screen = |lx: f32| (cx + lx * cr - dy_local * sr, cy + lx * sr + dy_local * cr);
+        let dashes = if deg < 0 { 3 } else { 1 };
         for side in [-1.0_f32, 1.0_f32] {
-            for s in 0..steps {
-                let frac = s as f32 / (steps - 1).max(1) as f32;
-                let lx = side * (gap + frac * (half_span - gap));
-                let sx = cx + lx * cr - dy_local * sr;
-                let sy = cy + lx * sr + dy_local * cr;
-                if (sx - cx).abs() < w * 0.25 && (sy - cy).abs() < ht * 0.34 {
-                    overlay.rect(sx - 1.5, sy - 1.5, 3.0, 3.0, color);
-                }
+            for k in 0..dashes {
+                let span = half_span - gap;
+                let a = gap + span * k as f32 / dashes as f32;
+                let b = a + span / dashes as f32 * if dashes > 1 { 0.6 } else { 1.0 };
+                let (x0, y0) = to_screen(side * a);
+                let (x1, y1) = to_screen(side * b);
+                overlay.line(x0, y0, x1, y1, 2.0, color);
+            }
+            if deg != 0 {
+                // Short end tick pointing towards the horizon.
+                let (x0, y0) = to_screen(side * half_span);
+                let tick = if deg > 0 { 7.0 } else { -7.0 };
+                overlay.line(x0, y0, x0 - tick * sr, y0 + tick * cr, 2.0, color);
             }
         }
         if deg != 0 {
@@ -522,10 +527,7 @@ pub fn draw_cockpit_hud(
 
     // 1. Boresight gun cross.
     if inside(cx, cy) {
-        overlay.rect(cx - 7.0, cy - 1.0, 5.0, 2.0, HUD_GREEN);
-        overlay.rect(cx + 2.0, cy - 1.0, 5.0, 2.0, HUD_GREEN);
-        overlay.rect(cx - 1.0, cy - 7.0, 2.0, 5.0, HUD_GREEN);
-        overlay.rect(cx - 1.0, cy + 2.0, 2.0, 5.0, HUD_GREEN);
+        draw_gun_cross(overlay, cx, cy, 2.0, 7.0);
     }
 
     // 2. Flight path marker (velocity vector).
@@ -538,18 +540,14 @@ pub fn draw_cockpit_hud(
     let max_half = (lx1 - lx0) * 0.34;
     for deg in [-20, -10, 0, 10, 20] {
         let dy_local = (h.pitch_rad - (deg as f32).to_radians()) * px_per_rad;
-        let steps = if deg == 0 { 16 } else { 8 };
         let span = if deg == 0 { max_half } else { max_half * 0.62 };
         let color = if deg == 0 { HUD_GREEN } else { HUD_DIM };
+        let to_screen = |lx: f32| (cx + lx * cr - dy_local * sr, cy + lx * sr + dy_local * cr);
         for side in [-1.0_f32, 1.0_f32] {
-            for s in 0..steps {
-                let frac = s as f32 / (steps - 1).max(1) as f32;
-                let lx = side * (16.0 + frac * (span - 16.0).max(0.0));
-                let sx = cx + lx * cr - dy_local * sr;
-                let sy = cy + lx * sr + dy_local * cr;
-                if inside(sx, sy) {
-                    overlay.rect(sx - 1.0, sy - 1.0, 2.0, 2.0, color);
-                }
+            let (x0, y0) = to_screen(side * 16.0);
+            let (x1, y1) = to_screen(side * span.max(16.0));
+            if let Some((a, b)) = clip_segment([x0, y0], [x1, y1], [lx0, ly0, lx1, ly1]) {
+                overlay.line(a[0], a[1], b[0], b[1], 1.5, color);
             }
         }
     }
@@ -634,14 +632,48 @@ pub fn draw_cockpit_hud(
 }
 
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {
-    let d = r * 2.0;
-    overlay.rect(x - r, y - r, d, 2.0, HUD_GREEN);
-    overlay.rect(x - r, y + r - 2.0, d, 2.0, HUD_GREEN);
-    overlay.rect(x - r, y - r, 2.0, d, HUD_GREEN);
-    overlay.rect(x + r - 2.0, y - r, 2.0, d, HUD_GREEN);
-    overlay.rect(x - r - wing, y - 1.0, wing, 2.0, HUD_GREEN);
-    overlay.rect(x + r, y - 1.0, wing, 2.0, HUD_GREEN);
-    overlay.rect(x - 1.0, y - r - wing * 0.7, 2.0, wing * 0.7, HUD_GREEN);
+    overlay.circle(x, y, r, 2.0, HUD_GREEN);
+    overlay.line(x - r - wing, y, x - r, y, 2.0, HUD_GREEN);
+    overlay.line(x + r, y, x + r + wing, y, 2.0, HUD_GREEN);
+    overlay.line(x, y - r, x, y - r - wing * 0.7, 2.0, HUD_GREEN);
+}
+
+fn draw_gun_cross(overlay: &mut Overlay, cx: f32, cy: f32, gap: f32, reach: f32) {
+    overlay.line(cx - reach, cy, cx - gap, cy, 2.0, HUD_GREEN);
+    overlay.line(cx + gap, cy, cx + reach, cy, 2.0, HUD_GREEN);
+    overlay.line(cx, cy - reach, cx, cy - gap, 2.0, HUD_GREEN);
+    overlay.line(cx, cy + gap, cx, cy + reach, 2.0, HUD_GREEN);
+}
+
+/// Clips segment `a`-`b` to the rectangle `[x0, y0, x1, y1]` (Liang-Barsky).
+fn clip_segment(a: [f32; 2], b: [f32; 2], r: [f32; 4]) -> Option<([f32; 2], [f32; 2])> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for (p, q) in [
+        (-dx, a[0] - r[0]),
+        (dx, r[2] - a[0]),
+        (-dy, a[1] - r[1]),
+        (dy, r[3] - a[1]),
+    ] {
+        if p.abs() < 1.0e-6 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    (t0 < t1).then(|| {
+        (
+            [a[0] + dx * t0, a[1] + dy * t0],
+            [a[0] + dx * t1, a[1] + dy * t1],
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -709,6 +741,7 @@ fn draw_mode_symbology(
             // F-16 EEGS funnel: two rails tracing a 9.45 m fighter wingspan from 300 m to 1,200 m.
             let wingspan_m = 9.45_f32;
             let samples = 14;
+            let mut prev: [Option<[f32; 2]>; 2] = [None, None];
             for i in 0..samples {
                 let frac = i as f32 / (samples - 1) as f32;
                 let range_m = 300.0 + frac * 900.0;
@@ -717,12 +750,14 @@ fn draw_mode_symbology(
                 let half_ang = (wingspan_m * 0.5) / range_m;
                 let dy = (drop_rad + 0.012) * px_per_rad;
                 let dx = half_ang * px_per_rad;
-                for side in [-1.0_f32, 1.0_f32] {
-                    let px = cx + side * dx;
-                    let py = cy + dy;
-                    if inside(px, py) {
-                        overlay.rect(px - 1.5, py - 1.5, 3.0, 3.0, HUD_DIM);
+                for (k, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
+                    let p = [cx + side * dx, cy + dy];
+                    if let Some(q) = prev[k]
+                        && let Some((a, b)) = clip_segment(q, p, bounds)
+                    {
+                        overlay.line(a[0], a[1], b[0], b[1], 2.0, HUD_DIM);
                     }
+                    prev[k] = Some(p);
                 }
             }
             // LCOS / EEGS ballistic lead pipper on locked target.
@@ -799,29 +834,18 @@ fn draw_box_outline(overlay: &mut Overlay, cx: f32, cy: f32, half: f32, t: f32, 
 }
 
 fn draw_diamond(overlay: &mut Overlay, cx: f32, cy: f32, r: f32, color: Rgba8) {
-    let steps = 6;
-    for i in 0..=steps {
-        let f = i as f32 / steps as f32;
-        let dx = f * r;
-        let dy = (1.0 - f) * r;
-        for &(sx, sy) in &[
-            (cx + dx, cy - dy),
-            (cx + dx, cy + dy),
-            (cx - dx, cy - dy),
-            (cx - dx, cy + dy),
-        ] {
-            overlay.rect(sx - 1.0, sy - 1.0, 2.5, 2.5, color);
-        }
-    }
+    let pts = [
+        [cx, cy - r],
+        [cx + r, cy],
+        [cx, cy + r],
+        [cx - r, cy],
+        [cx, cy - r],
+    ];
+    overlay.polyline(&pts, 2.0, color);
 }
 
 fn draw_reticle_ring(overlay: &mut Overlay, cx: f32, cy: f32, r: f32, color: Rgba8) {
-    let steps = 16;
-    for i in 0..steps {
-        let a = (i as f32 / steps as f32) * std::f32::consts::TAU;
-        let (sa, ca) = a.sin_cos();
-        overlay.rect(cx + ca * r - 1.0, cy + sa * r - 1.0, 2.5, 2.5, color);
-    }
+    overlay.circle(cx, cy, r, 2.0, color);
 }
 
 fn draw_help_box(overlay: &mut Overlay, w: f32, ht: f32, scale: u32) {

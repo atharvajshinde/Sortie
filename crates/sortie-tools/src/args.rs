@@ -81,6 +81,22 @@ pub struct ValidateArgs {
     pub expected_length_m: Option<f32>,
 }
 
+/// Options for `bake-font`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontArgs {
+    pub src_dir: PathBuf,
+    pub out_dir: PathBuf,
+}
+
+impl Default for FontArgs {
+    fn default() -> Self {
+        Self {
+            src_dir: PathBuf::from("data/fonts/src"),
+            out_dir: PathBuf::from("data/fonts"),
+        }
+    }
+}
+
 /// A parsed command.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -91,6 +107,7 @@ pub enum Command {
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
+    BakeFont(FontArgs),
     Help,
 }
 
@@ -115,6 +132,9 @@ Usage:
                                                    Run meshopt optimization & LOD baking
   sortie-tools validate-model <IN.glb> [--tier high|potato] [--cockpit] [--max-tris N] [--length-m L]
                                                    Validate a glTF 2.0 model against §6.1-6.3
+  sortie-tools bake-font [--src <DIR>] [--out <DIR>]
+                                                   Bake the UI fonts to a distance-field atlas
+                                                   (default data/fonts/src -> data/fonts)
 
 Render options:
   --gl <auto|desktop|es>  GL API (default: auto)
@@ -241,6 +261,18 @@ where
         }
         "bake" => parse_bake(&rest),
         "validate-model" => parse_validate(&rest),
+        "bake-font" => {
+            let mut a = FontArgs::default();
+            let mut it = rest.iter();
+            while let Some(arg) = it.next() {
+                match arg.as_str() {
+                    "--src" => a.src_dir = PathBuf::from(it.next().ok_or("--src needs a value")?),
+                    "--out" => a.out_dir = PathBuf::from(it.next().ok_or("--out needs a value")?),
+                    other => return Err(format!("unknown argument `{other}`")),
+                }
+            }
+            Ok(Command::BakeFont(a))
+        }
         other => Err(format!("unknown command `{other}`")),
     }
 }

@@ -24,6 +24,9 @@ pub enum RenderError {
     /// A GL-level failure.
     #[error(transparent)]
     Gl(#[from] GlError),
+    /// The overlay's embedded font atlas did not decode.
+    #[error(transparent)]
+    Overlay(#[from] crate::overlay::OverlayError),
 }
 
 /// Tessellation of the test torus: 2 304 triangles, smooth at 720p.
