@@ -155,7 +155,7 @@ Crisp modern aviation realism: natural daylight colour with clean atmospheric de
 
 | Item | Target |
 |------|--------|
-| LOD0 (close, external) | 25–60 k tris |
+| LOD0 (close, external) | 25–40 k tris |
 | LOD1 (medium) | ~8 k |
 | LOD2 (far) | ~2 k |
 | LOD3 (very far) | ~400 |
@@ -174,12 +174,16 @@ LODs 1–3 are **generated automatically** with `meshopt` (simplification preser
 - **Skins:** `skins/<name>.png` swap for the albedo (e.g. Have Glass V tactical grey, USAF air superiority grey, aggressor splinter camo); decal sets (national markings, tail codes) come from `aircraft.ron`.
 - Exhaust/Afterburner: nozzle iris animates with throttle/AB stage; glowing afterburner cone & shock diamonds scale smoothly with reheat thrust.
 
-### 6.3 Content pipeline (all original or licence-clean)
-1. Author in Blender or generate parametric glTF 2.0 `.glb` meshes via Sortie's procedural aerospace modeller in `sortie-tools`.
-2. `sortie-tools bake` packs textures, generates LODs, bakes AO, compresses textures and writes a runtime asset bundle with a content hash.
-3. `sortie-tools validate-model` checks naming, pivots, tri budgets, material count (≤ 4 per LOD0 on Potato path), UV overlap and texel density.
+### 6.3 Content pipeline (sourced CC0/CC-BY assets + aggressive optimisation)
+1. **No procedural jet meshes in Rust.** Source real, high-quality artist-made **CC0 or CC-BY** `.glb`/`.gltf` models from the open web (strictly permissive licences compatible with `MIT OR Apache-2.0` — never GPL, NC/ND, or copyrighted rips). Start with the **F-16C**, then **F-15C** and **F/A-18C** (and modern airfield props/hangars in M8). If a specific download is blocked by login, CAPTCHA or licensing, fall back to another verified CC0/CC-BY source rather than bypassing anything. Record every asset's exact source URL, author and licence in `assets/CREDITS.md`.
+2. **Preprocess & rig (headless Blender script + `sortie-tools bake` using `meshopt`):**
+   - Normalise real-world scale (metres), orientation (`+Z` forward / `+Y` up per glTF 2.0 convention), origin at CG, and strip unused vertex attributes.
+   - Preserve existing animated sub-nodes and pivots (or cleanly split major control surfaces, landing gear, canopy and exhaust nozzle if the source mesh is merged) and attach afterburner, contrail, gun, wheel-contact and hardpoint empties per §6.2.
+   - Consolidate/merge materials (≤ 4 draw calls per aircraft on Potato tier) and downscale/pack textures (`1024²` Potato / `2048²` High) to stay strictly inside the Potato budget (≤ 150 draw calls, ≤ 150 k tris, ≤ 128 MB texture memory with 16 jets on screen).
+   - Run `meshopt` vertex-cache, overdraw and vertex-fetch optimisation and generate multi-LOD meshes: LOD0 (~25–40 k tris), LOD1 (~8 k), LOD2 (~2 k), LOD3 (~400), preserving silhouettes, animated-node boundaries and UV seams. Write the runtime `.glb` asset bundle with a content hash.
+3. `sortie-tools validate-model` checks naming, pivots, scale/orientation, tri budgets per LOD, material/draw-call count (≤ 4 per LOD0 on Potato), texture memory budget, UV seams and required empties.
 4. Turntable screenshots of every aircraft at every LOD are generated into `docs/aircraft-gallery/` for visual review.
-5. **Placeholder policy:** until a Sortie model exists for a type, that type isn't shipped. No low-quality stand-ins in releases; development builds may use the validator's grey-box test models.
+5. **Placeholder policy:** until a validated, licence-clean Sortie model exists for a type, that type isn't shipped. No low-quality stand-ins or hand-coded blocky placeholder jets in releases.
 
 ### 6.4 Roster plan
 Start with **three modern hero fighters** chosen for diversity and public aerodynamic/performance data quality (`docs/decisions.md` D-051): **F-16C Fighting Falcon (Block 50)** (single-engine lightweight agile FBW fighter; NASA TP-1538 wind-tunnel dataset), **F-15C Eagle** (twin-engine Mach 2.5 heavy air-superiority fighter), and **F/A-18C Hornet** (twin-engine carrier-capable high-AoA multirole fighter; NASA HARV dataset). Get the F-16C to full fidelity first, then bring F-15C and F/A-18C online and expand with additional modern jets (Eurofighter Typhoon, JAS 39 Gripen, MiG-29, Su-27, Mirage 2000, A-10C) over time.
@@ -281,7 +285,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 |------|-----------|
 | Netcode complexity and cheating | Deterministic sim, server-authoritative hits, loss/jitter test harness from the start of M10 |
 | GL 3.1/GLES 3.0 limits constrain visuals | Budgets in §5; benchmarks from M1; every effect has a cheap fallback |
-| Detailed aircraft take too long to author | Hero-three first; validator and automated LODs; parametric generation for rigid hardware; ship fewer, better aircraft first |
+| Detailed aircraft take too long to author | Source verified CC0/CC-BY artist-made `.glb`/`.gltf` models (hero-three first) and run them through an automated headless-Blender + `meshopt` optimisation/LOD/rigging pipeline (`sortie-tools bake` + `validate-model`) |
 | Flight model "feels wrong" despite passing numbers | Numeric gates plus real-pilot-style qualitative test flights logged per aircraft; tune derivatives, not just performance points |
 | Accidentally copying LAC code or assets | Rule in §1; notes in our own words; asset credits audit before release |
 | AI-generated code drift and sprawl | Strict crate boundaries, lint-gated CI, one-milestone-per-session rule, decisions log, separate review pass for sim/net |

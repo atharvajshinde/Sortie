@@ -159,6 +159,25 @@ section. Format: **ID: decision.** Reason. (Milestone)
   multirole), backed by authoritative open NASA/USAF data (NASA TP-1538 for
   F-16, NASA HARV for F/A-18, USAF flight manuals for F-15C/F-16C). Full data
   in `docs/reference-notes/hero-aircraft.md`. (M2)
+- **D-052: Source verified CC0/CC-BY 3D models + aggressive `meshopt`/Blender
+  optimisation pipeline (no procedural jet meshes in Rust).** Hand-coded
+  procedural aircraft meshes look blocky compared to artist-made models. All
+  aircraft and 3D world assets (starting with F-16C, then F-15C, F/A-18C and
+  modern airfield props/hangars) are sourced from open CC0 or CC-BY `.glb`/
+  `.gltf` models (strictly compatible with `MIT OR Apache-2.0`; no GPL, no
+  NC/ND, no copyrighted rips; fall back to another verified source if blocked
+  by login/CAPTCHA/licensing), logged with exact source URL, author and licence
+  in `assets/CREDITS.md`. Engineering effort goes into `sortie-tools bake`
+  (`meshopt` + headless Blender preprocessing): normalise real-world metre
+  scale, canonical glTF `+Z` forward / `+Y` up orientation (mapped to world
+  `-Z` forward in the renderer) and CG origin; strip unused vertex attributes;
+  run vertex-cache, overdraw and vertex-fetch optimisation; generate LOD0
+  (~25–40 k tris), LOD1 (~8 k), LOD2 (~2 k) and LOD3 (~400) preserving
+  silhouettes and UV seams; consolidate materials (≤ 4 draw calls/aircraft on
+  Potato) and downscale/pack textures (1024² Potato / 2048² High) to hold the
+  16-aircraft Potato budget (≤ 150 draws, ≤ 150 k tris, ≤ 128 MB textures);
+  preserve or cleanly split animated sub-nodes/pivots and attach afterburner,
+  contrail and hardpoint empties. (M2, implemented in M4)
 
 ## Networking
 
