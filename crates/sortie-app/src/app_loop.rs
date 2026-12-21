@@ -1,0 +1,346 @@
+//! SDL2 window, resource loading, main event/render loop and benchmark output.
+
+use std::time::{Duration, Instant};
+
+use glam::{DVec3, Vec3};
+use sdl2::event::{Event, WindowEvent};
+use sdl2::keyboard::{Keycode, Scancode};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
+use sortie_gl::{GlWindow, WindowConfig};
+use sortie_render::QualityTier;
+use sortie_render::Renderer;
+use sortie_render::capture;
+use sortie_render::profiler::ProfilerSummary;
+use sortie_sim::aircraft::AircraftSpec;
+use sortie_sim::fbw::FbwMode;
+use sortie_terrain::Terrain;
+
+use crate::AppError;
+use crate::cameras::{CameraMode, FreeCamera};
+use crate::cli::Options;
+use crate::session::FlightSession;
+
+fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
+    match tier {
+        QualityTier::Potato => AircraftAssetTier::Potato,
+        QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
+    }
+}
+
+/// Runs the application until exit or `--frames` limit.
+pub fn run(opts: &Options) -> Result<(), AppError> {
+    let sdl = sdl2::init().map_err(AppError::Sdl)?;
+    let video = sdl.video().map_err(AppError::Sdl)?;
+    let joystick_sub = sdl.joystick().ok();
+    let active_joystick = joystick_sub.as_ref().and_then(|js| {
+        let count = js.num_joysticks().ok()?;
+        if count > 0 {
+            let opened = js.open(0).ok()?;
+            tracing::info!("opened joystick `{}`", opened.name());
+            Some(opened)
+        } else {
+            None
+        }
+    });
+    let mut event_pump = sdl.event_pump().map_err(AppError::Sdl)?;
+    tracing::info!(
+        "SDL {} video driver `{}`",
+        sdl2::version::version(),
+        video.current_video_driver()
+    );
+    let window = GlWindow::create(
+        &video,
+        &WindowConfig {
+            title: "Sortie — Modern Jet Flight Simulator".to_owned(),
+            width: opts.width,
+            height: opts.height,
+            fullscreen: opts.fullscreen,
+            vsync: opts.vsync,
+            api: opts.gl,
+            hidden: false,
+        },
+    )?;
+    let mut renderer = Renderer::new(window.gl().clone())?;
+    renderer.profiler.visible = !opts.no_profiler;
+
+    let flight_mode = opts.scene.is_none();
+    let needs_terrain = flight_mode || opts.scene.is_some_and(|s| s.needs_terrain());
+    let needs_aircraft = flight_mode || opts.scene.is_some_and(|s| s.needs_aircraft());
+    let needs_cockpit = flight_mode || opts.scene.is_some_and(|s| s.needs_cockpit());
+
+    let data_dir = if needs_terrain || needs_aircraft || needs_cockpit {
+        Some(sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir)?)
+    } else {
+        None
+    };
+
+    let terrain = if needs_terrain && let Some(dir) = &data_dir {
+        let sierra = dir.join("terrain/sierra");
+        let terrain_dir = if sierra.join("terrain.ron").is_file() {
+            sierra
+        } else {
+            dir.join("terrain/vale")
+        };
+        let t = Terrain::load(&terrain_dir)?;
+        renderer.load_terrain(&t, opts.tier)?;
+        Some(t)
+    } else {
+        None
+    };
+
+    let eye_point_local = if (needs_aircraft || needs_cockpit)
+        && let Some(dir) = &data_dir
+    {
+        let ac_dir = dir.join("aircraft/f16c");
+        let asset_tier = aircraft_asset_tier(opts.tier);
+        let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
+        let eye = bundle.lods[0].empties.eye_point_cockpit;
+        let cockpit = if needs_cockpit {
+            Some(load_cockpit(&ac_dir, "f16c", asset_tier)?)
+        } else {
+            None
+        };
+        renderer.load_aircraft(&bundle, cockpit.as_ref(), opts.tier)?;
+        eye
+    } else {
+        Vec3::new(0.0, 0.814, 3.313)
+    };
+
+    let mut flight = if flight_mode {
+        let dir = data_dir.as_ref().ok_or(AppError::MissingDataDir)?;
+        let t = terrain.as_ref().ok_or(AppError::MissingDataDir)?;
+        let spec = AircraftSpec::load(&dir.join("aircraft/f16c/aircraft.ron"))?;
+        tracing::info!("loaded aircraft `{}`", spec.name);
+        Some(FlightSession::new(
+            spec,
+            t,
+            eye_point_local,
+            opts.runway,
+            opts.free_fly,
+        ))
+    } else {
+        None
+    };
+
+    let mut free_cam = FreeCamera::default_start();
+    let mut free_cam_override = opts.free_fly;
+    let mut frame: u64 = 0;
+    let mut previous_start: Option<Instant> = None;
+    let run_started = Instant::now();
+    'main: loop {
+        let start = Instant::now();
+        let interval = previous_start.map(|p| start - p);
+        previous_start = Some(start);
+
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    ..
+                } => break 'main,
+                Event::KeyDown {
+                    keycode: Some(Keycode::F3),
+                    repeat: false,
+                    ..
+                } => renderer.profiler.visible = !renderer.profiler.visible,
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
+                } => {
+                    if let Some(fl) = &mut flight {
+                        match key {
+                            Keycode::G => fl.inputs.gear_down = !fl.inputs.gear_down,
+                            Keycode::B => {
+                                fl.inputs.airbrake =
+                                    if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
+                            }
+                            Keycode::V => {
+                                fl.camera_mode = fl.camera_mode.next();
+                                if fl.camera_mode == CameraMode::FreeFly {
+                                    free_cam.pos_m =
+                                        fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
+                                }
+                            }
+                            Keycode::F => {
+                                fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
+                                    FbwMode::Normal => FbwMode::Direct,
+                                    FbwMode::Direct => FbwMode::Normal,
+                                };
+                            }
+                            Keycode::H => fl.show_help = !fl.show_help,
+                            Keycode::R => fl.reset_airborne(),
+                            Keycode::T => {
+                                if let Some(t) = &terrain {
+                                    fl.reset_runway(t);
+                                }
+                            }
+                            _ => {}
+                        }
+                    } else if key == Keycode::R {
+                        free_cam = FreeCamera::default_start();
+                        free_cam_override = opts.free_fly;
+                    }
+                }
+                Event::Window {
+                    win_event: WindowEvent::SizeChanged(..),
+                    ..
+                } => {
+                    let (w, h) = window.drawable_size();
+                    tracing::debug!("drawable resized to {w}x{h}");
+                }
+                _ => {}
+            }
+        }
+
+        let (width, height) = window.drawable_size();
+        let dt_s = interval
+            .map(|d| d.as_secs_f64().min(0.1))
+            .unwrap_or(1.0 / 60.0);
+
+        let scene = if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
+            let keys = event_pump.keyboard_state();
+            if fl.camera_mode == CameraMode::FreeFly {
+                let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
+                free_cam.update(&keys, dt_s, ground_y);
+            } else {
+                fl.sample_controls(&keys, active_joystick.as_ref(), dt_s);
+            }
+            fl.step_sim(t, dt_s);
+            fl.build_scene(t, &free_cam, width, height, dt_s)
+        } else {
+            let test_scene = opts
+                .scene
+                .unwrap_or(sortie_render::scene::TestScene::Terrain);
+            if test_scene.needs_terrain() && opts.time_s.is_none() && !opts.bench {
+                let keys = event_pump.keyboard_state();
+                if keys.is_scancode_pressed(Scancode::W)
+                    || keys.is_scancode_pressed(Scancode::S)
+                    || keys.is_scancode_pressed(Scancode::A)
+                    || keys.is_scancode_pressed(Scancode::D)
+                {
+                    free_cam_override = true;
+                }
+                if free_cam_override {
+                    let ground_y = terrain.as_ref().map_or(1160.0, |t| {
+                        t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z)
+                    });
+                    free_cam.update(&keys, dt_s, ground_y);
+                }
+            }
+            if test_scene.needs_terrain() && free_cam_override {
+                free_cam.scene(width, height)
+            } else {
+                let time_s = opts
+                    .time_s
+                    .unwrap_or_else(|| run_started.elapsed().as_secs_f32());
+                test_scene.frame(time_s, width, height)
+            }
+        };
+
+        renderer.prepare_sky_cube(&scene)?;
+        renderer.render(width, height, &scene)?;
+        frame += 1;
+        let last_frame = opts.frames.is_some_and(|n| frame >= n);
+
+        if opts.bench {
+            renderer.gl().finish();
+        }
+        let cpu = start.elapsed();
+        if last_frame && let Some(path) = &opts.screenshot {
+            let image = renderer.gl().read_pixels_rgba(width, height)?;
+            capture::write_png(path, &image)?;
+            tracing::info!(
+                "wrote {}x{} screenshot to {}",
+                width,
+                height,
+                path.display()
+            );
+        }
+        window.swap();
+        if let Some(interval) = interval {
+            renderer.record_frame(cpu, interval);
+        }
+        if last_frame {
+            break;
+        }
+    }
+
+    renderer.gl().finish();
+    let elapsed = run_started.elapsed();
+    if let Some(summary) = renderer.profiler.summary() {
+        log_summary(&summary, frame, elapsed);
+        if opts.bench {
+            print_bench(&summary, &renderer, &window, opts, frame, elapsed);
+        }
+    }
+
+    drop(renderer);
+    drop(window);
+    drop(event_pump);
+    drop(active_joystick);
+    drop(joystick_sub);
+    drop(video);
+    drop(sdl);
+    tracing::info!("clean shutdown after {frame} frames");
+    Ok(())
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+fn log_summary(s: &ProfilerSummary, frames: u64, elapsed: Duration) {
+    tracing::info!(
+        "{frames} frames in {:.2} s; last {} frames: interval {:.2} ms (p99 {:.2}), cpu {:.2} ms (p99 {:.2}), gpu {}",
+        elapsed.as_secs_f64(),
+        s.frames,
+        ms(s.interval_mean),
+        ms(s.interval_p99),
+        ms(s.cpu_mean),
+        ms(s.cpu_p99),
+        match (s.gpu_mean, s.gpu_p99) {
+            (Some(m), Some(p)) => format!("{:.2} ms (p99 {:.2})", ms(m), ms(p)),
+            _ => "n/a".to_owned(),
+        }
+    );
+}
+
+/// One machine-readable line per run, for `just bench` and the perf log.
+#[allow(clippy::print_stdout)] // stdout is this mode's output channel
+fn print_bench(
+    s: &ProfilerSummary,
+    renderer: &Renderer,
+    window: &GlWindow,
+    opts: &Options,
+    frames: u64,
+    elapsed: Duration,
+) {
+    let caps = renderer.gl().caps();
+    let (w, h) = window.drawable_size();
+    let gpu = |d: Option<Duration>| d.map_or_else(|| "n/a".to_owned(), |d| format!("{:.3}", ms(d)));
+    println!(
+        "bench renderer=\"{}\" api=\"{}\" tier={} size={}x{} vsync={} frames={} wall_s={:.2} \
+         interval_ms={:.3} interval_p99_ms={:.3} fps={:.1} frame_cost_ms={:.3} frame_cost_p99_ms={:.3} \
+         gpu_ms={} gpu_p99_ms={} draw_calls={} triangles={} texture_mb={:.3}",
+        caps.renderer,
+        caps.api_label(),
+        opts.tier.name(),
+        w,
+        h,
+        opts.vsync,
+        frames,
+        elapsed.as_secs_f64(),
+        ms(s.interval_mean),
+        ms(s.interval_p99),
+        1.0 / s.interval_mean.as_secs_f64().max(1e-9),
+        ms(s.cpu_mean),
+        ms(s.cpu_p99),
+        gpu(s.gpu_mean),
+        gpu(s.gpu_p99),
+        s.last_frame.draw_calls,
+        s.last_frame.triangles,
+        renderer.gl().texture_bytes() as f64 / (1024.0 * 1024.0),
+    );
+}
