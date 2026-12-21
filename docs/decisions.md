@@ -371,6 +371,23 @@ Design in `docs/reference-notes/network.md`.
   version with `pow()` per pixel cost 6 to 8% on llvmpipe and was replaced. Terrain gets a 1.18x key and a
   lower, bluer sky fill than the shared matte model (warm key, cool fill); aircraft and cockpit shaders are
   untouched. Measured cost on Potato llvmpipe: +0.1 to +1.0 ms (0.2 to 2%).
+- **D-154: Airfield pavement drawn in the terrain shader, in runway space.** The macro albedo has 10 m
+  texels, so up close the runway was a dark smear. The terrain shader now draws the first airfield's
+  runway, shoulders, blast pads, taxiway, connectors and apron analytically from `AirfieldDesc` (centre,
+  heading, length, width) with FAA-style markings: threshold bars, two-digit designators from the heading,
+  aiming point, touchdown zone bars, dashed centreline, side stripes, yellow chevrons and taxi lines.
+  Markings use an exact box filter over the pixel footprint, so they stay sharp up close and fade to
+  their true average instead of shimmering. It fades out between 3 and 5 km, where the macro texture takes
+  over. Taxiway and apron offsets are constants that must match `scripts/fetch_terrain.py`. Only one
+  airfield is drawn (the only one that exists); designators use true heading, not magnetic heading.
+- **D-155: Cheaper terrain shading pays for the new terrain detail.** The sky-cube water reflection was
+  sampled for every terrain pixel; it now runs only where there is water, and the near detail layer is
+  fetched only within 2.8 km (`textureGrad`, with gradients taken outside the branch). That saved more
+  than the airfield, the anti-repetition (near layer rotated 36 degrees against the far one, its weight
+  and the brightness varied by the far layer's spare channels) and the height and slope tint (grey-blue
+  rock above 2,700 m, a warmer valley floor below 1,700 m, darker scree on steep slopes) cost. A third
+  large-scale detail fetch was tried and dropped: +3 to +5 ms on llvmpipe. Net on Potato llvmpipe:
+  terrain -4.2 ms, runway -4.3 ms, chase -7.9 ms (medians of three alternating runs against task 5).
 
 ## Dependencies
 

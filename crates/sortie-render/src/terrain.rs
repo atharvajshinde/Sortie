@@ -142,6 +142,7 @@ pub struct TerrainGpu {
     extent_m: f64,
     base_level_m: f32,
     distant_plain_linear: [f32; 3],
+    runway: Option<RunwaySurface>,
     /// Reusable draw list so rendering performs zero per-frame allocations.
     draws: Vec<ChunkDraw>,
 }
@@ -283,6 +284,7 @@ impl TerrainGpu {
             extent_m: terrain.heightfield.extent_m(),
             base_level_m: terrain.desc.base_level_m as f32,
             distant_plain_linear,
+            runway: terrain.desc.airfields.first().map(RunwaySurface::from_desc),
             draws: Vec::with_capacity(256),
         })
     }
@@ -301,6 +303,40 @@ impl TerrainGpu {
     pub fn tier(&self) -> QualityTier {
         self.tier
     }
+}
+
+/// Shader parameters for the procedural pavement of a map's first airfield.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RunwaySurface {
+    center_xz_m: [f32; 2],
+    dir_xz: [f32; 2],
+    size_m: [f32; 2],
+    digits: [f32; 4],
+}
+
+impl RunwaySurface {
+    fn from_desc(af: &sortie_terrain::desc::AirfieldDesc) -> Self {
+        let hdg = af.heading_deg.to_radians();
+        let along = runway_designator(af.heading_deg);
+        let reciprocal = runway_designator(af.heading_deg + 180.0);
+        Self {
+            center_xz_m: [af.center_x_m as f32, af.center_z_m as f32],
+            dir_xz: [hdg.sin() as f32, -hdg.cos() as f32],
+            size_m: [af.length_m as f32, af.width_m as f32],
+            digits: [along.0, along.1, reciprocal.0, reciprocal.1],
+        }
+    }
+}
+
+/// Painted designator for a runway heading in degrees, as (tens, units);
+/// tens is -1 for single-digit numbers, which carry no leading zero.
+fn runway_designator(heading_deg: f64) -> (f32, f32) {
+    let mut n = (heading_deg.rem_euclid(360.0) / 10.0).round() as i32 % 36;
+    if n == 0 {
+        n = 36;
+    }
+    let tens = if n >= 10 { (n / 10) as f32 } else { -1.0 };
+    (tens, (n % 10) as f32)
 }
 
 fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRaster {
@@ -331,6 +367,11 @@ pub struct TerrainPass {
     u_sky_cube: Uniform,
     u_surface_texels: Uniform,
     u_detail_strength: Uniform,
+    u_camera_alt_m: Uniform,
+    u_rwy_center: Uniform,
+    u_rwy_dir: Uniform,
+    u_rwy_size: Uniform,
+    u_rwy_digits: Uniform,
 }
 
 impl TerrainPass {
@@ -362,6 +403,11 @@ impl TerrainPass {
             u_sky_cube: program.uniform("u_sky_cube"),
             u_surface_texels: program.uniform("u_surface_texels"),
             u_detail_strength: program.uniform("u_detail_strength"),
+            u_camera_alt_m: program.uniform("u_camera_alt_m"),
+            u_rwy_center: program.uniform("u_rwy_center"),
+            u_rwy_dir: program.uniform("u_rwy_dir"),
+            u_rwy_size: program.uniform("u_rwy_size"),
+            u_rwy_digits: program.uniform("u_rwy_digits"),
             program,
         })
     }
@@ -409,6 +455,16 @@ impl TerrainPass {
             &self.u_detail_strength,
             terrain.tier.terrain_detail_strength(),
         );
+        p.set_f32(&self.u_camera_alt_m, camera_pos_m.y as f32);
+        match terrain.runway {
+            Some(rw) => {
+                p.set_vec2(&self.u_rwy_center, rw.center_xz_m);
+                p.set_vec2(&self.u_rwy_dir, rw.dir_xz);
+                p.set_vec2(&self.u_rwy_size, rw.size_m);
+                p.set_vec4(&self.u_rwy_digits, rw.digits);
+            }
+            None => p.set_vec2(&self.u_rwy_size, [0.0, 0.0]),
+        }
 
         terrain.macro_tex.bind(0)?;
         terrain.surface_tex.bind(1)?;
@@ -491,6 +547,16 @@ mod tests {
     use crate::camera::{CameraBasis, direction};
     use crate::lit::view_projection;
     use crate::sky::SkyView;
+
+    #[test]
+    fn runway_designators_follow_heading() {
+        assert_eq!(runway_designator(340.0), (3.0, 4.0));
+        assert_eq!(runway_designator(160.0), (1.0, 6.0));
+        assert_eq!(runway_designator(4.0), (3.0, 6.0));
+        assert_eq!(runway_designator(184.0), (1.0, 8.0));
+        assert_eq!(runway_designator(92.0), (-1.0, 9.0));
+        assert_eq!(runway_designator(-20.0), (3.0, 4.0));
+    }
 
     #[test]
     fn frustum_culls_boxes_behind_and_outside() {

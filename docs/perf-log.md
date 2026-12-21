@@ -210,3 +210,23 @@ Looked at in rounds, with the faults found and fixed:
    overlapped their numbers; lamp text sizes were uneven.
 4. Lit lamps bled into their neighbours on Potato; canopy reflections were too
    weak to see.
+
+---
+
+## M5: graphics and UI (graphics session, `m5-graphics`) (2026-12-22)
+
+Potato, 1280x720, Mesa llvmpipe, desktop GL, `--bench --frames 90 --no-vsync`. Frame cost is CPU time per
+frame including software rasterisation. The machine was shared with other jobs, so absolute numbers drift
+by up to 10 ms between sessions; each line compares two binaries run alternately in one session and gives
+the median of three runs.
+
+| Change | terrain | runway | chase | cockpit | combat | menu |
+|--------|---------|--------|-------|---------|--------|------|
+| Task 5: glare, grade, terrain light (t4 -> t5, ms) | 43.8 -> 44.6 | | 47.7 -> 48.2 | 57.4 -> 58.4 | 48.4 -> 48.5 | 34.4 -> 34.7 |
+| Task 6: airfield, tint, anti-repetition, cheaper water and detail (t5 -> t6, ms) | 35.3 -> 31.1 | 43.4 -> 39.1 | 48.2 -> 40.2 | | | |
+
+Draw calls, triangles and texture memory did not change in task 6 (terrain scene 41 to 42 draws,
+101k triangles, 28.6 MB; runway 54 draws, 137k triangles, 46.2 MB).
+
+Rejected in task 6: a third, large-scale detail texture fetch (+3 to +5 ms); the first airfield shader
+without region branches (+4.9 ms in the runway view).
