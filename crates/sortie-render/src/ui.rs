@@ -584,17 +584,20 @@ pub fn layout_panel(font: &FontAtlas, width: u32, height: u32, panel: &UiPanel) 
 
     match panel.kind {
         PanelKind::Menu => {
-            // A column on the left; the game shows on the right.
+            // A column on the left, sized to its content and centred
+            // vertically; the game shows on the right.
             let fw = (110.0 * u).min(w - 2.0 * margin).round();
-            let frame = Rect::new(margin, margin, fw, h - 2.0 * margin);
-            let inner = frame.inset(pad);
-            let footer_h = footer_height(font, &m, panel, inner.w);
-            let header = Rect::new(inner.x, inner.y, inner.w, header_h);
-            let detail_h = (m.body * 1.45 * 4.0).round();
-            let rows_top = header.bottom() + 4.0 * u;
-            let rows_space = (inner.bottom() - footer_h - detail_h - 4.0 * u - rows_top).max(m.row);
-            let fit = ((rows_space / m.row).floor() as usize).max(1);
+            let inner_w = fw - 2.0 * pad;
+            let footer_h = footer_height(font, &m, panel, inner_w);
+            let detail_h = (m.body * 1.45 * 3.0 + 6.0 * u).round();
+            let fixed = 2.0 * pad + header_h + 4.0 * u + detail_h + 4.0 * u + footer_h;
+            let fit = (((h - 2.0 * margin - fixed) / m.row).floor() as usize).max(1);
             let (start, end) = scroll_window(panel.rows.len(), selected, fit);
+            let fh = fixed + (end - start) as f32 * m.row;
+            let frame = Rect::new(margin, ((h - fh) * 0.5).round().max(margin), fw, fh);
+            let inner = frame.inset(pad);
+            let header = Rect::new(inner.x, inner.y, inner.w, header_h);
+            let rows_top = header.bottom() + 4.0 * u;
             let rows: Vec<(usize, Rect)> = (start..end)
                 .enumerate()
                 .map(|(k, i)| {
@@ -881,7 +884,7 @@ fn draw_table_row(p: &mut Painter<'_>, r: Rect, row: &UiRow, state: WidgetState)
     }
 }
 
-/// Draws the in-flight objective banner, top centre.
+/// Draws the in-flight objective banner, top left.
 pub fn draw_banner(p: &mut Painter<'_>, width: u32, banner: &UiBanner) {
     let m = p.m;
     let u = m.unit;
@@ -889,7 +892,10 @@ pub fn draw_banner(p: &mut Painter<'_>, width: u32, banner: &UiBanner) {
     let bw = (150.0 * u).min(w - 8.0 * u).round();
     let line_h = (m.body * 1.45).round();
     let bh = (m.heading * 1.5 + banner.lines.len() as f32 * line_h + 4.0 * u).round();
-    let r = Rect::new(((w - bw) * 0.5).round(), (14.0 * u).round(), bw, bh);
+    // Top left: the HUD owns the top centre (heading) and both sides of
+    // the middle.
+    let bw = bw.min(110.0 * u);
+    let r = Rect::new((6.0 * u).round(), (6.0 * u).round(), bw, bh);
     p.panel(r);
     let bar = if banner.accent {
         colors::CAUTION
