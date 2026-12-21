@@ -248,6 +248,7 @@ impl RebindUi {
                 value,
                 selected: self.selected == idx,
                 accent: listening_here,
+                ..UiRow::default()
             });
         }
         for (i, act) in ButtonAction::ALL.into_iter().enumerate() {
@@ -264,6 +265,7 @@ impl RebindUi {
                 value,
                 selected: self.selected == idx,
                 accent: listening_here,
+                ..UiRow::default()
             });
         }
         UiPanel {
@@ -276,6 +278,7 @@ impl RebindUi {
                     .to_owned(),
             ],
             dim_background: true,
+            ..UiPanel::default()
         }
     }
 }

@@ -16,8 +16,41 @@ const SEL_TEXT: Rgba8 = Rgba8([255, 255, 255, 255]);
 const ACCENT_COL: Rgba8 = Rgba8([255, 196, 68, 255]);
 const SHADOW: Rgba8 = Rgba8([0, 8, 4, 210]);
 
+/// How a panel is laid out by the theme in `ui.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PanelKind {
+    /// A list of choices in a column at the left, with the focused row's
+    /// `value` shown as its description (start and pause menus).
+    #[default]
+    Menu,
+    /// A centred two-column table of settings (controls).
+    Table,
+    /// A centred report: the first `info_rows` rows are read-only
+    /// `label: value` lines, the rest are action buttons (debrief).
+    Report {
+        /// Number of read-only rows before the actions.
+        info_rows: usize,
+    },
+}
+
+/// A value shown as a slider next to a table row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UiSlider {
+    /// Text after the slider, e.g. `"6%"`.
+    pub text: String,
+    /// Position along the track in thousandths (0..=1000).
+    pub permille: u16,
+}
+
+impl UiSlider {
+    /// Position along the track, 0..=1.
+    pub fn fraction(&self) -> f32 {
+        (f32::from(self.permille) / 1000.0).clamp(0.0, 1.0)
+    }
+}
+
 /// One selectable or informational row inside a centered modal panel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UiRow {
     /// Left column label (e.g. action name or menu item).
     pub label: String,
@@ -27,10 +60,12 @@ pub struct UiRow {
     pub selected: bool,
     /// Highlighted in amber (e.g. listening for a key press or warning).
     pub accent: bool,
+    /// Optional slider drawn after the value (tables only).
+    pub slider: Option<UiSlider>,
 }
 
 /// Centered modal panel (start menu, pause menu, controls rebinding, debrief).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UiPanel {
     /// Panel title.
     pub title: String,
@@ -42,6 +77,10 @@ pub struct UiPanel {
     pub footer: Vec<String>,
     /// Whether to dim the background scene behind the panel.
     pub dim_background: bool,
+    /// Layout used by the theme.
+    pub kind: PanelKind,
+    /// Tabbed sections for tables: `(first row index, name)`, in order.
+    pub sections: Vec<(usize, String)>,
 }
 
 /// Top-left / top-center transient status banner (mission objectives, radio callouts).

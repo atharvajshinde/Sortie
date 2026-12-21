@@ -151,6 +151,7 @@ impl MenuUi {
                         value: m.desc.briefing.clone(),
                         selected: self.selected == i,
                         accent: false,
+                        ..UiRow::default()
                     });
                 }
                 let base = missions.len();
@@ -159,18 +160,21 @@ impl MenuUi {
                     value: "AIRBORNE F-16C OVER OWENS VALLEY & MT. WHITNEY".to_owned(),
                     selected: self.selected == base,
                     accent: false,
+                    ..UiRow::default()
                 });
                 rows.push(UiRow {
                     label: "CONTROLS & CALIBRATION".to_owned(),
                     value: "REBIND KEYBOARD, MOUSE, GAMEPAD & HOTAS [F2]".to_owned(),
                     selected: self.selected == base + 1,
                     accent: false,
+                    ..UiRow::default()
                 });
                 rows.push(UiRow {
                     label: "QUIT SORTIE".to_owned(),
                     value: "EXIT TO DESKTOP".to_owned(),
                     selected: self.selected == base + 2,
                     accent: false,
+                    ..UiRow::default()
                 });
                 Some(UiPanel {
                     title: "SORTIE - MODERN JET COMBAT SIMULATOR".to_owned(),
@@ -180,6 +184,7 @@ impl MenuUi {
                         "UP/DOWN SELECT | ENTER LAUNCH | F2 CONTROLS | ESC QUIT".to_owned(),
                     ],
                     dim_background: true,
+                    ..UiPanel::default()
                 })
             }
             MenuScreen::Pause => {
@@ -201,6 +206,7 @@ impl MenuUi {
                         value: val.to_owned(),
                         selected: self.selected == i,
                         accent: false,
+                        ..UiRow::default()
                     })
                     .collect();
                 Some(UiPanel {
@@ -209,6 +215,7 @@ impl MenuUi {
                     rows,
                     footer: vec!["UP/DOWN SELECT | ENTER CONFIRM | ESC RESUME".to_owned()],
                     dim_background: true,
+                    ..UiPanel::default()
                 })
             }
             MenuScreen::Debrief => {
@@ -236,12 +243,14 @@ impl MenuUi {
                             .unwrap_or_else(|| "SORTIE ENDED".to_owned()),
                         selected: false,
                         accent: !won,
+                        ..UiRow::default()
                     },
                     UiRow {
                         label: "FLIGHT TIME".to_owned(),
                         value: format!("{:.1} S", world.sim_time_s),
                         selected: false,
                         accent: false,
+                        ..UiRow::default()
                     },
                     UiRow {
                         label: "AIR-TO-AIR KILLS / HITS".to_owned(),
@@ -251,18 +260,21 @@ impl MenuUi {
                         ),
                         selected: false,
                         accent: false,
+                        ..UiRow::default()
                     },
                     UiRow {
                         label: "ORDNANCE EXPENDED".to_owned(),
                         value: format!("{}x 20MM  |  {}x AIM-9M", rounds_used, aim9_used),
                         selected: false,
                         accent: false,
+                        ..UiRow::default()
                     },
                     UiRow {
                         label: "FUEL / AIRFRAME".to_owned(),
                         value: format!("{:.0} KG  |  {}", p.state.fuel_kg, status_str),
                         selected: false,
                         accent: false,
+                        ..UiRow::default()
                     },
                 ];
 
@@ -277,6 +289,7 @@ impl MenuUi {
                         value: val.to_owned(),
                         selected: self.selected == i,
                         accent: false,
+                        ..UiRow::default()
                     });
                 }
 
@@ -290,6 +303,7 @@ impl MenuUi {
                     rows,
                     footer: vec!["UP/DOWN SELECT | ENTER CONFIRM | ESC MAIN MENU".to_owned()],
                     dim_background: true,
+                    ..UiPanel::default()
                 })
             }
         }
