@@ -51,6 +51,7 @@ pub struct Renderer {
     sky_cube_key: Option<SkyCubeKey>,
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
+    clouds: Option<crate::clouds::CloudLayer>,
     aircraft_pass: AircraftPass,
     cockpit_pass: CockpitPass,
     hero_aircraft: Option<AircraftGpu>,
@@ -89,6 +90,7 @@ impl Renderer {
             sky_cube_key: None,
             terrain_pass,
             terrain_gpu: None,
+            clouds: None,
             aircraft_pass,
             cockpit_pass,
             hero_aircraft: None,
@@ -110,6 +112,7 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
+        self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
         self.tier = tier;
         self.sky_cube_key = None;
         self.gl.check_errors("terrain upload")?;
@@ -263,8 +266,18 @@ impl Renderer {
         if scene.show_terrain
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
-            self.terrain_pass
-                .draw(&self.gl, terrain_gpu, scene, view_proj, &self.sky_cube)?;
+            if let Some(clouds) = &mut self.clouds {
+                clouds.prepare(&self.gl, scene)?;
+            }
+            let cloud_shadow = self.clouds.as_ref().and_then(|c| c.shadow());
+            self.terrain_pass.draw_with_cloud_shadow(
+                &self.gl,
+                terrain_gpu,
+                scene,
+                view_proj,
+                &self.sky_cube,
+                cloud_shadow,
+            )?;
         }
 
         if let Some(instance) = &scene.test_mesh {
@@ -309,6 +322,11 @@ impl Renderer {
             plain_albedo,
             plain_y_m,
         )?;
+        if scene.show_terrain
+            && let Some(clouds) = &mut self.clouds
+        {
+            clouds.draw(&self.gl, scene, view_proj, self.tier)?;
+        }
         self.effects.draw(
             &self.gl,
             &scene.effects,
