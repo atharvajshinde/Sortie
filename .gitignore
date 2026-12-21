@@ -8,3 +8,10 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Reproducible offline asset pipeline staging directories
+/assets/raw/
+/assets/prepared/
+/assets/baked/
+__pycache__/
+*.pyc

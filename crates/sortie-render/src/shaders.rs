@@ -38,3 +38,26 @@ pub const TERRAIN_FRAG: &str = concat!(
 pub const OVERLAY_VERT: &str = include_str!("../../../data/shaders/overlay.vert");
 /// Overlay coverage x colour.
 pub const OVERLAY_FRAG: &str = include_str!("../../../data/shaders/overlay.frag");
+/// Textured aircraft / 3D cockpit (Medium/High lite-PBR path).
+pub const AIRCRAFT_VERT: &str = include_str!("../../../data/shaders/aircraft.vert");
+/// Textured aircraft / 3D cockpit lite-PBR + sky-cube reflection + aerial haze.
+pub const AIRCRAFT_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/aircraft.frag"),
+);
+/// Textured aircraft / 3D cockpit (Potato per-vertex lit path).
+pub const AIRCRAFT_POTATO_VERT: &str = include_str!("../../../data/shaders/aircraft_potato.vert");
+/// Textured aircraft / 3D cockpit Potato fragment shader.
+pub const AIRCRAFT_POTATO_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/aircraft_potato.frag"),
+);
+/// Additive afterburner plume cone.
+pub const AFTERBURNER_VERT: &str = include_str!("../../../data/shaders/afterburner.vert");
+/// Incandescent afterburner plasma with Mach shock diamonds.
+pub const AFTERBURNER_FRAG: &str = include_str!("../../../data/shaders/afterburner.frag");
+/// Potato-tier soft blob shadow decal.
+pub const BLOB_SHADOW_VERT: &str = include_str!("../../../data/shaders/blob_shadow.vert");
+/// Soft radial darkening mask for Potato blob shadows.
+pub const BLOB_SHADOW_FRAG: &str = include_str!("../../../data/shaders/blob_shadow.frag");

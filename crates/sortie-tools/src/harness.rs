@@ -1,5 +1,6 @@
 //! Headless rendering of verification scenes into an offscreen target.
 
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
 use sortie_render::scene::TestScene;
@@ -27,6 +28,9 @@ pub enum HarnessError {
     /// Terrain generation or loading failure.
     #[error(transparent)]
     Terrain(#[from] sortie_terrain::TerrainError),
+    /// Aircraft / cockpit `.glb` loading failure.
+    #[error(transparent)]
+    Asset(#[from] sortie_assets::AssetError),
     /// Data directory could not be located.
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
@@ -43,6 +47,8 @@ pub struct Harness {
     _sdl: sdl2::Sdl,
     width: u32,
     height: u32,
+    loaded_tier: Option<QualityTier>,
+    loaded_cockpit: bool,
 }
 
 impl std::fmt::Debug for Harness {
@@ -89,6 +95,8 @@ impl Harness {
             _sdl: sdl,
             width,
             height,
+            loaded_tier: None,
+            loaded_cockpit: false,
         })
     }
 
@@ -100,7 +108,9 @@ impl Harness {
 
     /// Renders `scene` at `time_s` and reads the image back.
     pub fn render(&mut self, scene: TestScene, time_s: f32) -> Result<RgbaImage, HarnessError> {
-        if scene.needs_terrain() && !self.renderer.has_terrain() {
+        let tier = scene.default_tier();
+        let tier_changed = self.loaded_tier != Some(tier);
+        if scene.needs_terrain() && (!self.renderer.has_terrain() || tier_changed) {
             let data_dir =
                 sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
             let sierra = data_dir.join("terrain/sierra");
@@ -110,17 +120,50 @@ impl Harness {
                 data_dir.join("terrain/vale")
             };
             let terrain = Terrain::load(&terrain_dir)?;
-            self.renderer.load_terrain(&terrain, QualityTier::Medium)?;
+            self.renderer.load_terrain(&terrain, tier)?;
         }
+        let need_ac = scene.needs_aircraft();
+        let need_cp = scene.needs_cockpit();
+        if (need_ac && (!self.renderer.has_aircraft() || tier_changed))
+            || (need_cp && (!self.loaded_cockpit || tier_changed))
+        {
+            let data_dir =
+                sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
+            let ac_dir = data_dir.join("aircraft/f16c");
+            let asset_tier = match tier {
+                QualityTier::Potato => AircraftAssetTier::Potato,
+                QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
+            };
+            let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
+            let cp = if need_cp {
+                Some(load_cockpit(&ac_dir, "f16c", asset_tier)?)
+            } else {
+                None
+            };
+            self.renderer.load_aircraft(&bundle, cp.as_ref(), tier)?;
+            self.loaded_cockpit = need_cp;
+        }
+        self.loaded_tier = Some(tier);
+        self.renderer.set_tier(tier);
+
         let frame = scene.frame(time_s, self.width, self.height);
-        // Bake sky environment cube before binding the capture target.
         self.renderer.prepare_sky_cube(&frame)?;
         let gl = self.renderer.gl().clone();
+        let _ = gl.take_stats();
         gl.bind_render_target(Some(&self.target));
         self.renderer.render(self.width, self.height, &frame)?;
+        let stats = gl.take_stats();
+        let tex_mb = gl.texture_bytes() as f64 / (1024.0 * 1024.0);
+        tracing::info!(
+            "scene `{}` ({}) — draws={} tris={} tex={:.2} MB",
+            scene.name(),
+            tier.name(),
+            stats.draw_calls,
+            stats.triangles,
+            tex_mb
+        );
         let image = gl.read_pixels_rgba(self.width, self.height)?;
         gl.bind_render_target(None);
-        // Keep the window's swap chain alive on drivers that expect it.
         self.window.swap();
         Ok(image)
     }

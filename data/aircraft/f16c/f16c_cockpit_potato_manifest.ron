@@ -1,0 +1,20 @@
+(
+    id: "f16c",
+    tier: "potato",
+    cockpit: true,
+    source_file: "/home/atharva/Projects/Sortie/assets/prepared/f16c/f16c_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f16c_cockpit_potato.glb",
+            triangles: 34455,
+            vertices: 45487,
+            acmr_before: 1.918,
+            acmr_after: 1.376,
+            overdraw_after: 1.075,
+            fetch_ratio_after: 1.003,
+            file_bytes: 2090976,
+            content_hash: "5fc939b84d53a36e",
+        ),
+    ],
+)

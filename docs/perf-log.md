@@ -102,3 +102,52 @@ Observations:
   pixels, bringing `lit-mesh` on llvmpipe down to 7.86 ms (121 fps).
 - **GL 3.1 vs GLES 3.0 agreement on Sierra Range (1280×720):** max channel
   difference 1/255, mean 0.026, 0.000% outliers.
+
+## M4: CC-BY aircraft & 3D cockpit integration (`sortie-assets`, `sortie-render`) (2026-12-21)
+
+Scenes over real-world **Sierra Range** with baked `meshopt` F-16C Block 50
+(`data/aircraft/f16c/`, CC-BY 4.0):
+
+- `aircraft-chase`: single F-16C (LOD0 29,215 tris, animated flaperons /
+  stabilators / rudder, additive Mach-diamond afterburner plume) + HUD +
+  profiler overlay.
+- `aircraft-cockpit`: first-person 3D F-16C cockpit (`f16c_cockpit_*.glb`,
+  34,455 tris, anchored at `eye_point_cockpit`, animated stick/throttle/pedals,
+  live CPU-rasterised `mfd_L`/`mfd_R`/`rwr`/`ded` avionics, translucent
+  `hud_combiner` with collimated HUD) + profiler overlay.
+- `aircraft-formation`: **16 F-16Cs on Potato tier** (`1×LOD0 + 1×LOD1 +
+  7×LOD2 + 7×LOD3`, `LOD2`/`LOD3` merged into 1 static draw call per aircraft,
+  shared `1024²` texture atlas = 5.33 MB for all 16 jets) + Sierra Range +
+  profiler overlay.
+
+1280×720, `vsync=false`, `glFinish` per frame, 60 frames on Mesa llvmpipe:
+
+| Renderer | API / scene / tier | frame_cost mean | p99 | fps (serialised) | Draws | Tris | Texture |
+|----------|--------------------|-----------------|-----|------------------|-------|------|---------|
+| llvmpipe (256-bit) | GL 4.6 / `aircraft-formation` Potato (16 jets) | 46.65 ms | 58.87 ms | 21.0 | 75 | 146 729 | 33.46 MB |
+| llvmpipe (256-bit) | GLES 3.2 / `aircraft-formation` Potato (16 jets) | 44.62 ms | 64.31 ms | 21.9 | 75 | 146 737 | 33.46 MB |
+| llvmpipe (256-bit) | GL 4.6 / `aircraft-chase` Potato | 51.45 ms | 57.32 ms | 19.4 | 47 | 125 216 | 33.46 MB |
+| llvmpipe (256-bit) | GL 4.6 / `aircraft-cockpit` Potato | 69.46 ms | 76.25 ms | 13.9 | 58 | 149 988 | 38.99 MB |
+| llvmpipe (256-bit) | GL 4.6 / `aircraft-chase` Medium | 124.06 ms | 195.40 ms | 8.1 | 62 | 159 792 | 134.81 MB |
+| llvmpipe (256-bit) | GL 4.6 / `aircraft-cockpit` Medium | 186.17 ms | 207.71 ms | 5.3 | 79 | 198 004 | 161.67 MB |
+
+GL 3.1 vs GLES 3.0 agreement on llvmpipe (1280×720):
+
+| Scene | Max channel diff | Mean channel diff | Outliers (> 8/255) |
+|-------|------------------|-------------------|--------------------|
+| `aircraft-chase` (Medium) | 2 / 255 | 0.017 | 0.000% |
+| `aircraft-cockpit` (Medium) | 3 / 255 | 0.010 | 0.000% |
+| `aircraft-formation` (Potato, 16 jets) | 1 / 255 | 0.008 | 0.000% |
+
+Observations:
+
+- **16-aircraft Potato budget strictly met on both GL 3.1 and GLES 3.0:**
+  75 draw calls (budget ≤ 150), 146.7 k triangles (budget ≤ 150 k), and
+  33.46 MB total texture VRAM including terrain (budget ≤ 128 MB; all 16
+  F-16Cs share one 5.33 MB `1024²` sRGB atlas).
+- **Static batching of far LODs (`LOD2`/`LOD3`) pays off:** merging rest-pose
+  nodes by material cuts distant jets to 1 draw call each, keeping 16 active
+  jets + terrain + sky + overlay under half the Potato draw-call ceiling.
+- **Potato vertex-lit shader vs Medium lite-PBR:** ~2.4× faster on software
+  llvmpipe (`51.5 ms` vs `124.1 ms` in `aircraft-chase`) while preserving
+  identical warm-key/cool-fill palette and aerial haze.

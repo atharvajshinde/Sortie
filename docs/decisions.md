@@ -186,6 +186,13 @@ section. Format: **ID: decision.** Reason. (Milestone)
   `hud_combiner`/`mfd_L`/`mfd_R`/`rwr`/`ded` display quads and
   `eye_point_cockpit` empty for M5 live glass-cockpit rendering). (M2,
   implemented in M4)
+- **D-053: `sortie-assets` runtime `.glb` loader with zero new dependencies.**
+  Loads baked multi-LOD external aircraft bundles (`lod0..lod3`, decoding
+  embedded PNGs once on `lod0` via `png` 0.18 and sharing GPU textures across
+  all LODs and instances) and `cockpit_<tier>.glb`, extracting §6.2 empties and
+  3D display quads (`hud_combiner`, `mfd_L`, `mfd_R`, `rwr`, `ded`) under
+  `#![forbid(unsafe_code)]`. `LOD2`/`LOD3` merge rest-pose nodes by material
+  into 1 draw call per distant aircraft on upload. (M4)
 
 ## Networking
 
@@ -304,11 +311,11 @@ Each crate added to the workspace, with its justification.
 | `thiserror` 2 | all libs | Locked convention for library error types. |
 | `tracing` 0.1 | all | Locked convention for logs. |
 | `tracing-subscriber` 0.3 (`fmt`, `env-filter`, `ansi`) | core | Formats `tracing` output and reads `RUST_LOG`; default features trimmed. |
-| `png` 0.18 | render | Reads and writes screenshots and golden images for the visual-verification loop. Pure Rust, small; `image` would pull many unused codecs. (Moved from app to render in M1, where capture now lives.) |
-| `serde` 1 (`derive`) | terrain (later sim, assets) | Locked decision (data files via `serde`). |
-| `ron` 0.12 | terrain | Locked decision for human-edited data files (`terrain.ron`). |
-| `glam` 0.34 | render (later sim, app) | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
-| `gltf` 1.4 (`utils`, `names`, `extras`) | tools (later assets) | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
+| `png` 0.18 | render, terrain, assets | Reads and writes screenshots/goldens and decodes embedded PNG textures in baked `.glb` bundles. Pure Rust, small; `image` would pull many unused codecs. |
+| `serde` 1 (`derive`) | terrain, sim, tools | Locked decision (data files via `serde`). |
+| `ron` 0.12 | terrain, sim, tools | Locked decision for human-edited data files (`terrain.ron`, `aircraft.ron`, bake manifests). |
+| `glam` 0.34 | render, sim, assets, app, tools | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
+| `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
 | `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 

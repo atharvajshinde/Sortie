@@ -238,6 +238,62 @@ impl Texture2d {
         storage_bytes(self.width, self.height, self.format, self.mipmapped)
     }
 
+    /// Replaces a rectangular subregion of level 0 without reallocating GPU
+    /// storage (used for live cockpit avionics panels).
+    pub fn update_sub_image(
+        &self,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Result<(), GlError> {
+        let right = x.checked_add(width).filter(|&r| r <= self.width);
+        let bottom = y.checked_add(height).filter(|&b| b <= self.height);
+        if right.is_none() || bottom.is_none() {
+            return Err(GlError::OutOfRange {
+                what: "texture sub-image bounds",
+                value: u64::from(x.saturating_add(width).max(y.saturating_add(height))),
+            });
+        }
+        let expected = width as usize * height as usize * self.format.bytes_per_texel();
+        if data.len() != expected {
+            return Err(GlError::SizeMismatch {
+                what: "texture sub-image data",
+                expected,
+                actual: data.len(),
+            });
+        }
+        let x_gl = to_gl_i32("sub-image x", x as usize)?;
+        let y_gl = to_gl_i32("sub-image y", y as usize)?;
+        let w_gl = to_gl_i32("sub-image width", width as usize)?;
+        let h_gl = to_gl_i32("sub-image height", height as usize)?;
+        let (_, format) = self.format.gl_formats();
+        self.bind(0)?;
+        let gl = self.gl.raw();
+        // SAFETY: (current) (owned) `self.raw` is live and bound to unit 0;
+        // bounds and exact byte length are validated above; UNPACK_ALIGNMENT=1
+        // guarantees tightly packed rows with no unpack buffer bound.
+        unsafe {
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.tex_sub_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                x_gl,
+                y_gl,
+                w_gl,
+                h_gl,
+                format,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(data)),
+            );
+            if self.mipmapped {
+                gl.generate_mipmap(glow::TEXTURE_2D);
+            }
+        }
+        Ok(())
+    }
+
     /// Binds the texture to texture unit `unit` (0-based, below
     /// [`crate::MAX_TEXTURE_UNITS`]).
     pub fn bind(&self, unit: u32) -> Result<(), GlError> {

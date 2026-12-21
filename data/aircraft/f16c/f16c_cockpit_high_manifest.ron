@@ -1,0 +1,20 @@
+(
+    id: "f16c",
+    tier: "high",
+    cockpit: true,
+    source_file: "/home/atharva/Projects/Sortie/assets/prepared/f16c/f16c_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f16c_cockpit_high.glb",
+            triangles: 34455,
+            vertices: 45486,
+            acmr_before: 1.918,
+            acmr_after: 1.376,
+            overdraw_after: 1.075,
+            fetch_ratio_after: 1.003,
+            file_bytes: 3059588,
+            content_hash: "f482022b1925a7ad",
+        ),
+    ],
+)

@@ -291,40 +291,160 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 
     // 9. Bottom-Right Controls Legend (toggle with H).
     if h.show_help {
-        let hx = w - 332.0;
-        let hy = ht - 92.0;
-        overlay.rect(hx - 6.0, hy - 6.0, 322.0, 82.0, HUD_BG);
-        overlay.shadowed_text(
-            hx,
-            hy,
-            scale,
-            HUD_DIM,
-            HUD_SHADOW,
-            "W/S PITCH  A/D ROLL  Q/E YAW",
-        );
-        overlay.shadowed_text(
-            hx,
-            hy + 16.0,
-            scale,
-            HUD_DIM,
-            HUD_SHADOW,
-            "SHIFT/CTRL THROTTLE (+AB>75%)",
-        );
-        overlay.shadowed_text(
-            hx,
-            hy + 32.0,
-            scale,
-            HUD_DIM,
-            HUD_SHADOW,
-            "G GEAR  B AIRBRAKE  SPC BRAKE",
-        );
-        overlay.shadowed_text(
-            hx,
-            hy + 48.0,
-            scale,
-            HUD_DIM,
-            HUD_SHADOW,
-            "V VIEW F FLCS R AIR T RWY H HELP",
-        );
+        draw_help_box(overlay, w, ht, scale);
     }
+}
+
+/// Draws collimated cockpit HUD symbology aligned strictly inside the projected
+/// 3D `hud_combiner` pixel rect `[min_x, min_y, max_x, max_y]`.
+pub fn draw_cockpit_hud(
+    overlay: &mut Overlay,
+    width: u32,
+    height: u32,
+    h: &HudState,
+    rect: [f32; 4],
+    boresight_screen_xy: [f32; 2],
+) {
+    let [x0, y0, x1, y1] = rect;
+    let pad = 6.0;
+    let lx0 = x0 + pad;
+    let ly0 = y0 + pad;
+    let lx1 = x1 - pad;
+    let ly1 = y1 - pad;
+    if lx1 - lx0 < 40.0 || ly1 - ly0 < 40.0 {
+        draw_hud(overlay, width, height, h);
+        return;
+    }
+
+    let cx = boresight_screen_xy[0];
+    let cy = boresight_screen_xy[1];
+    let px_per_rad = (height as f32 * 0.5) / (h.vertical_fov_rad * 0.5).tan().max(0.1);
+    let inside = |x: f32, y: f32| x >= lx0 && x <= lx1 && y >= ly0 && y <= ly1;
+
+    // 1. Boresight gun cross.
+    if inside(cx, cy) {
+        overlay.rect(cx - 7.0, cy - 1.0, 5.0, 2.0, HUD_GREEN);
+        overlay.rect(cx + 2.0, cy - 1.0, 5.0, 2.0, HUD_GREEN);
+        overlay.rect(cx - 1.0, cy - 7.0, 2.0, 5.0, HUD_GREEN);
+        overlay.rect(cx - 1.0, cy + 2.0, 2.0, 5.0, HUD_GREEN);
+    }
+
+    // 2. Flight path marker (velocity vector).
+    let fpm_x = (cx + h.beta_rad * px_per_rad).clamp(lx0 + 12.0, lx1 - 12.0);
+    let fpm_y = (cy + h.alpha_rad * px_per_rad).clamp(ly0 + 12.0, ly1 - 12.0);
+    overlay.rect(fpm_x - 5.0, fpm_y - 5.0, 10.0, 2.0, HUD_GREEN);
+    overlay.rect(fpm_x - 5.0, fpm_y + 3.0, 10.0, 2.0, HUD_GREEN);
+    overlay.rect(fpm_x - 5.0, fpm_y - 5.0, 2.0, 10.0, HUD_GREEN);
+    overlay.rect(fpm_x + 3.0, fpm_y - 5.0, 2.0, 10.0, HUD_GREEN);
+    overlay.rect(fpm_x - 12.0, fpm_y - 1.0, 7.0, 2.0, HUD_GREEN);
+    overlay.rect(fpm_x + 5.0, fpm_y - 1.0, 7.0, 2.0, HUD_GREEN);
+    overlay.rect(fpm_x - 1.0, fpm_y - 10.0, 2.0, 5.0, HUD_GREEN);
+
+    // 3. Horizon line & pitch ladder inside the combiner glass.
+    let (sr, cr) = (-h.roll_rad).sin_cos();
+    let max_half = (lx1 - lx0) * 0.34;
+    for deg in [-20, -10, 0, 10, 20] {
+        let dy_local = (h.pitch_rad - (deg as f32).to_radians()) * px_per_rad;
+        let steps = if deg == 0 { 16 } else { 8 };
+        let span = if deg == 0 { max_half } else { max_half * 0.62 };
+        let color = if deg == 0 { HUD_GREEN } else { HUD_DIM };
+        for side in [-1.0_f32, 1.0_f32] {
+            for s in 0..steps {
+                let frac = s as f32 / (steps - 1).max(1) as f32;
+                let lx = side * (16.0 + frac * (span - 16.0).max(0.0));
+                let sx = cx + lx * cr - dy_local * sr;
+                let sy = cy + lx * sr + dy_local * cr;
+                if inside(sx, sy) {
+                    overlay.rect(sx - 1.0, sy - 1.0, 2.0, 2.0, color);
+                }
+            }
+        }
+    }
+
+    // 4. Compact combiner readouts: heading top, airspeed left, altitude right, Mach/G bottom.
+    let mid_x = 0.5 * (lx0 + lx1);
+    let mid_y = 0.5 * (ly0 + ly1);
+    overlay.shadowed_text(
+        mid_x - 18.0,
+        ly0 + 2.0,
+        1,
+        HUD_GREEN,
+        HUD_SHADOW,
+        &format!("{:03.0}", h.heading_deg.rem_euclid(360.0)),
+    );
+    overlay.shadowed_text(
+        lx0 + 2.0,
+        mid_y - 4.0,
+        1,
+        HUD_GREEN,
+        HUD_SHADOW,
+        &format!("{:3.0}", h.cas_kt.clamp(0.0, 999.0)),
+    );
+    overlay.shadowed_text(
+        (lx1 - 32.0).max(lx0 + 2.0),
+        mid_y - 4.0,
+        1,
+        HUD_GREEN,
+        HUD_SHADOW,
+        &format!("{:4.0}", h.altitude_m.clamp(0.0, 9999.0)),
+    );
+    overlay.shadowed_text(
+        lx0 + 2.0,
+        (ly1 - 12.0).max(ly0 + 2.0),
+        1,
+        HUD_GREEN,
+        HUD_SHADOW,
+        &format!("M{:4.2}", h.mach),
+    );
+    overlay.shadowed_text(
+        (lx1 - 36.0).max(lx0 + 2.0),
+        (ly1 - 12.0).max(ly0 + 2.0),
+        1,
+        if h.nz_g > 7.5 { HUD_WARN } else { HUD_GREEN },
+        HUD_SHADOW,
+        &format!("{:+3.1}G", h.nz_g),
+    );
+
+    if h.show_help {
+        let scale = (height as f32 / 720.0).clamp(1.0, 2.0).round() as u32;
+        draw_help_box(overlay, width as f32, height as f32, scale);
+    }
+}
+
+fn draw_help_box(overlay: &mut Overlay, w: f32, ht: f32, scale: u32) {
+    let hx = w - 332.0;
+    let hy = ht - 92.0;
+    overlay.rect(hx - 6.0, hy - 6.0, 322.0, 82.0, HUD_BG);
+    overlay.shadowed_text(
+        hx,
+        hy,
+        scale,
+        HUD_DIM,
+        HUD_SHADOW,
+        "W/S PITCH  A/D ROLL  Q/E YAW",
+    );
+    overlay.shadowed_text(
+        hx,
+        hy + 16.0,
+        scale,
+        HUD_DIM,
+        HUD_SHADOW,
+        "SHIFT/CTRL THROTTLE (+AB>75%)",
+    );
+    overlay.shadowed_text(
+        hx,
+        hy + 32.0,
+        scale,
+        HUD_DIM,
+        HUD_SHADOW,
+        "G GEAR  B AIRBRAKE  SPC BRAKE",
+    );
+    overlay.shadowed_text(
+        hx,
+        hy + 48.0,
+        scale,
+        HUD_DIM,
+        HUD_SHADOW,
+        "V VIEW F FLCS R AIR T RWY H HELP",
+    );
 }

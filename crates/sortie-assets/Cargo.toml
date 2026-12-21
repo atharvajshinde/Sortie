@@ -1,0 +1,18 @@
+[package]
+name = "sortie-assets"
+description = "Sortie runtime asset loader: glTF 2.0 .glb aircraft/cockpit bundles, embedded textures, and §6.2 node hierarchies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+gltf.workspace = true
+png.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

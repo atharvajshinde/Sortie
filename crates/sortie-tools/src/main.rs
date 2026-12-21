@@ -89,7 +89,7 @@ fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
     let tol = Tolerance::CROSS_DRIVER;
     let label = harness.label();
     let mut all_ok = true;
-    for scene in sortie_render::scene::TestScene::ALL {
+    for scene in sortie_render::scene::TestScene::GOLDEN_BASE {
         let actual = harness.render(scene, a.render.time_s)?;
         let golden_path = a.golden_dir.join(format!("{}.png", scene.name()));
         if a.update {

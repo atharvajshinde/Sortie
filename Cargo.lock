@@ -478,11 +478,23 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "sdl2",
+ "sortie-assets",
  "sortie-core",
  "sortie-gl",
  "sortie-render",
  "sortie-sim",
  "sortie-terrain",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "sortie-assets"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "gltf",
+ "png",
  "thiserror",
  "tracing",
 ]
@@ -512,6 +524,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "png",
+ "sortie-assets",
  "sortie-core",
  "sortie-gl",
  "sortie-terrain",
@@ -555,6 +568,7 @@ dependencies = [
  "sdl2",
  "serde",
  "serde_json",
+ "sortie-assets",
  "sortie-core",
  "sortie-gl",
  "sortie-render",

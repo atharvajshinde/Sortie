@@ -12,6 +12,7 @@ name = "sortie-tools"
 path = "src/main.rs"
 
 [dependencies]
+sortie-assets.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-render.workspace = true

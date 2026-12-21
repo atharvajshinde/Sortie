@@ -180,7 +180,21 @@ impl FontAtlas {
         }
     }
 
-    /// UV rectangle of the glyph for `ch`; characters outside printable
+    /// Returns `true` when glyph pixel `(x, y)` (within `0..GLYPH_WIDTH`,
+    /// `0..GLYPH_HEIGHT`) is inked for `ch`.
+    pub fn glyph_inked(&self, ch: char, x: u32, y: u32) -> bool {
+        if x >= GLYPH_WIDTH || y >= GLYPH_HEIGHT {
+            return false;
+        }
+        let index = match ch {
+            ' '..='~' => ch as u32 - ' ' as u32,
+            _ => '?' as u32 - ' ' as u32,
+        };
+        let (cx, cy) = cell_origin(index);
+        self.pixels[((cy + y) * self.width + (cx + x)) as usize] != 0
+    }
+
+    /// Texture coordinates of the glyph for `ch`; characters outside printable
     /// ASCII render as `?`.
     pub fn glyph_uv(&self, ch: char) -> UvRect {
         let index = match ch {

@@ -83,6 +83,26 @@ Critique history:
   tier levels (Potato 42 draws / 100 k tris / 28.1 MB, 0.08 m max border gap).
   All peaks solid, water reflections clean, GL 3.1 vs GLES 3.0 agree within
   1/255 (mean 0.026). Accepted for M2.
+- M4 pass 1 (F-16C external, 3D cockpit & 16-jet Potato formation): integrated
+  CC-BY `meshopt`-baked F-16C and 3D cockpit (`sortie-assets`, `AircraftPass`).
+  Visual inspection caught three real defects: (1) `nozzle_center_0` sat 1.41 m
+  aft of the real fuselage nozzle exit, detaching the afterburner plume; (2)
+  large flaperon deflection about the un-centered split origin created a small
+  wing-edge seam gap; (3) `cockpit_tub` panel backing occluded the left edge of
+  `mfd_R` and `hud_combiner` glass was too milky (`alpha 0.22`), while the
+  16-jet Potato scene hit 169.7 k tris (over 150 k).
+- M4 pass 2: resolved nozzle exit anchor from aft `fuselage` vertices, hinged
+  control surfaces around their mesh chord bounds, offset `mfd_L/R`/`rwr`/`ded`
+  2.6 cm clear of panel bezels, lightened `hud_combiner` glass (`alpha 0.09`),
+  added subtle cool cockpit bounce fill, and framed a sweeping 16-jet echelon.
+  All cockpit displays read cleanly, wing seams vanished, and plumes attached to
+  the nozzle — but the dorsal tail root pulled the nozzle Y-center ~0.4 m high,
+  and 16-jet Potato sat at 159.8 k tris.
+- M4 pass 3: narrowed nozzle-lip vertex filter to the aftmost 15 cm ring to
+  center the plume dead-on `(0.005, -0.438, -5.974)` inside the titanium
+  nozzle, and tuned the 16-jet Potato spread (`1×LOD0 + 1×LOD1 + 7×LOD2 +
+  7×LOD3`) to 75 draws / 146.7 k tris / 33.46 MB textures. GL 3.1 vs GLES 3.0
+  agree within 1–3/255 (mean ≤ 0.017, 0.000% outliers). Accepted for M4.
 
 Desert, Mountain/Alpine, Maritime/Island and Winter palettes arrive with their
 theatres (M8).

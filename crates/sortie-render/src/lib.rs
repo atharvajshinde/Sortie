@@ -7,9 +7,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aircraft;
 pub mod atmosphere;
 pub mod camera;
 pub mod capture;
+pub mod cockpit_displays;
 pub mod color;
 pub mod font;
 pub mod hud;

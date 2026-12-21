@@ -49,6 +49,8 @@ pub enum BlendMode {
     Opaque,
     /// Straight (non-premultiplied) alpha: `src*a + dst*(1-a)`.
     Alpha,
+    /// Additive glow (afterburner plumes, muzzle flashes): `src*a + dst`.
+    Additive,
 }
 
 /// Depth test and write configuration (`GL_LEQUAL` when testing).
@@ -167,6 +169,15 @@ impl Gl {
                         glow::ONE_MINUS_SRC_ALPHA,
                         glow::ONE,
                         glow::ONE_MINUS_SRC_ALPHA,
+                    );
+                }
+                BlendMode::Additive => {
+                    self.raw().enable(glow::BLEND);
+                    self.raw().blend_func_separate(
+                        glow::SRC_ALPHA,
+                        glow::ONE,
+                        glow::ZERO,
+                        glow::ONE,
                     );
                 }
             }

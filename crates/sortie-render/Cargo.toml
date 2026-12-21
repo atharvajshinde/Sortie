@@ -8,6 +8,7 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+sortie-assets.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
 sortie-terrain.workspace = true

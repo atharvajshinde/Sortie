@@ -17,17 +17,20 @@ use glam::{DVec3, Vec3};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::joystick::Joystick;
 use sdl2::keyboard::{Keycode, Scancode};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
 use sortie_gl::{GlWindow, WindowConfig, WindowError};
+use sortie_render::QualityTier;
 use sortie_render::Renderer;
+use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::camera::{CameraBasis, direction};
 use sortie_render::capture;
 use sortie_render::hud::HudState;
-use sortie_render::lit::MeshInstance;
 use sortie_render::profiler::ProfilerSummary;
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
+use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_terrain::Terrain;
@@ -50,6 +53,8 @@ enum AppError {
     Terrain(#[from] sortie_terrain::TerrainError),
     #[error(transparent)]
     Sim(#[from] sortie_sim::SimError),
+    #[error(transparent)]
+    Asset(#[from] sortie_assets::AssetError),
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
 }
@@ -154,8 +159,10 @@ impl FreeCamera {
             palette: SkyPalette::SIERRA_MORNING,
             show_terrain: true,
             test_mesh: None,
-            fighter_proxy: None,
+            aircraft: Vec::new(),
+            cockpit: None,
             hud: None,
+            time_s: 0.0,
         }
     }
 }
@@ -172,10 +179,18 @@ struct FlightSession {
     smooth_roll: f64,
     smooth_yaw: f64,
     chase_pos_m: DVec3,
+    eye_point_local: Vec3,
+    time_s: f32,
 }
 
 impl FlightSession {
-    fn new(spec: AircraftSpec, terrain: &Terrain, start_on_runway: bool, free_fly: bool) -> Self {
+    fn new(
+        spec: AircraftSpec,
+        terrain: &Terrain,
+        eye_point_local: Vec3,
+        start_on_runway: bool,
+        free_fly: bool,
+    ) -> Self {
         let state = if start_on_runway {
             spawn_on_airfield(&spec, terrain)
         } else {
@@ -206,6 +221,8 @@ impl FlightSession {
             smooth_roll: 0.0,
             smooth_yaw: 0.0,
             chase_pos_m,
+            eye_point_local,
+            time_s: 0.0,
         }
     }
 
@@ -313,6 +330,7 @@ impl FlightSession {
     }
 
     fn step_sim(&mut self, terrain: &Terrain, frame_dt_s: f64) {
+        self.time_s += frame_dt_s.min(0.1) as f32;
         self.accumulator_s = (self.accumulator_s + frame_dt_s.min(0.1)).min(0.1);
         let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
         let mut steps = 0;
@@ -370,21 +388,34 @@ impl FlightSession {
         let jet_pos = self.state.render_pos_m();
         let jet_rot = frames::sim_quat_to_render_gltf(self.state.att);
         let (right, up, forward) = frames::sim_quat_to_render_basis(self.state.att);
+        let anim = to_render_anim(&self.state.animation_state(&self.spec));
+        let agl_m = Some(self.state.agl_m as f32);
 
         match self.camera_mode {
             CameraMode::CockpitHud => {
-                // Eye point sits inside the F-16C bubble canopy looking straight through the HUD.
-                let eye = jet_pos
-                    + DVec3::new(
-                        f64::from(forward[0]),
-                        f64::from(forward[1]),
-                        f64::from(forward[2]),
-                    ) * 3.1
-                    + DVec3::new(f64::from(up[0]), f64::from(up[1]), f64::from(up[2])) * 0.95;
+                // Anchor camera directly at the F-16C `eye_point_cockpit` empty,
+                // looking slightly downward (-8 deg) at 66 deg VFOV so the HUD combiner,
+                // horizon, backup gauges, MFDs, RWR, DED and HOTAS frame cleanly.
+                let eye = jet_pos + (jet_rot * self.eye_point_local).as_dvec3();
+                let cockpit_fov = 66f32.to_radians();
+                let head_pitch = -8f32.to_radians();
+                let (sh, ch) = head_pitch.sin_cos();
+                let fwd_v = Vec3::from(forward);
+                let up_v = Vec3::from(up);
+                let look_fwd = (fwd_v * ch + up_v * sh).normalize();
+                let look_up = (up_v * ch - fwd_v * sh).normalize();
+                let cockpit_hud = HudState {
+                    vertical_fov_rad: cockpit_fov,
+                    ..hud
+                };
                 Scene {
                     view: SkyView {
-                        camera: CameraBasis { right, up, forward },
-                        vertical_fov_rad: fov,
+                        camera: CameraBasis {
+                            right,
+                            up: look_up.to_array(),
+                            forward: look_fwd.to_array(),
+                        },
+                        vertical_fov_rad: cockpit_fov,
                         aspect,
                         camera_altitude_m: eye.y as f32,
                         sun_dir,
@@ -393,8 +424,20 @@ impl FlightSession {
                     palette: SkyPalette::SIERRA_MORNING,
                     show_terrain: true,
                     test_mesh: None,
-                    fighter_proxy: None,
-                    hud: Some(hud),
+                    aircraft: Vec::new(),
+                    cockpit: Some(CockpitInstance {
+                        rotation: jet_rot,
+                        controls: CockpitControls {
+                            stick_pitch: self.inputs.pitch as f32,
+                            stick_roll: self.inputs.roll as f32,
+                            yaw: self.inputs.yaw as f32,
+                            throttle: self.inputs.throttle as f32,
+                            canopy_open: anim.canopy_open,
+                        },
+                        hud: cockpit_hud,
+                    }),
+                    hud: None,
+                    time_s: self.time_s,
                 }
             }
             CameraMode::Chase => {
@@ -437,26 +480,67 @@ impl FlightSession {
                     palette: SkyPalette::SIERRA_MORNING,
                     show_terrain: true,
                     test_mesh: None,
-                    fighter_proxy: Some(MeshInstance {
+                    aircraft: vec![AircraftInstance {
                         position_rel_m: (jet_pos - self.chase_pos_m).as_vec3(),
                         rotation: jet_rot,
-                    }),
+                        anim,
+                        forced_lod: None,
+                        agl_m,
+                    }],
+                    cockpit: None,
                     hud: Some(hud),
+                    time_s: self.time_s,
                 }
             }
             CameraMode::FreeFly => {
                 let mut sc = free_cam.scene(width, height);
                 let rel = (jet_pos - sc.camera_pos_m).as_vec3();
                 if rel.length() < 30_000.0 {
-                    sc.fighter_proxy = Some(MeshInstance {
-                        position_rel_m: Vec3::new(rel.x, rel.y, rel.z),
+                    sc.aircraft.push(AircraftInstance {
+                        position_rel_m: rel,
                         rotation: jet_rot,
+                        anim,
+                        forced_lod: None,
+                        agl_m,
                     });
                 }
                 sc.hud = Some(hud);
+                sc.time_s = self.time_s;
                 sc
             }
         }
+    }
+}
+
+fn to_render_anim(a: &AircraftAnimationState) -> AircraftAnim {
+    AircraftAnim {
+        flaperon_l_rad: a.flaperon_l_rad,
+        flaperon_r_rad: a.flaperon_r_rad,
+        lef_l_rad: a.lef_l_rad,
+        lef_r_rad: a.lef_r_rad,
+        stabilator_l_rad: a.stabilator_l_rad,
+        stabilator_r_rad: a.stabilator_r_rad,
+        rudder_rad: a.rudder_rad,
+        airbrake_l_rad: a.airbrake_l_rad,
+        airbrake_r_rad: a.airbrake_r_rad,
+        gear_nose_deploy: a.gear_nose_deploy,
+        gear_nose_steer_rad: a.gear_nose_steer_rad,
+        gear_nose_compress_m: a.gear_nose_compress_m,
+        gear_main_l_deploy: a.gear_main_l_deploy,
+        gear_main_l_compress_m: a.gear_main_l_compress_m,
+        gear_main_r_deploy: a.gear_main_r_deploy,
+        gear_main_r_compress_m: a.gear_main_r_compress_m,
+        canopy_open: a.canopy_open,
+        nozzle_open: a.nozzle_open,
+        afterburner_plume: a.afterburner_plume,
+        tailhook_deploy: a.tailhook_deploy,
+    }
+}
+
+fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
+    match tier {
+        QualityTier::Potato => AircraftAssetTier::Potato,
+        QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
     }
 }
 
@@ -549,14 +633,16 @@ fn run(opts: &Options) -> Result<(), AppError> {
 
     let flight_mode = opts.scene.is_none();
     let needs_terrain = flight_mode || opts.scene.is_some_and(|s| s.needs_terrain());
+    let needs_aircraft = flight_mode || opts.scene.is_some_and(|s| s.needs_aircraft());
+    let needs_cockpit = flight_mode || opts.scene.is_some_and(|s| s.needs_cockpit());
 
-    let data_dir = if needs_terrain {
+    let data_dir = if needs_terrain || needs_aircraft || needs_cockpit {
         Some(sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir)?)
     } else {
         None
     };
 
-    let terrain = if let Some(dir) = &data_dir {
+    let terrain = if needs_terrain && let Some(dir) = &data_dir {
         let sierra = dir.join("terrain/sierra");
         let terrain_dir = if sierra.join("terrain.ron").is_file() {
             sierra
@@ -570,12 +656,36 @@ fn run(opts: &Options) -> Result<(), AppError> {
         None
     };
 
+    let eye_point_local = if (needs_aircraft || needs_cockpit)
+        && let Some(dir) = &data_dir
+    {
+        let ac_dir = dir.join("aircraft/f16c");
+        let asset_tier = aircraft_asset_tier(opts.tier);
+        let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
+        let eye = bundle.lods[0].empties.eye_point_cockpit;
+        let cockpit = if needs_cockpit {
+            Some(load_cockpit(&ac_dir, "f16c", asset_tier)?)
+        } else {
+            None
+        };
+        renderer.load_aircraft(&bundle, cockpit.as_ref(), opts.tier)?;
+        eye
+    } else {
+        Vec3::new(0.0, 0.814, 3.313)
+    };
+
     let mut flight = if flight_mode {
         let dir = data_dir.as_ref().ok_or(AppError::MissingDataDir)?;
         let t = terrain.as_ref().ok_or(AppError::MissingDataDir)?;
         let spec = AircraftSpec::load(&dir.join("aircraft/f16c/aircraft.ron"))?;
         tracing::info!("loaded aircraft `{}`", spec.name);
-        Some(FlightSession::new(spec, t, opts.runway, opts.free_fly))
+        Some(FlightSession::new(
+            spec,
+            t,
+            eye_point_local,
+            opts.runway,
+            opts.free_fly,
+        ))
     } else {
         None
     };

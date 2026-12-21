@@ -1,8 +1,11 @@
 //! Frame orchestration.
 
+use glam::Vec3;
+use sortie_assets::{AircraftExternalBundle, ModelAsset};
 use sortie_gl::{CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
+use crate::aircraft::{AircraftGpu, AircraftPass, CockpitGpu};
 use crate::atmosphere::QualityTier;
 use crate::hud;
 use crate::lit::{LitPass, view_projection};
@@ -43,9 +46,12 @@ pub struct Renderer {
     sky_cube_key: Option<SkyCubeKey>,
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
+    aircraft_pass: AircraftPass,
+    hero_aircraft: Option<AircraftGpu>,
+    hero_cockpit: Option<CockpitGpu>,
+    tier: QualityTier,
     lit: LitPass,
     test_mesh: GpuMesh,
-    fighter_proxy: GpuMesh,
     overlay: Overlay,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
@@ -58,12 +64,12 @@ impl Renderer {
         let sky = SkyPass::new(&gl)?;
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
         let terrain_pass = TerrainPass::new(&gl)?;
+        let aircraft_pass = AircraftPass::new(&gl)?;
         let lit = LitPass::new(&gl)?;
         let test_mesh = GpuMesh::upload(
             &gl,
             &MeshData::livery_torus(1.0, 0.35, TEST_TORUS_RINGS, TEST_TORUS_SIDES),
         )?;
-        let fighter_proxy = GpuMesh::upload(&gl, &MeshData::fighter_proxy())?;
         let overlay = Overlay::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
@@ -74,9 +80,12 @@ impl Renderer {
             sky_cube_key: None,
             terrain_pass,
             terrain_gpu: None,
+            aircraft_pass,
+            hero_aircraft: None,
+            hero_cockpit: None,
+            tier: QualityTier::Medium,
             lit,
             test_mesh,
-            fighter_proxy,
             overlay,
             profiler,
         })
@@ -90,14 +99,74 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
+        self.tier = tier;
         self.sky_cube_key = None;
         self.gl.check_errors("terrain upload")?;
         Ok(())
     }
 
+    /// Uploads the external multi-LOD aircraft bundle and optional 3D cockpit.
+    pub fn load_aircraft(
+        &mut self,
+        bundle: &AircraftExternalBundle,
+        cockpit: Option<&ModelAsset>,
+        tier: QualityTier,
+    ) -> Result<(), RenderError> {
+        let gpu = AircraftGpu::upload(&self.gl, bundle, tier)?;
+        tracing::info!(
+            "uploaded aircraft `{}` ({}) — shared textures {:.2} MB",
+            gpu.id,
+            tier.name(),
+            gpu.texture_bytes() as f64 / (1024.0 * 1024.0)
+        );
+        self.hero_aircraft = Some(gpu);
+        if let Some(cp) = cockpit {
+            let cp_gpu = CockpitGpu::upload(&self.gl, cp, &bundle.id, tier)?;
+            tracing::info!(
+                "uploaded cockpit `{}` ({}) — textures {:.2} MB",
+                cp_gpu.id,
+                tier.name(),
+                cp_gpu.texture_bytes() as f64 / (1024.0 * 1024.0)
+            );
+            self.hero_cockpit = Some(cp_gpu);
+        } else {
+            self.hero_cockpit = None;
+        }
+        self.tier = tier;
+        self.gl.check_errors("aircraft upload")?;
+        Ok(())
+    }
+
+    /// Sets the active rendering quality tier.
+    pub fn set_tier(&mut self, tier: QualityTier) {
+        self.tier = tier;
+    }
+
+    /// Active rendering quality tier.
+    pub fn tier(&self) -> QualityTier {
+        self.tier
+    }
+
     /// True if a terrain map is currently loaded on the GPU.
     pub fn has_terrain(&self) -> bool {
         self.terrain_gpu.is_some()
+    }
+
+    /// True if an external aircraft bundle is loaded.
+    pub fn has_aircraft(&self) -> bool {
+        self.hero_aircraft.is_some()
+    }
+
+    /// True if a 3D cockpit model is loaded.
+    pub fn has_cockpit(&self) -> bool {
+        self.hero_cockpit.is_some()
+    }
+
+    /// Shared GPU texture bytes held by the active aircraft (excluding cockpit).
+    pub fn aircraft_texture_bytes(&self) -> usize {
+        self.hero_aircraft
+            .as_ref()
+            .map_or(0, AircraftGpu::texture_bytes)
     }
 
     /// The GL handle.
@@ -110,12 +179,7 @@ impl Renderer {
         self.profiler.record_frame(cpu, interval, &self.gl);
     }
 
-    /// Renders one frame into the currently bound framebuffer of `width` x
-    /// `height` pixels. The caller presents or reads it back afterwards.
-    ///
-    /// Note: if the caller had a non-default framebuffer bound (e.g. an
-    /// offscreen capture target) and the sky cubemap needs rebaking on this
-    /// frame, call [`Self::prepare_sky_cube`] before binding the target.
+    /// Bakes the 64² sky environment cubemap if sun/palette/terrain changed.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
@@ -155,8 +219,8 @@ impl Renderer {
 
         let view_proj = view_projection(&scene.view);
 
-        // Draw opaque terrain and meshes BEFORE the sky so early-Z skips
-        // shading full-screen sky pixels covered by the ground or aircraft.
+        // Draw opaque terrain, meshes, aircraft, and opaque cockpit BEFORE the sky
+        // so early-Z skips shading sky pixels covered by solid geometry.
         if scene.show_terrain
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
@@ -164,7 +228,7 @@ impl Renderer {
                 .draw(&self.gl, terrain_gpu, scene, view_proj, &self.sky_cube)?;
         }
 
-        if scene.test_mesh.is_some() || scene.fighter_proxy.is_some() {
+        if let Some(instance) = &scene.test_mesh {
             self.lit.begin(
                 &self.gl,
                 &scene.view,
@@ -172,12 +236,40 @@ impl Renderer {
                 plain_albedo,
                 view_proj,
             );
-            if let Some(instance) = &scene.test_mesh {
-                self.lit.draw(&self.gl, &self.test_mesh, instance)?;
-            }
-            if let Some(instance) = &scene.fighter_proxy {
-                self.lit.draw(&self.gl, &self.fighter_proxy, instance)?;
-            }
+            self.lit.draw(&self.gl, &self.test_mesh, instance)?;
+        }
+
+        if !scene.aircraft.is_empty()
+            && let Some(ac) = &self.hero_aircraft
+        {
+            self.aircraft_pass.draw_external(
+                &self.gl,
+                ac,
+                &scene.aircraft,
+                self.tier,
+                &scene.view,
+                &scene.palette,
+                plain_albedo,
+                view_proj,
+                &self.sky_cube,
+                scene.time_s,
+            )?;
+        }
+
+        if let Some(cp_inst) = &scene.cockpit
+            && let Some(cp_gpu) = &mut self.hero_cockpit
+        {
+            self.aircraft_pass.draw_cockpit_opaque(
+                &self.gl,
+                cp_gpu,
+                cp_inst,
+                self.tier,
+                &scene.view,
+                &scene.palette,
+                plain_albedo,
+                view_proj,
+                &self.sky_cube,
+            )?;
         }
 
         self.sky.draw(
@@ -188,8 +280,47 @@ impl Renderer {
             plain_y_m,
         )?;
 
+        let mut combiner_proj = None;
+        if let Some(cp_inst) = &scene.cockpit
+            && let Some(cp_gpu) = &self.hero_cockpit
+        {
+            self.aircraft_pass.draw_cockpit_glass(
+                &self.gl,
+                cp_gpu,
+                cp_inst,
+                self.tier,
+                &scene.view,
+                &scene.palette,
+                plain_albedo,
+                view_proj,
+                &self.sky_cube,
+            )?;
+            let boresight_rel = cp_inst.rotation * (Vec3::Z * 100.0);
+            let clip = view_proj * boresight_rel.extend(1.0);
+            if clip.w > 0.01
+                && let Some(rect) =
+                    cp_gpu.project_hud_combiner_rect(view_proj, cp_inst.rotation, width, height)
+            {
+                let ndc = clip.truncate() / clip.w;
+                let bx = (ndc.x * 0.5 + 0.5) * width as f32;
+                let by = (0.5 - ndc.y * 0.5) * height as f32;
+                combiner_proj = Some((rect, [bx, by]));
+            }
+        }
+
         self.overlay.clear();
-        if let Some(hud_state) = &scene.hud {
+        if let Some((rect, boresight)) = combiner_proj
+            && let Some(cp_inst) = &scene.cockpit
+        {
+            hud::draw_cockpit_hud(
+                &mut self.overlay,
+                width,
+                height,
+                &cp_inst.hud,
+                rect,
+                boresight,
+            );
+        } else if let Some(hud_state) = &scene.hud {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
         }
         self.profiler.draw(&mut self.overlay, height);

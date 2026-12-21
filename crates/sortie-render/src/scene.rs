@@ -6,15 +6,17 @@
 
 use std::f32::consts::PI;
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DMat3, DQuat, DVec3, Quat, Vec3};
 
+use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
+use crate::atmosphere::QualityTier;
 use crate::camera::{CameraBasis, direction};
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::sky::{SkyPalette, SkyView};
 
 /// Everything the renderer needs for one frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     /// Camera, projection and sun.
     pub view: SkyView,
@@ -28,10 +30,28 @@ pub struct Scene {
     pub show_terrain: bool,
     /// The lit test object, when shown.
     pub test_mesh: Option<MeshInstance>,
-    /// Temporary modern fighter proxy mesh instance (Chase View).
-    pub fighter_proxy: Option<MeshInstance>,
-    /// Optional fighter Head-Up Display telemetry.
+    /// External glTF aircraft instances (camera-relative).
+    pub aircraft: Vec<AircraftInstance>,
+    /// First-person 3D cockpit anchored at `eye_point_cockpit`.
+    pub cockpit: Option<CockpitInstance>,
+    /// Optional fighter Head-Up Display telemetry (external/chase views).
     pub hud: Option<HudState>,
+    /// Simulation time in seconds (drives subtle afterburner flicker).
+    pub time_s: f32,
+}
+
+/// Converts heading (0 = `-Z`), pitch (+up), roll (+right wing down) into
+/// canonical glTF orientation (`+Z` nose, `+Y` up, `+X` left wing).
+fn gltf_quat_from_hpr(heading_rad: f32, pitch_rad: f32, roll_rad: f32) -> Quat {
+    let basis = CameraBasis::from_heading_pitch(heading_rad, pitch_rad);
+    let fwd = Vec3::from(basis.forward);
+    let right0 = Vec3::from(basis.right);
+    let up0 = Vec3::from(basis.up);
+    let (sr, cr) = roll_rad.sin_cos();
+    let right = right0 * cr - up0 * sr;
+    let up = up0 * cr + right0 * sr;
+    let m = DMat3::from_cols((-right).as_dvec3(), up.as_dvec3(), fwd.as_dvec3());
+    DQuat::from_mat3(&m).normalize().as_quat()
 }
 
 /// Built-in scenes used to verify the renderer.
@@ -41,14 +61,29 @@ pub enum TestScene {
     Sky,
     /// A lit, rotating two-tone torus in front of the sky (M1 acceptance).
     LitMesh,
-    /// Flythrough over The Vale: 40 km terrain, river valley, uplands, water
-    /// reflection and aerial perspective (M2 acceptance).
+    /// Flythrough over Sierra Range (M2 acceptance).
     Terrain,
+    /// Baked F-16C external chase view over Sierra Range with afterburner (M4).
+    AircraftChase,
+    /// Baked 3D F-16C cockpit POV anchored at `eye_point_cockpit` (M4).
+    AircraftCockpit,
+    /// 16-aircraft Potato formation stress test spanning LOD0..LOD3 (M4).
+    AircraftFormation,
 }
 
 impl TestScene {
-    /// Every scene, in harness order.
-    pub const ALL: [Self; 3] = [Self::Sky, Self::LitMesh, Self::Terrain];
+    /// Original M0/M1/M2 golden-image baseline scenes.
+    pub const GOLDEN_BASE: [Self; 3] = [Self::Sky, Self::LitMesh, Self::Terrain];
+
+    /// Every verification scene, in harness order.
+    pub const ALL: [Self; 6] = [
+        Self::Sky,
+        Self::LitMesh,
+        Self::Terrain,
+        Self::AircraftChase,
+        Self::AircraftCockpit,
+        Self::AircraftFormation,
+    ];
 
     /// Stable name used on the command line and in golden-image file names.
     pub fn name(self) -> &'static str {
@@ -56,12 +91,36 @@ impl TestScene {
             Self::Sky => "sky",
             Self::LitMesh => "lit-mesh",
             Self::Terrain => "terrain",
+            Self::AircraftChase => "aircraft-chase",
+            Self::AircraftCockpit => "aircraft-cockpit",
+            Self::AircraftFormation => "aircraft-formation",
         }
     }
 
     /// True if this scene requires a loaded terrain map.
     pub fn needs_terrain(self) -> bool {
-        matches!(self, Self::Terrain)
+        matches!(
+            self,
+            Self::Terrain | Self::AircraftChase | Self::AircraftCockpit | Self::AircraftFormation
+        )
+    }
+
+    /// True if this scene requires the baked F-16C external aircraft bundle.
+    pub fn needs_aircraft(self) -> bool {
+        matches!(self, Self::AircraftChase | Self::AircraftFormation)
+    }
+
+    /// True if this scene requires the baked 3D F-16C cockpit.
+    pub fn needs_cockpit(self) -> bool {
+        matches!(self, Self::AircraftCockpit)
+    }
+
+    /// Recommended quality tier when capturing this scene headlessly.
+    pub fn default_tier(self) -> QualityTier {
+        match self {
+            Self::AircraftFormation => QualityTier::Potato,
+            _ => QualityTier::Medium,
+        }
     }
 
     /// Looks a scene up by [`TestScene::name`].
@@ -72,8 +131,8 @@ impl TestScene {
     /// The frame at `time_s` seconds for a `width` x `height` viewport.
     pub fn frame(self, time_s: f32, width: u32, height: u32) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
-        // Late-morning sun off the right shoulder.
         let sun_dir = direction(32f32.to_radians(), 24f32.to_radians());
+        let sierra_sun = direction(118f32.to_radians(), 28f32.to_radians());
         match self {
             Self::Sky => Scene {
                 view: SkyView {
@@ -87,23 +146,18 @@ impl TestScene {
                 palette: SkyPalette::TEMPERATE_MORNING,
                 show_terrain: false,
                 test_mesh: None,
-                fighter_proxy: None,
+                aircraft: Vec::new(),
+                cockpit: None,
                 hud: None,
+                time_s,
             },
             Self::LitMesh => {
-                // Looking away from the sun, which stands over the camera's
-                // right shoulder: the classic three-quarter key for reading
-                // form, with the cooler anti-sun sky as the backdrop.
                 let camera = CameraBasis::from_heading_pitch(
                     (32f32 + 180.0 - 50.0).to_radians(),
                     -6f32.to_radians(),
                 );
                 let forward = Vec3::from(camera.forward);
-                // Tilted so the top, the hole and the pale underside band
-                // all show, spinning at about one turn every ten seconds.
                 let spin = Quat::from_rotation_y(time_s * 2.0 * PI / 10.0);
-                // Positive rotation about the camera's right axis leans the top
-                // towards the viewer (right x up points back at the camera).
                 let tilt = Quat::from_axis_angle(Vec3::from(camera.right), 22f32.to_radians());
                 Scene {
                     view: SkyView {
@@ -120,15 +174,13 @@ impl TestScene {
                         position_rel_m: forward * 6.0,
                         rotation: tilt * spin,
                     }),
-                    fighter_proxy: None,
+                    aircraft: Vec::new(),
+                    cockpit: None,
                     hud: None,
+                    time_s,
                 }
             }
             Self::Terrain => {
-                // Dramatic Owens Valley -> Eastern Sierra Nevada (Mt. Whitney 4,418 m)
-                // jet corridor vista: flying WNW at 210 m/s (~410 kt) from above
-                // Sierra Range AFB (RWY 16/34) straight towards the sunlit 4,400 m
-                // granite peaks and snow-dusted glacial cirques.
                 let heading_rad = 302f32.to_radians();
                 let pitch_rad = -5.5f32.to_radians();
                 let camera = CameraBasis::from_heading_pitch(heading_rad, pitch_rad);
@@ -139,8 +191,6 @@ impl TestScene {
                 let start_xz = glam::DVec2::new(12400.0, 11200.0);
                 let pos_xz = start_xz + dir_xz * (speed_mps * t);
                 let alt_m = 2050.0 + 90.0 * (t * 0.06).sin();
-                // Crisp morning sun from the ESE illuminating the sheer eastern Sierra wall.
-                let sierra_sun = direction(118f32.to_radians(), 28f32.to_radians());
                 Scene {
                     view: SkyView {
                         camera,
@@ -153,8 +203,229 @@ impl TestScene {
                     palette: SkyPalette::SIERRA_MORNING,
                     show_terrain: true,
                     test_mesh: None,
-                    fighter_proxy: None,
+                    aircraft: Vec::new(),
+                    cockpit: None,
                     hud: None,
+                    time_s,
+                }
+            }
+            Self::AircraftChase => {
+                // Hero F-16C banked slightly toward Mt. Whitney, lit by warm ESE morning sun,
+                // viewed from a crisp 3/4 rear-port chase angle showing tail markings, wing
+                // planform, exhaust nozzle and incandescent Mach-diamond afterburner plume.
+                let jet_hdg = 302f32.to_radians();
+                let jet_pitch = 4f32.to_radians();
+                let jet_roll = -18f32.to_radians();
+                let jet_rot = gltf_quat_from_hpr(jet_hdg, jet_pitch, jet_roll);
+                let jet_pos = DVec3::new(11800.0, 2380.0, 10600.0);
+                let cam_offset = jet_rot * Vec3::new(10.5, 4.2, -16.5);
+                let cam_pos = jet_pos + cam_offset.as_dvec3();
+                let look = jet_pos + (jet_rot * Vec3::new(0.0, 0.2, 2.0)).as_dvec3();
+                let fwd = (look - cam_pos).normalize();
+                let right = fwd.cross(DVec3::Y).normalize();
+                let up = right.cross(fwd).normalize();
+                let camera = CameraBasis {
+                    right: [right.x as f32, right.y as f32, right.z as f32],
+                    up: [up.x as f32, up.y as f32, up.z as f32],
+                    forward: [fwd.x as f32, fwd.y as f32, fwd.z as f32],
+                };
+                Scene {
+                    view: SkyView {
+                        camera,
+                        vertical_fov_rad: 50f32.to_radians(),
+                        aspect,
+                        camera_altitude_m: cam_pos.y as f32,
+                        sun_dir: sierra_sun,
+                    },
+                    camera_pos_m: cam_pos,
+                    palette: SkyPalette::SIERRA_MORNING,
+                    show_terrain: true,
+                    test_mesh: None,
+                    aircraft: vec![AircraftInstance {
+                        position_rel_m: (jet_pos - cam_pos).as_vec3(),
+                        rotation: jet_rot,
+                        anim: AircraftAnim {
+                            flaperon_l_rad: 4f32.to_radians(),
+                            flaperon_r_rad: -4f32.to_radians(),
+                            stabilator_l_rad: -4f32.to_radians(),
+                            stabilator_r_rad: -4f32.to_radians(),
+                            rudder_rad: 3f32.to_radians(),
+                            nozzle_open: 0.85,
+                            afterburner_plume: 0.90,
+                            ..AircraftAnim::default()
+                        },
+                        forced_lod: Some(0),
+                        agl_m: None,
+                    }],
+                    cockpit: None,
+                    hud: Some(HudState {
+                        heading_deg: 302.0,
+                        pitch_rad: jet_pitch,
+                        roll_rad: jet_roll,
+                        alpha_rad: 4.5f32.to_radians(),
+                        beta_rad: 0.0,
+                        cas_kt: 445.0,
+                        mach: 0.78,
+                        altitude_m: 2380.0,
+                        agl_m: 1210.0,
+                        climb_mps: 18.0,
+                        nz_g: 1.4,
+                        throttle: 0.96,
+                        afterburner: 0.92,
+                        fuel_kg: 2150.0,
+                        gear_deploy: 0.0,
+                        airbrake: 0.0,
+                        fbw_normal: true,
+                        crashed: false,
+                        vertical_fov_rad: 50f32.to_radians(),
+                        camera_label: "CHASE",
+                        show_help: false,
+                    }),
+                    time_s,
+                }
+            }
+            Self::AircraftCockpit => {
+                // First-person 3D cockpit POV pitched slightly down (-9 deg) at 68 deg VFOV
+                // so the HUD combiner, horizon, Mt. Whitney, glare shield, backup dials,
+                // both MFDs, RWR, DED, stick and throttle all frame cleanly.
+                let hdg = 302f32.to_radians();
+                let jet_pitch = 2f32.to_radians();
+                let jet_roll = 0.0;
+                let jet_rot = gltf_quat_from_hpr(hdg, jet_pitch, jet_roll);
+                let head_pitch = -9f32.to_radians();
+                let cam_basis = CameraBasis::from_heading_pitch(hdg, jet_pitch + head_pitch);
+                let alt_m = 2480.0;
+                let fov = 68f32.to_radians();
+                let hud = HudState {
+                    heading_deg: 302.0,
+                    pitch_rad: jet_pitch,
+                    roll_rad: jet_roll,
+                    alpha_rad: 3.8f32.to_radians(),
+                    beta_rad: 0.0,
+                    cas_kt: 462.0,
+                    mach: 0.81,
+                    altitude_m: alt_m as f32,
+                    agl_m: 1310.0,
+                    climb_mps: 12.0,
+                    nz_g: 1.0,
+                    throttle: 0.88,
+                    afterburner: 0.55,
+                    fuel_kg: 2040.0,
+                    gear_deploy: 0.0,
+                    airbrake: 0.0,
+                    fbw_normal: true,
+                    crashed: false,
+                    vertical_fov_rad: fov,
+                    camera_label: "COCKPIT",
+                    show_help: false,
+                };
+                Scene {
+                    view: SkyView {
+                        camera: cam_basis,
+                        vertical_fov_rad: fov,
+                        aspect,
+                        camera_altitude_m: alt_m as f32,
+                        sun_dir: sierra_sun,
+                    },
+                    camera_pos_m: DVec3::new(11800.0, alt_m, 10600.0),
+                    palette: SkyPalette::SIERRA_MORNING,
+                    show_terrain: true,
+                    test_mesh: None,
+                    aircraft: Vec::new(),
+                    cockpit: Some(CockpitInstance {
+                        rotation: jet_rot,
+                        controls: CockpitControls {
+                            stick_pitch: 0.25,
+                            stick_roll: -0.20,
+                            yaw: 0.05,
+                            throttle: 0.88,
+                            canopy_open: 0.0,
+                        },
+                        hud,
+                    }),
+                    hud: None,
+                    time_s,
+                }
+            }
+            Self::AircraftFormation => {
+                // 16 F-16Cs on Potato tier in a sweeping air-to-air echelon spread over
+                // Owens Valley: 1xLOD0 + 1xLOD1 + 7xLOD2 + 7xLOD3 (~52.9k aircraft tris),
+                // staying strictly inside Potato budgets (<=150 draws, <=150k tris, <=128 MB).
+                let hdg = 302f32.to_radians();
+                let pitch = 4f32.to_radians();
+                let jet_rot = gltf_quat_from_hpr(hdg, pitch, 0.0);
+                // Camera positioned slightly below & aft-port looking gently across Lead
+                // and flanking wingmen with the sunlit Sierra Nevada wall behind them.
+                let cam_pos = DVec3::new(12400.0, 2900.0, 11200.0);
+                let cam_fwd =
+                    (gltf_quat_from_hpr(hdg - 8f32.to_radians(), 14f32.to_radians(), 0.0)
+                        * Vec3::Z)
+                        .normalize();
+                let cam_right = cam_fwd.cross(Vec3::Y).normalize();
+                let cam_up = cam_right.cross(cam_fwd).normalize();
+                let camera = CameraBasis {
+                    right: cam_right.to_array(),
+                    up: cam_up.to_array(),
+                    forward: cam_fwd.to_array(),
+                };
+                // Offsets in aircraft-local (+X left, +Y up, +Z forward) from camera.
+                let slots: &[(f32, f32, f32, usize, f32)] = &[
+                    // Lead (LOD0 close, crisp 3/4 rear-port hero)
+                    (-5.0, 2.5, 24.0, 0, 0.85),
+                    // Close wingman (LOD1 medium)
+                    (-36.0, 17.0, 110.0, 1, 0.65),
+                    // Mid tactical diamond (LOD2)
+                    (28.0, 22.0, 145.0, 2, 0.65),
+                    (-78.0, 42.0, 240.0, 2, 0.45),
+                    (-18.0, 50.0, 260.0, 2, 0.45),
+                    (46.0, 46.0, 285.0, 2, 0.40),
+                    (-115.0, 68.0, 380.0, 2, 0.35),
+                    (-45.0, 76.0, 410.0, 2, 0.35),
+                    (65.0, 70.0, 430.0, 2, 0.35),
+                    // Distant high cover flights (LOD3)
+                    (-150.0, 118.0, 680.0, 3, 0.0),
+                    (-90.0, 126.0, 710.0, 3, 0.0),
+                    (-20.0, 130.0, 735.0, 3, 0.0),
+                    (45.0, 124.0, 760.0, 3, 0.0),
+                    (110.0, 116.0, 790.0, 3, 0.0),
+                    (-55.0, 155.0, 920.0, 3, 0.0),
+                    (20.0, 152.0, 945.0, 3, 0.0),
+                ];
+                let aircraft = slots
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(lx, ly, lz, lod, ab))| {
+                        let rel = jet_rot * Vec3::new(lx, ly, lz);
+                        let bank = ((i as f32 * 0.7).sin() * 6.0).to_radians();
+                        AircraftInstance {
+                            position_rel_m: rel,
+                            rotation: gltf_quat_from_hpr(hdg, pitch, bank),
+                            anim: AircraftAnim {
+                                nozzle_open: ab,
+                                afterburner_plume: ab,
+                                ..AircraftAnim::default()
+                            },
+                            forced_lod: Some(lod),
+                            agl_m: None,
+                        }
+                    })
+                    .collect();
+                Scene {
+                    view: SkyView {
+                        camera,
+                        vertical_fov_rad: 58f32.to_radians(),
+                        aspect,
+                        camera_altitude_m: cam_pos.y as f32,
+                        sun_dir: sierra_sun,
+                    },
+                    camera_pos_m: cam_pos,
+                    palette: SkyPalette::SIERRA_MORNING,
+                    show_terrain: true,
+                    test_mesh: None,
+                    aircraft,
+                    cockpit: None,
+                    hud: None,
+                    time_s,
                 }
             }
         }
@@ -180,5 +451,7 @@ mod tests {
             assert_eq!(a, s.frame(1.25, 640, 360));
             assert_ne!(a, s.frame(2.5, 640, 360));
         }
+        let form = TestScene::AircraftFormation.frame(2.0, 1280, 720);
+        assert_eq!(form.aircraft.len(), 16);
     }
 }

@@ -74,7 +74,7 @@ By default, launches directly into playable F-16C Block 50 flight over Sierra Ra
 
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
-  --scene <NAME>               Run a verification scene instead of flight: sky, lit-mesh, terrain
+  --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
   --tier <potato|medium|high>  Quality tier (default: medium)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
   --size <WxH>                 Window size in pixels (default: 1280x720)
