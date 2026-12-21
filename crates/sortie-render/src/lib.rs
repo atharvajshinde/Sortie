@@ -14,6 +14,7 @@ pub mod camera;
 pub mod capture;
 pub mod cockpit_displays;
 pub mod color;
+pub mod effects;
 pub mod font;
 pub mod hud;
 pub mod lit;

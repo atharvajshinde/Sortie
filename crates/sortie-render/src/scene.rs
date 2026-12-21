@@ -12,6 +12,7 @@ use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitIn
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
+use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::sky::{SkyPalette, SkyView};
@@ -38,6 +39,8 @@ pub struct Scene {
     pub cockpit: Option<CockpitInstance>,
     /// Optional fighter Head-Up Display telemetry (external/chase views).
     pub hud: Option<HudState>,
+    /// Batched 3D combat & flight effects (tracers, smoke, flares, explosions, contrails).
+    pub effects: EffectScene,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
@@ -153,6 +156,7 @@ impl TestScene {
                 aircraft: Vec::new(),
                 cockpit: None,
                 hud: None,
+                effects: EffectScene::default(),
                 ui_overlay: None,
                 time_s,
             },
@@ -182,6 +186,7 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
                     ui_overlay: None,
                     time_s,
                 }
@@ -212,6 +217,7 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
                     ui_overlay: None,
                     time_s,
                 }
@@ -289,6 +295,7 @@ impl TestScene {
                         show_help: false,
                         ..HudState::default()
                     }),
+                    effects: EffectScene::default(),
                     ui_overlay: None,
                     time_s,
                 }
@@ -364,6 +371,7 @@ impl TestScene {
                         },
                     }),
                     hud: None,
+                    effects: EffectScene::default(),
                     ui_overlay: None,
                     time_s,
                 }
@@ -446,6 +454,7 @@ impl TestScene {
                     aircraft,
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
                     ui_overlay: None,
                     time_s,
                 }

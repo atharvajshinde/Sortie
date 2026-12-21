@@ -11,6 +11,7 @@
 mod app_loop;
 mod cameras;
 mod cli;
+mod effects_sim;
 mod input;
 mod rebind_ui;
 mod session;

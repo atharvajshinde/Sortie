@@ -115,13 +115,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             } else {
                 CameraMode::Chase
             });
-        Some(FlightSession::new(
-            spec,
-            t,
-            eye_point_local,
-            opts.runway,
-            initial_camera,
-        ))
+        let mut session = FlightSession::new(spec, t, eye_point_local, opts.runway, initial_camera);
+        if opts.combat_demo {
+            session.setup_combat_demo();
+        }
+        Some(session)
     } else {
         None
     };
@@ -215,7 +213,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     fl.camera.apply_input(&actions, dt_s);
                     if fl.camera.mode == CameraMode::FreeFly && prev_cam_mode != CameraMode::FreeFly
                     {
-                        free_cam.pos_m = fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
+                        free_cam.pos_m =
+                            fl.world.player().state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
                     }
                     if actions.just_pressed(ButtonAction::ToggleFbw) {
                         fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
@@ -240,6 +239,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     } else {
                         fl.apply_action_frame(&actions);
                     }
+                }
+                if opts.combat_demo {
+                    fl.drive_combat_demo_frame(frame);
                 }
                 fl.step_sim(t, dt_s);
             }

@@ -486,6 +486,7 @@ impl FreeCamera {
             aircraft: Vec::new(),
             cockpit: None,
             hud: None,
+            effects: sortie_render::effects::EffectScene::default(),
             ui_overlay: None,
             time_s: 0.0,
         }

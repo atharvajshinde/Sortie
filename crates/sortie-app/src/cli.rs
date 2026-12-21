@@ -36,6 +36,8 @@ pub struct Options {
     pub camera: Option<String>,
     /// Open the Controls & Calibration overlay immediately on launch.
     pub open_controls: bool,
+    /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
+    pub combat_demo: bool,
 }
 
 impl Default for Options {
@@ -57,6 +59,7 @@ impl Default for Options {
             free_fly: false,
             camera: None,
             open_controls: false,
+            combat_demo: false,
         }
     }
 }
@@ -91,6 +94,7 @@ Options:
   --free-fly                   Start with free-fly camera controls enabled
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
+  --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --no-profiler                Start with the profiler panel hidden
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
@@ -158,6 +162,7 @@ where
                 }
             }
             "--open-controls" => opts.open_controls = true,
+            "--combat-demo" => opts.combat_demo = true,
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =
