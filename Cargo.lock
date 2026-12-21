@@ -378,6 +378,7 @@ dependencies = [
  "sortie-core",
  "sortie-gl",
  "sortie-render",
+ "sortie-sim",
  "sortie-terrain",
  "thiserror",
  "tracing",
@@ -411,6 +412,18 @@ dependencies = [
  "sortie-core",
  "sortie-gl",
  "sortie-terrain",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "sortie-sim"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "ron",
+ "serde",
+ "sortie-core",
  "thiserror",
  "tracing",
 ]

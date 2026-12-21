@@ -12,6 +12,7 @@ pub mod camera;
 pub mod capture;
 pub mod color;
 pub mod font;
+pub mod hud;
 pub mod lit;
 pub mod mesh;
 pub mod overlay;

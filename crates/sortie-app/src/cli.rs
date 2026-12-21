@@ -20,8 +20,10 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
     /// Print a timing summary to stdout on exit.
     pub bench: bool,
-    /// Scene to show.
-    pub scene: TestScene,
+    /// Explicit verification scene (`None` = playable F-16C flight mode!).
+    pub scene: Option<TestScene>,
+    /// Start parked on Sierra Range AFB Runway 34 instead of airborne.
+    pub runway: bool,
     /// Rendering quality tier.
     pub tier: QualityTier,
     /// Start with the profiler panel hidden.
@@ -43,7 +45,8 @@ impl Default for Options {
             frames: None,
             screenshot: None,
             bench: false,
-            scene: TestScene::Terrain,
+            scene: None,
+            runway: false,
             tier: QualityTier::Medium,
             no_profiler: false,
             time_s: None,
@@ -67,15 +70,18 @@ pub const DEFAULT_SCREENSHOT_FRAMES: u64 = 60;
 pub const USAGE: &str = "\
 Usage: sortie [OPTIONS]
 
+By default, launches directly into playable F-16C Block 50 flight over Sierra Range!
+
 Options:
+  --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
+  --scene <NAME>               Run a verification scene instead of flight: sky, lit-mesh, terrain
+  --tier <potato|medium|high>  Quality tier (default: medium)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
   --size <WxH>                 Window size in pixels (default: 1280x720)
   --fullscreen                 Borderless fullscreen at desktop resolution
   --no-vsync                   Do not wait for vertical sync
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
-  --scene <NAME>               Scene to show: sky, lit-mesh, terrain (default: terrain)
-  --tier <potato|medium|high>  Quality tier (default: medium)
   --free-fly                   Start with free-fly camera controls enabled
   --no-profiler                Start with the profiler panel hidden
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
@@ -83,9 +89,13 @@ Options:
   -h, --help                   Show this help
   -V, --version                Show the version
 
-Keys: Esc quits, F3 toggles the profiler, WASD + Arrows + Space/C free-fly over terrain (Shift = fast).
-Environment: RUST_LOG sets log filtering; LIBGL_ALWAYS_SOFTWARE=1 forces Mesa llvmpipe;
-SDL_VIDEODRIVER=offscreen renders without a window (EGL).";
+Flight Keys:
+  W/S or Up/Down   Pitch nose down / up       A/D or Left/Right   Roll left / right
+  Q / E            Rudder / nosewheel steer   Shift / Ctrl (=/-)  Throttle up / down (AB > 75%)
+  G                Toggle Landing Gear        B                   Toggle Airbrake
+  Space            Wheel Brakes               F                   Toggle FLCS Normal / Direct Law
+  V                Cycle View (Chase/HUD/Free) R / T              Reset Airborne / Runway 34 Takeoff
+  H                Toggle HUD Controls Help   F3                  Toggle Profiler    Esc   Quit";
 
 /// Parses arguments (without the program name).
 pub fn parse<I>(args: I) -> Result<Command, String>
@@ -117,6 +127,7 @@ where
             }
             "--fullscreen" => opts.fullscreen = true,
             "--no-vsync" => opts.vsync = false,
+            "--runway" => opts.runway = true,
             "--frames" => {
                 let v = value("--frames")?;
                 let n: u64 = v
@@ -134,7 +145,7 @@ where
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =
-                    TestScene::from_name(&v).ok_or_else(|| format!("unknown scene `{v}`"))?;
+                    Some(TestScene::from_name(&v).ok_or_else(|| format!("unknown scene `{v}`"))?);
             }
             "--tier" => {
                 let v = value("--tier")?;
@@ -203,13 +214,14 @@ mod tests {
             "--tier",
             "potato",
             "--free-fly",
+            "--runway",
             "--time",
             "2.5",
         ])
         .expect("valid");
-        assert_eq!(o.scene, TestScene::Sky);
+        assert_eq!(o.scene, Some(TestScene::Sky));
         assert_eq!(o.tier, QualityTier::Potato);
-        assert!(o.free_fly);
+        assert!(o.free_fly && o.runway);
         assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
         assert_eq!((o.width, o.height), (800, 600));

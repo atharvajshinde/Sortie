@@ -4,6 +4,7 @@ use sortie_gl::{CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
 use crate::atmosphere::QualityTier;
+use crate::hud;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
 use crate::overlay::Overlay;
@@ -44,6 +45,7 @@ pub struct Renderer {
     terrain_gpu: Option<TerrainGpu>,
     lit: LitPass,
     test_mesh: GpuMesh,
+    fighter_proxy: GpuMesh,
     overlay: Overlay,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
@@ -61,6 +63,7 @@ impl Renderer {
             &gl,
             &MeshData::livery_torus(1.0, 0.35, TEST_TORUS_RINGS, TEST_TORUS_SIDES),
         )?;
+        let fighter_proxy = GpuMesh::upload(&gl, &MeshData::fighter_proxy())?;
         let overlay = Overlay::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
@@ -73,6 +76,7 @@ impl Renderer {
             terrain_gpu: None,
             lit,
             test_mesh,
+            fighter_proxy,
             overlay,
             profiler,
         })
@@ -160,7 +164,7 @@ impl Renderer {
                 .draw(&self.gl, terrain_gpu, scene, view_proj, &self.sky_cube)?;
         }
 
-        if let Some(instance) = &scene.test_mesh {
+        if scene.test_mesh.is_some() || scene.fighter_proxy.is_some() {
             self.lit.begin(
                 &self.gl,
                 &scene.view,
@@ -168,7 +172,12 @@ impl Renderer {
                 plain_albedo,
                 view_proj,
             );
-            self.lit.draw(&self.gl, &self.test_mesh, instance)?;
+            if let Some(instance) = &scene.test_mesh {
+                self.lit.draw(&self.gl, &self.test_mesh, instance)?;
+            }
+            if let Some(instance) = &scene.fighter_proxy {
+                self.lit.draw(&self.gl, &self.fighter_proxy, instance)?;
+            }
         }
 
         self.sky.draw(
@@ -180,6 +189,9 @@ impl Renderer {
         )?;
 
         self.overlay.clear();
+        if let Some(hud_state) = &scene.hud {
+            hud::draw_hud(&mut self.overlay, width, height, hud_state);
+        }
         self.profiler.draw(&mut self.overlay, height);
         self.overlay.draw(&self.gl, width, height)?;
         self.profiler.end_gpu_frame();

@@ -1,0 +1,577 @@
+//! 6-DOF modern tactical jet rigid body, state, inputs and 120 Hz integrator.
+
+use std::path::Path;
+
+use glam::{DQuat, DVec3};
+use serde::{Deserialize, Serialize};
+
+use crate::aero::{self, AeroOutput, AeroSpec, SurfaceDeflections, SurfaceHealth};
+use crate::animation::AircraftAnimationState;
+use crate::atmosphere::AtmosphereSample;
+use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
+use crate::gear::{self, GearSpec, GearState};
+use crate::propulsion::{EngineSpec, EngineState};
+use crate::{GRAVITY_MPS2, SimError, frames};
+
+/// Mass and principal moments of inertia specification.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MassSpec {
+    /// Empty operating mass in kg (airframe + pilot + fluids, no fuel/stores).
+    pub empty_mass_kg: f64,
+    /// Maximum internal fuel capacity in kg.
+    pub max_internal_fuel_kg: f64,
+    /// Default air-to-air combat stores + ammo mass in kg (e.g. 2x AIM-9 + 511 rds 20mm).
+    pub default_stores_mass_kg: f64,
+    /// Principal moments of inertia `[Ixx, Iyy, Izz]` at reference combat weight, in kg·m^2.
+    pub inertia_kg_m2: [f64; 3],
+    /// Reference mass in kg corresponding to `inertia_kg_m2` (inertia scales linearly with mass).
+    pub inertia_ref_mass_kg: f64,
+    /// Data source citation.
+    pub source: String,
+    /// True if inertia values are scaled/estimated from a closely related variant.
+    pub estimated: bool,
+}
+
+/// Pilot and airframe structural limits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LimitsSpec {
+    /// Structural positive G limit (e.g. `9.0` G).
+    pub max_g_pos: f64,
+    /// Structural negative G limit (e.g. `-3.0` G).
+    pub max_g_neg: f64,
+    /// Maximum operational calibrated airspeed in m/s (e.g. `411.5` m/s = 800 KCAS).
+    pub vne_cas_mps: f64,
+    /// Maximum operational Mach number (e.g. `2.05`).
+    pub mach_limit: f64,
+}
+
+/// Published performance targets checked by the automated flight-test runner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PerformanceTargets {
+    /// Max level speed at sea level (full AB, combat weight) in m/s.
+    pub max_speed_sl_mps: f64,
+    /// Max level speed at 12,000 m (full AB, combat weight) in m/s.
+    pub max_speed_12km_mps: f64,
+    /// Initial sea-level climb rate (full AB, combat weight) in m/s.
+    pub climb_rate_sl_mps: f64,
+    /// Clean 1 G minimum controllable speed at AoA limit (sea level) in m/s.
+    pub stall_speed_clean_sl_mps: f64,
+    /// Sea-level takeoff ground roll (full AB, combat weight) in metres.
+    pub takeoff_roll_sl_m: f64,
+    /// Published data source citation.
+    pub source: String,
+}
+
+/// Complete data-driven specification of one modern fighter aircraft, loaded
+/// from `data/aircraft/<id>/aircraft.ron`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AircraftSpec {
+    /// Short identifier (e.g. `"f16c"`).
+    pub id: String,
+    /// Display name (e.g. `"F-16C Fighting Falcon (Block 50)"`).
+    pub name: String,
+    /// Primary published references used to author this file.
+    pub sources: Vec<String>,
+    /// Mass and inertia.
+    pub mass: MassSpec,
+    /// Aerodynamics.
+    pub aero: AeroSpec,
+    /// Turbofan propulsion.
+    pub engine: EngineSpec,
+    /// Fly-by-wire flight control system.
+    pub fbw: FbwSpec,
+    /// Tricycle landing gear.
+    pub gear: GearSpec,
+    /// Structural and speed limits.
+    pub limits: LimitsSpec,
+    /// Automated flight-test validation targets.
+    pub targets: PerformanceTargets,
+}
+
+impl AircraftSpec {
+    /// Loads and validates an aircraft specification from a RON file.
+    pub fn load(path: &Path) -> Result<Self, SimError> {
+        let text = std::fs::read_to_string(path).map_err(|source| SimError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&text, path)
+    }
+
+    /// Parses and validates an aircraft specification from RON text.
+    pub fn parse(text: &str, path: &Path) -> Result<Self, SimError> {
+        let spec: Self = ron::from_str(text).map_err(|e| SimError::Parse {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        spec.validate().map_err(SimError::Invalid)?;
+        Ok(spec)
+    }
+
+    /// Validates physical invariants across every subsystem.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mass.empty_mass_kg <= 500.0 || self.mass.max_internal_fuel_kg <= 100.0 {
+            return Err("invalid mass specification".to_owned());
+        }
+        if self.mass.inertia_kg_m2.iter().any(|&i| i <= 100.0) {
+            return Err("moments of inertia must be positive".to_owned());
+        }
+        self.aero.validate()?;
+        self.engine.validate()?;
+        Ok(())
+    }
+
+    /// Standard air-to-air combat mass (50% internal fuel + default A/A stores).
+    pub fn combat_mass_kg(&self) -> f64 {
+        self.mass.empty_mass_kg
+            + 0.5 * self.mass.max_internal_fuel_kg
+            + self.mass.default_stores_mass_kg
+    }
+}
+
+/// Pilot / AI control inputs for one simulation tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlInputs {
+    /// Pitch stick `-1.0` (push nose down) .. `+1.0` (pull nose up).
+    pub pitch: f64,
+    /// Roll stick `-1.0` (roll left) .. `+1.0` (roll right).
+    pub roll: f64,
+    /// Rudder pedal / nosewheel steering `-1.0` (left) .. `+1.0` (right).
+    pub yaw: f64,
+    /// Throttle `0.0` (idle) .. `0.75` (military) .. `1.0` (max afterburner).
+    pub throttle: f64,
+    /// Airbrake deployment target `0.0..=1.0`.
+    pub airbrake: f64,
+    /// Landing gear lever (`true` = down).
+    pub gear_down: bool,
+    /// Left toe brake `0.0..=1.0`.
+    pub brake_l: f64,
+    /// Right toe brake `0.0..=1.0`.
+    pub brake_r: f64,
+    /// Canopy command (`true` = open, only opens below 20 m/s on ground).
+    pub canopy_open: bool,
+    /// Tailhook command (`true` = deployed).
+    pub tailhook_down: bool,
+    /// Flight control law mode (`Normal` FLCS or `Direct` raw surfaces).
+    pub fbw_mode: FbwMode,
+}
+
+impl Default for ControlInputs {
+    fn default() -> Self {
+        Self {
+            pitch: 0.0,
+            roll: 0.0,
+            yaw: 0.0,
+            throttle: 0.75,
+            airbrake: 0.0,
+            gear_down: false,
+            brake_l: 0.0,
+            brake_r: 0.0,
+            canopy_open: false,
+            tailhook_down: false,
+            fbw_mode: FbwMode::Normal,
+        }
+    }
+}
+
+/// Complete 6-DOF dynamic state of one simulated aircraft.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AircraftState {
+    /// CG position in world NED metres (`+X` north, `+Y` east, `+Z` down = `-altitude`).
+    pub pos_ned_m: DVec3,
+    /// CG velocity in world NED m/s.
+    pub vel_ned_mps: DVec3,
+    /// Attitude quaternion rotating body FRD vectors into world NED.
+    pub att: DQuat,
+    /// Angular velocity in body FRD rad/s `(p, q, r)`.
+    pub omega_body_rad_s: DVec3,
+    /// Remaining internal fuel in kg.
+    pub fuel_kg: f64,
+    /// Carried stores + ammo mass in kg.
+    pub stores_mass_kg: f64,
+    /// Engine dynamic state.
+    pub engine: EngineState,
+    /// Fly-by-wire controller and actuator state.
+    pub fbw: FbwState,
+    /// Tricycle landing gear state.
+    pub gear: GearState,
+    /// Surface integrity for battle damage.
+    pub health: SurfaceHealth,
+    /// Canopy opening `0.0..=1.0`.
+    pub canopy_open: f64,
+    /// Tailhook deployment `0.0..=1.0`.
+    pub tailhook_deploy: f64,
+    /// Latest normal load factor `nz` in G (`+1.0` = level 1 G flight).
+    pub nz_g: f64,
+    /// Latest angle of attack in radians.
+    pub alpha_rad: f64,
+    /// Latest sideslip angle in radians.
+    pub beta_rad: f64,
+    /// Latest Mach number.
+    pub mach: f64,
+    /// Latest calibrated airspeed in m/s.
+    pub cas_mps: f64,
+    /// Latest true airspeed in m/s.
+    pub tas_mps: f64,
+    /// Latest height above ground level in metres.
+    pub agl_m: f64,
+    /// Pilot G-tolerance blackout/grey-out state `0.0` (clear) .. `1.0` (blackout),
+    /// negative values indicate red-out (`-1.0` full red-out).
+    pub pilot_g_effect: f64,
+    /// Latest aerodynamic diagnostics.
+    pub last_aero: AeroOutput,
+    /// Previous alpha for wrapped `alpha_dot`.
+    prev_alpha_rad: f64,
+}
+
+impl AircraftState {
+    /// Spawns an aircraft in trimmed level airborne flight at `(north, east, alt_m)`
+    /// on `heading_rad` at `tas_mps` with `fuel_fraction` internal fuel.
+    pub fn airborne(
+        spec: &AircraftSpec,
+        pos_ned_m: DVec3,
+        heading_rad: f64,
+        tas_mps: f64,
+        fuel_fraction: f64,
+        throttle: f64,
+    ) -> Self {
+        let att = frames::quat_from_euler_ned(heading_rad, 0.0, 0.0);
+        let vel_ned_mps = att * DVec3::new(tas_mps, 0.0, 0.0);
+        let atmo = AtmosphereSample::at_altitude(-pos_ned_m.z);
+        Self {
+            pos_ned_m,
+            vel_ned_mps,
+            att,
+            omega_body_rad_s: DVec3::ZERO,
+            fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
+            stores_mass_kg: spec.mass.default_stores_mass_kg,
+            engine: EngineState::at_throttle(&spec.engine, throttle),
+            fbw: FbwState::default(),
+            gear: GearState::retracted(),
+            health: SurfaceHealth::default(),
+            canopy_open: 0.0,
+            tailhook_deploy: 0.0,
+            nz_g: 1.0,
+            alpha_rad: 0.0,
+            beta_rad: 0.0,
+            mach: atmo.mach(tas_mps),
+            cas_mps: atmo.cas_mps(tas_mps),
+            tas_mps,
+            agl_m: (-pos_ned_m.z).max(0.0),
+            pilot_g_effect: 0.0,
+            last_aero: AeroOutput::default(),
+            prev_alpha_rad: 0.0,
+        }
+    }
+
+    /// Spawns an aircraft parked on a flat runway at render world `(east_x, south_z)`
+    /// and elevation `runway_elev_m`, facing `heading_rad` (0 = north), gear down.
+    pub fn on_runway(
+        spec: &AircraftSpec,
+        render_x_m: f64,
+        render_z_m: f64,
+        runway_elev_m: f64,
+        heading_rad: f64,
+        fuel_fraction: f64,
+    ) -> Self {
+        // Place CG slightly above static gear compression so struts settle smoothly.
+        let static_cg_h = spec.gear.main_l.contact_body_m[2] - 0.10;
+        let pos_ned = frames::render_to_ned_pos(DVec3::new(
+            render_x_m,
+            runway_elev_m + static_cg_h,
+            render_z_m,
+        ));
+        let att = frames::quat_from_euler_ned(heading_rad, 0.0, 0.0);
+        Self {
+            pos_ned_m: pos_ned,
+            vel_ned_mps: DVec3::ZERO,
+            att,
+            omega_body_rad_s: DVec3::ZERO,
+            fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
+            stores_mass_kg: spec.mass.default_stores_mass_kg,
+            engine: EngineState::at_throttle(&spec.engine, 0.0),
+            fbw: FbwState {
+                pitch_integrator_rad: 0.0,
+                surfaces: SurfaceDeflections {
+                    gear_frac: 1.0,
+                    ..SurfaceDeflections::default()
+                },
+            },
+            gear: GearState::deployed(),
+            health: SurfaceHealth::default(),
+            canopy_open: 0.0,
+            tailhook_deploy: 0.0,
+            nz_g: 1.0,
+            alpha_rad: 0.0,
+            beta_rad: 0.0,
+            mach: 0.0,
+            cas_mps: 0.0,
+            tas_mps: 0.0,
+            agl_m: static_cg_h,
+            pilot_g_effect: 0.0,
+            last_aero: AeroOutput::default(),
+            prev_alpha_rad: 0.0,
+        }
+    }
+
+    /// Current total aircraft mass in kg.
+    pub fn total_mass_kg(&self, spec: &AircraftSpec) -> f64 {
+        spec.mass.empty_mass_kg + self.fuel_kg + self.stores_mass_kg
+    }
+
+    /// Current altitude MSL in metres.
+    #[inline]
+    pub fn altitude_m(&self) -> f64 {
+        -self.pos_ned_m.z
+    }
+
+    /// Current vertical climb rate in m/s (`+` climbing).
+    #[inline]
+    pub fn climb_rate_mps(&self) -> f64 {
+        -self.vel_ned_mps.z
+    }
+
+    /// Current position in Sortie's Y-up render world coordinates.
+    #[inline]
+    pub fn render_pos_m(&self) -> DVec3 {
+        frames::ned_to_render_pos(self.pos_ned_m)
+    }
+
+    /// Euler angles `(heading_rad, pitch_rad, roll_rad)` in aerospace NED convention.
+    #[inline]
+    pub fn euler_rad(&self) -> (f64, f64, f64) {
+        frames::euler_from_quat_ned(self.att)
+    }
+
+    /// Builds the PLAN.md §6.2 / M4 animation snapshot for glTF rendering.
+    pub fn animation_state(&self, spec: &AircraftSpec) -> AircraftAnimationState {
+        let s = self.fbw.surfaces;
+        // Flaperons combine symmetric trailing-edge landing flap + differential roll.
+        let flap_rad = s.flap_frac * 20f64.to_radians();
+        let flaperon_l = (flap_rad + s.aileron_rad)
+            .clamp(-spec.aero.max_flaperon_rad, spec.aero.max_flaperon_rad);
+        let flaperon_r = (flap_rad - s.aileron_rad)
+            .clamp(-spec.aero.max_flaperon_rad, spec.aero.max_flaperon_rad);
+        // Modern jets also mix differential stabilator for high-speed roll authority.
+        let diff_stab = 0.28 * s.aileron_rad;
+        let stab_l = (s.stabilator_rad + diff_stab)
+            .clamp(-spec.aero.max_stabilator_rad, spec.aero.max_stabilator_rad);
+        let stab_r = (s.stabilator_rad - diff_stab)
+            .clamp(-spec.aero.max_stabilator_rad, spec.aero.max_stabilator_rad);
+        let ab_rad = s.airbrake_frac * spec.aero.max_airbrake_rad;
+        AircraftAnimationState {
+            flaperon_l_rad: flaperon_l as f32,
+            flaperon_r_rad: flaperon_r as f32,
+            lef_l_rad: s.lef_rad as f32,
+            lef_r_rad: s.lef_rad as f32,
+            stabilator_l_rad: stab_l as f32,
+            stabilator_r_rad: stab_r as f32,
+            rudder_rad: s.rudder_rad as f32,
+            airbrake_l_rad: ab_rad as f32,
+            airbrake_r_rad: ab_rad as f32,
+            gear_nose_deploy: self.gear.deploy as f32,
+            gear_nose_steer_rad: self.gear.steer_rad as f32,
+            gear_nose_compress_m: self.gear.compression_m[0] as f32,
+            gear_main_l_deploy: self.gear.deploy as f32,
+            gear_main_l_compress_m: self.gear.compression_m[1] as f32,
+            gear_main_r_deploy: self.gear.deploy as f32,
+            gear_main_r_compress_m: self.gear.compression_m[2] as f32,
+            canopy_open: self.canopy_open as f32,
+            nozzle_open: self.engine.nozzle_open as f32,
+            afterburner_plume: self.engine.afterburner as f32,
+            tailhook_deploy: self.tailhook_deploy as f32,
+        }
+    }
+}
+
+/// Advances one aircraft by `dt_s` (fixed `1/120` s) using semi-implicit Euler
+/// with exact exponential-map quaternion integration (`D-040`).
+///
+/// `wind_ned_mps` is the ambient airmass velocity in NED m/s.
+/// `ground_height_m` maps render-world `(east_x, south_z)` metres to terrain
+/// elevation MSL in metres.
+pub fn step_aircraft<F>(
+    spec: &AircraftSpec,
+    state: &mut AircraftState,
+    inputs: &ControlInputs,
+    wind_ned_mps: DVec3,
+    ground_height_m: &F,
+    dt_s: f64,
+) where
+    F: Fn(f64, f64) -> f64,
+{
+    let alt_m = state.altitude_m();
+    let atmo = AtmosphereSample::at_altitude(alt_m);
+    let render_pos = frames::ned_to_render_pos(state.pos_ned_m);
+    let ground_y = ground_height_m(render_pos.x, render_pos.z);
+    state.agl_m = (alt_m - ground_y).max(0.0);
+
+    let att_inv = state.att.conjugate();
+    let vel_air_ned = state.vel_ned_mps - wind_ned_mps;
+    let vel_air_body = att_inv * vel_air_ned;
+    let tas = vel_air_body.length();
+    let mach = atmo.mach(tas);
+    let qbar = atmo.dynamic_pressure_pa(tas);
+
+    let alpha = if tas > 0.5 {
+        vel_air_body.z.atan2(vel_air_body.x)
+    } else {
+        0.0
+    };
+    let beta = if tas > 0.5 {
+        (vel_air_body.y / tas).clamp(-1.0, 1.0).asin()
+    } else {
+        0.0
+    };
+    // Wrapped angle difference prevents +/-pi spikes during tail slides.
+    let mut d_alpha = alpha - state.prev_alpha_rad;
+    if d_alpha > std::f64::consts::PI {
+        d_alpha -= std::f64::consts::TAU;
+    } else if d_alpha < -std::f64::consts::PI {
+        d_alpha += std::f64::consts::TAU;
+    }
+    let alpha_dot = (d_alpha / dt_s.max(1e-5)).clamp(-8.0, 8.0);
+    state.prev_alpha_rad = alpha;
+
+    // 1. Update FLCS / flight control laws and control-surface actuators.
+    let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
+    let fbw_cmd = FbwCommand {
+        pitch: inputs.pitch,
+        roll: inputs.roll,
+        yaw: inputs.yaw,
+        airbrake: inputs.airbrake,
+        gear_frac: state.gear.deploy,
+        weight_on_wheels: state.gear.weight_on_wheels,
+        mode: inputs.fbw_mode,
+    };
+    let fbw_sensors = FbwSensors {
+        tas_mps: tas,
+        qbar_pa: qbar,
+        static_pressure_pa: atmo.pressure_pa,
+        alpha_rad: alpha,
+        beta_rad: beta,
+        nz_g: state.nz_g,
+        p_rad_s: state.omega_body_rad_s.x,
+        q_rad_s: state.omega_body_rad_s.y,
+        r_rad_s: state.omega_body_rad_s.z,
+        gravity_body_z_g: gravity_body_z,
+    };
+    let surfaces = state
+        .fbw
+        .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
+
+    // 2. Update turbofan engine & burn internal fuel.
+    state.engine.step(
+        &spec.engine,
+        inputs.throttle,
+        &atmo,
+        mach,
+        state.fuel_kg > 0.0,
+        dt_s,
+    );
+    state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
+
+    // 3. Evaluate aerodynamics.
+    let aero_out = aero::evaluate(
+        &spec.aero,
+        vel_air_body,
+        state.omega_body_rad_s,
+        alpha_dot,
+        atmo.density_kg_m3,
+        mach,
+        state.agl_m,
+        &surfaces,
+        &state.health,
+    );
+
+    // 4. Evaluate tricycle landing gear & ground contacts.
+    let gear_out = gear::step_gear(
+        &spec.gear,
+        &mut state.gear,
+        inputs.gear_down,
+        inputs.yaw,
+        inputs.brake_l,
+        inputs.brake_r,
+        state.pos_ned_m,
+        state.vel_ned_mps,
+        state.att,
+        state.omega_body_rad_s,
+        ground_height_m,
+        dt_s,
+    );
+
+    // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
+    let mass = state.total_mass_kg(spec);
+    let thrust_body = DVec3::new(state.engine.thrust_n, 0.0, 0.0);
+    let force_nongrav_body = aero_out.force_body_n + thrust_body + gear_out.force_body_n;
+    // Normal load factor nz: upward specific force along body -Z, in multiples of g.
+    state.nz_g = -force_nongrav_body.z / (mass * GRAVITY_MPS2);
+
+    // Linear acceleration in NED (semi-implicit Euler: velocity first, then position).
+    let acc_ned = (state.att * force_nongrav_body) / mass + DVec3::new(0.0, 0.0, GRAVITY_MPS2);
+    state.vel_ned_mps += acc_ned * dt_s;
+    state.pos_ned_m += state.vel_ned_mps * dt_s;
+
+    // 6. Rotational dynamics (Euler rigid-body equation with mass-scaled diagonal inertia):
+    //    I * omega_dot = M - omega x (I * omega)
+    let mass_scale = mass / spec.mass.inertia_ref_mass_kg;
+    let i_diag = DVec3::from_array(spec.mass.inertia_kg_m2) * mass_scale;
+    let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm;
+    let w = state.omega_body_rad_s;
+    let iw = i_diag * w;
+    let gyro = w.cross(iw);
+    let omega_dot = (total_moment - gyro) / i_diag;
+    state.omega_body_rad_s += omega_dot * dt_s;
+    // Guard against numerical runaway only on catastrophic crash impact.
+    let max_rate = 12.0;
+    if state.omega_body_rad_s.length_squared() > max_rate * max_rate {
+        state.omega_body_rad_s = state.omega_body_rad_s.normalize() * max_rate;
+    }
+
+    // Exact exponential-map quaternion integration + renormalisation every step.
+    let dtheta = state.omega_body_rad_s * dt_s;
+    let angle = dtheta.length();
+    if angle > 1e-12 {
+        let dq = DQuat::from_axis_angle(dtheta / angle, angle);
+        state.att = (state.att * dq).normalize();
+    } else {
+        state.att = state.att.normalize();
+    }
+
+    // 7. Canopy & tailhook kinematic animation states.
+    let canopy_target = if inputs.canopy_open && state.gear.weight_on_wheels && tas < 20.0 {
+        1.0
+    } else {
+        0.0
+    };
+    state.canopy_open = move_toward(state.canopy_open, canopy_target, dt_s / 3.5);
+    let hook_target = if inputs.tailhook_down { 1.0 } else { 0.0 };
+    state.tailhook_deploy = move_toward(state.tailhook_deploy, hook_target, dt_s / 2.5);
+
+    // 8. Pilot G-suit blackout / red-out model (onset > 5.5 G sustained, red-out < -2.0 G).
+    if state.nz_g > 5.5 {
+        let rate = ((state.nz_g - 5.5) / 3.5) * 0.16;
+        state.pilot_g_effect = (state.pilot_g_effect + rate * dt_s).min(1.0);
+    } else if state.nz_g < -2.0 {
+        let rate = ((-state.nz_g - 2.0) / 2.0) * 0.25;
+        state.pilot_g_effect = (state.pilot_g_effect - rate * dt_s).max(-1.0);
+    } else {
+        state.pilot_g_effect = move_toward(state.pilot_g_effect, 0.0, 0.35 * dt_s);
+    }
+
+    // 9. Update published telemetry.
+    state.alpha_rad = alpha;
+    state.beta_rad = beta;
+    state.tas_mps = tas;
+    state.mach = mach;
+    state.cas_mps = atmo.cas_mps(tas);
+    state.last_aero = aero_out;
+}
+
+fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {
+    if (target - curr).abs() <= max_delta {
+        target
+    } else {
+        curr + (target - curr).signum() * max_delta
+    }
+}

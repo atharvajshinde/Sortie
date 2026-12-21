@@ -14,6 +14,7 @@ publish = false
 sortie-core = { path = "crates/sortie-core" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-render = { path = "crates/sortie-render" }
+sortie-sim = { path = "crates/sortie-sim" }
 sortie-terrain = { path = "crates/sortie-terrain" }
 
 # External crates. Every entry is justified in docs/decisions.md.

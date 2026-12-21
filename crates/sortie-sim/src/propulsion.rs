@@ -1,0 +1,289 @@
+//! Modern low-bypass afterburning turbofan jet propulsion model
+//! (`docs/reference-notes/jet-propulsion.md`, Decision D-042).
+
+use serde::{Deserialize, Serialize};
+
+use crate::atmosphere::AtmosphereSample;
+use crate::table::Table1D;
+
+/// Static specification of one turbofan engine installation (or summed
+/// twin-engine powerplant).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineSpec {
+    /// Engine designation (e.g. `"General Electric F110-GE-129"`).
+    pub name: String,
+    /// Published data source citation.
+    pub source: String,
+    /// Number of engines (`1` for F-16C, `2` for F-15C / F/A-18C).
+    pub count: u8,
+    /// Total sea-level static idle thrust in newtons (all engines combined).
+    pub idle_thrust_sl_n: f64,
+    /// Total sea-level static military (100% dry) thrust in newtons.
+    pub mil_thrust_sl_n: f64,
+    /// Total sea-level static maximum afterburner thrust in newtons.
+    pub ab_thrust_sl_n: f64,
+    /// Throttle position `[0..1]` at the military-power detent (above = AB).
+    pub mil_detent: f64,
+    /// Core N2 idle fraction (e.g. `0.58`).
+    pub n2_idle: f64,
+    /// Core spool-up time constant below 75% N2, in seconds.
+    pub spool_up_low_s: f64,
+    /// Core spool-up time constant above 75% N2, in seconds.
+    pub spool_up_high_s: f64,
+    /// Core spool-down time constant in seconds.
+    pub spool_down_s: f64,
+    /// Afterburner light-off / modulation time constant in seconds.
+    pub ab_lag_s: f64,
+    /// Sea-level dry thrust-specific fuel consumption in `kg/(N·s)`.
+    pub tsfc_mil_kg_per_ns: f64,
+    /// Sea-level afterburner incremental TSFC in `kg/(N·s)`.
+    pub tsfc_ab_kg_per_ns: f64,
+    /// Minimum idle fuel flow in `kg/s`.
+    pub idle_fuel_flow_kg_s: f64,
+    /// Mach ram-effect thrust multiplier in dry military power.
+    pub mach_dry_table: Table1D,
+    /// Mach ram-effect thrust multiplier for afterburner augmentation.
+    pub mach_ab_table: Table1D,
+}
+
+impl EngineSpec {
+    /// Validates physical sanity of engine parameters.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.count == 0 {
+            return Err("engine count must be >= 1".to_owned());
+        }
+        if !(self.idle_thrust_sl_n >= 0.0
+            && self.mil_thrust_sl_n > self.idle_thrust_sl_n
+            && self.ab_thrust_sl_n >= self.mil_thrust_sl_n)
+        {
+            return Err("invalid thrust hierarchy (idle < mil <= ab)".to_owned());
+        }
+        if !(0.4..=0.95).contains(&self.mil_detent) {
+            return Err(format!("mil_detent {} out of range", self.mil_detent));
+        }
+        self.mach_dry_table.validate("mach_dry_table")?;
+        self.mach_ab_table.validate("mach_ab_table")?;
+        Ok(())
+    }
+
+    /// Altitude lapse factor for a modern low-bypass turbofan:
+    /// `sigma^0.75` up to the 11 km tropopause, then proportional to density
+    /// in the isothermal stratosphere.
+    pub fn altitude_lapse(atmo: &AtmosphereSample) -> f64 {
+        let trop = AtmosphereSample::at_altitude(11_000.0);
+        if atmo.altitude_m <= 11_000.0 {
+            atmo.density_ratio().powf(0.75)
+        } else {
+            let base = trop.density_ratio().powf(0.75);
+            base * (atmo.density_kg_m3 / trop.density_kg_m3)
+        }
+    }
+}
+
+/// Live dynamic state of the turbofan powerplant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EngineState {
+    /// Core rotor speed fraction `n2_idle..=1.0` (0 when flamed out).
+    pub n2: f64,
+    /// Afterburner stage `0.0..=1.0`.
+    pub afterburner: f64,
+    /// Current net thrust in newtons (along body +X).
+    pub thrust_n: f64,
+    /// Current fuel flow in kg/s.
+    pub fuel_flow_kg_s: f64,
+    /// Variable exhaust nozzle opening fraction `0.0..=1.0` (for M4 animation).
+    pub nozzle_open: f64,
+    /// Exhaust gas temperature in degrees Celsius (for cockpit/HUD).
+    pub egt_c: f64,
+    /// Engine health multiplier `0.0..=1.0` (1.0 = healthy).
+    pub health: f64,
+    /// True if engine is running (has fuel and health > 0.05).
+    pub running: bool,
+}
+
+impl EngineState {
+    /// Initialises a running engine at the given steady throttle `[0..1]`.
+    pub fn at_throttle(spec: &EngineSpec, throttle: f64) -> Self {
+        let thr = throttle.clamp(0.0, 1.0);
+        let dry_cmd = (thr / spec.mil_detent).clamp(0.0, 1.0);
+        let ab_cmd = if thr > spec.mil_detent {
+            ((thr - spec.mil_detent) / (1.0 - spec.mil_detent)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let n2 = spec.n2_idle + (1.0 - spec.n2_idle) * dry_cmd;
+        Self {
+            n2,
+            afterburner: ab_cmd,
+            thrust_n: 0.0,
+            fuel_flow_kg_s: spec.idle_fuel_flow_kg_s,
+            nozzle_open: nozzle_from_state(spec, n2, ab_cmd),
+            egt_c: egt_from_state(spec, n2, ab_cmd),
+            health: 1.0,
+            running: true,
+        }
+    }
+
+    /// Advances spool dynamics and computes net thrust and fuel burn for one step.
+    pub fn step(
+        &mut self,
+        spec: &EngineSpec,
+        throttle: f64,
+        atmo: &AtmosphereSample,
+        mach: f64,
+        has_fuel: bool,
+        dt_s: f64,
+    ) {
+        let thr = throttle.clamp(0.0, 1.0);
+        self.running = has_fuel && self.health > 0.05;
+
+        let (target_n2, target_ab) = if self.running {
+            let dry_cmd = (thr / spec.mil_detent).clamp(0.0, 1.0);
+            let ab_cmd = if thr > spec.mil_detent {
+                ((thr - spec.mil_detent) / (1.0 - spec.mil_detent)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (spec.n2_idle + (1.0 - spec.n2_idle) * dry_cmd, ab_cmd)
+        } else {
+            (0.0, 0.0)
+        };
+
+        // Exact exponential first-order lag for core N2 spool.
+        let tau_n2 = if target_n2 > self.n2 {
+            if self.n2 < 0.75 {
+                spec.spool_up_low_s
+            } else {
+                spec.spool_up_high_s
+            }
+        } else {
+            spec.spool_down_s
+        };
+        let alpha_n2 = 1.0 - (-dt_s / tau_n2.max(0.05)).exp();
+        self.n2 += (target_n2 - self.n2) * alpha_n2;
+
+        // Afterburner engages only once core is spooled near military RPM.
+        let ab_allowed = if self.running && self.n2 >= 0.94 {
+            target_ab
+        } else {
+            0.0
+        };
+        let alpha_ab = 1.0 - (-dt_s / spec.ab_lag_s.max(0.05)).exp();
+        self.afterburner += (ab_allowed - self.afterburner) * alpha_ab;
+        if self.afterburner < 1e-4 {
+            self.afterburner = 0.0;
+        }
+
+        if !self.running {
+            self.afterburner = 0.0;
+            self.thrust_n = 0.0;
+            self.fuel_flow_kg_s = 0.0;
+            self.nozzle_open = 0.75;
+            self.egt_c += (atmo.temperature_k - 273.15 - self.egt_c) * (1.0 - (-dt_s / 8.0).exp());
+            return;
+        }
+
+        // Normalised dry spool fraction 0..1 above flight idle, shaped by ^2.6.
+        let dry_frac = ((self.n2 - spec.n2_idle) / (1.0 - spec.n2_idle).max(1e-4)).clamp(0.0, 1.0);
+        let alt_factor = EngineSpec::altitude_lapse(atmo);
+        let m = mach.max(0.0);
+
+        let dry_sl = spec.idle_thrust_sl_n
+            + (spec.mil_thrust_sl_n - spec.idle_thrust_sl_n) * dry_frac.powf(2.6);
+        let ab_sl = (spec.ab_thrust_sl_n - spec.mil_thrust_sl_n) * self.afterburner;
+
+        let t_dry = dry_sl * alt_factor * spec.mach_dry_table.eval(m);
+        let t_ab = ab_sl * alt_factor * spec.mach_ab_table.eval(m);
+
+        self.thrust_n = (t_dry + t_ab) * self.health;
+        let ff_dry = t_dry * spec.tsfc_mil_kg_per_ns * (1.0 + 0.25 * m);
+        let ff_ab = t_ab * spec.tsfc_ab_kg_per_ns * (1.0 + 0.15 * m);
+        self.fuel_flow_kg_s = (ff_dry + ff_ab).max(spec.idle_fuel_flow_kg_s * alt_factor);
+        self.nozzle_open = nozzle_from_state(spec, self.n2, self.afterburner);
+        self.egt_c = egt_from_state(spec, self.n2, self.afterburner);
+    }
+}
+
+fn nozzle_from_state(spec: &EngineSpec, n2: f64, ab: f64) -> f64 {
+    let dry_frac = ((n2 - spec.n2_idle) / (1.0 - spec.n2_idle).max(1e-4)).clamp(0.0, 1.0);
+    // Convergent nozzle closes from 0.55 at idle to 0.25 at military, then flares to 1.0 in AB.
+    let dry_nozzle = 0.55 - 0.30 * dry_frac;
+    dry_nozzle + (1.0 - dry_nozzle) * ab
+}
+
+fn egt_from_state(spec: &EngineSpec, n2: f64, ab: f64) -> f64 {
+    let dry_frac = ((n2 - spec.n2_idle) / (1.0 - spec.n2_idle).max(1e-4)).clamp(0.0, 1.0);
+    440.0 + 430.0 * dry_frac + 180.0 * ab
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f110_spec() -> EngineSpec {
+        EngineSpec {
+            name: "F110-GE-129".to_owned(),
+            source: "USAF / GE published".to_owned(),
+            count: 1,
+            idle_thrust_sl_n: 3_200.0,
+            mil_thrust_sl_n: 76_300.0,
+            ab_thrust_sl_n: 129_400.0,
+            mil_detent: 0.75,
+            n2_idle: 0.60,
+            spool_up_low_s: 2.0,
+            spool_up_high_s: 0.85,
+            spool_down_s: 1.3,
+            ab_lag_s: 0.35,
+            tsfc_mil_kg_per_ns: 2.15e-5,
+            tsfc_ab_kg_per_ns: 5.55e-5,
+            idle_fuel_flow_kg_s: 0.14,
+            mach_dry_table: Table1D::new(vec![
+                (0.0, 1.0),
+                (0.3, 0.94),
+                (0.9, 1.06),
+                (1.2, 1.12),
+                (1.6, 1.02),
+                (2.2, 0.75),
+            ]),
+            mach_ab_table: Table1D::new(vec![
+                (0.0, 1.0),
+                (0.3, 0.96),
+                (0.9, 1.24),
+                (1.4, 1.56),
+                (1.9, 1.72),
+                (2.2, 1.58),
+            ]),
+        }
+    }
+
+    #[test]
+    fn static_mil_and_ab_thrust_match_spec() {
+        let spec = f110_spec();
+        assert!(spec.validate().is_ok());
+        let sl = AtmosphereSample::at_altitude(0.0);
+
+        let mut eng = EngineState::at_throttle(&spec, 0.75);
+        eng.step(&spec, 0.75, &sl, 0.0, true, 1.0 / 120.0);
+        assert!((eng.thrust_n - 76_300.0).abs() < 100.0);
+        assert!(eng.nozzle_open < 0.30);
+
+        let mut eng_ab = EngineState::at_throttle(&spec, 1.0);
+        eng_ab.step(&spec, 1.0, &sl, 0.0, true, 1.0 / 120.0);
+        assert!((eng_ab.thrust_n - 129_400.0).abs() < 150.0);
+        assert!(eng_ab.nozzle_open > 0.95);
+        assert!(eng_ab.fuel_flow_kg_s > eng.fuel_flow_kg_s * 2.5);
+    }
+
+    #[test]
+    fn fuel_starvation_flames_out_cleanly() {
+        let spec = f110_spec();
+        let sl = AtmosphereSample::at_altitude(0.0);
+        let mut eng = EngineState::at_throttle(&spec, 1.0);
+        for _ in 0..240 {
+            eng.step(&spec, 1.0, &sl, 0.5, false, 1.0 / 120.0);
+        }
+        assert!(!eng.running);
+        assert_eq!(eng.thrust_n, 0.0);
+        assert_eq!(eng.afterburner, 0.0);
+    }
+}

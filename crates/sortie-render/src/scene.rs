@@ -9,6 +9,7 @@ use std::f32::consts::PI;
 use glam::{DVec3, Quat, Vec3};
 
 use crate::camera::{CameraBasis, direction};
+use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::sky::{SkyPalette, SkyView};
 
@@ -27,6 +28,10 @@ pub struct Scene {
     pub show_terrain: bool,
     /// The lit test object, when shown.
     pub test_mesh: Option<MeshInstance>,
+    /// Temporary modern fighter proxy mesh instance (Chase View).
+    pub fighter_proxy: Option<MeshInstance>,
+    /// Optional fighter Head-Up Display telemetry.
+    pub hud: Option<HudState>,
 }
 
 /// Built-in scenes used to verify the renderer.
@@ -82,6 +87,8 @@ impl TestScene {
                 palette: SkyPalette::TEMPERATE_MORNING,
                 show_terrain: false,
                 test_mesh: None,
+                fighter_proxy: None,
+                hud: None,
             },
             Self::LitMesh => {
                 // Looking away from the sun, which stands over the camera's
@@ -113,6 +120,8 @@ impl TestScene {
                         position_rel_m: forward * 6.0,
                         rotation: tilt * spin,
                     }),
+                    fighter_proxy: None,
+                    hud: None,
                 }
             }
             Self::Terrain => {
@@ -144,6 +153,8 @@ impl TestScene {
                     palette: SkyPalette::SIERRA_MORNING,
                     show_terrain: true,
                     test_mesh: None,
+                    fighter_proxy: None,
+                    hud: None,
                 }
             }
         }

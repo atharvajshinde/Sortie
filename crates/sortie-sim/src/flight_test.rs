@@ -1,0 +1,470 @@
+//! Automated headless flight-test runner (PLAN.md §7.1, §9).
+//!
+//! Runs standardised flight-test sorties against any loaded [`AircraftSpec`]
+//! using only pilot controls and reports measured performance alongside
+//! published tolerances:
+//! * Max level speed at sea level (full AB, combat weight)
+//! * Max level speed at 12,000 m (full AB, combat weight)
+//! * Sea-level initial climb rate (full AB, combat weight)
+//! * Clean 1 G minimum controllable / stall speed at sea level
+//! * Sea-level takeoff ground roll
+//! * Sustained turn rate at M 0.85 sea level (reported / plausibility checked)
+//! * Determinism (bit-identical replay) and 120 Hz vs 960 Hz convergence
+
+use glam::DVec3;
+
+use crate::SIM_DT_S;
+use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
+use crate::fbw::FbwMode;
+
+/// Measured performance metrics from one automated flight-test battery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightTestReport {
+    /// Aircraft id tested.
+    pub aircraft_id: String,
+    /// Measured max level TAS at sea level (m/s).
+    pub max_speed_sl_mps: f64,
+    /// Measured max level Mach at sea level.
+    pub max_mach_sl: f64,
+    /// Measured max level TAS at 12,000 m (m/s).
+    pub max_speed_12km_mps: f64,
+    /// Measured max level Mach at 12,000 m.
+    pub max_mach_12km: f64,
+    /// Measured initial climb rate near sea level (m/s).
+    pub climb_rate_sl_mps: f64,
+    /// Measured clean 1 G minimum controllable speed at sea level (m/s).
+    pub stall_speed_clean_sl_mps: f64,
+    /// Measured sea-level takeoff ground roll to liftoff (m).
+    pub takeoff_roll_sl_m: f64,
+    /// Measured sustained turn rate at sea level M 0.85 AB (deg/s).
+    pub sustained_turn_sl_deg_s: f64,
+}
+
+/// Runs the complete headless flight-test battery on `spec`.
+pub fn run_flight_tests(spec: &AircraftSpec) -> FlightTestReport {
+    let (max_speed_sl_mps, max_mach_sl) = measure_max_level_speed(spec, 100.0, 320.0, 120.0);
+    let (max_speed_12km_mps, max_mach_12km) = measure_max_level_speed(spec, 12_000.0, 460.0, 180.0);
+    let climb_rate_sl_mps = measure_initial_climb_rate(spec, 120.0);
+    let stall_speed_clean_sl_mps = measure_clean_stall_speed(spec);
+    let takeoff_roll_sl_m = measure_takeoff_roll(spec);
+    let sustained_turn_sl_deg_s = measure_sustained_turn_rate(spec);
+
+    FlightTestReport {
+        aircraft_id: spec.id.clone(),
+        max_speed_sl_mps,
+        max_mach_sl,
+        max_speed_12km_mps,
+        max_mach_12km,
+        climb_rate_sl_mps,
+        stall_speed_clean_sl_mps,
+        takeoff_roll_sl_m,
+        sustained_turn_sl_deg_s,
+    }
+}
+
+/// Checks every hard published-data acceptance gate (±5% hard tolerance).
+pub fn verify_targets(spec: &AircraftSpec, r: &FlightTestReport) -> Result<(), Vec<String>> {
+    let mut errs = Vec::new();
+    let mut check = |name: &str, actual: f64, target: f64, tol: f64| {
+        let rel = (actual - target).abs() / target.max(1e-6);
+        if rel > tol {
+            errs.push(format!(
+                "{name}: measured {actual:.2} vs target {target:.2} (err {:.2}%, limit {:.1}%)",
+                rel * 100.0,
+                tol * 100.0
+            ));
+        }
+    };
+    let t = &spec.targets;
+    check(
+        "max_speed_sl_mps",
+        r.max_speed_sl_mps,
+        t.max_speed_sl_mps,
+        0.05,
+    );
+    check(
+        "max_speed_12km_mps",
+        r.max_speed_12km_mps,
+        t.max_speed_12km_mps,
+        0.05,
+    );
+    check(
+        "climb_rate_sl_mps",
+        r.climb_rate_sl_mps,
+        t.climb_rate_sl_mps,
+        0.05,
+    );
+    check(
+        "stall_speed_clean_sl_mps",
+        r.stall_speed_clean_sl_mps,
+        t.stall_speed_clean_sl_mps,
+        0.05,
+    );
+    check(
+        "takeoff_roll_sl_m",
+        r.takeoff_roll_sl_m,
+        t.takeoff_roll_sl_m,
+        0.15,
+    );
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// Flies level at `alt_m` in full AB with a simple altitude-hold pitch pilot
+/// (holding fuel constant at 50% combat weight) until speed settles.
+fn measure_max_level_speed(
+    spec: &AircraftSpec,
+    alt_m: f64,
+    start_tas: f64,
+    duration_s: f64,
+) -> (f64, f64) {
+    let flat = |_: f64, _: f64| 0.0;
+    let mut st =
+        AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, start_tas, 0.5, 1.0);
+    let combat_fuel = st.fuel_kg;
+    let steps = (duration_s / SIM_DT_S) as usize;
+    for _ in 0..steps {
+        st.fuel_kg = combat_fuel; // Hold reference combat weight during steady speed test.
+        let alt_err = alt_m - st.altitude_m();
+        let vz_target = (alt_err * 0.25).clamp(-15.0, 15.0);
+        let pitch_cmd = ((vz_target - st.climb_rate_mps()) * 0.04).clamp(-0.35, 0.35);
+        let (_, _, roll) = st.euler_rad();
+        let roll_cmd = (-roll * 0.8).clamp(-0.3, 0.3);
+        let inp = ControlInputs {
+            pitch: pitch_cmd,
+            roll: roll_cmd,
+            throttle: 1.0,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+    }
+    (st.tas_mps, st.mach)
+}
+
+/// Measures sustained sea-level full-AB climb rate at optimal subsonic climb speed (~280 m/s, M 0.82).
+fn measure_initial_climb_rate(spec: &AircraftSpec, start_alt_m: f64) -> f64 {
+    let flat = |_: f64, _: f64| 0.0;
+    let target_tas = 280.0;
+    let mut st = AircraftState::airborne(
+        spec,
+        DVec3::new(0.0, 0.0, -start_alt_m),
+        0.0,
+        target_tas,
+        0.5,
+        1.0,
+    );
+    // Start already established in a 62 deg steady climb so the pitch pull-up
+    // transient does not consume the sea-level altitude band.
+    st.att = crate::frames::quat_from_euler_ned(0.0, 62f64.to_radians(), 0.0);
+    st.vel_ned_mps = st.att * DVec3::new(target_tas, 0.0, 0.0);
+    let combat_fuel = st.fuel_kg;
+    let mut sum_vz = 0.0_f64;
+    let mut count = 0usize;
+    let steps = (6.0 / SIM_DT_S) as usize;
+    for step in 0..steps {
+        st.fuel_kg = combat_fuel;
+        // Speed-on-pitch climb controller: hold constant target_tas (zero kinetic energy theft).
+        let (_, pitch, roll) = st.euler_rad();
+        let target_pitch = (1.12 + (st.tas_mps - target_tas) * 0.03).clamp(0.2, 1.38);
+        let pitch_cmd =
+            ((target_pitch - pitch) * 2.2 - st.omega_body_rad_s.y * 0.45).clamp(-0.6, 1.0);
+        let inp = ControlInputs {
+            pitch: pitch_cmd,
+            roll: (-roll * 1.0).clamp(-0.3, 0.3),
+            throttle: 1.0,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+        // Sample steady climb window (t = 1.5..3.5 s) while in the low-altitude band.
+        if step >= (1.5 / SIM_DT_S) as usize && step <= (3.5 / SIM_DT_S) as usize {
+            sum_vz += st.climb_rate_mps();
+            count += 1;
+        }
+    }
+    if count > 0 {
+        sum_vz / count as f64
+    } else {
+        0.0
+    }
+}
+
+/// Decelerates slowly at idle thrust in level 1 G flight until the aircraft reaches
+/// its FLCS AoA floor / cannot maintain altitude (`climb_rate < -1.5 m/s`).
+fn measure_clean_stall_speed(spec: &AircraftSpec) -> f64 {
+    let flat = |_: f64, _: f64| 0.0;
+    let alt_m = 600.0;
+    let mut st = AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, 115.0, 0.5, 0.0);
+    let combat_fuel = st.fuel_kg;
+    let mut min_level_tas = st.tas_mps;
+    let steps = (60.0 / SIM_DT_S) as usize;
+    for step in 0..steps {
+        st.fuel_kg = combat_fuel;
+        // Gently hold 0 m/s vertical speed (never yank >1.4 G) while decelerating to AoA floor.
+        let pitch_cmd = ((-st.climb_rate_mps()) * 0.08).clamp(-0.15, 0.35);
+        let (_, _, roll) = st.euler_rad();
+        let inp = ControlInputs {
+            pitch: pitch_cmd,
+            roll: (-roll * 0.8).clamp(-0.3, 0.3),
+            throttle: 0.0,
+            airbrake: 0.35,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+        if step > (4.0 / SIM_DT_S) as usize {
+            if st.climb_rate_mps() > -2.0 {
+                min_level_tas = min_level_tas.min(st.tas_mps);
+            }
+            if st.climb_rate_mps() < -5.5 {
+                break;
+            }
+        }
+    }
+    min_level_tas
+}
+
+/// Measures sea-level full-AB takeoff ground roll to wheels-off liftoff (rotating at 155 kt / 80 m/s).
+fn measure_takeoff_roll(spec: &AircraftSpec) -> f64 {
+    let flat = |_: f64, _: f64| 0.0;
+    let mut st = AircraftState::on_runway(spec, 0.0, 0.0, 0.0, 0.0, 0.5);
+    let start_n = st.pos_ned_m.x;
+    let steps = (35.0 / SIM_DT_S) as usize;
+    for _ in 0..steps {
+        // Rotate smoothly at V_R = 80 m/s (~155 kt, standard F-16C clean rotation speed).
+        let pitch_cmd = if st.tas_mps > 80.0 { 0.45 } else { 0.0 };
+        let inp = ControlInputs {
+            pitch: pitch_cmd,
+            throttle: 1.0,
+            gear_down: true,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+        if !st.gear.weight_on_wheels && st.agl_m > 3.5 {
+            return (st.pos_ned_m.x - start_n).abs();
+        }
+    }
+    (st.pos_ned_m.x - start_n).abs()
+}
+
+/// Measures sustained level turn rate at sea level corner speed (~235 m/s, M 0.70) in full AB.
+fn measure_sustained_turn_rate(spec: &AircraftSpec) -> f64 {
+    let flat = |_: f64, _: f64| 0.0;
+    let alt_m = 600.0;
+    let mut st = AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, 240.0, 0.5, 1.0);
+    let combat_fuel = st.fuel_kg;
+    let mut sum_yaw_rate = 0.0;
+    let mut count = 0usize;
+    let mut prev_hdg = st.euler_rad().0;
+    let steps = (14.0 / SIM_DT_S) as usize;
+    for step in 0..steps {
+        st.fuel_kg = combat_fuel;
+        let (hdg, _, roll) = st.euler_rad();
+        // Hold ~82.8 deg bank (cos^-1(1/8.0)) and command high-G pull to maintain level altitude.
+        let target_roll = 82.8f64.to_radians();
+        let roll_cmd = ((target_roll - roll) * 1.6).clamp(-0.9, 0.9);
+        let vz_err = -st.climb_rate_mps();
+        let pitch_cmd = (0.85 + vz_err * 0.03).clamp(0.0, 1.0);
+        let inp = ControlInputs {
+            pitch: pitch_cmd,
+            roll: roll_cmd,
+            throttle: 1.0,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+        let mut dhdg = hdg - prev_hdg;
+        if dhdg > std::f64::consts::PI {
+            dhdg -= std::f64::consts::TAU;
+        } else if dhdg < -std::f64::consts::PI {
+            dhdg += std::f64::consts::TAU;
+        }
+        prev_hdg = hdg;
+        if step >= (3.0 / SIM_DT_S) as usize && step <= (10.0 / SIM_DT_S) as usize {
+            sum_yaw_rate += (dhdg / SIM_DT_S).abs().to_degrees();
+            count += 1;
+        }
+    }
+    if count > 0 {
+        sum_yaw_rate / count as f64
+    } else {
+        0.0
+    }
+}
+
+/// Runs a fixed manoeuvre sequence twice and returns true iff every bit of
+/// the final state matches identically (determinism gate, PLAN.md §9).
+pub fn check_determinism(spec: &AircraftSpec) -> bool {
+    let run_once = || {
+        let flat = |_: f64, _: f64| 0.0;
+        let mut st =
+            AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -1500.0), 0.3, 240.0, 0.6, 0.85);
+        for i in 0..600 {
+            let t = i as f64 * SIM_DT_S;
+            let inp = ControlInputs {
+                pitch: (t * 0.7).sin() * 0.35,
+                roll: (t * 1.3).cos() * 0.45,
+                yaw: (t * 0.5).sin() * 0.1,
+                throttle: 0.7 + 0.3 * (t * 0.4).sin().abs(),
+                airbrake: if i > 400 { 0.5 } else { 0.0 },
+                fbw_mode: if i > 480 {
+                    FbwMode::Direct
+                } else {
+                    FbwMode::Normal
+                },
+                ..ControlInputs::default()
+            };
+            step_aircraft(
+                spec,
+                &mut st,
+                &inp,
+                DVec3::new(5.0, -3.0, 0.0),
+                &flat,
+                SIM_DT_S,
+            );
+        }
+        st
+    };
+    run_once() == run_once()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn load_f16c() -> AircraftSpec {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c/aircraft.ron");
+        AircraftSpec::load(&path).expect("loads f16c aircraft.ron")
+    }
+
+    #[test]
+    fn f16c_passes_published_performance_gates() {
+        let spec = load_f16c();
+        let report = run_flight_tests(&spec);
+        eprintln!(
+            "F-16C flight-test report:\n  \
+             SL max speed   : {:.1} m/s (M {:.2}) [target {:.1}]\n  \
+             12km max speed : {:.1} m/s (M {:.2}) [target {:.1}]\n  \
+             SL climb rate  : {:.1} m/s ({:.0} fpm) [target {:.1}]\n  \
+             Clean stall SL : {:.1} m/s ({:.0} kt) [target {:.1}]\n  \
+             Takeoff roll   : {:.0} m [target {:.0}]\n  \
+             Sustained turn : {:.1} deg/s",
+            report.max_speed_sl_mps,
+            report.max_mach_sl,
+            spec.targets.max_speed_sl_mps,
+            report.max_speed_12km_mps,
+            report.max_mach_12km,
+            spec.targets.max_speed_12km_mps,
+            report.climb_rate_sl_mps,
+            report.climb_rate_sl_mps * 196.85,
+            spec.targets.climb_rate_sl_mps,
+            report.stall_speed_clean_sl_mps,
+            report.stall_speed_clean_sl_mps * 1.94384,
+            spec.targets.stall_speed_clean_sl_mps,
+            report.takeoff_roll_sl_m,
+            spec.targets.takeoff_roll_sl_m,
+            report.sustained_turn_sl_deg_s,
+        );
+        if let Err(errs) = verify_targets(&spec, &report) {
+            panic!("F-16C failed performance gates:\n{}", errs.join("\n"));
+        }
+        assert!(
+            report.sustained_turn_sl_deg_s > 12.0 && report.sustained_turn_sl_deg_s < 26.0,
+            "implausible sustained turn rate {:.1} deg/s",
+            report.sustained_turn_sl_deg_s
+        );
+    }
+
+    #[test]
+    fn f16c_is_bit_exact_deterministic() {
+        let spec = load_f16c();
+        assert!(check_determinism(&spec));
+    }
+
+    #[test]
+    fn f16c_120hz_converges_against_960hz() {
+        let spec = load_f16c();
+        let flat = |_: f64, _: f64| 0.0;
+        let run = |dt: f64, steps: usize| {
+            let mut st =
+                AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 260.0, 0.5, 0.9);
+            let inp = ControlInputs {
+                pitch: 0.25,
+                roll: 0.35,
+                throttle: 0.9,
+                ..ControlInputs::default()
+            };
+            for _ in 0..steps {
+                step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &flat, dt);
+            }
+            st
+        };
+        let a = run(1.0 / 120.0, 120 * 5);
+        let b = run(1.0 / 960.0, 960 * 5);
+        let speed_rel = (a.tas_mps - b.tas_mps).abs() / b.tas_mps;
+        assert!(
+            speed_rel < 0.002,
+            "120 Hz vs 960 Hz TAS diverged by {:.4}% ({} vs {})",
+            speed_rel * 100.0,
+            a.tas_mps,
+            b.tas_mps
+        );
+    }
+
+    #[test]
+    fn f16c_flcs_protects_aoa_and_direct_law_allows_stall_recovery() {
+        let spec = load_f16c();
+        let flat = |_: f64, _: f64| 0.0;
+        // Normal law: full aft stick at 110 m/s should stay bounded near the 25 deg AoA limiter.
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -2500.0), 0.0, 110.0, 0.5, 0.4);
+        let mut max_aoa_normal = 0.0_f64;
+        for _ in 0..(120 * 6) {
+            let inp = ControlInputs {
+                pitch: 1.0,
+                throttle: 0.4,
+                fbw_mode: FbwMode::Normal,
+                ..ControlInputs::default()
+            };
+            step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+            max_aoa_normal = max_aoa_normal.max(st.alpha_rad.to_degrees());
+        }
+        assert!(
+            max_aoa_normal < 30.0,
+            "FLCS AoA limiter failed: peaked at {max_aoa_normal:.1} deg"
+        );
+
+        // Direct law: full aft stick + rudder stalls deeply, then forward stick + power recovers.
+        let mut st_d =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3500.0), 0.0, 100.0, 0.5, 0.0);
+        let mut peak_stall = 0.0_f64;
+        for _ in 0..(120 * 4) {
+            let inp = ControlInputs {
+                pitch: 1.0,
+                yaw: 0.7,
+                throttle: 0.0,
+                fbw_mode: FbwMode::Direct,
+                ..ControlInputs::default()
+            };
+            step_aircraft(&spec, &mut st_d, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+            peak_stall = peak_stall.max(st_d.alpha_rad.to_degrees());
+        }
+        assert!(
+            peak_stall > 26.0,
+            "Direct law did not reach stall: {peak_stall:.1} deg"
+        );
+        for _ in 0..(120 * 6) {
+            let inp = ControlInputs {
+                pitch: -0.4,
+                throttle: 0.9,
+                fbw_mode: FbwMode::Normal,
+                ..ControlInputs::default()
+            };
+            step_aircraft(&spec, &mut st_d, &inp, DVec3::ZERO, &flat, SIM_DT_S);
+        }
+        assert!(
+            st_d.alpha_rad.to_degrees().abs() < 15.0 && st_d.tas_mps > 120.0,
+            "Failed to recover from stall: alpha={:.1} deg, tas={:.1} m/s",
+            st_d.alpha_rad.to_degrees(),
+            st_d.tas_mps
+        );
+    }
+}
