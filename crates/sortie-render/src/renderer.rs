@@ -323,6 +323,9 @@ impl Renderer {
         } else if let Some(hud_state) = &scene.hud {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
         }
+        if let Some(ui) = &scene.ui_overlay {
+            crate::ui_overlay::draw(&mut self.overlay, width, height, ui);
+        }
         self.profiler.draw(&mut self.overlay, height);
         self.overlay.draw(&self.gl, width, height)?;
         self.profiler.end_gpu_frame();
