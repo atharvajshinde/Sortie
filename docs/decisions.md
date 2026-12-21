@@ -401,6 +401,23 @@ Design in `docs/reference-notes/network.md`.
   lookup is a separate compiled terrain variant: as a uniform branch it cost about 4 ms on Potato
   llvmpipe, which apparently ran the fetch anyway. Clouds are static. Measured on Potato llvmpipe:
   +0.5 to +1.0 ms in flight scenes, 1 extra draw call, about 200 triangles, 0.3 MB texture.
+- **D-157: Trees as batched crossed cards, only on wooded land use; a small modelled airbase.** GL 3.1
+  has no vertex attribute divisor, so trees are batched rather than instanced: every tree within range is
+  written into one static vertex buffer around a batch origin and rebuilt when the camera has moved 300 m.
+  Trees stand on a fixed jittered 14 m grid (70% filled) wherever land use is conifer, broadleaf, orchard
+  or hedgerow and the ground is gentler than 0.9 rise over run, so a tree never moves between batches.
+  Each is two crossed alpha-tested cards (three within 350 m on Medium and High) from a generated 128 x 128
+  silhouette atlas; beyond range the forest is the macro texture. Potato: 1.5 km, at most 2,500 trees
+  (10k triangles); Medium 2.5 km and 9,000; High 3.5 km and 22,000. The airbase east of the apron (four
+  hardened shelters, two hangars, a tower, six support buildings, three fuel tanks, about 1k triangles)
+  is generated in runway space from `AirfieldDesc` and casts sun-projected ground shadows (convex hull of
+  each footprint and its copy moved along the sunlight). Scenery costs 3 draw calls. The layer keeps a
+  copy of the heightfield (8 MB) and a one-bit woodland mask (2 MB) to re-place trees.
+- **D-158: Shorter Potato terrain range from a corrected crack-safety rule.** A node can reach one
+  diagonal past its range, which must stay before the next level starts morphing: range >= diagonal /
+  morph-start ratio. The settings used diagonal / (1 - ratio), the same only at 0.5. Potato now starts
+  morphing at 62% of each band (was 50%), which shortens its finest range by about 20% and removes about
+  20k terrain triangles from every scene with no visible change; `LodRanges::validate` still passes.
 
 ## Dependencies
 

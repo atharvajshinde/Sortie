@@ -26,6 +26,7 @@ pub mod overlay;
 pub mod profiler;
 mod renderer;
 pub mod scene;
+pub mod scenery;
 mod shaders;
 pub mod sky;
 pub mod stroke_font;

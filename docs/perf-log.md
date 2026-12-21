@@ -225,6 +225,7 @@ the median of three runs.
 | Task 5: glare, grade, terrain light (t4 -> t5, ms) | 43.8 -> 44.6 | | 47.7 -> 48.2 | 57.4 -> 58.4 | 48.4 -> 48.5 | 34.4 -> 34.7 |
 | Task 6: airfield, tint, anti-repetition, cheaper water and detail (t5 -> t6, ms) | 35.3 -> 31.1 | 43.4 -> 39.1 | 48.2 -> 40.2 | | | |
 | Task 7: clouds, cloud shadow on Medium/High (t6 -> t7, ms) | 24.1 -> 26.6 | 39.2 -> 39.7 | 40.1 -> 41.1 | 50.4 -> 51.1 | 41.1 -> 41.6 | 28.8 -> 29.5 |
+| Task 8: trees, airbase, Potato terrain range (t7 -> t8, ms) | 26.7 -> 30.9 | 39.5 -> 39.6 | 41.1 -> 41.4 | 51.1 -> 51.8 | 41.5 -> 41.8 | 29.6 -> 29.7 |
 
 Draw calls, triangles and texture memory did not change in task 6 (terrain scene 41 to 42 draws,
 101k triangles, 28.6 MB; runway 54 draws, 137k triangles, 46.2 MB).
@@ -232,6 +233,25 @@ Draw calls, triangles and texture memory did not change in task 6 (terrain scene
 Task 7 adds 1 draw call, about 200 triangles and 0.3 MB of texture in every scene with terrain. The
 terrain scene's +2.5 ms is within that scene's run-to-run spread (a cloud-only toggle measured +0 to
 +0.7 ms).
+
+Task 8 timings were taken before the Potato terrain range change; that change only removes work. Draw
+calls and triangles on Potato after task 8 (`.scratch/bin/budget.sh`), against the 150 / 150k limits:
+
+| Scene | Draw calls | Triangles | Texture MB |
+|-------|------------|-----------|------------|
+| terrain | 40 | 83,995 | 29.0 |
+| aircraft-chase | 45 | 106,466 | 34.4 |
+| aircraft-cockpit | 69 | 113,312 | 46.6 |
+| aircraft-formation (16 jets) | 70 | 127,921 | 34.4 |
+| flight, chase | 48 | 114,694 | 46.6 |
+| flight, cockpit | 68 | 111,148 | 46.6 |
+| runway | 48 | 118,428 | 46.6 |
+| mission 02 | 50 | 119,050 | 46.6 |
+| combat demo | 51 | 116,904 | 46.6 |
+| menu | 27 | 67,880 | 46.6 |
+| forest, low (free camera) | 33 to 50 | 73k to 116k | 46.6 |
+
+Before task 8 the formation scene was at 146,141 triangles and the cockpit scene at 137,036.
 
 Rejected in task 7: the cloud-shadow lookup as a uniform branch in one terrain program (+4 to +6 ms).
 

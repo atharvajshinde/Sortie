@@ -202,7 +202,7 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         float apron = rect(lp, vec2(APRON_NEAR_M, -APRON_HALF_LEN_M), vec2(APRON_FAR_M, APRON_HALF_LEN_M), fw);
         cover = max(max(taxi, conn), apron);
         float joints = max(stripes(lp.x, 7.5, 0.25, fw.x), stripes(lp.y, 7.5, 0.25, fw.y));
-        col = CONCRETE * (1.0 + 0.10 * g) * (1.0 - 0.35 * joints);
+        col = CONCRETE * (1.0 + 0.10 * g) * (1.0 - 0.16 * joints);
         // Yellow taxi lines: taxiway centreline and connector centrelines.
         float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.3, TAXI_OFFSET_M + 0.3, fw.x) * taxi;
         float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M, fw.x)
