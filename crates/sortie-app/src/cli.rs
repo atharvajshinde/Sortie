@@ -32,6 +32,8 @@ pub struct Options {
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
     pub free_fly: bool,
+    /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
+    pub camera: Option<String>,
     /// Open the Controls & Calibration overlay immediately on launch.
     pub open_controls: bool,
 }
@@ -53,6 +55,7 @@ impl Default for Options {
             no_profiler: false,
             time_s: None,
             free_fly: false,
+            camera: None,
             open_controls: false,
         }
     }
@@ -86,6 +89,7 @@ Options:
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
+  --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
   --no-profiler                Start with the profiler panel hidden
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
@@ -146,6 +150,13 @@ where
             "--bench" => opts.bench = true,
             "--no-profiler" => opts.no_profiler = true,
             "--free-fly" => opts.free_fly = true,
+            "--camera" => {
+                let v = value("--camera")?;
+                match v.as_str() {
+                    "cockpit" | "chase" | "flyby" | "padlock" | "free" => opts.camera = Some(v),
+                    other => return Err(format!("unknown --camera value `{other}`")),
+                }
+            }
             "--open-controls" => opts.open_controls = true,
             "--scene" => {
                 let v = value("--scene")?;

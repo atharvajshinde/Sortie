@@ -106,12 +106,21 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         let t = terrain.as_ref().ok_or(AppError::MissingDataDir)?;
         let spec = AircraftSpec::load(&dir.join("aircraft/f16c/aircraft.ron"))?;
         tracing::info!("loaded aircraft `{}`", spec.name);
+        let initial_camera = opts
+            .camera
+            .as_deref()
+            .and_then(CameraMode::from_name)
+            .unwrap_or(if opts.free_fly {
+                CameraMode::FreeFly
+            } else {
+                CameraMode::Chase
+            });
         Some(FlightSession::new(
             spec,
             t,
             eye_point_local,
             opts.runway,
-            opts.free_fly,
+            initial_camera,
         ))
     } else {
         None
@@ -196,11 +205,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     if actions.just_pressed(ButtonAction::ToggleAirbrake) {
                         fl.inputs.airbrake = if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
                     }
-                    if actions.just_pressed(ButtonAction::CycleCamera) {
-                        fl.camera_mode = fl.camera_mode.next();
-                        if fl.camera_mode == CameraMode::FreeFly {
-                            free_cam.pos_m = fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
-                        }
+                    let prev_cam_mode = fl.camera.mode;
+                    fl.camera.apply_input(&actions, dt_s);
+                    if fl.camera.mode == CameraMode::FreeFly && prev_cam_mode != CameraMode::FreeFly
+                    {
+                        free_cam.pos_m = fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
                     }
                     if actions.just_pressed(ButtonAction::ToggleFbw) {
                         fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
@@ -218,7 +227,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                         fl.reset_runway(t);
                     }
 
-                    if fl.camera_mode == CameraMode::FreeFly {
+                    if fl.camera.mode == CameraMode::FreeFly {
                         let keys = event_pump.keyboard_state();
                         let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
                         free_cam.update(&keys, dt_s, ground_y);

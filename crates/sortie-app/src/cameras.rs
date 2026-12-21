@@ -1,16 +1,31 @@
-//! Camera modes and interactive free-fly camera.
+//! Camera modes, cockpit head-look & zoom, chase, flyby, padlock and terrain clearance.
 
-use glam::DVec3;
+use glam::{DVec3, Quat, Vec3};
 use sdl2::keyboard::Scancode;
-use sortie_render::camera::{CameraBasis, direction};
+use sortie_input::{ActionFrame, AxisAction, ButtonAction};
+use sortie_render::camera::{CameraBasis, clamp_above_terrain, direction};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
+
+/// Default cockpit resting head pitch (-8 deg frames HUD + glare shield + MFDs).
+const DEFAULT_COCKPIT_PITCH_RAD: f32 = -8.0 * std::f32::consts::PI / 180.0;
+const COCKPIT_DEFAULT_FOV_DEG: f32 = 66.0;
+const EXTERNAL_DEFAULT_FOV_DEG: f32 = 60.0;
+const MIN_FOV_DEG: f32 = 24.0;
+const MAX_FOV_DEG: f32 = 78.0;
 
 /// Active camera view during flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraMode {
+    /// First-person 3D cockpit with head-look and FOV zoom.
+    Cockpit,
+    /// Trailing external chase camera with smooth lag and orbit.
     Chase,
-    CockpitHud,
+    /// Fixed-point external flyby camera that jumps ahead for repeated passes.
+    Flyby,
+    /// First-person cockpit camera tracking the locked bandit inside neck limits.
+    Padlock,
+    /// Free-fly terrain inspection camera.
     FreeFly,
 }
 
@@ -18,19 +33,378 @@ impl CameraMode {
     /// Advances to the next view mode.
     pub fn next(self) -> Self {
         match self {
-            Self::Chase => Self::CockpitHud,
-            Self::CockpitHud => Self::FreeFly,
-            Self::FreeFly => Self::Chase,
+            Self::Cockpit => Self::Chase,
+            Self::Chase => Self::Flyby,
+            Self::Flyby => Self::Padlock,
+            Self::Padlock => Self::FreeFly,
+            Self::FreeFly => Self::Cockpit,
         }
     }
 
     /// Short HUD label for this view mode.
     pub fn label(self) -> &'static str {
         match self {
+            Self::Cockpit => "COCKPIT",
             Self::Chase => "CHASE",
-            Self::CockpitHud => "HUD",
+            Self::Flyby => "FLYBY",
+            Self::Padlock => "PADLOCK",
             Self::FreeFly => "FREE",
         }
+    }
+
+    /// True if this view renders from inside the 3D cockpit.
+    pub fn is_cockpit(self) -> bool {
+        matches!(self, Self::Cockpit | Self::Padlock)
+    }
+
+    /// Parses a CLI camera name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "cockpit" => Some(Self::Cockpit),
+            "chase" => Some(Self::Chase),
+            "flyby" => Some(Self::Flyby),
+            "padlock" => Some(Self::Padlock),
+            "free" => Some(Self::FreeFly),
+            _ => None,
+        }
+    }
+}
+
+/// Output of one camera evaluation step, guaranteed above terrain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraPose {
+    /// World camera position in render Y-up metres.
+    pub pos_m: DVec3,
+    /// Orthonormal camera basis.
+    pub basis: CameraBasis,
+    /// Vertical field of view in radians.
+    pub vertical_fov_rad: f32,
+    /// True when the 3D cockpit should be drawn instead of the player's external mesh.
+    pub draw_cockpit: bool,
+    /// HUD label (may reflect `"PADLOCK (NO TGT)"` when padlock has no target).
+    pub label: &'static str,
+}
+
+/// Stateful flight camera rig supporting cockpit head-look, zoom, chase, flyby and padlock.
+#[derive(Debug, Clone)]
+pub struct CameraRig {
+    /// Active view mode.
+    pub mode: CameraMode,
+    /// Cockpit head-look azimuth in radians (`+` right, clamped ±155 deg).
+    pub head_yaw_rad: f32,
+    /// Cockpit head-look elevation in radians (`+` up, clamped -45..+85 deg).
+    pub head_pitch_rad: f32,
+    /// Cockpit FOV in degrees.
+    pub cockpit_fov_deg: f32,
+    /// External FOV in degrees.
+    pub external_fov_deg: f32,
+    /// Chase orbit yaw offset in radians.
+    pub chase_orbit_yaw: f32,
+    /// Chase orbit pitch offset in radians.
+    pub chase_orbit_pitch: f32,
+    /// Smoothed chase camera world position.
+    pub chase_pos_m: DVec3,
+    /// Fixed world position for the current flyby pass.
+    flyby_pos_m: DVec3,
+    /// True once `flyby_pos_m` has been placed ahead of the jet.
+    flyby_seeded: bool,
+    /// Alternates left/right flyby side (`+1` or `-1`).
+    flyby_side: f64,
+}
+
+impl CameraRig {
+    /// Initialises the camera rig anchored behind the starting aircraft pose.
+    pub fn new(initial_mode: CameraMode, jet_pos: DVec3, jet_fwd: DVec3) -> Self {
+        let chase_pos_m = jet_pos - jet_fwd * 24.0 + DVec3::Y * 5.0;
+        Self {
+            mode: initial_mode,
+            head_yaw_rad: 0.0,
+            head_pitch_rad: DEFAULT_COCKPIT_PITCH_RAD,
+            cockpit_fov_deg: COCKPIT_DEFAULT_FOV_DEG,
+            external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
+            chase_orbit_yaw: 0.0,
+            chase_orbit_pitch: 0.0,
+            chase_pos_m,
+            flyby_pos_m: chase_pos_m,
+            flyby_seeded: false,
+            flyby_side: 1.0,
+        }
+    }
+
+    /// Snaps chase/flyby state immediately after an aircraft teleport or reset.
+    pub fn snap_to_jet(&mut self, jet_pos: DVec3, jet_fwd: DVec3) {
+        self.chase_pos_m = jet_pos - jet_fwd * 24.0 + DVec3::Y * 5.0;
+        self.flyby_seeded = false;
+    }
+
+    /// Resets cockpit head look, chase orbit and FOV zoom to their defaults.
+    pub fn center_view(&mut self) {
+        self.head_yaw_rad = 0.0;
+        self.head_pitch_rad = DEFAULT_COCKPIT_PITCH_RAD;
+        self.cockpit_fov_deg = COCKPIT_DEFAULT_FOV_DEG;
+        self.external_fov_deg = EXTERNAL_DEFAULT_FOV_DEG;
+        self.chase_orbit_yaw = 0.0;
+        self.chase_orbit_pitch = 0.0;
+    }
+
+    /// Switches camera mode, seeding flyby position cleanly on transition.
+    pub fn set_mode(&mut self, mode: CameraMode) {
+        if self.mode != mode {
+            self.mode = mode;
+            if mode == CameraMode::Flyby {
+                self.flyby_seeded = false;
+            }
+        }
+    }
+
+    /// Applies head-look, orbit, zoom and view-selection actions from `frame`.
+    pub fn apply_input(&mut self, frame: &ActionFrame, dt_s: f64) {
+        if frame.just_pressed(ButtonAction::CameraCockpit) {
+            self.set_mode(CameraMode::Cockpit);
+        } else if frame.just_pressed(ButtonAction::CameraChase) {
+            self.set_mode(CameraMode::Chase);
+        } else if frame.just_pressed(ButtonAction::CameraFlyby) {
+            self.set_mode(CameraMode::Flyby);
+        } else if frame.just_pressed(ButtonAction::CameraPadlock) {
+            self.set_mode(CameraMode::Padlock);
+        } else if frame.just_pressed(ButtonAction::CycleCamera) {
+            let next = self.mode.next();
+            self.set_mode(next);
+        }
+        if frame.just_pressed(ButtonAction::CenterView) {
+            self.center_view();
+        }
+
+        let look_yaw = frame.axis(AxisAction::LookYaw);
+        let look_pitch = frame.axis(AxisAction::LookPitch);
+        let zoom_in = frame.axis(AxisAction::Zoom);
+        let dt = dt_s as f32;
+
+        // Zoom adjusts active FOV smoothly.
+        if zoom_in.abs() > 1e-4 {
+            let delta = zoom_in * 42.0 * dt.max(0.016);
+            if self.mode.is_cockpit() {
+                self.cockpit_fov_deg =
+                    (self.cockpit_fov_deg - delta).clamp(MIN_FOV_DEG, MAX_FOV_DEG);
+            } else {
+                self.external_fov_deg =
+                    (self.external_fov_deg - delta).clamp(MIN_FOV_DEG, MAX_FOV_DEG);
+            }
+        }
+
+        match self.mode {
+            CameraMode::Cockpit => {
+                // Head look moves freely via hat/numpad/stick, or mouse when FreeLook is held.
+                let rate = 2.0_f32;
+                let allow_look = frame.is_held(ButtonAction::FreeLook)
+                    || look_yaw.abs() > 0.01
+                    || look_pitch.abs() > 0.01;
+                if allow_look {
+                    self.head_yaw_rad = (self.head_yaw_rad + look_yaw * rate * dt)
+                        .clamp(-155f32.to_radians(), 155f32.to_radians());
+                    self.head_pitch_rad = (self.head_pitch_rad + look_pitch * rate * dt)
+                        .clamp(-45f32.to_radians(), 85f32.to_radians());
+                }
+            }
+            CameraMode::Chase => {
+                let rate = 1.8_f32;
+                self.chase_orbit_yaw = (self.chase_orbit_yaw + look_yaw * rate * dt)
+                    .clamp(-std::f32::consts::PI, std::f32::consts::PI);
+                self.chase_orbit_pitch = (self.chase_orbit_pitch + look_pitch * rate * dt)
+                    .clamp(-35f32.to_radians(), 60f32.to_radians());
+            }
+            CameraMode::Flyby | CameraMode::Padlock | CameraMode::FreeFly => {}
+        }
+    }
+
+    /// Evaluates the world-space camera pose for the current frame, strictly
+    /// clamping above terrain in every mode.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate<F>(
+        &mut self,
+        jet_pos: DVec3,
+        jet_vel_render: DVec3,
+        jet_rot: Quat,
+        jet_basis: ([f32; 3], [f32; 3], [f32; 3]),
+        eye_point_local: Vec3,
+        padlock_target: Option<DVec3>,
+        ground_height_m: &F,
+        dt_s: f64,
+    ) -> CameraPose
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let (right_a, up_a, fwd_a) = jet_basis;
+        let right_v = Vec3::from(right_a);
+        let up_v = Vec3::from(up_a);
+        let fwd_v = Vec3::from(fwd_a);
+
+        match self.mode {
+            CameraMode::Cockpit => {
+                let raw_eye = jet_pos + (jet_rot * eye_point_local).as_dvec3();
+                let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
+                let basis = cockpit_head_basis(
+                    right_v,
+                    up_v,
+                    fwd_v,
+                    self.head_yaw_rad,
+                    self.head_pitch_rad,
+                );
+                CameraPose {
+                    pos_m: eye,
+                    basis,
+                    vertical_fov_rad: self.cockpit_fov_deg.to_radians(),
+                    draw_cockpit: true,
+                    label: self.mode.label(),
+                }
+            }
+            CameraMode::Padlock => {
+                let raw_eye = jet_pos + (jet_rot * eye_point_local).as_dvec3();
+                let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
+                let (yaw, pitch, label) = if let Some(tgt) = padlock_target {
+                    let to_tgt = (tgt - eye).as_vec3();
+                    if to_tgt.length_squared() > 1e-4 {
+                        // Project target vector into jet local (right, up, fwd).
+                        let lx = to_tgt.dot(right_v);
+                        let ly = to_tgt.dot(up_v);
+                        let lz = to_tgt.dot(fwd_v);
+                        let desired_yaw = lx
+                            .atan2(lz)
+                            .clamp(-160f32.to_radians(), 160f32.to_radians());
+                        let horiz = (lx * lx + lz * lz).sqrt().max(1e-4);
+                        let desired_pitch = ly
+                            .atan2(horiz)
+                            .clamp(-45f32.to_radians(), 85f32.to_radians());
+                        let slew = 1.0 - (-dt_s as f32 * 12.0).exp();
+                        self.head_yaw_rad += (desired_yaw - self.head_yaw_rad) * slew;
+                        self.head_pitch_rad += (desired_pitch - self.head_pitch_rad) * slew;
+                        (self.head_yaw_rad, self.head_pitch_rad, "PADLOCK")
+                    } else {
+                        (0.0, DEFAULT_COCKPIT_PITCH_RAD, "PADLOCK (NO TGT)")
+                    }
+                } else {
+                    let slew = 1.0 - (-dt_s as f32 * 8.0).exp();
+                    self.head_yaw_rad += (0.0 - self.head_yaw_rad) * slew;
+                    self.head_pitch_rad += (DEFAULT_COCKPIT_PITCH_RAD - self.head_pitch_rad) * slew;
+                    (self.head_yaw_rad, self.head_pitch_rad, "PADLOCK (NO TGT)")
+                };
+                let basis = cockpit_head_basis(right_v, up_v, fwd_v, yaw, pitch);
+                CameraPose {
+                    pos_m: eye,
+                    basis,
+                    vertical_fov_rad: self.cockpit_fov_deg.to_radians(),
+                    draw_cockpit: true,
+                    label,
+                }
+            }
+            CameraMode::Chase => {
+                let fwd_d = fwd_v.as_dvec3();
+                let up_d = up_v.as_dvec3();
+                let right_d = right_v.as_dvec3();
+
+                let (sy, cy) = (self.chase_orbit_yaw as f64).sin_cos();
+                let (sp, cp) = (self.chase_orbit_pitch as f64).sin_cos();
+                let arm_dir = (-fwd_d * cy + right_d * sy) * cp + up_d * sp;
+                let target_cam = jet_pos + arm_dir * 23.5 + up_d * 4.8;
+
+                let lag = 1.0 - (-dt_s * 9.0).exp();
+                self.chase_pos_m += (target_cam - self.chase_pos_m) * lag;
+
+                // Clamp both camera position and midpoint against terrain so hills never bury the camera.
+                let g_cam = ground_height_m(self.chase_pos_m.x, self.chase_pos_m.z);
+                self.chase_pos_m = clamp_above_terrain(self.chase_pos_m, g_cam, 3.5);
+                let mid = (self.chase_pos_m + jet_pos) * 0.5;
+                let g_mid = ground_height_m(mid.x, mid.z);
+                if mid.y < g_mid + 2.0 {
+                    self.chase_pos_m.y = self.chase_pos_m.y.max(g_mid + 4.0);
+                }
+
+                let look_target = jet_pos + fwd_d * 18.0 + up_d * 1.2;
+                let blended_up = (DVec3::Y * 0.65 + up_d * 0.35).normalize();
+                let basis = CameraBasis::look_at(self.chase_pos_m, look_target, blended_up);
+                CameraPose {
+                    pos_m: self.chase_pos_m,
+                    basis,
+                    vertical_fov_rad: self.external_fov_deg.to_radians(),
+                    draw_cockpit: false,
+                    label: self.mode.label(),
+                }
+            }
+            CameraMode::Flyby => {
+                let speed = jet_vel_render.length();
+                let travel_dir = if speed > 15.0 {
+                    jet_vel_render / speed
+                } else {
+                    fwd_v.as_dvec3()
+                };
+                let dist = (self.flyby_pos_m - jet_pos).length();
+                let ahead = (self.flyby_pos_m - jet_pos).dot(travel_dir);
+                // Re-place camera ahead of the jet on entry or once the jet passes > 360 m beyond it.
+                if !self.flyby_seeded || dist > 900.0 || ahead < -360.0 {
+                    let lead_m = (speed * 2.2).clamp(140.0, 480.0);
+                    let mut side = travel_dir.cross(DVec3::Y);
+                    if side.length_squared() < 1e-6 {
+                        side = DVec3::X;
+                    } else {
+                        side = side.normalize();
+                    }
+                    let raw = jet_pos
+                        + travel_dir * lead_m
+                        + side * (38.0 * self.flyby_side)
+                        + DVec3::Y * 14.0;
+                    self.flyby_pos_m = clamp_above_terrain(raw, ground_height_m(raw.x, raw.z), 8.0);
+                    self.flyby_side = -self.flyby_side;
+                    self.flyby_seeded = true;
+                }
+                let g_fly = ground_height_m(self.flyby_pos_m.x, self.flyby_pos_m.z);
+                self.flyby_pos_m = clamp_above_terrain(self.flyby_pos_m, g_fly, 8.0);
+                let d_now = (jet_pos - self.flyby_pos_m).length();
+                // Subtle telephoto zoom when far, wider when screaming past.
+                let dynamic_fov = (52.0 - ((d_now - 90.0) / 16.0) as f32).clamp(26.0, 56.0);
+                let basis = CameraBasis::look_at(self.flyby_pos_m, jet_pos, DVec3::Y);
+                CameraPose {
+                    pos_m: self.flyby_pos_m,
+                    basis,
+                    vertical_fov_rad: dynamic_fov.to_radians(),
+                    draw_cockpit: false,
+                    label: self.mode.label(),
+                }
+            }
+            CameraMode::FreeFly => CameraPose {
+                pos_m: jet_pos,
+                basis: CameraBasis {
+                    right: right_a,
+                    up: up_a,
+                    forward: fwd_a,
+                },
+                vertical_fov_rad: 55f32.to_radians(),
+                draw_cockpit: false,
+                label: self.mode.label(),
+            },
+        }
+    }
+}
+
+/// Rotates the pilot's view inside the aircraft body frame by `(yaw_rad, pitch_rad)`.
+fn cockpit_head_basis(
+    right_v: Vec3,
+    up_v: Vec3,
+    fwd_v: Vec3,
+    yaw_rad: f32,
+    pitch_rad: f32,
+) -> CameraBasis {
+    let (sy, cy) = yaw_rad.sin_cos();
+    let (sp, cp) = pitch_rad.sin_cos();
+    // Horizontal yaw around aircraft up_v:
+    let yaw_fwd = (fwd_v * cy + right_v * sy).normalize();
+    let yaw_right = (right_v * cy - fwd_v * sy).normalize();
+    // Vertical pitch around yaw_right:
+    let look_fwd = (yaw_fwd * cp + up_v * sp).normalize();
+    let look_up = (up_v * cp - yaw_fwd * sp).normalize();
+    CameraBasis {
+        right: yaw_right.to_array(),
+        up: look_up.to_array(),
+        forward: look_fwd.to_array(),
     }
 }
 
@@ -91,10 +465,7 @@ impl FreeCamera {
         );
         self.pos_m +=
             (fwd * forward_in + right * strafe_in + DVec3::Y * climb_in) * (speed_mps * dt_s);
-        let min_y = ground_y + 15.0;
-        if self.pos_m.y < min_y {
-            self.pos_m.y = min_y;
-        }
+        self.pos_m = clamp_above_terrain(self.pos_m, ground_y, 15.0);
     }
 
     /// Builds a terrain scene from this free-fly camera.
@@ -118,5 +489,123 @@ impl FreeCamera {
             ui_overlay: None,
             time_s: 0.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn level_basis() -> ([f32; 3], [f32; 3], [f32; 3]) {
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0])
+    }
+
+    #[test]
+    fn chase_and_flyby_never_drop_under_steep_terrain() {
+        let ground = |_: f64, _: f64| 2000.0;
+        let jet = DVec3::new(0.0, 2001.5, 0.0);
+        let vel = DVec3::new(0.0, 0.0, -220.0);
+        let mut rig = CameraRig::new(CameraMode::Chase, jet, DVec3::NEG_Z);
+        let chase = rig.evaluate(
+            jet,
+            vel,
+            Quat::IDENTITY,
+            level_basis(),
+            Vec3::Y,
+            None,
+            &ground,
+            0.1,
+        );
+        assert!(
+            chase.pos_m.y >= 2003.5,
+            "chase below terrain: {}",
+            chase.pos_m.y
+        );
+
+        rig.set_mode(CameraMode::Flyby);
+        let flyby = rig.evaluate(
+            jet,
+            vel,
+            Quat::IDENTITY,
+            level_basis(),
+            Vec3::Y,
+            None,
+            &ground,
+            0.1,
+        );
+        assert!(
+            flyby.pos_m.y >= 2008.0,
+            "flyby below terrain: {}",
+            flyby.pos_m.y
+        );
+        assert!(flyby.pos_m.z < jet.z, "flyby should spawn ahead of jet");
+    }
+
+    #[test]
+    fn padlock_tracks_target_and_handles_missing_target() {
+        let ground = |_: f64, _: f64| 0.0;
+        let jet = DVec3::new(0.0, 1500.0, 0.0);
+        let target = DVec3::new(400.0, 1700.0, -400.0);
+        let mut rig = CameraRig::new(CameraMode::Padlock, jet, DVec3::NEG_Z);
+        let mut pose = rig.evaluate(
+            jet,
+            DVec3::NEG_Z * 200.0,
+            Quat::IDENTITY,
+            level_basis(),
+            Vec3::new(0.0, 0.8, 3.0),
+            Some(target),
+            &ground,
+            0.5,
+        );
+        for _ in 0..10 {
+            pose = rig.evaluate(
+                jet,
+                DVec3::NEG_Z * 200.0,
+                Quat::IDENTITY,
+                level_basis(),
+                Vec3::new(0.0, 0.8, 3.0),
+                Some(target),
+                &ground,
+                0.2,
+            );
+        }
+        assert_eq!(pose.label, "PADLOCK");
+        let expected = (target - pose.pos_m).normalize().as_vec3();
+        let actual = Vec3::from(pose.basis.forward);
+        assert!(actual.dot(expected) > 0.99, "dot={}", actual.dot(expected));
+
+        let no_tgt = rig.evaluate(
+            jet,
+            DVec3::NEG_Z * 200.0,
+            Quat::IDENTITY,
+            level_basis(),
+            Vec3::new(0.0, 0.8, 3.0),
+            None,
+            &ground,
+            0.2,
+        );
+        assert_eq!(no_tgt.label, "PADLOCK (NO TGT)");
+    }
+
+    #[test]
+    fn cockpit_head_look_and_zoom_respect_limits_and_center() {
+        let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+        let mut frame = ActionFrame {
+            axes: [0.0; AxisAction::COUNT],
+            throttle: 0.5,
+            held: [false; ButtonAction::COUNT],
+            pressed: [false; ButtonAction::COUNT],
+        };
+        frame.axes[AxisAction::LookYaw.index()] = 1.0;
+        frame.axes[AxisAction::Zoom.index()] = 1.0;
+        for _ in 0..60 {
+            rig.apply_input(&frame, 0.1);
+        }
+        assert!(rig.head_yaw_rad <= 155f32.to_radians() + 1e-4);
+        assert!((rig.cockpit_fov_deg - MIN_FOV_DEG).abs() < 1e-4);
+
+        rig.center_view();
+        assert_eq!(rig.head_yaw_rad, 0.0);
+        assert!((rig.cockpit_fov_deg - COCKPIT_DEFAULT_FOV_DEG).abs() < 1e-4);
     }
 }

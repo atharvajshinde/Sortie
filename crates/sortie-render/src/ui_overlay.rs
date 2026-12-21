@@ -109,7 +109,8 @@ fn draw_panel(overlay: &mut Overlay, w: f32, h: f32, scale: u32, panel: &UiPanel
     let row_h = (16.0 * s).max(16.0);
     let header_h = 46.0 * s;
     let footer_h = (14.0 * panel.footer.len().max(1) as f32 + 16.0) * s;
-    let max_body_h = (h - 48.0 - header_h - footer_h).max(row_h * 4.0);
+    let top_reserve = 128.0_f32.min(h * 0.22);
+    let max_body_h = (h - top_reserve - 28.0 - header_h - footer_h).max(row_h * 4.0);
     let max_visible = (max_body_h / row_h).floor().max(1.0) as usize;
 
     // Auto-scroll window around the selected row if there are more rows than fit.
@@ -126,7 +127,7 @@ fn draw_panel(overlay: &mut Overlay, w: f32, h: f32, scale: u32, panel: &UiPanel
 
     let ph = header_h + visible_count as f32 * row_h + footer_h;
     let px = (w - pw) * 0.5;
-    let py = (h - ph) * 0.5;
+    let py = ((h - ph) * 0.5).max(top_reserve);
 
     overlay.rect(px, py, pw, ph, PANEL_BG);
     // Crisp 2px border.
