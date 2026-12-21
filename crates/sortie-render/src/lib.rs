@@ -12,6 +12,8 @@ pub mod atmosphere;
 pub mod avionics;
 pub mod camera;
 pub mod capture;
+pub mod cockpit;
+pub mod cockpit_dials;
 pub mod cockpit_displays;
 pub mod color;
 pub mod font;
@@ -24,6 +26,7 @@ mod renderer;
 pub mod scene;
 mod shaders;
 pub mod sky;
+pub mod stroke_font;
 pub mod terrain;
 
 pub use atmosphere::QualityTier;

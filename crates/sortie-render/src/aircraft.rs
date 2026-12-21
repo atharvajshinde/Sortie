@@ -1,4 +1,4 @@
-//! Textured glTF aircraft & 3D cockpit renderer (`PLAN.md §5.2, §6.1–6.3`, D-052).
+//! Textured glTF aircraft renderer (`PLAN.md §5.2, §6.1–6.3`, D-052).
 //!
 //! * **Medium/High tier:** per-pixel lite-PBR (`aircraft.frag`) with ORM map
 //!   (R=AO, G=roughness, B=metallic) and 64² sky-cube environment reflection.
@@ -7,13 +7,14 @@
 //! * **LOD switching:** `lod0..lod3` with ±12% hysteresis; `lod2`/`lod3` merge
 //!   static rest-pose nodes by material into 1 draw call per aircraft.
 //! * **Animations:** drives control surfaces, nozzle iris, additive Mach-diamond
-//!   afterburner plume, gear, canopy, tailhook, and cockpit HOTAS pivots.
+//!   afterburner plume, gear, canopy and tailhook. The 3D cockpit is drawn by
+//!   [`crate::cockpit`].
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
-use sortie_assets::{AircraftExternalBundle, AlphaMode, MaterialData, MeshVertex, ModelAsset};
+use sortie_assets::{AircraftExternalBundle, MaterialData, MeshVertex, ModelAsset};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
     Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat,
@@ -22,7 +23,6 @@ use sortie_gl::{
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::avionics::AvionicsState;
-use crate::cockpit_displays::CockpitDisplays;
 use crate::hud::HudState;
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
@@ -168,23 +168,23 @@ pub struct CockpitInstance {
 }
 
 #[derive(Debug)]
-struct GpuPrimitive {
-    vao: VertexArray,
+pub(crate) struct GpuPrimitive {
+    pub(crate) vao: VertexArray,
     _vbo: Buffer,
     _ibo: Buffer,
-    index_count: usize,
-    material: Option<usize>,
-    node_name: String,
+    pub(crate) index_count: usize,
+    pub(crate) material: Option<usize>,
+    pub(crate) node_name: String,
     /// Rest-pose matrix from this primitive's space into model root space.
-    rest_model: Mat4,
+    pub(crate) rest_model: Mat4,
     /// Node local transform relative to parent (for animated nodes).
-    local_t: Vec3,
-    local_r: Quat,
-    local_s: Vec3,
+    pub(crate) local_t: Vec3,
+    pub(crate) local_r: Quat,
+    pub(crate) local_s: Vec3,
     /// Parent rest matrix in model root space.
-    parent_rest: Mat4,
+    pub(crate) parent_rest: Mat4,
     /// Geometric hinge pivot in node-local space (used for smooth gap-free deflection).
-    hinge_local: Vec3,
+    pub(crate) hinge_local: Vec3,
 }
 
 #[derive(Debug)]
@@ -203,20 +203,6 @@ pub struct AircraftGpu {
     materials: Vec<MaterialData>,
     lods: [LodGpu; 4],
     afterburner_anchors: Vec<Vec3>,
-}
-
-/// First-person 3D cockpit model uploaded to the GPU.
-#[derive(Debug)]
-pub struct CockpitGpu {
-    pub id: String,
-    images: Vec<Texture2d>,
-    materials: Vec<MaterialData>,
-    opaque_primitives: Vec<GpuPrimitive>,
-    display_primitives: Vec<GpuPrimitive>,
-    blend_primitives: Vec<GpuPrimitive>,
-    pub eye_point_local: Vec3,
-    hud_combiner_corners_local: Option<[Vec3; 4]>,
-    displays: CockpitDisplays,
 }
 
 impl AircraftGpu {
@@ -272,139 +258,7 @@ impl AircraftGpu {
     }
 }
 
-impl CockpitGpu {
-    /// Uploads `cockpit_<tier>.glb` and creates its live avionics display textures.
-    pub fn upload(
-        gl: &Gl,
-        model: &ModelAsset,
-        id: &str,
-        tier: QualityTier,
-    ) -> Result<Self, GlError> {
-        let aniso = tier.terrain_anisotropy();
-        let images = upload_model_images(gl, model, aniso)?;
-        let materials = model.materials.clone();
-        let mut opaque_primitives = Vec::new();
-        let mut display_primitives = Vec::new();
-        let mut blend_primitives = Vec::new();
-
-        for (idx, node) in model.nodes.iter().enumerate() {
-            if node.primitives.is_empty() {
-                continue;
-            }
-            let rest = model.rest_world_matrix(idx);
-            let parent_rest = node
-                .parent
-                .map_or(Mat4::IDENTITY, |p| model.rest_world_matrix(p));
-            let is_display = matches!(node.name.as_str(), "mfd_L" | "mfd_R" | "rwr" | "ded");
-            for prim in &node.primitives {
-                let is_blend = prim
-                    .material
-                    .and_then(|m| materials.get(m))
-                    .is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
-                let gpu_prim = upload_primitive(
-                    gl,
-                    &prim.vertices,
-                    &prim.indices,
-                    prim.material,
-                    &node.name,
-                    rest,
-                    node.local_translation,
-                    node.local_rotation,
-                    node.local_scale,
-                    parent_rest,
-                )?;
-                if is_display {
-                    display_primitives.push(gpu_prim);
-                } else if is_blend {
-                    blend_primitives.push(gpu_prim);
-                } else {
-                    opaque_primitives.push(gpu_prim);
-                }
-            }
-        }
-
-        let hud_combiner_corners_local = model.find_node("hud_combiner").and_then(|idx| {
-            let node = &model.nodes[idx];
-            let mut mn = Vec3::splat(f32::INFINITY);
-            let mut mx = Vec3::splat(f32::NEG_INFINITY);
-            for prim in &node.primitives {
-                for v in &prim.vertices {
-                    let p = Vec3::from_array(v.position);
-                    mn = mn.min(p);
-                    mx = mx.max(p);
-                }
-            }
-            if !mn.x.is_finite() {
-                return None;
-            }
-            let mat = model.rest_world_matrix(idx);
-            let z = 0.5 * (mn.z + mx.z);
-            // Four corners in cockpit root space.
-            Some([
-                mat.transform_point3(Vec3::new(mx.x, mx.y, z)),
-                mat.transform_point3(Vec3::new(mn.x, mx.y, z)),
-                mat.transform_point3(Vec3::new(mx.x, mn.y, z)),
-                mat.transform_point3(Vec3::new(mn.x, mn.y, z)),
-            ])
-        });
-
-        let displays = CockpitDisplays::new(gl)?;
-
-        Ok(Self {
-            id: id.to_owned(),
-            images,
-            materials,
-            opaque_primitives,
-            display_primitives,
-            blend_primitives,
-            eye_point_local: model.empties.eye_point_cockpit,
-            hud_combiner_corners_local,
-            displays,
-        })
-    }
-
-    /// Texture VRAM used by the 3D cockpit (bytes, including mips).
-    pub fn texture_bytes(&self) -> usize {
-        self.images.iter().map(Texture2d::size_bytes).sum::<usize>()
-            + self.displays.mfd_l.size_bytes()
-            + self.displays.mfd_r.size_bytes()
-            + self.displays.rwr.size_bytes()
-            + self.displays.ded.size_bytes()
-    }
-
-    /// Projects the 3D `hud_combiner` quad onto pixel coordinates `[min_x, min_y, max_x, max_y]`
-    /// (top-left origin) for aligning the collimated cockpit HUD symbology.
-    pub fn project_hud_combiner_rect(
-        &self,
-        view_proj: Mat4,
-        cockpit_rot: Quat,
-        width: u32,
-        height: u32,
-    ) -> Option<[f32; 4]> {
-        let corners = self.hud_combiner_corners_local?;
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for c in corners {
-            let rel = cockpit_rot * (c - self.eye_point_local);
-            let clip = view_proj * rel.extend(1.0);
-            if clip.w <= 0.01 {
-                return None;
-            }
-            let ndc = clip.truncate() / clip.w;
-            let sx = (ndc.x * 0.5 + 0.5) * width as f32;
-            let sy = (0.5 - ndc.y * 0.5) * height as f32;
-            min_x = min_x.min(sx);
-            min_y = min_y.min(sy);
-            max_x = max_x.max(sx);
-            max_y = max_y.max(sy);
-        }
-        Some([min_x, min_y, max_x, max_y])
-    }
-}
-
-fn upload_model_images(
+pub(crate) fn upload_model_images(
     gl: &Gl,
     model: &ModelAsset,
     anisotropy: f32,
@@ -513,7 +367,7 @@ fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn upload_primitive(
+pub(crate) fn upload_primitive(
     gl: &Gl,
     vertices: &[MeshVertex],
     indices: &[u32],
@@ -737,22 +591,6 @@ fn animated_external_matrix(prim: &GpuPrimitive, anim: &AircraftAnim) -> Option<
     Some(prim.parent_rest * local)
 }
 
-fn animated_cockpit_matrix(prim: &GpuPrimitive, c: &CockpitControls) -> Mat4 {
-    let dr = match prim.node_name.as_str() {
-        "stick" => {
-            Quat::from_rotation_x(-c.stick_pitch.clamp(-1.0, 1.0) * 0.22)
-                * Quat::from_rotation_z(c.stick_roll.clamp(-1.0, 1.0) * 0.22)
-        }
-        "throttle" => Quat::from_rotation_x((c.throttle.clamp(0.0, 1.0) - 0.5) * 0.45),
-        "pedals" => Quat::from_rotation_y(-c.yaw.clamp(-1.0, 1.0) * 0.22),
-        "canopy" => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.65),
-        _ => return prim.rest_model,
-    };
-    let local =
-        Mat4::from_scale_rotation_translation(prim.local_s, prim.local_r * dr, prim.local_t);
-    prim.parent_rest * local
-}
-
 struct PbrProgram {
     program: Program,
     atmo: AtmosphereUniforms,
@@ -773,18 +611,43 @@ struct PbrProgram {
     u_emissive_tint: Uniform,
 }
 
-struct PotatoProgram {
-    program: Program,
-    atmo: AtmosphereUniforms,
-    u_model: Uniform,
-    u_normal_matrix: Uniform,
-    u_view_proj: Uniform,
-    u_base_tex: Uniform,
-    u_base_color_factor: Uniform,
-    u_has_base_tex: Uniform,
-    u_two_sided: Uniform,
-    u_emissive_mode: Uniform,
-    u_emissive_tint: Uniform,
+pub(crate) struct PotatoProgram {
+    pub(crate) program: Program,
+    pub(crate) atmo: AtmosphereUniforms,
+    pub(crate) u_model: Uniform,
+    pub(crate) u_normal_matrix: Uniform,
+    pub(crate) u_view_proj: Uniform,
+    pub(crate) u_base_tex: Uniform,
+    pub(crate) u_base_color_factor: Uniform,
+    pub(crate) u_has_base_tex: Uniform,
+    pub(crate) u_two_sided: Uniform,
+    pub(crate) u_emissive_mode: Uniform,
+    pub(crate) u_emissive_tint: Uniform,
+}
+
+impl PotatoProgram {
+    pub(crate) fn new(gl: &Gl) -> Result<Self, GlError> {
+        let pot_prog = gl.create_program(&ProgramDesc {
+            label: "aircraft-potato",
+            vertex: shaders::AIRCRAFT_POTATO_VERT,
+            fragment: shaders::AIRCRAFT_POTATO_FRAG,
+            attributes: AIRCRAFT_ATTRIBUTES,
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self {
+            atmo: AtmosphereUniforms::new(&pot_prog),
+            u_model: pot_prog.uniform("u_model"),
+            u_normal_matrix: pot_prog.uniform("u_normal_matrix"),
+            u_view_proj: pot_prog.uniform("u_view_proj"),
+            u_base_tex: pot_prog.uniform("u_base_tex"),
+            u_base_color_factor: pot_prog.uniform("u_base_color_factor"),
+            u_has_base_tex: pot_prog.uniform("u_has_base_tex"),
+            u_two_sided: pot_prog.uniform("u_two_sided"),
+            u_emissive_mode: pot_prog.uniform("u_emissive_mode"),
+            u_emissive_tint: pot_prog.uniform("u_emissive_tint"),
+            program: pot_prog,
+        })
+    }
 }
 
 impl std::fmt::Debug for PbrProgram {
@@ -813,7 +676,7 @@ struct ShadowQuad {
     _vbo: Buffer,
 }
 
-/// Aircraft, 3D cockpit, afterburner plume, and Potato blob-shadow render pass.
+/// Aircraft, afterburner plume, and Potato blob-shadow render pass.
 #[derive(Debug)]
 pub struct AircraftPass {
     pbr: PbrProgram,
@@ -862,26 +725,7 @@ impl AircraftPass {
             program: pbr_prog,
         };
 
-        let pot_prog = gl.create_program(&ProgramDesc {
-            label: "aircraft-potato",
-            vertex: shaders::AIRCRAFT_POTATO_VERT,
-            fragment: shaders::AIRCRAFT_POTATO_FRAG,
-            attributes: AIRCRAFT_ATTRIBUTES,
-            fragment_output: "frag_color",
-        })?;
-        let potato = PotatoProgram {
-            atmo: AtmosphereUniforms::new(&pot_prog),
-            u_model: pot_prog.uniform("u_model"),
-            u_normal_matrix: pot_prog.uniform("u_normal_matrix"),
-            u_view_proj: pot_prog.uniform("u_view_proj"),
-            u_base_tex: pot_prog.uniform("u_base_tex"),
-            u_base_color_factor: pot_prog.uniform("u_base_color_factor"),
-            u_has_base_tex: pot_prog.uniform("u_has_base_tex"),
-            u_two_sided: pot_prog.uniform("u_two_sided"),
-            u_emissive_mode: pot_prog.uniform("u_emissive_mode"),
-            u_emissive_tint: pot_prog.uniform("u_emissive_tint"),
-            program: pot_prog,
-        };
+        let potato = PotatoProgram::new(gl)?;
 
         let plume_prog = gl.create_program(&ProgramDesc {
             label: "afterburner",
@@ -1100,181 +944,6 @@ impl AircraftPass {
             }
         }
 
-        Ok(())
-    }
-
-    /// Draws the opaque 3D cockpit structure and self-lit avionics displays.
-    /// Call before the sky pass so early-Z skips sky shading behind the tub.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_cockpit_opaque(
-        &self,
-        gl: &Gl,
-        cockpit: &mut CockpitGpu,
-        inst: &CockpitInstance,
-        tier: QualityTier,
-        view: &SkyView,
-        palette: &SkyPalette,
-        ground_linear: [f32; 3],
-        view_proj: Mat4,
-        sky_cube: &CubeTarget,
-    ) -> Result<(), GlError> {
-        cockpit.displays.update(&inst.hud)?;
-
-        let use_potato = tier == QualityTier::Potato;
-        let root_model = Mat4::from_rotation_translation(
-            inst.rotation,
-            -(inst.rotation * cockpit.eye_point_local),
-        );
-
-        if use_potato {
-            self.potato.program.bind();
-            self.potato
-                .program
-                .set_mat4(&self.potato.u_view_proj, &view_proj.to_cols_array());
-            self.potato.program.set_i32(&self.potato.u_base_tex, 0);
-            self.potato
-                .atmo
-                .apply(&self.potato.program, view, palette, ground_linear);
-        } else {
-            self.pbr.program.bind();
-            self.pbr
-                .program
-                .set_mat4(&self.pbr.u_view_proj, &view_proj.to_cols_array());
-            self.pbr.program.set_i32(&self.pbr.u_base_tex, 0);
-            self.pbr.program.set_i32(&self.pbr.u_orm_tex, 1);
-            self.pbr.program.set_i32(&self.pbr.u_sky_cube, 2);
-            self.pbr.program.set_f32(&self.pbr.u_env_strength, 0.50);
-            self.pbr
-                .atmo
-                .apply(&self.pbr.program, view, palette, ground_linear);
-            sky_cube.bind(2)?;
-        }
-
-        // 1. Opaque cockpit tub, glare shield, canopy frame, ejection seat, stick, throttle, pedals.
-        // Slight cool cockpit bounce fill keeps dark matte panels readable against bright sky.
-        gl.set_blend(BlendMode::Opaque);
-        gl.set_depth(DepthMode::TestAndWrite);
-        for prim in &cockpit.opaque_primitives {
-            let model = root_model * animated_cockpit_matrix(prim, &inst.controls);
-            let mat = prim.material.and_then(|m| cockpit.materials.get(m));
-            draw_prim_with_material(
-                gl,
-                use_potato,
-                &self.pbr,
-                &self.potato,
-                prim,
-                model,
-                mat,
-                &cockpit.images,
-                None,
-                [0.055, 0.062, 0.075],
-                false,
-            )?;
-        }
-
-        // 2. Self-lit glass-cockpit display quads (mfd_L, mfd_R, rwr, ded).
-        // Offset 2.6 cm aft toward pilot (and +1.4 cm up on MFDs) so quads sit cleanly
-        // in front of the instrument panel backing/bezel faces with zero occlusion.
-        for prim in &cockpit.display_primitives {
-            let dy = if matches!(prim.node_name.as_str(), "mfd_L" | "mfd_R") {
-                0.014
-            } else {
-                0.0
-            };
-            let model =
-                root_model * Mat4::from_translation(Vec3::new(0.0, dy, -0.026)) * prim.rest_model;
-            let override_tex = cockpit.displays.texture_for_node(&prim.node_name);
-            let mat = prim.material.and_then(|m| cockpit.materials.get(m));
-            draw_prim_with_material(
-                gl,
-                use_potato,
-                &self.pbr,
-                &self.potato,
-                prim,
-                model,
-                mat,
-                &cockpit.images,
-                override_tex,
-                [1.0, 1.0, 1.0],
-                true,
-            )?;
-        }
-
-        Ok(())
-    }
-
-    /// Draws the translucent `hud_combiner` glass pane after the sky pass so
-    /// alpha blending tints both distant terrain and sky behind the combiner.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_cockpit_glass(
-        &self,
-        gl: &Gl,
-        cockpit: &CockpitGpu,
-        inst: &CockpitInstance,
-        tier: QualityTier,
-        view: &SkyView,
-        palette: &SkyPalette,
-        ground_linear: [f32; 3],
-        view_proj: Mat4,
-        sky_cube: &CubeTarget,
-    ) -> Result<(), GlError> {
-        if cockpit.blend_primitives.is_empty() {
-            return Ok(());
-        }
-        let use_potato = tier == QualityTier::Potato;
-        let root_model = Mat4::from_rotation_translation(
-            inst.rotation,
-            -(inst.rotation * cockpit.eye_point_local),
-        );
-        if use_potato {
-            self.potato.program.bind();
-            self.potato
-                .program
-                .set_mat4(&self.potato.u_view_proj, &view_proj.to_cols_array());
-            self.potato.program.set_i32(&self.potato.u_base_tex, 0);
-            self.potato
-                .atmo
-                .apply(&self.potato.program, view, palette, ground_linear);
-        } else {
-            self.pbr.program.bind();
-            self.pbr
-                .program
-                .set_mat4(&self.pbr.u_view_proj, &view_proj.to_cols_array());
-            self.pbr.program.set_i32(&self.pbr.u_base_tex, 0);
-            self.pbr.program.set_i32(&self.pbr.u_orm_tex, 1);
-            self.pbr.program.set_i32(&self.pbr.u_sky_cube, 2);
-            self.pbr.program.set_f32(&self.pbr.u_env_strength, 0.55);
-            self.pbr
-                .atmo
-                .apply(&self.pbr.program, view, palette, ground_linear);
-            sky_cube.bind(2)?;
-        }
-        gl.set_blend(BlendMode::Alpha);
-        gl.set_depth(DepthMode::TestOnly);
-        for prim in &cockpit.blend_primitives {
-            let model = root_model * prim.rest_model;
-            let mut glass_mat = prim
-                .material
-                .and_then(|m| cockpit.materials.get(m))
-                .cloned();
-            if let Some(m) = &mut glass_mat {
-                // Keep holographic combiner glass crisp and transparent like real coated optics.
-                m.base_color_factor = [0.16, 0.88, 0.42, 0.09];
-            }
-            draw_prim_with_material(
-                gl,
-                use_potato,
-                &self.pbr,
-                &self.potato,
-                prim,
-                model,
-                glass_mat.as_ref(),
-                &cockpit.images,
-                None,
-                [0.08, 0.24, 0.12],
-                false,
-            )?;
-        }
         Ok(())
     }
 }

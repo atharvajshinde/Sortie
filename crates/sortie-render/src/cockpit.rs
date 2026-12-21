@@ -1,0 +1,666 @@
+//! First-person 3D cockpit (`PLAN.md` §6.1-6.3).
+//!
+//! * **Medium/High:** normal-mapped lite-PBR (`cockpit.frag`), a sun shadow map
+//!   that covers only the cockpit, self-lit displays and reflecting glass.
+//! * **Potato:** vertex lighting on textures with the baked light already in
+//!   them; no shadow map and no canopy glass.
+//!
+//! The cockpit uses its own near plane, because panels and canopy come closer
+//! to the eye than the world's. Its depth is squeezed in front of the world's.
+
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
+use sortie_assets::{AlphaMode, MaterialData, ModelAsset};
+use sortie_gl::{
+    BlendMode, CubeTarget, CullMode, DepthMode, DepthTarget, Gl, GlError, Program, ProgramDesc,
+    Texture2d, Uniform, Viewport,
+};
+
+use crate::aircraft::{
+    AIRCRAFT_ATTRIBUTES, CockpitControls, CockpitInstance, GpuPrimitive, PotatoProgram,
+    upload_model_images, upload_primitive,
+};
+use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::cockpit_dials::instrument_rotation;
+use crate::cockpit_displays::CockpitDisplays;
+use crate::shaders;
+use crate::sky::{SkyPalette, SkyView};
+
+/// Nearest cockpit surface drawn.
+const NEAR_M: f32 = 0.06;
+/// Cockpit depth ends here; its canopy frame is within 1.6 m of the eye.
+const FAR_M: f32 = 3.0;
+/// Clip-space depth given to [`FAR_M`]. The world's own depth at 2 m is 0.75,
+/// so nothing outside can show through the cockpit.
+const FAR_NDC: f32 = 0.70;
+
+/// Sphere around the cockpit covered by the shadow map, in cockpit space
+/// relative to the eye (`+Z` forward, `+Y` up).
+const SHADOW_CENTRE_M: Vec3 = Vec3::new(0.0, -0.32, 0.28);
+const SHADOW_RADIUS_M: f32 = 1.30;
+
+/// Emissive fill that keeps the older cockpits (F-15C, F/A-18C) readable.
+const POTATO_FILL: [f32; 3] = [0.03, 0.034, 0.04];
+
+/// How the fragment shader treats a primitive (`u_mode`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    Lit,
+    Display,
+    Glass,
+}
+
+/// First-person 3D cockpit model uploaded to the GPU.
+#[derive(Debug)]
+pub struct CockpitGpu {
+    /// Aircraft id, for example `f16c`.
+    pub id: String,
+    images: Vec<Texture2d>,
+    materials: Vec<MaterialData>,
+    opaque: Vec<GpuPrimitive>,
+    displays_prims: Vec<GpuPrimitive>,
+    glass: Vec<GpuPrimitive>,
+    /// Pilot eye in cockpit root space.
+    pub eye_point_local: Vec3,
+    hud_combiner_corners_local: Option<[Vec3; 4]>,
+    displays: CockpitDisplays,
+    shadow: Option<DepthTarget>,
+    /// The scripted F-16C cockpit has live instruments and a force-sensing
+    /// side stick; the older ones need their display quads pulled forward.
+    scripted: bool,
+}
+
+impl CockpitGpu {
+    /// Uploads `<id>_cockpit_<tier>.glb` and creates its live textures.
+    pub fn upload(
+        gl: &Gl,
+        model: &ModelAsset,
+        id: &str,
+        tier: QualityTier,
+    ) -> Result<Self, GlError> {
+        // Panels are seen at grazing angles, so filter better than terrain.
+        let aniso = match tier {
+            QualityTier::Potato => 1.0,
+            QualityTier::Medium => 4.0,
+            QualityTier::High => 8.0,
+        };
+        let images = upload_model_images(gl, model, aniso)?;
+        let materials = model.materials.clone();
+        let (mut opaque, mut displays_prims, mut glass) = (Vec::new(), Vec::new(), Vec::new());
+
+        for (idx, node) in model.nodes.iter().enumerate() {
+            let rest = model.rest_world_matrix(idx);
+            let parent_rest = node
+                .parent
+                .map_or(Mat4::IDENTITY, |p| model.rest_world_matrix(p));
+            for prim in &node.primitives {
+                let gpu = upload_primitive(
+                    gl,
+                    &prim.vertices,
+                    &prim.indices,
+                    prim.material,
+                    &node.name,
+                    rest,
+                    node.local_translation,
+                    node.local_rotation,
+                    node.local_scale,
+                    parent_rest,
+                )?;
+                let blended = prim
+                    .material
+                    .and_then(|m| materials.get(m))
+                    .is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
+                if CockpitDisplays::is_display(&node.name) {
+                    displays_prims.push(gpu);
+                } else if blended {
+                    glass.push(gpu);
+                } else {
+                    opaque.push(gpu);
+                }
+            }
+        }
+        // Farthest pane first: canopy, then the HUD glass in front of it.
+        glass.sort_by_key(|p| p.node_name != "canopy_glass");
+
+        let shadow = match tier {
+            QualityTier::Potato => None,
+            QualityTier::Medium => Some(gl.create_depth_target(1024)?),
+            QualityTier::High => Some(gl.create_depth_target(2048)?),
+        };
+        Ok(Self {
+            id: id.to_owned(),
+            images,
+            materials,
+            opaque,
+            displays_prims,
+            glass,
+            eye_point_local: model.empties.eye_point_cockpit,
+            hud_combiner_corners_local: combiner_corners(model),
+            displays: CockpitDisplays::new(gl)?,
+            shadow,
+            scripted: model.find_node("indicators").is_some(),
+        })
+    }
+
+    /// Texture memory used by the cockpit (bytes, including mips).
+    pub fn texture_bytes(&self) -> usize {
+        self.images.iter().map(Texture2d::size_bytes).sum::<usize>() + self.displays.size_bytes()
+    }
+
+    /// Makes the next frame repaint every display at once instead of one per
+    /// frame. Used for captures of a single frame.
+    pub fn refresh_displays(&mut self) {
+        self.displays.repaint_all_next();
+    }
+
+    /// Projects the 3D `hud_combiner` quad onto pixel coordinates `[min_x, min_y, max_x, max_y]`
+    /// (top-left origin) for aligning the collimated cockpit HUD symbology.
+    pub fn project_hud_combiner_rect(
+        &self,
+        view_proj: Mat4,
+        cockpit_rot: Quat,
+        width: u32,
+        height: u32,
+    ) -> Option<[f32; 4]> {
+        let corners = self.hud_combiner_corners_local?;
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for c in corners {
+            let rel = cockpit_rot * (c - self.eye_point_local);
+            let clip = view_proj * rel.extend(1.0);
+            if clip.w <= 0.01 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            let p = Vec3::new(
+                (ndc.x * 0.5 + 0.5) * width as f32,
+                (0.5 - ndc.y * 0.5) * height as f32,
+                0.0,
+            );
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        Some([lo.x, lo.y, hi.x, hi.y])
+    }
+
+    fn root(&self, inst: &CockpitInstance) -> Mat4 {
+        Mat4::from_rotation_translation(inst.rotation, -(inst.rotation * self.eye_point_local))
+    }
+
+    /// Model-root matrix of `prim` for the current controls and readings.
+    fn node_matrix(&self, prim: &GpuPrimitive, inst: &CockpitInstance) -> Mat4 {
+        let rotation = control_rotation(&prim.node_name, &inst.controls, self.scripted)
+            .or_else(|| instrument_rotation(&prim.node_name, &inst.hud, &inst.avionics));
+        match rotation {
+            Some(r) => {
+                let local = Mat4::from_scale_rotation_translation(
+                    prim.local_s,
+                    prim.local_r * r,
+                    prim.local_t,
+                );
+                prim.parent_rest * local
+            }
+            None => prim.rest_model,
+        }
+    }
+
+    fn material(&self, prim: &GpuPrimitive) -> Option<&MaterialData> {
+        prim.material.and_then(|m| self.materials.get(m))
+    }
+
+    fn image(&self, index: Option<usize>) -> Option<&Texture2d> {
+        index.and_then(|i| self.images.get(i))
+    }
+}
+
+/// Four corners of the `hud_combiner` pane in cockpit root space.
+fn combiner_corners(model: &ModelAsset) -> Option<[Vec3; 4]> {
+    let idx = model.find_node("hud_combiner")?;
+    let mat = model.rest_world_matrix(idx);
+    let mut points = model.nodes[idx]
+        .primitives
+        .iter()
+        .flat_map(|p| &p.vertices)
+        .map(|v| mat.transform_point3(Vec3::from_array(v.position)));
+    let first = points.next()?;
+    let (mut lo, mut hi) = (first, first);
+    for p in points {
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    // The pane leans about the X axis only, so its lower edge is aft of (or
+    // level with) its upper edge at the box limits; the outline needs X and Y.
+    let z = 0.5 * (lo.z + hi.z);
+    Some([
+        Vec3::new(hi.x, hi.y, z),
+        Vec3::new(lo.x, hi.y, z),
+        Vec3::new(hi.x, lo.y, z),
+        Vec3::new(lo.x, lo.y, z),
+    ])
+}
+
+/// Rotation of the pilot's controls about their pivots.
+fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option<Quat> {
+    // The F-16 stick senses force and moves only a few millimetres.
+    let throw = if side_stick { 0.045 } else { 0.22 };
+    Some(match node {
+        "stick" => {
+            Quat::from_rotation_x(-c.stick_pitch.clamp(-1.0, 1.0) * throw)
+                * Quat::from_rotation_z(c.stick_roll.clamp(-1.0, 1.0) * throw)
+        }
+        "throttle" => Quat::from_rotation_x((c.throttle.clamp(0.0, 1.0) - 0.5) * 0.45),
+        "pedals" => Quat::from_rotation_y(-c.yaw.clamp(-1.0, 1.0) * 0.12),
+        "canopy" | "canopy_glass" => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.52),
+        _ => return None,
+    })
+}
+
+/// Replaces the depth row of `view_proj` with the cockpit's own near/far range.
+fn cockpit_projection(view_proj: Mat4) -> Mat4 {
+    let b = (-1.0 - FAR_NDC) / (1.0 / NEAR_M - 1.0 / FAR_M);
+    let a = FAR_NDC - b / FAR_M;
+    let t = view_proj.transpose();
+    Mat4::from_cols(t.x_axis, t.y_axis, t.w_axis * a + Vec4::W * b, t.w_axis).transpose()
+}
+
+/// Orthographic view of the cockpit from the sun, in camera-relative space.
+fn light_projection(rotation: Quat, sun_dir: Vec3) -> Mat4 {
+    let centre = rotation * SHADOW_CENTRE_M;
+    // Any axis not parallel to the sun; the cockpit's own axes keep the texel
+    // grid steady while the aircraft flies straight.
+    let mut up = rotation * Vec3::Z;
+    if up.dot(sun_dir).abs() > 0.95 {
+        up = rotation * Vec3::Y;
+    }
+    let x = up.cross(sun_dir).normalize();
+    let y = sun_dir.cross(x);
+    // Scale to the sphere; depth grows away from the sun (GL clip space).
+    let k = 1.0 / SHADOW_RADIUS_M;
+    Mat4::from_cols(
+        (x * k).extend(-x.dot(centre) * k),
+        (y * k).extend(-y.dot(centre) * k),
+        (-sun_dir * k).extend(sun_dir.dot(centre) * k),
+        Vec4::W,
+    )
+    .transpose()
+}
+
+struct CockpitProgram {
+    program: Program,
+    atmo: AtmosphereUniforms,
+    u_model: Uniform,
+    u_normal_matrix: Uniform,
+    u_view_proj: Uniform,
+    u_base_color_factor: Uniform,
+    u_has_base_tex: Uniform,
+    u_has_orm_tex: Uniform,
+    u_has_normal_tex: Uniform,
+    u_metallic_factor: Uniform,
+    u_roughness_factor: Uniform,
+    u_mode: Uniform,
+    u_shadow_matrix: Uniform,
+    u_shadow_texel: Uniform,
+    u_cockpit_up: Uniform,
+}
+
+impl std::fmt::Debug for CockpitProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CockpitProgram").finish_non_exhaustive()
+    }
+}
+
+/// Texture units, fixed for the life of the program.
+const UNIT_BASE: u32 = 0;
+const UNIT_ORM: u32 = 1;
+const UNIT_SKY: u32 = 2;
+const UNIT_NORMAL: u32 = 3;
+const UNIT_SHADOW: u32 = 4;
+
+/// Per-frame lighting inputs shared by the cockpit draws.
+#[derive(Debug, Clone, Copy)]
+pub struct CockpitLight<'a> {
+    /// Camera and sun.
+    pub view: &'a SkyView,
+    /// Sky preset.
+    pub palette: &'a SkyPalette,
+    /// Linear albedo of the ground below.
+    pub ground_linear: [f32; 3],
+    /// World view-projection.
+    pub view_proj: Mat4,
+    /// Sky environment.
+    pub sky_cube: &'a CubeTarget,
+}
+
+/// Draws the cockpit: shadow map, opaque parts, displays, glass.
+#[derive(Debug)]
+pub struct CockpitPass {
+    pbr: CockpitProgram,
+    potato: PotatoProgram,
+    shadow_prog: Program,
+    shadow_u_model: Uniform,
+    shadow_u_light: Uniform,
+}
+
+impl CockpitPass {
+    /// Compiles the cockpit shaders.
+    pub fn new(gl: &Gl) -> Result<Self, GlError> {
+        let program = gl.create_program(&ProgramDesc {
+            label: "cockpit",
+            vertex: shaders::AIRCRAFT_VERT,
+            fragment: shaders::COCKPIT_FRAG,
+            attributes: AIRCRAFT_ATTRIBUTES,
+            fragment_output: "frag_color",
+        })?;
+        program.bind();
+        for (name, unit) in [
+            ("u_base_tex", UNIT_BASE),
+            ("u_orm_tex", UNIT_ORM),
+            ("u_sky_cube", UNIT_SKY),
+            ("u_normal_tex", UNIT_NORMAL),
+            ("u_shadow_tex", UNIT_SHADOW),
+        ] {
+            program.set_i32(&program.uniform(name), unit as i32);
+        }
+        let pbr = CockpitProgram {
+            atmo: AtmosphereUniforms::new(&program),
+            u_model: program.uniform("u_model"),
+            u_normal_matrix: program.uniform("u_normal_matrix"),
+            u_view_proj: program.uniform("u_view_proj"),
+            u_base_color_factor: program.uniform("u_base_color_factor"),
+            u_has_base_tex: program.uniform("u_has_base_tex"),
+            u_has_orm_tex: program.uniform("u_has_orm_tex"),
+            u_has_normal_tex: program.uniform("u_has_normal_tex"),
+            u_metallic_factor: program.uniform("u_metallic_factor"),
+            u_roughness_factor: program.uniform("u_roughness_factor"),
+            u_mode: program.uniform("u_mode"),
+            u_shadow_matrix: program.uniform("u_shadow_matrix"),
+            u_shadow_texel: program.uniform("u_shadow_texel"),
+            u_cockpit_up: program.uniform("u_cockpit_up"),
+            program,
+        };
+        let shadow_prog = gl.create_program(&ProgramDesc {
+            label: "cockpit-shadow",
+            vertex: shaders::COCKPIT_SHADOW_VERT,
+            fragment: shaders::COCKPIT_SHADOW_FRAG,
+            attributes: &[(0, "a_position")],
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self {
+            pbr,
+            potato: PotatoProgram::new(gl)?,
+            shadow_u_model: shadow_prog.uniform("u_model"),
+            shadow_u_light: shadow_prog.uniform("u_light_view_proj"),
+            shadow_prog,
+        })
+    }
+
+    /// Renders the sun shadow map. Leaves the default framebuffer bound, so
+    /// call it before binding the frame's own target. Does nothing on Potato.
+    pub fn draw_shadow(
+        &self,
+        gl: &Gl,
+        cockpit: &CockpitGpu,
+        inst: &CockpitInstance,
+        sun_dir: [f32; 3],
+    ) -> Result<(), GlError> {
+        let Some(target) = &cockpit.shadow else {
+            return Ok(());
+        };
+        gl.bind_depth_target(target);
+        gl.set_viewport(Viewport::full(target.size(), target.size()))?;
+        gl.clear_frame([0.0; 4]);
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        // Single-sided walls must stop light from either side.
+        gl.set_cull(CullMode::None);
+        self.shadow_prog.bind();
+        let light = light_projection(inst.rotation, Vec3::from_array(sun_dir));
+        self.shadow_prog
+            .set_mat4(&self.shadow_u_light, &light.to_cols_array());
+        let root = cockpit.root(inst);
+        for prim in &cockpit.opaque {
+            let model = root * cockpit.node_matrix(prim, inst);
+            self.shadow_prog
+                .set_mat4(&self.shadow_u_model, &model.to_cols_array());
+            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
+        }
+        gl.bind_render_target(None);
+        Ok(())
+    }
+
+    /// Draws solid parts and displays. Call before the sky pass, so that
+    /// early-Z skips the sky behind them.
+    pub fn draw_opaque(
+        &self,
+        gl: &Gl,
+        cockpit: &mut CockpitGpu,
+        inst: &CockpitInstance,
+        tier: QualityTier,
+        light: &CockpitLight<'_>,
+    ) -> Result<(), GlError> {
+        cockpit.displays.update(&inst.hud, &inst.avionics)?;
+        let potato = tier == QualityTier::Potato;
+        self.begin(gl, cockpit, inst, potato, light)?;
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        let root = cockpit.root(inst);
+        for prim in &cockpit.opaque {
+            let model = root * cockpit.node_matrix(prim, inst);
+            self.draw(gl, cockpit, prim, model, potato, Mode::Lit, None)?;
+        }
+        for prim in &cockpit.displays_prims {
+            let lift = if cockpit.scripted {
+                Vec3::ZERO
+            } else if prim.node_name.starts_with("mfd") {
+                Vec3::new(0.0, 0.014, -0.026)
+            } else {
+                Vec3::new(0.0, 0.0, -0.026)
+            };
+            let model = root * Mat4::from_translation(lift) * prim.rest_model;
+            let tex = cockpit.displays.texture_for_node(&prim.node_name);
+            self.draw(gl, cockpit, prim, model, potato, Mode::Display, tex)?;
+        }
+        Ok(())
+    }
+
+    /// Draws canopy and HUD glass over the finished sky.
+    pub fn draw_glass(
+        &self,
+        gl: &Gl,
+        cockpit: &CockpitGpu,
+        inst: &CockpitInstance,
+        tier: QualityTier,
+        light: &CockpitLight<'_>,
+    ) -> Result<(), GlError> {
+        if cockpit.glass.is_empty() {
+            return Ok(());
+        }
+        let potato = tier == QualityTier::Potato;
+        self.begin(gl, cockpit, inst, potato, light)?;
+        gl.set_blend(BlendMode::Alpha);
+        gl.set_depth(DepthMode::TestOnly);
+        let root = cockpit.root(inst);
+        for prim in &cockpit.glass {
+            let model = root * cockpit.node_matrix(prim, inst);
+            self.draw(gl, cockpit, prim, model, potato, Mode::Glass, None)?;
+        }
+        Ok(())
+    }
+
+    fn begin(
+        &self,
+        gl: &Gl,
+        cockpit: &CockpitGpu,
+        inst: &CockpitInstance,
+        potato: bool,
+        light: &CockpitLight<'_>,
+    ) -> Result<(), GlError> {
+        let view_proj = cockpit_projection(light.view_proj).to_cols_array();
+        if potato {
+            let p = &self.potato;
+            p.program.bind();
+            p.program.set_mat4(&p.u_view_proj, &view_proj);
+            p.program.set_i32(&p.u_base_tex, UNIT_BASE as i32);
+            p.atmo
+                .apply(&p.program, light.view, light.palette, light.ground_linear);
+            return Ok(());
+        }
+        let p = &self.pbr;
+        p.program.bind();
+        p.program.set_mat4(&p.u_view_proj, &view_proj);
+        p.atmo
+            .apply(&p.program, light.view, light.palette, light.ground_linear);
+        light.sky_cube.bind(UNIT_SKY)?;
+        if let Some(shadow) = &cockpit.shadow {
+            shadow.bind_texture(UNIT_SHADOW)?;
+            let to_texture = Mat4::from_translation(Vec3::splat(0.5))
+                * Mat4::from_scale(Vec3::splat(0.5))
+                * light_projection(inst.rotation, Vec3::from_array(light.view.sun_dir));
+            p.program
+                .set_mat4(&p.u_shadow_matrix, &to_texture.to_cols_array());
+            p.program
+                .set_f32(&p.u_shadow_texel, 1.0 / shadow.size() as f32);
+        }
+        p.program
+            .set_vec3(&p.u_cockpit_up, (inst.rotation * Vec3::Y).to_array());
+        gl.set_cull(CullMode::Back);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &self,
+        gl: &Gl,
+        cockpit: &CockpitGpu,
+        prim: &GpuPrimitive,
+        model: Mat4,
+        potato: bool,
+        mode: Mode,
+        live: Option<&Texture2d>,
+    ) -> Result<(), GlError> {
+        let mat = cockpit.material(prim);
+        let double_sided = mode != Mode::Lit || mat.is_none_or(|m| m.double_sided);
+        gl.set_cull(if double_sided {
+            CullMode::None
+        } else {
+            CullMode::Back
+        });
+        let normal_mat = Mat3::from_mat4(model).inverse().transpose().to_cols_array();
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        let mut factor = mat.map_or([1.0; 4], |m| m.base_color_factor);
+        let base = live.or_else(|| cockpit.image(mat.and_then(|m| m.base_color_tex)));
+        if let Some(t) = base {
+            t.bind(UNIT_BASE)?;
+        }
+
+        if potato {
+            let p = &self.potato;
+            if mode == Mode::Glass {
+                // Coated optics: barely visible against the sky.
+                factor = [0.16, 0.60, 0.40, 0.07];
+            }
+            let tint = match mode {
+                Mode::Display => [0.92; 3],
+                Mode::Lit if !cockpit.scripted => POTATO_FILL,
+                _ => [0.0; 3],
+            };
+            p.program.set_mat4(&p.u_model, &model.to_cols_array());
+            p.program.set_mat3(&p.u_normal_matrix, &normal_mat);
+            p.program.set_vec4(&p.u_base_color_factor, factor);
+            p.program.set_f32(&p.u_has_base_tex, flag(base.is_some()));
+            p.program.set_f32(&p.u_two_sided, flag(double_sided));
+            p.program
+                .set_f32(&p.u_emissive_mode, flag(mode == Mode::Display));
+            p.program.set_vec3(&p.u_emissive_tint, tint);
+        } else {
+            let p = &self.pbr;
+            let orm = cockpit.image(mat.and_then(|m| m.orm_tex));
+            if let Some(t) = orm {
+                t.bind(UNIT_ORM)?;
+            }
+            let normal = cockpit.image(mat.and_then(|m| m.normal_tex));
+            if let Some(t) = normal {
+                t.bind(UNIT_NORMAL)?;
+            }
+            p.program.set_mat4(&p.u_model, &model.to_cols_array());
+            p.program.set_mat3(&p.u_normal_matrix, &normal_mat);
+            p.program.set_vec4(&p.u_base_color_factor, factor);
+            p.program.set_f32(&p.u_has_base_tex, flag(base.is_some()));
+            p.program.set_f32(&p.u_has_orm_tex, flag(orm.is_some()));
+            p.program
+                .set_f32(&p.u_has_normal_tex, flag(normal.is_some()));
+            p.program
+                .set_f32(&p.u_metallic_factor, mat.map_or(0.1, |m| m.metallic_factor));
+            p.program.set_f32(
+                &p.u_roughness_factor,
+                mat.map_or(0.55, |m| m.roughness_factor),
+            );
+            p.program.set_f32(
+                &p.u_mode,
+                match mode {
+                    Mode::Lit => 0.0,
+                    Mode::Display => 1.0,
+                    Mode::Glass => 2.0,
+                },
+            );
+        }
+        gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lit::view_projection;
+    use crate::scene::TestScene;
+
+    #[test]
+    fn cockpit_depth_stays_in_front_of_the_world() {
+        let view = TestScene::AircraftCockpit.frame(0.0, 1280, 720).view;
+        let world = view_projection(&view);
+        let cockpit = cockpit_projection(world);
+        let dir = Vec3::from_array(view.camera.forward);
+        let ndc = |m: Mat4, d: f32| {
+            let c = m * (dir * d).extend(1.0);
+            c.truncate() / c.w
+        };
+        assert!((ndc(cockpit, NEAR_M).z + 1.0).abs() < 1e-3);
+        assert!((ndc(cockpit, FAR_M).z - FAR_NDC).abs() < 1e-3);
+        // The farthest cockpit part beats the nearest thing outside, and the
+        // picture itself is unchanged.
+        assert!(ndc(cockpit, 1.7).z < ndc(world, 2.0).z);
+        let p = dir * 0.8 + Vec3::new(0.2, -0.3, 0.1);
+        let (a, b) = (world * p.extend(1.0), cockpit * p.extend(1.0));
+        assert!((a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shadow_map_covers_the_cockpit_for_any_sun() {
+        for rot in [Quat::IDENTITY, Quat::from_rotation_z(2.5)] {
+            for sun in [Vec3::Y, Vec3::Z, Vec3::new(0.7, 0.3, -0.6).normalize()] {
+                let m = light_projection(rot, sun);
+                for corner in [
+                    Vec3::new(0.45, -0.55, 1.0),
+                    Vec3::new(-0.45, -0.26, -0.5),
+                    Vec3::new(0.0, 0.2, 0.0),
+                ] {
+                    let c = m.project_point3(rot * corner);
+                    assert!(c.abs().max_element() <= 1.0, "{sun} {corner} -> {c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn side_stick_barely_moves() {
+        let c = CockpitControls {
+            stick_pitch: 1.0,
+            ..CockpitControls::default()
+        };
+        let angle = |side| {
+            control_rotation("stick", &c, side)
+                .expect("stick")
+                .angle_between(Quat::IDENTITY)
+        };
+        assert!(angle(true) < 0.05 && angle(false) > 0.2);
+    }
+}

@@ -5,8 +5,9 @@ use sortie_assets::{AircraftExternalBundle, ModelAsset};
 use sortie_gl::{CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
-use crate::aircraft::{AircraftGpu, AircraftPass, CockpitGpu};
+use crate::aircraft::{AircraftGpu, AircraftPass};
 use crate::atmosphere::QualityTier;
+use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::hud;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
@@ -47,6 +48,7 @@ pub struct Renderer {
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
     aircraft_pass: AircraftPass,
+    cockpit_pass: CockpitPass,
     hero_aircraft: Option<AircraftGpu>,
     hero_cockpit: Option<CockpitGpu>,
     tier: QualityTier,
@@ -65,6 +67,7 @@ impl Renderer {
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
         let terrain_pass = TerrainPass::new(&gl)?;
         let aircraft_pass = AircraftPass::new(&gl)?;
+        let cockpit_pass = CockpitPass::new(&gl)?;
         let lit = LitPass::new(&gl)?;
         let test_mesh = GpuMesh::upload(
             &gl,
@@ -81,6 +84,7 @@ impl Renderer {
             terrain_pass,
             terrain_gpu: None,
             aircraft_pass,
+            cockpit_pass,
             hero_aircraft: None,
             hero_cockpit: None,
             tier: QualityTier::Medium,
@@ -179,7 +183,17 @@ impl Renderer {
         self.profiler.record_frame(cpu, interval, &self.gl);
     }
 
-    /// Bakes the 64² sky environment cubemap if sun/palette/terrain changed.
+    /// Repaints every cockpit display on the next frame instead of one per
+    /// frame, so a single captured frame is complete.
+    pub fn refresh_cockpit_displays(&mut self) {
+        if let Some(cp) = &mut self.hero_cockpit {
+            cp.refresh_displays();
+        }
+    }
+
+    /// Off-screen work that must finish before the frame's own target is bound:
+    /// bakes the 64² sky environment cubemap if sun, palette or terrain
+    /// changed, and draws the cockpit's sun shadow map.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
@@ -202,6 +216,12 @@ impl Renderer {
             )?;
             self.sky_cube_key = Some(key);
         }
+        if let Some(inst) = &scene.cockpit
+            && let Some(cp) = &self.hero_cockpit
+        {
+            self.cockpit_pass
+                .draw_shadow(&self.gl, cp, inst, scene.view.sun_dir)?;
+        }
         Ok(())
     }
 
@@ -218,6 +238,13 @@ impl Renderer {
         self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
 
         let view_proj = view_projection(&scene.view);
+        let cockpit_light = CockpitLight {
+            view: &scene.view,
+            palette: &scene.palette,
+            ground_linear: plain_albedo,
+            view_proj,
+            sky_cube: &self.sky_cube,
+        };
 
         // Draw opaque terrain, meshes, aircraft, and opaque cockpit BEFORE the sky
         // so early-Z skips shading sky pixels covered by solid geometry.
@@ -259,17 +286,8 @@ impl Renderer {
         if let Some(cp_inst) = &scene.cockpit
             && let Some(cp_gpu) = &mut self.hero_cockpit
         {
-            self.aircraft_pass.draw_cockpit_opaque(
-                &self.gl,
-                cp_gpu,
-                cp_inst,
-                self.tier,
-                &scene.view,
-                &scene.palette,
-                plain_albedo,
-                view_proj,
-                &self.sky_cube,
-            )?;
+            self.cockpit_pass
+                .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
         }
 
         self.sky.draw(
@@ -284,17 +302,8 @@ impl Renderer {
         if let Some(cp_inst) = &scene.cockpit
             && let Some(cp_gpu) = &self.hero_cockpit
         {
-            self.aircraft_pass.draw_cockpit_glass(
-                &self.gl,
-                cp_gpu,
-                cp_inst,
-                self.tier,
-                &scene.view,
-                &scene.palette,
-                plain_albedo,
-                view_proj,
-                &self.sky_cube,
-            )?;
+            self.cockpit_pass
+                .draw_glass(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
             let boresight_rel = cp_inst.rotation * (Vec3::Z * 100.0);
             let clip = view_proj * boresight_rel.extend(1.0);
             if clip.w > 0.01
