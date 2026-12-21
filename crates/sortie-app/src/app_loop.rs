@@ -7,10 +7,12 @@ use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Scancode};
 use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
 use sortie_gl::{GlWindow, WindowConfig};
+use sortie_input::{ButtonAction, InputConfig, InputMapper, SdlInputHub};
 use sortie_render::QualityTier;
 use sortie_render::Renderer;
 use sortie_render::capture;
 use sortie_render::profiler::ProfilerSummary;
+use sortie_render::ui_overlay::UiOverlay;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
 use sortie_terrain::Terrain;
@@ -18,6 +20,7 @@ use sortie_terrain::Terrain;
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
+use crate::rebind_ui::RebindUi;
 use crate::session::FlightSession;
 
 fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
@@ -31,17 +34,9 @@ fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
 pub fn run(opts: &Options) -> Result<(), AppError> {
     let sdl = sdl2::init().map_err(AppError::Sdl)?;
     let video = sdl.video().map_err(AppError::Sdl)?;
-    let joystick_sub = sdl.joystick().ok();
-    let active_joystick = joystick_sub.as_ref().and_then(|js| {
-        let count = js.num_joysticks().ok()?;
-        if count > 0 {
-            let opened = js.open(0).ok()?;
-            tracing::info!("opened joystick `{}`", opened.name());
-            Some(opened)
-        } else {
-            None
-        }
-    });
+    let mut input_hub = SdlInputHub::new(&sdl);
+    let mut mapper = InputMapper::new(InputConfig::load_user_or_default());
+    let mut rebind_ui = RebindUi::default();
     let mut event_pump = sdl.event_pump().map_err(AppError::Sdl)?;
     tracing::info!(
         "SDL {} video driver `{}`",
@@ -122,6 +117,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         None
     };
 
+    if opts.open_controls {
+        let snap = input_hub.poll_snapshot(&event_pump);
+        rebind_ui.open(&snap);
+    }
+
     let mut free_cam = FreeCamera::default_start();
     let mut free_cam_override = opts.free_fly;
     let mut frame: u64 = 0;
@@ -132,13 +132,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
 
+        let mut pending_keys: Vec<Keycode> = Vec::new();
         for event in event_pump.poll_iter() {
+            input_hub.handle_event(&event);
             match event {
-                Event::Quit { .. }
-                | Event::KeyDown {
-                    keycode: Some(Keycode::Escape),
-                    ..
-                } => break 'main,
+                Event::Quit { .. } => break 'main,
                 Event::KeyDown {
                     keycode: Some(Keycode::F3),
                     repeat: false,
@@ -148,41 +146,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     keycode: Some(key),
                     repeat: false,
                     ..
-                } => {
-                    if let Some(fl) = &mut flight {
-                        match key {
-                            Keycode::G => fl.inputs.gear_down = !fl.inputs.gear_down,
-                            Keycode::B => {
-                                fl.inputs.airbrake =
-                                    if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
-                            }
-                            Keycode::V => {
-                                fl.camera_mode = fl.camera_mode.next();
-                                if fl.camera_mode == CameraMode::FreeFly {
-                                    free_cam.pos_m =
-                                        fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
-                                }
-                            }
-                            Keycode::F => {
-                                fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
-                                    FbwMode::Normal => FbwMode::Direct,
-                                    FbwMode::Direct => FbwMode::Normal,
-                                };
-                            }
-                            Keycode::H => fl.show_help = !fl.show_help,
-                            Keycode::R => fl.reset_airborne(),
-                            Keycode::T => {
-                                if let Some(t) = &terrain {
-                                    fl.reset_runway(t);
-                                }
-                            }
-                            _ => {}
-                        }
-                    } else if key == Keycode::R {
-                        free_cam = FreeCamera::default_start();
-                        free_cam_override = opts.free_fly;
-                    }
-                }
+                } => pending_keys.push(key),
                 Event::Window {
                     win_event: WindowEvent::SizeChanged(..),
                     ..
@@ -194,20 +158,76 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         }
 
+        let snap = input_hub.poll_snapshot(&event_pump);
+        if rebind_ui.open {
+            for key in pending_keys {
+                rebind_ui.handle_key(key, &mut mapper.config, &snap);
+            }
+            rebind_ui.poll_capture(&mut mapper.config, &snap);
+        } else {
+            for key in pending_keys {
+                if key == Keycode::Escape && flight.is_none() {
+                    break 'main;
+                }
+                if key == Keycode::R && flight.is_none() {
+                    free_cam = FreeCamera::default_start();
+                    free_cam_override = opts.free_fly;
+                }
+            }
+        }
+
         let (width, height) = window.drawable_size();
         let dt_s = interval
             .map(|d| d.as_secs_f64().min(0.1))
             .unwrap_or(1.0 / 60.0);
 
-        let scene = if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
-            let keys = event_pump.keyboard_state();
-            if fl.camera_mode == CameraMode::FreeFly {
-                let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
-                free_cam.update(&keys, dt_s, ground_y);
-            } else {
-                fl.sample_controls(&keys, active_joystick.as_ref(), dt_s);
+        let mut scene = if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
+            if !rebind_ui.open {
+                let actions = mapper.evaluate(&snap, dt_s, fl.inputs.throttle);
+                if actions.just_pressed(ButtonAction::Pause) {
+                    break 'main;
+                }
+                if actions.just_pressed(ButtonAction::OpenControls) {
+                    rebind_ui.open(&snap);
+                } else {
+                    if actions.just_pressed(ButtonAction::ToggleGear) {
+                        fl.inputs.gear_down = !fl.inputs.gear_down;
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleAirbrake) {
+                        fl.inputs.airbrake = if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
+                    }
+                    if actions.just_pressed(ButtonAction::CycleCamera) {
+                        fl.camera_mode = fl.camera_mode.next();
+                        if fl.camera_mode == CameraMode::FreeFly {
+                            free_cam.pos_m = fl.state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
+                        }
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleFbw) {
+                        fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
+                            FbwMode::Normal => FbwMode::Direct,
+                            FbwMode::Direct => FbwMode::Normal,
+                        };
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleHelp) {
+                        fl.show_help = !fl.show_help;
+                    }
+                    if actions.just_pressed(ButtonAction::ResetAirborne) {
+                        fl.reset_airborne();
+                    }
+                    if actions.just_pressed(ButtonAction::ResetRunway) {
+                        fl.reset_runway(t);
+                    }
+
+                    if fl.camera_mode == CameraMode::FreeFly {
+                        let keys = event_pump.keyboard_state();
+                        let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
+                        free_cam.update(&keys, dt_s, ground_y);
+                    } else {
+                        fl.apply_action_frame(&actions);
+                    }
+                }
+                fl.step_sim(t, dt_s);
             }
-            fl.step_sim(t, dt_s);
             fl.build_scene(t, &free_cam, width, height, dt_s)
         } else {
             let test_scene = opts
@@ -238,6 +258,14 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 test_scene.frame(time_s, width, height)
             }
         };
+
+        if rebind_ui.open {
+            let devices = input_hub.connected_device_names();
+            scene.ui_overlay = Some(UiOverlay {
+                panel: Some(rebind_ui.build_panel(&mapper.config, &devices)),
+                banner: None,
+            });
+        }
 
         renderer.prepare_sky_cube(&scene)?;
         renderer.render(width, height, &scene)?;
@@ -279,8 +307,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     drop(renderer);
     drop(window);
     drop(event_pump);
-    drop(active_joystick);
-    drop(joystick_sub);
+    drop(input_hub);
     drop(video);
     drop(sdl);
     tracing::info!("clean shutdown after {frame} frames");

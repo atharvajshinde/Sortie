@@ -115,6 +115,7 @@ impl FreeCamera {
             aircraft: Vec::new(),
             cockpit: None,
             hud: None,
+            ui_overlay: None,
             time_s: 0.0,
         }
     }

@@ -25,6 +25,7 @@ pub mod scene;
 mod shaders;
 pub mod sky;
 pub mod terrain;
+pub mod ui_overlay;
 
 pub use atmosphere::QualityTier;
 pub use renderer::{RenderError, Renderer};

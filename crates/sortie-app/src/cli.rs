@@ -32,6 +32,8 @@ pub struct Options {
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
     pub free_fly: bool,
+    /// Open the Controls & Calibration overlay immediately on launch.
+    pub open_controls: bool,
 }
 
 impl Default for Options {
@@ -51,6 +53,7 @@ impl Default for Options {
             no_profiler: false,
             time_s: None,
             free_fly: false,
+            open_controls: false,
         }
     }
 }
@@ -83,6 +86,7 @@ Options:
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
+  --open-controls              Open the controls rebinding screen on launch
   --no-profiler                Start with the profiler panel hidden
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
@@ -142,6 +146,7 @@ where
             "--bench" => opts.bench = true,
             "--no-profiler" => opts.no_profiler = true,
             "--free-fly" => opts.free_fly = true,
+            "--open-controls" => opts.open_controls = true,
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =

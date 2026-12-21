@@ -12,6 +12,7 @@ mod app_loop;
 mod cameras;
 mod cli;
 mod input;
+mod rebind_ui;
 mod session;
 
 use std::process::ExitCode;

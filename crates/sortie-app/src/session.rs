@@ -1,7 +1,7 @@
 //! Live playable flight session state, 120 Hz stepping and scene assembly.
 
 use glam::{DVec3, Vec3};
-use sdl2::joystick::Joystick;
+use sortie_input::ActionFrame;
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{AvionicsState, EngineReadout};
 use sortie_render::camera::{CameraBasis, direction};
@@ -16,7 +16,7 @@ use sortie_sim::frames;
 use sortie_terrain::Terrain;
 
 use crate::cameras::{CameraMode, FreeCamera};
-use crate::input::ControlSampler;
+use crate::input::apply_flight_axes;
 
 /// Live playable F-16C flight session over Sierra Range.
 pub struct FlightSession {
@@ -26,7 +26,6 @@ pub struct FlightSession {
     pub camera_mode: CameraMode,
     pub show_help: bool,
     accumulator_s: f64,
-    sampler: ControlSampler,
     chase_pos_m: DVec3,
     eye_point_local: Vec3,
     time_s: f32,
@@ -67,7 +66,6 @@ impl FlightSession {
             },
             show_help: true,
             accumulator_s: 0.0,
-            sampler: ControlSampler::new(),
             chase_pos_m,
             eye_point_local,
             time_s: 0.0,
@@ -106,14 +104,9 @@ impl FlightSession {
             + DVec3::Y * 5.0;
     }
 
-    /// Samples pilot control inputs for this frame.
-    pub fn sample_controls(
-        &mut self,
-        keys: &sdl2::keyboard::KeyboardState<'_>,
-        joystick: Option<&Joystick>,
-        dt_s: f64,
-    ) {
-        self.sampler.sample(keys, joystick, dt_s, &mut self.inputs);
+    /// Applies an evaluated [`ActionFrame`] to continuous flight inputs.
+    pub fn apply_action_frame(&mut self, frame: &ActionFrame) {
+        apply_flight_axes(frame, &mut self.inputs);
     }
 
     /// Advances the fixed-timestep 120 Hz flight simulation.
@@ -236,6 +229,7 @@ impl FlightSession {
                         },
                     }),
                     hud: None,
+                    ui_overlay: None,
                     time_s: self.time_s,
                 }
             }
@@ -288,6 +282,7 @@ impl FlightSession {
                     }],
                     cockpit: None,
                     hud: Some(hud),
+                    ui_overlay: None,
                     time_s: self.time_s,
                 }
             }

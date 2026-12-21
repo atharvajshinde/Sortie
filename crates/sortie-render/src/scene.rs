@@ -15,6 +15,7 @@ use crate::camera::{CameraBasis, direction};
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::sky::{SkyPalette, SkyView};
+use crate::ui_overlay::UiOverlay;
 
 /// Everything the renderer needs for one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,8 @@ pub struct Scene {
     pub cockpit: Option<CockpitInstance>,
     /// Optional fighter Head-Up Display telemetry (external/chase views).
     pub hud: Option<HudState>,
+    /// Optional modal menu, controls rebinding panel, or objective banner.
+    pub ui_overlay: Option<UiOverlay>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
     pub time_s: f32,
 }
@@ -150,6 +153,7 @@ impl TestScene {
                 aircraft: Vec::new(),
                 cockpit: None,
                 hud: None,
+                ui_overlay: None,
                 time_s,
             },
             Self::LitMesh => {
@@ -178,6 +182,7 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -207,6 +212,7 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -282,6 +288,7 @@ impl TestScene {
                         camera_label: "CHASE",
                         show_help: false,
                     }),
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -355,6 +362,7 @@ impl TestScene {
                         },
                     }),
                     hud: None,
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -436,6 +444,7 @@ impl TestScene {
                     aircraft,
                     cockpit: None,
                     hud: None,
+                    ui_overlay: None,
                     time_s,
                 }
             }

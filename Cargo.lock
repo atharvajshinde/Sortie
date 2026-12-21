@@ -481,6 +481,7 @@ dependencies = [
  "sortie-assets",
  "sortie-core",
  "sortie-gl",
+ "sortie-input",
  "sortie-render",
  "sortie-sim",
  "sortie-terrain",
@@ -514,6 +515,17 @@ version = "0.1.0"
 dependencies = [
  "glow",
  "sdl2",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "sortie-input"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "sdl2",
+ "serde",
  "thiserror",
  "tracing",
 ]
