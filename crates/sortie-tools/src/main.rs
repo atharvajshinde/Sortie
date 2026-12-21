@@ -15,8 +15,10 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod bake;
 mod harness;
 mod terrain;
+mod validate;
 
 use std::process::ExitCode;
 
@@ -45,6 +47,20 @@ fn main() -> ExitCode {
         Command::Golden(a) => golden(&a),
         Command::Compare(a) => compare(&a),
         Command::Terrain(a) => terrain::run(&a).map(|()| true),
+        Command::Bake(a) => match bake::run(&a) {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::from(2);
+            }
+        },
+        Command::ValidateModel(a) => match validate::run(&a) {
+            Ok(ok) => Ok(ok),
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::from(2);
+            }
+        },
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,

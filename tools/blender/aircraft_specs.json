@@ -1,0 +1,282 @@
+{
+  "f16c": {
+    "display_name": "F-16C Fighting Falcon (Block 50)",
+    "length_m": 15.06,
+    "wingspan_m": 9.45,
+    "height_m": 5.09,
+    "cg_from_nose_frac": 0.56,
+    "fuselage_y_offset_frac": 0.0,
+    "engines": 1,
+    "lod_targets": {
+      "lod0": 32000,
+      "lod1": 8000,
+      "lod2": 2000,
+      "lod3": 400
+    },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024,
+    "control_surface_boxes_norm": {
+      "flaperon_L": {
+        "x": [0.16, 0.44],
+        "y": [-0.15, 0.20],
+        "z": [-0.30, -0.10],
+        "pivot_norm": [0.30, 0.0, -0.12]
+      },
+      "flaperon_R": {
+        "x": [-0.44, -0.16],
+        "y": [-0.15, 0.20],
+        "z": [-0.30, -0.10],
+        "pivot_norm": [-0.30, 0.0, -0.12]
+      },
+      "stabilator_L": {
+        "x": [0.08, 0.34],
+        "y": [-0.15, 0.15],
+        "z": [-0.50, -0.32],
+        "pivot_norm": [0.14, 0.0, -0.38]
+      },
+      "stabilator_R": {
+        "x": [-0.34, -0.08],
+        "y": [-0.15, 0.15],
+        "z": [-0.50, -0.32],
+        "pivot_norm": [-0.14, 0.0, -0.38]
+      },
+      "rudder": {
+        "x": [-0.05, 0.05],
+        "y": [0.18, 0.78],
+        "z": [-0.50, -0.34],
+        "pivot_norm": [0.0, 0.42, -0.36]
+      },
+      "nozzle": {
+        "x": [-0.08, 0.08],
+        "y": [-0.14, 0.14],
+        "z": [-0.52, -0.40],
+        "pivot_norm": [0.0, 0.0, -0.42]
+      }
+    },
+    "empties_norm": {
+      "cg": [0.0, 0.0, 0.0],
+      "eye_point_cockpit": [0.0, 0.16, 0.22],
+      "nozzle_center_0": [0.0, 0.0, -0.49],
+      "afterburner_plume": [0.0, 0.0, -0.50],
+      "contrail_L": [0.49, 0.0, -0.14],
+      "contrail_R": [-0.49, 0.0, -0.14],
+      "nav_light_L": [0.48, 0.01, -0.10],
+      "nav_light_R": [-0.48, 0.01, -0.10],
+      "nav_light_tail": [0.0, 0.72, -0.45],
+      "landing_light": [0.0, -0.14, 0.18],
+      "gun_muzzle_0": [0.07, 0.05, 0.12],
+      "hardpoint_1": [0.49, 0.0, -0.10],
+      "hardpoint_2": [0.36, -0.04, -0.08],
+      "hardpoint_3": [0.24, -0.04, -0.04],
+      "hardpoint_4": [0.14, -0.05, 0.00],
+      "hardpoint_5": [0.0, -0.12, -0.05],
+      "hardpoint_6": [-0.14, -0.05, 0.00],
+      "hardpoint_7": [-0.24, -0.04, -0.04],
+      "hardpoint_8": [-0.36, -0.04, -0.08],
+      "hardpoint_9": [-0.49, 0.0, -0.10],
+      "wheel_contact_nose": [0.0, -0.34, 0.19],
+      "wheel_contact_main_L": [0.13, -0.34, -0.08],
+      "wheel_contact_main_R": [-0.13, -0.34, -0.08],
+      "damage_smoke_engine": [0.0, 0.02, -0.38],
+      "damage_smoke_wing_L": [0.22, 0.0, -0.05],
+      "damage_smoke_wing_R": [-0.22, 0.0, -0.05],
+      "countermeasure_dispenser": [0.05, -0.06, -0.34]
+    }
+  },
+  "f15c": {
+    "display_name": "F-15C Eagle",
+    "length_m": 19.43,
+    "wingspan_m": 13.05,
+    "height_m": 5.63,
+    "cg_from_nose_frac": 0.57,
+    "fuselage_y_offset_frac": 0.0,
+    "engines": 2,
+    "lod_targets": {
+      "lod0": 32000,
+      "lod1": 8000,
+      "lod2": 2000,
+      "lod3": 400
+    },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024,
+    "control_surface_boxes_norm": {
+      "aileron_L": {
+        "x": [0.26, 0.47],
+        "y": [-0.12, 0.18],
+        "z": [-0.26, -0.08],
+        "pivot_norm": [0.36, 0.02, -0.10]
+      },
+      "aileron_R": {
+        "x": [-0.47, -0.26],
+        "y": [-0.12, 0.18],
+        "z": [-0.26, -0.08],
+        "pivot_norm": [-0.36, 0.02, -0.10]
+      },
+      "stabilator_L": {
+        "x": [0.12, 0.34],
+        "y": [-0.12, 0.14],
+        "z": [-0.50, -0.30],
+        "pivot_norm": [0.18, 0.0, -0.37]
+      },
+      "stabilator_R": {
+        "x": [-0.34, -0.12],
+        "y": [-0.12, 0.14],
+        "z": [-0.50, -0.30],
+        "pivot_norm": [-0.18, 0.0, -0.37]
+      },
+      "rudder_L": {
+        "x": [0.06, 0.22],
+        "y": [0.14, 0.72],
+        "z": [-0.48, -0.33],
+        "pivot_norm": [0.12, 0.36, -0.35]
+      },
+      "rudder_R": {
+        "x": [-0.22, -0.06],
+        "y": [0.14, 0.72],
+        "z": [-0.48, -0.33],
+        "pivot_norm": [-0.12, 0.36, -0.35]
+      },
+      "nozzle_L": {
+        "x": [0.01, 0.14],
+        "y": [-0.12, 0.12],
+        "z": [-0.52, -0.38],
+        "pivot_norm": [0.06, 0.0, -0.40]
+      },
+      "nozzle_R": {
+        "x": [-0.14, -0.01],
+        "y": [-0.12, 0.12],
+        "z": [-0.52, -0.38],
+        "pivot_norm": [-0.06, 0.0, -0.40]
+      }
+    },
+    "empties_norm": {
+      "cg": [0.0, 0.0, 0.0],
+      "eye_point_cockpit": [0.0, 0.16, 0.24],
+      "nozzle_center_0": [0.06, 0.0, -0.48],
+      "nozzle_center_1": [-0.06, 0.0, -0.48],
+      "afterburner_plume_L": [0.06, 0.0, -0.49],
+      "afterburner_plume_R": [-0.06, 0.0, -0.49],
+      "contrail_L": [0.49, 0.02, -0.15],
+      "contrail_R": [-0.49, 0.02, -0.15],
+      "nav_light_L": [0.48, 0.02, -0.10],
+      "nav_light_R": [-0.48, 0.02, -0.10],
+      "nav_light_tail": [0.12, 0.68, -0.42],
+      "landing_light": [0.0, -0.12, 0.22],
+      "gun_muzzle_0": [-0.10, 0.02, 0.08],
+      "hardpoint_1": [0.24, -0.05, -0.04],
+      "hardpoint_2": [0.12, -0.08, 0.02],
+      "hardpoint_3": [0.0, -0.10, -0.02],
+      "hardpoint_4": [-0.12, -0.08, 0.02],
+      "hardpoint_5": [-0.24, -0.05, -0.04],
+      "wheel_contact_nose": [0.0, -0.34, 0.22],
+      "wheel_contact_main_L": [0.13, -0.34, -0.07],
+      "wheel_contact_main_R": [-0.13, -0.34, -0.07],
+      "damage_smoke_engine_L": [0.06, 0.02, -0.36],
+      "damage_smoke_engine_R": [-0.06, 0.02, -0.36],
+      "countermeasure_dispenser": [0.0, -0.08, -0.32]
+    }
+  },
+  "fa18c": {
+    "display_name": "F/A-18C Hornet",
+    "length_m": 17.07,
+    "wingspan_m": 11.43,
+    "height_m": 4.66,
+    "cg_from_nose_frac": 0.56,
+    "fuselage_y_offset_frac": 0.0,
+    "engines": 2,
+    "lod_targets": {
+      "lod0": 32000,
+      "lod1": 8000,
+      "lod2": 2000,
+      "lod3": 400
+    },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024,
+    "control_surface_boxes_norm": {
+      "aileron_L": {
+        "x": [0.28, 0.48],
+        "y": [-0.12, 0.16],
+        "z": [-0.22, -0.06],
+        "pivot_norm": [0.38, 0.01, -0.08]
+      },
+      "aileron_R": {
+        "x": [-0.48, -0.28],
+        "y": [-0.12, 0.16],
+        "z": [-0.22, -0.06],
+        "pivot_norm": [-0.38, 0.01, -0.08]
+      },
+      "stabilator_L": {
+        "x": [0.10, 0.34],
+        "y": [-0.12, 0.12],
+        "z": [-0.50, -0.30],
+        "pivot_norm": [0.16, 0.0, -0.37]
+      },
+      "stabilator_R": {
+        "x": [-0.34, -0.10],
+        "y": [-0.12, 0.12],
+        "z": [-0.50, -0.30],
+        "pivot_norm": [-0.16, 0.0, -0.37]
+      },
+      "rudder_L": {
+        "x": [0.06, 0.26],
+        "y": [0.12, 0.72],
+        "z": [-0.42, -0.24],
+        "pivot_norm": [0.14, 0.34, -0.27]
+      },
+      "rudder_R": {
+        "x": [-0.26, -0.06],
+        "y": [0.12, 0.72],
+        "z": [-0.42, -0.24],
+        "pivot_norm": [-0.14, 0.34, -0.27]
+      },
+      "nozzle_L": {
+        "x": [0.005, 0.11],
+        "y": [-0.12, 0.12],
+        "z": [-0.52, -0.40],
+        "pivot_norm": [0.05, 0.0, -0.42]
+      },
+      "nozzle_R": {
+        "x": [-0.11, -0.005],
+        "y": [-0.12, 0.12],
+        "z": [-0.52, -0.40],
+        "pivot_norm": [-0.05, 0.0, -0.42]
+      }
+    },
+    "empties_norm": {
+      "cg": [0.0, 0.0, 0.0],
+      "eye_point_cockpit": [0.0, 0.16, 0.24],
+      "nozzle_center_0": [0.05, 0.0, -0.49],
+      "nozzle_center_1": [-0.05, 0.0, -0.49],
+      "afterburner_plume_L": [0.05, 0.0, -0.50],
+      "afterburner_plume_R": [-0.05, 0.0, -0.50],
+      "contrail_L": [0.49, 0.01, -0.10],
+      "contrail_R": [-0.49, 0.01, -0.10],
+      "nav_light_L": [0.48, 0.01, -0.08],
+      "nav_light_R": [-0.48, 0.01, -0.08],
+      "nav_light_tail": [0.16, 0.66, -0.34],
+      "landing_light": [0.0, -0.12, 0.20],
+      "gun_muzzle_0": [0.0, 0.06, 0.34],
+      "hardpoint_1": [0.49, 0.01, -0.08],
+      "hardpoint_2": [0.34, -0.04, -0.06],
+      "hardpoint_3": [0.22, -0.04, -0.04],
+      "hardpoint_4": [0.09, -0.08, 0.02],
+      "hardpoint_5": [0.0, -0.11, -0.04],
+      "hardpoint_6": [-0.09, -0.08, 0.02],
+      "hardpoint_7": [-0.22, -0.04, -0.04],
+      "hardpoint_8": [-0.34, -0.04, -0.06],
+      "hardpoint_9": [-0.49, 0.01, -0.08],
+      "wheel_contact_nose": [0.0, -0.36, 0.22],
+      "wheel_contact_main_L": [0.16, -0.36, -0.08],
+      "wheel_contact_main_R": [-0.16, -0.36, -0.08],
+      "damage_smoke_engine_L": [0.05, 0.02, -0.38],
+      "damage_smoke_engine_R": [-0.05, 0.02, -0.38],
+      "countermeasure_dispenser": [0.0, -0.08, -0.30]
+    }
+  }
+}
