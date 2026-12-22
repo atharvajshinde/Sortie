@@ -82,6 +82,8 @@ impl Default for Options {
 }
 
 /// What the command line asks for.
+// Parsed once at startup, so the size of `Run` does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Run(Options),

@@ -611,13 +611,20 @@ impl InputConfig {
         }
     }
 
-    /// Returns the default user config path (`$XDG_CONFIG_HOME/sortie/controls.ron`
+    /// Returns the default user config path (`$XDG_CONFIG_HOME/sortie/controls.ron`,
+    /// `%APPDATA%/sortie/controls.ron` on Windows,
     /// or `$HOME/.config/sortie/controls.ron`).
     pub fn user_config_path() -> PathBuf {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
             && !xdg.is_empty()
         {
             return PathBuf::from(xdg).join("sortie/controls.ron");
+        }
+        if cfg!(windows)
+            && let Some(app_data) = std::env::var_os("APPDATA")
+            && !app_data.is_empty()
+        {
+            return PathBuf::from(app_data).join("sortie/controls.ron");
         }
         if let Some(home) = std::env::var_os("HOME")
             && !home.is_empty()
@@ -685,6 +692,15 @@ impl InputConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_config_lives_in_app_data() {
+        if std::env::var_os("XDG_CONFIG_HOME").is_none() {
+            let app_data = std::env::var_os("APPDATA").expect("set on Windows");
+            assert!(InputConfig::user_config_path().starts_with(app_data));
+        }
+    }
 
     #[test]
     fn default_profile_covers_every_action_and_round_trips_ron() {
