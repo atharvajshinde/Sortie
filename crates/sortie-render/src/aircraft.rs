@@ -915,6 +915,10 @@ pub struct AircraftPass {
     plume_u_view_proj: Uniform,
     plume_u_intensity: Uniform,
     plume_u_time_s: Uniform,
+    plume_u_eye: Uniform,
+    plume_u_inside: Uniform,
+    plume_u_length: Uniform,
+    plume_u_steps: Uniform,
     plume_mesh: PlumeMesh,
     shadow_prog: Program,
     shadow_u_model: Uniform,
@@ -933,13 +937,17 @@ impl AircraftPass {
             label: "afterburner",
             vertex: shaders::AFTERBURNER_VERT,
             fragment: shaders::AFTERBURNER_FRAG,
-            attributes: &[(0, "a_position"), (1, "a_uv")],
+            attributes: &[(0, "a_position")],
             fragment_output: "frag_color",
         })?;
         let plume_u_model = plume_prog.uniform("u_model");
         let plume_u_view_proj = plume_prog.uniform("u_view_proj");
         let plume_u_intensity = plume_prog.uniform("u_intensity");
         let plume_u_time_s = plume_prog.uniform("u_time_s");
+        let plume_u_eye = plume_prog.uniform("u_eye");
+        let plume_u_inside = plume_prog.uniform("u_inside");
+        let plume_u_length = plume_prog.uniform("u_length");
+        let plume_u_steps = plume_prog.uniform("u_steps");
         let plume_mesh = build_plume_mesh(gl)?;
 
         let shadow_prog = gl.create_program(&ProgramDesc {
@@ -977,6 +985,10 @@ impl AircraftPass {
             plume_u_view_proj,
             plume_u_intensity,
             plume_u_time_s,
+            plume_u_eye,
+            plume_u_inside,
+            plume_u_length,
+            plume_u_steps,
             plume_mesh,
             shadow_prog,
             shadow_u_model,
@@ -987,7 +999,7 @@ impl AircraftPass {
         })
     }
 
-    /// Draws all external aircraft instances, Potato blob shadows, and active afterburners.
+    /// Draws all external aircraft instances and Potato blob shadows.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_external(
         &mut self,
@@ -1000,7 +1012,6 @@ impl AircraftPass {
         ground_linear: [f32; 3],
         view_proj: Mat4,
         sky_cube: &CubeTarget,
-        time_s: f32,
         self_shadow: Option<(&DepthTarget, ShadowFrame)>,
     ) -> Result<(), GlError> {
         if instances.is_empty() {
@@ -1175,50 +1186,80 @@ impl AircraftPass {
             }
         }
 
-        // Additive incandescent afterburner plumes (skip tiny distant LOD3 pixels).
-        let mut plume_started = false;
+        Ok(())
+    }
+
+    /// Adds the afterburner plumes. Call after the sky and clouds, which
+    /// would paint over them because plumes write no depth, and after
+    /// [`AircraftPass::draw_external`], which chose the LODs.
+    pub fn draw_plumes(
+        &self,
+        gl: &Gl,
+        aircraft: &AircraftGpu,
+        instances: &[AircraftInstance],
+        tier: QualityTier,
+        view_proj: Mat4,
+        time_s: f32,
+    ) -> Result<(), GlError> {
+        let hinged = aircraft.rig.is_some();
+        let steps = match tier {
+            QualityTier::Potato => 6,
+            QualityTier::Medium => 14,
+            QualityTier::High => 28,
+        };
+        let mut started = false;
         for (i, inst) in instances.iter().enumerate() {
             let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
             if ab <= 0.02 {
                 continue;
             }
-            let lod_idx = inst.forced_lod.unwrap_or(self.lod_memory[i]);
-            if use_potato && lod_idx >= 3 {
+            let lod = inst
+                .forced_lod
+                .unwrap_or_else(|| self.lod_memory.get(i).copied().unwrap_or(0));
+            if tier == QualityTier::Potato && lod >= 3 {
                 continue;
             }
-            if !plume_started {
+            if !started {
                 self.plume_prog.bind();
                 self.plume_prog
                     .set_mat4(&self.plume_u_view_proj, &view_proj.to_cols_array());
-                self.plume_prog.set_f32(&self.plume_u_time_s, time_s);
+                // Wrapped so the noise keeps its precision in long sessions.
+                self.plume_prog
+                    .set_f32(&self.plume_u_time_s, time_s.rem_euclid(64.0));
+                self.plume_prog.set_i32(&self.plume_u_steps, steps);
                 gl.set_blend(BlendMode::Additive);
                 gl.set_depth(DepthMode::TestOnly);
-                gl.set_cull(CullMode::None);
-                plume_started = true;
+                started = true;
             }
-            let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
-            // Hinged petals open wider than the scaled nozzles of the others.
-            let throat = if hinged {
-                0.30 + 0.12 * inst.anim.nozzle_open.clamp(0.0, 1.0)
-            } else {
-                0.36
-            };
-            let r = throat * (0.85 + 0.15 * ab);
-            let len = 1.4 + 4.2 * ab;
+            let (radius_m, length_m) = plume_size_m(hinged, inst.anim.nozzle_open, ab);
             self.plume_prog.set_f32(&self.plume_u_intensity, ab);
+            self.plume_prog
+                .set_f32(&self.plume_u_length, length_m / radius_m);
+            let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
             for &anchor in &aircraft.afterburner_anchors {
-                let local = Mat4::from_scale_rotation_translation(
-                    Vec3::new(r, r, len),
-                    Quat::IDENTITY,
-                    anchor,
-                );
-                let model = inst_mat * local;
+                let model = inst_mat
+                    * Mat4::from_scale_rotation_translation(
+                        Vec3::new(radius_m, radius_m, length_m),
+                        Quat::IDENTITY,
+                        anchor,
+                    );
+                let eye = model.inverse().transform_point3(Vec3::ZERO);
+                // A margin for the near plane.
+                let inside =
+                    eye.truncate().length() < PLUME_BOUND + 0.5 && (-1.1..0.1).contains(&eye.z);
+                gl.set_cull(if inside {
+                    CullMode::Front
+                } else {
+                    CullMode::Back
+                });
+                self.plume_prog
+                    .set_f32(&self.plume_u_inside, if inside { 1.0 } else { 0.0 });
+                self.plume_prog.set_vec3(&self.plume_u_eye, eye.to_array());
                 self.plume_prog
                     .set_mat4(&self.plume_u_model, &model.to_cols_array());
                 gl.draw_indexed_triangles(&self.plume_mesh.vao, 0, self.plume_mesh.index_count)?;
             }
         }
-
         Ok(())
     }
 
@@ -1366,43 +1407,49 @@ fn draw_with_material(
     gl.draw_indexed_triangles(vao, 0, index_count)
 }
 
-fn build_plume_mesh(gl: &Gl) -> Result<PlumeMesh, GlError> {
-    const SEGMENTS: u32 = 16;
-    const RINGS: u32 = 6;
-    let mut vbytes = Vec::new();
-    let mut ibytes = Vec::new();
-    let mut vertex_base = 0u16;
+/// Radius of the plume's bounding cylinder in nozzle radii (`BOUND` in
+/// `afterburner.frag`).
+const PLUME_BOUND: f32 = 1.5;
 
-    // Two nested shells: outer translucent plasma + tighter bright core.
-    for &(radius_scale, len_scale) in &[(1.0_f32, 1.0_f32), (0.58_f32, 0.72_f32)] {
-        for r in 0..=RINGS {
-            let t = r as f32 / RINGS as f32;
-            // Subtle barrel expansion near nozzle followed by smooth taper.
-            let profile = (1.0 - t * 0.76) * (1.0 + 0.16 * (t * std::f32::consts::PI).sin());
-            let rad = radius_scale * profile;
-            let z = -t * len_scale;
-            for s in 0..=SEGMENTS {
-                let u = s as f32 / SEGMENTS as f32;
-                let (sn, cs) = (u * TAU).sin_cos();
-                let pos = [cs * rad, sn * rad, z];
-                for c in pos {
-                    vbytes.extend_from_slice(&c.to_le_bytes());
-                }
-                vbytes.extend_from_slice(&u.to_le_bytes());
-                vbytes.extend_from_slice(&t.to_le_bytes());
-            }
+/// Nozzle exit radius and visible flame length, metres.
+fn plume_size_m(hinged: bool, nozzle_open: f32, ab: f32) -> (f32, f32) {
+    // Hinged petals really move; the other models have a fixed exit.
+    let radius = if hinged {
+        0.32 + 0.14 * nozzle_open.clamp(0.0, 1.0)
+    } else {
+        0.44
+    };
+    (radius, 1.8 + 6.2 * ab.clamp(0.0, 1.0))
+}
+
+/// Closed cylinder around the plume, wound counter-clockwise from outside.
+fn build_plume_mesh(gl: &Gl) -> Result<PlumeMesh, GlError> {
+    const SEGMENTS: u16 = 16;
+    // Circumscribed, so the flat sides stay outside the round volume.
+    let radius = PLUME_BOUND / (0.5 * TAU / f32::from(SEGMENTS)).cos();
+    let mut vbytes = Vec::new();
+    let mut push = |v: [f32; 3]| vbytes.extend(v.iter().flat_map(|c| c.to_le_bytes()));
+    for s in 0..SEGMENTS {
+        let (sn, cs) = (f32::from(s) / f32::from(SEGMENTS) * TAU).sin_cos();
+        push([cs * radius, sn * radius, 0.0]);
+        push([cs * radius, sn * radius, -1.0]);
+    }
+    push([0.0, 0.0, 0.0]);
+    push([0.0, 0.0, -1.0]);
+    let (front, back) = (2 * SEGMENTS, 2 * SEGMENTS + 1);
+    let mut ibytes = Vec::new();
+    for s in 0..SEGMENTS {
+        let (a, b) = (2 * s, 2 * ((s + 1) % SEGMENTS));
+        for idx in [
+            [a, a + 1, b],
+            [b, a + 1, b + 1],
+            [front, a, b],
+            [back, b + 1, a + 1],
+        ]
+        .concat()
+        {
+            ibytes.extend_from_slice(&idx.to_le_bytes());
         }
-        let stride = SEGMENTS + 1;
-        for r in 0..RINGS {
-            for s in 0..SEGMENTS {
-                let a = vertex_base + (r * stride + s) as u16;
-                let b = vertex_base + ((r + 1) * stride + s) as u16;
-                for idx in [a, b, a + 1, a + 1, b, b + 1] {
-                    ibytes.extend_from_slice(&idx.to_le_bytes());
-                }
-            }
-        }
-        vertex_base += ((RINGS + 1) * stride) as u16;
     }
 
     let mut vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
@@ -1412,21 +1459,13 @@ fn build_plume_mesh(gl: &Gl) -> Result<PlumeMesh, GlError> {
     let vao = gl.create_vertex_array(
         &vbo,
         Some((&ibo, IndexType::U16)),
-        20,
-        &[
-            VertexAttribute {
-                location: 0,
-                components: 3,
-                kind: AttribKind::F32,
-                offset: 0,
-            },
-            VertexAttribute {
-                location: 1,
-                components: 2,
-                kind: AttribKind::F32,
-                offset: 12,
-            },
-        ],
+        12,
+        &[VertexAttribute {
+            location: 0,
+            components: 3,
+            kind: AttribKind::F32,
+            offset: 0,
+        }],
     )?;
     Ok(PlumeMesh {
         vao,
@@ -1469,6 +1508,12 @@ fn build_shadow_quad(gl: &Gl) -> Result<ShadowQuad, GlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plume_grows_with_reheat_and_follows_the_petals() {
+        assert!(plume_size_m(true, 1.0, 1.0).1 > 2.0 * plume_size_m(true, 1.0, 0.2).1);
+        assert!(plume_size_m(true, 1.0, 1.0).0 > plume_size_m(true, 0.2, 1.0).0);
+    }
 
     #[test]
     fn lod_selection_has_hysteresis_band() {

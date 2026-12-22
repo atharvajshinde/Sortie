@@ -347,7 +347,6 @@ impl Renderer {
                 plain_albedo,
                 view_proj,
                 &self.sky_cube,
-                scene.time_s,
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
             )?;
         }
@@ -374,6 +373,14 @@ impl Renderer {
         if !scene.aircraft.is_empty()
             && let Some(ac) = &self.hero_aircraft
         {
+            self.aircraft_pass.draw_plumes(
+                &self.gl,
+                ac,
+                &scene.aircraft,
+                self.tier,
+                view_proj,
+                scene.time_s,
+            )?;
             self.aircraft_pass.draw_glass(
                 &self.gl,
                 ac,

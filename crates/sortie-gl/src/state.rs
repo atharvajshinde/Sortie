@@ -71,6 +71,8 @@ pub enum CullMode {
     None,
     /// Cull back faces.
     Back,
+    /// Cull front faces: volumes seen from inside.
+    Front,
 }
 
 /// Cached texture binding for one unit: `(GL target, texture handle)`, or
@@ -219,6 +221,11 @@ impl Gl {
                 CullMode::Back => {
                     self.raw().enable(glow::CULL_FACE);
                     self.raw().cull_face(glow::BACK);
+                    self.raw().front_face(glow::CCW);
+                }
+                CullMode::Front => {
+                    self.raw().enable(glow::CULL_FACE);
+                    self.raw().cull_face(glow::FRONT);
                     self.raw().front_face(glow::CCW);
                 }
             }

@@ -477,6 +477,9 @@ Design in `docs/reference-notes/network.md`.
 - **D-170: A Macarena item on the main menu.** Requested by the project owner. It appears only when the user's
   music folder has a track with that name, so the repository holds nothing of the song. While it plays, the
   jet behind the start menu rocks and rolls with the song position; only the drawing moves, not the simulation.
+- **D-173: The afterburner is a ray-marched volume drawn after the sky.** It writes no depth, so drawn before the
+  sky it was painted over wherever sky lay behind it. One bounding cylinder per engine, 6, 14 or 28 steps on
+  Potato, Medium and High. Shock-cell spacing, length and colours are artistic, not measured.
 - **D-171: The F-16C exterior is built by script from a CC0 model.** `tools/blender/f16c_external.py` takes the
   airframe skin from mgg8's model and adds gear, bays, nozzle, pilot, missiles and all texturing. The model's
   wheelbase is 3.99 m and the simulation's 5.0 m, so the main wheels sit on their contact points and the nose

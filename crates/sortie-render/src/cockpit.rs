@@ -238,6 +238,16 @@ fn combiner_corners(model: &ModelAsset) -> Option<[Vec3; 4]> {
     ])
 }
 
+/// Throttle lever angle: even travel to military power, a quick step over the
+/// detent there, then the afterburner range.
+fn throttle_lever_rad(throttle: f32) -> f32 {
+    const DETENT: f32 = 0.75;
+    const STEP_RAD: f32 = 0.07;
+    let t = throttle.clamp(0.0, 1.0);
+    let over = ((t - DETENT) / 0.02).clamp(0.0, 1.0);
+    (t - 0.5) * 0.38 + STEP_RAD * (over - 0.5)
+}
+
 /// Rotation of the pilot's controls about their pivots.
 fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option<Quat> {
     // The F-16 stick senses force and moves only a few millimetres.
@@ -247,7 +257,11 @@ fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option
             Quat::from_rotation_x(-c.stick_pitch.clamp(-1.0, 1.0) * throw)
                 * Quat::from_rotation_z(c.stick_roll.clamp(-1.0, 1.0) * throw)
         }
-        "throttle" => Quat::from_rotation_x((c.throttle.clamp(0.0, 1.0) - 0.5) * 0.45),
+        "throttle" => {
+            // The node of the scripted cockpit faces aft.
+            let forward = if side_stick { -1.0 } else { 1.0 };
+            Quat::from_rotation_x(forward * throttle_lever_rad(c.throttle))
+        }
         "pedals" => Quat::from_rotation_y(-c.yaw.clamp(-1.0, 1.0) * 0.12),
         "canopy" | "canopy_glass" => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.52),
         _ => return None,
@@ -648,6 +662,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn throttle_lever_steps_over_the_detent() {
+        let dry = throttle_lever_rad(0.75) - throttle_lever_rad(0.73);
+        let step = throttle_lever_rad(0.77) - throttle_lever_rad(0.75);
+        assert!(dry > 0.0 && step > 5.0 * dry);
     }
 
     #[test]

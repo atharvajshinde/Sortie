@@ -598,26 +598,33 @@ fn draw_systems_panel(overlay: &mut Overlay, w: f32, ht: f32, h: &HudState) {
         format!("Throttle {:.0}%", h.throttle * 100.0)
     };
     overlay.text(x, y, Face::Ui, m.small, colors::TEXT_DIM, &label);
-    let bar_y = y + line - 1.0 * u;
-    let frac = h.throttle.clamp(0.0, 1.0);
-    overlay.rect(x, bar_y, inner, 2.0, colors::BORDER);
-    overlay.rect(
-        x,
-        bar_y,
-        inner * frac,
-        2.0,
-        if ab {
-            colors::CAUTION
+    // Dry range, then five afterburner segments that light as reheat builds.
+    // The marker is the lever; the segments follow the engine.
+    let bar_y = (y + line - 1.0 * u).round();
+    let bar_h = (1.2 * u).round().max(4.0);
+    let dry_w = (inner * 0.75).round() - 2.0;
+    let lever = h.throttle.clamp(0.0, 1.0);
+    overlay.rect(x, bar_y, dry_w, bar_h, colors::BORDER);
+    let dry = (lever / 0.75).min(1.0);
+    overlay.rect(x, bar_y, dry_w * dry, bar_h, colors::TEXT_DIM);
+    let seg = (inner - dry_w - 2.0) / 5.0;
+    for i in 0..5_u8 {
+        let sx = x + dry_w + 2.0 + seg * f32::from(i);
+        overlay.rect(sx, bar_y, seg - 1.0, bar_h, colors::BORDER);
+        let fill = (h.afterburner * 5.0 - f32::from(i)).clamp(0.0, 1.0);
+        let color = if i >= 3 {
+            colors::DANGER
         } else {
-            colors::TEXT_DIM
-        },
-    );
+            colors::CAUTION
+        };
+        overlay.rect(sx, bar_y, (seg - 1.0) * fill, bar_h, color);
+    }
     overlay.rect(
-        (x + inner * 0.75).round(),
-        bar_y - 3.0,
-        1.0,
-        8.0,
-        colors::TEXT_FAINT,
+        (x + inner * lever - 1.0).round(),
+        bar_y - 2.0,
+        2.0,
+        bar_h + 4.0,
+        colors::TEXT,
     );
     y += line + 2.0 * u;
     let gear = if h.gear_deploy > 0.9 {
