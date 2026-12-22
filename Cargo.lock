@@ -726,6 +726,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sortie-net"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "sortie-core",
+ "sortie-sim",
+ "sortie-terrain",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "sortie-render"
 version = "0.1.0"
 dependencies = [

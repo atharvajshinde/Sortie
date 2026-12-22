@@ -1,0 +1,23 @@
+[package]
+name = "sortie-net"
+description = "Sortie multiplayer: UDP protocol, server and client (no GL, SDL or audio)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+sortie-core.workspace = true
+sortie-sim.workspace = true
+sortie-terrain.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[[bin]]
+name = "sortie-server"
+path = "src/bin/sortie-server.rs"
+
+[lints]
+workspace = true

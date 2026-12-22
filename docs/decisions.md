@@ -672,6 +672,30 @@ Design in `docs/reference-notes/network.md`.
   opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
+## Multiplayer (2026-12-22)
+
+Design in `docs/reference-notes/network.md`. These are the places where the code differs from it, and why.
+
+- **D-400: `sortie-net` holds protocol, server and client; `sortie-server` is its binary.** It links the simulation and
+  the terrain, but no SDL, GL or sound. A player who hosts from the game runs the same server on a second thread and
+  joins it over the loopback address, so there is one code path.
+- **D-401: Snapshots carry whole records, without delta coding.** Another aircraft takes 35 bytes, the own one 170. Ten
+  players and 22 AI pilots need 171 kbit/s for each player, inside the budget of the design. Baselines for every client
+  and aircraft would be much more code for a saving nobody needs yet.
+- **D-402: The server sends the exact state of the own aircraft, and the client compares it with limits** (5 cm,
+  5 cm/s, 0.06 degrees) instead of a hash. A last-bit difference between two processors then costs nothing. Beyond the
+  limits the client takes the server's state and flies the remembered commands again.
+- **D-403: Shells are judged with the shooter's delay of the moment, not the one at firing.** The delay is how old the
+  picture on the shooter's screen is, so this is where the shooter sees the target while the shell flies. The limit
+  is 0.25 s. A test compares the hits at 0 to 0.25 s of delay.
+- **D-404: Missiles and flares are not predicted.** They appear when the server's answer arrives, one round trip after
+  the button. Missiles are not corrected for delay: they steer themselves.
+- **D-405: Keys for the handshake come from the standard library's hash seeds**, which the operating system supplies.
+  No crate was added. There is no password and no encryption yet.
+- **D-406: One reliable channel each way, no fragmentation.** The longest message, a full score board, fits a packet.
+- **D-407: Everybody starts in the air**, 1,800 m above the ground, away from enemies and facing the fight. Bombs,
+  loadouts and runway starts are not part of online games yet.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

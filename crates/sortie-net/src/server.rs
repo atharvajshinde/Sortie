@@ -1,0 +1,1123 @@
+//! The server: connections, the simulated world and the rules of the game.
+
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, RandomState};
+use std::net::SocketAddr;
+
+use glam::DVec3;
+use sortie_core::rng::SplitMix64;
+use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
+use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::remote::{Remote, RemotePilot};
+use sortie_sim::{SIM_DT_S, frames};
+
+use crate::channel::Channel;
+use crate::command::{Command, read_commands};
+use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
+use crate::protocol::{
+    Cause, ClientMessage, MAX_PLAYERS, MAX_ROSTER, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry,
+    ServerInfo, ServerMessage, Side, clean,
+};
+use crate::snapshot::{MissileRecord, OwnerRecord, RemoteRecord, Snapshot};
+use crate::transport::Transport;
+use crate::wire::bits::{BitReader, BitWriter};
+use crate::{SNAPSHOT_TICKS, TIMEOUT_S, random_u64};
+
+/// Ground height at render `(x, z)`, metres.
+pub type Ground = Box<dyn Fn(f64, f64) -> f64 + Send>;
+
+/// What a server runs.
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    /// Name in the list of servers.
+    pub name: String,
+    /// Map, light and rules.
+    pub map: MapInfo,
+    /// Places for people.
+    pub places: u8,
+    /// AI pilots.
+    pub bots: u8,
+    /// Hash of the data files, see [`crate::protocol::content_hash`].
+    pub content: u64,
+    /// Middle of the fight, render metres.
+    pub arena: (f64, f64),
+    /// Most bytes a second to one client.
+    pub bytes_per_s: f64,
+}
+
+/// Ticks a command may arrive early.
+const MAX_LEAD_TICKS: u32 = 120;
+/// Ticks for which the last command is repeated when none arrives.
+const REPEAT_TICKS: u32 = 30;
+/// Seconds between losing an aircraft and getting a new one.
+const RESPAWN_S: f64 = 5.0;
+/// Seconds between two rounds.
+const BREAK_S: f64 = 12.0;
+/// A pilot who crashes this soon after being hit was shot down, seconds.
+const CREDIT_S: f64 = 30.0;
+/// Handshake tokens are good for this long, seconds.
+const TOKEN_S: u32 = 10;
+/// Connection attempts and queries answered per second, all together.
+const HELLO_PER_S: f64 = 100.0;
+/// Height of new aircraft above the ground, metres.
+const SPAWN_AGL_M: f64 = 1_800.0;
+/// Speed of new aircraft, m/s.
+const SPAWN_MPS: f64 = 240.0;
+/// Seconds a client may take to load the map.
+const LOADING_S: f64 = 60.0;
+
+/// Counts of what the server did, for its log and for tests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerStats {
+    /// Ticks for which a pilot's command was there in time.
+    pub commands_on_time: u64,
+    /// Ticks for which it was not.
+    pub commands_missing: u64,
+    /// Datagrams that made no sense.
+    pub bad_packets: u64,
+    /// Clients that timed out.
+    pub timeouts: u64,
+}
+
+/// Rate limit that allows short bursts.
+#[derive(Debug)]
+struct Bucket {
+    left: f64,
+    size: f64,
+    per_s: f64,
+    last_s: f64,
+}
+
+impl Bucket {
+    fn new(per_s: f64, size: f64) -> Self {
+        Self {
+            left: size,
+            size,
+            per_s,
+            last_s: 0.0,
+        }
+    }
+
+    fn take(&mut self, amount: f64, now_s: f64) -> bool {
+        self.left = (self.left + (now_s - self.last_s).max(0.0) * self.per_s).min(self.size);
+        self.last_s = now_s;
+        let ok = self.left >= amount;
+        if ok {
+            self.left -= amount;
+        }
+        ok
+    }
+}
+
+/// One aircraft lost and won at a time, by a person or an AI pilot.
+#[derive(Debug)]
+struct Pilot {
+    player: u8,
+    name: String,
+    side: Side,
+    aircraft: Option<u32>,
+    kills: u16,
+    deaths: u16,
+    respawn_at_s: f64,
+}
+
+#[derive(Debug)]
+struct Client {
+    address: SocketAddr,
+    client_salt: u64,
+    channel: Channel,
+    ready: bool,
+    joined_s: f64,
+    heard_s: f64,
+    commands: BTreeMap<u32, Command>,
+    last: Command,
+    starved: u32,
+    newest: u32,
+    /// Launches and flares already carried out; unknown for a new aircraft
+    /// until its first command, because old commands may still arrive.
+    done: Option<(u8, u8)>,
+    /// How long each aircraft has waited to be sent.
+    urgency: HashMap<u32, f64>,
+    hits: HashMap<u32, (u8, DVec3)>,
+    chat: Bucket,
+    packets: Bucket,
+    budget: Bucket,
+}
+
+/// A running game.
+pub struct Server<T> {
+    config: ServerConfig,
+    net: T,
+    ground: Ground,
+    world: CombatWorld,
+    tick: u32,
+    now_s: f64,
+    secret: RandomState,
+    clients: BTreeMap<u8, Client>,
+    pilots: BTreeMap<u8, Pilot>,
+    /// Who hit an aircraft last: shooter, time, weapon.
+    blame: HashMap<u32, (u32, f64, Cause)>,
+    alive: HashMap<u32, bool>,
+    /// Last tick each cannon fired. It does not fire on every tick.
+    fired: HashMap<u32, u32>,
+    rng: SplitMix64,
+    roster_changed: bool,
+    roster_sent_s: f64,
+    round_over_s: Option<f64>,
+    hello: Bucket,
+    stats: ServerStats,
+}
+
+impl<T> std::fmt::Debug for Server<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("config", &self.config)
+            .field("tick", &self.tick)
+            .field("clients", &self.clients.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Transport> Server<T> {
+    /// Starts a game.
+    pub fn new(mut config: ServerConfig, spec: AircraftSpec, ground: Ground, net: T) -> Self {
+        config.places = config.places.clamp(1, MAX_PLAYERS as u8);
+        if config.map.mode == Mode::Duel {
+            config.places = config.places.min(2);
+        }
+        config.bots = config.bots.min((MAX_ROSTER - MAX_PLAYERS) as u8);
+        let mut server = Self {
+            world: CombatWorld::without_player(spec, config.map.seed),
+            rng: SplitMix64::new(config.map.seed ^ 0x5E4E4),
+            net,
+            ground,
+            tick: 1,
+            now_s: 0.0,
+            secret: RandomState::new(),
+            clients: BTreeMap::new(),
+            pilots: BTreeMap::new(),
+            blame: HashMap::new(),
+            alive: HashMap::new(),
+            fired: HashMap::new(),
+            roster_changed: true,
+            roster_sent_s: 0.0,
+            round_over_s: None,
+            hello: Bucket::new(HELLO_PER_S, HELLO_PER_S),
+            stats: ServerStats::default(),
+            config,
+        };
+        for i in 0..server.config.bots {
+            let side = if server.config.map.mode == Mode::Teams && i % 2 == 1 {
+                Side::Blue
+            } else {
+                Side::Red
+            };
+            server.add_pilot(MAX_PLAYERS as u8 + i, format!("AI {}", i + 1), side);
+        }
+        server
+    }
+
+    /// The server's tick.
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    /// The simulated world.
+    pub fn world(&self) -> &CombatWorld {
+        &self.world
+    }
+
+    /// Counters since the start.
+    pub fn stats(&self) -> ServerStats {
+        self.stats
+    }
+
+    /// People connected.
+    pub fn players(&self) -> usize {
+        self.clients.len()
+    }
+
+    /// The score board.
+    pub fn roster(&self) -> Vec<RosterEntry> {
+        self.pilots
+            .values()
+            .map(|p| RosterEntry {
+                player: p.player,
+                name: p.name.clone(),
+                side: p.side,
+                aircraft: p.aircraft.unwrap_or(0) as u16,
+                kills: p.kills,
+                deaths: p.deaths,
+                ping_ms: self.clients.get(&p.player).map_or(0, |c| {
+                    (c.channel.stats().rtt_s * 1_000.0).min(1_023.0) as u16
+                }),
+            })
+            .collect()
+    }
+
+    /// Runs one tick of 1/120 s. `now_s` is the time since the start.
+    pub fn step(&mut self, now_s: f64) {
+        self.now_s = now_s;
+        self.receive();
+        self.drop_silent();
+        self.spawn_due();
+        self.apply_commands();
+        let events = self.world.step_tick(
+            &ControlInputs::default(),
+            &PlayerCombatCommands::default(),
+            &self.ground,
+            SIM_DT_S,
+        );
+        self.tick += 1;
+        self.judge(&events);
+        self.clear_wrecks();
+        self.run_round();
+        if self.tick.is_multiple_of(SNAPSHOT_TICKS) {
+            self.send_all();
+        }
+    }
+
+    /// Says goodbye to everyone.
+    pub fn close(&mut self) {
+        let players: Vec<u8> = self.clients.keys().copied().collect();
+        for p in players {
+            self.remove(p, Refusal::Closing);
+        }
+    }
+
+    // --- connections ---
+
+    fn receive(&mut self) {
+        // More than this in one tick is a flood; the rest waits or is lost.
+        for _ in 0..512 {
+            let Some((from, data)) = self.net.receive() else {
+                return;
+            };
+            match Packet::decode(&data) {
+                Ok(p) => self.handle(from, p),
+                Err(_) => self.stats.bad_packets += 1,
+            }
+        }
+    }
+
+    fn handle(&mut self, from: SocketAddr, packet: Packet) {
+        match packet {
+            Packet::Connected(h, body) => {
+                let Some((&player, c)) = self
+                    .clients
+                    .iter_mut()
+                    .find(|(_, c)| c.address == from && c.channel.tag() == h.tag)
+                else {
+                    return;
+                };
+                if !c.packets.take(1.0, self.now_s) || c.channel.receive(&h, self.now_s).is_none() {
+                    return;
+                }
+                c.heard_s = self.now_s;
+                let r = &mut BitReader::new(&body);
+                let messages = match c.channel.read_messages(r) {
+                    Ok(m) => m,
+                    Err(_) => {
+                        self.stats.bad_packets += 1;
+                        return;
+                    }
+                };
+                match read_commands(r) {
+                    Ok(list) => {
+                        for (tick, cmd) in list {
+                            if tick >= self.tick && tick <= self.tick + MAX_LEAD_TICKS {
+                                c.commands.insert(tick, cmd);
+                            }
+                            if tick <= self.tick + MAX_LEAD_TICKS {
+                                c.newest = c.newest.max(tick);
+                            }
+                        }
+                    }
+                    Err(_) => self.stats.bad_packets += 1,
+                }
+                for m in messages {
+                    match ClientMessage::decode(&m) {
+                        Ok(m) => self.message(player, m),
+                        Err(_) => self.stats.bad_packets += 1,
+                    }
+                }
+            }
+            Packet::Goodbye { tag, reason: _ } => {
+                let player = self
+                    .clients
+                    .iter()
+                    .find(|(_, c)| c.address == from && c.channel.tag() == tag)
+                    .map(|(p, _)| *p);
+                if let Some(p) = player {
+                    self.remove(p, Refusal::Left);
+                }
+            }
+            Packet::Query { stamp } => {
+                if self.hello.take(1.0, self.now_s) {
+                    let info = ServerInfo {
+                        version: PROTOCOL_VERSION,
+                        name: self.config.name.clone(),
+                        theatre: self.config.map.theatre.clone(),
+                        mode: self.config.map.mode,
+                        players: self.clients.len() as u8,
+                        places: self.config.places,
+                        bots: self.config.bots,
+                    };
+                    self.reply(from, &Packet::Info { stamp, info });
+                }
+            }
+            Packet::Request {
+                version,
+                client_salt,
+            } => {
+                if !self.hello.take(1.0, self.now_s) {
+                    return;
+                }
+                if version != PROTOCOL_VERSION {
+                    self.refuse(from, client_salt, Refusal::Version);
+                    return;
+                }
+                let issued_s = self.now_s as u32;
+                self.reply(
+                    from,
+                    &Packet::Challenge {
+                        client_salt,
+                        token: self.token(from, client_salt, issued_s),
+                        issued_s,
+                    },
+                );
+            }
+            Packet::Response {
+                client_salt,
+                token,
+                issued_s,
+                content,
+                name,
+            } => {
+                if self.hello.take(1.0, self.now_s) {
+                    self.admit(from, client_salt, token, issued_s, content, &name);
+                }
+            }
+            // Only servers send these.
+            Packet::Info { .. }
+            | Packet::Challenge { .. }
+            | Packet::Accepted { .. }
+            | Packet::Refused { .. } => {}
+        }
+    }
+
+    fn token(&self, from: SocketAddr, client_salt: u64, issued_s: u32) -> u64 {
+        self.secret.hash_one((from, client_salt, issued_s))
+    }
+
+    fn reply(&mut self, to: SocketAddr, packet: &Packet) {
+        self.net.send(to, &packet.encode());
+    }
+
+    fn refuse(&mut self, to: SocketAddr, client_salt: u64, reason: Refusal) {
+        self.reply(
+            to,
+            &Packet::Refused {
+                client_salt,
+                reason,
+            },
+        );
+    }
+
+    fn admit(
+        &mut self,
+        from: SocketAddr,
+        client_salt: u64,
+        token: u64,
+        issued_s: u32,
+        content: u64,
+        name: &str,
+    ) {
+        let known = self
+            .clients
+            .iter()
+            .find(|(_, c)| c.address == from && c.client_salt == client_salt)
+            .map(|(p, c)| (*p, c.channel.tag()));
+        if let Some((player, tag)) = known {
+            // Our answer was lost.
+            self.welcome(from, client_salt, tag, player);
+            return;
+        }
+        let fresh = (self.now_s as u32).saturating_sub(issued_s) <= TOKEN_S;
+        if !fresh || token != self.token(from, client_salt, issued_s) {
+            self.refuse(from, client_salt, Refusal::Token);
+            return;
+        }
+        if content != self.config.content {
+            self.refuse(from, client_salt, Refusal::Content);
+            return;
+        }
+        // The same program that lost its session and came back.
+        let stale: Vec<u8> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.address == from)
+            .map(|(p, _)| *p)
+            .collect();
+        for p in stale {
+            self.remove(p, Refusal::Left);
+        }
+        let Some(player) = (0..self.config.places).find(|p| !self.clients.contains_key(p)) else {
+            self.refuse(from, client_salt, Refusal::Full);
+            return;
+        };
+        let tag = random_u64() as u32;
+        self.clients.insert(
+            player,
+            Client {
+                address: from,
+                client_salt,
+                channel: Channel::new(tag),
+                ready: false,
+                joined_s: self.now_s,
+                heard_s: self.now_s,
+                commands: BTreeMap::new(),
+                last: Command::default(),
+                starved: 0,
+                newest: 0,
+                done: None,
+                urgency: HashMap::new(),
+                hits: HashMap::new(),
+                chat: Bucket::new(1.0, 5.0),
+                packets: Bucket::new(130.0, 130.0),
+                budget: Bucket::new(self.config.bytes_per_s, self.config.bytes_per_s / 4.0),
+            },
+        );
+        let name = self.free_name(name, player);
+        tracing::info!("{name} joined from {from}");
+        let side = self.side_for(player);
+        self.add_pilot(player, name, side);
+        self.welcome(from, client_salt, tag, player);
+    }
+
+    fn welcome(&mut self, to: SocketAddr, client_salt: u64, tag: u32, player: u8) {
+        let packet = Packet::Accepted {
+            client_salt,
+            tag,
+            player,
+            tick: self.tick,
+            map: self.config.map.clone(),
+        };
+        self.reply(to, &packet);
+    }
+
+    /// The wished name, cut to fit the score board and made unique.
+    fn free_name(&self, wish: &str, player: u8) -> String {
+        let short: String = clean(wish).chars().take(10).collect();
+        let base = if short.is_empty() {
+            format!("Pilot {}", player + 1)
+        } else {
+            short
+        };
+        if self.pilots.values().any(|p| p.name == base) {
+            let cut: String = base.chars().take(8).collect();
+            format!("{cut} {}", player + 1)
+        } else {
+            base
+        }
+    }
+
+    fn side_for(&self, player: u8) -> Side {
+        match self.config.map.mode {
+            Mode::FreeForAll => Side::Blue,
+            Mode::Duel => {
+                let taken = self.pilots.values().any(|p| p.side == Side::Blue);
+                if taken { Side::Red } else { Side::Blue }
+            }
+            Mode::Teams => {
+                let people = |side| {
+                    self.pilots
+                        .values()
+                        .filter(|p| p.side == side && p.player != player)
+                        .filter(|p| usize::from(p.player) < MAX_PLAYERS)
+                        .count()
+                };
+                if people(Side::Blue) <= people(Side::Red) {
+                    Side::Blue
+                } else {
+                    Side::Red
+                }
+            }
+        }
+    }
+
+    fn drop_silent(&mut self) {
+        let now = self.now_s;
+        let gone: Vec<(u8, Refusal)> = self
+            .clients
+            .iter()
+            .filter_map(|(p, c)| {
+                if c.channel.overflowed || (!c.ready && now - c.joined_s > LOADING_S) {
+                    Some((*p, Refusal::Removed))
+                } else if now - c.heard_s > TIMEOUT_S {
+                    Some((*p, Refusal::TimedOut))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (p, reason) in gone {
+            self.stats.timeouts += 1;
+            self.remove(p, reason);
+        }
+    }
+
+    fn remove(&mut self, player: u8, reason: Refusal) {
+        let Some(c) = self.clients.remove(&player) else {
+            return;
+        };
+        let bye = Packet::Goodbye {
+            tag: c.channel.tag(),
+            reason,
+        };
+        // It cannot be confirmed, so it is said three times.
+        for _ in 0..3 {
+            self.reply(c.address, &bye);
+        }
+        if let Some(p) = self.pilots.remove(&player) {
+            tracing::info!("{} left: {}", p.name, reason.sentence());
+            if let Some(id) = p.aircraft {
+                // Leaving with a fresh hit counts for the shooter.
+                if self.world.aircraft_by_id(id).is_some_and(|a| a.is_alive())
+                    && let Some((killer, cause)) = self.credit(id)
+                {
+                    self.score_kill(killer, p.side, p.player);
+                    let pos_ned_m = self
+                        .world
+                        .aircraft_by_id(id)
+                        .map_or(DVec3::ZERO, |a| a.state.pos_ned_m);
+                    self.tell_all(&ServerMessage::Kill {
+                        victim: p.player,
+                        killer: Some(killer),
+                        cause,
+                        pos_ned_m,
+                    });
+                }
+                self.world.aircraft.retain(|a| a.id != id);
+                self.alive.remove(&id);
+            }
+        }
+        self.roster_changed = true;
+    }
+
+    fn message(&mut self, player: u8, m: ClientMessage) {
+        match m {
+            ClientMessage::Ready => {
+                if let Some(c) = self.clients.get_mut(&player)
+                    && !c.ready
+                {
+                    c.ready = true;
+                    self.roster_changed = true;
+                }
+            }
+            ClientMessage::Respawn => {
+                let id = self.pilots.get(&player).and_then(|p| p.aircraft);
+                if let Some(ac) = self.world.aircraft.iter_mut().find(|a| Some(a.id) == id)
+                    && ac.is_alive()
+                {
+                    ac.damage.airframe_hp = 0.0;
+                    ac.damage.destroyed = true;
+                }
+            }
+            ClientMessage::Chat(text) => {
+                let now = self.now_s;
+                let allowed = self
+                    .clients
+                    .get_mut(&player)
+                    .is_some_and(|c| c.chat.take(1.0, now));
+                if allowed && !text.is_empty() {
+                    self.tell_all(&ServerMessage::Chat {
+                        from: Some(player),
+                        text,
+                    });
+                }
+            }
+        }
+    }
+
+    fn tell_all(&mut self, m: &ServerMessage) {
+        let data = m.encode();
+        for c in self.clients.values_mut().filter(|c| c.ready) {
+            c.channel.send(data.clone());
+        }
+    }
+
+    fn tell(&mut self, player: u8, m: &ServerMessage) {
+        if let Some(c) = self.clients.get_mut(&player).filter(|c| c.ready) {
+            c.channel.send(m.encode());
+        }
+    }
+
+    // --- flying ---
+
+    fn add_pilot(&mut self, player: u8, name: String, side: Side) {
+        self.pilots.insert(
+            player,
+            Pilot {
+                player,
+                name,
+                side,
+                aircraft: None,
+                kills: 0,
+                deaths: 0,
+                respawn_at_s: self.now_s,
+            },
+        );
+        self.roster_changed = true;
+    }
+
+    fn spawn_due(&mut self) {
+        if self.round_over_s.is_some() {
+            return;
+        }
+        let due: Vec<u8> = self
+            .pilots
+            .values()
+            .filter(|p| p.aircraft.is_none() && self.now_s >= p.respawn_at_s)
+            .filter(|p| usize::from(p.player) >= MAX_PLAYERS || self.is_ready(p.player))
+            .map(|p| p.player)
+            .collect();
+        for player in due {
+            self.spawn(player);
+        }
+    }
+
+    fn is_ready(&self, player: u8) -> bool {
+        self.clients.get(&player).is_some_and(|c| c.ready)
+    }
+
+    fn spawn(&mut self, player: u8) {
+        let Some(side) = self.pilots.get(&player).map(|p| p.side) else {
+            return;
+        };
+        let (x, z, heading) = self.spawn_place(side);
+        let ground = (self.ground)(x, z);
+        let pos = frames::render_to_ned_pos(DVec3::new(x, ground + SPAWN_AGL_M, z));
+        let mut state = AircraftState::airborne(
+            &self.world.spec,
+            pos,
+            heading,
+            SPAWN_MPS,
+            START_FUEL_FRACTION,
+            0.78,
+        );
+        state.agl_m = SPAWN_AGL_M;
+        let friendly = side == Side::Blue;
+        let Some(pilot) = self.pilots.get_mut(&player) else {
+            return;
+        };
+        let id = if usize::from(player) < MAX_PLAYERS {
+            let remote = Remote::Pilot(RemotePilot::default());
+            self.world
+                .spawn_remote(pilot.name.clone(), friendly, state, remote)
+        } else {
+            self.world
+                .spawn_ai(pilot.name.clone(), friendly, state, pos)
+        };
+        pilot.aircraft = Some(id);
+        self.alive.insert(id, true);
+        self.roster_changed = true;
+        if let Some(c) = self.clients.get_mut(&player) {
+            // Commands for the coming ticks stay: the client flies them too.
+            c.done = None;
+            c.last = Command::default();
+            c.starved = 0;
+        }
+        self.tell(
+            player,
+            &ServerMessage::Spawned {
+                aircraft: id as u16,
+                tick: self.tick,
+                pos_ned_m: pos,
+                heading_rad: heading,
+                speed_mps: SPAWN_MPS,
+            },
+        );
+    }
+
+    /// A place for a new aircraft and its heading towards the fight: the one
+    /// of several tries that is farthest from every enemy.
+    fn spawn_place(&mut self, side: Side) -> (f64, f64, f64) {
+        let (ax, az) = self.config.arena;
+        let mode = self.config.map.mode;
+        let mut best = (ax, az, 0.0);
+        let mut best_far = -1.0;
+        for _ in 0..12 {
+            // Teams and duels start from west and east.
+            let (from, spread, radius) = match (mode, side) {
+                (Mode::FreeForAll, _) => (0.0, std::f64::consts::PI, 7_000.0),
+                (Mode::Teams, Side::Blue) => (-std::f64::consts::FRAC_PI_2, 0.4, 7_000.0),
+                (Mode::Teams, Side::Red) => (std::f64::consts::FRAC_PI_2, 0.4, 7_000.0),
+                (Mode::Duel, Side::Blue) => (-std::f64::consts::FRAC_PI_2, 0.0, 4_500.0),
+                (Mode::Duel, Side::Red) => (std::f64::consts::FRAC_PI_2, 0.0, 4_500.0),
+            };
+            let bearing = from + self.rng.range_f64(-1.0, 1.0) * spread;
+            let r = radius
+                * if spread > 0.0 {
+                    self.rng.range_f64(0.8, 1.2)
+                } else {
+                    1.0
+                };
+            let (x, z) = (ax + r * bearing.sin(), az - r * bearing.cos());
+            let far = self
+                .world
+                .aircraft
+                .iter()
+                .filter(|a| a.is_alive())
+                .filter(|a| mode == Mode::FreeForAll || a.friendly != (side == Side::Blue))
+                .map(|a| {
+                    let p = a.state.render_pos_m();
+                    (p.x - x).hypot(p.z - z)
+                })
+                .fold(f64::INFINITY, f64::min);
+            if far > best_far {
+                best_far = far;
+                best = (x, z, (ax - x).atan2(z - az));
+            }
+        }
+        best
+    }
+
+    fn apply_commands(&mut self) {
+        for (player, c) in &mut self.clients {
+            let Some(id) = self.pilots.get(player).and_then(|p| p.aircraft) else {
+                continue;
+            };
+            // What came for earlier ticks is of no use any more.
+            c.commands = c.commands.split_off(&self.tick);
+            let Some(ac) = self.world.aircraft.iter_mut().find(|a| a.id == id) else {
+                continue;
+            };
+            let fresh = c.commands.remove(&self.tick);
+            if let Some(cmd) = fresh {
+                c.last = cmd;
+                c.starved = 0;
+                self.stats.commands_on_time += 1;
+            } else {
+                c.starved += 1;
+                self.stats.commands_missing += 1;
+            }
+            let cmd = c.last;
+            let mut inputs = cmd.inputs();
+            let mut gun = cmd.gun();
+            if c.starved > REPEAT_TICKS {
+                level_out(&ac.state, &mut inputs);
+                gun = false;
+            }
+            // Each press is carried out once, however often it was sent.
+            let step = |done: &mut u8, asked: u8| {
+                let due = (1..=16).contains(&asked.wrapping_sub(*done));
+                if due {
+                    *done = done.wrapping_add(1);
+                }
+                due
+            };
+            let done = c.done.get_or_insert((cmd.missiles, cmd.flares));
+            let missile = fresh.is_some() && step(&mut done.0, cmd.missiles);
+            let flare = fresh.is_some() && step(&mut done.1, cmd.flares);
+            ac.remote = Remote::Pilot(RemotePilot {
+                inputs,
+                cmds: PlayerCombatCommands {
+                    master_arm: cmd.master_arm(),
+                    fire_gun: gun,
+                    fire_missile: missile,
+                    deploy_flare: flare,
+                    locked_target_id: Some(u32::from(cmd.lock)).filter(|id| *id != 0),
+                },
+                view_lag_ticks: cmd.view_lag_ticks(),
+            });
+        }
+    }
+
+    // --- rules ---
+
+    fn pilot_of(&self, aircraft: u32) -> Option<u8> {
+        self.pilots
+            .values()
+            .find(|p| p.aircraft == Some(aircraft))
+            .map(|p| p.player)
+    }
+
+    /// Who gets the credit if this aircraft is lost now.
+    fn credit(&self, aircraft: u32) -> Option<(u8, Cause)> {
+        let (shooter, at_s, cause) = self.blame.get(&aircraft).copied()?;
+        if self.now_s - at_s > CREDIT_S || shooter == aircraft {
+            return None;
+        }
+        Some((self.pilot_of(shooter)?, cause))
+    }
+
+    fn score_kill(&mut self, killer: u8, victim_side: Side, victim: u8) {
+        let mode = self.config.map.mode;
+        if let Some(k) = self.pilots.get_mut(&killer)
+            && killer != victim
+            && (mode == Mode::FreeForAll || k.side != victim_side)
+        {
+            k.kills = k.kills.saturating_add(1);
+        }
+    }
+
+    fn judge(&mut self, events: &sortie_sim::combat::CombatTickEvents) {
+        for a in self.world.aircraft.iter().filter(|a| a.gun.firing_now) {
+            self.fired.insert(a.id, self.tick);
+        }
+        self.fired.retain(|_, t| *t + 4 > self.tick);
+        for h in &events.gun_hits {
+            self.blame
+                .insert(h.target_id, (h.shooter_id, self.now_s, Cause::Gun));
+            if let Some(p) = self.pilot_of(h.shooter_id)
+                && let Some(c) = self.clients.get_mut(&p)
+            {
+                let e = c.hits.entry(h.target_id).or_insert((0, h.pos_ned_m));
+                e.0 = e.0.saturating_add(1);
+                e.1 = h.pos_ned_m;
+            }
+        }
+        for d in &events.missile_detonations {
+            if let Some((target, _)) = d.hit_target {
+                self.blame
+                    .insert(target, (d.shooter_id, self.now_s, Cause::Missile));
+            }
+            self.tell_all(&ServerMessage::Burst {
+                pos_ned_m: d.pos_ned_m,
+            });
+        }
+        let newest_flares: Vec<u16> = self
+            .world
+            .flares
+            .iter()
+            .filter(|f| f.age_s < 1.5 * SIM_DT_S)
+            .map(|f| f.owner_id as u16)
+            .collect();
+        for aircraft in newest_flares {
+            self.tell_all(&ServerMessage::Flare { aircraft });
+        }
+
+        let lost: Vec<(u32, DVec3)> = self
+            .world
+            .aircraft
+            .iter()
+            .filter(|a| !a.is_alive() && self.alive.get(&a.id) == Some(&true))
+            .map(|a| (a.id, a.state.pos_ned_m))
+            .collect();
+        for (id, pos_ned_m) in lost {
+            self.alive.insert(id, false);
+            let Some(victim) = self.pilot_of(id) else {
+                continue;
+            };
+            let (killer, cause) = match self.credit(id) {
+                Some((k, cause)) => (Some(k), cause),
+                None => (None, Cause::Crash),
+            };
+            let mut side = Side::Blue;
+            if let Some(p) = self.pilots.get_mut(&victim) {
+                p.deaths = p.deaths.saturating_add(1);
+                p.respawn_at_s = self.now_s + RESPAWN_S;
+                side = p.side;
+            }
+            if let Some(k) = killer {
+                self.score_kill(k, side, victim);
+            }
+            self.tell_all(&ServerMessage::Kill {
+                victim,
+                killer,
+                cause,
+                pos_ned_m,
+            });
+            self.roster_changed = true;
+        }
+    }
+
+    /// Takes a wreck away when its pilot is due for a new aircraft.
+    fn clear_wrecks(&mut self) {
+        for p in self.pilots.values_mut() {
+            let Some(id) = p.aircraft else { continue };
+            if self.alive.get(&id) == Some(&false) && self.now_s >= p.respawn_at_s {
+                p.aircraft = None;
+                self.world.aircraft.retain(|a| a.id != id);
+                self.alive.remove(&id);
+                self.blame.remove(&id);
+                self.roster_changed = true;
+            }
+        }
+    }
+
+    fn run_round(&mut self) {
+        if let Some(over_s) = self.round_over_s {
+            if self.now_s - over_s < BREAK_S {
+                return;
+            }
+            self.round_over_s = None;
+            self.world.aircraft.clear();
+            self.world.projectiles.clear();
+            self.world.missiles.clear();
+            self.world.flares.clear();
+            self.alive.clear();
+            self.blame.clear();
+            for p in self.pilots.values_mut() {
+                (p.kills, p.deaths, p.aircraft) = (0, 0, None);
+                p.respawn_at_s = self.now_s;
+            }
+            self.roster_changed = true;
+            self.tell_all(&ServerMessage::Round {
+                running: true,
+                winner: None,
+            });
+            return;
+        }
+        let limit = self.config.map.score_limit;
+        if limit == 0 {
+            return;
+        }
+        let winner = if self.config.map.mode == Mode::Teams {
+            [(Side::Blue, 0), (Side::Red, 1)]
+                .into_iter()
+                .find(|(side, _)| {
+                    let kills = self.pilots.values().filter(|p| p.side == *side);
+                    kills.map(|p| u32::from(p.kills)).sum::<u32>() >= u32::from(limit)
+                })
+                .map(|(_, i)| i)
+        } else {
+            self.pilots
+                .values()
+                .find(|p| p.kills >= limit)
+                .map(|p| p.player)
+        };
+        if winner.is_some() {
+            self.round_over_s = Some(self.now_s);
+            self.tell_all(&ServerMessage::Round {
+                running: false,
+                winner,
+            });
+        }
+    }
+
+    // --- sending ---
+
+    fn send_all(&mut self) {
+        let hits: Vec<(u8, ServerMessage)> = self
+            .clients
+            .iter_mut()
+            .flat_map(|(p, c)| {
+                c.hits.drain().map(|(target, (rounds, pos_ned_m))| {
+                    let m = ServerMessage::Hit {
+                        target: target as u16,
+                        rounds,
+                        pos_ned_m,
+                    };
+                    (*p, m)
+                })
+            })
+            .collect();
+        for (p, m) in hits {
+            self.tell(p, &m);
+        }
+        // Round trips change all the time, so the board also goes out by the clock.
+        if self.roster_changed || self.now_s - self.roster_sent_s > 3.0 {
+            self.roster_changed = false;
+            self.roster_sent_s = self.now_s;
+            let m = ServerMessage::Roster(self.roster());
+            self.tell_all(&m);
+        }
+
+        let records: Vec<(u32, RemoteRecord)> = self
+            .world
+            .aircraft
+            .iter()
+            .map(|a| (a.id, RemoteRecord::of(a, self.fired.contains_key(&a.id))))
+            .collect();
+        let missiles: Vec<MissileRecord> =
+            self.world.missiles.iter().map(MissileRecord::of).collect();
+        for (player, c) in &mut self.clients {
+            let own_id = self.pilots.get(player).and_then(|p| p.aircraft);
+            let own = own_id.and_then(|id| self.world.aircraft_by_id(id));
+            let mut w = BitWriter::new();
+            let room = MAX_DATAGRAM - HEADER_BYTES;
+            // Messages may take what the own aircraft does not need.
+            let fixed = (Snapshot::FIXED_BITS + OwnerRecord::BITS).div_ceil(8) + 1;
+            let header = c.channel.begin(self.now_s, room - fixed, &mut w);
+            let mut left = room * 8 - w.bit_len() - fixed * 8;
+            // A client still loading gets only messages and the clock.
+            let mut snap = Snapshot {
+                tick: self.tick,
+                lead: i64::from(c.newest)
+                    .saturating_sub(i64::from(self.tick))
+                    .clamp(-3_000, 3_000) as i16,
+                ..Snapshot::default()
+            };
+            if c.ready {
+                snap.own = own.map(OwnerRecord::of);
+                let near_first = own.map_or(DVec3::ZERO, |a| a.state.pos_ned_m);
+                let mut near = missiles.clone();
+                near.sort_by(|a, b| {
+                    let d = |m: &MissileRecord| (m.pos_ned_m - near_first).length_squared();
+                    d(a).total_cmp(&d(b))
+                });
+                near.truncate((left / 2 / MissileRecord::BITS).min(Snapshot::MAX_MISSILES));
+                left -= near.len() * MissileRecord::BITS;
+                snap.missiles = near;
+                snap.others = choose(&records, own_id, near_first, &mut c.urgency, left);
+            }
+            snap.write(&mut w);
+            let packet = Packet::Connected(header, w.finish()).encode();
+            debug_assert!(packet.len() <= MAX_DATAGRAM);
+            // A client over its share misses a snapshot, not a message: those
+            // are sent again.
+            if c.budget.take(packet.len() as f64 + 28.0, self.now_s) {
+                self.net.send(c.address, &packet);
+            }
+        }
+    }
+}
+
+/// Picks the aircraft to describe in this snapshot. Each one waits at a rate
+/// that depends on its distance, and those that waited longest go first.
+fn choose(
+    records: &[(u32, RemoteRecord)],
+    own: Option<u32>,
+    from: DVec3,
+    urgency: &mut HashMap<u32, f64>,
+    bits: usize,
+) -> Vec<RemoteRecord> {
+    let mut due = Vec::new();
+    for (id, r) in records {
+        if Some(*id) == own {
+            continue;
+        }
+        let rate = match (r.pos_ned_m - from).length() {
+            d if d < 10_000.0 => 1.0,
+            d if d < 25_000.0 => 0.5,
+            _ => 0.25,
+        };
+        // New aircraft go at once.
+        let u = urgency.entry(*id).or_insert(1.0);
+        *u += rate;
+        if *u >= 0.999 {
+            due.push((*u, *id, *r));
+        }
+    }
+    urgency.retain(|id, _| records.iter().any(|(r, _)| r == id));
+    due.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    due.truncate((bits / RemoteRecord::BITS).min(Snapshot::MAX_OTHERS));
+    due.into_iter()
+        .map(|(_, id, r)| {
+            urgency.insert(id, 0.0);
+            r
+        })
+        .collect()
+}
+
+/// Holds an aircraft level while its pilot cannot be heard.
+fn level_out(s: &AircraftState, inputs: &mut ControlInputs) {
+    let (_, pitch, roll) = s.euler_rad();
+    inputs.roll = (-roll * 1.2).clamp(-0.5, 0.5);
+    inputs.pitch = ((0.04 - pitch) * 2.0).clamp(-0.3, 0.5);
+    inputs.yaw = 0.0;
+    inputs.throttle = 0.75;
+    inputs.airbrake = 0.0;
+}

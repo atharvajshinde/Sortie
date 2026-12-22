@@ -556,3 +556,23 @@ draws, 150,000 triangles, 128 MB of textures.
 |---|---|---|---|---|---|
 | runway cockpit | 85 | 86 | 132,740 | 137,988 | 81.5 |
 | Mission 02, on the runway | 89 | 90 | 134,028 | 139,276 | 81.5 |
+
+## Multiplayer, 2026-12-22
+
+Simulated networks with a simulated clock (`crates/sortie-net/tests/game.rs`), so results repeat. "Off" is the 99th
+percentile of the distance between where another aircraft within 10 km is drawn and where it was. Traffic includes
+IPv4 and UDP headers.
+
+| Link (one way) | Players + AI | Time | Off | Guessed | Own flight corrected | Down | Up |
+|---|---|---|---|---|---|---|---|
+| 1 ms | 2 | 60 s | 0.011 m | 0% | 0.06% of snapshots | 59 kbit/s | 51 kbit/s |
+| 20 ms, 0.1% loss | 2 | 60 s | 0.011 m | 0% | 0.06% | 59 kbit/s | 50 kbit/s |
+| 40 ms, 2% loss in runs | 2 | 120 s | 0.011 m | 1.5% | 0.6% | 57 kbit/s | 51 kbit/s |
+| 40 ms, 2% loss in runs | 10 | 60 s | 0.135 m | 2.7% | 0.8% | 117 kbit/s | 65 kbit/s |
+| 40 ms, 2% loss in runs | 10 + 22 | 600 s | 0.112 m | 2.6% | 0.6% | 171 kbit/s | 65 kbit/s |
+
+- Nobody was disconnected, also not at 250 ms with 20% loss (60 s).
+- The design hoped for less than 1% guessed. Losses come in runs of about four packets, longer than the 0.1 s the view
+  is behind, so that is not reached.
+- `sortie-server` with 24 AI pilots and no players: 0.9% of one core, longest tick 0.1 ms, on the development PC. **Not
+  measured:** a Raspberry Pi, and real links outside this machine.

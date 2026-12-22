@@ -1,0 +1,533 @@
+//! The fast state the server sends 30 times a second: one exact record of
+//! the receiver's own aircraft, and a compact one for everything else.
+
+use glam::{DQuat, DVec3};
+use sortie_sim::aircraft::AircraftState;
+use sortie_sim::combat::CombatAircraft;
+use sortie_sim::missile::{ActiveMissile, MissileTrack};
+
+use crate::protocol::POS;
+use crate::wire::WireError;
+use crate::wire::bits::{BitReader, BitWriter};
+use crate::wire::quant::{Signed, read_att, read_unit, write_att, write_unit};
+
+/// Largest deflection the surface fields can hold, radians.
+const SURFACE_MAX_RAD: f64 = 0.7;
+const VEL: Signed = Signed {
+    bits: 16,
+    per_unit: 32.0,
+};
+/// Missiles pass Mach 2.5 at launch speed plus their own.
+const MISSILE_VEL: Signed = Signed {
+    bits: 17,
+    per_unit: 32.0,
+};
+const OMEGA: Signed = Signed {
+    bits: 13,
+    per_unit: 400.0,
+};
+const SURFACE: Signed = Signed {
+    bits: 6,
+    per_unit: 31.0 / SURFACE_MAX_RAD,
+};
+
+/// What others need to draw, hear and aim at an aircraft.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RemoteRecord {
+    /// Entity.
+    pub id: u16,
+    /// NED metres.
+    pub pos_ned_m: DVec3,
+    /// NED m/s.
+    pub vel_ned_mps: DVec3,
+    /// Body to NED.
+    pub att: DQuat,
+    /// Body rates, rad/s.
+    pub omega_body_rad_s: DVec3,
+    /// Stabilator, aileron and rudder, radians.
+    pub surfaces_rad: DVec3,
+    /// Flaps, airbrake, gear, canopy and nozzle, 0 to 1.
+    pub parts: [f64; 5],
+    /// Core speed, 0 to 1.
+    pub n2: f64,
+    /// Afterburner, 0 to 1.
+    pub afterburner: f64,
+    /// Airframe left, 0 to 1.
+    pub hp: f64,
+    /// Cannon trigger.
+    pub firing: bool,
+    /// Damage smoke.
+    pub smoking: bool,
+    /// Burning.
+    pub on_fire: bool,
+    /// Shot down.
+    pub destroyed: bool,
+    /// Weight on the wheels.
+    pub on_ground: bool,
+}
+
+impl RemoteRecord {
+    /// Bits of one record.
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 20 + 7 + 5 + 5 + 5;
+
+    /// Describes an aircraft of the server's world.
+    pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
+        let s = &ac.state;
+        let f = &s.fbw.surfaces;
+        Self {
+            id: ac.id as u16,
+            pos_ned_m: s.pos_ned_m,
+            vel_ned_mps: s.vel_ned_mps,
+            att: s.att,
+            omega_body_rad_s: s.omega_body_rad_s,
+            surfaces_rad: DVec3::new(f.stabilator_rad, f.aileron_rad, f.rudder_rad),
+            parts: [
+                f.flap_frac,
+                f.airbrake_frac,
+                s.gear.deploy,
+                s.canopy_open,
+                s.engine.nozzle_open,
+            ],
+            n2: s.engine.n2,
+            afterburner: s.engine.afterburner,
+            hp: ac.damage.airframe_hp,
+            firing,
+            smoking: ac.damage.smoking,
+            on_fire: ac.damage.on_fire,
+            destroyed: ac.damage.destroyed,
+            on_ground: s.gear.weight_on_wheels,
+        }
+    }
+
+    fn write(&self, w: &mut BitWriter) {
+        w.uint(u64::from(self.id), 16);
+        POS.write3(w, self.pos_ned_m);
+        VEL.write3(w, self.vel_ned_mps);
+        write_att(w, self.att);
+        OMEGA.write3(w, self.omega_body_rad_s);
+        SURFACE.write3(w, self.surfaces_rad);
+        for p in self.parts {
+            write_unit(w, p, 4);
+        }
+        write_unit(w, self.n2, 7);
+        write_unit(w, self.afterburner, 5);
+        write_unit(w, self.hp, 5);
+        for b in [
+            self.firing,
+            self.smoking,
+            self.on_fire,
+            self.destroyed,
+            self.on_ground,
+        ] {
+            w.flag(b);
+        }
+    }
+
+    fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        let id = r.u16(16)?;
+        let pos_ned_m = POS.read3(r)?;
+        let vel_ned_mps = VEL.read3(r)?;
+        let att = read_att(r)?;
+        let omega_body_rad_s = OMEGA.read3(r)?;
+        let surfaces_rad = SURFACE.read3(r)?;
+        let mut parts = [0.0; 5];
+        for p in &mut parts {
+            *p = read_unit(r, 4)?;
+        }
+        Ok(Self {
+            id,
+            pos_ned_m,
+            vel_ned_mps,
+            att,
+            omega_body_rad_s,
+            surfaces_rad,
+            parts,
+            n2: read_unit(r, 7)?,
+            afterburner: read_unit(r, 5)?,
+            hp: read_unit(r, 5)?,
+            firing: r.flag()?,
+            smoking: r.flag()?,
+            on_fire: r.flag()?,
+            destroyed: r.flag()?,
+            on_ground: r.flag()?,
+        })
+    }
+
+    /// Puts this record into an aircraft's state, for drawing and sensors.
+    pub fn apply(&self, s: &mut AircraftState) {
+        s.pos_ned_m = self.pos_ned_m;
+        s.vel_ned_mps = self.vel_ned_mps;
+        s.att = self.att;
+        s.omega_body_rad_s = self.omega_body_rad_s;
+        let f = &mut s.fbw.surfaces;
+        [f.stabilator_rad, f.aileron_rad, f.rudder_rad] = self.surfaces_rad.to_array();
+        [
+            f.flap_frac,
+            f.airbrake_frac,
+            s.gear.deploy,
+            s.canopy_open,
+            s.engine.nozzle_open,
+        ] = self.parts;
+        f.gear_frac = s.gear.deploy;
+        s.gear.weight_on_wheels = self.on_ground;
+        s.engine.n2 = self.n2;
+        s.engine.afterburner = self.afterburner;
+        s.engine.running = self.n2 > 0.05;
+    }
+}
+
+/// A missile in the air.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MissileRecord {
+    /// Number of the missile.
+    pub id: u16,
+    /// Aircraft that launched it.
+    pub shooter: u16,
+    /// Aircraft it follows, 0 for none.
+    pub target: u16,
+    /// NED metres.
+    pub pos_ned_m: DVec3,
+    /// NED m/s.
+    pub vel_ned_mps: DVec3,
+    /// Motor burning.
+    pub burning: bool,
+}
+
+impl MissileRecord {
+    /// Bits of one record.
+    pub const BITS: usize = 48 + 72 + 51 + 1;
+
+    /// Describes a missile of the server's world.
+    pub fn of(m: &ActiveMissile) -> Self {
+        Self {
+            id: m.id as u16,
+            shooter: m.shooter_id as u16,
+            target: match m.track {
+                MissileTrack::Aircraft(id) => id as u16,
+                _ => 0,
+            },
+            pos_ned_m: m.pos_ned_m,
+            vel_ned_mps: m.vel_ned_mps,
+            burning: m.motor_burning,
+        }
+    }
+
+    fn write(&self, w: &mut BitWriter) {
+        for v in [self.id, self.shooter, self.target] {
+            w.uint(u64::from(v), 16);
+        }
+        POS.write3(w, self.pos_ned_m);
+        MISSILE_VEL.write3(w, self.vel_ned_mps);
+        w.flag(self.burning);
+    }
+
+    fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            id: r.u16(16)?,
+            shooter: r.u16(16)?,
+            target: r.u16(16)?,
+            pos_ned_m: POS.read3(r)?,
+            vel_ned_mps: MISSILE_VEL.read3(r)?,
+            burning: r.flag()?,
+        })
+    }
+}
+
+/// Everything that decides how the receiver's own aircraft flies on, exact
+/// enough to continue from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnerRecord {
+    /// Entity.
+    pub id: u16,
+    /// NED metres.
+    pub pos_ned_m: DVec3,
+    /// Everything else, in the order of [`OwnerRecord::of`].
+    values: [f32; OWNER_VALUES],
+    /// Rounds left.
+    pub rounds: u16,
+    /// Missiles left.
+    pub missiles: u8,
+    /// Flares left.
+    pub flares: u8,
+    /// Hits taken.
+    pub hits_taken: u16,
+    flags: u8,
+}
+
+const OWNER_VALUES: usize = 34;
+
+impl OwnerRecord {
+    /// Bits of one record.
+    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 8 + 16 + 8;
+
+    /// Describes an aircraft for its own pilot.
+    pub fn of(ac: &CombatAircraft) -> Self {
+        let s = &ac.state;
+        let f = &s.fbw.surfaces;
+        let (v, q, o) = (s.vel_ned_mps, s.att, s.omega_body_rad_s);
+        let values = [
+            v.x,
+            v.y,
+            v.z,
+            q.x,
+            q.y,
+            q.z,
+            q.w,
+            o.x,
+            o.y,
+            o.z,
+            s.fuel_kg,
+            s.engine.n2,
+            s.engine.afterburner,
+            s.engine.nozzle_open,
+            s.engine.health,
+            s.fbw.pitch_integrator_rad,
+            f.stabilator_rad,
+            f.aileron_rad,
+            f.rudder_rad,
+            f.lef_rad,
+            f.flap_frac,
+            f.airbrake_frac,
+            f.gear_frac,
+            s.gear.deploy,
+            s.gear.steer_rad,
+            s.health.wing_l,
+            s.health.wing_r,
+            s.health.stabilator,
+            s.health.fin,
+            s.nz_g,
+            s.pilot_g_effect,
+            s.stores_mass_kg,
+            ac.damage.airframe_hp,
+            ac.damage.fuel_leak_kg_s,
+        ]
+        .map(|v| v as f32);
+        let d = &ac.damage;
+        let flags = [
+            s.gear.weight_on_wheels,
+            s.gear.crashed,
+            d.smoking,
+            d.on_fire,
+            d.flcs_degraded,
+            d.destroyed,
+            d.exploded,
+            s.engine.running,
+        ];
+        Self {
+            id: ac.id as u16,
+            pos_ned_m: s.pos_ned_m,
+            values,
+            rounds: ac.gun.rounds_left,
+            missiles: ac.aim9_count,
+            flares: ac.flares_left.min(255) as u8,
+            hits_taken: d.hits_taken.min(65_535) as u16,
+            flags: flags
+                .iter()
+                .enumerate()
+                .fold(0, |acc, (i, b)| acc | u8::from(*b) << i),
+        }
+    }
+
+    /// Velocity, NED m/s.
+    pub fn vel_ned_mps(&self) -> DVec3 {
+        DVec3::new(self.value(0), self.value(1), self.value(2))
+    }
+
+    /// Attitude, body to NED.
+    pub fn att(&self) -> DQuat {
+        let q = DQuat::from_xyzw(self.value(3), self.value(4), self.value(5), self.value(6));
+        if q.length_squared() > 0.5 {
+            q.normalize()
+        } else {
+            DQuat::IDENTITY
+        }
+    }
+
+    fn value(&self, i: usize) -> f64 {
+        f64::from(self.values[i])
+    }
+
+    fn flag(&self, i: u32) -> bool {
+        self.flags >> i & 1 == 1
+    }
+
+    /// True once the server has counted the aircraft as lost.
+    pub fn destroyed(&self) -> bool {
+        self.flag(5)
+    }
+
+    /// True if a client that worked out `s` for the same tick was right.
+    /// The limits are far below what can be seen or felt.
+    pub fn agrees_with(&self, s: &AircraftState) -> bool {
+        let near = |i: usize, v: f64, by: f64| (self.value(i) - v).abs() <= by;
+        (self.pos_ned_m - s.pos_ned_m).length() <= 0.05
+            && (self.vel_ned_mps() - s.vel_ned_mps).length() <= 0.05
+            && 1.0 - self.att().dot(s.att).abs() <= 5e-7
+            && near(7, s.omega_body_rad_s.x, 0.01)
+            && near(8, s.omega_body_rad_s.y, 0.01)
+            && near(9, s.omega_body_rad_s.z, 0.01)
+            && near(10, s.fuel_kg, 0.5)
+            && near(14, s.engine.health, 0.001)
+            && near(25, s.health.wing_l, 0.001)
+            && near(26, s.health.wing_r, 0.001)
+            && near(27, s.health.stabilator, 0.001)
+            && near(28, s.health.fin, 0.001)
+            && self.flag(1) == s.gear.crashed
+    }
+
+    /// Overwrites `s` with the server's truth. Values the record does not
+    /// carry keep what the client worked out.
+    pub fn apply(&self, s: &mut AircraftState) {
+        let v = |i| self.value(i);
+        s.pos_ned_m = self.pos_ned_m;
+        s.vel_ned_mps = self.vel_ned_mps();
+        s.att = self.att();
+        s.omega_body_rad_s = DVec3::new(v(7), v(8), v(9));
+        s.fuel_kg = v(10);
+        s.engine.n2 = v(11);
+        s.engine.afterburner = v(12);
+        s.engine.nozzle_open = v(13);
+        s.engine.health = v(14);
+        s.engine.running = self.flag(7);
+        s.fbw.pitch_integrator_rad = v(15);
+        let f = &mut s.fbw.surfaces;
+        f.stabilator_rad = v(16);
+        f.aileron_rad = v(17);
+        f.rudder_rad = v(18);
+        f.lef_rad = v(19);
+        f.flap_frac = v(20);
+        f.airbrake_frac = v(21);
+        f.gear_frac = v(22);
+        s.gear.deploy = v(23);
+        s.gear.steer_rad = v(24);
+        s.gear.weight_on_wheels = self.flag(0);
+        s.gear.crashed = self.flag(1);
+        s.health.wing_l = v(25);
+        s.health.wing_r = v(26);
+        s.health.stabilator = v(27);
+        s.health.fin = v(28);
+        s.nz_g = v(29);
+        s.pilot_g_effect = v(30);
+        s.stores_mass_kg = v(31);
+    }
+
+    /// Damage, ammunition and stores, which the client never works out.
+    pub fn apply_combat(&self, ac: &mut CombatAircraft) {
+        ac.gun.rounds_left = self.rounds;
+        ac.aim9_count = self.missiles;
+        ac.flares_left = u16::from(self.flares);
+        let d = &mut ac.damage;
+        d.airframe_hp = self.value(32);
+        d.fuel_leak_kg_s = self.value(33);
+        d.hits_taken = u32::from(self.hits_taken);
+        d.smoking = self.flag(2);
+        d.on_fire = self.flag(3);
+        d.flcs_degraded = self.flag(4);
+        d.destroyed = self.flag(5);
+        d.exploded = self.flag(6);
+    }
+
+    fn write(&self, w: &mut BitWriter) {
+        w.uint(u64::from(self.id), 16);
+        for v in self.pos_ned_m.to_array() {
+            w.f64(v);
+        }
+        for v in self.values {
+            w.f32(v);
+        }
+        w.uint(u64::from(self.rounds), 16);
+        w.uint(u64::from(self.missiles), 8);
+        w.uint(u64::from(self.flares), 8);
+        w.uint(u64::from(self.hits_taken), 16);
+        w.uint(u64::from(self.flags), 8);
+    }
+
+    fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        let id = r.u16(16)?;
+        let pos_ned_m = DVec3::new(r.f64()?, r.f64()?, r.f64()?);
+        let mut values = [0.0; OWNER_VALUES];
+        for v in &mut values {
+            *v = r.f32()?;
+        }
+        Ok(Self {
+            id,
+            pos_ned_m,
+            values,
+            rounds: r.u16(16)?,
+            missiles: r.u8(8)?,
+            flares: r.u8(8)?,
+            hits_taken: r.u16(16)?,
+            flags: r.u8(8)?,
+        })
+    }
+}
+
+/// One snapshot.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Snapshot {
+    /// Server tick it describes.
+    pub tick: u32,
+    /// How many ticks early the client's newest command is; negative if late.
+    pub lead: i16,
+    /// The receiver's own aircraft.
+    pub own: Option<OwnerRecord>,
+    /// Other aircraft: those that were due and fitted.
+    pub others: Vec<RemoteRecord>,
+    /// Missiles in the air.
+    pub missiles: Vec<MissileRecord>,
+}
+
+impl Snapshot {
+    /// Bits before the lists.
+    pub const FIXED_BITS: usize = 32 + 16 + 1 + 6 + 5;
+    /// Most other aircraft in one snapshot.
+    pub const MAX_OTHERS: usize = 63;
+    /// Most missiles in one snapshot.
+    pub const MAX_MISSILES: usize = 31;
+
+    /// Appends the snapshot.
+    pub fn write(&self, w: &mut BitWriter) {
+        w.uint(u64::from(self.tick), 32);
+        w.uint(u64::from(self.lead as u16), 16);
+        w.flag(self.own.is_some());
+        if let Some(o) = &self.own {
+            o.write(w);
+        }
+        let others = &self.others[..self.others.len().min(Self::MAX_OTHERS)];
+        w.uint(others.len() as u64, 6);
+        for o in others {
+            o.write(w);
+        }
+        let missiles = &self.missiles[..self.missiles.len().min(Self::MAX_MISSILES)];
+        w.uint(missiles.len() as u64, 5);
+        for m in missiles {
+            m.write(w);
+        }
+    }
+
+    /// Reads a snapshot.
+    pub fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        let tick = r.u32(32)?;
+        let lead = r.u16(16)? as i16;
+        let own = if r.flag()? {
+            Some(OwnerRecord::read(r)?)
+        } else {
+            None
+        };
+        let n = r.u8(6)?;
+        let others = (0..n)
+            .map(|_| RemoteRecord::read(r))
+            .collect::<Result<_, _>>()?;
+        let n = r.u8(5)?;
+        let missiles = (0..n)
+            .map(|_| MissileRecord::read(r))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            tick,
+            lead,
+            own,
+            others,
+            missiles,
+        })
+    }
+}
