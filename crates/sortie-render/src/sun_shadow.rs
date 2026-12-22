@@ -9,8 +9,8 @@
 
 use glam::{Mat4, Vec3, Vec4};
 use sortie_gl::{
-    BlendMode, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, RenderTarget, Texture2d,
-    Uniform, Viewport,
+    BlendMode, CullMode, DepthMode, DepthTarget, Gl, GlError, Program, ProgramDesc, RenderTarget,
+    Texture2d, Uniform, Viewport,
 };
 
 use crate::aircraft::{AIRCRAFT_ATTRIBUTES, AircraftGpu};
@@ -29,6 +29,11 @@ const RADIUS_M: f32 = 12.5;
 const MAX_AGL_M: f32 = 600.0;
 /// LOD with animated gear and surfaces, so the shadow matches the jet.
 const CASTER_LOD: usize = 1;
+
+/// Resolution of the self-shadow depth map: 1.2 cm per texel.
+const SELF_SIZE: u32 = 2048;
+/// Beyond this distance the jet is too small for its own shadow to show.
+const SELF_MAX_M: f32 = 400.0;
 
 /// The mask and how the terrain shader maps a camera-relative point into it.
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +54,8 @@ pub struct AircraftShadow {
     u_model: Uniform,
     target: RenderTarget,
     frame: Option<ShadowFrame>,
+    self_map: DepthTarget,
+    self_frame: Option<ShadowFrame>,
 }
 
 impl AircraftShadow {
@@ -67,6 +74,8 @@ impl AircraftShadow {
             program,
             target: gl.create_render_target(MASK_SIZE, MASK_SIZE)?,
             frame: None,
+            self_map: gl.create_depth_target(SELF_SIZE)?,
+            self_frame: None,
         })
     }
 
@@ -80,10 +89,12 @@ impl AircraftShadow {
         tier: QualityTier,
     ) -> Result<(), GlError> {
         self.frame = None;
+        self.self_frame = None;
         let sun = Vec3::from_array(scene.view.sun_dir).normalize_or_zero();
         if tier != QualityTier::High || sun.y <= 0.02 {
             return Ok(());
         }
+        self.prepare_self(gl, aircraft, scene, sun)?;
         let caster = scene
             .aircraft
             .iter()
@@ -121,6 +132,53 @@ impl AircraftShadow {
             radius_m: RADIUS_M,
         });
         Ok(())
+    }
+
+    /// Draws the depth map with which the nearest aircraft shadows itself.
+    fn prepare_self(
+        &mut self,
+        gl: &Gl,
+        aircraft: &AircraftGpu,
+        scene: &Scene,
+        sun: Vec3,
+    ) -> Result<(), GlError> {
+        let nearest = scene.aircraft.iter().min_by(|a, b| {
+            a.position_rel_m
+                .length_squared()
+                .total_cmp(&b.position_rel_m.length_squared())
+        });
+        let Some(inst) = nearest.filter(|i| i.position_rel_m.length() < SELF_MAX_M) else {
+            return Ok(());
+        };
+        let center = inst.position_rel_m;
+        let light = light_matrix(center, sun);
+        let output = gl.current_target();
+        gl.bind_depth_target(&self.self_map);
+        gl.set_viewport(Viewport::full(SELF_SIZE, SELF_SIZE))?;
+        gl.clear_frame([0.0; 4]);
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        gl.set_cull(CullMode::None);
+        self.program.bind();
+        self.program.set_mat4(&self.u_light, &light.to_cols_array());
+        let root = Mat4::from_rotation_translation(inst.rotation, center);
+        for (prim, node) in aircraft.posed_primitives(0, &inst.anim) {
+            self.program
+                .set_mat4(&self.u_model, &(root * node).to_cols_array());
+            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
+        }
+        gl.restore_target(output);
+        self.self_frame = Some(ShadowFrame {
+            light,
+            center_rel_m: center,
+            radius_m: RADIUS_M,
+        });
+        Ok(())
+    }
+
+    /// This frame's self-shadow map and the aircraft it belongs to.
+    pub fn self_shadow(&self) -> Option<(&DepthTarget, ShadowFrame)> {
+        self.self_frame.map(|f| (&self.self_map, f))
     }
 
     /// This frame's mask, if an aircraft casts a shadow.

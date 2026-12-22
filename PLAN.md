@@ -115,7 +115,7 @@ Reference devices, in descending order of ambition: Steam Deck/modern iGPU (High
 | Anti-aliasing | none (alpha-to-coverage on foliage off) | FXAA | MSAA 4× or FXAA |
 | Terrain detail | geomipmap, 1 texture layer + baked macro colour | + detail texture, distance blend | + normal detail, tessellation-free displacement via mesh density |
 | Water | flat tint + sky gradient + fresnel | + scrolling normal | + planar-ish reflection via env cube + foam at shoreline |
-| Clouds | sprite-billboard cloud layer (few dozen) | + cloud shadows on terrain | + volumetric-looking layered cards |
+| Clouds | sprite-billboard cloud layer (few dozen) | + cloud shadows on terrain | ray-marched volumetric cumulus, plus mountain shadows (D-164, D-165) |
 | Post | none (all in forward shader) | tonemap + sun glare | + bloom (half-res) |
 | View distance | 15 km with haze hiding the edge | 30 km | 50 km+ |
 
@@ -128,7 +128,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 3. **Terrain: geomipmapping with prebuilt index buffers per LOD level**, tile-based, heights baked into static VBOs (no vertex-texture-fetch, which is slow or absent on the worst GPUs), skirts to hide cracks, vertex-morphing attribute to avoid pops. Frustum and distance culling per tile. Texture: one baked macro-colour tile (e.g. 512²) plus one tiling detail texture blended by distance.
 4. **Trees, buildings, props via instancing** (when `ARB_instanced_arrays`/GL 3.1 instancing is available; batched static meshes otherwise). Trees are 3 LODs: low-poly mesh, crossed-quad billboards, and impostor sprites, with a single shared atlas.
 5. **Sky:** analytic gradient from sun elevation (cheap Preetham/Hosek-style or lookup-table version), a sun disc and glare sprite, a star-free day sky with optional dusk/dawn presets, and a small baked sky **cubemap (64² per face) used for aircraft ambient and reflections**.
-6. **Clouds** are camera-facing billboard clusters with soft lighting baked from sun direction, sorted back to front on a distance budget, with fade near the camera.
+6. **Clouds** (Potato and Medium; High ray-marches them, D-164) are camera-facing billboard clusters with soft lighting baked from sun direction, sorted back to front on a distance budget, with fade near the camera.
 7. **Water:** a large single mesh around the coast with depth-tint from a baked shoreline distance map, a fresnel blend of sky colour and deep colour, and (Medium+) a scrolling normal map and sparkle.
 8. **Dynamic resolution scaling** driven by a rolling GPU/CPU frame-time average; render to an offscreen target when scaling is active (single FBO, no MSAA on Potato) and upscale with a sharpening pass.
 9. **State sorting and batching:** sort by shader, then texture, then mesh; state cache in `sortie-gl` removes redundant GL calls; texture atlases for decals, UI, sprites and foliage.

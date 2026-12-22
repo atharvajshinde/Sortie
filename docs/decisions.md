@@ -452,6 +452,21 @@ Design in `docs/reference-notes/network.md`.
   flyby camera zooms to keep the jet a constant size through the pass. The free camera starts beside the
   jet, looking at it. Padlock falls back to the nearest live bandit within 10 km. Flyby and free views
   hide the flight symbology, which only makes sense when looking along the nose.
+- **D-164: High ray-marches its clouds.** One full-screen pass marches the cloud layer through a map of cloud
+  tops (built from the same puff layout the other tiers draw, so clouds sit in the same places) carved by a
+  96³ tiling noise volume, with a short second march to the sun for self-shadowing. The map also stores the
+  distance to the nearest cloud, so rays jump over clear air. 3D textures are core in GL 3.1 and GLES 3.0.
+  Potato and Medium keep billboards; the pass costs far too much for them.
+- **D-165: High has one sun map over the terrain.** Mountain shadows (one linear sweep of the height field away
+  from the sun) and cloud shadows are baked together at one texel per height sample, once per sun position.
+- **D-166: The High jet has its own shadow and a procedural skin.** The source atlas is mostly flat colour, so
+  the shader lays out panel seams, fasteners, tone and grime in metres on the airframe. The layout is
+  decorative, not a copy of the real F-16 panel plan. Atlas rectangles pick out the canopy and exhaust.
+- **D-167: The starting tier follows the GPU.** Software renderers get Potato, known discrete cards High,
+  everything else Medium; `--tier` overrides. Before, a fast GPU started on Medium and never showed High.
+- **D-168: The sun moved to azimuth 76°, elevation 30°.** At 118° it stood behind the usual course to the
+  mountains and lit everything flat. The High tier also gets clearer air, a horizon without a seam and a
+  contrast and colour grade in the post pass.
 
 ## Dependencies
 

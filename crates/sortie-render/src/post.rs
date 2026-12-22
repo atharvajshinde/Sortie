@@ -36,6 +36,8 @@ pub enum PostMode {
     Direct,
     /// Fast approximate anti-aliasing at full resolution.
     Fxaa,
+    /// Anti-aliasing and the High-tier colour grade.
+    Graded,
 }
 
 impl PostMode {
@@ -43,7 +45,8 @@ impl PostMode {
     pub fn for_tier(tier: QualityTier) -> Self {
         match tier {
             QualityTier::Potato => Self::Direct,
-            QualityTier::Medium | QualityTier::High => Self::Fxaa,
+            QualityTier::Medium => Self::Fxaa,
+            QualityTier::High => Self::Graded,
         }
     }
 }
@@ -188,7 +191,7 @@ impl PostPass {
         let mode = PostMode::for_tier(tier);
         let scale = match mode {
             PostMode::Direct => self.scale(),
-            PostMode::Fxaa => 1.0,
+            PostMode::Fxaa | PostMode::Graded => 1.0,
         };
         if mode == PostMode::Direct && scale >= 1.0 {
             return Ok((width, height));
@@ -210,7 +213,11 @@ impl PostPass {
             output,
             width: w,
             height: h,
-            mode: if mode == PostMode::Fxaa { 1.0 } else { 2.0 },
+            mode: match mode {
+                PostMode::Fxaa => 1.0,
+                PostMode::Direct => 2.0,
+                PostMode::Graded => 3.0,
+            },
             // More sharpening the further the image is stretched.
             sharpen: ((1.0 - scale) / (1.0 - MIN_SCALE)).clamp(0.0, 1.0) * 0.8 + 0.2,
         });
@@ -303,6 +310,6 @@ mod tests {
     fn tiers_choose_their_pass() {
         assert_eq!(PostMode::for_tier(QualityTier::Potato), PostMode::Direct);
         assert_eq!(PostMode::for_tier(QualityTier::Medium), PostMode::Fxaa);
-        assert_eq!(PostMode::for_tier(QualityTier::High), PostMode::Fxaa);
+        assert_eq!(PostMode::for_tier(QualityTier::High), PostMode::Graded);
     }
 }

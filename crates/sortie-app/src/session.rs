@@ -8,7 +8,6 @@ use sortie_render::avionics::{
     AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat,
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
-use sortie_render::camera::direction;
 use sortie_render::hud::{HudAim9Cue, HudMode, HudState, HudSteerpoint, HudTargetCue};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -391,7 +390,7 @@ impl FlightSession {
         dt_s: f64,
     ) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
-        let sun_dir = direction(118f32.to_radians(), 28f32.to_radians());
+        let sun_dir = crate::cameras::morning_sun();
 
         let player = self.world.player();
         let p_state = player.state;

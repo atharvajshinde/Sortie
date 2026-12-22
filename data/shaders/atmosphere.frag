@@ -12,6 +12,7 @@ uniform vec3 u_ground_ambient;        // linear RGB light bounced from the groun
 uniform float u_haze_density_per_m;   // haze extinction at sea level
 uniform float u_haze_scale_height_m;  // e-folding height of the haze layer
 uniform float u_camera_y_m;           // camera altitude above sea level
+uniform float u_horizon_blend;        // 1 = far haze meets the sky exactly
 
 const float SUN_ANGULAR_RADIUS_RAD = 0.00465; // ~0.27 deg, the real sun
 const float HORIZON_HAZE_DIMMING = 0.9;       // ground haze vs. sky just above
@@ -66,7 +67,12 @@ float haze_transmittance(float dist, float dy) {
 // Aerial perspective for a surface `dist` metres away along `view_dir`.
 vec3 apply_aerial(vec3 surface, vec3 view_dir, float dist) {
     float t = haze_transmittance(dist, view_dir.y * dist);
-    return mix(haze_inscatter(view_dir), surface, t);
+    vec3 haze = haze_inscatter(view_dir);
+    haze *= mix(1.0, 1.0 / HORIZON_HAZE_DIMMING, u_horizon_blend * (1.0 - t) * (1.0 - t));
+    // From high up the thin air lets the far plain show through; fade the
+    // last tens of kilometres into the sky so there is no seam.
+    float far = u_horizon_blend * smoothstep(18000.0, 75000.0, dist);
+    return mix(haze, surface, t * (1.0 - far));
 }
 
 // Matte surface under the warm key and the cool-sky / warm-ground ambient.

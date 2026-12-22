@@ -59,6 +59,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             hidden: false,
         },
     )?;
+    let caps = window.gl().caps();
+    let tier = opts
+        .tier
+        .unwrap_or_else(|| QualityTier::for_gpu(&caps.renderer, caps.software_renderer));
+    tracing::info!("quality tier {} on {}", tier.name(), caps.renderer);
     let mut renderer = Renderer::new(window.gl().clone())?;
     // The profiler is a developer tool: hidden unless asked for.
     renderer.profiler.visible = opts.profiler && !opts.no_profiler;
@@ -90,7 +95,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             dir.join("terrain/vale")
         };
         let t = Terrain::load(&terrain_dir)?;
-        renderer.load_terrain(&t, opts.tier)?;
+        renderer.load_terrain(&t, tier)?;
         Some(t)
     } else {
         None
@@ -100,7 +105,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         && let Some(dir) = &data_dir
     {
         let ac_dir = dir.join("aircraft/f16c");
-        let asset_tier = aircraft_asset_tier(opts.tier);
+        let asset_tier = aircraft_asset_tier(tier);
         let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
         let eye = bundle.lods[0].empties.eye_point_cockpit;
         let cockpit = if needs_cockpit {
@@ -108,7 +113,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         } else {
             None
         };
-        renderer.load_aircraft(&bundle, cockpit.as_ref(), opts.tier)?;
+        renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
         eye
     } else {
         Vec3::new(0.0, 0.814, 3.313)
@@ -484,7 +489,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if let Some(summary) = renderer.profiler.summary() {
         log_summary(&summary, frame, elapsed);
         if opts.bench {
-            print_bench(&summary, &renderer, &window, opts, frame, elapsed);
+            print_bench(&summary, &renderer, &window, opts, tier, frame, elapsed);
         }
     }
 
@@ -521,11 +526,13 @@ fn log_summary(s: &ProfilerSummary, frames: u64, elapsed: Duration) {
 
 /// One machine-readable line per run, for `just bench` and the perf log.
 #[allow(clippy::print_stdout)] // stdout is this mode's output channel
+#[allow(clippy::too_many_arguments)]
 fn print_bench(
     s: &ProfilerSummary,
     renderer: &Renderer,
     window: &GlWindow,
     opts: &Options,
+    tier: QualityTier,
     frames: u64,
     elapsed: Duration,
 ) {
@@ -538,7 +545,7 @@ fn print_bench(
          gpu_ms={} gpu_p99_ms={} draw_calls={} triangles={} texture_mb={:.3}",
         caps.renderer,
         caps.api_label(),
-        opts.tier.name(),
+        tier.name(),
         w,
         h,
         opts.vsync,

@@ -26,6 +26,25 @@ pub enum QualityTier {
 }
 
 impl QualityTier {
+    /// The tier to start with on the GPU a context reports: Potato for CPU
+    /// rasterisers, High for discrete cards known to have power to spare,
+    /// Medium for everything else.
+    pub fn for_gpu(renderer: &str, software_renderer: bool) -> Self {
+        if software_renderer {
+            return Self::Potato;
+        }
+        let r = renderer.to_ascii_lowercase();
+        let fast = [
+            "geforce rtx",
+            "geforce gtx 16",
+            "geforce gtx 10",
+            "radeon rx ",
+        ]
+        .iter()
+        .any(|name| r.contains(name));
+        if fast { Self::High } else { Self::Medium }
+    }
+
     /// Stable CLI name.
     pub fn name(self) -> &'static str {
         match self {
@@ -119,6 +138,7 @@ pub struct AtmosphereUniforms {
     u_haze_density_per_m: Uniform,
     u_haze_scale_height_m: Uniform,
     u_camera_y_m: Uniform,
+    u_horizon_blend: Uniform,
 }
 
 impl AtmosphereUniforms {
@@ -134,6 +154,7 @@ impl AtmosphereUniforms {
             u_haze_density_per_m: program.uniform("u_haze_density_per_m"),
             u_haze_scale_height_m: program.uniform("u_haze_scale_height_m"),
             u_camera_y_m: program.uniform("u_camera_y_m"),
+            u_horizon_blend: program.uniform("u_horizon_blend"),
         }
     }
 
@@ -157,12 +178,26 @@ impl AtmosphereUniforms {
         program.set_f32(&self.u_haze_density_per_m, palette.haze_density_per_m);
         program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
         program.set_f32(&self.u_camera_y_m, view.camera_altitude_m);
+        program.set_f32(&self.u_horizon_blend, palette.horizon_blend);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starting_tier_follows_the_gpu() {
+        let t = QualityTier::for_gpu;
+        assert_eq!(t("llvmpipe (LLVM 20)", true), QualityTier::Potato);
+        assert_eq!(
+            t("NVIDIA GeForce RTX 4050 Laptop GPU/PCIe/SSE2", false),
+            QualityTier::High
+        );
+        for slow in ["Mesa Intel(R) HD Graphics 520", "V3D 7.1", "GeForce GT 710"] {
+            assert_eq!(t(slow, false), QualityTier::Medium, "{slow}");
+        }
+    }
 
     #[test]
     fn hemisphere_ambient_is_cool_above_and_warm_below() {

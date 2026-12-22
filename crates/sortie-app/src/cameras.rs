@@ -434,6 +434,13 @@ fn cockpit_head_basis(
     }
 }
 
+/// Direction to the sun over Sierra Range: mid-morning, off to the side of
+/// the runway and of the usual course to the mountains, so that shapes are
+/// modelled by light and shadow and not lit flat from behind.
+pub fn morning_sun() -> [f32; 3] {
+    direction(76f32.to_radians(), 30f32.to_radians())
+}
+
 /// Interactive free-fly camera for inspecting terrain.
 #[derive(Debug, Clone)]
 pub struct FreeCamera {
@@ -512,7 +519,7 @@ impl FreeCamera {
                 vertical_fov_rad: 55f32.to_radians(),
                 aspect,
                 camera_altitude_m: self.pos_m.y as f32,
-                sun_dir: direction(118f32.to_radians(), 28f32.to_radians()),
+                sun_dir: morning_sun(),
             },
             camera_pos_m: self.pos_m,
             palette: SkyPalette::SIERRA_MORNING,

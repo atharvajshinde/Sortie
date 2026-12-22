@@ -30,9 +30,29 @@ pub struct SkyPalette {
     pub haze_density_per_m: f32,
     /// Exponential scale height of the haze layer in metres.
     pub haze_scale_height_m: f32,
+    /// How far distant haze meets the sky colour at the horizon: 0 leaves
+    /// the ground haze a little darker, 1 blends the horizon away.
+    pub horizon_blend: f32,
 }
 
 impl SkyPalette {
+    /// The High tier's air: clearer, with a deeper blue overhead, so far
+    /// ridges keep their colour, and no visible seam at the horizon.
+    pub fn clear_air(self) -> Self {
+        let deepen = |c: Srgb8, k: [f32; 3]| {
+            Srgb8(std::array::from_fn(|i| {
+                (f32::from(c.0[i]) * k[i]).round().clamp(0.0, 255.0) as u8
+            }))
+        };
+        Self {
+            zenith: deepen(self.zenith, [0.72, 0.88, 1.0]),
+            horizon: deepen(self.horizon, [0.93, 0.98, 1.02]),
+            haze_density_per_m: self.haze_density_per_m * 0.62,
+            horizon_blend: 1.0,
+            ..self
+        }
+    }
+
     /// Temperate Europe, late-morning summer light: deep clear sky blue
     /// overhead, luminous haze band at the horizon and natural green-olive
     /// farmland. See `docs/art-bible.md`.
@@ -44,6 +64,7 @@ impl SkyPalette {
         // About 45 km visibility at sea level: a clear summer day with light haze.
         haze_density_per_m: 3.912 / 45_000.0,
         haze_scale_height_m: 2200.0,
+        horizon_blend: 0.0,
     };
 
     /// High-altitude Eastern Sierra / Owens Valley crisp morning air: deep
@@ -56,6 +77,7 @@ impl SkyPalette {
         ground: Srgb8::new(136, 130, 116),
         haze_density_per_m: 3.912 / 70_000.0,
         haze_scale_height_m: 2800.0,
+        horizon_blend: 0.0,
     };
 }
 

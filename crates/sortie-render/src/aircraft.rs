@@ -13,12 +13,13 @@
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
+use crate::sun_shadow::ShadowFrame;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use sortie_assets::{AircraftExternalBundle, MaterialData, MeshVertex, ModelAsset};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
-    Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat,
-    Uniform, VertexArray, VertexAttribute, Wrap,
+    DepthTarget, Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc,
+    TextureFormat, Uniform, VertexArray, VertexAttribute, Wrap,
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -626,6 +627,67 @@ struct PbrProgram {
     u_two_sided: Uniform,
     u_emissive_mode: Uniform,
     u_emissive_tint: Uniform,
+    u_body: Uniform,
+    u_shadow_tex: Uniform,
+    u_shadow_matrix: Uniform,
+    u_shadow_on: Uniform,
+    u_glass_uv: Uniform,
+    u_nozzle_uv: Uniform,
+}
+
+impl PbrProgram {
+    /// Compiles the lite-PBR program, with the High-tier skin and
+    /// self-shadow when `skin` is set.
+    fn new(gl: &Gl, skin: bool) -> Result<Self, GlError> {
+        let define = if skin { "#define SKIN 1\n" } else { "" };
+        let program = gl.create_program(&ProgramDesc {
+            label: if skin {
+                "aircraft-skin"
+            } else {
+                "aircraft-pbr"
+            },
+            vertex: &format!("{define}{}", shaders::AIRCRAFT_VERT),
+            fragment: &format!("{define}{}", shaders::AIRCRAFT_FRAG),
+            attributes: AIRCRAFT_ATTRIBUTES,
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self {
+            atmo: AtmosphereUniforms::new(&program),
+            u_model: program.uniform("u_model"),
+            u_normal_matrix: program.uniform("u_normal_matrix"),
+            u_view_proj: program.uniform("u_view_proj"),
+            u_base_tex: program.uniform("u_base_tex"),
+            u_orm_tex: program.uniform("u_orm_tex"),
+            u_sky_cube: program.uniform("u_sky_cube"),
+            u_base_color_factor: program.uniform("u_base_color_factor"),
+            u_has_base_tex: program.uniform("u_has_base_tex"),
+            u_has_orm_tex: program.uniform("u_has_orm_tex"),
+            u_metallic_factor: program.uniform("u_metallic_factor"),
+            u_roughness_factor: program.uniform("u_roughness_factor"),
+            u_env_strength: program.uniform("u_env_strength"),
+            u_two_sided: program.uniform("u_two_sided"),
+            u_emissive_mode: program.uniform("u_emissive_mode"),
+            u_emissive_tint: program.uniform("u_emissive_tint"),
+            u_body: program.uniform("u_body"),
+            u_shadow_tex: program.uniform("u_shadow_tex"),
+            u_shadow_matrix: program.uniform("u_shadow_matrix"),
+            u_shadow_on: program.uniform("u_shadow_on"),
+            u_glass_uv: program.uniform("u_glass_uv"),
+            u_nozzle_uv: program.uniform("u_nozzle_uv"),
+            program,
+        })
+    }
+}
+
+/// Atlas rectangles (min u, min v, max u, max v) of the canopy and of the
+/// exhaust petals; empty for an aircraft whose atlas is not mapped.
+fn material_rects(id: &str) -> ([f32; 4], [f32; 4]) {
+    // The atlases are 8 x 7 tiles.
+    let tile = |col: f32, row: f32| [col / 8.0, row / 7.0, (col + 1.0) / 8.0, (row + 1.0) / 7.0];
+    match id {
+        "f16c" => (tile(0.0, 6.0), tile(5.0, 1.0)),
+        _ => ([2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
+    }
 }
 
 pub(crate) struct PotatoProgram {
@@ -697,6 +759,7 @@ struct ShadowQuad {
 #[derive(Debug)]
 pub struct AircraftPass {
     pbr: PbrProgram,
+    skin: PbrProgram,
     potato: PotatoProgram,
     plume_prog: Program,
     plume_u_model: Uniform,
@@ -715,33 +778,6 @@ pub struct AircraftPass {
 impl AircraftPass {
     /// Compiles all aircraft shaders and uploads shared plume & shadow meshes.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
-        let pbr_prog = gl.create_program(&ProgramDesc {
-            label: "aircraft-pbr",
-            vertex: shaders::AIRCRAFT_VERT,
-            fragment: shaders::AIRCRAFT_FRAG,
-            attributes: AIRCRAFT_ATTRIBUTES,
-            fragment_output: "frag_color",
-        })?;
-        let pbr = PbrProgram {
-            atmo: AtmosphereUniforms::new(&pbr_prog),
-            u_model: pbr_prog.uniform("u_model"),
-            u_normal_matrix: pbr_prog.uniform("u_normal_matrix"),
-            u_view_proj: pbr_prog.uniform("u_view_proj"),
-            u_base_tex: pbr_prog.uniform("u_base_tex"),
-            u_orm_tex: pbr_prog.uniform("u_orm_tex"),
-            u_sky_cube: pbr_prog.uniform("u_sky_cube"),
-            u_base_color_factor: pbr_prog.uniform("u_base_color_factor"),
-            u_has_base_tex: pbr_prog.uniform("u_has_base_tex"),
-            u_has_orm_tex: pbr_prog.uniform("u_has_orm_tex"),
-            u_metallic_factor: pbr_prog.uniform("u_metallic_factor"),
-            u_roughness_factor: pbr_prog.uniform("u_roughness_factor"),
-            u_env_strength: pbr_prog.uniform("u_env_strength"),
-            u_two_sided: pbr_prog.uniform("u_two_sided"),
-            u_emissive_mode: pbr_prog.uniform("u_emissive_mode"),
-            u_emissive_tint: pbr_prog.uniform("u_emissive_tint"),
-            program: pbr_prog,
-        };
-
         let potato = PotatoProgram::new(gl)?;
 
         let plume_prog = gl.create_program(&ProgramDesc {
@@ -770,7 +806,8 @@ impl AircraftPass {
         let shadow_quad = build_shadow_quad(gl)?;
 
         Ok(Self {
-            pbr,
+            pbr: PbrProgram::new(gl, false)?,
+            skin: PbrProgram::new(gl, true)?,
             potato,
             plume_prog,
             plume_u_model,
@@ -801,12 +838,18 @@ impl AircraftPass {
         view_proj: Mat4,
         sky_cube: &CubeTarget,
         time_s: f32,
+        self_shadow: Option<(&DepthTarget, ShadowFrame)>,
     ) -> Result<(), GlError> {
         if instances.is_empty() {
             return Ok(());
         }
         self.lod_memory.resize(instances.len(), 0);
         let use_potato = tier == QualityTier::Potato;
+        let pbr = if tier == QualityTier::High {
+            &self.skin
+        } else {
+            &self.pbr
+        };
         let env_strength = match tier {
             QualityTier::Potato => 0.0,
             QualityTier::Medium => 0.45,
@@ -832,24 +875,31 @@ impl AircraftPass {
                 .atmo
                 .apply(&self.potato.program, view, palette, ground_linear);
         } else {
-            self.pbr.program.bind();
-            self.pbr
-                .program
-                .set_mat4(&self.pbr.u_view_proj, &view_proj.to_cols_array());
-            self.pbr.program.set_i32(&self.pbr.u_base_tex, 0);
-            self.pbr.program.set_i32(&self.pbr.u_orm_tex, 1);
-            self.pbr.program.set_i32(&self.pbr.u_sky_cube, 2);
-            self.pbr
-                .program
-                .set_f32(&self.pbr.u_env_strength, env_strength);
-            self.pbr.program.set_f32(&self.pbr.u_emissive_mode, 0.0);
-            self.pbr
-                .program
-                .set_vec3(&self.pbr.u_emissive_tint, [0.0, 0.0, 0.0]);
-            self.pbr
-                .atmo
-                .apply(&self.pbr.program, view, palette, ground_linear);
+            pbr.program.bind();
+            pbr.program
+                .set_mat4(&pbr.u_view_proj, &view_proj.to_cols_array());
+            pbr.program.set_i32(&pbr.u_base_tex, 0);
+            pbr.program.set_i32(&pbr.u_orm_tex, 1);
+            pbr.program.set_i32(&pbr.u_sky_cube, 2);
+            pbr.program.set_f32(&pbr.u_env_strength, env_strength);
+            pbr.program.set_f32(&pbr.u_emissive_mode, 0.0);
+            pbr.program.set_vec3(&pbr.u_emissive_tint, [0.0, 0.0, 0.0]);
+            pbr.atmo.apply(&pbr.program, view, palette, ground_linear);
             sky_cube.bind(2)?;
+            if tier == QualityTier::High {
+                let (glass, nozzle) = material_rects(&aircraft.id);
+                pbr.program.set_vec4(&pbr.u_glass_uv, glass);
+                pbr.program.set_vec4(&pbr.u_nozzle_uv, nozzle);
+                pbr.program.set_i32(&pbr.u_shadow_tex, 3);
+                if let Some((target, frame)) = self_shadow {
+                    target.bind_texture(3)?;
+                    // Clip space to texture space.
+                    let to_uv = Mat4::from_translation(Vec3::splat(0.5))
+                        * Mat4::from_scale(Vec3::splat(0.5));
+                    pbr.program
+                        .set_mat4(&pbr.u_shadow_matrix, &(to_uv * frame.light).to_cols_array());
+                }
+            }
         }
 
         for (i, inst) in instances.iter().enumerate() {
@@ -862,6 +912,13 @@ impl AircraftPass {
             let lod = &aircraft.lods[lod_idx.min(3)];
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
 
+            let shadowed = self_shadow
+                .is_some_and(|(_, f)| f.center_rel_m.distance_squared(inst.position_rel_m) < 1e-4);
+            if !use_potato {
+                pbr.program
+                    .set_f32(&pbr.u_shadow_on, if shadowed { 1.0 } else { 0.0 });
+            }
+
             for prim in &lod.primitives {
                 let node_mat = if lod.static_batched {
                     prim.rest_model
@@ -873,10 +930,13 @@ impl AircraftPass {
                 };
                 let model = inst_mat * node_mat;
                 let mat = prim.material.and_then(|m| aircraft.materials.get(m));
+                if tier == QualityTier::High {
+                    pbr.program.set_mat4(&pbr.u_body, &node_mat.to_cols_array());
+                }
                 draw_prim_with_material(
                     gl,
                     use_potato,
-                    &self.pbr,
+                    pbr,
                     &self.potato,
                     prim,
                     model,

@@ -282,15 +282,14 @@ impl Gl {
                 // SAFETY: (current) unbinding has no preconditions.
                 unsafe { self.raw().bind_texture(old_target, None) };
             }
-            // Unknown: clear the other target so no stale binding lingers.
+            // Unknown: clear the other targets so no stale binding lingers.
             None => {
-                let other = if target == glow::TEXTURE_2D {
-                    glow::TEXTURE_CUBE_MAP
-                } else {
-                    glow::TEXTURE_2D
-                };
-                // SAFETY: (current) unbinding has no preconditions.
-                unsafe { self.raw().bind_texture(other, None) };
+                for other in [glow::TEXTURE_2D, glow::TEXTURE_CUBE_MAP, glow::TEXTURE_3D] {
+                    if other != target {
+                        // SAFETY: (current) unbinding has no preconditions.
+                        unsafe { self.raw().bind_texture(other, None) };
+                    }
+                }
             }
             _ => {}
         }

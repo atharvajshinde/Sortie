@@ -229,13 +229,14 @@ impl Renderer {
     /// bakes the 64² sky environment cubemap if sun, palette or terrain
     /// changed, and draws the cockpit's sun shadow map.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
+        let palette = self.tier_palette(scene.palette);
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
         let key = SkyCubeKey {
             sun_dir: scene.view.sun_dir,
-            palette: scene.palette,
+            palette,
             plain_albedo,
             plain_y_m,
         };
@@ -244,7 +245,7 @@ impl Renderer {
                 &self.gl,
                 &self.sky_cube,
                 &scene.view,
-                &scene.palette,
+                &palette,
                 plain_albedo,
                 plain_y_m,
             )?;
@@ -264,9 +265,21 @@ impl Renderer {
         Ok(())
     }
 
+    /// The palette as this tier shows it.
+    fn tier_palette(&self, palette: SkyPalette) -> SkyPalette {
+        match self.tier {
+            QualityTier::High => palette.clear_air(),
+            QualityTier::Potato | QualityTier::Medium => palette,
+        }
+    }
+
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
+        let scene = &Scene {
+            palette: self.tier_palette(scene.palette),
+            ..scene.clone()
+        };
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
@@ -335,6 +348,7 @@ impl Renderer {
                 view_proj,
                 &self.sky_cube,
                 scene.time_s,
+                self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
             )?;
         }
 

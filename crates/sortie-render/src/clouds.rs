@@ -13,9 +13,10 @@ use sortie_gl::{
     GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
     VertexAttribute, Wrap,
 };
-use sortie_terrain::Terrain;
+use sortie_terrain::{Heightfield, Terrain};
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::cloud_volume::{CloudVolume, bake_sun_map};
 use crate::color::Srgb8;
 use crate::scene::Scene;
 
@@ -359,6 +360,8 @@ pub struct CloudLayer {
     shadow_sun: Option<[f32; 3]>,
     order: Vec<(f32, u32)>,
     verts: Vec<u8>,
+    /// High tier: ray-marched clouds, and the terrain their shadow map needs.
+    volume: Option<(CloudVolume, Heightfield)>,
 }
 
 impl CloudLayer {
@@ -428,6 +431,18 @@ impl CloudLayer {
             anisotropy: 1.0,
             data: Some(&atlas_bytes),
         })?;
+        let volume = if tier == QualityTier::High {
+            let margin = CloudSettings::default().margin_m;
+            let v = CloudVolume::new(
+                gl,
+                &field,
+                origin_m - DVec2::splat(margin),
+                extent_m + 2.0 * margin,
+            )?;
+            Some((v, hf.clone()))
+        } else {
+            None
+        };
         let dp = terrain.desc.palette.distant_plain;
         let max_puffs = field.puffs.len();
         tracing::info!(
@@ -456,6 +471,7 @@ impl CloudLayer {
             shadow_sun: None,
             order: Vec::with_capacity(max_puffs),
             verts: Vec::with_capacity(max_puffs * 6 * STRIDE),
+            volume,
             field,
         })
     }
@@ -478,20 +494,29 @@ impl CloudLayer {
         if !moved {
             return Ok(());
         }
-        let bytes = bake_shadow(
-            &self.field,
-            &self.ground_m,
-            Vec3::from_array(sun),
-            self.origin_m,
-            self.extent_m,
-            SHADOW_SIZE,
-        );
+        let (bytes, size) = match &self.volume {
+            Some((v, hf)) => (
+                bake_sun_map(hf, Vec3::from_array(sun), v.tops(), self.field.base_m),
+                hf.size(),
+            ),
+            None => (
+                bake_shadow(
+                    &self.field,
+                    &self.ground_m,
+                    Vec3::from_array(sun),
+                    self.origin_m,
+                    self.extent_m,
+                    SHADOW_SIZE,
+                ),
+                SHADOW_SIZE,
+            ),
+        };
         match &self.shadow {
-            Some(tex) => tex.update_sub_image(0, 0, SHADOW_SIZE, SHADOW_SIZE, &bytes)?,
+            Some(tex) => tex.update_sub_image(0, 0, size, size, &bytes)?,
             None => {
                 self.shadow = Some(gl.create_texture_2d(&TextureDesc {
-                    width: SHADOW_SIZE,
-                    height: SHADOW_SIZE,
+                    width: size,
+                    height: size,
                     format: TextureFormat::R8,
                     filter: Filter::Linear,
                     wrap: Wrap::Clamp,
@@ -504,12 +529,14 @@ impl CloudLayer {
         Ok(())
     }
 
-    /// Cloud-shadow map over the terrain (255 = full sun), when baked.
+    /// Shadow map over the terrain (255 = full sun), when baked. On High it
+    /// also holds mountain shadows and has one texel per height sample.
     pub fn shadow(&self) -> Option<&Texture2d> {
         self.shadow.as_ref()
     }
 
-    /// Draws the visible puffs back to front. Call after the sky.
+    /// Draws the clouds: a ray-marched volume on High, otherwise the visible
+    /// puffs back to front. Call after the sky.
     pub fn draw(
         &mut self,
         gl: &Gl,
@@ -517,6 +544,15 @@ impl CloudLayer {
         view_proj: Mat4,
         tier: QualityTier,
     ) -> Result<(), GlError> {
+        if let Some((volume, _)) = &self.volume {
+            return volume.draw(
+                gl,
+                scene,
+                view_proj,
+                self.ground_linear,
+                [self.field.base_m as f32, self.field.top_m as f32],
+            );
+        }
         let cam = scene.camera_pos_m;
         let right = Vec3::from_array(scene.view.camera.right);
         let up = Vec3::from_array(scene.view.camera.up);

@@ -315,3 +315,19 @@ llvmpipe, desktop GL, render scale 1, medians of 3 alternating runs in one sessi
 Final Potato budget: 27 to 70 draw calls, 67,880 to 127,921 triangles, at most 46.6 MB of textures in
 every scene (limits 150 / 150,000 / 128 MB). Dynamic resolution then takes a further 18 to 22% off on
 llvmpipe. Not measured: any hardware GPU, including the effect of texture compression.
+
+## High-tier graphics pass (volumetric clouds, shadows, jet skin), 2026-12-22
+
+RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, no vsync, 500 frames (600 for the view from above).
+
+| View | Tier | GPU ms | p99 | Draws | Triangles | Textures MB |
+|------|------|--------|-----|-------|-----------|-------------|
+| chase | High | 1.19 | 1.24 | 124 | 322,221 | 229.5 |
+| cockpit | High | 1.43 | 1.50 | 166 | 390,397 | 229.5 |
+| runway chase | High | 1.20 | 2.09 | 137 | 353,588 | 229.5 |
+| inside a cloud | High | 3.04 | 3.44 | 60 | 146,983 | 229.5 |
+| chase | High, GLES 3.2 | 1.23 | 1.52 | 124 | 323,349 | 229.5 |
+| chase | Medium | 0.36 | 0.37 | 75 | 186,643 | 189.2 |
+| chase | Potato | 0.22 | 0.23 | 47 | 112,912 | 30.6 |
+
+Not measured: llvmpipe and any integrated GPU. The golden images could not be run on this machine (no Mesa).

@@ -2,7 +2,8 @@
 // colour) to the output. Mode 0: plain copy. Mode 1: fast approximate
 // anti-aliasing (blend along the local edge direction where luma contrast
 // is high). Mode 2: upscale from a reduced render resolution with a
-// contrast-limited sharpen, so dynamic resolution stays crisp.
+// contrast-limited sharpen, so dynamic resolution stays crisp. Mode 3:
+// anti-aliasing plus the High-tier grade.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -61,10 +62,26 @@ vec3 sharpen_upscale(vec2 uv) {
     return clamp(sharp, lo, hi);
 }
 
+// Photographic finish in display space: deeper shadows and richer colour,
+// with skies and highlights held back, and slightly darker corners.
+vec3 grade(vec3 c) {
+    vec3 s = c * c * (3.0 - 2.0 * c);
+    c = mix(c, s, 0.42);
+    float l = luma(c);
+    float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    c = mix(vec3(l), c, 1.20 - 0.25 * smoothstep(0.15, 0.55, chroma));
+    // Warm lights, cool shadows.
+    c *= mix(vec3(1.0, 1.0, 1.01), vec3(1.025, 1.0, 0.965), smoothstep(0.15, 0.75, l));
+    c *= 1.0 - 0.16 * dot(v_ndc, v_ndc) * 0.5;
+    return clamp(c, 0.0, 1.0);
+}
+
 void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
     vec3 c;
-    if (u_mode > 1.5) {
+    if (u_mode > 2.5) {
+        c = grade(fxaa(uv));
+    } else if (u_mode > 1.5) {
         c = sharpen_upscale(uv);
     } else if (u_mode > 0.5) {
         c = fxaa(uv);

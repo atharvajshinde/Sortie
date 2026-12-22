@@ -320,13 +320,54 @@ void main() {
     // so sheer granite cliffs keep crisp grazing highlights at low altitude.
     vec3 n_lit = normalize(n + vec3(detail * 0.14 * rock * fade, 0.0, -detail * 0.14 * rock * fade));
 
+#ifdef RICH
+    // Ground relief close by: a third, finer detail scale, and the slope of
+    // the detail layers as a bump, so soil, gravel and rock catch the sun.
+    float close = (1.0 - smoothstep(60.0, 1400.0, dist)) * (1.0 - water) * (1.0 - paved);
+    if (close > 0.0) {
+        const mat2 FINE_ROT = mat2(0.358, 0.934, -0.934, 0.358);
+        vec4 mats = vec4(rock, forest, sand, snow) / w_sum;
+        vec2 fuv = FINE_ROT * v_world_xz * (1.0 / 5.3);
+        vec2 fdx = near_dx * (23.0 / 5.3);
+        vec2 fdy = near_dy * (23.0 / 5.3);
+        float fe = 1.0 / 256.0;
+        float f0 = dot(textureGrad(u_detail, fuv, fdx, fdy), mats);
+        float fx = dot(textureGrad(u_detail, fuv + vec2(fe, 0.0), fdx, fdy), mats);
+        float fz = dot(textureGrad(u_detail, fuv + vec2(0.0, fe), fdx, fdy), mats);
+        float ne = 1.0 / 128.0;
+        float nx = dot(textureGrad(u_detail, near_uv + vec2(ne, 0.0), near_dx, near_dy), mats);
+        float nz = dot(textureGrad(u_detail, near_uv + vec2(0.0, ne), near_dx, near_dy), mats);
+        float n0 = dot(d_near, mats);
+        float fine_fade = 1.0 - smoothstep(40.0, 420.0, dist);
+        vec2 bump = (vec2(nx, nz) - n0) * NEAR_ROT * 1.5 + (vec2(fx, fz) - f0) * FINE_ROT * 1.3 * fine_fade;
+        n_lit = normalize(n_lit - vec3(bump.x, 0.0, bump.y) * close * (1.0 - 0.6 * snow));
+        albedo *= 1.0 + (f0 * 2.0 - 1.0) * 0.55 * fine_fade * close;
+        // Sparse desert scrub: dark olive clumps where the coarse layers peak.
+        float clump = smoothstep(0.60, 0.74, n0 * 0.6 + d_far.g * 0.4 + 0.10 * vary);
+        albedo = mix(albedo, vec3(0.105, 0.112, 0.060), clump * 0.55 * sand * close);
+    }
+    // Up close the 10 m colour texels blur into pastel patches; take the
+    // hue from a wide average there and keep only the brightness.
+    vec3 broad = textureLod(u_macro, v_uv, 6.0).rgb;
+    const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+    vec3 even = broad * dot(albedo, LUM) / max(dot(broad, LUM), 1e-3);
+    albedo = mix(albedo, even, 0.75 * close * sand);
+    // The satellite colour is hazy itself; give it back some depth.
+    float rich_l = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    albedo = max(mix(vec3(rich_l), albedo, 1.28), 0.0) * mix(0.80, 1.06, smoothstep(0.06, 0.42, rich_l));
+#endif
+
     // Forest canopies self-shade; alpine snow catches crisp bright key & cool sky fill.
     float key_occ = mix(1.0, 0.80, forest);
     // Warm key, cool fill: a stronger sun and a lower, bluer sky term than
     // the shared matte model, so slopes facing away from the sun fall into
     // blue shade the way they do in clear mountain air.
 #ifdef CLOUD_SHADOWS
+#ifdef RICH
+    key_occ *= texture(u_cloud_shadow, suv).r;
+#else
     key_occ *= texture(u_cloud_shadow, v_uv).r;
+#endif
 #endif
 #ifdef AIRCRAFT_SHADOW
     key_occ *= aircraft_sun(v_rel_pos);
@@ -334,6 +375,10 @@ void main() {
     vec3 key = u_sun_color * 1.18 * max(dot(n_lit, u_sun_dir), 0.0) * key_occ;
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n_lit.y) * ao;
+#ifdef RICH
+    key *= 1.14;
+    fill *= 0.86;
+#endif
     vec3 land = albedo * (key + fill);
 
     // Subtle crisp sheen on sunlit alpine snowfields.

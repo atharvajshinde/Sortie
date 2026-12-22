@@ -351,8 +351,10 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
 pub struct TerrainPass {
     plain: TerrainProgram,
     shadowed: TerrainProgram,
-    /// Cloud shadows plus the High-tier aircraft shadow.
-    aircraft_shadowed: TerrainProgram,
+    /// High: richer near ground and the combined sun map, without and with
+    /// the aircraft shadow.
+    rich: TerrainProgram,
+    rich_aircraft: TerrainProgram,
 }
 
 /// One compiled terrain program and its uniforms.
@@ -388,17 +390,22 @@ struct TerrainProgram {
 }
 
 impl TerrainPass {
-    /// Compiles both terrain program variants.
+    /// Compiles the terrain program variants.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
         let shadowed_frag = format!("#define CLOUD_SHADOWS 1\n{}", shaders::TERRAIN_FRAG);
         let aircraft_frag = format!(
-            "#define CLOUD_SHADOWS 1\n#define AIRCRAFT_SHADOW 1\n{}",
+            "#define CLOUD_SHADOWS 1\n#define RICH 1\n#define AIRCRAFT_SHADOW 1\n{}",
+            shaders::TERRAIN_FRAG
+        );
+        let rich_frag = format!(
+            "#define CLOUD_SHADOWS 1\n#define RICH 1\n{}",
             shaders::TERRAIN_FRAG
         );
         Ok(Self {
             plain: TerrainProgram::new(gl, "terrain", shaders::TERRAIN_FRAG)?,
             shadowed: TerrainProgram::new(gl, "terrain-cloud-shadows", &shadowed_frag)?,
-            aircraft_shadowed: TerrainProgram::new(gl, "terrain-aircraft-shadow", &aircraft_frag)?,
+            rich: TerrainProgram::new(gl, "terrain-rich", &rich_frag)?,
+            rich_aircraft: TerrainProgram::new(gl, "terrain-rich-aircraft", &aircraft_frag)?,
         })
     }
 }
@@ -489,7 +496,9 @@ impl TerrainPass {
     ) -> Result<(), GlError> {
         let aircraft_shadow = aircraft_shadow.filter(|_| cloud_shadow.is_some());
         let tp = if aircraft_shadow.is_some() {
-            &self.aircraft_shadowed
+            &self.rich_aircraft
+        } else if cloud_shadow.is_some() && terrain.tier == QualityTier::High {
+            &self.rich
         } else if cloud_shadow.is_some() {
             &self.shadowed
         } else {

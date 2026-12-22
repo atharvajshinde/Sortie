@@ -24,8 +24,8 @@ pub struct Options {
     pub scene: Option<TestScene>,
     /// Start parked on Sierra Range AFB Runway 34 instead of airborne.
     pub runway: bool,
-    /// Rendering quality tier.
-    pub tier: QualityTier,
+    /// Rendering quality tier; `None` picks one for the GPU.
+    pub tier: Option<QualityTier>,
     /// Start with the profiler panel hidden.
     pub no_profiler: bool,
     pub profiler: bool,
@@ -64,7 +64,7 @@ impl Default for Options {
             bench: false,
             scene: None,
             runway: false,
-            tier: QualityTier::Medium,
+            tier: None,
             no_profiler: false,
             profiler: false,
             time_s: None,
@@ -103,7 +103,7 @@ With no options, opens the start menu. Missions and free flight are chosen there
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
-  --tier <potato|medium|high>  Quality tier (default: medium)
+  --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
   --size <WxH>                 Window size in pixels (default: 1280x720)
   --fullscreen                 Borderless fullscreen at desktop resolution
@@ -235,7 +235,7 @@ where
             "--tier" => {
                 let v = value("--tier")?;
                 opts.tier =
-                    QualityTier::from_name(&v).ok_or_else(|| format!("unknown tier `{v}`"))?;
+                    Some(QualityTier::from_name(&v).ok_or_else(|| format!("unknown tier `{v}`"))?);
             }
             "--time" => {
                 let v = value("--time")?;
@@ -305,7 +305,7 @@ mod tests {
         ])
         .expect("valid");
         assert_eq!(o.scene, Some(TestScene::Sky));
-        assert_eq!(o.tier, QualityTier::Potato);
+        assert_eq!(o.tier, Some(QualityTier::Potato));
         assert!(o.free_fly && o.runway);
         assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
