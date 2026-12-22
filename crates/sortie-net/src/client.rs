@@ -808,6 +808,7 @@ impl<T: Transport> Client<T> {
             let inputs = if wreck { dead } else { p.command.inputs() };
             let time_s = f64::from(p.tick) * SIM_DT_S;
             world.fly_alone(&mut s, &inputs, time_s, &ground, SIM_DT_S);
+            world.wear(&mut s, &world.player().damage, SIM_DT_S);
             s.vel_ned_mps += p.kick;
         }
         Some(s)

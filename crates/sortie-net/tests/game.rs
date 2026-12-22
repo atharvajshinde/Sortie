@@ -49,10 +49,18 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
     }
 }
 
-/// Weaves at medium height, each pilot in another rhythm.
+/// Weaves at medium height, each pilot in another rhythm, and turns back when
+/// the middle of the fight is far behind.
 fn weave(s: &AircraftState, t: f64, i: usize) -> ControlInputs {
-    let (_, pitch, roll) = s.euler_rad();
-    let bank = 0.9 * (t * (0.25 + 0.05 * i as f64) + i as f64).sin();
+    let (heading, pitch, roll) = s.euler_rad();
+    let p = s.pos_ned_m;
+    let home = (-p.y).atan2(-p.x) - heading;
+    let away = p.truncate().length() > 5_000.0 && home.cos() < 0.5;
+    let bank = if away {
+        0.9_f64.copysign(home.sin())
+    } else {
+        0.9 * (t * (0.25 + 0.05 * i as f64) + i as f64).sin()
+    };
     let climb = ((GROUND_M + 1_900.0 - s.altitude_m()) * 0.0004).clamp(-0.12, 0.12);
     ControlInputs {
         roll: ((bank - roll) * 0.8).clamp(-0.6, 0.6),

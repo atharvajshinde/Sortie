@@ -584,6 +584,18 @@ IPv4 and UDP headers.
 | 40 ms, 2% loss in runs | 10 | 60 s | 0.135 m | 2.7% | 0.8% | 117 kbit/s | 65 kbit/s |
 | 40 ms, 2% loss in runs | 10 + 22 | 600 s | 0.112 m | 2.6% | 0.6% | 171 kbit/s | 65 kbit/s |
 
+Measured again with the new flight model and strong wind. The test's players now turn back to the fight; before, they flew
+up to 200 km away, so most of the ten minutes tested empty air:
+
+| Link (one way) | Players + AI | Time | Off | Guessed | Own flight corrected | Down | Up |
+|---|---|---|---|---|---|---|---|
+| 40 ms, 2% loss in runs | 10 | 60 s | 0.117 m | 2.9% | 0.8% | 118 kbit/s | 58 kbit/s |
+| 40 ms, 2% loss in runs | 10 + 22 | 600 s | 0.047 m | 1.7% | 0.6% | 229 kbit/s | 55 kbit/s |
+
+- This run found a fault: a client left leaking fuel and engine fire out of its own flight, so a damaged jet was corrected
+  in up to 19% of snapshots (11.5% for the worst player over the run). Now 0.6%.
+- In single half minutes with hard manoeuvres nearby, "off" reached 1.6 m for one player.
+
 - Nobody was disconnected, also not at 250 ms with 20% loss (60 s).
 - The design hoped for less than 1% guessed. Losses come in runs of about four packets, longer than the 0.1 s the view
   is behind, so that is not reached.

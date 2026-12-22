@@ -189,18 +189,27 @@ pub fn step_over_g(limits: &LimitsSpec, state: &mut AircraftState, dt_s: f64) {
     state.health.wing_r = (state.health.wing_r - bend).max(0.0);
 }
 
+/// What old damage does to the aircraft's own state in one tick. A client works
+/// this out too; new damage comes from the server.
+pub fn leak_and_burn(state: &mut AircraftState, damage: &DamageState, dt_s: f64) {
+    if damage.fuel_leak_kg_s > 0.0 {
+        state.fuel_kg = (state.fuel_kg - damage.fuel_leak_kg_s * dt_s).max(0.0);
+    }
+    if damage.on_fire && !damage.destroyed {
+        state.engine.health = (state.engine.health - 0.06 * dt_s).max(0.0);
+    }
+}
+
 /// Advances ongoing fires, fuel leaks and crash destruction for one tick.
 pub fn step_damage(
     state: &mut AircraftState,
     damage: &mut DamageState,
     dt_s: f64,
 ) -> Option<ExplosionEvent> {
-    if damage.fuel_leak_kg_s > 0.0 {
-        state.fuel_kg = (state.fuel_kg - damage.fuel_leak_kg_s * dt_s).max(0.0);
-    }
-    if damage.on_fire && !damage.destroyed {
+    let burning = damage.on_fire && !damage.destroyed;
+    leak_and_burn(state, damage, dt_s);
+    if burning {
         damage.smoking = true;
-        state.engine.health = (state.engine.health - 0.06 * dt_s).max(0.0);
         damage.airframe_hp = (damage.airframe_hp - 0.045 * dt_s).max(0.0);
     }
     if state.engine.health < 0.70 || damage.airframe_hp < 0.75 {

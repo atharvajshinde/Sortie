@@ -810,3 +810,18 @@ ban and source checks (`deny.toml`); `just` for task running.
   the player's seat. Won out of 8 flights with different gusts: all six training flights but the landing one, which has
   its own test, 8; Pair 8; Ace 8; Depot 8; Convoy 5; Four against two 4; Hold the base 4; Vale sweep 3. This shows that they can be won,
   not how hard they are for a person: **nobody has flown them by hand yet.** The test itself flies each four times.
+
+## Online play in the game (2026-12-22)
+
+- **D-415: Online, everybody flies the F-16C with two AIM-9Ms.** A world holds one kind of aircraft, and the server adds no
+  stores. The player's own choice of jet comes back afterwards. Several kinds in one game need a specification for each
+  aircraft in `CombatWorld`; that is later work.
+- **D-416: Servers are found by asking the local network once a second.** There is no list of servers on the internet,
+  because that needs a machine that somebody runs. Over the internet the address is typed, and the host has to let UDP
+  port 47600 through the router.
+- **D-417: Joining by address first asks the server what it plays.** The client needs the name of the map to prove that it
+  has the same files. A map name from the network is used only if it is plain letters and such a folder exists.
+- **D-418: The game does not stop behind a menu.** The stick is let go and the throttle stays. Chat is one line on the news
+  card, so whoever writes still sees the sky.
+- **D-419: A client that loads its map may be silent for 60 s.** Loading blocks the program, which is longer than the
+  time-out of 6 s on a slow machine.

@@ -11,7 +11,8 @@ use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::damage::{
-    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage, step_over_g,
+    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
+    step_over_g,
 };
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
@@ -565,6 +566,13 @@ impl CombatWorld {
         step_aircraft(&self.spec, state, inputs, blowing, ground_height_m, dt_s);
     }
 
+    /// What flying does to a damaged or overstressed aircraft in one tick. It
+    /// follows [`Self::fly_alone`] when the past is flown again.
+    pub fn wear(&self, state: &mut AircraftState, damage: &DamageState, dt_s: f64) {
+        step_over_g(&self.spec.limits, state, dt_s);
+        leak_and_burn(state, damage, dt_s);
+    }
+
     /// Advances the entire combat world by one fixed simulation tick (`dt_s`).
     pub fn step_tick<F>(
         &mut self,
@@ -888,6 +896,10 @@ impl CombatWorld {
         let gun_hits = self.step_shells(&air, ground_height_m, &mut events.ground_impacts, dt_s);
         if self.follower {
             events.gun_hits = gun_hits;
+            let me = self.player();
+            let (mut state, damage) = (me.state, me.damage);
+            self.wear(&mut state, &damage, dt_s);
+            self.player_mut().state = state;
             step_flares(&mut self.flares, &air, ground_height_m, dt_s);
             self.age_explosions(dt_s);
             return events;
@@ -1212,6 +1224,42 @@ mod tests {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
             .expect("load f16c spec")
+    }
+
+    /// A client that forgets a part of this is corrected again and again.
+    #[test]
+    fn a_leaking_burning_jet_flies_the_same_for_the_server_and_a_follower() {
+        let spec = load_f16c();
+        let ground = |_: f64, _: f64| 0.0;
+        let start = AircraftState::airborne(&spec, DVec3::NEG_Z * 3_500.0, 0.0, 250.0, 0.65, 0.85);
+        let world = |follower| {
+            let mut w = CombatWorld::new(spec.clone(), start, 42);
+            w.follower = follower;
+            w.player_mut().damage.fuel_leak_kg_s = 3.0;
+            w.player_mut().damage.on_fire = true;
+            w
+        };
+        let (mut server, mut client) = (world(false), world(true));
+        let (inputs, cmds) = (
+            ControlInputs {
+                throttle: 0.8,
+                pitch: 0.2,
+                ..ControlInputs::default()
+            },
+            PlayerCombatCommands::default(),
+        );
+        let mut again = client.player().state;
+        for _ in 0..240 {
+            let time_s = client.sim_time_s + SIM_DT_S;
+            client.fly_alone(&mut again, &inputs, time_s, &ground, SIM_DT_S);
+            client.wear(&mut again, &client.player().damage, SIM_DT_S);
+            server.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
+            client.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
+        }
+        let truth = server.player().state;
+        assert!(truth.engine.health < 0.9 && truth.fuel_kg < start.fuel_kg - 5.0);
+        assert_eq!(client.player().state, truth);
+        assert_eq!(again, truth);
     }
 
     #[test]
