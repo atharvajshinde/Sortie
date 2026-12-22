@@ -838,7 +838,7 @@ ban and source checks (`deny.toml`); `just` for task running.
 
 ## Campaign (2026-12-22)
 
-- **D-424: The campaign is the eight fights in a fixed order with five jets.** A failed flight is flown again and a lost jet
+- **D-424: The campaign is all nine fights in a fixed order with five jets.** A failed flight is flown again and a lost jet
   is not replaced, so every flight matters without a second set of rules. Missiles and fuel are not counted.
 - **D-425: Leaving or restarting a flight costs nothing unless the jet is already lost.** Whoever restarts to save a jet
   only cheats themselves, and a crash of the program must not cost one.
@@ -854,3 +854,9 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-429: Online games and the demos have no film**, because more than the inputs decides what happens in them.
 - **D-430: `--keys` also works in flight**, with waits (`+90`) and held keys (`W*30`). It allows repeatable checks of whole
   flights without a display.
+
+## Escort (2026-12-22)
+
+- **D-431: Aircraft to protect fly straight to their goal at 165 m/s and do not defend themselves.** They are damaged jets
+  in the story, so no new model is needed and the player knows what they will do. The computer pilot won the mission 8 of
+  8 times and lost one of the two jets each time.

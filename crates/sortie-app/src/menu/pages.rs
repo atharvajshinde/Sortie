@@ -864,11 +864,19 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
                 "Target drone, unarmed".to_owned()
             } else {
                 let gun = if e.rounds == Some(0) { "No gun" } else { "Gun" };
-                format!("{gun}, {} × AIM-9, {} flares", e.aim9_count, e.flares)
+                let missiles = match e.aim9_count {
+                    0 => String::new(),
+                    n => format!("{n} × AIM-9, "),
+                };
+                format!("{gun}, {missiles}{} flares", e.flares)
             },
         ));
     }
-    let friends = desc.enemies.iter().filter(|e| e.friendly).count();
+    let escorted = desc.enemies.iter().filter(|e| e.escorted).count();
+    if escorted > 0 {
+        rows.push(fact("To protect", format!("{escorted} aircraft")));
+    }
+    let friends = desc.enemies.iter().filter(|e| e.friendly).count() - escorted;
     if friends > 0 {
         rows.push(fact("On your side", wingmen(friends)));
     }

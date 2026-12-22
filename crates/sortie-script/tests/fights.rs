@@ -394,6 +394,11 @@ fn outnumbered() {
 }
 
 #[test]
+fn escort() {
+    dogfight("14_escort", 600.0, true, 1);
+}
+
+#[test]
 fn vale_sweep() {
     dogfight("12_vale_sweep", 900.0, true, 1);
 }

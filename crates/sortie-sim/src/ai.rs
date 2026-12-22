@@ -135,6 +135,8 @@ pub struct AiPilot {
     pub skill: Skill,
     /// A target drone: flies its circle and takes no notice of anybody.
     pub drone: bool,
+    /// Flies straight to this place instead of a circle while it sees nobody.
+    pub bound_for_ned: Option<DVec3>,
     /// Minimum safe AGL clearance in metres.
     pub min_agl_m: f64,
     /// Current tactical state.
@@ -160,6 +162,8 @@ pub struct AiPilot {
 /// a burst.
 const HIT_HALF_SIZE_M: f64 = 4.0;
 const BURST_S: f64 = 0.5;
+/// Speed of an aircraft on its way somewhere; slow, for a damaged jet.
+const TRANSIT_MPS: f64 = 165.0;
 
 impl AiPilot {
     /// Creates a new AI fighter pilot patrolling around `patrol_anchor_ned`.
@@ -168,6 +172,7 @@ impl AiPilot {
             patrol_anchor_ned,
             skill: Skill::default(),
             drone: false,
+            bound_for_ned: None,
             min_agl_m: 320.0,
             tactic: AiTactic::Patrol,
             missile_cooldown_s: 3.0,
@@ -304,6 +309,8 @@ impl AiPilot {
                 let aim = tp + tv * lead_t;
                 (AiTactic::Intercept, aim, 270.0, true)
             }
+        } else if let Some(goal) = self.bound_for_ned {
+            (AiTactic::Patrol, goal, TRANSIT_MPS, false)
         } else {
             // Smooth circular CAP orbit around patrol anchor.
             let orbit_angle = self.clock_s * 0.08;

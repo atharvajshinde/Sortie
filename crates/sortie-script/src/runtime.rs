@@ -91,6 +91,8 @@ pub struct MissionRuntime {
     members: BTreeMap<u32, Vec<u32>>,
     /// Friends that stay near the player.
     wingmen: Vec<u32>,
+    /// Aircraft to protect, and where each is going.
+    escorted: Vec<(u32, DVec3)>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
     runway_pos_render: Option<DVec3>,
@@ -159,6 +161,7 @@ impl MissionRuntime {
             lua,
             members: BTreeMap::new(),
             wingmen: Vec::new(),
+            escorted: Vec::new(),
             latest: initial,
             runway_pos_render,
         })
@@ -232,6 +235,7 @@ impl MissionRuntime {
             .collect();
         self.members.clear();
         self.wingmen.clear();
+        self.escorted.clear();
         self.deploy(&mut world, 0);
         world
     }
@@ -266,10 +270,13 @@ impl MissionRuntime {
                 }
                 if let Some(ai) = &mut ac.ai {
                     ai.skill = e.skill;
-                    ai.drone = e.drone;
+                    ai.drone = e.drone || e.escorted;
+                    ai.bound_for_ned = e.escorted.then_some(anchor);
                 }
             }
-            if !e.friendly {
+            if e.escorted {
+                self.escorted.push((id, anchor));
+            } else if !e.friendly {
                 ids.push(id);
             } else if e.patrol_m.is_none() {
                 self.wingmen.push(id);
@@ -411,6 +418,23 @@ impl MissionRuntime {
             groups.set(*group, gt)?;
         }
         ctx.set("groups", groups)?;
+
+        // Aircraft to protect: how many are left, and how far the last of them
+        // has to go over the ground.
+        let left: Vec<f64> = self
+            .escorted
+            .iter()
+            .filter_map(|(id, goal)| {
+                let ac = world.aircraft.iter().find(|a| a.id == *id)?;
+                let to = *goal - ac.state.pos_ned_m;
+                ac.is_alive().then_some(to.x.hypot(to.y))
+            })
+            .collect();
+        let escorted = self.lua.create_table()?;
+        escorted.set("total", self.escorted.len())?;
+        escorted.set("alive", left.len())?;
+        escorted.set("dist_m", left.iter().copied().fold(0.0, f64::max))?;
+        ctx.set("escorted", escorted)?;
 
         // The mission's own targets come first in the world's list.
         let mine = &world.ground_targets[..self

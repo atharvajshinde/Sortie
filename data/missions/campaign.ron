@@ -1,6 +1,6 @@
 (
     title: "Sierra and Vale",
-    intro: "Eight flights, five jets. A jet that is lost is not replaced. A flight that fails is flown again.",
+    intro: "Nine flights, five jets. A jet that is lost is not replaced. A flight that fails is flown again.",
     jets: 5,
     flights: [
         (
@@ -22,6 +22,10 @@
         (
             mission: "11_outnumbered",
             story: "They have few experienced pilots left and send the new ones, four at a time. Do not let them split you up.",
+        ),
+        (
+            mission: "14_escort",
+            story: "Two of your own were hit on the way back from the north. They can fly, slowly, and they cannot fight.",
         ),
         (
             mission: "12_vale_sweep",

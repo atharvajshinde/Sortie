@@ -611,3 +611,22 @@ llvmpipe, Potato, 1280x720, free camera 260 m from the centre of the range with 
 | 57 (limit 150) | 109,923 (limit 150,000) | 81.5 MB (limit 128 MB) |
 
 The range joins the airbase's batch. A falling bomb is one draw call. No timing on real hardware was taken.
+
+## Frame cost with the large map, airbase and pilot (2026-12-22)
+
+`--bench --no-vsync --render-scale 1`, 1280×720, offscreen, commit 6d98a76. 400 frames on Iris Xe, 40 on llvmpipe, whose
+99th percentile is therefore the worst frame or two. `frame_cost` is the whole frame with `glFinish`.
+
+| View | Tier | Iris Xe, mean (p99) | GPU time | llvmpipe, mean (p99) | Draws | Triangles | Textures |
+|---|---|---|---|---|---|---|---|
+| Chase scene | Potato | 3.60 (3.73) ms | 2.80 ms | 25.8 (29.0) ms | 45 | 117,482 | 31.9 MB |
+| Formation | Potato | 4.26 (4.33) ms | 3.33 ms | 23.3 (26.6) ms | 70 | 128,167 | 31.9 MB |
+| Runway, cockpit | Potato | 6.13 (9.21) ms | 4.10 ms | 37.4 (44.3) ms | 86 | 138,828 | 49.5 MB |
+| Mission 07, cockpit | Potato | 5.09 (8.63) ms | 3.17 ms | not measured | 79 | 140,955 | 49.5 MB |
+| Chase scene | High | 5.89 (6.11) ms | 4.95 ms | 125 (133) ms | 84 | 277,641 | 195 MB |
+| Formation | High | 7.12 (7.27) ms | 6.12 ms | 208 (240) ms | 108 | 279,792 | 195 MB |
+| Runway, cockpit | High | 8.84 (12.50) ms | 6.30 ms | 303 (414) ms | 191 | 493,691 | 363 MB |
+| Mission 07, cockpit | High | 8.56 (12.23) ms | 5.78 ms | not measured | 157 | 441,238 | 363 MB |
+
+- Potato stays inside its limits of 150 draws, 150,000 triangles and 128 MB. Mission 07 leaves 9,000 triangles.
+- GPU times are not comparable with the older tables: the clock of the chip follows the load, and these runs were short.
