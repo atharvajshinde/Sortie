@@ -8,6 +8,7 @@ use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
 
 use crate::pilot::{AutoLook, HeadFeel, LookSettings};
+use crate::steering::MouseSteering;
 use crate::store;
 
 const FILE: &str = "settings.ron";
@@ -142,6 +143,14 @@ pub struct PilotSettings {
     /// Grey-out, blackout and red-out.
     pub g_vision: bool,
     pub show_body: bool,
+    /// What the mouse does outside free look.
+    pub mouse_steering: MouseSteering,
+    /// Speed of the mouse when it steers, 100 is normal.
+    pub mouse_steer_percent: u8,
+    /// Mouse forward steers down, or pulls the virtual stick.
+    pub mouse_steer_inverted: bool,
+    /// The circle or stick goes back to the middle while the mouse rests.
+    pub mouse_self_centre: bool,
     /// Speed of the mouse in free look, 100 is normal.
     pub mouse_look_percent: u8,
     /// Mouse forward looks down.
@@ -166,6 +175,10 @@ impl Default for PilotSettings {
             horizon_tilt_percent: 100,
             g_vision: true,
             show_body: true,
+            mouse_steering: MouseSteering::default(),
+            mouse_steer_percent: 100,
+            mouse_steer_inverted: false,
+            mouse_self_centre: true,
             mouse_look_percent: 100,
             mouse_look_inverted: false,
         }
@@ -185,6 +198,7 @@ impl PilotSettings {
             turn_speed_percent: within(self.turn_speed_percent, Self::TURN_SPEED),
             widest_deg: within(self.widest_deg, Self::WIDEST_DEG),
             return_ds: within(self.return_ds, Self::RETURN_DS),
+            mouse_steer_percent: within(self.mouse_steer_percent, Self::MOUSE_LOOK),
             mouse_look_percent: within(self.mouse_look_percent, Self::MOUSE_LOOK),
             head_movement_percent: self.head_movement_percent.min(100),
             horizon_tilt_percent: self.horizon_tilt_percent.min(100),
@@ -209,15 +223,12 @@ impl PilotSettings {
 
     /// Speed of the mouse in free look, sideways and up.
     pub fn mouse(&self) -> [f32; 2] {
-        let speed = f32::from(self.mouse_look_percent) / 100.0;
-        [
-            speed,
-            if self.mouse_look_inverted {
-                -speed
-            } else {
-                speed
-            },
-        ]
+        both_ways(self.mouse_look_percent, self.mouse_look_inverted)
+    }
+
+    /// Speed of the mouse when it steers, sideways and up.
+    pub fn steer_speed(&self) -> [f32; 2] {
+        both_ways(self.mouse_steer_percent, self.mouse_steer_inverted)
     }
 
     /// How the head moves; `shake` comes from the Interface page.
@@ -229,6 +240,12 @@ impl PilotSettings {
             turn_speed: f32::from(self.turn_speed_percent) / 100.0,
         }
     }
+}
+
+/// Mouse speed sideways and up; inverted turns the second round.
+fn both_ways(percent: u8, inverted: bool) -> [f32; 2] {
+    let speed = f32::from(percent) / 100.0;
+    [speed, if inverted { -speed } else { speed }]
 }
 
 /// The flight that "Fly again" repeats.

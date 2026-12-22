@@ -59,6 +59,8 @@ pub struct Options {
     pub combat_demo: bool,
     /// The computer flies the player's jet against one enemy.
     pub dogfight_demo: bool,
+    /// Where the aim circle starts, degrees right of and above the nose.
+    pub aim: Option<[f64; 2]>,
     /// Folder for a picture of every frame.
     pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
@@ -101,6 +103,7 @@ impl Default for Options {
             loadout: None,
             combat_demo: false,
             dogfight_demo: false,
+            aim: None,
             record: None,
             show_beat: None,
             render_scale: None,
@@ -168,6 +171,7 @@ Options:
                                (only the AIM-9Ms can be fired so far)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
+  --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -190,7 +194,8 @@ Default flight keys (F2 in the game changes them):
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare                 Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
-  C + mouse        Look round (tap: keep on)  [ / ]               Zoom out / in
+  Mouse            Steer to the circle        (Settings, Pilot: circle, virtual stick or off)
+  C + mouse        Look round, keys fly       [ / ]               Zoom out / in
   R / T            Restart airborne / runway  H                   Key hints
   F2               Controls screen            F3                  Profiler
   F4               Music player               P / , / .           Music pause / previous / next
@@ -300,6 +305,15 @@ where
                 opts.sun = Some(parsed);
             }
             "--sky" => opts.sky = Some(value("--sky")?),
+            "--aim" => {
+                let v = value("--aim")?;
+                let parsed = v
+                    .split_once(',')
+                    .and_then(|(r, u)| Some([r.trim().parse().ok()?, u.trim().parse().ok()?]))
+                    .filter(|a: &[f64; 2]| a.iter().all(|d| d.abs() <= 90.0))
+                    .ok_or_else(|| format!("--aim expects right,up in degrees, got `{v}`"))?;
+                opts.aim = Some(parsed);
+            }
             "--sun-rate" => {
                 let v = value("--sun-rate")?;
                 opts.sun_rate = v

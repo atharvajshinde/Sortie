@@ -168,10 +168,14 @@ Press `H` in flight for key hints. `R` starts again in the air and `T` on the ru
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
+| Mouse | Fly to the white circle | Click | Fire the cannon |
 | `L` | Auto look on, off | `Esc` | Pause |
 
 You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
+
+The jet flies to the circle you move with the mouse. While you look around, the keys fly it. **Settings > Pilot** has
+the speed, a virtual stick instead of the circle, and a switch to turn mouse steering off.
 
 Padlock keeps the camera on your target. `F2` shows every key and lets you change it.
 

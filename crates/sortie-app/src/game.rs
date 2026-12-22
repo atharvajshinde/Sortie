@@ -13,6 +13,7 @@ use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
 use sortie_script::desc::MissionEntry;
 use sortie_script::{MissionOutcome, MissionUpdate, discover_missions};
+use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoresSpec;
@@ -421,14 +422,16 @@ impl Game {
         Some(scene)
     }
 
-    /// The pointer should be hidden and held, because the mouse turns the view.
+    /// The pointer should be hidden and held, because the mouse turns the view
+    /// or steers.
     pub fn holds_pointer(&mut self) -> bool {
         let open = self.menu.is_open();
         self.flight.as_mut().is_some_and(|f| {
             if open {
                 f.session.camera.drop_free_look_key();
             }
-            !open && f.session.camera.uses_mouse()
+            let s = &f.session;
+            !open && (s.camera.uses_mouse() || s.steering.uses_mouse())
         })
     }
 
@@ -436,6 +439,15 @@ impl Game {
     pub fn setup_combat_demo(&mut self) {
         if let Some(f) = &mut self.flight {
             f.session.setup_combat_demo();
+        }
+    }
+
+    /// Puts the aim circle off the nose, for screenshots.
+    pub fn point_aim(&mut self, right_rad: f64, up_rad: f64) {
+        if let Some(f) = &mut self.flight {
+            let nose = f.session.world.player().state.att * DVec3::X;
+            let aim = push_aim(nose, right_rad, up_rad, nose, std::f64::consts::PI);
+            f.session.steering.point(aim);
         }
     }
 
@@ -794,6 +806,10 @@ impl Game {
         } else {
             fl.apply_action_frame(actions, terrain);
         }
+        fl.steering.mode = self.settings.pilot.mouse_steering;
+        fl.steering.speed = self.settings.pilot.steer_speed();
+        fl.steering.self_centre = self.settings.pilot.mouse_self_centre;
+        fl.take_mouse(actions, dt_s);
         if let Some(frame) = demo_frame {
             fl.drive_combat_demo_frame(frame);
         }

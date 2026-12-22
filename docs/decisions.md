@@ -672,6 +672,19 @@ Design in `docs/reference-notes/network.md`.
   opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
+## Mouse steering (2026-12-22)
+
+- **D-340: The mouse flies the jet to a circle in the sky** (`sim/aim.rs`, `app/steering.rs`), on by default. A virtual
+  stick, or no steering, can be chosen under Settings, Pilot. Output is ordinary stick and pedal, so the flight computer
+  keeps its limits. Turn rate is 1.1 per second times the error, roll rate 2.0 per second times the bank error, chosen
+  by a sweep over 320 sets of gains: faster rolling rocked the wings by about 20 degrees at 140 m/s, now under 3.
+- **D-341: Free look takes the mouse and the keys fly.** Asked for by the project owner. On release the circle starts
+  at the nose, so nothing jumps. A held key takes its own axis; a stick or gamepad keeps the jet until the mouse moves.
+- **D-342: The circle and the stick go back to the middle when the mouse rests** for 0.2 s, after the first version felt
+  twitchy. It can be switched off. The jet and view follow the circle 0.14 s late. Speeds and delays are set by feel.
+- **D-343: The chase view follows the circle and stays level;** its pitch ladder goes to where the nose is. In the
+  cockpit the head turns a third of the way, or more if the circle would leave the view.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

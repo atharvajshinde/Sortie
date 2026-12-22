@@ -1292,6 +1292,33 @@ fn pilot(d: &MenuData<'_>) -> Vec<Row> {
         row(item, Act::Set(f), help)
     };
     vec![
+        heading("Mouse steering"),
+        choice(
+            "The mouse moves",
+            p.mouse_steering.label(),
+            Act::Set(Field::MouseSteering),
+            "A circle the jet flies to, or the stick. Keys fly the jet in free look.",
+        ),
+        slider(
+            "Steering speed",
+            format!("{}%", p.mouse_steer_percent),
+            p.mouse_steer_percent,
+            PilotSettings::MOUSE_LOOK,
+            Field::MouseSteer,
+            "How far the circle or stick goes when you move the mouse.",
+        ),
+        choice(
+            "Self-centring",
+            on_off(p.mouse_self_centre),
+            Act::Set(Field::MouseSelfCentre),
+            "The circle or stick goes back to the middle when the mouse rests.",
+        ),
+        choice(
+            "Invert steering",
+            on_off(p.mouse_steer_inverted),
+            Act::Set(Field::MouseSteerInverted),
+            "Swap up and down when the mouse steers.",
+        ),
         heading("Auto look"),
         choice(
             "Look round by itself",

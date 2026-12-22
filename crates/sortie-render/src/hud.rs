@@ -108,6 +108,27 @@ pub struct HudGaze {
     pub note: &'static str,
 }
 
+/// Marks of flying with the mouse. Screen positions are `0..1` from the top left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HudSteering {
+    /// The jet flies to a circle in the sky.
+    Circle {
+        /// Middle of the circle.
+        uv: [f32; 2],
+        /// It is ahead of the camera, not behind.
+        in_front: bool,
+        /// Where the nose points, if that is ahead of the camera.
+        nose_uv: Option<[f32; 2]>,
+    },
+    /// The mouse holds the stick; both `-1..=1`.
+    Stick {
+        /// Towards the right.
+        right: f32,
+        /// Back, towards the pilot.
+        pull: f32,
+    },
+}
+
 /// HUD telemetry snapshot provided by the simulation for one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudState {
@@ -174,6 +195,8 @@ pub struct HudState {
     pub aim9: HudAim9Cue,
     /// Where the pilot looks, in views from the cockpit.
     pub gaze: Option<HudGaze>,
+    /// Marks of mouse steering, while the mouse flies.
+    pub steering: Option<HudSteering>,
     /// Units for figures.
     pub units: HudUnits,
     /// Symbol brightness, 0.4 to 1.
@@ -263,6 +286,7 @@ impl Default for HudState {
             aim9: HudAim9Cue::default(),
             units: HudUnits::Metric,
             gaze: None,
+            steering: None,
             brightness: 1.0,
             night_cards: false,
             show_hints: true,
@@ -271,6 +295,9 @@ impl Default for HudState {
 }
 
 const HUD_GREEN: Rgba8 = Rgba8([92, 255, 132, 240]);
+/// Mouse steering marks: white, because they are not part of the jet's HUD.
+const STEER_MARK: Rgba8 = Rgba8([255, 255, 255, 230]);
+const STEER_SHADE: Rgba8 = Rgba8([16, 22, 30, 110]);
 const HUD_DIM: Rgba8 = Rgba8([78, 220, 112, 185]);
 const HUD_AB: Rgba8 = Rgba8([255, 176, 64, 245]);
 const HUD_WARN: Rgba8 = Rgba8([255, 84, 64, 250]);
@@ -327,16 +354,30 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 
     overlay.set_opacity(h.brightness);
 
+    // The chase view that follows the aim circle is level and does not look
+    // along the nose, so these marks go to where the nose is.
+    let (nx, ny, roll, tilt) = match h.steering {
+        Some(HudSteering::Circle { nose_uv, .. }) if h.camera_label == "CHASE" => {
+            // Far outside the picture when the nose is behind the camera.
+            let [u, v] = nose_uv.unwrap_or([-9.0; 2]);
+            (u * w, v * ht, 0.0, h.roll_rad)
+        }
+        _ => (cx, cy, h.roll_rad, 0.0),
+    };
+
     // 1. Boresight gun cross at screen centre.
-    draw_gun_cross(overlay, cx, cy, 3.0 * s, 10.0 * s);
+    draw_gun_cross(overlay, nx, ny, 3.0 * s, 10.0 * s);
 
     // 2. Flight path marker (velocity vector) shifted by +alpha down, +beta right.
-    let fpm_x = (cx + h.beta_rad * px_per_rad).clamp(cx - w * 0.28, cx + w * 0.28);
-    let fpm_y = (cy + h.alpha_rad * px_per_rad).clamp(cy - ht * 0.30, cy + ht * 0.30);
+    let (sj, cj) = tilt.sin_cos();
+    let fpm_x = (nx + (h.beta_rad * cj - h.alpha_rad * sj) * px_per_rad)
+        .clamp(nx - w * 0.28, nx + w * 0.28);
+    let fpm_y = (ny + (h.beta_rad * sj + h.alpha_rad * cj) * px_per_rad)
+        .clamp(ny - ht * 0.30, ny + ht * 0.30);
     draw_fpm(overlay, fpm_x, fpm_y, 6.0 * s, 10.0 * s);
 
     // 3. Horizon and pitch ladder (-30..+30 deg in 10 deg steps).
-    let (sr, cr) = (-h.roll_rad).sin_cos();
+    let (sr, cr) = (-roll).sin_cos();
     let mut draw_rung = |deg: i32, half_span: f32, gap: f32, color: Rgba8| {
         let dy_local = (h.pitch_rad - (deg as f32).to_radians()) * px_per_rad;
         if dy_local.abs() > ht * 0.34 {
@@ -344,7 +385,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         }
         // Rungs are solid above the horizon and dashed below it, as on real
         // fighter HUDs, so attitude reads at a glance.
-        let to_screen = |lx: f32| (cx + lx * cr - dy_local * sr, cy + lx * sr + dy_local * cr);
+        let to_screen = |lx: f32| (nx + lx * cr - dy_local * sr, ny + lx * sr + dy_local * cr);
         let dashes = if deg < 0 { 3 } else { 1 };
         for side in [-1.0_f32, 1.0_f32] {
             for k in 0..dashes {
@@ -365,9 +406,9 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         if deg != 0 {
             let label = format!("{}", deg.abs());
             let lx = half_span + 8.0 * s;
-            let sx = cx + lx * cr - dy_local * sr;
-            let sy = cy + lx * sr + dy_local * cr;
-            if (sx - cx).abs() < w * 0.28 && (sy - cy).abs() < ht * 0.34 {
+            let sx = nx + lx * cr - dy_local * sr;
+            let sy = ny + lx * sr + dy_local * cr;
+            if (sx - nx).abs() < w * 0.28 && (sy - ny).abs() < ht * 0.34 {
                 hud_text(overlay, sx, sy - small * 0.6, small, color, &label);
             }
         }
@@ -378,7 +419,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     }
 
     // 4. Mode-specific weapons / nav symbology.
-    draw_mode_symbology(overlay, w, ht, cx, cy, px_per_rad, small, bounds, h);
+    draw_mode_symbology(overlay, w, ht, nx, ny, px_per_rad, small, bounds, h);
 
     // 5. Heading tape across the top, with the steerpoint caret below it.
     draw_heading_tape(overlay, cx, 22.0 * s, s, h);
@@ -988,6 +1029,61 @@ pub fn draw_gaze(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     }
 }
 
+/// Draws the aim circle and the nose, or the virtual stick, over any view.
+pub fn draw_steering(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    let (w, ht) = (width as f32, height as f32);
+    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let line = (1.8 * s).max(1.5);
+    // Dark under light, to be seen on snow and at night.
+    let ring = |o: &mut Overlay, x: f32, y: f32, r: f32| {
+        o.circle(x, y, r, line + 2.0 * s, STEER_SHADE);
+        o.circle(x, y, r, line, STEER_MARK);
+    };
+    overlay.set_opacity(h.brightness);
+    match h.steering {
+        None => {}
+        Some(HudSteering::Circle {
+            uv,
+            in_front,
+            nose_uv,
+        }) => {
+            let (mut x, mut y) = (uv[0] * w, uv[1] * ht);
+            let edge = 26.0 * s;
+            let outside = x < edge || y < edge || x > w - edge || y > ht - edge;
+            if outside || !in_front {
+                // At the edge, on the side where the circle is.
+                let (dx, dy) = (x - 0.5 * w, y - 0.5 * ht);
+                let far = (dx.abs() / (0.5 * w - edge)).max(dy.abs() / (0.5 * ht - edge));
+                let k = 1.0 / far.max(1.0e-3);
+                (x, y) = (0.5 * w + dx * k, 0.5 * ht + dy * k);
+                ring(overlay, x, y, 6.0 * s);
+            } else {
+                ring(overlay, x, y, 15.0 * s);
+            }
+            if let Some([u, v]) = nose_uv {
+                let (nx, ny) = (u * w, v * ht);
+                for (color, extra) in [(STEER_SHADE, 2.0 * s), (STEER_MARK, 0.0)] {
+                    let t = line + extra;
+                    for (ax, ay) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                        let (a, b) = (3.0 * s, 8.0 * s);
+                        let (x0, y0) = (nx + ax * a, ny + ay * a);
+                        overlay.line(x0, y0, nx + ax * b, ny + ay * b, t, color);
+                    }
+                }
+            }
+        }
+        Some(HudSteering::Stick { right, pull }) => {
+            let r = 44.0 * s;
+            let (cx, cy) = (0.5 * w, ht * 0.70);
+            overlay.circle(cx, cy, r, line * 0.7, STEER_MARK);
+            overlay.line(cx - 4.0 * s, cy, cx + 4.0 * s, cy, line * 0.7, STEER_MARK);
+            overlay.line(cx, cy - 4.0 * s, cx, cy + 4.0 * s, line * 0.7, STEER_MARK);
+            ring(overlay, cx + right * r, cy + pull * r, 5.0 * s);
+        }
+    }
+    overlay.set_opacity(1.0);
+}
+
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {
     overlay.circle(x, y, r, 2.0, HUD_GREEN);
     overlay.line(x - r - wing, y, x - r, y, 2.0, HUD_GREEN);
@@ -1243,6 +1339,8 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         return;
     }
     let hints: Vec<(String, String)> = [
+        ("Mouse", "Steer"),
+        ("C + mouse", "Look"),
         ("W/S", "Pitch"),
         ("A/D", "Roll"),
         ("Q/E", "Yaw"),
