@@ -385,11 +385,17 @@ def create_uv_display_quad(
 def build_tier(args: argparse.Namespace, profile: dict, tier: str) -> dict:
     pa.clear_scene()
     potato = tier == "potato"
+    # Potato's whole frame is 150,000 triangles, and the seat is behind the eye.
+    most = (
+        {"seat": 5500, "avionics": 8000, "stick": 2600, "throttle": 2500}
+        if potato
+        else {"seat": 20000, "avionics": 9000, "stick": 5500, "throttle": 8000}
+    )
 
     # 1. Import verified CC-BY 4.0 hardware components with exact inspected orientations
     #    Seat faces +X -> rotate -90 deg Z to face -Y forward; recline backward (+X pitch in Blender!)
     seat_obj = import_component(
-        Path(args.seat), "ejection_seat", max_tris=20000, rot_deg=(0.0, 0.0, -90.0)
+        Path(args.seat), "ejection_seat", max_tris=most["seat"], rot_deg=(0.0, 0.0, -90.0)
     )
     fit_and_place(
         seat_obj,
@@ -407,7 +413,7 @@ def build_tier(args: argparse.Namespace, profile: dict, tier: str) -> dict:
     avionics_obj = import_component(
         Path(args.avionics),
         "avionics_panel",
-        max_tris=9000,
+        max_tris=most["avionics"],
         rot_deg=(0.0, 0.0, 180.0),
         exclude_substrings=("ipad", "tablet", "screen_pad", "g1000"),
     )
@@ -426,7 +432,7 @@ def build_tier(args: argparse.Namespace, profile: dict, tier: str) -> dict:
     stick_obj = import_component(
         Path(args.stick),
         "stick",
-        max_tris=5500,
+        max_tris=most["stick"],
         rot_deg=(0.0, 0.0, 180.0),
         clip_bottom_frac=0.14,
     )
@@ -443,7 +449,7 @@ def build_tier(args: argparse.Namespace, profile: dict, tier: str) -> dict:
 
     #    Throttle grips already face -Y forward; place on port (+X) console rail as animated pivot
     throttle_obj = import_component(
-        Path(args.throttle), "throttle", max_tris=8000, rot_deg=(0.0, 0.0, 0.0)
+        Path(args.throttle), "throttle", max_tris=most["throttle"], rot_deg=(0.0, 0.0, 0.0)
     )
     fit_and_place(
         throttle_obj,
