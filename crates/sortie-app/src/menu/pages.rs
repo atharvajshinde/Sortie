@@ -7,6 +7,7 @@ use sortie_script::{PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
 use sortie_sim::combat::START_FLARES;
 use sortie_sim::stores::{StoreKind, StoresState};
+use sortie_sim::wind::WindLevel;
 
 use super::{
     Act, BindTarget, CURVE, Calibrate, Command, Field, MAX_DEADZONE, Menu, MenuData, MusicRow,
@@ -1318,6 +1319,17 @@ fn pilot(d: &MenuData<'_>) -> Vec<Row> {
             on_off(p.mouse_steer_inverted),
             Act::Set(Field::MouseSteerInverted),
             "Swap up and down when the mouse steers.",
+        ),
+        heading("Weather"),
+        choice(
+            "Wind",
+            match p.wind {
+                WindLevel::Calm => "Calm",
+                WindLevel::Light => "Light, 8 knots",
+                WindLevel::Strong => "Strong, 23 knots",
+            },
+            Act::Set(Field::Wind),
+            "Moves jets, shells and missiles. Gusts are roughest near the ground.",
         ),
         heading("Auto look"),
         choice(

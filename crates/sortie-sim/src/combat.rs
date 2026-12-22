@@ -10,6 +10,7 @@ use sortie_core::rng::SplitMix64;
 use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
 use crate::damage::{DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage};
+use crate::gear::Pavement;
 use crate::gun::{
     BodyPose, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit, f16c_hit_volumes,
     step_gun_fire, step_projectiles,
@@ -21,6 +22,7 @@ use crate::missile::{
 use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
 };
+use crate::wind::Wind;
 
 /// AIM-9M missiles aboard at the start of a flight.
 pub const START_AIM9: u8 = 2;
@@ -176,6 +178,10 @@ pub struct CombatWorld {
     pub flares: Vec<Flare>,
     /// Active visual explosions.
     pub explosions: Vec<ActiveExplosion>,
+    /// Hard ground; without any, all ground is hard.
+    pub pavements: Vec<Pavement>,
+    /// The moving air.
+    pub wind: Wind,
     /// Simulation clock in seconds.
     pub sim_time_s: f64,
     /// Total enemy kills scored by the player.
@@ -230,6 +236,8 @@ impl CombatWorld {
             missiles: Vec::with_capacity(8),
             flares: Vec::with_capacity(32),
             explosions: Vec::with_capacity(16),
+            pavements: Vec::new(),
+            wind: Wind::default(),
             sim_time_s: 0.0,
             player_kills: 0,
             player_hits: 0,
@@ -409,6 +417,8 @@ impl CombatWorld {
     {
         self.sim_time_s += dt_s;
         let mut events = CombatTickEvents::default();
+        let (wind, time_s) = (self.wind, self.sim_time_s);
+        let air = |p: DVec3| wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
 
         // Snapshot IR sources before stepping so AI seekers see consistent frame state.
         let ir_pre: Vec<IrAircraftSource> = self
@@ -430,6 +440,11 @@ impl CombatWorld {
             let ac_id = self.aircraft[idx].id;
             let is_player = self.aircraft[idx].is_player;
             let alive = self.aircraft[idx].is_alive();
+            let blowing = air(self.aircraft[idx].state.pos_ned_m);
+            let at = self.aircraft[idx].state.pos_ned_m;
+            self.aircraft[idx].state.gear.soft_ground = !self.pavements.is_empty()
+                && self.aircraft[idx].state.agl_m < 10.0
+                && !self.pavements.iter().any(|p| p.covers(at.y, -at.x));
 
             if !alive {
                 self.aircraft[idx].destroyed_age_s += dt_s;
@@ -443,7 +458,7 @@ impl CombatWorld {
                         &self.spec,
                         &mut self.aircraft[idx].state,
                         &dead_inputs,
-                        DVec3::ZERO,
+                        blowing,
                         ground_height_m,
                         dt_s,
                     );
@@ -457,7 +472,7 @@ impl CombatWorld {
                     &self.spec,
                     &mut self.aircraft[idx].state,
                     player_inputs,
-                    DVec3::ZERO,
+                    blowing,
                     ground_height_m,
                     dt_s,
                 );
@@ -577,7 +592,7 @@ impl CombatWorld {
                         &self.spec,
                         &mut self.aircraft[idx].state,
                         &d.controls,
-                        DVec3::ZERO,
+                        blowing,
                         ground_height_m,
                         dt_s,
                     );
@@ -669,7 +684,7 @@ impl CombatWorld {
             &self.gun_spec,
             &mut self.projectiles,
             &hit_targets,
-            DVec3::ZERO,
+            &air,
             ground_height_m,
             dt_s,
         );
@@ -691,7 +706,7 @@ impl CombatWorld {
         events.gun_hits = gun_hits;
 
         // Step flares & AIM-9 missiles.
-        step_flares(&mut self.flares, ground_height_m, dt_s);
+        step_flares(&mut self.flares, &air, ground_height_m, dt_s);
         let ir_post: Vec<IrAircraftSource> = self
             .aircraft
             .iter()
@@ -702,6 +717,7 @@ impl CombatWorld {
             &mut self.missiles,
             &ir_post,
             &self.flares,
+            &air,
             ground_height_m,
             dt_s,
         );

@@ -121,6 +121,8 @@ pub struct FbwSensors {
     pub r_rad_s: f64,
     /// World cosine of bank angle (`down.z`), for 1 G upright trim target.
     pub gravity_body_z_g: f64,
+    /// Bank angle in radians.
+    pub bank_rad: f64,
 }
 
 impl FbwSpec {
@@ -192,7 +194,7 @@ impl FbwState {
                 let stab = if cmd.weight_on_wheels {
                     // On ground / takeoff roll: direct nose rotation authority with smooth damping.
                     self.pitch_integrator_rad *= (-dt_s * 4.0).exp();
-                    (-pitch_in * aero.max_stabilator_rad * 0.85 + fbw.kd_q * s.q_rad_s)
+                    (-pitch_in * aero.max_stabilator_rad + fbw.kd_q * s.q_rad_s)
                         .clamp(-aero.max_stabilator_rad, aero.max_stabilator_rad)
                 } else {
                     // Commanded load factor: 0 stick holds 1 G (projected along body Z),
@@ -246,6 +248,13 @@ impl FbwState {
                     - (s.alpha_rad.to_degrees().abs() - 15.0).max(0.0) / 13.0)
                     .clamp(0.25, 1.0);
                 let p_cmd = roll_in * fbw.max_roll_rate_deg_s.to_radians() * aoa_roll_scale;
+                // On the wheels it holds the wings level: a side wind tips a jet
+                // with narrow gear over, and only a real stick lets one feel it.
+                let p_cmd = if cmd.weight_on_wheels {
+                    p_cmd - 3.0 * s.bank_rad
+                } else {
+                    p_cmd
+                };
                 let ail = (fbw.kp_roll * (p_cmd - s.p_rad_s) * q_gain)
                     .clamp(-aero.max_flaperon_rad, aero.max_flaperon_rad);
 
@@ -254,8 +263,14 @@ impl FbwState {
                 // Rolling round the flight path, not round the nose, keeps the
                 // air straight on: the nose must then swing with the roll.
                 let yaw_rate = s.r_rad_s - s.p_rad_s * s.alpha_rad.clamp(-0.5, 0.5).tan();
+                // On a runway the jet must point along it, not into the wind.
+                let slip = if cmd.weight_on_wheels {
+                    0.0
+                } else {
+                    s.beta_rad
+                };
                 let rud = (-yaw_in * aero.max_rudder_rad + fbw.kd_yaw * yaw_rate * q_gain
-                    - fbw.kp_beta * s.beta_rad * q_gain
+                    - fbw.kp_beta * slip * q_gain
                     + ari)
                     .clamp(-aero.max_rudder_rad, aero.max_rudder_rad);
 

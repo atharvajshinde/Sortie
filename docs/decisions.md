@@ -704,6 +704,17 @@ Design in `docs/reference-notes/network.md`.
   pressure, and G settles in 1 to 2 seconds from 80 to 400 m/s.
 - **D-350: The scripted test pilot looks ten seconds ahead for ridges,** because it now meets the Inyo Mountains on
   another path home.
+- **D-351: Wind is a fixed function of place and time,** not a running filter: all jets, shells, flares and missiles
+  meet the same gusts, and a replay repeats them. Light (4 m/s at the windsock) is the default; calm and strong
+  (12 m/s) are on the Pilot page. Gust strength near the ground follows MIL-F-8785C; higher up it is estimated. Smooth
+  noise in three sizes (600, 200, 60 m) stands in for its spectra. The AI and missions have the same wind.
+- **D-352: Tyres bend before they slip.** Friction used to fade out at a standstill, so a jet with full brakes crept
+  5 cm/s. Grip follows the load on each wheel. Stiffness is estimated.
+- **D-353: Off the pavement** the wheels roll 4 times harder and keep 55 percent of their grip (estimated). Hard ground
+  is the runway, taxiway, connectors and apron that the map draws, and the base behind the apron as a whole.
+- **D-354: On the wheels the flight computer holds the wings level** and keeps the rudder out of the wind. Without it a
+  side wind of 9 m/s tipped the jet over, and a keyboard cannot feel that coming. Direct law leaves it to the pilot.
+- **D-355: A wingtip or the canopy on the ground is a crash.** A jet on its back used to count as flying.
 
 ## Dependencies
 

@@ -1,10 +1,23 @@
 //! Tricycle landing gear: oleo spring-damper struts, nosewheel steering,
-//! differential brakes, smooth Coulomb friction circle and ground contact.
+//! differential brakes, tyres that bend before they slip, and ground contact.
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::frames;
+
+/// Stiffness of a tyre along the ground per newton of load, 1/m (estimated: a
+/// wheel slips after bending 3 to 4 cm). It must follow the load, or the light
+/// nosewheel would steer the jet round.
+const TYRE_PER_M: f64 = 22.0;
+/// Damping of a standing tyre per newton of load, s/m (estimated).
+const TYRE_DAMP_S_PER_M: f64 = 1.5;
+/// Rolling distance after which a tyre has forgotten its bend, m (estimated).
+const RELAX_M: f64 = 0.5;
+/// Added rolling resistance on firm dry grass and earth (estimated).
+const GRASS_ROLL: f64 = 0.06;
+/// Part of the grip left there (estimated).
+const GRASS_GRIP: f64 = 0.55;
 
 /// One retractable tricycle oleo strut specification (body FRD coordinates
 /// relative to CG).
@@ -52,6 +65,37 @@ pub struct GearSpec {
     pub belly_clearance_m: f64,
 }
 
+/// Hard ground of one airfield, in metres and radians of the render world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pavement {
+    /// Middle of the runway, x (east) and z (south).
+    pub centre_m: [f64; 2],
+    /// Heading along the runway.
+    pub heading_rad: f64,
+    /// Half its length.
+    pub half_length_m: f64,
+    /// Half its width.
+    pub half_width_m: f64,
+}
+
+impl Pavement {
+    /// Whether a point lies on the runway, its shoulders, the taxiway, the
+    /// connectors or the apron. The layout is the one that `terrain.frag` draws.
+    pub fn covers(&self, x_m: f64, z_m: f64) -> bool {
+        let (s, c) = self.heading_rad.sin_cos();
+        let (dx, dz) = (x_m - self.centre_m[0], z_m - self.centre_m[1]);
+        let across = dx * c + dz * s;
+        let along = (dx * s - dz * c).abs();
+        let runway = across.abs() <= self.half_width_m + 7.0 && along <= self.half_length_m + 7.0;
+        let taxiway = (across - 125.0).abs() <= 12.0 && along <= self.half_length_m;
+        // Pads and roads go on behind the apron.
+        let apron = (135.0..=400.0).contains(&across) && along <= 320.0;
+        let connector = (0.0..=135.0).contains(&across)
+            && (along <= 14.0 || (along - 0.96 * self.half_length_m).abs() <= 14.0);
+        runway || taxiway || apron || connector
+    }
+}
+
 /// Live landing-gear state (deployment, compression per strut, weight-on-wheels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GearState {
@@ -63,6 +107,10 @@ pub struct GearState {
     pub compression_m: [f64; 3],
     /// Previous step compression for strut velocity calculation.
     prev_compression_m: [f64; 3],
+    /// How far each tyre is bent along and across its rolling direction, m.
+    tyre_bend_m: [[f64; 2]; 3],
+    /// Off the pavement; set by the world before each step.
+    pub soft_ground: bool,
     /// True if any wheel is carrying ground load.
     pub weight_on_wheels: bool,
     /// True if fuselage impacted terrain (gear up or excessive sink rate).
@@ -77,6 +125,8 @@ impl GearState {
             steer_rad: 0.0,
             compression_m: [0.0; 3],
             prev_compression_m: [0.0; 3],
+            tyre_bend_m: [[0.0; 2]; 3],
+            soft_ground: false,
             weight_on_wheels: false,
             crashed: false,
         }
@@ -160,6 +210,7 @@ where
             state.compression_m[idx] = comp.min(strut.max_stroke_m * 1.4);
 
             if comp <= 0.0 {
+                state.tyre_bend_m[idx] = [0.0; 2];
                 continue;
             }
             any_wow = true;
@@ -206,18 +257,39 @@ where
             let v_fwd = wheel_vel_ned.dot(fwd_h);
             let v_lat = wheel_vel_ned.dot(right_h);
 
-            // Smooth tanh Coulomb friction avoids zero-speed chatter.
-            let mu_long = strut.mu_roll
-                + if strut.braked {
-                    strut.mu_brake * brake
+            // Grip under this wheel.
+            let (more_roll, grip) = if state.soft_ground {
+                (GRASS_ROLL, GRASS_GRIP)
+            } else {
+                (0.0, 1.0)
+            };
+            let mu_brake = strut.mu_brake * grip;
+            let mu_lateral = strut.mu_lateral * grip;
+            let mu_long =
+                strut.mu_roll + more_roll + if strut.braked { mu_brake * brake } else { 0.0 };
+
+            // The tyre bends like a spring until its grip gives way, so a
+            // standing wheel holds still. Rolling lays fresh tread down, which
+            // forgets the bend within RELAX_M.
+            let bend = &mut state.tyre_bend_m[idx];
+            bend[0] += v_fwd * dt_s;
+            bend[1] = (bend[1] + v_lat * dt_s) / (1.0 + v_fwd.abs() * dt_s / RELAX_M);
+            let stiff = TYRE_PER_M * f_normal;
+            let damp = TYRE_DAMP_S_PER_M * f_normal / (1.0 + v_fwd.abs());
+            let grip_of = |bend: &mut f64, v: f64, most_n: f64| {
+                let f = -(stiff * *bend + damp * v);
+                if f.abs() > most_n {
+                    *bend = bend.clamp(-most_n / stiff, most_n / stiff);
+                    most_n.copysign(f)
                 } else {
-                    0.0
-                };
-            let f_long = -mu_long * f_normal * (v_fwd / 0.8).tanh();
-            let f_lat = -strut.mu_lateral * f_normal * (v_lat / 1.2).tanh();
+                    f
+                }
+            };
+            let f_long = grip_of(&mut bend[0], v_fwd, mu_long * f_normal);
+            let f_lat = grip_of(&mut bend[1], v_lat, mu_lateral * f_normal);
 
             // Friction circle clamp.
-            let max_horiz = (strut.mu_brake.max(strut.mu_lateral)) * f_normal;
+            let max_horiz = mu_brake.max(mu_lateral) * f_normal;
             let h_mag = f_long.hypot(f_lat);
             let scale = if h_mag > max_horiz && h_mag > 1e-6 {
                 max_horiz / h_mag
@@ -257,5 +329,29 @@ where
     GearOutput {
         force_body_n: att_inv * total_force_ned,
         moment_body_nm: total_moment_body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grass_begins_beside_the_runway() {
+        let field = Pavement {
+            centre_m: [1000.0, -500.0],
+            heading_rad: 326f64.to_radians(),
+            half_length_m: 1500.0,
+            half_width_m: 23.0,
+        };
+        let at = |across: f64, along: f64| {
+            let (s, c) = field.heading_rad.sin_cos();
+            field.covers(
+                1000.0 + c * across + s * along,
+                -500.0 + s * across - c * along,
+            )
+        };
+        assert!(at(0.0, 0.0) && at(20.0, -1490.0) && at(125.0, 700.0) && at(186.0, 60.0));
+        assert!(!at(-40.0, 0.0) && !at(60.0, 300.0) && !at(0.0, 1600.0) && !at(186.0, 900.0));
     }
 }

@@ -28,9 +28,11 @@ use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
+use sortie_sim::gear::Pavement;
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::sensors::compute_gun_lead_ned;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_terrain::desc::AirfieldDesc;
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
@@ -43,6 +45,8 @@ use crate::steering::Steering;
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
+    /// Hard ground of the map's airfields.
+    pavements: Vec<Pavement>,
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
     /// Player stick/throttle/gear/airbrake control inputs.
@@ -138,6 +142,7 @@ impl FlightSession {
         let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
         let airfield = terrain.desc.airfields.first();
         let mut session = Self {
+            pavements: pavements(terrain),
             parked: airfield.map_or(Vec::new(), |af| parked_jets(af).to_vec()),
             parked_detail_m: 110.0,
             parked_range_m: 4_000.0,
@@ -184,6 +189,7 @@ impl FlightSession {
 
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
+        self.world.pavements.clone_from(&self.pavements);
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
         let spec = self.world.spec.clone();
@@ -1265,7 +1271,17 @@ pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
 }
 
 /// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.
-pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
+pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
+    let hard = |af: &AirfieldDesc| Pavement {
+        centre_m: [af.center_x_m, af.center_z_m],
+        heading_rad: af.heading_deg.to_radians(),
+        half_length_m: 0.5 * af.length_m,
+        half_width_m: 0.5 * af.width_m,
+    };
+    terrain.desc.airfields.iter().map(hard).collect()
+}
+
+fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
     if let Some(af) = terrain.desc.airfields.first() {
         let hdg = af.heading_deg.to_radians();
         let fx = hdg.sin();

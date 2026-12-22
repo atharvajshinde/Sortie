@@ -33,6 +33,7 @@ pub mod propulsion;
 pub mod sensors;
 pub mod stores;
 pub mod table;
+pub mod wind;
 
 use std::path::PathBuf;
 

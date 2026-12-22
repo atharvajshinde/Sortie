@@ -17,6 +17,7 @@ use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoresSpec;
+use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
@@ -808,6 +809,7 @@ impl Game {
         }
         fl.steering.mode = self.settings.pilot.mouse_steering;
         fl.steering.speed = self.settings.pilot.steer_speed();
+        fl.world.wind = Wind::new(self.settings.pilot.wind, WIND_SEED);
         fl.steering.self_centre = self.settings.pilot.mouse_self_centre;
         fl.take_mouse(actions, dt_s);
         if let Some(frame) = demo_frame {
@@ -927,6 +929,8 @@ impl Game {
 
 /// Seconds a short note stays beside the view.
 const NOTE_S: f64 = 2.0;
+/// The gusts are the same in every flight, so that films and replays repeat.
+const WIND_SEED: u64 = 0x57_1D;
 /// Map used for the first free flight and by the command line.
 const HOME_MAP: &str = "sierra";
 /// Sky of the airshow.

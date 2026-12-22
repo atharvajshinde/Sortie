@@ -332,6 +332,8 @@ pub fn check_determinism(spec: &AircraftSpec) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frames;
+    use crate::wind::{Wind, WindLevel};
     use std::path::Path;
 
     fn load_f16c() -> AircraftSpec {
@@ -572,5 +574,213 @@ mod tests {
             free < 27.0,
             "the flight computer did not rock it out: {free:.1} deg"
         );
+    }
+
+    #[test]
+    fn a_parked_jet_stays_put_in_strong_wind() {
+        let spec = load_f16c();
+        let wind = Wind::new(WindLevel::Strong, 5);
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.5);
+        let from = st.pos_ned_m;
+        let brakes = ControlInputs {
+            throttle: 0.0,
+            gear_down: true,
+            brake_l: 1.0,
+            brake_r: 1.0,
+            ..ControlInputs::default()
+        };
+        for i in 0..120 * 60 {
+            let air = wind.at(st.pos_ned_m, 2.0, f64::from(i) * SIM_DT_S);
+            step_aircraft(&spec, &mut st, &brakes, air, &|_, _| 0.0, SIM_DT_S);
+        }
+        let moved = (st.pos_ned_m - from).length();
+        assert!(moved < 0.5, "moved {moved:.2} m in a minute");
+    }
+
+    /// Lands from 2.5 km out with only the stick, pedals and throttle, in strong
+    /// gusty wind from the side.
+    #[test]
+    fn crosswind_landing() {
+        let spec = load_f16c();
+        for (toward_deg, seed) in [(90.0_f64, 1), (270.0, 2), (60.0, 3)] {
+            let mut wind = Wind::new(WindLevel::Strong, seed);
+            wind.toward_rad = toward_deg.to_radians();
+            let mut st = AircraftState::airborne(
+                &spec,
+                DVec3::new(-2500.0, 0.0, -130.0),
+                0.0,
+                82.0,
+                0.3,
+                0.3,
+            );
+            st.gear.deploy = 1.0;
+            let mut worst_sink = 0.0_f64;
+            let mut down_at = None;
+            for i in 0..120 * 90 {
+                let t = f64::from(i) * SIM_DT_S;
+                let agl = st.agl_m;
+                let (_, _, roll) = st.euler_rad();
+                let wheels = st.gear.weight_on_wheels;
+                let track_err = -(st.pos_ned_m.y * 0.012 + st.vel_ned_mps.y * 0.06);
+                let bank = (track_err * 0.9).clamp(-0.35, 0.35);
+                let sink = if agl < 14.0 { 1.2 } else { 4.2 };
+                let vs_err = -sink - st.climb_rate_mps();
+                let inp = ControlInputs {
+                    pitch: if wheels {
+                        0.0
+                    } else {
+                        (vs_err * 0.12).clamp(-0.4, 0.6)
+                    },
+                    roll: if wheels {
+                        0.0
+                    } else {
+                        ((bank - roll) * 1.2).clamp(-0.5, 0.5)
+                    },
+                    yaw: if wheels {
+                        let (hdg, _, _) = st.euler_rad();
+                        let hdg = hdg.sin();
+                        (-hdg * 5.0 - st.omega_body_rad_s.z * 2.0 - st.pos_ned_m.y * 0.01)
+                            .clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    },
+                    throttle: if wheels || agl < 5.0 {
+                        0.0
+                    } else {
+                        (0.45 + (80.0 - st.tas_mps) * 0.04).clamp(0.0, 1.0)
+                    },
+                    gear_down: true,
+                    airbrake: if wheels { 1.0 } else { 0.0 },
+                    brake_l: if wheels { 0.7 } else { 0.0 },
+                    brake_r: if wheels { 0.7 } else { 0.0 },
+                    ..ControlInputs::default()
+                };
+                let air = wind.at(st.pos_ned_m, agl, t);
+                if !wheels {
+                    worst_sink = -st.climb_rate_mps();
+                } else if down_at.is_none() {
+                    down_at = Some((st.pos_ned_m, worst_sink));
+                }
+                step_aircraft(&spec, &mut st, &inp, air, &|_, _| 0.0, SIM_DT_S);
+                assert!(
+                    !st.gear.crashed,
+                    "crashed at {:.0} s, sink {worst_sink:.1}",
+                    t
+                );
+            }
+            let (at, sink) = down_at.expect("never landed");
+            assert!(sink < 3.5, "sank {sink:.1} m/s at touchdown");
+            assert!(
+                at.y.abs() < 15.0,
+                "touched {:.1} m beside the centre line",
+                at.y
+            );
+            assert!(
+                st.pos_ned_m.y.abs() < 23.0,
+                "left the runway: {:.1} m",
+                st.pos_ned_m.y
+            );
+            assert!(st.vel_ned_mps.length() < 3.0, "still rolling");
+        }
+    }
+
+    #[test]
+    fn gusts_do_not_break_the_limiter_or_the_replay() {
+        let spec = load_f16c();
+        let run = || {
+            let wind = Wind::new(WindLevel::Strong, 11);
+            let mut st =
+                AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -600.0), 0.0, 150.0, 0.5, 1.0);
+            let mut most = 0.0_f64;
+            for i in 0..120 * 20 {
+                let inp = ControlInputs {
+                    pitch: 1.0,
+                    roll: if i % 600 < 200 { 1.0 } else { 0.0 },
+                    throttle: 1.0,
+                    ..ControlInputs::default()
+                };
+                let air = wind.at(st.pos_ned_m, st.agl_m, f64::from(i) * SIM_DT_S);
+                step_aircraft(&spec, &mut st, &inp, air, &|_, _| -5000.0, SIM_DT_S);
+                most = most.max(st.alpha_rad.to_degrees());
+            }
+            (st.pos_ned_m, most)
+        };
+        let (at, most) = run();
+        assert!(most < 32.0, "{most:.1} deg");
+        assert_eq!((at, most), run());
+    }
+
+    /// Seconds from 75 to 40 m/s after touchdown, and the least and greatest pitch.
+    fn roll_out(grass: bool, nose_up: bool, brake: f64) -> (f64, f64) {
+        let spec = load_f16c();
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
+        st.vel_ned_mps.x = 75.0;
+        let mut most_pitch = 0.0_f64;
+        for i in 0..120 * 120 {
+            let (_, pitch, _) = st.euler_rad();
+            most_pitch = most_pitch.max(pitch.to_degrees());
+            if st.vel_ned_mps.x < 40.0 {
+                return (f64::from(i) * SIM_DT_S, most_pitch);
+            }
+            st.gear.soft_ground = grass;
+            let inp = ControlInputs {
+                pitch: if nose_up {
+                    ((12f64.to_radians() - pitch) * 4.0 - st.omega_body_rad_s.y).clamp(-0.3, 1.0)
+                } else {
+                    0.0
+                },
+                throttle: 0.0,
+                gear_down: true,
+                brake_l: brake,
+                brake_r: brake,
+                ..ControlInputs::default()
+            };
+            step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            assert!(!st.gear.crashed);
+        }
+        panic!("never slowed down");
+    }
+
+    #[test]
+    fn holding_the_nose_up_slows_the_landing_roll() {
+        let (flat_s, _) = roll_out(false, false, 0.0);
+        let (nose_up_s, pitch_deg) = roll_out(false, true, 0.0);
+        assert!((9.0..15.0).contains(&pitch_deg), "{pitch_deg:.1} deg");
+        assert!(nose_up_s < 0.7 * flat_s);
+    }
+
+    #[test]
+    fn grass_drags_the_wheels_and_brakes_badly() {
+        let (hard_s, _) = roll_out(false, false, 1.0);
+        let (grass_s, _) = roll_out(true, false, 1.0);
+        let (hard_free_s, _) = roll_out(false, false, 0.0);
+        let (grass_free_s, _) = roll_out(true, false, 0.0);
+        assert!(grass_s > 1.2 * hard_s);
+        assert!(grass_free_s < 0.6 * hard_free_s);
+    }
+
+    #[test]
+    fn a_jet_on_its_back_has_crashed() {
+        let spec = load_f16c();
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
+        step_aircraft(
+            &spec,
+            &mut st,
+            &ControlInputs::default(),
+            DVec3::ZERO,
+            &|_, _| 0.0,
+            SIM_DT_S,
+        );
+        assert!(!st.gear.crashed);
+        st.att = frames::quat_from_euler_ned(0.0, 0.0, 2.6);
+        step_aircraft(
+            &spec,
+            &mut st,
+            &ControlInputs::default(),
+            DVec3::ZERO,
+            &|_, _| 0.0,
+            SIM_DT_S,
+        );
+        assert!(st.gear.crashed);
     }
 }

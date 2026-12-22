@@ -15,6 +15,7 @@ use sortie_render::ui_overlay::{Place, UiItem, UiPage};
 use sortie_script::desc::MissionEntry;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
+use sortie_sim::wind::WindLevel;
 
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
@@ -140,6 +141,7 @@ enum Field {
     MouseSteer,
     MouseSteerInverted,
     MouseSelfCentre,
+    Wind,
     MouseLook,
     MouseLookInverted,
     GVision,
@@ -767,6 +769,12 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::MouseSteer => {
             let (lo, hi) = PilotSettings::MOUSE_LOOK;
             step_percent(&mut p.mouse_steer_percent, 2 * step, lo, hi, wrap);
+        }
+        Field::Wind => {
+            let n = WindLevel::ALL.len() as i16;
+            let i = WindLevel::ALL.iter().position(|w| *w == p.wind);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            p.wind = WindLevel::ALL[next as usize];
         }
         Field::MouseSelfCentre => p.mouse_self_centre = !p.mouse_self_centre,
         Field::MouseSteerInverted => p.mouse_steer_inverted = !p.mouse_steer_inverted,

@@ -464,6 +464,7 @@ pub fn step_aircraft<F>(
         q_rad_s: state.omega_body_rad_s.y,
         r_rad_s: state.omega_body_rad_s.z,
         gravity_body_z_g: gravity_body_z,
+        bank_rad: state.euler_rad().2,
     };
     let surfaces = state
         .fbw
@@ -508,6 +509,22 @@ pub fn step_aircraft<F>(
         ground_height_m,
         dt_s,
     );
+
+    // A wingtip or the canopy on the ground ends the flight: the jet has rolled over.
+    if state.agl_m < 0.6 * spec.aero.wingspan_m {
+        let half_span = 0.5 * spec.aero.wingspan_m;
+        state.gear.crashed |= [
+            (-1.5, -half_span, 0.0),
+            (-1.5, half_span, 0.0),
+            (1.0, 0.0, -1.4),
+        ]
+        .iter()
+        .any(|&(x, y, z)| {
+            let p = state.pos_ned_m + state.att * DVec3::new(x, y, z);
+            let r = frames::ned_to_render_pos(p);
+            r.y < ground_height_m(r.x, r.z) - 0.1
+        });
+    }
 
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);

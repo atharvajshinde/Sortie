@@ -47,13 +47,14 @@ impl BombSpec {
         }
     }
 
-    fn accel(&self, pos_ned_m: DVec3, vel_ned_mps: DVec3) -> DVec3 {
+    fn accel(&self, pos_ned_m: DVec3, vel_ned_mps: DVec3, wind_ned_mps: DVec3) -> DVec3 {
+        let through_air = vel_ned_mps - wind_ned_mps;
         let atmo = AtmosphereSample::at_altitude(-pos_ned_m.z);
-        let speed = vel_ned_mps.length();
+        let speed = through_air.length();
         let area = 0.25 * std::f64::consts::PI * self.diameter_m * self.diameter_m;
         let cd = self.cd_mach.eval(atmo.mach(speed));
         let drag = 0.5 * atmo.density_kg_m3 * speed * cd * area / self.mass_kg;
-        DVec3::new(0.0, 0.0, GRAVITY_MPS2) - vel_ned_mps * drag
+        DVec3::new(0.0, 0.0, GRAVITY_MPS2) - through_air * drag
     }
 
     /// Velocity just after release from an aircraft flying at `vel_ned_mps`.
@@ -126,24 +127,27 @@ where
 }
 
 /// Advances every bomb by `dt_s` and removes those that struck the ground.
-pub fn step_bombs<F>(
+pub fn step_bombs<F, W>(
     spec: &BombSpec,
     bombs: &mut Vec<Bomb>,
+    wind_ned_mps: &W,
     ground_height_m: &F,
     dt_s: f64,
 ) -> Vec<BombImpact>
 where
     F: Fn(f64, f64) -> f64,
+    W: Fn(DVec3) -> DVec3,
 {
     let mut impacts = Vec::new();
     bombs.retain_mut(|b| {
         let from = b.pos_ned_m;
-        b.vel_ned_mps += spec.accel(from, b.vel_ned_mps) * dt_s;
+        let wind = wind_ned_mps(from);
+        b.vel_ned_mps += spec.accel(from, b.vel_ned_mps, wind) * dt_s;
         b.pos_ned_m += b.vel_ned_mps * dt_s;
         b.age_s += dt_s;
         // Weathercock with a 0.6 s time constant.
         let nose = b.att * DVec3::X;
-        let turn = DQuat::from_rotation_arc(nose, b.vel_ned_mps.normalize_or(nose));
+        let turn = DQuat::from_rotation_arc(nose, (b.vel_ned_mps - wind).normalize_or(nose));
         b.att = (DQuat::IDENTITY.slerp(turn, (dt_s / 0.6).min(1.0)) * b.att).normalize();
         match ground_crossing(from, b.pos_ned_m, ground_height_m) {
             Some(t) => {
@@ -176,16 +180,18 @@ const MAX_FALL_S: f64 = 60.0;
 
 /// Where a bomb released now from `store_body_m` would land, or `None` if
 /// it would still be falling after a minute.
-pub fn predict_impact<F>(
+pub fn predict_impact<F, W>(
     spec: &BombSpec,
     store_body_m: DVec3,
     pos_ned_m: DVec3,
     vel_ned_mps: DVec3,
     att: DQuat,
+    wind_ned_mps: &W,
     ground_height_m: &F,
 ) -> Option<ImpactPoint>
 where
     F: Fn(f64, f64) -> f64,
+    W: Fn(DVec3) -> DVec3,
 {
     const DT_S: f64 = 0.05;
     let mut p = pos_ned_m + att * store_body_m;
@@ -193,7 +199,7 @@ where
     let mut t = 0.0;
     while t < MAX_FALL_S {
         // Midpoint step, so the coarse steps agree with the 120 Hz fall.
-        let a = spec.accel(p, v);
+        let a = spec.accel(p, v, wind_ned_mps(p));
         let mid = v + a * (0.5 * DT_S);
         let next = p + mid * DT_S;
         if let Some(f) = ground_crossing(p, next, ground_height_m) {
@@ -204,7 +210,8 @@ where
                 arms: fall_s >= spec.arm_delay_s,
             });
         }
-        v += spec.accel(p + mid * (0.5 * DT_S), mid) * DT_S;
+        let half = p + mid * (0.5 * DT_S);
+        v += spec.accel(half, mid, wind_ned_mps(half)) * DT_S;
         p = next;
         t += DT_S;
     }
@@ -215,6 +222,10 @@ where
 mod tests {
     use super::*;
     use crate::{SIM_DT_S, frames};
+
+    fn still(_: DVec3) -> DVec3 {
+        DVec3::ZERO
+    }
 
     /// Rolling ground 200 to 500 m high.
     fn hills(x: f64, z: f64) -> f64 {
@@ -227,11 +238,12 @@ mod tests {
         let pos = DVec3::new(100.0, -300.0, -alt);
         let vel = att * DVec3::new(speed, 0.0, 0.0);
         let at = DVec3::new(-0.3, 0.15, 1.257);
-        let guess = predict_impact(&spec, at, pos, vel, att, &hills).expect("reaches the ground");
+        let guess =
+            predict_impact(&spec, at, pos, vel, att, &still, &hills).expect("reaches the ground");
         let mut bombs = vec![Bomb::release(&spec, 1, at, pos, vel, att)];
         let mut t = 0.0;
         loop {
-            let hit = step_bombs(&spec, &mut bombs, &hills, SIM_DT_S);
+            let hit = step_bombs(&spec, &mut bombs, &still, &hills, SIM_DT_S);
             t += SIM_DT_S;
             if let Some(h) = hit.first() {
                 assert!(bombs.is_empty());
@@ -239,6 +251,30 @@ mod tests {
             }
             assert!(t < 90.0, "never landed");
         }
+    }
+
+    #[test]
+    fn wind_carries_the_bomb_and_the_prediction_alike() {
+        let spec = BombSpec::mk82();
+        let (pos, vel) = (DVec3::new(0.0, 0.0, -2500.0), DVec3::new(230.0, 0.0, 0.0));
+        let east = |_: DVec3| DVec3::new(0.0, 12.0, 0.0);
+        let flat = |_: f64, _: f64| 0.0;
+        let guess = predict_impact(&spec, DVec3::ZERO, pos, vel, DQuat::IDENTITY, &east, &flat)
+            .expect("reaches the ground");
+        let mut bombs = vec![Bomb::release(
+            &spec,
+            1,
+            DVec3::ZERO,
+            pos,
+            vel,
+            DQuat::IDENTITY,
+        )];
+        let mut hits = Vec::new();
+        while hits.is_empty() {
+            hits = step_bombs(&spec, &mut bombs, &east, &flat, SIM_DT_S);
+        }
+        assert!(guess.pos_ned_m.y > 5.0, "drift {:.1} m", guess.pos_ned_m.y);
+        assert!((hits[0].pos_ned_m - guess.pos_ned_m).length() < 5.0);
     }
 
     #[test]
@@ -271,6 +307,7 @@ mod tests {
             DVec3::new(0.0, 0.0, -1500.0),
             vel,
             DQuat::IDENTITY,
+            &still,
             &flat,
         )
         .expect("lands");
@@ -287,8 +324,9 @@ mod tests {
             let pos = DVec3::new(0.0, 0.0, -height);
             let vel = DVec3::new(230.0, 0.0, 0.0);
             let flat = |_: f64, _: f64| 0.0;
-            let guess = predict_impact(&spec, DVec3::ZERO, pos, vel, DQuat::IDENTITY, &flat)
-                .expect("lands");
+            let guess =
+                predict_impact(&spec, DVec3::ZERO, pos, vel, DQuat::IDENTITY, &still, &flat)
+                    .expect("lands");
             let mut bombs = vec![Bomb::release(
                 &spec,
                 1,
@@ -299,7 +337,7 @@ mod tests {
             )];
             let mut hits = Vec::new();
             while !bombs.is_empty() {
-                hits.extend(step_bombs(&spec, &mut bombs, &flat, SIM_DT_S));
+                hits.extend(step_bombs(&spec, &mut bombs, &still, &flat, SIM_DT_S));
             }
             assert_eq!((guess.arms, hits[0].armed), (arms, arms), "{height} m");
         }
@@ -317,7 +355,7 @@ mod tests {
             DQuat::IDENTITY,
         )];
         for _ in 0..(15 * 120) {
-            step_bombs(&spec, &mut b, &|_, _| 0.0, SIM_DT_S);
+            step_bombs(&spec, &mut b, &still, &|_, _| 0.0, SIM_DT_S);
         }
         let nose = b[0].att * DVec3::X;
         assert!(nose.dot(b[0].vel_ned_mps.normalize()) > 0.99);

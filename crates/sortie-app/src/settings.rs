@@ -7,6 +7,8 @@ use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
 
+use sortie_sim::wind::WindLevel;
+
 use crate::pilot::{AutoLook, HeadFeel, LookSettings};
 use crate::steering::MouseSteering;
 use crate::store;
@@ -151,6 +153,8 @@ pub struct PilotSettings {
     pub mouse_steer_inverted: bool,
     /// The circle or stick goes back to the middle while the mouse rests.
     pub mouse_self_centre: bool,
+    /// How much the air moves.
+    pub wind: WindLevel,
     /// Speed of the mouse in free look, 100 is normal.
     pub mouse_look_percent: u8,
     /// Mouse forward looks down.
@@ -179,6 +183,7 @@ impl Default for PilotSettings {
             mouse_steer_percent: 100,
             mouse_steer_inverted: false,
             mouse_self_centre: true,
+            wind: WindLevel::default(),
             mouse_look_percent: 100,
             mouse_look_inverted: false,
         }
