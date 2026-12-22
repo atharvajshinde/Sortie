@@ -110,6 +110,20 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// Whether the game skips the menu and opens in a flight.
+    pub fn starts_in_flight(&self) -> bool {
+        self.runway
+            || self.free_fly
+            || self.combat_demo
+            || self.dogfight_demo
+            || self.mission.is_some()
+            || self.camera.is_some()
+            || self.frames.is_some()
+            || self.bench
+    }
+}
+
 /// What the command line asks for.
 // Parsed once at startup, so the size of `Run` does not matter.
 #[allow(clippy::large_enum_variant)]

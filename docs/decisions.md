@@ -666,6 +666,12 @@ Design in `docs/reference-notes/network.md`.
   centre, and turns with the player's head. The baked jets stay as they are.
 - **Known:** the F-15C and F/A-18C cockpits have no body.
 
+## Start-up
+
+- **D-328: Sortie opens on black with "atharvajshinde studios"** (`studio.rs`), before the airshow. The game loads behind
+  it, so it hides part of the wait. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
+  a flight, a menu page, a test scene, a recording or a benchmark do not show it.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

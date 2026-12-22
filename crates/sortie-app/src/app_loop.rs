@@ -27,6 +27,7 @@ use crate::hangar::ModelSize;
 use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::pacer::Pacer;
 use crate::settings::{MotionBlur, Settings};
+use crate::studio::{self, Ending, StudioCard};
 
 /// Every loadout's parts as the renderer takes them.
 fn store_parts(spec: &StoresSpec) -> Vec<Vec<StorePart>> {
@@ -182,14 +183,7 @@ fn open_game(
     }
     let page = opts.open_screen.as_deref();
     let over_flight = page.is_some_and(|p| p.starts_with("pause") || p.starts_with("debrief"));
-    let direct = opts.runway
-        || opts.free_fly
-        || opts.combat_demo
-        || opts.dogfight_demo
-        || opts.mission.is_some()
-        || opts.camera.is_some()
-        || opts.frames.is_some()
-        || opts.bench;
+    let direct = opts.starts_in_flight();
     if over_flight || (page.is_none() && direct) {
         let launch = game.launch_for(opts);
         game.start(launch, renderer)?;
@@ -277,10 +271,35 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut pacer = Pacer::default();
     let mut applied = settings.clone();
 
+    let mut card = None;
+    if studio::wanted(opts) {
+        card = StudioCard::open(&mut studio::Stage {
+            window: &window,
+            renderer: &mut renderer,
+            events: &mut event_pump,
+            input: &mut input_hub,
+        })?;
+        if card.is_none() {
+            return Ok(());
+        }
+    }
+
     let mut mode = match opts.scene {
         Some(scene) => Mode::Test(TestRun::load(scene, opts, &mut renderer, tier)?),
         None => Mode::Game(open_game(opts, settings, &mut renderer, tier)?),
     };
+
+    if let Some(card) = card {
+        let ending = card.close(&mut studio::Stage {
+            window: &window,
+            renderer: &mut renderer,
+            events: &mut event_pump,
+            input: &mut input_hub,
+        })?;
+        if ending == Ending::Quit {
+            return Ok(());
+        }
+    }
 
     let mut audio = if interactive && !opts.bench {
         AudioEngine::new_or_silent(&sdl)

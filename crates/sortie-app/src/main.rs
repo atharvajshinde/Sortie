@@ -26,6 +26,7 @@ mod session;
 mod settings;
 mod show;
 mod store;
+mod studio;
 
 use std::process::ExitCode;
 
