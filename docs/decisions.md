@@ -477,6 +477,16 @@ Design in `docs/reference-notes/network.md`.
 - **D-170: A Macarena item on the main menu.** Requested by the project owner. It appears only when the user's
   music folder has a track with that name, so the repository holds nothing of the song. While it plays, the
   jet behind the start menu rocks and rolls with the song position; only the drawing moves, not the simulation.
+- **D-171: The F-16C exterior is built by script from a CC0 model.** `tools/blender/f16c_external.py` takes the
+  airframe skin from mgg8's model and adds gear, bays, nozzle, pilot, missiles and all texturing. The model's
+  wheelbase is 3.99 m and the simulation's 5.0 m, so the main wheels sit on their contact points and the nose
+  wheel is about 1.02 m aft of its own. Simulation data was not changed.
+- **D-172: Hinged aircraft use a matrix palette.** A model with the empty `rig_hinged` has every moving node's
+  origin on its hinge and its local +X along it; `<node>_alt` holds the other pose. All parts are one draw, plus one
+  for blended glass, animated at every LOD (`rig.rs`). The bone index uses the vertex's padding byte.
+  The F-16C no longer uses the procedural skin of D-166; the F-15C and F/A-18C still do.
+- **D-175: `bake` reads per-part LOD targets** from the mesh extra `lod_tris`; zero drops the part at that LOD.
+- **D-176: The canopy (`O`) and tailhook (`J`) have keys.** The simulation had both but no way to use them.
 
 ## Dependencies
 

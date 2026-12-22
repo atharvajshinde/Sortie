@@ -430,17 +430,20 @@ def build_airframe(m: Model, src: Source):
     nac = src.pick("aft_body", (0, -0.44, 0))
     shelf = src.pick("aft_body", (0.92, -0.27, -4.02))
     wing = src.pick("flaperon", (2.76, -0.065, -0.27), 2040)
+    # The source models flaperon and rudder as separate solids behind the wing and fin.
+    flap_in = src.pick("flaperon", (2.49, -0.12, -1.935), 1040)
+    rud_in = src.pick("fin", (0, 1.885, -5.52), 936)
     stab = src.pick("flaperon", (1.885, -0.39, -4.76))
     fin = src.pick("fin", (0, 1.92, -4.62), 1530)
     cap = src.pick("fin", (0, 3.015, -5.835), 1040)
     base = [src.pick("fin", (sx * 0.07, 0.735, -3.135), 1418) for sx in (1, -1)] + [src.pick("fin_base", (0, 0.735, -3.135))]
     # The CG datum moved, so centres above are in the CG frame.
-    hi = [fus, aft, nac, shelf, wing, stab, fin, cap, *base]
-    field = ak.NormalField(Soup.join(hi + [Soup(s.p[:, ::-1] * V(-1, 1, 1), s.n[:, ::-1] * V(-1, 1, 1), s.uv, s.mat) for s in (shelf, wing, stab)]))
+    hi = [fus, aft, nac, shelf, wing, stab, fin, cap, flap_in, rud_in, *base]
+    field = ak.NormalField(Soup.join(hi + [Soup(s.p[:, ::-1] * V(-1, 1, 1), s.n[:, ::-1] * V(-1, 1, 1), s.uv, s.mat) for s in (shelf, wing, stab, flap_in)]))
     lo = {
-        "fus": ak.decimate(fus.p, 5000), "aft": ak.decimate(aft.p, 1250), "nac": nac.p,
-        "shelf": ak.decimate(shelf.p, 460), "wing": ak.decimate(wing.p, 1000), "stab": ak.decimate(stab.p, 360),
-        "fin": ak.decimate(fin.p, 520), "cap": ak.decimate(cap.p, 260),
+        "fus": ak.decimate(fus.p, 4000), "aft": ak.decimate(aft.p, 1250), "nac": nac.p,
+        "shelf": ak.decimate(shelf.p, 460), "wing": np.concatenate([ak.decimate(wing.p, 940), ak.decimate(flap_in.p, 170)]), "stab": ak.decimate(stab.p, 360),
+        "fin": np.concatenate([ak.decimate(fin.p, 500), ak.decimate(rud_in.p, 170)]), "cap": ak.decimate(cap.p, 260),
         "base": np.concatenate([ak.decimate(b.p, 420) for b in base]),
     }
     mir = lambda p: p[:, ::-1] * V(-1, 1, 1)  # noqa: E731
@@ -1368,7 +1371,7 @@ def export(m, path, tier, images):
     glass = {"name": "mat_canopy_glass", "alphaMode": "BLEND", "doubleSided": True,
              "pbrMetallicRoughness": {"baseColorFactor": [0.055, 0.042, 0.020, 0.22], "metallicFactor": 0.0, "roughnessFactor": 0.05}}
     w.j["materials"] = [body, glass]
-    share = {"high": (1.0, 1.0, 1.0, 1.0), "potato": (0.45, 0.62, 0.8, 1.0)}[tier]
+    share = {"high": (0.98, 1.0, 1.0, 1.0), "potato": (0.45, 0.62, 0.8, 1.0)}[tier]
     index, total = {}, np.zeros(4)
     for name, nd in m.nodes.items():
         groups = OrderedDict()
@@ -1424,7 +1427,7 @@ def stowed_world(m, name):
 
 def png(a) -> bytes:
     b = io.BytesIO()
-    Image.fromarray(a).save(b, "PNG", optimize=True)
+    Image.fromarray(a).save(b, "PNG")
     return b.getvalue()
 
 

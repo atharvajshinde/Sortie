@@ -82,3 +82,20 @@ SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
 - `--lod0 130000` keeps `bake` from simplifying the mesh.
 - Dial scales and lamp cells in the script must match
   `crates/sortie-render/src/cockpit_dials.rs` and `cockpit_displays.rs`.
+
+## F-16C exterior (`f16c_external.py`)
+
+Extract mgg8's model (link in `assets/CREDITS.md`) to `assets/raw/f16c/mgg8/`. `--preview` halves the textures.
+
+```bash
+python tools/blender/f16c_external.py \
+  --input assets/raw/f16c/mgg8/source/general-dynamics-f-16-fighting-falcon.glb \
+  --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir assets/prepared/f16c
+for t in high potato; do
+  ./target/release/sortie-tools bake assets/prepared/f16c/f16c_${t}_master.glb \
+    --id f16c --out data/aircraft/f16c --tier $t
+done
+./target/release/sortie-tools jet-views gear-half:nose-gear deflect-plus:wing
+```
+
+`airframe_kit.py` holds the mesh, UV and glTF helpers and `f16c_paint.py` the textures.

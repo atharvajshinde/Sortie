@@ -75,7 +75,7 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         lef_r_rad: 0.4363 * s.max(0.0),
         stabilator_l_rad: s * 0.4363,
         stabilator_r_rad: -s * 0.4363,
-        rudder_rad: s * 0.5236,
+        rudder_rad: s * std::f32::consts::FRAC_PI_6,
         ..clean
     };
     Some(match name {
@@ -87,8 +87,8 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         "deflect-plus" => deflect(1.0),
         "deflect-minus" => deflect(-1.0),
         "airbrakes" => AircraftAnim {
-            airbrake_l_rad: 1.0472,
-            airbrake_r_rad: 1.0472,
+            airbrake_l_rad: std::f32::consts::FRAC_PI_3,
+            airbrake_r_rad: std::f32::consts::FRAC_PI_3,
             missiles_fired: 1,
             ..clean
         },

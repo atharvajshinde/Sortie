@@ -331,3 +331,19 @@ RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, no vsync, 500 frames (600 f
 | chase | Potato | 0.22 | 0.23 | 47 | 112,912 | 30.6 |
 
 Not measured: llvmpipe and any integrated GPU. The golden images could not be run on this machine (no Mesa).
+
+## New F-16C exterior, 2026-12-22
+
+RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, no vsync, 400 frames, one run each. Before -> after.
+
+| View | Tier | GPU ms | Draws | Triangles | Textures MB |
+|------|------|--------|-------|-----------|-------------|
+| chase scene | High | 0.97 -> 1.26 | 102 -> 93 | 267,225 -> 287,109 | 115.9 -> 121.2 |
+| 16-jet formation | High | 2.16 -> 3.39 | 108 -> 102 | 245,964 -> 278,614 | 115.9 -> 121.2 |
+| runway chase | High | 1.18 -> 1.73 | 137 -> 123 | 353,588 -> 385,932 | 229.5 -> 234.8 |
+| chase scene | Potato | 0.21 -> 0.22 | 45 -> 41 | 106,472 -> 103,060 | 18.4 -> 18.4 |
+| 16-jet formation | Potato | 0.19 -> 0.20 | 70 -> 69 | 127,921 -> 134,726 | 18.4 -> 18.4 |
+| runway chase | Potato | 0.34 -> 0.30 | 48 -> 44 | 118,426 -> 115,014 | 30.6 -> 30.6 |
+
+LOD triangles: High 39,689 / 21,511 / 1,676 / 487, Potato 25,803 / 20,768 / 1,418 / 487. LOD1 misses its 8k target:
+texture seams stop the simplifier. Not measured: llvmpipe (no Mesa found on this machine).

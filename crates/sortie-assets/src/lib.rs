@@ -45,7 +45,7 @@ mod tests {
 
             // Images are decoded once on lod0 only and shared across lod1..lod3.
             let expected_images = match tier {
-                AircraftAssetTier::High => 2,
+                AircraftAssetTier::High => 3,
                 AircraftAssetTier::Potato => 1,
             };
             assert_eq!(bundle.lods[0].images.len(), expected_images);

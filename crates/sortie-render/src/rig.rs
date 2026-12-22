@@ -296,10 +296,7 @@ impl Rig {
                     lower,
                     len_upper_m: a.distance(k),
                     len_lower_m: b.distance(k),
-                    bend: parent
-                        .inverse()
-                        .transform_vector3(side)
-                        .normalize_or_zero(),
+                    bend: parent.inverse().transform_vector3(side).normalize_or_zero(),
                 });
             }
         }

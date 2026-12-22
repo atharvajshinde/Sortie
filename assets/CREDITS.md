@@ -15,7 +15,7 @@ licence, and source URL.
 
 | Asset | Local Path | Author | Licence | Source URL |
 |-------|------------|--------|---------|------------|
-| **F-16C Fighting Falcon** ("F16") | `assets/raw/f16c/source_manilov_f16.glb` → `assets/prepared/f16c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f16-4eecf423b8454c2ba2a371a7bfe9f157 (Objaverse mirror `glbs/000-122/4eecf423b8454c2ba2a371a7bfe9f157.glb`) |
+| **F-16C Fighting Falcon** ("General Dynamics F-16C Fighting Falcon"): airframe skin, canopy, tanks, markings. Gear, bays, nozzle, pilot, missiles and textures were made for Sortie by `tools/blender/f16c_external.py` | `assets/raw/f16c/mgg8/` → `data/aircraft/f16c/f16c_{high,potato}_lod*.glb` | `mgg8` (made in Blender with AI assistance) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/general-dynamics-f-16c-fighting-falcon-01-7052-428df58bfd654a3190f6f620d2f7913f |
 | **F-15C Eagle** ("F15") | `assets/raw/f15c/source_manilov_f15.glb` → `assets/prepared/f15c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f15-41f899ab2bef4cc3a1a40929569d5f96 (Objaverse mirror `glbs/000-099/41f899ab2bef4cc3a1a40929569d5f96.glb`) |
 | **F/A-18C Hornet** ("F18") | `assets/raw/fa18c/source_manilov_f18.glb` → `assets/prepared/fa18c/` | `manilov.ap` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/f18-1078f49726f34447ba5ec116b6ee50d0 (Objaverse mirror `glbs/000-133/1078f49726f34447ba5ec116b6ee50d0.glb`) |
 

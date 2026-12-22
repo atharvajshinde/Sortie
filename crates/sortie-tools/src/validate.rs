@@ -214,8 +214,9 @@ pub fn validate_glb(
                         };
                         // The eight box corners, placed by every parent.
                         for corner in 0..8usize {
-                            let pick =
-                                |k: usize| read(if corner >> k & 1 == 0 { min_a } else { max_a }, k);
+                            let pick = |k: usize| {
+                                read(if corner >> k & 1 == 0 { min_a } else { max_a }, k)
+                            };
                             if let (Some(x), Some(y), Some(z)) = (pick(0), pick(1), pick(2)) {
                                 let p = to_root.transform_point3(Vec3::new(x, y, z)).to_array();
                                 for k in 0..3 {

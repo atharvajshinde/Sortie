@@ -22,7 +22,9 @@ fn gear_down() -> AircraftAnim {
 }
 
 fn node(model: &ModelAsset, rig: &Rig, a: &AircraftAnim, name: &str) -> Mat4 {
-    rig.worlds(a)[model.find_node(name).unwrap_or_else(|| panic!("node {name}"))]
+    rig.worlds(a)[model
+        .find_node(name)
+        .unwrap_or_else(|| panic!("node {name}"))]
 }
 
 /// Model-space points of a node's mesh.
@@ -69,9 +71,9 @@ fn hinge_lines_stay_put_at_full_deflection() {
         lef_r_rad: 0.4363,
         stabilator_l_rad: -0.4363,
         stabilator_r_rad: 0.4363,
-        rudder_rad: 0.5236,
-        airbrake_l_rad: 1.0472,
-        airbrake_r_rad: 1.0472,
+        rudder_rad: std::f32::consts::FRAC_PI_6,
+        airbrake_l_rad: std::f32::consts::FRAC_PI_3,
+        airbrake_r_rad: std::f32::consts::FRAC_PI_3,
         ..rest
     };
     for name in [
@@ -106,31 +108,108 @@ fn surfaces_deflect_to_the_side_the_simulation_means() {
         tail_end(&points(&model, &rig, &a, name)) - tail_end(&points(&model, &rig, &rest, name))
     };
     // Positive flaperon and stabilator: trailing edge down.
-    assert!(shift(AircraftAnim { flaperon_l_rad: 0.2, ..rest }, "flaperon_L").y < -0.02);
-    assert!(shift(AircraftAnim { flaperon_r_rad: 0.2, ..rest }, "flaperon_R").y < -0.02);
-    assert!(shift(AircraftAnim { stabilator_l_rad: 0.2, ..rest }, "stabilator_L").y < -0.02);
-    assert!(shift(AircraftAnim { stabilator_r_rad: 0.2, ..rest }, "stabilator_R").y < -0.02);
+    assert!(
+        shift(
+            AircraftAnim {
+                flaperon_l_rad: 0.2,
+                ..rest
+            },
+            "flaperon_L"
+        )
+        .y < -0.02
+    );
+    assert!(
+        shift(
+            AircraftAnim {
+                flaperon_r_rad: 0.2,
+                ..rest
+            },
+            "flaperon_R"
+        )
+        .y < -0.02
+    );
+    assert!(
+        shift(
+            AircraftAnim {
+                stabilator_l_rad: 0.2,
+                ..rest
+            },
+            "stabilator_L"
+        )
+        .y < -0.02
+    );
+    assert!(
+        shift(
+            AircraftAnim {
+                stabilator_r_rad: 0.2,
+                ..rest
+            },
+            "stabilator_R"
+        )
+        .y < -0.02
+    );
     // Positive rudder: trailing edge to port (+X).
-    assert!(shift(AircraftAnim { rudder_rad: 0.2, ..rest }, "rudder").x > 0.02);
+    assert!(
+        shift(
+            AircraftAnim {
+                rudder_rad: 0.2,
+                ..rest
+            },
+            "rudder"
+        )
+        .x > 0.02
+    );
     // Petals part up and down.
-    let brakes = AircraftAnim { airbrake_l_rad: 1.0, airbrake_r_rad: 1.0, ..rest };
+    let brakes = AircraftAnim {
+        airbrake_l_rad: 1.0,
+        airbrake_r_rad: 1.0,
+        ..rest
+    };
     assert!(shift(brakes, "airbrake_upper_R").y > 0.05);
     assert!(shift(brakes, "airbrake_lower_L").y < -0.05);
-    assert!(shift(AircraftAnim { tailhook_deploy: 1.0, ..rest }, "tailhook").y < -0.3);
+    assert!(
+        shift(
+            AircraftAnim {
+                tailhook_deploy: 1.0,
+                ..rest
+            },
+            "tailhook"
+        )
+        .y < -0.3
+    );
     // Positive leading-edge flap: the front edge drops.
     let front = |a: &AircraftAnim| {
         let p = points(&model, &rig, a, "lef_L");
-        p.iter().copied().max_by(|a, b| a.z.total_cmp(&b.z)).expect("points").y
+        p.iter()
+            .copied()
+            .max_by(|a, b| a.z.total_cmp(&b.z))
+            .expect("points")
+            .y
     };
-    assert!(front(&AircraftAnim { lef_l_rad: 0.3, ..rest }) < front(&rest) - 0.02);
+    assert!(
+        front(&AircraftAnim {
+            lef_l_rad: 0.3,
+            ..rest
+        }) < front(&rest) - 0.02
+    );
     // Canopy lifts at the front; the nozzle widens.
     let top = |a: &AircraftAnim| {
         let p = points(&model, &rig, a, "canopy");
         p.iter().map(|q| q.y).fold(0.0, f32::max)
     };
-    assert!(top(&AircraftAnim { canopy_open: 1.0, ..rest }) > top(&rest) + 0.5);
+    assert!(
+        top(&AircraftAnim {
+            canopy_open: 1.0,
+            ..rest
+        }) > top(&rest) + 0.5
+    );
     let lip = |a: &AircraftAnim| tail_end(&points(&model, &rig, a, "nozzle_petal_0")).y;
-    assert!(lip(&AircraftAnim { nozzle_open: 1.0, ..rest }) > lip(&rest) + 0.08);
+    assert!(
+        lip(&AircraftAnim {
+            nozzle_open: 1.0,
+            ..rest
+        }) > lip(&rest) + 0.08
+    );
 }
 
 #[test]
@@ -162,7 +241,11 @@ fn wheels_meet_the_ground_and_follow_the_oleo() {
                     .iter()
                     .find(|l| model.nodes[l.upper].name.starts_with(leg))
                     .expect("links");
-                let len = if *s == "a" { l.len_upper_m } else { l.len_lower_m };
+                let len = if *s == "a" {
+                    l.len_upper_m
+                } else {
+                    l.len_lower_m
+                };
                 node(&model, &rig, &pressed, &format!("{leg}_link_{s}"))
                     .transform_point3(Vec3::Z * len)
             })
@@ -207,7 +290,9 @@ fn stowed_gear_fits_inside_the_closed_doors() {
         ..AircraftAnim::default()
     };
     for (i, n) in model.nodes.iter().enumerate() {
-        if !n.name.starts_with("gear_") || n.name.starts_with("gear_door") || n.primitives.is_empty()
+        if !n.name.starts_with("gear_")
+            || n.name.starts_with("gear_door")
+            || n.primitives.is_empty()
         {
             continue;
         }
@@ -215,7 +300,11 @@ fn stowed_gear_fits_inside_the_closed_doors() {
         for p in points(&model, &rig, &up, &n.name) {
             assert!(p.y > -1.0, "{} hangs out at {p}", n.name);
             assert!(p.x.abs() < 0.95, "{} sticks out sideways at {p}", n.name);
-            assert!((-1.15..3.65).contains(&p.z), "{} leaves its bay at {p}", n.name);
+            assert!(
+                (-1.15..3.65).contains(&p.z),
+                "{} leaves its bay at {p}",
+                n.name
+            );
         }
     }
     // The nose wheel lies flat: its axle is upright.
@@ -231,7 +320,9 @@ fn fired_missiles_leave_starboard_first() {
             missiles_fired: fired,
             ..gear_down()
         };
-        let b = rig.nodes[model.find_node(name).expect("missile")].bone.expect("mesh");
+        let b = rig.nodes[model.find_node(name).expect("missile")]
+            .bone
+            .expect("mesh");
         rig.pose(&a).bones[usize::from(b)] != Mat4::ZERO
     };
     assert!(shown(0, "missile_tip_L") && shown(0, "missile_tip_R"));
