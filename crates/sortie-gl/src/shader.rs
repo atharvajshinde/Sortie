@@ -305,6 +305,14 @@ impl Program {
         unsafe { self.gl.raw().uniform_4_f32(loc, v[0], v[1], v[2], v[3]) };
     }
 
+    /// Sets the first `v.len()` elements of a `vec4` array uniform.
+    pub fn set_vec4_array(&self, uniform: &Uniform, v: &[[f32; 4]]) {
+        let loc = self.location(uniform);
+        // SAFETY: (current) the program owning `loc` is bound by `location`;
+        // GL ignores elements past the end of the declared array.
+        unsafe { self.gl.raw().uniform_4_f32_slice(loc, v.as_flattened()) };
+    }
+
     /// Sets a `mat3` uniform from 9 column-major floats.
     pub fn set_mat3(&self, uniform: &Uniform, m: &[f32; 9]) {
         let loc = self.location(uniform);

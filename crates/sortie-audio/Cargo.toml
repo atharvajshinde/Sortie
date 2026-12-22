@@ -1,6 +1,6 @@
 [package]
 name = "sortie-audio"
-description = "Procedural jet, afterburner, wind, weapon, seeker tone and warning audio mixer."
+description = "Procedural jet, weapon and warning audio mixer, and a player for the user's own music."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,11 @@ publish.workspace = true
 
 [dependencies]
 sortie-core.workspace = true
+nanomp3.workspace = true
+ron.workspace = true
 sdl2.workspace = true
+serde.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [lints]

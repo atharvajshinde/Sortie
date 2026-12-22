@@ -15,3 +15,7 @@
 /assets/baked/
 __pycache__/
 *.pyc
+
+# Personal music; Sortie ships none (tracks belong in the user's music folder)
+/*.mp3
+/*.wav

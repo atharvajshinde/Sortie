@@ -1,0 +1,202 @@
+//! `jet-views`: an external aircraft model in named poses and from named
+//! sides, for judging a model by eye.
+
+use glam::{DVec3, Vec3};
+use sortie_render::aircraft::AircraftAnim;
+use sortie_render::camera::CameraBasis;
+use sortie_render::capture;
+use sortie_render::scene::{Scene, TestScene};
+
+use crate::args::JetViewsArgs;
+use crate::harness::{Harness, HarnessError};
+
+/// A camera in the aircraft frame (`+X` port, `+Y` up, `+Z` nose).
+struct View {
+    name: &'static str,
+    eye: Vec3,
+    look_at: Vec3,
+    fov_deg: f32,
+}
+
+const fn view(name: &'static str, eye: [f32; 3], look_at: [f32; 3], fov_deg: f32) -> View {
+    View {
+        name,
+        eye: Vec3::from_array(eye),
+        look_at: Vec3::from_array(look_at),
+        fov_deg,
+    }
+}
+
+const VIEWS: [View; 14] = [
+    view("quarter", [11.0, 4.0, 15.0], [0.0, 0.0, 1.0], 34.0),
+    view("rear-quarter", [9.0, 4.0, -16.0], [0.0, 0.2, -1.0], 34.0),
+    view("front", [0.0, -0.2, 22.0], [0.0, 0.3, 0.0], 30.0),
+    view("rear", [0.0, 0.6, -22.0], [0.0, 0.4, 0.0], 30.0),
+    view("side", [24.0, 0.8, 0.8], [0.0, 0.5, 0.8], 32.0),
+    view("top", [0.0, 25.0, 0.7], [0.0, 0.0, 0.8], 38.0),
+    view("below", [0.0, -25.0, 0.7], [0.0, 0.0, 0.8], 38.0),
+    view("cockpit", [2.4, 2.2, 6.4], [0.0, 0.7, 4.2], 32.0),
+    view("nose-gear", [1.9, -1.5, 5.2], [0.0, -1.15, 3.1], 34.0),
+    view("main-gear", [2.3, -2.0, 2.4], [0.7, -0.9, -0.3], 44.0),
+    view("nozzle", [1.7, 0.6, -9.0], [0.0, -0.2, -5.4], 28.0),
+    view("wingtip", [6.8, 0.9, 1.4], [4.4, -0.1, -1.2], 36.0),
+    view("wing", [5.6, 2.6, -5.0], [2.6, 0.0, -0.9], 34.0),
+    view("tail", [5.6, 2.4, -9.6], [0.0, 1.0, -4.6], 40.0),
+];
+
+/// Every named pose of the moving parts.
+const POSES: [&str; 11] = [
+    "clean",
+    "gear-down",
+    "gear-doors",
+    "gear-half",
+    "gear-most",
+    "deflect-plus",
+    "deflect-minus",
+    "airbrakes",
+    "ground",
+    "nozzle-open",
+    "afterburner",
+];
+
+fn pose(name: &str) -> Option<AircraftAnim> {
+    let clean = AircraftAnim::default();
+    let gear = |deploy: f32| AircraftAnim {
+        gear_nose_deploy: deploy,
+        gear_main_l_deploy: deploy,
+        gear_main_r_deploy: deploy,
+        ..clean
+    };
+    // The limits of data/aircraft/f16c/aircraft.ron.
+    let deflect = |s: f32| AircraftAnim {
+        flaperon_l_rad: s * 0.3752,
+        flaperon_r_rad: -s * 0.3752,
+        lef_l_rad: 0.4363 * s.max(0.0),
+        lef_r_rad: 0.4363 * s.max(0.0),
+        stabilator_l_rad: s * 0.4363,
+        stabilator_r_rad: -s * 0.4363,
+        rudder_rad: s * 0.5236,
+        ..clean
+    };
+    Some(match name {
+        "clean" => clean,
+        "gear-down" => gear(1.0),
+        "gear-doors" => gear(0.2),
+        "gear-half" => gear(0.5),
+        "gear-most" => gear(0.65),
+        "deflect-plus" => deflect(1.0),
+        "deflect-minus" => deflect(-1.0),
+        "airbrakes" => AircraftAnim {
+            airbrake_l_rad: 1.0472,
+            airbrake_r_rad: 1.0472,
+            missiles_fired: 1,
+            ..clean
+        },
+        "ground" => AircraftAnim {
+            canopy_open: 1.0,
+            tailhook_deploy: 1.0,
+            nozzle_open: 0.6,
+            gear_nose_steer_rad: 0.4,
+            gear_nose_compress_m: 0.10,
+            gear_main_l_compress_m: 0.10,
+            gear_main_r_compress_m: 0.10,
+            ..gear(1.0)
+        },
+        "nozzle-open" => AircraftAnim {
+            nozzle_open: 1.0,
+            ..clean
+        },
+        "afterburner" => AircraftAnim {
+            nozzle_open: 0.9,
+            afterburner_plume: 1.0,
+            ..clean
+        },
+        _ => return None,
+    })
+}
+
+/// Renders the chosen poses and views into `<out>/<pose>-<view>.png`.
+pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
+    let r = &a.render;
+    let mut harness = Harness::new(r.api, r.width, r.height)?;
+    harness.set_aircraft(&a.aircraft);
+    let scene = TestScene::AircraftChase;
+    let base = scene.frame(r.time_s, r.width, r.height);
+    for (pose_name, view_name) in &a.shots {
+        let (Some(anim), Some(view)) = (
+            pose(pose_name),
+            VIEWS.iter().find(|v| v.name == view_name.as_str()),
+        ) else {
+            let views: Vec<_> = VIEWS.iter().map(|v| v.name).collect();
+            tracing::error!(
+                "unknown shot {pose_name}:{view_name}; poses {POSES:?}, views {views:?}"
+            );
+            continue;
+        };
+        let mut frame = base.clone();
+        frame.hud = None;
+        place_camera(&mut frame, view);
+        if let Some(jet) = frame.aircraft.first_mut() {
+            jet.anim = anim;
+            jet.forced_lod = Some(a.lod);
+        }
+        let image = harness.render_frame(scene, a.tier, &frame)?;
+        let path = r.out_dir.join(format!("{pose_name}-{view_name}.png"));
+        capture::write_png(&path, &image)?;
+        tracing::info!("{} -> {}", view.name, path.display());
+    }
+    Ok(())
+}
+
+/// Moves the frame's camera to `view` about its first aircraft.
+fn place_camera(frame: &mut Scene, view: &View) {
+    let Some(jet) = frame.aircraft.first_mut() else {
+        return;
+    };
+    let centre: DVec3 = frame.camera_pos_m + jet.position_rel_m.as_dvec3();
+    let eye = jet.rotation * view.eye;
+    let forward = (jet.rotation * (view.look_at - view.eye)).normalize();
+    let right = forward.cross(jet.rotation * Vec3::Y);
+    // Straight up or down the nose points up the picture.
+    let right = if right.length() < 0.05 {
+        forward.cross(jet.rotation * Vec3::Z)
+    } else {
+        right
+    }
+    .normalize();
+    frame.camera_pos_m = centre + eye.as_dvec3();
+    jet.position_rel_m = -eye;
+    frame.view.camera = CameraBasis {
+        right: right.to_array(),
+        up: right.cross(forward).to_array(),
+        forward: forward.to_array(),
+    };
+    frame.view.camera_altitude_m = frame.camera_pos_m.y as f32;
+    frame.view.vertical_fov_rad = view.fov_deg.to_radians();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_pose_exists() {
+        for p in POSES {
+            assert!(pose(p).is_some(), "{p}");
+        }
+        assert!(pose("nope").is_none());
+    }
+
+    #[test]
+    fn cameras_look_at_the_aircraft() {
+        for v in &VIEWS {
+            let mut frame = TestScene::AircraftChase.frame(0.0, 640, 360);
+            place_camera(&mut frame, v);
+            let jet = frame.aircraft[0];
+            let target = jet.position_rel_m + jet.rotation * v.look_at;
+            let f = Vec3::from(frame.view.camera.forward);
+            assert!(target.normalize().dot(f) > 0.999, "{}", v.name);
+            assert!(Vec3::from(frame.view.camera.up).is_normalized());
+        }
+    }
+}

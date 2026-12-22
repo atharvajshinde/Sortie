@@ -5,6 +5,30 @@ use sortie_render::ui_overlay::{PanelKind, UiBanner, UiPanel, UiRow};
 use sortie_script::{MissionOutcome, MissionUpdate, desc::MissionEntry};
 use sortie_sim::combat::CombatWorld;
 
+/// Description of the Music item.
+const MUSIC_HELP: &str = "Play your own WAV and MP3 files while you fly.";
+
+/// The Macarena item, shown on the start menu when the user has the song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacarenaItem {
+    /// No such track in the music folder.
+    Hidden,
+    /// Ready to play.
+    Ready,
+    /// Playing now.
+    Playing,
+}
+
+/// Items of the start menu below the missions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartItem {
+    FreeFlight,
+    Controls,
+    Music,
+    Macarena,
+    Quit,
+}
+
 /// Top-level screen state of the game binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuScreen {
@@ -31,6 +55,10 @@ pub enum MenuAction {
     Restart,
     /// Open the Controls & Calibration overlay.
     OpenControls,
+    /// Open the music player.
+    OpenMusic,
+    /// Play or pause the Macarena.
+    ToggleMacarena,
     /// Return to the Start Menu.
     BackToStart,
     /// Exit the application.
@@ -43,6 +71,7 @@ pub struct MenuUi {
     /// Active screen.
     pub screen: MenuScreen,
     selected: usize,
+    macarena: MacarenaItem,
     /// Remember which screen opened the Controls overlay so closing returns there.
     return_after_controls: MenuScreen,
 }
@@ -53,6 +82,7 @@ impl MenuUi {
         Self {
             screen: initial,
             selected: 0,
+            macarena: MacarenaItem::Hidden,
             return_after_controls: initial,
         }
     }
@@ -78,10 +108,24 @@ impl MenuUi {
         self.screen = self.return_after_controls;
     }
 
+    /// Shows, updates or hides the Macarena item.
+    pub fn set_macarena(&mut self, item: MacarenaItem) {
+        self.macarena = item;
+    }
+
+    fn start_items(&self) -> Vec<StartItem> {
+        let mut items = vec![StartItem::FreeFlight, StartItem::Controls, StartItem::Music];
+        if self.macarena != MacarenaItem::Hidden {
+            items.push(StartItem::Macarena);
+        }
+        items.push(StartItem::Quit);
+        items
+    }
+
     fn item_count(&self, mission_count: usize) -> usize {
         match self.screen {
-            MenuScreen::Start => mission_count + 3, // missions + Free Flight + Controls + Quit
-            MenuScreen::Pause => 5, // Resume + Restart + Controls + Main Menu + Quit
+            MenuScreen::Start => mission_count + self.start_items().len(),
+            MenuScreen::Pause => 6, // Resume + Restart + Controls + Music + Main Menu + Quit
             MenuScreen::Debrief => 3, // Restart + Main Menu + Quit
             MenuScreen::Playing => 0,
         }
@@ -113,18 +157,23 @@ impl MenuUi {
                     if self.selected < mission_count {
                         Some(MenuAction::StartMission(self.selected))
                     } else {
-                        match self.selected - mission_count {
-                            0 => Some(MenuAction::StartFreeFlight),
-                            1 => Some(MenuAction::OpenControls),
-                            _ => Some(MenuAction::Quit),
-                        }
+                        self.start_items()
+                            .get(self.selected - mission_count)
+                            .map(|item| match item {
+                                StartItem::FreeFlight => MenuAction::StartFreeFlight,
+                                StartItem::Controls => MenuAction::OpenControls,
+                                StartItem::Music => MenuAction::OpenMusic,
+                                StartItem::Macarena => MenuAction::ToggleMacarena,
+                                StartItem::Quit => MenuAction::Quit,
+                            })
                     }
                 }
                 MenuScreen::Pause => match self.selected {
                     0 => Some(MenuAction::Resume),
                     1 => Some(MenuAction::Restart),
                     2 => Some(MenuAction::OpenControls),
-                    3 => Some(MenuAction::BackToStart),
+                    3 => Some(MenuAction::OpenMusic),
+                    4 => Some(MenuAction::BackToStart),
                     _ => Some(MenuAction::Quit),
                 },
                 MenuScreen::Debrief => match self.selected {
@@ -159,37 +208,39 @@ impl MenuUi {
                         ..UiRow::default()
                     });
                 }
-                let base = missions.len();
-                rows.push(UiRow {
-                    label: "Free flight".to_owned(),
-                    value:
-                        "Start airborne over the Owens Valley, below Mount Whitney. No objectives."
-                            .to_owned(),
-                    selected: self.selected == base,
-                    accent: false,
-                    ..UiRow::default()
-                });
-                rows.push(UiRow {
-                    label: "Controls".to_owned(),
-                    value: "Bind keys, gamepad, stick and throttle; set deadzones and curves."
-                        .to_owned(),
-                    selected: self.selected == base + 1,
-                    accent: false,
-                    ..UiRow::default()
-                });
-                rows.push(UiRow {
-                    label: "Quit".to_owned(),
-                    value: "Close Sortie.".to_owned(),
-                    selected: self.selected == base + 2,
-                    accent: false,
-                    ..UiRow::default()
-                });
+                for (i, item) in self.start_items().into_iter().enumerate() {
+                    let (label, value) = match item {
+                        StartItem::FreeFlight => (
+                            "Free flight",
+                            "Start airborne over the Owens Valley, below Mount Whitney. No objectives.",
+                        ),
+                        StartItem::Controls => (
+                            "Controls",
+                            "Bind keys, gamepad, stick and throttle; set deadzones and curves.",
+                        ),
+                        StartItem::Music => ("Music", MUSIC_HELP),
+                        StartItem::Macarena if self.macarena == MacarenaItem::Playing => {
+                            ("Macarena", "Playing. Press Enter to pause.")
+                        }
+                        StartItem::Macarena => {
+                            ("Macarena", "Play the song and watch the jet dance.")
+                        }
+                        StartItem::Quit => ("Quit", "Close Sortie."),
+                    };
+                    rows.push(UiRow {
+                        label: label.to_owned(),
+                        value: value.to_owned(),
+                        selected: self.selected == missions.len() + i,
+                        ..UiRow::default()
+                    });
+                }
                 Some(UiPanel {
                     title: "Sortie".to_owned(),
                     subtitle: "F-16C Block 50 · Sierra Range".to_owned(),
                     rows,
                     footer: vec![
-                        "Up/Down Select | Enter Start | F2 Controls | Esc Quit".to_owned(),
+                        "Up/Down Select | Enter Start | F2 Controls | F4 Music | Esc Quit"
+                            .to_owned(),
                     ],
                     dim_background: false,
                     ..UiPanel::default()
@@ -203,6 +254,7 @@ impl MenuUi {
                         "Controls",
                         "Bind keys, gamepad, stick and throttle; set deadzones and curves.",
                     ),
+                    ("Music", MUSIC_HELP),
                     ("Main menu", "Leave this flight and choose another."),
                     ("Quit", "Close Sortie."),
                 ];
@@ -338,5 +390,24 @@ fn format_duration(seconds: f64) -> String {
         format!("{total} s")
     } else {
         format!("{} min {:02} s", total / 60, total % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macarena_item_appears_only_with_the_song() {
+        let mut menu = MenuUi::new(MenuScreen::Start);
+        menu.select(3);
+        assert_eq!(menu.handle_key(Keycode::Return, 0), Some(MenuAction::Quit));
+        menu.set_macarena(MacarenaItem::Ready);
+        assert_eq!(
+            menu.handle_key(Keycode::Return, 0),
+            Some(MenuAction::ToggleMacarena)
+        );
+        menu.handle_key(Keycode::Down, 0);
+        assert_eq!(menu.handle_key(Keycode::Return, 0), Some(MenuAction::Quit));
     }
 }

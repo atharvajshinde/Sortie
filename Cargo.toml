@@ -28,6 +28,7 @@ glow = "0.18"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 meshopt = "0.7"
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
+nanomp3 = { version = "0.2", default-features = false, features = ["std"] }
 png = "0.18"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

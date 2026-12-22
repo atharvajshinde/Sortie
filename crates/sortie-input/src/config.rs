@@ -460,6 +460,14 @@ impl InputConfig {
             ],
         );
         bind(
+            ButtonAction::ToggleCanopy,
+            vec![BindingSource::Key("O".to_owned())],
+        );
+        bind(
+            ButtonAction::ToggleHook,
+            vec![BindingSource::Key("J".to_owned())],
+        );
+        bind(
             ButtonAction::ToggleFbw,
             vec![BindingSource::Key("F".to_owned())],
         );
@@ -526,6 +534,22 @@ impl InputConfig {
                 BindingSource::Key("Escape".to_owned()),
                 BindingSource::GamepadButton(GamepadButtonKind::Start),
             ],
+        );
+        bind(
+            ButtonAction::MusicPlayPause,
+            vec![BindingSource::Key("P".to_owned())],
+        );
+        bind(
+            ButtonAction::MusicNext,
+            vec![BindingSource::Key("Period".to_owned())],
+        );
+        bind(
+            ButtonAction::MusicPrevious,
+            vec![BindingSource::Key("Comma".to_owned())],
+        );
+        bind(
+            ButtonAction::OpenMusic,
+            vec![BindingSource::Key("F4".to_owned())],
         );
 
         Self {

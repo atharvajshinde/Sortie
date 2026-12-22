@@ -5,6 +5,9 @@
 //! explosions and cockpit warning tones) are synthesised deterministically at
 //! startup from original Rust DSP with zero external audio assets.
 //!
+//! The one exception is music, which Sortie does not ship: [`MusicPlayer`] plays
+//! WAV and MP3 files from a folder the user fills.
+//!
 //! Built on `sdl2::audio` rather than `kira` because `kira 0.9–0.12` depends on
 //! `triple_buffer` (MPL-2.0, disallowed by `deny.toml` / D-002) and `kira 0.8`
 //! depends on `ringbuf 0.3` (RUSTSEC-2026-0293). See `docs/decisions.md` D-125.
@@ -16,6 +19,9 @@
 #![forbid(unsafe_code)]
 
 pub mod engine;
+pub mod music;
+pub mod player;
 pub mod synth;
 
 pub use engine::{AudioEngine, AudioFrameInput, FighterMixer, SeekerAudioMode};
+pub use player::{MusicPlayer, MusicSettings, PlayState, RepeatMode};

@@ -95,6 +95,8 @@ pub fn controller_key(button: Button) -> Option<Keycode> {
     match button {
         Button::DPadUp => Some(Keycode::Up),
         Button::DPadDown => Some(Keycode::Down),
+        Button::DPadLeft => Some(Keycode::Left),
+        Button::DPadRight => Some(Keycode::Right),
         Button::A => Some(Keycode::Return),
         Button::B | Button::Back => Some(Keycode::Escape),
         _ => None,

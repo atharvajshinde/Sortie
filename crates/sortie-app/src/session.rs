@@ -1,6 +1,8 @@
 //! Live playable combat & flight session state, 120 Hz stepping and scene assembly.
 
-use glam::{DVec3, Vec3};
+use std::collections::HashMap;
+
+use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
@@ -57,10 +59,15 @@ pub struct FlightSession {
     /// When set, the camera orbits the jet for the start-menu backdrop and
     /// the HUD is hidden; the value is the orbit time in seconds.
     pub menu_orbit_s: Option<f64>,
+    /// Extra roll of the jet drawn behind the start menu; the simulation
+    /// does not see it.
+    pub menu_dance_roll_rad: f64,
     mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
     time_s: f32,
+    /// Rolling wheels per aircraft id, for drawing only.
+    wheels: HashMap<u32, WheelRoll>,
     pending_fire_gun: bool,
     pending_fire_missile: bool,
     pending_deploy_flare: bool,
@@ -107,7 +114,9 @@ impl FlightSession {
             accumulator_s: 0.0,
             eye_point_local,
             time_s: 0.0,
+            wheels: HashMap::new(),
             menu_orbit_s: None,
+            menu_dance_roll_rad: 0.0,
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
@@ -368,6 +377,14 @@ impl FlightSession {
         }
         self.frame_events = merged;
         self.effects.update(&self.world, clamped_dt as f32);
+        for ac in &self.world.aircraft {
+            let st = &ac.state;
+            self.wheels.entry(ac.id).or_default().step(
+                st.gear.weight_on_wheels,
+                st.vel_ned_mps.dot(st.att * DVec3::X),
+                clamped_dt,
+            );
+        }
 
         if let Some(rt) = &mut self.mission {
             self.mission_eval_accum_s += clamped_dt;
@@ -400,7 +417,7 @@ impl FlightSession {
         let jet_vel_render = frames::ned_to_render_vec(p_state.vel_ned_mps);
         let jet_rot = frames::sim_quat_to_render_gltf(p_state.att);
         let jet_basis = frames::sim_quat_to_render_basis(p_state.att);
-        let anim = to_render_anim(&p_state.animation_state(&self.world.spec));
+        let anim = to_render_anim(&p_state.animation_state(&self.world.spec), 0.0, 0);
 
         // Padlock tracks the locked target, or the nearest live enemy within
         // visual range if none is locked.
@@ -696,10 +713,18 @@ impl FlightSession {
                 if rel.length() > 35_000.0 {
                     continue;
                 }
+                let mut att = ac.state.att;
+                if ac.is_player && self.menu_orbit_s.is_some() {
+                    att *= DQuat::from_rotation_x(self.menu_dance_roll_rad);
+                }
                 list.push(AircraftInstance {
                     position_rel_m: rel,
-                    rotation: frames::sim_quat_to_render_gltf(ac.state.att),
-                    anim: to_render_anim(&ac.state.animation_state(&self.world.spec)),
+                    rotation: frames::sim_quat_to_render_gltf(att),
+                    anim: to_render_anim(
+                        &ac.state.animation_state(&self.world.spec),
+                        self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
+                        AIM9_PER_JET.saturating_sub(ac.aim9_count),
+                    ),
                     forced_lod: None,
                     agl_m: Some(ac.state.agl_m as f32),
                 });
@@ -777,9 +802,43 @@ impl FlightSession {
 /// Range at which padlock picks up an unlocked bandit by eye, metres.
 const PADLOCK_VISUAL_RANGE_M: f64 = 10_000.0;
 
-/// Converts simulation animation angles into renderer animation values.
-pub fn to_render_anim(a: &AircraftAnimationState) -> AircraftAnim {
+/// AIM-9 missiles a jet starts with, one per wingtip rail.
+const AIM9_PER_JET: u8 = 2;
+
+/// How far an aircraft's wheels have rolled. The simulation has no wheel
+/// inertia, so the spin after take-off is a drawing effect.
+#[derive(Debug, Clone, Copy, Default)]
+struct WheelRoll {
+    travel_m: f64,
+    speed_mps: f64,
+}
+
+impl WheelRoll {
+    /// Time constant of the spin-down in the air, seconds.
+    const SPIN_DOWN_S: f64 = 2.5;
+    /// Travel wraps here so it stays exact as `f32`.
+    const WRAP_M: f64 = 10_000.0;
+
+    fn step(&mut self, on_ground: bool, forward_mps: f64, dt_s: f64) {
+        if on_ground {
+            self.speed_mps = forward_mps;
+        } else {
+            self.speed_mps *= (-dt_s / Self::SPIN_DOWN_S).exp();
+        }
+        self.travel_m = (self.travel_m + self.speed_mps * dt_s) % Self::WRAP_M;
+    }
+}
+
+/// Converts simulation animation angles into renderer animation values, with
+/// the wheels' rolled distance and the number of missiles fired.
+pub fn to_render_anim(
+    a: &AircraftAnimationState,
+    wheel_travel_m: f32,
+    missiles_fired: u8,
+) -> AircraftAnim {
     AircraftAnim {
+        wheel_travel_m,
+        missiles_fired,
         flaperon_l_rad: a.flaperon_l_rad,
         flaperon_r_rad: a.flaperon_r_rad,
         lef_l_rad: a.lef_l_rad,

@@ -50,6 +50,33 @@ pub fn orbit_pose(
     }
 }
 
+/// Beat of the slowed Macarena, measured from the recording it was made for.
+/// Other versions still dance, only not on the beat.
+const DANCE_BPM: f64 = 75.2;
+/// How far the jet rocks to each side.
+const DANCE_SWAY_RAD: f64 = 0.4;
+
+/// Roll of the dancing jet at `song_s` into the song: twelve beats rocking
+/// side to side, then a full roll over four.
+pub fn dance_roll_rad(song_s: f64) -> f64 {
+    let beat = (song_s * DANCE_BPM / 60.0).rem_euclid(16.0);
+    if beat < 12.0 {
+        let ease = beat.min(12.0 - beat).min(1.0);
+        (beat * std::f64::consts::PI).sin() * DANCE_SWAY_RAD * ease
+    } else {
+        let t = (beat - 12.0) / 4.0;
+        t * t * (3.0 - 2.0 * t) * std::f64::consts::TAU
+    }
+}
+
+/// Moves `roll` towards `target` the short way round, so the dance starts
+/// and stops smoothly.
+pub fn ease_roll(roll: f64, target: f64, dt_s: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    let diff = (target - roll + PI).rem_euclid(TAU) - PI;
+    roll + diff * (1.0 - (-10.0 * dt_s).exp())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +95,23 @@ mod tests {
         }
         let low = orbit_pose(DVec3::new(0.0, 3.0, 0.0), basis, 0.0, &|_, _| 2.0);
         assert!(low.pos_m.y >= 8.0 - 1e-9);
+    }
+
+    #[test]
+    fn dance_is_continuous_and_settles_level() {
+        use std::f64::consts::TAU;
+        let level = |r: f64| (r / TAU - (r / TAU).round()).abs() * TAU;
+        let mut roll = dance_roll_rad(0.0);
+        for i in 1..6000 {
+            let next = dance_roll_rad(f64::from(i) * 0.005);
+            assert!(level(next - roll) < 0.05, "jump at step {i}");
+            roll = next;
+        }
+        roll = 4.0;
+        for _ in 0..120 {
+            roll = ease_roll(roll, 0.0, 1.0 / 60.0);
+        }
+        assert!(level(roll) < 1e-3);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use glam::{Mat4, Vec3};
 use thiserror::Error;
 
 use crate::args::{BakeTier, ValidateArgs};
@@ -105,6 +106,22 @@ pub fn run(args: &ValidateArgs) -> Result<bool, ValidateError> {
     Ok(report.errors.is_empty())
 }
 
+/// Rest-pose matrix of every node in model space, by node index.
+fn node_world_matrices(doc: &gltf::Gltf) -> Vec<Mat4> {
+    let mut out = vec![Mat4::IDENTITY; doc.nodes().count()];
+    let mut stack: Vec<(gltf::Node<'_>, Mat4)> = doc
+        .scenes()
+        .flat_map(|s| s.nodes())
+        .map(|n| (n, Mat4::IDENTITY))
+        .collect();
+    while let Some((node, parent)) = stack.pop() {
+        let m = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        out[node.index()] = m;
+        stack.extend(node.children().map(|c| (c, m)));
+    }
+    out
+}
+
 /// Validates a single `.glb` file against the Sortie §6.1–6.3 contract.
 pub fn validate_glb(
     path: &Path,
@@ -166,8 +183,9 @@ pub fn validate_glb(
     let mut gmax = [f32::NEG_INFINITY; 3];
     let mut extra_attrs = HashSet::new();
 
+    let world = node_world_matrices(&doc);
     for node in doc.nodes() {
-        let (trans, _, _) = node.transform().decomposed();
+        let to_root = world[node.index()];
         let Some(mesh) = node.mesh() else {
             continue;
         };
@@ -189,13 +207,21 @@ pub fn validate_glb(
                     if let (Some(min_v), Some(max_v)) = (acc.min(), acc.max())
                         && let (Some(min_a), Some(max_a)) = (min_v.as_array(), max_v.as_array())
                     {
-                        for k in 0..3 {
-                            if let (Some(lo), Some(hi)) = (
-                                min_a.get(k).and_then(serde_json::Value::as_f64),
-                                max_a.get(k).and_then(serde_json::Value::as_f64),
-                            ) {
-                                gmin[k] = gmin[k].min(lo as f32 + trans[k]);
-                                gmax[k] = gmax[k].max(hi as f32 + trans[k]);
+                        let read = |a: &[serde_json::Value], k: usize| {
+                            a.get(k)
+                                .and_then(serde_json::Value::as_f64)
+                                .map(|v| v as f32)
+                        };
+                        // The eight box corners, placed by every parent.
+                        for corner in 0..8usize {
+                            let pick =
+                                |k: usize| read(if corner >> k & 1 == 0 { min_a } else { max_a }, k);
+                            if let (Some(x), Some(y), Some(z)) = (pick(0), pick(1), pick(2)) {
+                                let p = to_root.transform_point3(Vec3::new(x, y, z)).to_array();
+                                for k in 0..3 {
+                                    gmin[k] = gmin[k].min(p[k]);
+                                    gmax[k] = gmax[k].max(p[k]);
+                                }
                             }
                         }
                     }

@@ -16,6 +16,7 @@ mod input;
 mod menu_backdrop;
 mod menu_pointer;
 mod menu_ui;
+mod music_ui;
 mod rebind_ui;
 mod session;
 

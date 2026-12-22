@@ -27,6 +27,7 @@ pub mod overlay;
 pub mod post;
 pub mod profiler;
 mod renderer;
+pub mod rig;
 pub mod scene;
 pub mod scenery;
 mod shaders;

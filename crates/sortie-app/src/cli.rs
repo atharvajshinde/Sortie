@@ -115,7 +115,7 @@ Options:
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
   --open-menu                  Open the mission start menu on launch
-  --open-screen <pause|debrief>  Open the pause or debrief screen (for screenshots)
+  --open-screen <pause|debrief|music>  Open that screen on launch (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -130,6 +130,7 @@ Default flight keys (F2 in the game changes them):
   W/S or Up/Down   Pitch nose down / up       A/D or Left/Right   Roll left / right
   Q / E            Rudder / nosewheel steer   Shift / Ctrl (=/-)  Throttle up / down (AB > 75%)
   G                Landing gear               B                   Airbrake
+  O                Canopy (on the ground)     J                   Tailhook
   K                Wheel brakes               F                   FLCS normal / direct law
   Space            Fire gun                   Enter               Launch missile
   M                Weapon / HUD mode          N                   Master arm
@@ -138,6 +139,7 @@ Default flight keys (F2 in the game changes them):
   C                Cockpit free look          [ / ]               Zoom out / in
   R / T            Restart airborne / runway  H                   Key hints
   F2               Controls screen            F3                  Profiler
+  F4               Music player               P / , / .           Music pause / previous / next
   Esc              Pause menu";
 
 /// Parses arguments (without the program name).
@@ -220,8 +222,10 @@ where
             "--open-menu" => opts.open_menu = true,
             "--open-screen" => {
                 let v = value("--open-screen")?;
-                if !matches!(v.as_str(), "pause" | "debrief") {
-                    return Err(format!("--open-screen expects pause or debrief, got `{v}`"));
+                if !matches!(v.as_str(), "pause" | "debrief" | "music") {
+                    return Err(format!(
+                        "--open-screen expects pause, debrief or music, got `{v}`"
+                    ));
                 }
                 opts.open_screen = Some(v);
             }

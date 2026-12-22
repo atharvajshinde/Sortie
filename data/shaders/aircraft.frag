@@ -23,17 +23,44 @@ uniform vec3 u_emissive_tint;
 
 const float PI = 3.14159265;
 
-#ifdef SKIN
-// High tier: the jet's own shadow, and a procedural skin of panels,
-// fasteners and grime laid out in metres on the airframe.
+// Variants (High tier): SHADOW is the jet's own shadow and the High light
+// balance; SKIN adds a procedural skin of panels, fasteners and grime laid
+// out in metres on the airframe; NORMAL_MAP takes that detail from a texture.
+#ifdef SHADOW
 #if SORTIE_GLES
 precision mediump sampler2DShadow;
 #endif
-in vec3 v_body;
-in vec3 v_body_normal;
 uniform sampler2DShadow u_shadow_tex;
 uniform mat4 u_shadow_matrix;  // camera-relative metres to shadow texture space
 uniform float u_shadow_on;     // 1 when the map was drawn for this aircraft
+#endif
+
+#ifdef NORMAL_MAP
+uniform sampler2D u_normal_tex;
+
+// Tangent frame from screen-space derivatives, as in cockpit.frag (D-104).
+vec3 mapped_normal(vec3 n) {
+    vec3 dp1 = dFdx(v_rel_pos);
+    vec3 dp2 = dFdy(v_rel_pos);
+    vec2 duv1 = dFdx(v_uv);
+    vec2 duv2 = dFdy(v_uv);
+    vec3 p2 = cross(dp2, n);
+    vec3 p1 = cross(n, dp1);
+    vec3 t = p2 * duv1.x + p1 * duv2.x;
+    vec3 b = p2 * duv1.y + p1 * duv2.y;
+    float m = max(dot(t, t), dot(b, b));
+    if (m <= 0.0) {
+        return n;
+    }
+    float s = inversesqrt(m);
+    vec3 q = texture(u_normal_tex, v_uv).xyz * (255.0 / 127.5) - (128.0 / 127.5);
+    return normalize(t * (s * q.x) - b * (s * q.y) + n * q.z);
+}
+#endif
+
+#ifdef SKIN
+in vec3 v_body;
+in vec3 v_body_normal;
 uniform vec4 u_glass_uv;       // atlas rectangle of the canopy, min then max
 uniform vec4 u_nozzle_uv;      // atlas rectangle of the exhaust petals
 
@@ -56,6 +83,9 @@ float value_noise(vec2 p) {
                mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+#endif
+
+#ifdef SHADOW
 float self_shadow(vec3 n) {
     if (u_shadow_on < 0.5) {
         return 1.0;
@@ -72,7 +102,9 @@ float self_shadow(vec3 n) {
     }
     return sum / 9.0;
 }
+#endif
 
+#ifdef SKIN
 // x: seam darkness, y: fasteners, z: tone of this panel -1..1, w: grime.
 // `px` is the size of a pixel on the surface in metres.
 vec4 panels(vec2 q, float px) {
@@ -152,10 +184,17 @@ void main() {
     float key_gain = 1.0;
     float fill_gain = 1.0;
     float glass = 0.0;
-#ifdef SKIN
-    sun_in = self_shadow(normalize(v_normal) * (dot(v_normal, n) < 0.0 ? -1.0 : 1.0));
+#ifdef SHADOW
+    sun_in = self_shadow(n);
     key_gain = 1.28;
     fill_gain = 0.74;
+#endif
+#ifdef NORMAL_MAP
+    // A surface turned from the sun stays dark whatever its detail says.
+    sun_in *= step(0.0, dot(n, u_sun_dir));
+    n = mapped_normal(n);
+#endif
+#ifdef SKIN
     glass = in_rect(v_uv, u_glass_uv);
     float petals = in_rect(v_uv, u_nozzle_uv);
     vec3 bn = abs(normalize(v_body_normal));
@@ -210,7 +249,7 @@ void main() {
 
     // Cool sky above, warm ground bounce below (matches terrain & lit pass).
     vec3 hemi = mix(u_ground_ambient, u_sky_ambient, 0.5 + 0.5 * n.y);
-#ifdef SKIN
+#ifdef SHADOW
     // Neutral grey paint should not read as navy under a clear blue sky.
     hemi = mix(hemi, vec3(dot(hemi, vec3(0.2126, 0.7152, 0.0722))), 0.5);
 #endif

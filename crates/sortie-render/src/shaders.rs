@@ -71,3 +71,11 @@ pub const COCKPIT_FRAG: &str = concat!(
 pub const COCKPIT_SHADOW_VERT: &str = include_str!("../../../data/shaders/cockpit_shadow.vert");
 /// Cockpit depth pass from the sun.
 pub const COCKPIT_SHADOW_FRAG: &str = include_str!("../../../data/shaders/cockpit_shadow.frag");
+/// Matrix palette prepended to the vertex shaders of hinged aircraft.
+pub const BONES_VERT: &str = include_str!("../../../data/shaders/bones.vert");
+/// Blended canopy glass of hinged external aircraft.
+pub const AIRCRAFT_GLASS_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/aircraft_glass.frag"),
+);

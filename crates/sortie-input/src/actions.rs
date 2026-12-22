@@ -156,11 +156,23 @@ pub enum ButtonAction {
     ResetRunway,
     /// Pause / menu / cancel.
     Pause,
+    /// Play or pause the user's music.
+    MusicPlayPause,
+    /// Skip to the next music track.
+    MusicNext,
+    /// Restart the music track or go to the previous one.
+    MusicPrevious,
+    /// Open the music player screen.
+    OpenMusic,
+    /// Open or close the canopy (parked or taxiing slowly).
+    ToggleCanopy,
+    /// Lower or raise the tailhook.
+    ToggleHook,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 27] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -182,6 +194,12 @@ impl ButtonAction {
         Self::ResetAirborne,
         Self::ResetRunway,
         Self::Pause,
+        Self::MusicPlayPause,
+        Self::MusicNext,
+        Self::MusicPrevious,
+        Self::OpenMusic,
+        Self::ToggleCanopy,
+        Self::ToggleHook,
     ];
 
     /// Total number of discrete actions.
@@ -211,6 +229,12 @@ impl ButtonAction {
             Self::ResetAirborne => 18,
             Self::ResetRunway => 19,
             Self::Pause => 20,
+            Self::MusicPlayPause => 21,
+            Self::MusicNext => 22,
+            Self::MusicPrevious => 23,
+            Self::OpenMusic => 24,
+            Self::ToggleCanopy => 25,
+            Self::ToggleHook => 26,
         }
     }
 
@@ -238,6 +262,12 @@ impl ButtonAction {
             Self::ResetAirborne => "Reset airborne",
             Self::ResetRunway => "Reset runway",
             Self::Pause => "Pause / menu",
+            Self::MusicPlayPause => "Music: play / pause",
+            Self::MusicNext => "Music: next track",
+            Self::MusicPrevious => "Music: previous track",
+            Self::OpenMusic => "Music player",
+            Self::ToggleCanopy => "Canopy",
+            Self::ToggleHook => "Tailhook",
         }
     }
 }

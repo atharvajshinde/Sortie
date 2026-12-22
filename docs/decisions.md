@@ -467,6 +467,16 @@ Design in `docs/reference-notes/network.md`.
 - **D-168: The sun moved to azimuth 76°, elevation 30°.** At 118° it stood behind the usual course to the
   mountains and lit everything flat. The High tier also gets clearer air, a horizon without a seam and a
   contrast and colour grade in the post pass.
+- **D-169: A player for the user's own music; none is shipped.** `F4` opens it, and it reads WAV and MP3 files
+  from `<config>/sortie/music`. Commercial songs cannot meet the asset rule (CC0, CC-BY or original), so
+  tracks stay outside the repository; `.gitignore` also skips audio files in its root. Tracks are decoded
+  whole on a worker thread, which keeps file access out of the audio callback at about 10 MB per minute,
+  with a 20 minute limit. Speed is plain resampling, so pitch follows it. Ogg Vorbis is left out because
+  `lewton` needs the BSD-3-Clause `ogg` crate, which `deny.toml` does not allow. WAV samples are converted
+  in Rust: `sdl2` 0.39 declares `SDL_AudioCVT` as packed, which is wrong for MSVC and crashes there.
+- **D-170: A Macarena item on the main menu.** Requested by the project owner. It appears only when the user's
+  music folder has a track with that name, so the repository holds nothing of the song. While it plays, the
+  jet behind the start menu rocks and rolls with the song position; only the drawing moves, not the simulation.
 
 ## Dependencies
 
@@ -480,8 +490,9 @@ Each crate added to the workspace, with its justification.
 | `tracing` 0.1 | all | Locked convention for logs. |
 | `tracing-subscriber` 0.3 (`fmt`, `env-filter`, `ansi`) | core | Formats `tracing` output and reads `RUST_LOG`; default features trimmed. |
 | `png` 0.18 | render, terrain, assets | Reads and writes screenshots/goldens and decodes embedded PNG textures in baked `.glb` bundles. Pure Rust, small; `image` would pull many unused codecs. |
-| `serde` 1 (`derive`) | terrain, sim, tools | Locked decision (data files via `serde`). |
-| `ron` 0.12 | terrain, sim, tools | Locked decision for human-edited data files (`terrain.ron`, `aircraft.ron`, bake manifests). |
+| `nanomp3` 0.2 (`std` only) | audio | Decodes the user's MP3 files (D-169). Pure Rust without `unsafe`, MIT OR Apache-2.0, no dependencies beyond its own core crate; `symphonia` is MPL-2.0, which D-002 rules out. |
+| `serde` 1 (`derive`) | terrain, sim, audio, tools | Locked decision (data files via `serde`). |
+| `ron` 0.12 | terrain, sim, audio, tools | Locked decision for human-edited data files (`terrain.ron`, `aircraft.ron`, bake manifests). |
 | `glam` 0.34 | render, sim, assets, app, tools | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
 | `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |

@@ -1,12 +1,13 @@
 //! SDL2 window, resource loading, main event/render loop, menus and benchmark output.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glam::{DVec3, Vec3};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Scancode};
 use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
-use sortie_audio::AudioEngine;
+use sortie_audio::{AudioEngine, MusicPlayer, PlayState};
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::{ButtonAction, InputConfig, InputMapper, SdlInputHub};
 use sortie_render::QualityTier;
@@ -22,8 +23,10 @@ use sortie_terrain::Terrain;
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
+use crate::menu_backdrop::{dance_roll_rad, ease_roll};
 use crate::menu_pointer::{MenuInput, MenuPointer};
-use crate::menu_ui::{MenuAction, MenuScreen, MenuUi, build_objective_banner};
+use crate::menu_ui::{MacarenaItem, MenuAction, MenuScreen, MenuUi, build_objective_banner};
+use crate::music_ui::MusicUi;
 use crate::rebind_ui::RebindUi;
 use crate::session::FlightSession;
 
@@ -182,6 +185,14 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     } else {
         AudioEngine::new_or_silent(&sdl)
     };
+    let mut music = MusicPlayer::new(&user_config_dir(), shuffle_seed());
+    let mut music_ui = MusicUi::default();
+    if opts.open_screen.as_deref() == Some("music") {
+        music_ui.open(&mut music);
+    }
+    if music.settings.play_at_launch && audio.is_active() && !music.tracks().is_empty() {
+        music.toggle(&mut audio);
+    }
 
     let mut menu_pointer = MenuPointer::default();
     let start_cam = || match opts.view {
@@ -209,17 +220,21 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         previous_start = Some(start);
 
         let mut pending_keys: Vec<Keycode> = Vec::new();
-        let menu_open =
-            rebind_ui.open || (flight.is_some() && menu_ui.screen != MenuScreen::Playing);
+        let menu_open = rebind_ui.open
+            || music_ui.open
+            || (flight.is_some() && menu_ui.screen != MenuScreen::Playing);
         for event in event_pump.poll_iter() {
             input_hub.handle_event(&event);
             if menu_open {
                 match menu_pointer.handle(renderer.ui_font(), &event) {
                     Some(MenuInput::Focus(i)) if rebind_ui.open => rebind_ui.select(i),
+                    Some(MenuInput::Focus(i)) if music_ui.open => music_ui.select(i),
                     Some(MenuInput::Focus(i)) => menu_ui.select(i),
                     Some(MenuInput::Activate(i)) => {
                         if rebind_ui.open {
                             rebind_ui.select(i);
+                        } else if music_ui.open {
+                            music_ui.select(i);
                         } else {
                             menu_ui.select(i);
                         }
@@ -261,11 +276,22 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             if !rebind_ui.open {
                 menu_ui.restore_after_controls();
             }
+        } else if music_ui.open {
+            for key in pending_keys {
+                music_ui.handle_key(key, &mut music, &mut audio);
+            }
+            // Keep track of held keys, so the one that closes the screen is
+            // not also taken as a flight command.
+            mapper.evaluate(&snap, 0.0, 0.0);
         } else if flight.is_some() && menu_ui.screen != MenuScreen::Playing {
             for key in pending_keys {
                 if key == Keycode::F2 {
                     menu_ui.note_opening_controls();
                     rebind_ui.open(&snap);
+                    break;
+                }
+                if key == Keycode::F4 {
+                    music_ui.open(&mut music);
                     break;
                 }
                 if let Some(act) = menu_ui.handle_key(key, missions.len()) {
@@ -301,6 +327,21 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                             menu_ui.note_opening_controls();
                             rebind_ui.open(&snap);
                         }
+                        MenuAction::OpenMusic => {
+                            music_ui.open(&mut music);
+                            break;
+                        }
+                        MenuAction::ToggleMacarena => {
+                            if let Some(song) = music.find(MACARENA) {
+                                if music.current() == Some(song)
+                                    && music.state() != PlayState::Stopped
+                                {
+                                    music.toggle(&mut audio);
+                                } else {
+                                    music.play(song, &mut audio);
+                                }
+                            }
+                        }
                         MenuAction::BackToStart => menu_ui.set_screen(MenuScreen::Start),
                         MenuAction::Quit => break 'main,
                     }
@@ -323,20 +364,47 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             .map(|d| d.as_secs_f64().min(0.1))
             .unwrap_or(1.0 / 60.0);
 
+        let macarena = music.find(MACARENA);
+        let dancing = macarena.is_some()
+            && music.current() == macarena
+            && music.state() == PlayState::Playing;
+        menu_ui.set_macarena(match macarena {
+            None => MacarenaItem::Hidden,
+            Some(_) if dancing => MacarenaItem::Playing,
+            Some(_) => MacarenaItem::Ready,
+        });
+
         let mut scene = if let (Some(fl), Some(t)) = (&mut flight, &terrain) {
-            if !rebind_ui.open && menu_ui.screen == MenuScreen::Playing {
+            if !rebind_ui.open && !music_ui.open && menu_ui.screen == MenuScreen::Playing {
                 let actions = mapper.evaluate(&snap, dt_s, fl.inputs.throttle);
                 if actions.just_pressed(ButtonAction::Pause) {
                     menu_ui.set_screen(MenuScreen::Pause);
                 } else if actions.just_pressed(ButtonAction::OpenControls) {
                     menu_ui.note_opening_controls();
                     rebind_ui.open(&snap);
+                } else if actions.just_pressed(ButtonAction::OpenMusic) {
+                    music_ui.open(&mut music);
                 } else {
+                    if actions.just_pressed(ButtonAction::MusicPlayPause) {
+                        music.toggle(&mut audio);
+                    }
+                    if actions.just_pressed(ButtonAction::MusicNext) {
+                        music.next(&mut audio);
+                    }
+                    if actions.just_pressed(ButtonAction::MusicPrevious) {
+                        music.previous(&mut audio);
+                    }
                     if actions.just_pressed(ButtonAction::ToggleGear) {
                         fl.inputs.gear_down = !fl.inputs.gear_down;
                     }
                     if actions.just_pressed(ButtonAction::ToggleAirbrake) {
                         fl.inputs.airbrake = if fl.inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleCanopy) {
+                        fl.inputs.canopy_open = !fl.inputs.canopy_open;
+                    }
+                    if actions.just_pressed(ButtonAction::ToggleHook) {
+                        fl.inputs.tailhook_down = !fl.inputs.tailhook_down;
                     }
                     if actions.just_pressed(ButtonAction::CycleWeapon) {
                         fl.hud_mode = fl.hud_mode.next();
@@ -383,11 +451,17 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     menu_ui.set_screen(MenuScreen::Debrief);
                 }
             }
-            let paused = rebind_ui.open || menu_ui.screen != MenuScreen::Playing;
+            let paused = rebind_ui.open || music_ui.open || menu_ui.screen != MenuScreen::Playing;
             fl.menu_orbit_s = (menu_ui.screen == MenuScreen::Start).then(|| {
                 opts.time_s
                     .map_or_else(|| run_started.elapsed().as_secs_f64(), f64::from)
             });
+            let dance_roll_rad = if dancing {
+                dance_roll_rad(music.status().position_s)
+            } else {
+                0.0
+            };
+            fl.menu_dance_roll_rad = ease_roll(fl.menu_dance_roll_rad, dance_roll_rad, dt_s);
             let mut scene = fl.build_scene(t, &free_cam, width, height, dt_s);
             if paused {
                 // Menus own the screen; the flight HUD would only add noise.
@@ -426,11 +500,18 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         };
 
+        music.update(&mut audio, dt_s as f32);
+
         if rebind_ui.open {
             let devices = input_hub.connected_device_names();
             scene.ui_overlay = Some(UiOverlay {
                 panel: Some(rebind_ui.build_panel(&mapper.config, &devices)),
-                banner: None,
+                ..UiOverlay::default()
+            });
+        } else if music_ui.open {
+            scene.ui_overlay = Some(UiOverlay {
+                panel: Some(music_ui.build_panel(&music)),
+                ..UiOverlay::default()
             });
         } else if let Some(fl) = &flight {
             let panel = menu_ui.build_panel(
@@ -446,8 +527,17 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             } else {
                 None
             };
-            if panel.is_some() || banner.is_some() {
-                scene.ui_overlay = Some(UiOverlay { panel, banner });
+            // The menus show the player itself; in flight a notice is enough.
+            let toast = music
+                .notice()
+                .filter(|_| menu_ui.screen == MenuScreen::Playing)
+                .map(str::to_owned);
+            if panel.is_some() || banner.is_some() || toast.is_some() {
+                scene.ui_overlay = Some(UiOverlay {
+                    panel,
+                    banner,
+                    toast,
+                });
             }
         }
 
@@ -502,6 +592,24 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     drop(sdl);
     tracing::info!("clean shutdown after {frame} frames");
     Ok(())
+}
+
+/// Name that gives a track its own item on the start menu.
+const MACARENA: &str = "macarena";
+
+/// Folder holding the user's settings and music.
+fn user_config_dir() -> PathBuf {
+    InputConfig::user_config_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// A different shuffle order each launch.
+fn shuffle_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
 }
 
 fn ms(d: Duration) -> f64 {

@@ -80,6 +80,16 @@ struct SourcePrimitive {
     material: Option<usize>,
     vertices: Vec<BakeVertex>,
     indices: Vec<u32>,
+    /// Triangles wanted at LOD0..LOD3, from the mesh's `lod_tris` extra;
+    /// zero leaves the primitive out. Without it all share one ratio.
+    lod_tris: Option<[usize; 4]>,
+}
+
+/// Per-primitive triangle targets a model may carry in its mesh extras.
+#[derive(Debug, Default, serde::Deserialize)]
+struct MeshExtras {
+    #[serde(default)]
+    lod_tris: Vec<[usize; 4]>,
 }
 
 /// Extracted geometry for one glTF mesh (collection of primitives).
@@ -161,9 +171,14 @@ pub fn run(args: &BakeArgs) -> Result<AssetBakeManifest, BakeError> {
     };
 
     let mut reports = Vec::with_capacity(lod_plan.len());
-    for (lod_name, target_tris, allow_sloppy) in lod_plan {
-        let (opt_meshes, stats) =
-            optimize_meshes_for_lod(&source_meshes, total_src_tris, target_tris, allow_sloppy);
+    for (lod, (lod_name, target_tris, allow_sloppy)) in lod_plan.into_iter().enumerate() {
+        let (opt_meshes, stats) = optimize_meshes_for_lod(
+            &source_meshes,
+            total_src_tris,
+            target_tris,
+            allow_sloppy,
+            lod,
+        );
         let file_name = if args.cockpit {
             format!("{}_cockpit_{tier_name}.glb", args.id)
         } else {
@@ -283,6 +298,10 @@ fn extract_meshes(doc: &gltf::Gltf, bin: &[u8]) -> Result<Vec<SourceMesh>, BakeE
     let mut out = Vec::new();
     for mesh in doc.meshes() {
         let mut prims = Vec::new();
+        let extras: MeshExtras = match mesh.extras() {
+            Some(raw) => serde_json::from_str(raw.get())?,
+            None => MeshExtras::default(),
+        };
         for prim in mesh.primitives() {
             if prim.mode() != gltf::mesh::Mode::Triangles {
                 continue;
@@ -333,6 +352,7 @@ fn extract_meshes(doc: &gltf::Gltf, bin: &[u8]) -> Result<Vec<SourceMesh>, BakeE
                 material: prim.material().index(),
                 vertices: dedup_verts,
                 indices: dedup_indices,
+                lod_tris: extras.lod_tris.get(prim.index()).copied(),
             });
         }
         out.push(SourceMesh {
@@ -358,8 +378,9 @@ fn optimize_meshes_for_lod(
     total_src_tris: usize,
     target_tris: usize,
     allow_sloppy: bool,
+    lod: usize,
 ) -> (Vec<SourceMesh>, LodStats) {
-    let ratio = if total_src_tris > target_tris && total_src_tris > 0 {
+    let shared_ratio = if total_src_tris > target_tris && total_src_tris > 0 {
         target_tris as f32 / total_src_tris as f32
     } else {
         1.0
@@ -377,7 +398,11 @@ fn optimize_meshes_for_lod(
         let mut opt_prims = Vec::with_capacity(mesh.primitives.len());
         for prim in &mesh.primitives {
             let src_tris = prim.indices.len() / 3;
-            if src_tris == 0 {
+            let ratio = match prim.lod_tris {
+                Some(t) => t[lod.min(3)] as f32 / src_tris.max(1) as f32,
+                None => shared_ratio,
+            };
+            if src_tris == 0 || ratio <= 0.0 {
                 continue;
             }
             let before_cache =
@@ -427,6 +452,7 @@ fn optimize_meshes_for_lod(
                 material: prim.material,
                 vertices: opt_verts,
                 indices,
+                lod_tris: None,
             });
         }
         out_meshes.push(SourceMesh {
@@ -554,6 +580,9 @@ fn build_glb(
 
     // 2. Write optimized vertex & index streams per mesh/primitive.
     let mut new_meshes: Vec<Value> = Vec::with_capacity(opt_meshes.len());
+    // glTF forbids a mesh without primitives: a part left out at this LOD
+    // keeps its node and loses its mesh.
+    let mut mesh_index: Vec<Option<usize>> = Vec::with_capacity(opt_meshes.len());
     for mesh in opt_meshes {
         let mut prim_vals: Vec<Value> = Vec::with_capacity(mesh.primitives.len());
         for prim in &mesh.primitives {
@@ -689,6 +718,11 @@ fn build_glb(
             prim_vals.push(Value::Object(prim_map));
         }
 
+        if prim_vals.is_empty() {
+            mesh_index.push(None);
+            continue;
+        }
+        mesh_index.push(Some(new_meshes.len()));
         let mut mesh_map = Map::new();
         if let Some(name) = &mesh.name {
             mesh_map.insert("name".to_owned(), json!(name));
@@ -722,6 +756,17 @@ fn build_glb(
     ] {
         if let Some(v) = src_json.get(key) {
             root.insert(key.to_owned(), v.clone());
+        }
+    }
+    if let Some(nodes) = root.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes.iter_mut().filter_map(Value::as_object_mut) {
+            let Some(old) = node.get("mesh").and_then(Value::as_u64) else {
+                continue;
+            };
+            match mesh_index.get(old as usize).copied().flatten() {
+                Some(new) => node.insert("mesh".to_owned(), json!(new)),
+                None => node.remove("mesh"),
+            };
         }
     }
     if !new_images.is_empty() {
@@ -800,15 +845,37 @@ mod tests {
                 material: None,
                 vertices,
                 indices,
+                lod_tris: None,
             }],
         }
+    }
+
+    #[test]
+    fn lod_targets_apply_per_primitive_and_zero_drops_the_mesh() {
+        let mut keep = make_grid_mesh(24);
+        keep.primitives[0].lod_tris = Some([1152, 200, 60, 20]);
+        let mut dropped = make_grid_mesh(8);
+        dropped.primitives[0].lod_tris = Some([128, 128, 0, 0]);
+        let src = vec![dropped, keep];
+        let (opt, stats) = optimize_meshes_for_lod(&src, 1280, 10, true, 2);
+        assert!(opt[0].primitives.is_empty());
+        assert!((20..=90).contains(&stats.triangles), "{}", stats.triangles);
+        let json = json!({
+            "scene": 0,
+            "scenes": [{ "nodes": [0, 1] }],
+            "nodes": [{ "name": "small", "mesh": 0 }, { "name": "big", "mesh": 1 }],
+        });
+        let (glb, _) = build_glb(&json, &[], &opt).expect("build_glb");
+        let doc = gltf::Gltf::from_slice(&glb).expect("valid glTF");
+        let meshes: Vec<_> = doc.nodes().map(|n| n.mesh().map(|m| m.index())).collect();
+        assert_eq!(meshes, [None, Some(0)]);
     }
 
     #[test]
     fn meshopt_simplifies_and_round_trips_glb() {
         let src = vec![make_grid_mesh(24)];
         let src_tris = 24 * 24 * 2;
-        let (opt, stats) = optimize_meshes_for_lod(&src, src_tris, 300, true);
+        let (opt, stats) = optimize_meshes_for_lod(&src, src_tris, 300, true, 2);
         assert!(stats.triangles <= 400, "got {} tris", stats.triangles);
         assert!(stats.triangles >= 50);
         assert!(stats.acmr_after <= stats.acmr_before + 0.05);

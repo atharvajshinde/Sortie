@@ -20,9 +20,16 @@ out vec3 v_body_normal;
 #endif
 
 void main() {
-    vec4 rel = u_model * vec4(a_position, 1.0);
+#ifdef BONES
+    vec3 p = bone_point(a_position);
+    vec3 n = bone_dir(a_normal);
+#else
+    vec3 p = a_position;
+    vec3 n = a_normal;
+#endif
+    vec4 rel = u_model * vec4(p, 1.0);
     v_rel_pos = rel.xyz;
-    v_normal = u_normal_matrix * a_normal;
+    v_normal = u_normal_matrix * n;
     v_uv = a_uv;
 #ifdef SKIN
     v_body = (u_body * vec4(a_position, 1.0)).xyz;

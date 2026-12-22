@@ -1064,6 +1064,7 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, expanded: bool)
         ("Shift/Ctrl", "Throttle"),
         ("G", "Gear"),
         ("B", "Airbrake"),
+        ("O/J", "Canopy / tailhook"),
         ("Space", "Gun"),
         ("Enter", "AIM-9"),
         ("M", "Weapon"),
@@ -1072,6 +1073,7 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, expanded: bool)
         ("1-4/V", "View"),
         ("F", "FLCS"),
         ("R/T", "Reset"),
+        ("F4", "Music"),
         ("F2", "Controls"),
         ("H", "Hide"),
     ]

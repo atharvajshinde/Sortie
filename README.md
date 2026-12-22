@@ -57,8 +57,24 @@ cargo run --release -p sortie-app
 ```
 
 `Esc` opens the pause menu, `F2` the controls screen, `H` shows key hints and `F3`
-toggles the profiler. `cargo run --release -p sortie-app -- --help` lists every
+toggles the profiler. `F4` opens the music player. `cargo run --release -p sortie-app -- --help` lists every
 option and the default keys.
+
+### Your own music
+
+Sortie ships no music, but it can play yours. Put WAV or MP3 files in the
+`music` folder next to the game's settings, then press `F4`:
+
+- Windows: `%APPDATA%\sortie\music`
+- Linux: `~/.config/sortie/music` (or under `$XDG_CONFIG_HOME`)
+
+In flight, `P` plays or pauses, `,` and `.` change track. The player has volume,
+speed (50 to 150%), shuffle and repeat, and it can start with the game. Music gets
+quieter while a warning or missile tone sounds. Tracks can be up to 20 minutes
+long and use about 10 MB of memory per minute.
+
+If a file with "Macarena" in its name is in the folder, the main menu gets an item that
+plays it, and the jet behind the menu dances along.
 
 ## Development
 
@@ -86,7 +102,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending changes.
 | `crates/sortie-terrain` | Terrain generation, baking and level of detail |
 | `crates/sortie-assets` | Aircraft model loading |
 | `crates/sortie-input` | Devices, bindings and calibration |
-| `crates/sortie-audio` | Synthesised sound |
+| `crates/sortie-audio` | Synthesised sound and the music player |
 | `crates/sortie-script` | Lua missions |
 | `crates/sortie-tools` | Baking, validation, screenshots and golden images |
 | `crates/sortie-app` | The game binary |

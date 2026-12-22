@@ -26,8 +26,13 @@ out vec3 v_haze_color;
 out float v_haze_trans;
 
 void main() {
+#ifdef BONES
+    vec4 rel = u_model * vec4(bone_point(a_position), 1.0);
+    vec3 n = normalize(u_normal_matrix * bone_dir(a_normal));
+#else
     vec4 rel = u_model * vec4(a_position, 1.0);
     vec3 n = normalize(u_normal_matrix * a_normal);
+#endif
     float dist = max(length(rel.xyz), 1e-4);
     vec3 view_dir = rel.xyz / dist;
     vec3 to_eye = -view_dir;

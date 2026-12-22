@@ -4,6 +4,9 @@
 //!   (R=AO, G=roughness, B=metallic) and 64² sky-cube environment reflection.
 //! * **Potato tier:** fast per-vertex diffuse + hemisphere ambient + haze
 //!   (`aircraft_potato.vert/.frag`) and soft blob shadow decals below 180 m AGL.
+//! * **Hinged models** (the F-16C, [`crate::rig`]) are drawn as one opaque and
+//!   one glass mesh with a matrix palette, animated at every LOD; the notes
+//!   on nodes below are for the other aircraft.
 //! * **LOD switching:** `lod0..lod3` with ±12% hysteresis; `lod2`/`lod3` merge
 //!   static rest-pose nodes by material into 1 draw call per aircraft.
 //! * **Animations:** drives control surfaces, nozzle iris, additive Mach-diamond
@@ -25,11 +28,20 @@ use sortie_gl::{
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::avionics::AvionicsState;
 use crate::hud::HudState;
+use crate::rig::{Pose, Rig, Skinned};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
 
 /// Attribute bindings shared by `aircraft.vert` and `aircraft_potato.vert`.
 pub const AIRCRAFT_ATTRIBUTES: &[(u32, &str)] = &[(0, "a_position"), (1, "a_normal"), (2, "a_uv")];
+
+/// Attribute bindings of the matrix-palette variants.
+pub const RIG_ATTRIBUTES: &[(u32, &str)] = &[
+    (0, "a_position"),
+    (1, "a_normal"),
+    (2, "a_uv"),
+    (3, "a_bone"),
+];
 
 /// Hysteresis LOD switch thresholds in metres (for ~15 m fighter jets).
 pub const LOD_DIST_0_TO_1_OUT_M: f32 = 200.0;
@@ -123,6 +135,10 @@ pub struct AircraftAnim {
     pub nozzle_open: f32,
     pub afterburner_plume: f32,
     pub tailhook_deploy: f32,
+    /// Distance the wheels have rolled, metres.
+    pub wheel_travel_m: f32,
+    /// Wingtip missiles gone from their rails (0 to 2).
+    pub missiles_fired: u8,
 }
 
 /// One external aircraft placed in camera-relative render space.
@@ -195,6 +211,28 @@ struct LodGpu {
     static_batched: bool,
 }
 
+#[derive(Debug)]
+struct RigMesh {
+    vao: VertexArray,
+    _vbo: Buffer,
+    _ibo: Buffer,
+    index_count: usize,
+    material: Option<usize>,
+}
+
+/// Hinged model: skeleton and an opaque and a glass mesh per LOD.
+#[derive(Debug)]
+struct RigGpu {
+    rig: Rig,
+    lods: Vec<[Option<RigMesh>; 2]>,
+}
+
+impl RigGpu {
+    fn mesh(&self, lod: usize, glass: bool) -> Option<&RigMesh> {
+        self.lods[lod.min(3)][usize::from(glass)].as_ref()
+    }
+}
+
 /// External aircraft model bundle uploaded once and shared across all instances.
 #[derive(Debug)]
 pub struct AircraftGpu {
@@ -203,10 +241,24 @@ pub struct AircraftGpu {
     images: Vec<Texture2d>,
     materials: Vec<MaterialData>,
     lods: [LodGpu; 4],
+    rig: Option<RigGpu>,
     afterburner_anchors: Vec<Vec3>,
 }
 
 impl AircraftGpu {
+    /// Bone matrices for `anim`, if this is a hinged model.
+    pub(crate) fn pose(&self, anim: &AircraftAnim) -> Option<Pose> {
+        self.rig.as_ref().map(|r| r.rig.pose(anim))
+    }
+
+    /// Draws the opaque hinged mesh of `lod` with whatever program is bound.
+    pub(crate) fn draw_rig_opaque(&self, gl: &Gl, lod: usize) -> Result<(), GlError> {
+        match self.rig.as_ref().and_then(|r| r.mesh(lod, false)) {
+            Some(m) => gl.draw_indexed_triangles(&m.vao, 0, m.index_count),
+            None => Ok(()),
+        }
+    }
+
     /// LOD `lod`'s primitives posed for `anim`, with their model-root
     /// matrices (sun-shadow casters).
     pub(crate) fn posed_primitives<'a>(
@@ -234,10 +286,21 @@ impl AircraftGpu {
         let images = upload_model_images(gl, &bundle.lods[0], aniso)?;
         let materials = bundle.lods[0].materials.clone();
 
-        let lod0 = upload_lod(gl, &bundle.lods[0], false)?;
-        let lod1 = upload_lod(gl, &bundle.lods[1], false)?;
-        let lod2 = upload_lod(gl, &bundle.lods[2], true)?;
-        let lod3 = upload_lod(gl, &bundle.lods[3], true)?;
+        let rig = match Rig::from_model(&bundle.lods[0]) {
+            Some(rig) => Some(upload_rig(gl, rig, bundle)?),
+            None => None,
+        };
+        let lod = |i: usize| {
+            if rig.is_some() {
+                Ok(LodGpu {
+                    primitives: Vec::new(),
+                    static_batched: false,
+                })
+            } else {
+                upload_lod(gl, &bundle.lods[i], i >= 2)
+            }
+        };
+        let lods = [lod(0)?, lod(1)?, lod(2)?, lod(3)?];
 
         let mut raw_anchors: Vec<Vec3> = bundle.lods[0]
             .empties
@@ -258,14 +321,20 @@ impl AircraftGpu {
         }
         // Snap each exhaust anchor to the actual aft fuselage nozzle-exit vertices
         // near its (X, Y) axis so the flame never detaches behind the petals.
-        let afterburner_anchors = resolve_nozzle_exit_anchors(&bundle.lods[0], &raw_anchors);
+        // Hinged models mark the exit plane exactly.
+        let afterburner_anchors = if rig.is_some() {
+            raw_anchors
+        } else {
+            resolve_nozzle_exit_anchors(&bundle.lods[0], &raw_anchors)
+        };
 
         Ok(Self {
             id: bundle.id.clone(),
             tier,
             images,
             materials,
-            lods: [lod0, lod1, lod2, lod3],
+            lods,
+            rig,
             afterburner_anchors,
         })
     }
@@ -309,6 +378,58 @@ pub(crate) fn upload_model_images(
         out.push(tex);
     }
     Ok(out)
+}
+
+fn upload_rig(gl: &Gl, rig: Rig, bundle: &AircraftExternalBundle) -> Result<RigGpu, GlError> {
+    let mut lods = Vec::with_capacity(4);
+    for model in &bundle.lods {
+        // Later LODs are loaded without images but keep the material table.
+        let [opaque, glass] = rig.skin(model);
+        lods.push([upload_rig_mesh(gl, &opaque)?, upload_rig_mesh(gl, &glass)?]);
+    }
+    Ok(RigGpu { rig, lods })
+}
+
+fn upload_rig_mesh(gl: &Gl, mesh: &Skinned) -> Result<Option<RigMesh>, GlError> {
+    if mesh.indices.is_empty() {
+        return Ok(None);
+    }
+    let mut vbytes = Vec::with_capacity(mesh.vertices.len() * MeshVertex::STRIDE);
+    for (v, bone) in &mesh.vertices {
+        v.write_le(&mut vbytes);
+        // The byte after the packed normal is padding in `MeshVertex`.
+        let pad = vbytes.len() - MeshVertex::STRIDE + 15;
+        vbytes[pad] = *bone;
+    }
+    let ibytes: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+    let mut vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
+    vbo.upload(&vbytes)?;
+    let mut ibo = gl.create_buffer(BufferKind::Index, BufferUsage::Static)?;
+    ibo.upload(&ibytes)?;
+    let attr = |location, components, kind, offset| VertexAttribute {
+        location,
+        components,
+        kind,
+        offset,
+    };
+    let vao = gl.create_vertex_array(
+        &vbo,
+        Some((&ibo, IndexType::U32)),
+        MeshVertex::STRIDE,
+        &[
+            attr(0, 3, AttribKind::F32, 0),
+            attr(1, 3, AttribKind::I8Norm, 12),
+            attr(2, 2, AttribKind::F32, 16),
+            attr(3, 1, AttribKind::U8, 15),
+        ],
+    )?;
+    Ok(Some(RigMesh {
+        vao,
+        _vbo: vbo,
+        _ibo: ibo,
+        index_count: mesh.indices.len(),
+        material: mesh.material,
+    }))
 }
 
 fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu, GlError> {
@@ -633,25 +754,45 @@ struct PbrProgram {
     u_shadow_on: Uniform,
     u_glass_uv: Uniform,
     u_nozzle_uv: Uniform,
+    u_normal_tex: Uniform,
+    u_bones: Uniform,
 }
 
 impl PbrProgram {
-    /// Compiles the lite-PBR program, with the High-tier skin and
-    /// self-shadow when `skin` is set.
-    fn new(gl: &Gl, skin: bool) -> Result<Self, GlError> {
-        let define = if skin { "#define SKIN 1\n" } else { "" };
+    /// Compiles the lite-PBR program with the given shader variants, for
+    /// hinged models if `bones` is set.
+    fn new(gl: &Gl, label: &str, defines: &str, bones: bool) -> Result<Self, GlError> {
+        let palette = if bones { shaders::BONES_VERT } else { "" };
         let program = gl.create_program(&ProgramDesc {
-            label: if skin {
-                "aircraft-skin"
+            label,
+            vertex: &format!("{defines}{palette}{}", shaders::AIRCRAFT_VERT),
+            fragment: &format!("{defines}{}", shaders::AIRCRAFT_FRAG),
+            attributes: if bones {
+                RIG_ATTRIBUTES
             } else {
-                "aircraft-pbr"
+                AIRCRAFT_ATTRIBUTES
             },
-            vertex: &format!("{define}{}", shaders::AIRCRAFT_VERT),
-            fragment: &format!("{define}{}", shaders::AIRCRAFT_FRAG),
-            attributes: AIRCRAFT_ATTRIBUTES,
             fragment_output: "frag_color",
         })?;
-        Ok(Self {
+        Ok(Self::with_program(program))
+    }
+
+    /// Blended canopy glass of hinged models.
+    fn glass(gl: &Gl) -> Result<Self, GlError> {
+        let program = gl.create_program(&ProgramDesc {
+            label: "aircraft-glass",
+            vertex: &format!("{}{}", shaders::BONES_VERT, shaders::AIRCRAFT_VERT),
+            fragment: shaders::AIRCRAFT_GLASS_FRAG,
+            attributes: RIG_ATTRIBUTES,
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self::with_program(program))
+    }
+
+    fn with_program(program: Program) -> Self {
+        Self {
+            u_normal_tex: program.uniform("u_normal_tex"),
+            u_bones: program.uniform("u_bones"),
             atmo: AtmosphereUniforms::new(&program),
             u_model: program.uniform("u_model"),
             u_normal_matrix: program.uniform("u_normal_matrix"),
@@ -675,20 +816,13 @@ impl PbrProgram {
             u_glass_uv: program.uniform("u_glass_uv"),
             u_nozzle_uv: program.uniform("u_nozzle_uv"),
             program,
-        })
+        }
     }
 }
 
-/// Atlas rectangles (min u, min v, max u, max v) of the canopy and of the
-/// exhaust petals; empty for an aircraft whose atlas is not mapped.
-fn material_rects(id: &str) -> ([f32; 4], [f32; 4]) {
-    // The atlases are 8 x 7 tiles.
-    let tile = |col: f32, row: f32| [col / 8.0, row / 7.0, (col + 1.0) / 8.0, (row + 1.0) / 7.0];
-    match id {
-        "f16c" => (tile(0.0, 6.0), tile(5.0, 1.0)),
-        _ => ([2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
-    }
-}
+/// Atlas rectangle that holds nothing: the F-15C and F/A-18C atlases are not
+/// mapped, so the procedural skin treats all of them as painted metal.
+const NO_RECT: [f32; 4] = [2.0, 2.0, 2.0, 2.0];
 
 pub(crate) struct PotatoProgram {
     pub(crate) program: Program,
@@ -702,15 +836,25 @@ pub(crate) struct PotatoProgram {
     pub(crate) u_two_sided: Uniform,
     pub(crate) u_emissive_mode: Uniform,
     pub(crate) u_emissive_tint: Uniform,
+    u_bones: Uniform,
 }
 
 impl PotatoProgram {
     pub(crate) fn new(gl: &Gl) -> Result<Self, GlError> {
+        Self::variant(gl, false)
+    }
+
+    fn variant(gl: &Gl, bones: bool) -> Result<Self, GlError> {
+        let palette = if bones { shaders::BONES_VERT } else { "" };
         let pot_prog = gl.create_program(&ProgramDesc {
             label: "aircraft-potato",
-            vertex: shaders::AIRCRAFT_POTATO_VERT,
+            vertex: &format!("{palette}{}", shaders::AIRCRAFT_POTATO_VERT),
             fragment: shaders::AIRCRAFT_POTATO_FRAG,
-            attributes: AIRCRAFT_ATTRIBUTES,
+            attributes: if bones {
+                RIG_ATTRIBUTES
+            } else {
+                AIRCRAFT_ATTRIBUTES
+            },
             fragment_output: "frag_color",
         })?;
         Ok(Self {
@@ -724,6 +868,7 @@ impl PotatoProgram {
             u_two_sided: pot_prog.uniform("u_two_sided"),
             u_emissive_mode: pot_prog.uniform("u_emissive_mode"),
             u_emissive_tint: pot_prog.uniform("u_emissive_tint"),
+            u_bones: pot_prog.uniform("u_bones"),
             program: pot_prog,
         })
     }
@@ -761,6 +906,10 @@ pub struct AircraftPass {
     pbr: PbrProgram,
     skin: PbrProgram,
     potato: PotatoProgram,
+    rig_pbr: PbrProgram,
+    rig_high: PbrProgram,
+    rig_potato: PotatoProgram,
+    rig_glass: PbrProgram,
     plume_prog: Program,
     plume_u_model: Uniform,
     plume_u_view_proj: Uniform,
@@ -806,9 +955,23 @@ impl AircraftPass {
         let shadow_quad = build_shadow_quad(gl)?;
 
         Ok(Self {
-            pbr: PbrProgram::new(gl, false)?,
-            skin: PbrProgram::new(gl, true)?,
+            pbr: PbrProgram::new(gl, "aircraft-pbr", "", false)?,
+            skin: PbrProgram::new(
+                gl,
+                "aircraft-skin",
+                "#define SHADOW 1\n#define SKIN 1\n",
+                false,
+            )?,
             potato,
+            rig_pbr: PbrProgram::new(gl, "aircraft-rig", "", true)?,
+            rig_high: PbrProgram::new(
+                gl,
+                "aircraft-rig-high",
+                "#define SHADOW 1\n#define NORMAL_MAP 1\n",
+                true,
+            )?,
+            rig_potato: PotatoProgram::variant(gl, true)?,
+            rig_glass: PbrProgram::glass(gl)?,
             plume_prog,
             plume_u_model,
             plume_u_view_proj,
@@ -845,10 +1008,17 @@ impl AircraftPass {
         }
         self.lod_memory.resize(instances.len(), 0);
         let use_potato = tier == QualityTier::Potato;
-        let pbr = if tier == QualityTier::High {
-            &self.skin
+        let hinged = aircraft.rig.is_some();
+        let pbr = match (tier == QualityTier::High, hinged) {
+            (true, false) => &self.skin,
+            (false, false) => &self.pbr,
+            (true, true) => &self.rig_high,
+            (false, true) => &self.rig_pbr,
+        };
+        let potato = if hinged {
+            &self.rig_potato
         } else {
-            &self.pbr
+            &self.potato
         };
         let env_strength = match tier {
             QualityTier::Potato => 0.0,
@@ -860,20 +1030,14 @@ impl AircraftPass {
         gl.set_depth(DepthMode::TestAndWrite);
 
         if use_potato {
-            self.potato.program.bind();
-            self.potato
-                .program
-                .set_mat4(&self.potato.u_view_proj, &view_proj.to_cols_array());
-            self.potato.program.set_i32(&self.potato.u_base_tex, 0);
-            self.potato
-                .program
-                .set_f32(&self.potato.u_emissive_mode, 0.0);
-            self.potato
-                .program
-                .set_vec3(&self.potato.u_emissive_tint, [0.0, 0.0, 0.0]);
-            self.potato
-                .atmo
-                .apply(&self.potato.program, view, palette, ground_linear);
+            let p = potato;
+            p.program.bind();
+            p.program
+                .set_mat4(&p.u_view_proj, &view_proj.to_cols_array());
+            p.program.set_i32(&p.u_base_tex, 0);
+            p.program.set_f32(&p.u_emissive_mode, 0.0);
+            p.program.set_vec3(&p.u_emissive_tint, [0.0, 0.0, 0.0]);
+            p.atmo.apply(&p.program, view, palette, ground_linear);
         } else {
             pbr.program.bind();
             pbr.program
@@ -887,9 +1051,9 @@ impl AircraftPass {
             pbr.atmo.apply(&pbr.program, view, palette, ground_linear);
             sky_cube.bind(2)?;
             if tier == QualityTier::High {
-                let (glass, nozzle) = material_rects(&aircraft.id);
-                pbr.program.set_vec4(&pbr.u_glass_uv, glass);
-                pbr.program.set_vec4(&pbr.u_nozzle_uv, nozzle);
+                pbr.program.set_vec4(&pbr.u_glass_uv, NO_RECT);
+                pbr.program.set_vec4(&pbr.u_nozzle_uv, NO_RECT);
+                pbr.program.set_i32(&pbr.u_normal_tex, 4);
                 pbr.program.set_i32(&pbr.u_shadow_tex, 3);
                 if let Some((target, frame)) = self_shadow {
                     target.bind_texture(3)?;
@@ -919,6 +1083,37 @@ impl AircraftPass {
                     .set_f32(&pbr.u_shadow_on, if shadowed { 1.0 } else { 0.0 });
             }
 
+            if let Some(rig) = &aircraft.rig {
+                let Some(mesh) = rig.mesh(lod_idx, false) else {
+                    continue;
+                };
+                let rows = rig.rig.pose(&inst.anim).rows();
+                if use_potato {
+                    potato.program.set_vec4_array(&potato.u_bones, &rows);
+                } else {
+                    pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+                }
+                let mat = mesh.material.and_then(|m| aircraft.materials.get(m));
+                if tier == QualityTier::High
+                    && let Some(tex) = mat
+                        .and_then(|m| m.normal_tex)
+                        .and_then(|i| aircraft.images.get(i))
+                {
+                    tex.bind(4)?;
+                }
+                draw_with_material(
+                    gl,
+                    use_potato,
+                    pbr,
+                    potato,
+                    (&mesh.vao, mesh.index_count),
+                    inst_mat,
+                    mat,
+                    &aircraft.images,
+                )?;
+                continue;
+            }
+
             for prim in &lod.primitives {
                 let node_mat = if lod.static_batched {
                     prim.rest_model
@@ -933,18 +1128,15 @@ impl AircraftPass {
                 if tier == QualityTier::High {
                     pbr.program.set_mat4(&pbr.u_body, &node_mat.to_cols_array());
                 }
-                draw_prim_with_material(
+                draw_with_material(
                     gl,
                     use_potato,
                     pbr,
-                    &self.potato,
-                    prim,
+                    potato,
+                    (&prim.vao, prim.index_count),
                     model,
                     mat,
                     &aircraft.images,
-                    None,
-                    [0.0, 0.0, 0.0],
-                    false,
                 )?;
             }
         }
@@ -1005,7 +1197,13 @@ impl AircraftPass {
                 plume_started = true;
             }
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
-            let r = 0.36 * (0.85 + 0.15 * ab);
+            // Hinged petals open wider than the scaled nozzles of the others.
+            let throat = if hinged {
+                0.30 + 0.12 * inst.anim.nozzle_open.clamp(0.0, 1.0)
+            } else {
+                0.36
+            };
+            let r = throat * (0.85 + 0.15 * ab);
             let len = 1.4 + 4.2 * ab;
             self.plume_prog.set_f32(&self.plume_u_intensity, ab);
             for &anchor in &aircraft.afterburner_anchors {
@@ -1023,21 +1221,84 @@ impl AircraftPass {
 
         Ok(())
     }
+
+    /// Blends the canopies of hinged aircraft over the finished sky and
+    /// clouds, farthest first. Call after [`AircraftPass::draw_external`],
+    /// which chose the LODs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_glass(
+        &self,
+        gl: &Gl,
+        aircraft: &AircraftGpu,
+        instances: &[AircraftInstance],
+        view: &SkyView,
+        palette: &SkyPalette,
+        ground_linear: [f32; 3],
+        view_proj: Mat4,
+        sky_cube: &CubeTarget,
+    ) -> Result<(), GlError> {
+        let Some(rig) = &aircraft.rig else {
+            return Ok(());
+        };
+        let mut order: Vec<usize> = (0..instances.len()).collect();
+        order.sort_by(|&a, &b| {
+            let d = |i: usize| instances[i].position_rel_m.length_squared();
+            d(b).total_cmp(&d(a))
+        });
+        let g = &self.rig_glass;
+        let mut started = false;
+        for i in order {
+            let inst = &instances[i];
+            let lod = inst
+                .forced_lod
+                .unwrap_or_else(|| self.lod_memory.get(i).copied().unwrap_or(0));
+            let Some(mesh) = rig.mesh(lod, true) else {
+                continue;
+            };
+            if lod >= 3 {
+                continue;
+            }
+            if !started {
+                g.program.bind();
+                g.program
+                    .set_mat4(&g.u_view_proj, &view_proj.to_cols_array());
+                g.program.set_i32(&g.u_sky_cube, 2);
+                g.atmo.apply(&g.program, view, palette, ground_linear);
+                sky_cube.bind(2)?;
+                gl.set_blend(BlendMode::Alpha);
+                gl.set_depth(DepthMode::TestOnly);
+                gl.set_cull(CullMode::None);
+                started = true;
+            }
+            let model = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
+            g.program.set_mat4(&g.u_model, &model.to_cols_array());
+            g.program.set_mat3(
+                &g.u_normal_matrix,
+                &Mat3::from_quat(inst.rotation).to_cols_array(),
+            );
+            g.program
+                .set_vec4_array(&g.u_bones, &rig.rig.pose(&inst.anim).rows());
+            let tint = mesh
+                .material
+                .and_then(|m| aircraft.materials.get(m))
+                .map_or([0.0, 0.0, 0.0, 0.2], |m| m.base_color_factor);
+            g.program.set_vec4(&g.u_base_color_factor, tint);
+            gl.draw_indexed_triangles(&mesh.vao, 0, mesh.index_count)?;
+        }
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_prim_with_material(
+fn draw_with_material(
     gl: &Gl,
     use_potato: bool,
     pbr: &PbrProgram,
     potato: &PotatoProgram,
-    prim: &GpuPrimitive,
+    (vao, index_count): (&VertexArray, usize),
     model: Mat4,
     mat: Option<&MaterialData>,
     images: &[Texture2d],
-    override_tex: Option<&Texture2d>,
-    emissive_tint: [f32; 3],
-    emissive_mode: bool,
 ) -> Result<(), GlError> {
     let normal_mat = Mat3::from_mat4(model).inverse().transpose();
     let double_sided = mat.is_none_or(|m| m.double_sided);
@@ -1048,10 +1309,9 @@ fn draw_prim_with_material(
     });
 
     let base_color = mat.map_or([1.0; 4], |m| m.base_color_factor);
-    let base_tex = override_tex.or_else(|| {
-        mat.and_then(|m| m.base_color_tex)
-            .and_then(|i| images.get(i))
-    });
+    let base_tex = mat
+        .and_then(|m| m.base_color_tex)
+        .and_then(|i| images.get(i));
     let orm_tex = mat.and_then(|m| m.orm_tex).and_then(|i| images.get(i));
 
     if let Some(tex) = base_tex {
@@ -1075,13 +1335,6 @@ fn draw_prim_with_material(
         potato
             .program
             .set_f32(&potato.u_two_sided, if double_sided { 1.0 } else { 0.0 });
-        potato.program.set_f32(
-            &potato.u_emissive_mode,
-            if emissive_mode { 1.0 } else { 0.0 },
-        );
-        potato
-            .program
-            .set_vec3(&potato.u_emissive_tint, emissive_tint);
     } else {
         if let Some(orm) = orm_tex {
             orm.bind(1)?;
@@ -1108,12 +1361,9 @@ fn draw_prim_with_material(
         );
         pbr.program
             .set_f32(&pbr.u_two_sided, if double_sided { 1.0 } else { 0.0 });
-        pbr.program
-            .set_f32(&pbr.u_emissive_mode, if emissive_mode { 1.0 } else { 0.0 });
-        pbr.program.set_vec3(&pbr.u_emissive_tint, emissive_tint);
     }
 
-    gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)
+    gl.draw_indexed_triangles(vao, 0, index_count)
 }
 
 fn build_plume_mesh(gl: &Gl) -> Result<PlumeMesh, GlError> {

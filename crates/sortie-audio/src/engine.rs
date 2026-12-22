@@ -3,6 +3,7 @@
 use sdl2::Sdl;
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 
+use crate::music::{MusicStatus, MusicVoice, StereoPcm};
 use crate::synth::{self, SAMPLE_RATE, SoundBuffer};
 
 /// AIM-9 seeker audio mode requested by the simulation.
@@ -121,6 +122,7 @@ pub struct FighterMixer {
     warning_sfx: SoundBuffer,
     one_shots: Vec<OneShotVoice>,
     warning_cooldown_s: f32,
+    music: MusicVoice,
 }
 
 impl std::fmt::Debug for FighterMixer {
@@ -151,11 +153,16 @@ impl FighterMixer {
             warning_sfx: synth::synth_warning_beep(),
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
             warning_cooldown_s: 0.0,
+            music: MusicVoice::default(),
         }
     }
 
     /// Updates target loop gains/rates and triggers one-shot effects for one game frame.
     pub fn apply_frame(&mut self, input: &AudioFrameInput, dt_s: f32) {
+        // Music gives way to sounds the pilot must hear. It plays on in menus.
+        self.music.set_ducked(
+            !input.paused && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
+        );
         if input.paused {
             self.engine.target_gain = 0.0;
             self.afterburner.target_gain = 0.0;
@@ -263,13 +270,22 @@ impl FighterMixer {
                 }
             }
 
-            // Gentle soft limiter prevents harsh clipping during simultaneous explosions + Vulcan.
-            let limited = (sum * 0.85).tanh();
-            for sample in frame.iter_mut() {
-                *sample = limited;
+            // Flight sounds are mono; music keeps its stereo image.
+            let music = self.music.next_frame(self.out_rate, smooth_alpha);
+            if let [mono] = frame {
+                *mono = limit(sum + 0.5 * (music[0] + music[1]));
+            } else {
+                for (c, sample) in frame.iter_mut().enumerate() {
+                    *sample = limit(sum + music[c % 2]);
+                }
             }
         }
     }
+}
+
+/// Gentle soft limiter prevents harsh clipping during simultaneous explosions + Vulcan.
+fn limit(sum: f32) -> f32 {
+    (sum * 0.85).tanh()
 }
 
 impl AudioCallback for FighterMixer {
@@ -348,6 +364,35 @@ impl AudioEngine {
         };
         let mut guard = dev.lock();
         guard.apply_frame(input, dt_s);
+    }
+
+    /// Replaces the music track, starting at its beginning; `None` unloads it.
+    pub fn set_music_track(&mut self, track: Option<StereoPcm>) {
+        if let Some(dev) = &mut self.device {
+            // The lock ends with this statement, so the old track (tens of
+            // megabytes) is freed without holding up the audio callback.
+            let old = dev.lock().music.replace(track);
+            drop(old);
+        }
+    }
+
+    /// Plays or pauses the music. `volume` is 0..=1, `speed` 1 is normal.
+    pub fn set_music(&mut self, playing: bool, volume: f32, speed: f32) {
+        if let Some(dev) = &mut self.device {
+            dev.lock().music.set(playing, volume, speed);
+        }
+    }
+
+    /// Moves the music back to the start of the track.
+    pub fn restart_music(&mut self) {
+        if let Some(dev) = &mut self.device {
+            dev.lock().music.restart();
+        }
+    }
+
+    /// Position in the loaded music track, if there is one.
+    pub fn music_status(&mut self) -> Option<MusicStatus> {
+        self.device.as_mut()?.lock().music.status()
     }
 }
 

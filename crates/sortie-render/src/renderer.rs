@@ -371,6 +371,20 @@ impl Renderer {
         {
             clouds.draw(&self.gl, scene, view_proj, self.tier)?;
         }
+        if !scene.aircraft.is_empty()
+            && let Some(ac) = &self.hero_aircraft
+        {
+            self.aircraft_pass.draw_glass(
+                &self.gl,
+                ac,
+                &scene.aircraft,
+                &scene.view,
+                &scene.palette,
+                plain_albedo,
+                view_proj,
+                &self.sky_cube,
+            )?;
+        }
         self.effects.draw(
             &self.gl,
             &scene.effects,

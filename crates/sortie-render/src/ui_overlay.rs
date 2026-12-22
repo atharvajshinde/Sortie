@@ -88,6 +88,8 @@ pub struct UiOverlay {
     pub panel: Option<UiPanel>,
     /// Optional non-blocking objective / message banner.
     pub banner: Option<UiBanner>,
+    /// Optional one-line notice at the top right (e.g. the music track).
+    pub toast: Option<String>,
 }
 
 /// Draws `ui` into `overlay` in the same batched draw call as HUD/profiler,
@@ -96,6 +98,9 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
     let mut painter = crate::ui::Painter::new(overlay, width, height);
     if let Some(banner) = &ui.banner {
         crate::ui::draw_banner(&mut painter, width, banner);
+    }
+    if let Some(toast) = &ui.toast {
+        crate::ui::draw_toast(&mut painter, width, toast);
     }
     if let Some(panel) = &ui.panel {
         crate::ui::draw_panel(&mut painter, width, height, panel);

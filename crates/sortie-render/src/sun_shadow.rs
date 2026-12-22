@@ -13,9 +13,10 @@ use sortie_gl::{
     Texture2d, Uniform, Viewport,
 };
 
-use crate::aircraft::{AIRCRAFT_ATTRIBUTES, AircraftGpu};
+use crate::aircraft::{AIRCRAFT_ATTRIBUTES, AircraftGpu, AircraftInstance, RIG_ATTRIBUTES};
 use crate::atmosphere::QualityTier;
 use crate::scene::Scene;
+use crate::shaders;
 
 const VERT: &str = include_str!("../../../data/shaders/ac_shadow.vert");
 const FRAG: &str = include_str!("../../../data/shaders/ac_shadow.frag");
@@ -52,6 +53,10 @@ pub struct AircraftShadow {
     program: Program,
     u_light: Uniform,
     u_model: Uniform,
+    rig_program: Program,
+    rig_light: Uniform,
+    rig_model: Uniform,
+    rig_bones: Uniform,
     target: RenderTarget,
     frame: Option<ShadowFrame>,
     self_map: DepthTarget,
@@ -68,7 +73,18 @@ impl AircraftShadow {
             attributes: AIRCRAFT_ATTRIBUTES,
             fragment_output: "frag_color",
         })?;
+        let rig_program = gl.create_program(&ProgramDesc {
+            label: "aircraft-shadow-mask-rig",
+            vertex: &format!("{}{VERT}", shaders::BONES_VERT),
+            fragment: FRAG,
+            attributes: RIG_ATTRIBUTES,
+            fragment_output: "frag_color",
+        })?;
         Ok(Self {
+            rig_light: rig_program.uniform("u_light"),
+            rig_model: rig_program.uniform("u_model"),
+            rig_bones: rig_program.uniform("u_bones"),
+            rig_program,
             u_light: program.uniform("u_light"),
             u_model: program.uniform("u_model"),
             program,
@@ -117,14 +133,7 @@ impl AircraftShadow {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::Disabled);
         gl.set_cull(CullMode::None);
-        self.program.bind();
-        self.program.set_mat4(&self.u_light, &light.to_cols_array());
-        let root = Mat4::from_rotation_translation(inst.rotation, center);
-        for (prim, node) in aircraft.posed_primitives(CASTER_LOD, &inst.anim) {
-            self.program
-                .set_mat4(&self.u_model, &(root * node).to_cols_array());
-            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
-        }
+        self.draw_caster(gl, aircraft, CASTER_LOD, inst, light)?;
         gl.restore_target(output);
         self.frame = Some(ShadowFrame {
             light,
@@ -159,20 +168,41 @@ impl AircraftShadow {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::None);
-        self.program.bind();
-        self.program.set_mat4(&self.u_light, &light.to_cols_array());
-        let root = Mat4::from_rotation_translation(inst.rotation, center);
-        for (prim, node) in aircraft.posed_primitives(0, &inst.anim) {
-            self.program
-                .set_mat4(&self.u_model, &(root * node).to_cols_array());
-            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
-        }
+        self.draw_caster(gl, aircraft, 0, inst, light)?;
         gl.restore_target(output);
         self.self_frame = Some(ShadowFrame {
             light,
             center_rel_m: center,
             radius_m: RADIUS_M,
         });
+        Ok(())
+    }
+
+    /// Draws one posed aircraft from the sun. Clear canopies cast nothing.
+    fn draw_caster(
+        &self,
+        gl: &Gl,
+        aircraft: &AircraftGpu,
+        lod: usize,
+        inst: &AircraftInstance,
+        light: Mat4,
+    ) -> Result<(), GlError> {
+        let root = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
+        if let Some(pose) = aircraft.pose(&inst.anim) {
+            let p = &self.rig_program;
+            p.bind();
+            p.set_mat4(&self.rig_light, &light.to_cols_array());
+            p.set_mat4(&self.rig_model, &root.to_cols_array());
+            p.set_vec4_array(&self.rig_bones, &pose.rows());
+            return aircraft.draw_rig_opaque(gl, lod);
+        }
+        self.program.bind();
+        self.program.set_mat4(&self.u_light, &light.to_cols_array());
+        for (prim, node) in aircraft.posed_primitives(lod, &inst.anim) {
+            self.program
+                .set_mat4(&self.u_model, &(root * node).to_cols_array());
+            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
+        }
         Ok(())
     }
 

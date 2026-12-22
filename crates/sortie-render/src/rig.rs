@@ -1,0 +1,464 @@
+//! Hinged external aircraft rig (`PLAN.md §6.2`, D-172).
+//!
+//! A model that contains the empty `rig_hinged` promises that every moving
+//! node has its origin on its hinge and its local `+X` along the hinge line.
+//! The other end of a two-position part (stowed gear, closed door, open
+//! canopy) is an empty named `<node>_alt`. All parts of such a model are
+//! drawn in one call: each vertex carries the index of its bone, and
+//! [`Rig::pose`] computes the bone matrices for an [`AircraftAnim`].
+
+use std::f32::consts::FRAC_PI_2;
+
+use glam::{Mat4, Quat, Vec3, Vec4};
+use sortie_assets::{AlphaMode, MeshVertex, ModelAsset};
+
+use crate::aircraft::AircraftAnim;
+
+/// Most bones a rig may have; `BONES` in `data/shaders/aircraft.vert`.
+/// Three `vec4` each keep the vertex uniforms under the 256 of GLES 3.0.
+pub const MAX_BONES: usize = 56;
+
+/// Name of the empty that marks a model built for this rig.
+const MARKER: &str = "rig_hinged";
+
+/// Part of the gear cycle in which the doors move.
+const DOOR_PHASE: (f32, f32) = (0.0, 0.25);
+/// Part in which the legs move. The simulation takes ground load above 0.85.
+const LEG_PHASE: (f32, f32) = (0.25, 0.85);
+
+/// Left main, right main or nose gear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leg {
+    Nose,
+    MainL,
+    MainR,
+}
+
+impl Leg {
+    fn of(name: &str) -> Option<Self> {
+        if name.contains("nose") {
+            Some(Self::Nose)
+        } else if name.contains("main_L") {
+            Some(Self::MainL)
+        } else if name.contains("main_R") {
+            Some(Self::MainR)
+        } else {
+            None
+        }
+    }
+
+    fn deploy(self, a: &AircraftAnim) -> f32 {
+        match self {
+            Self::Nose => a.gear_nose_deploy,
+            Self::MainL => a.gear_main_l_deploy,
+            Self::MainR => a.gear_main_r_deploy,
+        }
+    }
+
+    fn compress_m(self, a: &AircraftAnim) -> f32 {
+        match self {
+            Self::Nose => a.gear_nose_compress_m,
+            Self::MainL => a.gear_main_l_compress_m,
+            Self::MainR => a.gear_main_r_compress_m,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Motion {
+    Fixed,
+    FlaperonL,
+    FlaperonR,
+    LefL,
+    LefR,
+    StabilatorL,
+    StabilatorR,
+    Rudder,
+    AirbrakeL,
+    AirbrakeR,
+    Canopy,
+    Petal,
+    Tailhook,
+    /// First and second missile to leave the rails.
+    Missile(u8),
+    Door(Leg),
+    /// Leg or axle that swings between its two poses.
+    Swing(Leg),
+    /// Sliding piston; `lift` is slide per metre of vertical wheel travel.
+    Oleo {
+        leg: Leg,
+        lift: f32,
+    },
+    Steer,
+    Wheel {
+        leg: Leg,
+        radius_m: f32,
+    },
+    /// Brace that keeps pointing at, and reaching to, the node `aim`.
+    Brace {
+        leg: Leg,
+        aim: usize,
+        length_m: f32,
+    },
+    /// Two arms that meet at a knee; placed after everything else.
+    Link(Leg),
+}
+
+#[derive(Debug, Clone)]
+struct RigNode {
+    parent: Option<usize>,
+    rest: (Vec3, Quat),
+    alt: Option<(Vec3, Quat)>,
+    motion: Motion,
+    bone: Option<u8>,
+}
+
+/// Torque-link pair between a leg and its piston.
+#[derive(Debug, Clone, Copy)]
+struct Links {
+    upper: usize,
+    lower: usize,
+    len_upper_m: f32,
+    len_lower_m: f32,
+    /// Direction, in the upper arm's parent frame, to which the knee bends.
+    bend: Vec3,
+}
+
+/// Animation skeleton shared by every LOD of one aircraft type.
+#[derive(Debug, Clone)]
+pub struct Rig {
+    nodes: Vec<RigNode>,
+    /// Node indices with parents before children.
+    order: Vec<usize>,
+    links: Vec<Links>,
+    bones: usize,
+}
+
+/// Bone matrices of one posed aircraft, in model space.
+#[derive(Debug, Clone)]
+pub struct Pose {
+    bones: Vec<Mat4>,
+}
+
+impl Pose {
+    /// Rows of the affine matrices, as the shaders take them.
+    pub fn rows(&self) -> Vec<[f32; 4]> {
+        let mut out = Vec::with_capacity(self.bones.len() * 3);
+        for m in &self.bones {
+            let t = m.transpose();
+            out.extend([
+                t.x_axis.to_array(),
+                t.y_axis.to_array(),
+                t.z_axis.to_array(),
+            ]);
+        }
+        out
+    }
+}
+
+/// Merged geometry of one LOD.
+#[derive(Debug, Default)]
+pub struct Skinned {
+    /// Vertices with the bone of each.
+    pub vertices: Vec<(MeshVertex, u8)>,
+    /// Triangle list.
+    pub indices: Vec<u32>,
+    /// Material shared by the whole mesh.
+    pub material: Option<usize>,
+}
+
+fn smoothstep(range: (f32, f32), x: f32) -> f32 {
+    let t = ((x - range.0) / (range.1 - range.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
+    let name = model.nodes[idx].name.as_str();
+    let world = model.rest_world_matrix(idx);
+    match name {
+        "flaperon_L" => return Motion::FlaperonL,
+        "flaperon_R" => return Motion::FlaperonR,
+        "lef_L" => return Motion::LefL,
+        "lef_R" => return Motion::LefR,
+        "stabilator_L" => return Motion::StabilatorL,
+        "stabilator_R" => return Motion::StabilatorR,
+        "rudder" => return Motion::Rudder,
+        "airbrake_upper_L" | "airbrake_lower_L" => return Motion::AirbrakeL,
+        "airbrake_upper_R" | "airbrake_lower_R" => return Motion::AirbrakeR,
+        "canopy" => return Motion::Canopy,
+        "tailhook" => return Motion::Tailhook,
+        // The simulation fires the starboard rail first.
+        "missile_tip_R" => return Motion::Missile(1),
+        "missile_tip_L" => return Motion::Missile(2),
+        "gear_nose_steer" => return Motion::Steer,
+        _ => {}
+    }
+    if name.starts_with("nozzle_petal_") {
+        return Motion::Petal;
+    }
+    let Some(leg) = Leg::of(name).filter(|_| name.starts_with("gear_")) else {
+        return Motion::Fixed;
+    };
+    if name.starts_with("gear_door_") {
+        Motion::Door(leg)
+    } else if name.ends_with("_oleo") {
+        let up = world.transform_vector3(Vec3::Y).normalize().y;
+        Motion::Oleo {
+            leg,
+            lift: 1.0 / up.max(0.3),
+        }
+    } else if name.ends_with("_wheel") {
+        let radius_m = model.nodes[idx]
+            .primitives
+            .iter()
+            .flat_map(|p| &p.vertices)
+            .map(|v| v.position[1].hypot(v.position[2]))
+            .fold(0.0, f32::max);
+        Motion::Wheel {
+            leg,
+            radius_m: radius_m.max(0.05),
+        }
+    } else if name.ends_with("_brace") || name.ends_with("_strut") {
+        match model.find_node(&format!("{name}_aim")) {
+            Some(aim) => {
+                let to = model.rest_world_matrix(aim).w_axis - world.w_axis;
+                Motion::Brace {
+                    leg,
+                    aim,
+                    length_m: to.truncate().length().max(1e-3),
+                }
+            }
+            None => Motion::Fixed,
+        }
+    } else if name.ends_with("_link_a") || name.ends_with("_link_b") {
+        Motion::Link(leg)
+    } else if name.ends_with("_aim") || name.ends_with("_knee") || name.ends_with("_alt") {
+        Motion::Fixed
+    } else {
+        Motion::Swing(leg)
+    }
+}
+
+impl Rig {
+    /// Reads the skeleton of `model`, or `None` for a model without the
+    /// marker (or with more parts than the shaders can take).
+    pub fn from_model(model: &ModelAsset) -> Option<Self> {
+        model.find_node(MARKER)?;
+        let mut nodes: Vec<RigNode> = model
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| RigNode {
+                parent: n.parent,
+                rest: (n.local_translation, n.local_rotation),
+                alt: model
+                    .find_node(&format!("{}_alt", n.name))
+                    .map(|a| &model.nodes[a])
+                    .map(|a| (a.local_translation, a.local_rotation)),
+                motion: motion_of(model, i),
+                bone: None,
+            })
+            .collect();
+        let mut bones = 0usize;
+        for (node, src) in nodes.iter_mut().zip(&model.nodes) {
+            if !src.primitives.is_empty() {
+                node.bone = u8::try_from(bones).ok();
+                bones += 1;
+            }
+        }
+        if bones > MAX_BONES {
+            tracing::error!("aircraft rig has {bones} parts, limit {MAX_BONES}");
+            return None;
+        }
+        let mut order = Vec::with_capacity(nodes.len());
+        let mut stack: Vec<usize> = (0..nodes.len())
+            .filter(|&i| nodes[i].parent.is_none())
+            .collect();
+        while let Some(i) = stack.pop() {
+            order.push(i);
+            stack.extend(&model.nodes[i].children);
+        }
+        let mut links = Vec::new();
+        for prefix in ["gear_nose", "gear_main_L", "gear_main_R"] {
+            let find = |s: &str| model.find_node(&format!("{prefix}_{s}"));
+            if let (Some(upper), Some(lower), Some(knee)) =
+                (find("link_a"), find("link_b"), find("knee"))
+            {
+                let at = |i: usize| model.rest_world_matrix(i).w_axis.truncate();
+                let (a, b, k) = (at(upper), at(lower), at(knee));
+                let u = (b - a).normalize_or_zero();
+                let side = (k - a) - u * (k - a).dot(u);
+                let parent = model.nodes[upper]
+                    .parent
+                    .map_or(Mat4::IDENTITY, |p| model.rest_world_matrix(p));
+                links.push(Links {
+                    upper,
+                    lower,
+                    len_upper_m: a.distance(k),
+                    len_lower_m: b.distance(k),
+                    bend: parent
+                        .inverse()
+                        .transform_vector3(side)
+                        .normalize_or_zero(),
+                });
+            }
+        }
+        Some(Self {
+            nodes,
+            order,
+            links,
+            bones,
+        })
+    }
+
+    /// Merges a LOD of the model this rig came from into an opaque and a
+    /// glass mesh. LODs share the node table, so bone numbers carry over.
+    pub fn skin(&self, model: &ModelAsset) -> [Skinned; 2] {
+        let mut out = [Skinned::default(), Skinned::default()];
+        for (node, src) in self.nodes.iter().zip(&model.nodes) {
+            let Some(bone) = node.bone else { continue };
+            for prim in &src.primitives {
+                let blend = prim
+                    .material
+                    .and_then(|m| model.materials.get(m))
+                    .is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
+                let dst = &mut out[usize::from(blend)];
+                let base = dst.vertices.len() as u32;
+                dst.material = prim.material;
+                dst.vertices
+                    .extend(prim.vertices.iter().map(|v| (*v, bone)));
+                dst.indices.extend(prim.indices.iter().map(|i| base + i));
+            }
+        }
+        out
+    }
+
+    /// Bone matrices for `anim`. Hidden parts collapse to a point.
+    pub fn pose(&self, anim: &AircraftAnim) -> Pose {
+        let world = self.worlds(anim);
+        let mut bones = vec![Mat4::ZERO; self.bones];
+        for (node, m) in self.nodes.iter().zip(&world) {
+            if let Some(b) = node.bone
+                && !hidden(node.motion, anim)
+            {
+                bones[usize::from(b)] = *m;
+            }
+        }
+        Pose { bones }
+    }
+
+    fn worlds(&self, anim: &AircraftAnim) -> Vec<Mat4> {
+        let mut world = vec![Mat4::IDENTITY; self.nodes.len()];
+        for &i in &self.order {
+            let n = &self.nodes[i];
+            let parent = n.parent.map_or(Mat4::IDENTITY, |p| world[p]);
+            world[i] = parent * local_matrix(n, anim);
+        }
+        // Braces and links depend on nodes placed above.
+        for (i, n) in self.nodes.iter().enumerate() {
+            if let Motion::Brace { aim, length_m, .. } = n.motion {
+                let to = (world[aim].w_axis - world[i].w_axis).truncate();
+                let stretch = Vec3::new(1.0, 1.0, to.length() / length_m);
+                world[i] = aim_z(world[i], to) * Mat4::from_scale(stretch);
+            }
+        }
+        for l in &self.links {
+            let a = world[l.upper].w_axis.truncate();
+            let b = world[l.lower].w_axis.truncate();
+            let parent = self.nodes[l.upper]
+                .parent
+                .map_or(Mat4::IDENTITY, |p| world[p]);
+            let knee = knee_point(
+                a,
+                b,
+                l.len_upper_m,
+                l.len_lower_m,
+                parent.transform_vector3(l.bend),
+            );
+            world[l.upper] = aim_z(world[l.upper], knee - a);
+            world[l.lower] = aim_z(world[l.lower], knee - b);
+        }
+        world
+    }
+}
+
+/// Where two arms of lengths `la` and `lb` from `a` and `b` meet, bent
+/// towards `bend`.
+fn knee_point(a: Vec3, b: Vec3, la: f32, lb: f32, bend: Vec3) -> Vec3 {
+    let d = a.distance(b).max(1e-4);
+    let u = (b - a) / d;
+    let along = (la * la - lb * lb + d * d) / (2.0 * d);
+    let out = (la * la - along * along).max(0.0).sqrt();
+    a + u * along + (bend - u * bend.dot(u)).normalize_or_zero() * out
+}
+
+/// Turns `m` about its origin so its local `+Z` points along `to`.
+fn aim_z(m: Mat4, to: Vec3) -> Mat4 {
+    let from = m.z_axis.truncate().normalize_or_zero();
+    let to = to.normalize_or_zero();
+    if from == Vec3::ZERO || to == Vec3::ZERO {
+        return m;
+    }
+    let origin = m.w_axis;
+    let mut out = Mat4::from_quat(Quat::from_rotation_arc(from, to))
+        * Mat4::from_cols(m.x_axis, m.y_axis, m.z_axis, Vec4::W);
+    out.w_axis = origin;
+    out
+}
+
+fn hidden(motion: Motion, a: &AircraftAnim) -> bool {
+    match motion {
+        Motion::Missile(n) => a.missiles_fired >= n,
+        Motion::Swing(leg)
+        | Motion::Oleo { leg, .. }
+        | Motion::Wheel { leg, .. }
+        | Motion::Brace { leg, .. }
+        | Motion::Link(leg) => leg.deploy(a) <= 0.001,
+        Motion::Steer => a.gear_nose_deploy <= 0.001,
+        _ => false,
+    }
+}
+
+fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
+    let (t, r) = n.rest;
+    let turned = |angle: f32| Mat4::from_rotation_translation(r * Quat::from_rotation_x(angle), t);
+    let between = |k: f32| match n.alt {
+        Some((t1, r1)) => Mat4::from_rotation_translation(r.slerp(r1, k), t.lerp(t1, k)),
+        None => Mat4::from_rotation_translation(r, t),
+    };
+    // A positive turn about a hinge pointing to port raises the trailing
+    // edge and lowers the leading edge.
+    match n.motion {
+        Motion::Fixed | Motion::Brace { .. } | Motion::Link(_) | Motion::Missile(_) => turned(0.0),
+        Motion::FlaperonL => turned(-a.flaperon_l_rad),
+        Motion::FlaperonR => turned(-a.flaperon_r_rad),
+        Motion::LefL => turned(a.lef_l_rad),
+        Motion::LefR => turned(a.lef_r_rad),
+        Motion::StabilatorL => turned(-a.stabilator_l_rad),
+        Motion::StabilatorR => turned(-a.stabilator_r_rad),
+        // The rudder's hinge points up.
+        Motion::Rudder => turned(-a.rudder_rad),
+        // The quoted opening is the angle between the two petals.
+        Motion::AirbrakeL => turned(0.5 * a.airbrake_l_rad),
+        Motion::AirbrakeR => turned(0.5 * a.airbrake_r_rad),
+        Motion::Canopy => between(a.canopy_open.clamp(0.0, 1.0)),
+        Motion::Petal => between(a.nozzle_open.clamp(0.0, 1.0)),
+        Motion::Tailhook => between(a.tailhook_deploy.clamp(0.0, 1.0)),
+        Motion::Door(leg) => between(1.0 - smoothstep(DOOR_PHASE, leg.deploy(a))),
+        Motion::Swing(leg) => between(1.0 - smoothstep(LEG_PHASE, leg.deploy(a))),
+        Motion::Oleo { leg, lift } => {
+            let up = r * Vec3::Y * (leg.compress_m(a).max(0.0) * lift);
+            Mat4::from_rotation_translation(r, t + up)
+        }
+        Motion::Steer => {
+            // The wheel turns flat as the leg swings aft.
+            let down = smoothstep(LEG_PHASE, a.gear_nose_deploy);
+            let yaw = -a.gear_nose_steer_rad * down + (1.0 - down) * FRAC_PI_2;
+            Mat4::from_rotation_translation(r * Quat::from_rotation_y(yaw), t)
+        }
+        Motion::Wheel { radius_m, .. } => turned(a.wheel_travel_m / radius_m),
+    }
+}
+
+#[cfg(test)]
+mod tests;

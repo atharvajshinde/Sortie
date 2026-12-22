@@ -26,6 +26,18 @@ pub struct CockpitViewsArgs {
     pub test_picture: bool,
 }
 
+/// `jet-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JetViewsArgs {
+    pub render: RenderArgs,
+    pub tier: QualityTier,
+    /// Aircraft id, for example `f16c`.
+    pub aircraft: String,
+    pub lod: usize,
+    /// Pose and view names.
+    pub shots: Vec<(String, String)>,
+}
+
 /// `golden` options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoldenArgs {
@@ -104,6 +116,7 @@ pub enum Command {
     Terrain(TerrainArgs),
     Golden(GoldenArgs),
     CockpitViews(CockpitViewsArgs),
+    JetViews(JetViewsArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -125,6 +138,10 @@ Usage:
   sortie-tools cockpit-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--test-picture]      Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
+  sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
+                             [--lod 0-3] <POSE:VIEW>...
+                                                   Render an aircraft in named poses, for example
+                                                   gear-half:nose-gear (a wrong name lists them all)
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -197,6 +214,44 @@ where
                 aircraft,
                 test_picture,
             }))
+        }
+        "jet-views" => {
+            let (render, extra) = parse_render(&rest, "target/jet")?;
+            let mut out = JetViewsArgs {
+                render,
+                tier: QualityTier::High,
+                aircraft: "f16c".to_owned(),
+                lod: 0,
+                shots: Vec::new(),
+            };
+            let mut it = extra.into_iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--tier" => {
+                        let v = it.next().ok_or("--tier needs a value")?;
+                        out.tier = QualityTier::from_name(&v)
+                            .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
+                    }
+                    "--aircraft" => {
+                        out.aircraft = it.next().ok_or("--aircraft needs a value")?;
+                    }
+                    "--lod" => {
+                        let v = it.next().ok_or("--lod needs a value")?;
+                        out.lod = v
+                            .parse()
+                            .ok()
+                            .filter(|l| *l < 4)
+                            .ok_or_else(|| format!("--lod expects 0 to 3, got `{v}`"))?;
+                    }
+                    shot => {
+                        let (pose, view) = shot
+                            .split_once(':')
+                            .ok_or_else(|| format!("expected POSE:VIEW, got `{shot}`"))?;
+                        out.shots.push((pose.to_owned(), view.to_owned()));
+                    }
+                }
+            }
+            Ok(Command::JetViews(out))
         }
         "golden" => {
             let (render, extra) = parse_render(&rest, "target/golden")?;

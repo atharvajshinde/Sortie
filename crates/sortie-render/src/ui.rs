@@ -927,6 +927,26 @@ pub fn draw_banner(p: &mut Painter<'_>, width: u32, banner: &UiBanner) {
     }
 }
 
+/// Draws a one-line notice at the top right, sized to its text.
+pub fn draw_toast(p: &mut Painter<'_>, width: u32, text: &str) {
+    let m = p.m;
+    let u = m.unit;
+    let pad = 4.0 * u;
+    let text_w = p.overlay.text_width(Face::Ui, m.body, text).min(90.0 * u);
+    let w = (text_w + 2.0 * pad).ceil();
+    let h = (m.body * 1.45 + 3.0 * u).round();
+    let x = (width as f32 - 6.0 * u - w).round();
+    let r = Rect::new(x, (6.0 * u).round(), w, h);
+    p.panel(r);
+    p.label(
+        Rect::new(r.x + pad, r.y, text_w + 1.0, h),
+        Face::Ui,
+        m.body,
+        colors::TEXT,
+        text,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
