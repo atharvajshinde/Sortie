@@ -124,16 +124,23 @@ mod tests {
         let mut world = CombatWorld::without_player(spec, 4);
         let target_speed = 200.0;
         let shooter = AircraftState::airborne(
-            &world.spec,
+            &world.airframe.spec,
             DVec3::new(0.0, 0.0, -3_000.0),
             0.0,
             240.0,
             0.5,
             0.8,
         );
-        let gun = world.spawn_remote("A", true, shooter, Remote::Pilot(RemotePilot::default()));
+        let jet = world.airframe.clone();
+        let gun = world.spawn_remote(
+            jet.clone(),
+            "A",
+            true,
+            shooter,
+            Remote::Pilot(RemotePilot::default()),
+        );
         let target = AircraftState::airborne(
-            &world.spec,
+            &world.airframe.spec,
             // The pilot sees the same picture whatever the delay.
             DVec3::new(
                 400.0 + 240.0 * drawn * SIM_DT_S,
@@ -151,7 +158,7 @@ mod tests {
                 firing: false,
             })
         };
-        let prey = world.spawn_remote("B", false, target, puppet(target));
+        let prey = world.spawn_remote(jet, "B", false, target, puppet(target));
         let mut total = 0;
         for tick in 0..400 {
             let t = f64::from(tick) * SIM_DT_S;

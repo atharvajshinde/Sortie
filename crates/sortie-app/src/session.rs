@@ -1,6 +1,7 @@
 //! Live playable combat & flight session state, 120 Hz stepping and scene assembly.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
@@ -27,6 +28,7 @@ use sortie_script::{
 use sortie_sim::SIM_DT_S;
 use sortie_sim::ai::{AiPilot, AiSituation};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
+use sortie_sim::airframe::Airframe;
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
@@ -145,6 +147,8 @@ pub struct FlightSession {
     /// The flight so far. Demos and online games are not filmed: more than
     /// the pilot's inputs decides what happens in them.
     film: Option<Film>,
+    /// Kinds of jet the renderer has, in its order; the player's is first.
+    pub models: Vec<String>,
     /// A film flies this session instead of the player.
     pub projector: Option<Projector>,
 }
@@ -173,7 +177,7 @@ impl FlightSession {
         let render_pos = player_state.render_pos_m();
         let (_, _, fwd) = frames::sim_quat_to_render_basis(player_state.att);
         let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
-        let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
+        let world = CombatWorld::new(Airframe::new(spec, &stores_spec), player_state, 0x5047_16C0);
         let airfield = terrain.desc.airfields.first();
         let mut session = Self {
             pavements: sortie_net::host::pavements(terrain),
@@ -226,6 +230,7 @@ impl FlightSession {
             new_jet: false,
             server_hit: false,
             film: None,
+            models: Vec::new(),
             projector: None,
         };
         session.equip();
@@ -235,14 +240,13 @@ impl FlightSession {
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
         self.world.pavements.clone_from(&self.pavements);
-        self.world.rail_half_span_m = self.stores_spec.pair_pos_m.0;
         if self.online {
             self.equip_online();
             return;
         }
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
-        let spec = self.world.spec.clone();
+        let spec = self.world.airframe.spec.clone();
         let player = self.world.player_mut();
         player.aim9_count = aim9s;
         player.aim9_carried = aim9s;
@@ -286,7 +290,7 @@ impl FlightSession {
             return None;
         }
         let slot = self.stores.release(StoreKind::Mk82)?;
-        let spec = self.world.spec.clone();
+        let spec = self.world.airframe.spec.clone();
         self.stores.apply(&spec, &mut self.world.player_mut().state);
         Some(slot.pos_body_m)
     }
@@ -303,7 +307,7 @@ impl FlightSession {
         }
         if self.stores.count(StoreKind::Aim9m) > left {
             self.stores.limit(StoreKind::Aim9m, left);
-            let spec = self.world.spec.clone();
+            let spec = self.world.airframe.spec.clone();
             self.stores.apply(&spec, &mut self.world.player_mut().state);
         }
     }
@@ -338,7 +342,7 @@ impl FlightSession {
         let bandit_pos =
             p.pos_ned_m + fwd_ned * 620.0 + right_ned * 20.0 + DVec3::new(0.0, 0.0, -15.0);
         let bandit_state = AircraftState::airborne(
-            &self.world.spec,
+            &self.world.airframe.spec,
             bandit_pos,
             302f64.to_radians(),
             215.0,
@@ -364,7 +368,7 @@ impl FlightSession {
         let (fwd, right) = (p.att * DVec3::X, p.att * DVec3::Y);
         let heading = fwd.y.atan2(fwd.x);
         let bandit = AircraftState::airborne(
-            &self.world.spec,
+            &self.world.airframe.spec,
             p.pos_ned_m + fwd * 2200.0 + right * 700.0 + DVec3::new(0.0, 0.0, -150.0),
             heading + 200f64.to_radians(),
             230.0,
@@ -513,8 +517,7 @@ impl FlightSession {
         self.online = false;
         self.film = Some(Film::new(false));
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
-        let spec = self.world.spec.clone();
-        self.world = rt.build_world(spec, terrain);
+        self.world = rt.build_world(Arc::clone(&self.world.airframe), terrain);
         if let Some(id) = &entry.desc.loadout {
             match self.stores_spec.find(id) {
                 Some(i) => self.loadout = i,
@@ -620,7 +623,7 @@ impl FlightSession {
             || !st.engine.running
             || st.engine.health < 0.35
             || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
-            || st.fuel_kg < self.world.spec.mass.max_internal_fuel_kg * 0.15;
+            || st.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
         let seeker_mode = match self.seeker_tone {
             SeekerTone::Silent => SeekerAudioMode::Silent,
             SeekerTone::Growl => SeekerAudioMode::Growl,
@@ -656,9 +659,9 @@ impl FlightSession {
     /// Resets the session to the map's airborne start.
     pub fn reset_airborne(&mut self, terrain: &Terrain) {
         self.film = (!self.online).then(|| Film::new(false));
-        let spec = self.world.spec.clone();
-        let st = spawn_airborne(&spec, terrain);
-        self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        let airframe = Arc::clone(&self.world.airframe);
+        let st = spawn_airborne(&airframe.spec, terrain);
+        self.world = CombatWorld::new(airframe, st, 0x5047_16C0);
         self.equip();
         self.inputs = ControlInputs {
             throttle: 0.78,
@@ -674,9 +677,9 @@ impl FlightSession {
     /// Resets the session to the map's runway.
     pub fn reset_runway(&mut self, terrain: &Terrain) {
         self.film = (!self.online).then(|| Film::new(true));
-        let spec = self.world.spec.clone();
-        let st = spawn_on_airfield(&spec, terrain);
-        self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        let airframe = Arc::clone(&self.world.airframe);
+        let st = spawn_on_airfield(&airframe.spec, terrain);
+        self.world = CombatWorld::new(airframe, st, 0x5047_16C0);
         self.equip();
         self.inputs = ControlInputs {
             throttle: 0.0,
@@ -931,7 +934,7 @@ impl FlightSession {
             locked_target_id: self.locked_target_id,
         };
         self.steering.fly(
-            &self.world.spec,
+            &self.world.airframe.spec,
             &self.world.player().state,
             &mut self.inputs,
         );
@@ -1006,7 +1009,7 @@ impl FlightSession {
 
     /// The jets on the apron, on their wheels, near enough to matter.
     fn parked_instances(&self, cam_pos: DVec3) -> Vec<AircraftInstance> {
-        let spec = &self.world.spec;
+        let spec = &self.world.airframe.spec;
         // Struts pressed a little; the shadow comes with the scenery.
         const SQUAT_M: f64 = 0.06;
         let height_m = spec.gear.main_l.contact_body_m[2] - SQUAT_M;
@@ -1026,6 +1029,7 @@ impl FlightSession {
             };
             let att = frames::quat_from_euler_ned(jet.heading_rad, 0.0, 0.0);
             out.push(AircraftInstance {
+                model: 0,
                 position_rel_m: rel,
                 rotation: frames::sim_quat_to_render_gltf(att),
                 anim: AircraftAnim {
@@ -1076,7 +1080,7 @@ impl FlightSession {
         let jet_vel_render = frames::ned_to_render_vec(p_state.vel_ned_mps);
         let jet_rot = frames::sim_quat_to_render_gltf(p_state.att);
         let jet_basis = frames::sim_quat_to_render_basis(p_state.att);
-        let anim = to_render_anim(&p_state.animation_state(&self.world.spec), 0.0, 0);
+        let anim = to_render_anim(&p_state.animation_state(&self.world.airframe.spec), 0.0, 0);
 
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.note = self.note.map(|(n, s)| (n, s - dt_s)).filter(|n| n.1 > 0.0);
@@ -1392,7 +1396,7 @@ impl FlightSession {
         // Build complete WarningLamps & AvionicsState from real simulation state.
         let engine_fire = player.damage.on_fire;
         let engine_fail = !p_state.engine.running || p_state.engine.health < 0.35;
-        let fuel_low = p_state.fuel_kg < self.world.spec.mass.max_internal_fuel_kg * 0.15;
+        let fuel_low = p_state.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
         let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
         let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
         let master_caution = engine_fire
@@ -1464,7 +1468,7 @@ impl FlightSession {
                     AIM9_PER_JET.saturating_sub(ac.aim9_count)
                 };
                 let mut anim = to_render_anim(
-                    &ac.state.animation_state(&self.world.spec),
+                    &ac.state.animation_state(&ac.airframe.spec),
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
@@ -1475,12 +1479,14 @@ impl FlightSession {
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
                     anim.stores_gone = self.stores.gone_mask();
-                } else if !self.stores_spec.pair_in_model {
+                } else if !ac.airframe.pair_in_model {
                     // The first loadout is the bare pair of AIM-9Ms.
                     anim.loadout = 1;
                     anim.stores_gone = (1 << tips_empty) - 1;
                 }
+                let kind = &ac.airframe.spec.id;
                 list.push(AircraftInstance {
+                    model: self.models.iter().position(|m| m == kind).unwrap_or(0) as u8,
                     position_rel_m: rel,
                     rotation: frames::sim_quat_to_render_gltf(drawn.att),
                     anim,

@@ -18,6 +18,7 @@ pub mod aero;
 pub mod ai;
 pub mod aim;
 pub mod aircraft;
+pub mod airframe;
 pub mod animation;
 pub mod atmosphere;
 pub mod bombs;

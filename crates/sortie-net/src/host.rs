@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use sortie_sim::SIM_DT_S;
 use sortie_sim::SimError;
-use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::gear::Pavement;
 use sortie_terrain::{AirfieldDesc, Terrain, TerrainError};
 
+use crate::fleet::{self, Fleet};
 use crate::protocol::{MapInfo, content_hash};
 use crate::server::{Server, ServerConfig};
 use crate::transport::Udp;
@@ -60,11 +60,8 @@ const BYTES_PER_S: f64 = 40_000.0;
 /// differ would see another world.
 pub fn game_content(data: &Path, theatre: &str) -> Result<u64, HostError> {
     let map = data.join("terrain").join(theatre);
-    let mut files: Vec<PathBuf> = vec![
-        data.join("aircraft/f16c/aircraft.ron"),
-        map.join("terrain.ron"),
-        map.join("height.png"),
-    ];
+    let mut files: Vec<PathBuf> = fleet::files(data).collect();
+    files.extend([map.join("terrain.ron"), map.join("height.png")]);
     let outer = map.join("outer_height.png");
     if outer.is_file() {
         files.push(outer);
@@ -90,7 +87,7 @@ pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
 pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError> {
     let content = game_content(data, &options.map.theatre)?;
     let terrain = Terrain::load(&data.join("terrain").join(&options.map.theatre))?;
-    let spec = AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron"))?;
+    let fleet = Fleet::load(data)?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, options.port));
     let socket = Udp::bind(address).map_err(|source| HostError::Io {
         what: format!("opening UDP port {}", options.port),
@@ -108,7 +105,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         pavements: pavements(&terrain),
     };
     let ground = Box::new(move |x, z| terrain.height_at(x, z));
-    Ok(Server::new(config, spec, ground, socket))
+    Ok(Server::new(config, fleet, ground, socket))
 }
 
 /// How well a server keeps up.

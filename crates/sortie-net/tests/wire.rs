@@ -103,6 +103,7 @@ fn packets_and_messages_come_back_unchanged() {
             name: "Bo".to_owned(),
             side: Side::Red,
             aircraft: 900,
+            jet: 2,
             kills: 2,
             deaths: 1,
             ping_ms: 88,
@@ -140,7 +141,7 @@ fn packets_and_messages_come_back_unchanged() {
         assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     }
     for m in [
-        ClientMessage::Ready,
+        ClientMessage::Ready { jet: 1 },
         ClientMessage::Respawn,
         ClientMessage::Chat("hi".to_owned()),
     ] {
@@ -229,7 +230,7 @@ fn a_game_survives_damaged_packets() {
     let mut client = Client::join(end(3), at(2), "Ann", 0, 0.0);
     let mut middle = end(2);
     let start = AircraftState::airborne(&spec, DVec3::NEG_Z * 3_000.0, 0.0, 200.0, 0.5, 0.8);
-    let mut world = CombatWorld::new(spec, start, 1);
+    let mut world = CombatWorld::new(spec.clone(), start, 1);
     let mut rng = SplitMix64::new(8);
     for tick in 1..6_000 {
         let now = f64::from(tick) / 120.0;
@@ -250,7 +251,7 @@ fn a_game_survives_damaged_packets() {
         server.step(now);
         client.poll(now);
         if matches!(client.phase(), Phase::Loading(_)) {
-            client.loaded(&mut world, now);
+            client.loaded(&mut world, spec.clone(), now);
         }
         if *client.phase() == Phase::Playing {
             let hands_off = ControlInputs::default();

@@ -2,10 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use glam::DVec3;
 use mlua::{Function, Lua, StdLib, Table};
-use sortie_sim::aircraft::{AircraftSpec, AircraftState, START_FUEL_FRACTION};
+use sortie_sim::SimError;
+use sortie_sim::aircraft::{AircraftState, START_FUEL_FRACTION};
+use sortie_sim::airframe::Airframe;
 use sortie_sim::combat::{CombatWorld, PLAYER_ID};
 use sortie_sim::frames;
 use sortie_sim::ground::GroundTarget;
@@ -33,6 +36,9 @@ pub enum ScriptError {
         /// Parser error details.
         message: String,
     },
+    /// The mission names a jet that cannot be loaded.
+    #[error(transparent)]
+    Aircraft(#[from] SimError),
     /// Lua runtime or script execution error.
     #[error("Lua mission error in `{mission}`: {message}")]
     Lua {
@@ -87,6 +93,8 @@ pub struct MissionRuntime {
     /// Mission descriptor.
     pub desc: MissionDesc,
     lua: Lua,
+    /// Jets of other kinds than the player\'s, by folder.
+    airframes: BTreeMap<String, Arc<Airframe>>,
     /// Enemies of the groups that have appeared.
     members: BTreeMap<u32, Vec<u32>>,
     /// Friends that stay near the player.
@@ -144,6 +152,15 @@ impl MissionRuntime {
             })?;
         }
 
+        let hangar = mission_dir.join("../../aircraft");
+        let mut airframes = BTreeMap::new();
+        for id in desc.enemies.iter().filter_map(|e| e.aircraft.as_ref()) {
+            if !airframes.contains_key(id) {
+                let airframe = Airframe::load(&hangar.join(id))?;
+                airframes.insert(id.clone(), Arc::new(airframe));
+            }
+        }
+
         let initial = MissionUpdate {
             outcome: MissionOutcome::Active,
             objective: desc.title.clone(),
@@ -159,6 +176,7 @@ impl MissionRuntime {
         Ok(Self {
             desc,
             lua,
+            airframes,
             members: BTreeMap::new(),
             wingmen: Vec::new(),
             escorted: Vec::new(),
@@ -168,7 +186,13 @@ impl MissionRuntime {
     }
 
     /// Builds a fresh [`CombatWorld`] populated from this mission's descriptor.
-    pub fn build_world(&mut self, spec: AircraftSpec, terrain: &Terrain) -> CombatWorld {
+    pub fn build_world(
+        &mut self,
+        airframe: impl Into<Arc<Airframe>>,
+        terrain: &Terrain,
+    ) -> CombatWorld {
+        let airframe = airframe.into();
+        let spec = &airframe.spec;
         let runway_af = terrain.desc.airfields.first();
         let player_state = match self.desc.player_start {
             PlayerStart::Runway => {
@@ -178,14 +202,7 @@ impl MissionRuntime {
                     let fz = -hdg.cos();
                     let sx = af.center_x_m - fx * (af.length_m * 0.42);
                     let sz = af.center_z_m - fz * (af.length_m * 0.42);
-                    AircraftState::on_runway(
-                        &spec,
-                        sx,
-                        sz,
-                        af.elevation_m,
-                        hdg,
-                        START_FUEL_FRACTION,
-                    )
+                    AircraftState::on_runway(spec, sx, sz, af.elevation_m, hdg, START_FUEL_FRACTION)
                 } else {
                     let start = terrain.desc.free_flight;
                     let pos = frames::render_to_ned_pos(DVec3::new(
@@ -194,7 +211,7 @@ impl MissionRuntime {
                         start.z_m,
                     ));
                     AircraftState::airborne(
-                        &spec,
+                        spec,
                         pos,
                         start.heading_deg.to_radians(),
                         start.speed_mps,
@@ -212,7 +229,7 @@ impl MissionRuntime {
             } => {
                 let pos = frames::render_to_ned_pos(DVec3::new(render_x_m, altitude_m, render_z_m));
                 AircraftState::airborne(
-                    &spec,
+                    spec,
                     pos,
                     heading_deg.to_radians(),
                     speed_mps,
@@ -222,7 +239,7 @@ impl MissionRuntime {
             }
         };
 
-        let mut world = CombatWorld::new(spec, player_state, self.desc.seed);
+        let mut world = CombatWorld::new(airframe, player_state, self.desc.seed);
         world.ground_targets = self
             .desc
             .ground_targets
@@ -249,8 +266,10 @@ impl MissionRuntime {
         for e in self.desc.enemies.iter().filter(|e| e.group == group) {
             let pos_ned =
                 frames::render_to_ned_pos(DVec3::new(e.render_x_m, e.altitude_m, e.render_z_m));
+            let own = e.aircraft.as_ref().and_then(|id| self.airframes.get(id));
+            let airframe = Arc::clone(own.unwrap_or(&world.airframe));
             let st = AircraftState::airborne(
-                &world.spec,
+                &airframe.spec,
                 pos_ned,
                 e.heading_deg.to_radians(),
                 e.speed_mps,
@@ -260,7 +279,7 @@ impl MissionRuntime {
             let anchor = e.patrol_m.map_or(pos_ned, |(x, y, z)| {
                 frames::render_to_ned_pos(DVec3::new(x, y, z))
             });
-            let id = world.spawn_ai(&e.callsign, e.friendly, st, anchor);
+            let id = world.spawn_ai_in(airframe, &e.callsign, e.friendly, st, anchor);
             if let Some(ac) = world.aircraft.iter_mut().find(|a| a.id == id) {
                 ac.flares_left = e.flares;
                 ac.aim9_count = e.aim9_count;
@@ -495,6 +514,7 @@ impl MissionRuntime {
 mod tests {
     use super::*;
     use crate::desc::MissionKind;
+    use sortie_sim::aircraft::AircraftSpec;
 
     #[test]
     fn sandbox_blocks_os_and_io_libraries() {

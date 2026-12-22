@@ -55,6 +55,9 @@ pub const LOD_DIST_2_TO_1_IN_M: f32 = 500.0;
 pub const LOD_DIST_2_TO_3_OUT_M: f32 = 1650.0;
 pub const LOD_DIST_3_TO_2_IN_M: f32 = 1350.0;
 
+/// How much farther away others count as from Potato's cockpit.
+const THRIFTY_LOD_SCALE: f32 = 3.0;
+
 /// Selects external LOD index `0..=3` from camera distance with hysteresis.
 pub fn select_lod(distance_m: f32, prev_lod: Option<usize>) -> usize {
     match prev_lod {
@@ -158,6 +161,8 @@ pub struct AircraftAnim {
 /// One external aircraft placed in camera-relative render space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AircraftInstance {
+    /// Which loaded kind of jet it is: 0 is the player's.
+    pub model: u8,
     /// Aircraft CG position relative to the camera eye (Y up, metres).
     pub position_rel_m: Vec3,
     /// Orientation mapping canonical glTF (`+Z` forward, `+Y` up) into render world.
@@ -1055,9 +1060,10 @@ impl AircraftPass {
     pub fn draw_external(
         &mut self,
         gl: &Gl,
-        aircraft: &AircraftGpu,
+        (model, aircraft): (u8, &AircraftGpu),
         instances: &[AircraftInstance],
         bombs: &[FallingStore],
+        from_cockpit: bool,
         tier: QualityTier,
         view: &SkyView,
         palette: &SkyPalette,
@@ -1083,6 +1089,8 @@ impl AircraftPass {
         } else {
             &self.potato
         };
+        // The cockpit takes most of Potato's triangles.
+        let thrifty = use_potato && from_cockpit;
         let env_strength = match tier {
             QualityTier::Potato => 0.0,
             QualityTier::Medium => 0.45,
@@ -1133,10 +1141,14 @@ impl AircraftPass {
         };
         prepare(pbr, potato)?;
 
-        for (i, inst) in instances.iter().enumerate() {
+        for (i, inst) in of_model(instances, model) {
             let dist = inst.position_rel_m.length();
             let lod_idx = inst.forced_lod.unwrap_or_else(|| {
-                let chosen = select_lod(dist, Some(self.lod_memory[i]));
+                let chosen = if thrifty {
+                    select_lod(dist * THRIFTY_LOD_SCALE, Some(self.lod_memory[i])).max(1)
+                } else {
+                    select_lod(dist, Some(self.lod_memory[i]))
+                };
                 self.lod_memory[i] = chosen;
                 chosen
             });
@@ -1224,11 +1236,8 @@ impl AircraftPass {
         } else {
             &[]
         };
-        let some_hang = !hinged
-            && instances
-                .iter()
-                .enumerate()
-                .any(|(i, inst)| hung(inst, lod_of(i, inst)));
+        let some_hang =
+            !hinged && of_model(instances, model).any(|(i, inst)| hung(inst, lod_of(i, inst)));
         let (pbr, potato) = if hinged || !(some_hang || !falling.is_empty()) {
             (pbr, potato)
         } else {
@@ -1242,7 +1251,7 @@ impl AircraftPass {
             if !use_potato {
                 pbr.program.set_f32(&pbr.u_shadow_on, 0.0);
             }
-            for (i, inst) in instances.iter().enumerate() {
+            for (i, inst) in of_model(instances, model) {
                 let at = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
                 draw_stores(gl, aircraft, inst, lod_of(i, inst), tier, pbr, potato, at)?;
             }
@@ -1263,7 +1272,7 @@ impl AircraftPass {
         // Potato-tier soft blob shadow decals under grounded / low-altitude aircraft.
         if use_potato {
             let mut started = false;
-            for inst in instances {
+            for (_, inst) in of_model(instances, model) {
                 let Some(agl) = inst.agl_m else { continue };
                 if !(0.0..180.0).contains(&agl) {
                     continue;
@@ -1303,7 +1312,7 @@ impl AircraftPass {
     pub fn draw_plumes(
         &self,
         gl: &Gl,
-        aircraft: &AircraftGpu,
+        (model, aircraft): (u8, &AircraftGpu),
         instances: &[AircraftInstance],
         tier: QualityTier,
         view_proj: Mat4,
@@ -1316,7 +1325,7 @@ impl AircraftPass {
             QualityTier::High => 28,
         };
         let mut started = false;
-        for (i, inst) in instances.iter().enumerate() {
+        for (i, inst) in of_model(instances, model) {
             let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
             if ab <= 0.02 {
                 continue;
@@ -1378,7 +1387,7 @@ impl AircraftPass {
     pub fn draw_glass(
         &self,
         gl: &Gl,
-        aircraft: &AircraftGpu,
+        (model, aircraft): (u8, &AircraftGpu),
         instances: &[AircraftInstance],
         view: &SkyView,
         palette: &SkyPalette,
@@ -1389,7 +1398,7 @@ impl AircraftPass {
         let Some(rig) = &aircraft.rig else {
             return Ok(());
         };
-        let mut order: Vec<usize> = (0..instances.len()).collect();
+        let mut order: Vec<usize> = of_model(instances, model).map(|(i, _)| i).collect();
         order.sort_by(|&a, &b| {
             let d = |i: usize| instances[i].position_rel_m.length_squared();
             d(b).total_cmp(&d(a))
@@ -1436,6 +1445,17 @@ impl AircraftPass {
         }
         Ok(())
     }
+}
+
+/// The aircraft of one kind, with their places in the whole list.
+fn of_model(
+    instances: &[AircraftInstance],
+    model: u8,
+) -> impl Iterator<Item = (usize, &AircraftInstance)> {
+    instances
+        .iter()
+        .enumerate()
+        .filter(move |(_, a)| a.model == model)
 }
 
 /// Draws what hangs on one jet, with the bound jointed program.

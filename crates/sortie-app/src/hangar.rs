@@ -402,6 +402,7 @@ impl Hangar {
             show_terrain: false,
             test_mesh: None,
             aircraft: vec![AircraftInstance {
+                model: 0,
                 position_rel_m: to_scene(Vec3::ZERO) - eye,
                 rotation,
                 anim: self.anim(),

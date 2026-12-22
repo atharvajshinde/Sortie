@@ -8,7 +8,7 @@ use sortie_gl::{
     Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
 };
 
-use crate::aircraft::AircraftInstance;
+use crate::aircraft::{AircraftGpu, AircraftInstance};
 use crate::camera::CameraBasis;
 use crate::effects::{EFFECTS_FRAG, EFFECTS_VERT};
 
@@ -173,7 +173,7 @@ impl JetLightPass {
     pub fn draw(
         &mut self,
         gl: &Gl,
-        lights: &JetLights,
+        fleet: &[AircraftGpu],
         instances: &[AircraftInstance],
         camera: &CameraBasis,
         view_proj: Mat4,
@@ -186,6 +186,9 @@ impl JetLightPass {
             if inst.anim.lights_off {
                 continue;
             }
+            let Some(lights) = fleet.get(usize::from(inst.model)).map(|a| &a.lights) else {
+                continue;
+            };
             // Aircraft do not flash in step.
             let time_s = time_s + i as f32 * 0.37;
             for &(kind, at) in &lights.lamps {

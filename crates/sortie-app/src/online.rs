@@ -9,6 +9,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sortie_net::browse::{self, Browser, Found};
 use sortie_net::client::{Client, News, Phase};
+use sortie_net::fleet::Fleet;
 use sortie_net::host::{HostOptions, Hosted, game_content};
 use sortie_net::packet::Refusal;
 use sortie_net::protocol::{
@@ -19,8 +20,6 @@ use sortie_net::transport::Udp;
 use sortie_render::ui_overlay::UiBanner;
 use sortie_sim::wind::WindLevel;
 
-/// The jet every player flies: a world holds one kind of aircraft.
-pub const ONLINE_JET: &str = "f16c";
 /// Longest name of a player, letters. The server cuts longer ones.
 pub const MAX_NAME: usize = 10;
 /// Longest address that can be typed.
@@ -414,10 +413,10 @@ impl Lobby {
     }
 
     /// The map is loaded: asks for an aircraft in `world`.
-    pub fn loaded(&mut self, world: &mut sortie_sim::combat::CombatWorld) {
+    pub fn loaded(&mut self, world: &mut sortie_sim::combat::CombatWorld, fleet: Fleet) {
         let now = self.now_s();
         if let Some(c) = self.client() {
-            c.loaded(world, now);
+            c.loaded(world, fleet, now);
         }
         self.message.clear();
     }
@@ -574,6 +573,7 @@ mod tests {
 
     fn entry(player: u8, name: &str, side: Side, kills: u16) -> RosterEntry {
         RosterEntry {
+            jet: 0,
             player,
             name: name.to_owned(),
             side,

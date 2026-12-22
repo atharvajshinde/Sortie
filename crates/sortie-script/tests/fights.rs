@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use glam::DVec3;
 use sortie_script::desc::MissionEntry;
-use sortie_script::{MissionOutcome, MissionRuntime, discover_missions};
+use sortie_script::{MissionOutcome, MissionRuntime, PlayerStart, discover_missions};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::ai::{AiPilot, AiSituation, Skill};
 use sortie_sim::aim;
@@ -24,7 +24,7 @@ use sortie_terrain::Terrain;
 /// Where the bombs hang, body metres.
 const RACK: DVec3 = DVec3::new(-0.1, 0.15, 1.2);
 
-/// Flights of each mission.
+/// Flights of each mission, unless `FLIGHTS` asks for more to balance one.
 const TRIES: usize = 4;
 
 type Ground<'a> = &'a dyn Fn(f64, f64) -> f64;
@@ -49,14 +49,26 @@ struct Flight {
 }
 
 /// Flies mission `id` until it ends or `limit_s` is over. `fly` gives the
-/// controls for each tick. `gusts` chooses the wind, so that every try differs.
+/// controls for each tick. `gusts` chooses the wind, the luck of the guns and
+/// a slightly different start, so that every try differs: high up the wind is
+/// too steady to do that alone.
 fn play(
     id: &str,
     limit_s: f64,
     gusts: u64,
     mut fly: impl FnMut(&mut Flight, Ground<'_>) -> (ControlInputs, PlayerCombatCommands),
 ) -> (MissionOutcome, Flight) {
-    let e = entry(id);
+    let mut e = entry(id);
+    e.desc.seed += gusts;
+    if let PlayerStart::Airborne {
+        heading_deg,
+        speed_mps,
+        ..
+    } = &mut e.desc.player_start
+    {
+        *heading_deg += [0.0, 3.0, -3.0, 6.0][gusts as usize % 4];
+        *speed_mps += 2.0 * gusts as f64;
+    }
     let map = data().join("terrain").join(&e.desc.theatre);
     let terrain = Terrain::load(&map).expect("map");
     let spec = AircraftSpec::load(&data().join("aircraft/f16c/aircraft.ron")).expect("aircraft");
@@ -149,7 +161,12 @@ fn fight(
 /// Controls that bring the nose to `aim`, at about `mps`.
 fn point_at(f: &Flight, aim: DVec3, mps: f64) -> ControlInputs {
     let s = &f.world.player().state;
-    let steer = aim::steer(s, &f.world.spec.fbw, FbwMode::Normal, aim - s.pos_ned_m);
+    let steer = aim::steer(
+        s,
+        &f.world.airframe.spec.fbw,
+        FbwMode::Normal,
+        aim - s.pos_ned_m,
+    );
     ControlInputs {
         pitch: steer.pitch,
         roll: steer.roll,
@@ -247,7 +264,9 @@ fn strike(
 fn tries(id: &str, wins: usize, mut flight: impl FnMut(u64) -> (MissionOutcome, Flight)) {
     let mut won = 0;
     let mut told = String::new();
-    for gusts in 0..TRIES as u64 {
+    let asked = std::env::var("FLIGHTS").ok().and_then(|n| n.parse().ok());
+    let flights = asked.unwrap_or(TRIES);
+    for gusts in 0..flights as u64 {
         let (outcome, f) = flight(gusts);
         won += usize::from(outcome == MissionOutcome::Won);
         let p = f.world.player();
@@ -262,8 +281,8 @@ fn tries(id: &str, wins: usize, mut flight: impl FnMut(u64) -> (MissionOutcome, 
             f.rt.latest.message,
         );
     }
-    eprintln!("{id}: won {won} of {TRIES}{told}");
-    assert!(won >= wins, "{id}: won {won} of {TRIES}{told}");
+    eprintln!("{id}: won {won} of {flights}{told}");
+    assert!(won >= wins, "{id}: won {won} of {flights}{told}");
 }
 
 fn dogfight(id: &str, limit_s: f64, missiles: bool, wins: usize) {

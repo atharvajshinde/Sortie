@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use glam::{DQuat, DVec3};
 use sortie_core::rng::SplitMix64;
@@ -18,6 +19,7 @@ use sortie_sim::remote::{Puppet, Remote};
 
 use crate::channel::{Channel, LinkStats};
 use crate::command::{Command, MAX_VIEW_LAG_TICKS, TICKS_PER_PACKET, write_commands};
+use crate::fleet::Fleet;
 use crate::interp::Track;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{ClientMessage, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, ServerMessage};
@@ -189,6 +191,8 @@ pub struct Client<T> {
     /// Own player number.
     player: u8,
     map: Option<MapInfo>,
+    /// The kinds of jet, once everything is loaded.
+    fleet: Option<Fleet>,
     roster: Vec<RosterEntry>,
     /// Tick the next command is for.
     tick: u32,
@@ -252,6 +256,7 @@ impl<T: Transport> Client<T> {
             channel: Channel::new(0),
             player: 0,
             map: None,
+            fleet: None,
             roster: Vec::new(),
             tick: 0,
             started: false,
@@ -362,14 +367,17 @@ impl<T: Transport> Client<T> {
     /// The map is loaded; ask for an aircraft. `world` gets the wind of the
     /// game; its pavements are the caller's to set. Loading may have taken
     /// longer than the time-out, so the silence is counted from `now_s`.
-    pub fn loaded(&mut self, world: &mut CombatWorld, now_s: f64) {
+    pub fn loaded(&mut self, world: &mut CombatWorld, fleet: impl Into<Fleet>, now_s: f64) {
+        let fleet = fleet.into();
+        let jet = fleet.place_of(&world.airframe.spec.id);
+        self.fleet = Some(fleet);
         if let Some(m) = &self.map {
             world.wind = m.air();
         }
         if matches!(self.phase, Phase::Loading(_)) {
             self.phase = Phase::Playing;
             (self.now_s, self.heard_s) = (now_s, now_s);
-            self.channel.send(ClientMessage::Ready.encode());
+            self.channel.send(ClientMessage::Ready { jet }.encode());
         }
     }
 
@@ -728,7 +736,7 @@ impl<T: Transport> Client<T> {
             self.own = Some(id);
             self.tracks.remove(&id);
             let state = AircraftState::airborne(
-                &world.spec,
+                &world.airframe.spec,
                 start.pos_ned_m,
                 start.heading_rad,
                 start.speed_mps,
@@ -872,8 +880,10 @@ impl<T: Transport> Client<T> {
             let at = match world.aircraft.iter().position(|a| a.id == local) {
                 Some(i) => i,
                 None => {
+                    let known = self.fleet.as_ref().map(|f| f.get(entry.jet));
+                    let airframe = Arc::clone(known.unwrap_or(&world.airframe));
                     let mut state = AircraftState::airborne(
-                        &world.spec,
+                        &airframe.spec,
                         r.pos_ned_m,
                         0.0,
                         r.vel_ned_mps.length(),
@@ -881,7 +891,7 @@ impl<T: Transport> Client<T> {
                         0.78,
                     );
                     r.apply(&mut state);
-                    world.spawn_remote(entry.name.clone(), friendly, state, Remote::None);
+                    world.spawn_remote(airframe, entry.name.clone(), friendly, state, Remote::None);
                     let i = world.aircraft.len() - 1;
                     world.aircraft[i].id = local;
                     i

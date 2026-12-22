@@ -10,6 +10,7 @@ MissionDesc(
     enemies: [
         EnemySpawn(
             callsign: "BANDIT 1",
+            aircraft: Some("fa18c"),
             friendly: false,
             render_x_m: 7200.0,
             altitude_m: 2800.0,

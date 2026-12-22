@@ -725,7 +725,7 @@ Design in `docs/reference-notes/network.md`.
   estimates for both jets, set to meet their published speeds and climb. `tools/aero/twin_jets.py` writes both files.
 - **D-360: Climb is now measured as energy gained.** The old test started at 62 degrees and mostly read that angle back.
   Measured properly, the F-16C climbed at 296 m/s against a published 255, so its thrust near Mach 0.8 came down.
-- **D-361: One jet per flight.** The jet chosen in the Hangar is also the one every AI pilot flies, because the renderer
+- **D-361: One jet per flight.** *(Replaced by D-433.)* The jet chosen in the Hangar is also the one every AI pilot flies, because the renderer
   holds one aircraft model at a time. Loadouts are the same for all three.
 - **D-362: The F-15C and F/A-18C models are not finished.** The F-15C's gear is fixed down and the F/A-18C has none.
   Their wheels, pylons and nozzles are placed from the model's skin or published sizes, not from its rough markers.
@@ -813,7 +813,7 @@ ban and source checks (`deny.toml`); `just` for task running.
 
 ## Online play in the game (2026-12-22)
 
-- **D-415: Online, everybody flies the F-16C with two AIM-9Ms.** A world holds one kind of aircraft, and the server adds no
+- **D-415: Online, everybody flies the F-16C with two AIM-9Ms.** *(Replaced by D-434.)* A world holds one kind of aircraft, and the server adds no
   stores. The player's own choice of jet comes back afterwards. Several kinds in one game need a specification for each
   aircraft in `CombatWorld`; that is later work.
 - **D-416: Servers are found by asking the local network once a second.** There is no list of servers on the internet,
@@ -866,3 +866,19 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-432: An error or a crash opens a system message window and writes `crash.txt`** beside the settings. Started from a
   desktop menu there is no terminal to read. The file holds the version, the system type, the reason and the call stack,
   and is never sent anywhere. Runs with `--frames` do neither, because nobody is there to close the window.
+
+## Several kinds of jet in one flight (2026-12-23)
+
+- **D-433: Every aircraft carries its own `Airframe`** (flight data, missile rail, hit volumes), shared by all of its kind.
+  The renderer holds the player's jet and any others the flight needs, without their cockpits. In the missions the
+  enemies now fly F-15Cs and F/A-18Cs. The ace keeps the player's kind, because the mission says so. Wingmen fly the
+  player's kind.
+- **D-434: Online, each player picks one of the three jets before joining**, and the AI pilots fly all three. Everybody
+  still has two AIM-9Ms and no other stores. The kind is a number from a fixed list, sent with "ready" and on the score
+  board. Protocol version 3; the hash of the game files covers all three jets.
+- **D-435: The test flights of a mission now really differ.** The gusts alone changed nothing high up: the eight escort
+  flights of D-431 were one flight eight times. Each try now also has its own seed, start speed and heading. Won out of
+  16 with the new enemies: Escort 16, Pair 15, Four against two 13, Depot 12, Vale sweep 12, Hold the base 10,
+  Convoy 9, and the Ace in the player's kind 11. `FLIGHTS=16` sets the number.
+- **D-436: From the cockpit, Potato draws other jets with simpler models**, because the cockpit takes most of its
+  triangles. A close jet costs 8,000 triangles instead of 22,000.

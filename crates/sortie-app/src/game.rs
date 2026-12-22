@@ -8,6 +8,7 @@ use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
+use sortie_net::fleet::Fleet;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
@@ -26,13 +27,13 @@ use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
 use crate::film::Projector;
 use crate::hangar::{Hangar, ModelSize};
-use crate::jets::load_jet;
+use crate::jets::{JETS, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
 use crate::menu::{self, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
-use crate::online::{Event, Lobby, ONLINE_JET};
+use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
 use crate::session::{FlightSession, sky_palette};
 use crate::settings::{LastFlight, Settings};
@@ -236,13 +237,8 @@ impl Game {
     /// Loads the jet chosen in the Hangar, if it is another one. The Hangar
     /// offers the choice only between flights.
     fn change_jet(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
-        // The player's own choice stays in the settings for later.
-        let wanted = if self.lobby.active() {
-            ONLINE_JET
-        } else {
-            &self.settings.aircraft
-        };
-        if wanted == self.spec.id || self.flight.is_some() {
+        let wanted = &self.settings.aircraft;
+        if *wanted == self.spec.id || self.flight.is_some() {
             return Ok(());
         }
         let jet = self.data_dir.join("aircraft").join(wanted);
@@ -269,11 +265,31 @@ impl Game {
         }
     }
 
+    /// Loads the other kinds of jet that this flight can meet.
+    fn load_company(&self, launch: Launch, renderer: &mut Renderer) -> Result<(), AppError> {
+        let mut wanted: Vec<&str> = match launch {
+            Launch::Mission(i) | Launch::Campaign(i) => {
+                let enemies = self.missions.get(i).map_or(&[][..], |m| &m.desc.enemies);
+                enemies
+                    .iter()
+                    .filter_map(|e| e.aircraft.as_deref())
+                    .collect()
+            }
+            Launch::Online => JETS.to_vec(),
+            Launch::Free { .. } => Vec::new(),
+        };
+        wanted.sort_unstable();
+        wanted.dedup();
+        wanted.retain(|id| *id != self.spec.id);
+        load_company(&self.data_dir, &wanted, renderer)
+    }
+
     /// Loads the map if needed and starts flying.
     pub fn start(&mut self, launch: Launch, renderer: &mut Renderer) -> Result<(), AppError> {
         self.log_flight();
         let map = self.map_of(launch).ok_or(AppError::MissingDataDir)?;
         self.load_map(map, renderer)?;
+        self.load_company(launch, renderer)?;
         let Some((_, terrain)) = &self.terrain else {
             return Err(AppError::MissingDataDir);
         };
@@ -293,6 +309,7 @@ impl Game {
                 self.camera,
             ),
         };
+        session.models = renderer.aircraft_ids().map(str::to_owned).collect();
         session.set_loadout(loadout);
         if self.tier == QualityTier::Potato {
             session.parked_detail_m = 28.0;
@@ -324,7 +341,8 @@ impl Game {
             }
             Launch::Online => {
                 session.start_online(terrain);
-                self.lobby.loaded(&mut session.world);
+                self.lobby
+                    .loaded(&mut session.world, Fleet::load(&self.data_dir)?);
                 Recorder::new("Online", true, map_name)
             }
             Launch::Free { .. } => {

@@ -38,6 +38,9 @@ pub enum MissionKind {
 pub struct EnemySpawn {
     /// Tactical callsign (e.g. `"BANDIT 1"`).
     pub callsign: String,
+    /// Folder of its jet under `data/aircraft`; the player's kind if absent.
+    #[serde(default)]
+    pub aircraft: Option<String>,
     /// True if friendly.
     pub friendly: bool,
     /// Spawn render-world east X in metres.

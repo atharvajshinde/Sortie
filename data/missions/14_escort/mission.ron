@@ -54,6 +54,7 @@ MissionDesc(
         ),
         EnemySpawn(
             callsign: "BANDIT 1",
+            aircraft: Some("f15c"),
             friendly: false,
             render_x_m: -3000.0,
             altitude_m: 3600.0,
@@ -66,6 +67,7 @@ MissionDesc(
         ),
         EnemySpawn(
             callsign: "BANDIT 2",
+            aircraft: Some("f15c"),
             friendly: false,
             render_x_m: -2300.0,
             altitude_m: 3600.0,
@@ -78,6 +80,7 @@ MissionDesc(
         ),
         EnemySpawn(
             callsign: "BANDIT 3",
+            aircraft: Some("f15c"),
             friendly: false,
             render_x_m: 17500.0,
             altitude_m: 4600.0,
@@ -91,6 +94,7 @@ MissionDesc(
         ),
         EnemySpawn(
             callsign: "BANDIT 4",
+            aircraft: Some("f15c"),
             friendly: false,
             render_x_m: 17900.0,
             altitude_m: 4600.0,

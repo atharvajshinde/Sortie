@@ -298,6 +298,7 @@ impl TestScene {
                     show_terrain: true,
                     test_mesh: None,
                     aircraft: vec![AircraftInstance {
+                        model: 0,
                         position_rel_m: (jet_pos - cam_pos).as_vec3(),
                         rotation: jet_rot,
                         anim: AircraftAnim {
@@ -478,6 +479,7 @@ impl TestScene {
                         let rel = jet_rot * Vec3::new(lx, ly, lz);
                         let bank = ((i as f32 * 0.7).sin() * 6.0).to_radians();
                         AircraftInstance {
+                            model: 0,
                             position_rel_m: rel,
                             rotation: gltf_quat_from_hpr(hdg, pitch, bank),
                             anim: AircraftAnim {

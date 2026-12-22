@@ -4,11 +4,14 @@
 //! Zero rendering, SDL or audio dependencies: runs identically in the live game
 //! binary and in headless scripted mission tests.
 
+use std::sync::Arc;
+
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 
 use crate::ai::{AiPilot, AiSituation};
-use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
+use crate::aircraft::{AircraftState, ControlInputs, step_aircraft};
+use crate::airframe::Airframe;
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::damage::{
     DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
@@ -17,8 +20,8 @@ use crate::damage::{
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
 use crate::gun::{
-    BodyPose, GroundImpact, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit,
-    hit_volumes, step_gun_fire, step_projectiles,
+    BodyPose, GroundImpact, GunSpec, GunState, HitTarget, Projectile, ProjectileHit, step_gun_fire,
+    step_projectiles,
 };
 use crate::missile::{
     ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
@@ -50,6 +53,8 @@ pub struct CombatAircraft {
     pub friendly: bool,
     /// True for the player-controlled aircraft.
     pub is_player: bool,
+    /// The kind of jet it is.
+    pub airframe: Arc<Airframe>,
     /// 6-DOF flight state.
     pub state: AircraftState,
     /// Previous tick pose (for swept projectile collision).
@@ -231,10 +236,9 @@ pub struct CombatTickEvents {
 /// Complete deterministic headless combat simulation world.
 #[derive(Debug, Clone)]
 pub struct CombatWorld {
-    /// Shared aircraft flight specification (F-16C Block 50).
-    pub spec: AircraftSpec,
-    /// How far out from the middle the first two AIM-9Ms hang, metres.
-    pub rail_half_span_m: f64,
+    /// The kind of jet flown by the player and by everyone added without a
+    /// kind of their own.
+    pub airframe: Arc<Airframe>,
     /// Cannon specification.
     pub gun_spec: GunSpec,
     /// AIM-9 specification.
@@ -245,8 +249,6 @@ pub struct CombatWorld {
     pub bombs: Vec<Bomb>,
     /// Targets on the ground.
     pub ground_targets: Vec<GroundTarget>,
-    /// Shared per-part hit volumes.
-    pub hit_volumes: Vec<HitVolume>,
     /// Every aircraft in the scenario (player is id `PLAYER_ID`).
     pub aircraft: Vec<CombatAircraft>,
     /// Live cannon projectiles.
@@ -285,7 +287,8 @@ pub struct CombatWorld {
 
 impl CombatWorld {
     /// Creates a new combat world containing the player aircraft.
-    pub fn new(spec: AircraftSpec, player_state: AircraftState, seed: u64) -> Self {
+    pub fn new(airframe: impl Into<Arc<Airframe>>, player_state: AircraftState, seed: u64) -> Self {
+        let airframe = airframe.into();
         let gun_spec = GunSpec::m61a1_f16c();
         let aim9_spec = Aim9Spec::aim9m();
         let player_pose = BodyPose {
@@ -300,6 +303,7 @@ impl CombatWorld {
             callsign: "VIPER 1".to_owned(),
             friendly: true,
             is_player: true,
+            airframe: Arc::clone(&airframe),
             state: player_state,
             prev_pose: player_pose,
             gun: GunState::new(&gun_spec, seed ^ 0xA11CE),
@@ -316,9 +320,7 @@ impl CombatWorld {
             history: PoseHistory::default(),
         };
         Self {
-            hit_volumes: hit_volumes(spec.aero.wingspan_m),
-            rail_half_span_m: 4.7,
-            spec,
+            airframe,
             gun_spec,
             aim9_spec,
             bomb_spec: BombSpec::mk82(),
@@ -345,9 +347,22 @@ impl CombatWorld {
         }
     }
 
-    /// Spawns an AI-controlled aircraft flying the exact same `AircraftSpec`.
+    /// Adds an AI pilot in the same kind of jet as the player.
     pub fn spawn_ai(
         &mut self,
+        callsign: impl Into<String>,
+        friendly: bool,
+        state: AircraftState,
+        patrol_anchor_ned: DVec3,
+    ) -> u32 {
+        let airframe = Arc::clone(&self.airframe);
+        self.spawn_ai_in(airframe, callsign, friendly, state, patrol_anchor_ned)
+    }
+
+    /// Adds an AI pilot in a jet of this kind.
+    pub fn spawn_ai_in(
+        &mut self,
+        airframe: Arc<Airframe>,
         callsign: impl Into<String>,
         friendly: bool,
         state: AircraftState,
@@ -368,6 +383,7 @@ impl CombatWorld {
             callsign: callsign.into(),
             friendly,
             is_player: false,
+            airframe,
             state,
             prev_pose: pose,
             gun: GunState::new(&self.gun_spec, seed),
@@ -388,9 +404,10 @@ impl CombatWorld {
 
     /// A world for a server: it starts empty and has no local player, so
     /// [`CombatWorld::player`] and what builds on it must not be used.
-    pub fn without_player(spec: AircraftSpec, seed: u64) -> Self {
-        let start = AircraftState::airborne(&spec, DVec3::ZERO, 0.0, 200.0, 0.5, 0.75);
-        let mut world = Self::new(spec, start, seed);
+    pub fn without_player(airframe: impl Into<Arc<Airframe>>, seed: u64) -> Self {
+        let airframe = airframe.into();
+        let start = AircraftState::airborne(&airframe.spec, DVec3::ZERO, 0.0, 200.0, 0.5, 0.75);
+        let mut world = Self::new(airframe, start, seed);
         world.aircraft.clear();
         world
     }
@@ -398,12 +415,13 @@ impl CombatWorld {
     /// Adds an aircraft that follows its [`Remote`], and returns its id.
     pub fn spawn_remote(
         &mut self,
+        airframe: Arc<Airframe>,
         callsign: impl Into<String>,
         friendly: bool,
         state: AircraftState,
         remote: Remote,
     ) -> u32 {
-        let id = self.spawn_ai(callsign, friendly, state, state.pos_ned_m);
+        let id = self.spawn_ai_in(airframe, callsign, friendly, state, state.pos_ned_m);
         if let Some(ac) = self.aircraft.last_mut() {
             ac.ai = None;
             ac.remote = remote;
@@ -563,13 +581,14 @@ impl CombatWorld {
         let p = state.pos_ned_m;
         let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
         state.gear.soft_ground = self.is_soft(state);
-        step_aircraft(&self.spec, state, inputs, blowing, ground_height_m, dt_s);
+        let spec = &self.player().airframe.spec;
+        step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
     }
 
     /// What flying does to a damaged or overstressed aircraft in one tick. It
     /// follows [`Self::fly_alone`] when the past is flown again.
     pub fn wear(&self, state: &mut AircraftState, damage: &DamageState, dt_s: f64) {
-        step_over_g(&self.spec.limits, state, dt_s);
+        step_over_g(&self.player().airframe.spec.limits, state, dt_s);
         leak_and_burn(state, damage, dt_s);
     }
 
@@ -630,9 +649,10 @@ impl CombatWorld {
                     ..ControlInputs::default()
                 };
                 if !self.aircraft[idx].state.gear.crashed {
+                    let ac = &mut self.aircraft[idx];
                     step_aircraft(
-                        &self.spec,
-                        &mut self.aircraft[idx].state,
+                        &ac.airframe.spec,
+                        &mut ac.state,
                         &dead_inputs,
                         blowing,
                         ground_height_m,
@@ -648,9 +668,10 @@ impl CombatWorld {
             };
             if let Some((inputs, cmds)) = human {
                 self.aircraft[idx].last_inputs = inputs;
+                let ac = &mut self.aircraft[idx];
                 step_aircraft(
-                    &self.spec,
-                    &mut self.aircraft[idx].state,
+                    &ac.airframe.spec,
+                    &mut ac.state,
                     &inputs,
                     blowing,
                     ground_height_m,
@@ -793,9 +814,10 @@ impl CombatWorld {
                         d.controls.pitch *= 1.0 - 0.6 * strain;
                     }
                     self.aircraft[idx].last_inputs = d.controls;
+                    let ac = &mut self.aircraft[idx];
                     step_aircraft(
-                        &self.spec,
-                        &mut self.aircraft[idx].state,
+                        &ac.airframe.spec,
+                        &mut ac.state,
                         &d.controls,
                         blowing,
                         ground_height_m,
@@ -828,7 +850,7 @@ impl CombatWorld {
                 dt_s,
             );
             if emitted > 0 && recoil_n.abs() > 0.0 {
-                let dv_body_x = recoil_n / ac.state.total_mass_kg(&self.spec) * dt_s;
+                let dv_body_x = recoil_n / ac.state.total_mass_kg(&ac.airframe.spec) * dt_s;
                 ac.state.vel_ned_mps += ac.state.att * DVec3::new(dv_body_x, 0.0, 0.0);
             }
             if ac.is_player && emitted > 0 {
@@ -846,7 +868,7 @@ impl CombatWorld {
                     ac.state.pos_ned_m,
                     ac.state.vel_ned_mps,
                     ac.state.att,
-                    rail_side * self.rail_half_span_m,
+                    rail_side * ac.airframe.rail_half_span_m,
                     seed,
                 ));
                 self.next_missile_id += 1;
@@ -984,7 +1006,7 @@ impl CombatWorld {
         for idx in 0..self.aircraft.len() {
             let exp = {
                 let ac = &mut self.aircraft[idx];
-                step_over_g(&self.spec.limits, &mut ac.state, dt_s);
+                step_over_g(&ac.airframe.spec.limits, &mut ac.state, dt_s);
                 step_damage(&mut ac.state, &mut ac.damage, dt_s)
             };
             if let Some(e) = exp {
@@ -1079,7 +1101,7 @@ impl CombatWorld {
                     pose_start,
                     pose_end,
                     bounding_radius_m: 11.0,
-                    volumes: &self.hit_volumes,
+                    volumes: &a.airframe.hit_volumes,
                 })
             })
             .collect()
@@ -1213,6 +1235,7 @@ impl CombatWorld {
 
 #[cfg(test)]
 mod tests {
+    use crate::aircraft::AircraftSpec;
     use std::path::PathBuf;
 
     use super::*;

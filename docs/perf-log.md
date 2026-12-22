@@ -630,3 +630,23 @@ The range joins the airbase's batch. A falling bomb is one draw call. No timing 
 
 - Potato stays inside its limits of 150 draws, 150,000 triangles and 128 MB. Mission 07 leaves 9,000 triangles.
 - GPU times are not comparable with the older tables: the clock of the chip follows the load, and these runs were short.
+
+## Peaks over whole flights on Potato (2026-12-23)
+
+`--bench` now also reports the most draws and triangles of any frame. 70 s each, 1280x720, Iris Xe, the player's jet
+flying itself or straight on:
+
+| Flight | View | Draws | Triangles | Textures |
+|---|---|---|---|---|
+| Mission 08, enemies of two kinds | Cockpit | 83 | 146,196 | 65.5 MB |
+| Mission 11 | Cockpit | 85 | 150,080 | 57.5 MB |
+| Mission 14 | Chase | 71 | 142,902 | 57.5 MB |
+| Dogfight demo over the airbase | Padlock | 84 | **156,057** | 49.5 MB |
+
+The dogfight demo goes 4% over the limit of 150,000 triangles for some frames. That is terrain and cockpit, not jets. The cockpits of
+the F-15C and F/A-18C have about 7,000 triangles more than the F-16C's with its pilot, so they go further over; not measured.
+
+## Memory over ten minutes (2026-12-22)
+
+Game in the chase view with a server beside it: the game grew from 232 MB at 2 minutes to 244 MB at 10, in steps. The
+server stayed at 62.4 MB. Ten minutes are too short to tell whether the game's steps go on.

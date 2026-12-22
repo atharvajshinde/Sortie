@@ -73,7 +73,7 @@ fn two_players_meet_on_a_hosted_server() {
         for (client, world, owed) in &mut seats {
             client.poll(t);
             if matches!(client.phase(), Phase::Loading(_)) {
-                client.loaded(world, t);
+                client.loaded(world, spec.clone(), t);
             }
             if *client.phase() != Phase::Playing {
                 continue;

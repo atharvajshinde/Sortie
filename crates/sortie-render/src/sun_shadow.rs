@@ -103,7 +103,7 @@ impl AircraftShadow {
     pub fn prepare(
         &mut self,
         gl: &Gl,
-        aircraft: &AircraftGpu,
+        fleet: &[AircraftGpu],
         scene: &Scene,
         tier: QualityTier,
     ) -> Result<(), GlError> {
@@ -113,7 +113,7 @@ impl AircraftShadow {
         if tier != QualityTier::High || sun.y <= SUN_GONE {
             return Ok(());
         }
-        self.prepare_self(gl, aircraft, scene, sun)?;
+        self.prepare_self(gl, fleet, scene, sun)?;
         let caster = scene
             .aircraft
             .iter()
@@ -124,6 +124,9 @@ impl AircraftShadow {
                     .total_cmp(&b.position_rel_m.length_squared())
             });
         let Some(inst) = caster else {
+            return Ok(());
+        };
+        let Some(aircraft) = fleet.get(usize::from(inst.model)) else {
             return Ok(());
         };
         let center = inst.position_rel_m;
@@ -150,7 +153,7 @@ impl AircraftShadow {
     fn prepare_self(
         &mut self,
         gl: &Gl,
-        aircraft: &AircraftGpu,
+        fleet: &[AircraftGpu],
         scene: &Scene,
         sun: Vec3,
     ) -> Result<(), GlError> {
@@ -160,6 +163,9 @@ impl AircraftShadow {
                 .total_cmp(&b.position_rel_m.length_squared())
         });
         let Some(inst) = nearest.filter(|i| i.position_rel_m.length() < SELF_MAX_M) else {
+            return Ok(());
+        };
+        let Some(aircraft) = fleet.get(usize::from(inst.model)) else {
             return Ok(());
         };
         let center = inst.position_rel_m;

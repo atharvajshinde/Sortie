@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
-use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
+use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
@@ -14,6 +15,7 @@ use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::Channel;
 use crate::command::{Command, read_commands};
+use crate::fleet::Fleet;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
     Cause, ClientMessage, MAX_PLAYERS, MAX_ROSTER, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry,
@@ -131,6 +133,7 @@ struct Pilot {
     player: u8,
     name: String,
     side: Side,
+    jet: u8,
     aircraft: Option<u32>,
     kills: u16,
     deaths: u16,
@@ -166,6 +169,7 @@ pub struct Server<T> {
     net: T,
     ground: Ground,
     world: CombatWorld,
+    fleet: Fleet,
     tick: u32,
     now_s: f64,
     secret: RandomState,
@@ -196,17 +200,19 @@ impl<T> std::fmt::Debug for Server<T> {
 
 impl<T: Transport> Server<T> {
     /// Starts a game.
-    pub fn new(mut config: ServerConfig, spec: AircraftSpec, ground: Ground, net: T) -> Self {
+    pub fn new(mut config: ServerConfig, fleet: impl Into<Fleet>, ground: Ground, net: T) -> Self {
+        let fleet = fleet.into();
         config.places = config.places.clamp(1, MAX_PLAYERS as u8);
         if config.map.mode == Mode::Duel {
             config.places = config.places.min(2);
         }
         config.bots = config.bots.min((MAX_ROSTER - MAX_PLAYERS) as u8);
-        let mut world = CombatWorld::without_player(spec, config.map.seed);
+        let mut world = CombatWorld::without_player(Arc::clone(fleet.get(0)), config.map.seed);
         world.wind = config.map.air();
         world.pavements = std::mem::take(&mut config.pavements);
         let mut server = Self {
             world,
+            fleet,
             rng: SplitMix64::new(config.map.seed ^ 0x5E4E4),
             net,
             ground,
@@ -231,7 +237,9 @@ impl<T: Transport> Server<T> {
             } else {
                 Side::Red
             };
-            server.add_pilot(MAX_PLAYERS as u8 + i, ai_name(i), side);
+            // Pairs, so that both teams fly the same mix.
+            let jet = i / 2 % server.fleet.count();
+            server.add_pilot(MAX_PLAYERS as u8 + i, ai_name(i), side, jet);
         }
         server
     }
@@ -265,6 +273,7 @@ impl<T: Transport> Server<T> {
                 name: p.name.clone(),
                 side: p.side,
                 aircraft: p.aircraft.unwrap_or(0) as u16,
+                jet: p.jet,
                 kills: p.kills,
                 deaths: p.deaths,
                 ping_ms: self.clients.get(&p.player).map_or(0, |c| {
@@ -510,7 +519,7 @@ impl<T: Transport> Server<T> {
         let name = self.free_name(name, player);
         tracing::info!("{name} joined from {from}");
         let side = self.side_for(player);
-        self.add_pilot(player, name, side);
+        self.add_pilot(player, name, side, 0);
         self.welcome(from, client_salt, tag, player);
     }
 
@@ -626,11 +635,14 @@ impl<T: Transport> Server<T> {
 
     fn message(&mut self, player: u8, m: ClientMessage) {
         match m {
-            ClientMessage::Ready => {
+            ClientMessage::Ready { jet } => {
                 if let Some(c) = self.clients.get_mut(&player)
                     && !c.ready
                 {
                     c.ready = true;
+                    if let Some(p) = self.pilots.get_mut(&player) {
+                        p.jet = jet.min(self.fleet.count() - 1);
+                    }
                     self.roster_changed = true;
                 }
             }
@@ -674,13 +686,14 @@ impl<T: Transport> Server<T> {
 
     // --- flying ---
 
-    fn add_pilot(&mut self, player: u8, name: String, side: Side) {
+    fn add_pilot(&mut self, player: u8, name: String, side: Side, jet: u8) {
         self.pilots.insert(
             player,
             Pilot {
                 player,
                 name,
                 side,
+                jet,
                 aircraft: None,
                 kills: 0,
                 deaths: 0,
@@ -711,14 +724,15 @@ impl<T: Transport> Server<T> {
     }
 
     fn spawn(&mut self, player: u8) {
-        let Some(side) = self.pilots.get(&player).map(|p| p.side) else {
+        let Some((side, jet)) = self.pilots.get(&player).map(|p| (p.side, p.jet)) else {
             return;
         };
         let (x, z, heading) = self.spawn_place(side);
         let ground = (self.ground)(x, z);
         let pos = frames::render_to_ned_pos(DVec3::new(x, ground + SPAWN_AGL_M, z));
+        let airframe = Arc::clone(self.fleet.get(jet));
         let mut state = AircraftState::airborne(
-            &self.world.spec,
+            &airframe.spec,
             pos,
             heading,
             SPAWN_MPS,
@@ -733,10 +747,10 @@ impl<T: Transport> Server<T> {
         let id = if usize::from(player) < MAX_PLAYERS {
             let remote = Remote::Pilot(RemotePilot::default());
             self.world
-                .spawn_remote(pilot.name.clone(), friendly, state, remote)
+                .spawn_remote(airframe, pilot.name.clone(), friendly, state, remote)
         } else {
             self.world
-                .spawn_ai(pilot.name.clone(), friendly, state, pos)
+                .spawn_ai_in(airframe, pilot.name.clone(), friendly, state, pos)
         };
         pilot.aircraft = Some(id);
         self.alive.insert(id, true);

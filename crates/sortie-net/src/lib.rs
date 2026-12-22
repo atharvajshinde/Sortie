@@ -15,6 +15,7 @@ pub mod browse;
 pub mod channel;
 pub mod client;
 pub mod command;
+pub mod fleet;
 pub mod host;
 pub mod interp;
 pub mod packet;

@@ -12,7 +12,7 @@ use crate::AppError;
 use crate::hangar::ModelSize;
 
 /// Folder names under `data/aircraft`, in the order the Hangar shows them.
-pub const JETS: [&str; 3] = ["f16c", "f15c", "fa18c"];
+pub use sortie_net::fleet::JETS;
 /// The jet of a new player and of every fixed-length run.
 pub const DEFAULT_JET: &str = "f16c";
 
@@ -35,6 +35,42 @@ fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
     }
 }
 
+/// Loads more kinds of jet to be seen from outside, beside the player's.
+/// Kinds that are there already are not loaded again.
+pub fn load_company(
+    data_dir: &Path,
+    wanted: &[&str],
+    renderer: &mut Renderer,
+) -> Result<(), AppError> {
+    if renderer.aircraft_ids().skip(1).eq(wanted.iter().copied()) {
+        return Ok(());
+    }
+    renderer.drop_added_aircraft();
+    let assets = aircraft_asset_tier(renderer.tier());
+    for id in wanted {
+        let dir = data_dir.join("aircraft").join(id);
+        renderer.add_aircraft(&load_external_bundle(&dir, id, assets)?)?;
+        load_stores(data_dir, &dir, renderer, assets)?;
+    }
+    Ok(())
+}
+
+/// Hangs the stores under the jet loaded last.
+fn load_stores(
+    data_dir: &Path,
+    dir: &Path,
+    renderer: &mut Renderer,
+    assets: AircraftAssetTier,
+) -> Result<(), AppError> {
+    let stores = StoresSpec::load(&dir.join("stores.ron"))?;
+    let file = match assets {
+        AircraftAssetTier::High => "stores/stores_high.glb",
+        AircraftAssetTier::Potato => "stores/stores_potato.glb",
+    };
+    renderer.load_stores(&load_glb(&data_dir.join(file))?, &store_parts(&stores))?;
+    Ok(())
+}
+
 /// Loads a jet onto the GPU; gives its size and cockpit eye point.
 pub fn load_jet(
     data_dir: &Path,
@@ -55,12 +91,7 @@ pub fn load_jet(
     if with_cockpit && let Some(body) = load_pilot(&dir, id, assets)? {
         renderer.load_pilot(&body)?;
     }
-    let stores = StoresSpec::load(&dir.join("stores.ron"))?;
-    let file = match assets {
-        AircraftAssetTier::High => "stores/stores_high.glb",
-        AircraftAssetTier::Potato => "stores/stores_potato.glb",
-    };
-    renderer.load_stores(&load_glb(&data_dir.join(file))?, &store_parts(&stores))?;
+    load_stores(data_dir, &dir, renderer, assets)?;
     let eye = bundle.lods[0].empties.eye_point_cockpit;
     Ok((ModelSize::measure(&bundle), eye))
 }

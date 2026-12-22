@@ -46,7 +46,7 @@ pub fn print_bench(
     println!(
         "bench renderer=\"{}\" api=\"{}\" tier={} size={}x{} vsync={} frames={} wall_s={:.2} \
          interval_ms={:.3} interval_p99_ms={:.3} fps={:.1} frame_cost_ms={:.3} frame_cost_p99_ms={:.3} \
-         gpu_ms={} gpu_p99_ms={} draw_calls={} triangles={} texture_mb={:.3}",
+         gpu_ms={} gpu_p99_ms={} draw_calls={} triangles={} peak_draw_calls={} peak_triangles={} texture_mb={:.3}",
         caps.renderer,
         caps.api_label(),
         tier.name(),
@@ -64,6 +64,8 @@ pub fn print_bench(
         gpu(s.gpu_p99),
         s.last_frame.draw_calls,
         s.last_frame.triangles,
+        s.peak.draw_calls,
+        s.peak.triangles,
         renderer.gl().texture_bytes() as f64 / (1024.0 * 1024.0),
     );
 }

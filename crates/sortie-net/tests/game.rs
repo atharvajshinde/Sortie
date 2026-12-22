@@ -5,24 +5,25 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
+use sortie_net::fleet::{Fleet, JETS};
 use sortie_net::packet::Refusal;
 use sortie_net::protocol::{MapInfo, Mode};
 use sortie_net::server::{Server, ServerConfig};
 use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
-use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
+use sortie_sim::aircraft::{AircraftState, ControlInputs};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::wind::WindLevel;
 
 const GROUND_M: f64 = 1_000.0;
 
-fn spec() -> AircraftSpec {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    AircraftSpec::load(&dir.join("../../data/aircraft/f16c/aircraft.ron")).expect("aircraft")
+fn fleet() -> Fleet {
+    Fleet::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")).expect("aircraft")
 }
 
 fn address(i: u16) -> SocketAddr {
@@ -94,7 +95,7 @@ impl Game {
         let end = net.endpoint(address(0), LinkProfile::LAN);
         let ground = Box::new(|_: f64, _: f64| GROUND_M);
         let mut game = Self {
-            server: Server::new(config, spec(), ground, end),
+            server: Server::new(config, fleet(), ground, end),
             net,
             seats: Vec::new(),
             now_s: 0.0,
@@ -109,10 +110,13 @@ impl Game {
     fn join(&mut self, link: LinkProfile, content: u64) {
         let i = self.seats.len();
         let end = self.net.endpoint(address(i as u16 + 1), link);
-        let start = AircraftState::airborne(&spec(), DVec3::NEG_Z * 9_000.0, 0.0, 200.0, 0.5, 0.8);
+        // Everybody flies another kind of jet.
+        let jet = Arc::clone(fleet().get(i as u8 % 3));
+        let start =
+            AircraftState::airborne(&jet.spec, DVec3::NEG_Z * 9_000.0, 0.0, 200.0, 0.5, 0.8);
         self.seats.push(Seat {
             client: Client::join(end, address(0), &format!("P{i}"), content, self.now_s),
-            world: CombatWorld::new(spec(), start, 3),
+            world: CombatWorld::new(jet, start, 3),
             owed: 0.0,
             news: Vec::new(),
             errors: Vec::new(),
@@ -143,7 +147,7 @@ impl Game {
             for (i, seat) in self.seats.iter_mut().enumerate() {
                 seat.client.poll(self.now_s);
                 if matches!(seat.client.phase(), Phase::Loading(_)) {
-                    seat.client.loaded(&mut seat.world, self.now_s);
+                    seat.client.loaded(&mut seat.world, fleet(), self.now_s);
                 }
                 if *seat.client.phase() != Phase::Playing {
                     continue;
@@ -354,7 +358,7 @@ fn a_slow_machine_may_take_long_to_load_the_map() {
         g.server.step(g.now_s);
     }
     let seat = &mut g.seats[0];
-    seat.client.loaded(&mut seat.world, g.now_s);
+    seat.client.loaded(&mut seat.world, fleet(), g.now_s);
     g.weave(3.0);
     assert_eq!(*g.seats[0].client.phase(), Phase::Playing);
     assert!(g.seats[0].client.flying());
@@ -377,6 +381,29 @@ fn servers_are_found_and_forgotten() {
     assert!(one.ping_ms < 30, "{}", one.ping_ms);
     b.poll(g.now_s + 10.0);
     assert!(b.found().is_empty());
+}
+
+#[test]
+fn everybody_sees_which_jet_the_others_fly() {
+    let mut g = Game::new(config(Mode::FreeForAll, 6), &[LinkProfile::BROADBAND; 3]);
+    g.weave(5.0);
+    let kinds = |w: &CombatWorld| {
+        let mut all: Vec<_> = w
+            .aircraft
+            .iter()
+            .map(|a| a.airframe.spec.id.clone())
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    let real = kinds(g.server.world());
+    assert_eq!(real.len(), 9);
+    for id in JETS {
+        assert_eq!(real.iter().filter(|k| *k == id).count(), 3, "{real:?}");
+    }
+    for seat in &g.seats {
+        assert_eq!(kinds(&seat.world), real);
+    }
 }
 
 #[test]

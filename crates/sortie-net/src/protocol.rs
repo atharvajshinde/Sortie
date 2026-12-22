@@ -4,6 +4,7 @@
 use glam::DVec3;
 use sortie_sim::wind::{Wind, WindLevel};
 
+use crate::fleet::JET_BITS;
 use crate::packet::MAX_NAME;
 use crate::wire::WireError;
 use crate::wire::bits::{BitReader, BitWriter};
@@ -11,7 +12,7 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.
@@ -210,6 +211,8 @@ pub struct RosterEntry {
     pub side: Side,
     /// Entity of the aircraft flown now, 0 if none.
     pub aircraft: u16,
+    /// Kind of jet, a place in [`crate::fleet::JETS`].
+    pub jet: u8,
     /// Aircraft shot down.
     pub kills: u16,
     /// Aircraft lost.
@@ -286,7 +289,10 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     /// Loading is done; put me into the game.
-    Ready,
+    Ready {
+        /// Kind of jet, a place in [`crate::fleet::JETS`].
+        jet: u8,
+    },
     /// Give up this aircraft and start again.
     Respawn,
     /// A line of chat.
@@ -314,6 +320,7 @@ impl ServerMessage {
                     w.uint(u64::from(e.player), 8);
                     w.text(&e.name, 12);
                     w.flag(e.side == Side::Red);
+                    w.uint(u64::from(e.jet), JET_BITS);
                     for v in [e.aircraft, e.kills, e.deaths] {
                         w.uint(u64::from(v), 16);
                     }
@@ -395,6 +402,7 @@ impl ServerMessage {
                         player: r.u8(8)?,
                         name: clean(&r.text(12)?),
                         side: if r.flag()? { Side::Red } else { Side::Blue },
+                        jet: r.u8(JET_BITS)?,
                         aircraft: r.u16(16)?,
                         kills: r.u16(16)?,
                         deaths: r.u16(16)?,
@@ -450,7 +458,10 @@ impl ClientMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         match self {
-            Self::Ready => w.uint(0, 4),
+            Self::Ready { jet } => {
+                w.uint(0, 4);
+                w.uint(u64::from(*jet), JET_BITS);
+            }
             Self::Respawn => w.uint(1, 4),
             Self::Chat(text) => {
                 w.uint(2, 4);
@@ -464,7 +475,9 @@ impl ClientMessage {
     pub fn decode(data: &[u8]) -> Result<Self, WireError> {
         let r = &mut BitReader::new(data);
         Ok(match r.u8(4)? {
-            0 => Self::Ready,
+            0 => Self::Ready {
+                jet: r.u8(JET_BITS)?,
+            },
             1 => Self::Respawn,
             2 => Self::Chat(clean(&r.text(MAX_CHAT)?)),
             _ => return Err(WireError::Invalid("client message")),

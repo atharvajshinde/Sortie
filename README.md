@@ -35,8 +35,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but the F-15C's gear does not move and the F/A-18C has none |
-| **Cockpit** with HUD, radar, stores and radar-warning displays | Online play in the other two jets, or with bombs |
-| **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
+| **Cockpit** with HUD, radar, stores and radar-warning displays | Bombs, take-off and landing online |
+| **Combat** against AI in all three jets: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
 | **15 missions**: six training flights and nine fights over two maps, plus free flight | Spoken radio calls |
 | **Campaign**: the nine fights in a row with five jets | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
@@ -185,7 +185,7 @@ Choose **Online** in the main menu.
 - **Host a game** sets the map, time of day, rules and number of computer pilots. You fly in it yourself.
 - Games on your own network appear in the list. For any other, choose to join by address.
 - Over the internet the host's router must let UDP port 47600 through to the host's computer.
-- Everybody flies the F-16C with the cannon and two AIM-9Ms, and starts in the air.
+- Pick your jet on the same page. Everybody has the cannon and two AIM-9Ms, and starts in the air.
 - Everybody needs the same version of Sortie.
 
 A computer without a screen can host too. `sortie-server --help` lists the rules it takes:
@@ -257,9 +257,9 @@ lost, on a simulated network:
 
 | Measure | Result |
 |---|---|
-| Error in where you see another jet within 10 km, 99% of the time | under 0.05 m |
+| Error in where you see another jet within 10 km, 99% of the time | under 0.07 m |
 | Updates that had to correct your own jet | 0.6% |
-| Traffic for each player | 229 kbit/s down, 55 kbit/s up |
+| Traffic for each player | 222 kbit/s down, 52 kbit/s up |
 
 ### Frame cost
 

@@ -600,6 +600,7 @@ impl Show {
                 // Four jets this close are too many triangles for Potato.
                 let light = stage.tier == QualityTier::Potato && p.pos_m.distance(eye) < 250.0;
                 AircraftInstance {
+                    model: 0,
                     position_rel_m: (p.pos_m - eye).as_vec3(),
                     rotation: p.rotation(),
                     anim: self.anim(k, beat),

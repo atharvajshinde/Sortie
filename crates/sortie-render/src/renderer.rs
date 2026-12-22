@@ -90,7 +90,8 @@ pub struct Renderer {
     jet_lights: JetLightPass,
     cockpit_pass: CockpitPass,
     vision: VisionPass,
-    hero_aircraft: Option<AircraftGpu>,
+    /// Loaded kinds of jet; the first is the player's.
+    fleet: Vec<AircraftGpu>,
     hero_cockpit: Option<CockpitGpu>,
     tier: QualityTier,
     lit: LitPass,
@@ -145,7 +146,7 @@ impl Renderer {
             jet_lights,
             cockpit_pass,
             vision,
-            hero_aircraft: None,
+            fleet: Vec::new(),
             hero_cockpit: None,
             tier: QualityTier::Medium,
             lit,
@@ -195,7 +196,7 @@ impl Renderer {
             tier.name(),
             gpu.texture_bytes() as f64 / (1024.0 * 1024.0)
         );
-        self.hero_aircraft = Some(gpu);
+        self.fleet = vec![gpu];
         self.aircraft_shadow = match tier {
             QualityTier::High => Some(crate::sun_shadow::AircraftShadow::new(&self.gl)?),
             _ => None,
@@ -227,14 +228,33 @@ impl Renderer {
         Ok(())
     }
 
-    /// Uploads the bolt-on stores of the loaded aircraft, one list of parts
-    /// per loadout. Call after [`Renderer::load_aircraft`].
+    /// Uploads another kind of jet to be seen from outside, beside the
+    /// player's. [`Renderer::load_aircraft`] forgets it again.
+    pub fn add_aircraft(&mut self, bundle: &AircraftExternalBundle) -> Result<(), RenderError> {
+        self.fleet
+            .push(AircraftGpu::upload(&self.gl, bundle, self.tier)?);
+        self.gl.check_errors("aircraft upload")?;
+        Ok(())
+    }
+
+    /// Forgets every kind of jet but the player's.
+    pub fn drop_added_aircraft(&mut self) {
+        self.fleet.truncate(1);
+    }
+
+    /// The loaded kinds of jet, as `AircraftInstance::model` counts them.
+    pub fn aircraft_ids(&self) -> impl Iterator<Item = &str> {
+        self.fleet.iter().map(|a| a.id.as_str())
+    }
+
+    /// Uploads the bolt-on stores of the jet loaded last, one list of parts
+    /// per loadout.
     pub fn load_stores(
         &mut self,
         model: &ModelAsset,
         loadouts: &[Vec<crate::stores::StorePart>],
     ) -> Result<(), RenderError> {
-        if let Some(ac) = &mut self.hero_aircraft {
+        if let Some(ac) = self.fleet.last_mut() {
             ac.load_stores(&self.gl, model, loadouts)?;
             self.gl.check_errors("stores upload")?;
         }
@@ -264,7 +284,7 @@ impl Renderer {
 
     /// True if an external aircraft bundle is loaded.
     pub fn has_aircraft(&self) -> bool {
-        self.hero_aircraft.is_some()
+        !self.fleet.is_empty()
     }
 
     /// True if a 3D cockpit model is loaded.
@@ -274,9 +294,7 @@ impl Renderer {
 
     /// Shared GPU texture bytes held by the active aircraft (excluding cockpit).
     pub fn aircraft_texture_bytes(&self) -> usize {
-        self.hero_aircraft
-            .as_ref()
-            .map_or(0, AircraftGpu::texture_bytes)
+        self.fleet.iter().map(AircraftGpu::texture_bytes).sum()
     }
 
     /// The UI font metrics, for laying out and hit-testing menus.
@@ -383,10 +401,8 @@ impl Renderer {
             };
             self.cockpit_pass.prepare(&self.gl, cp, inst, &light)?;
         }
-        if let Some(shadow) = &mut self.aircraft_shadow
-            && let Some(ac) = &self.hero_aircraft
-        {
-            shadow.prepare(&self.gl, ac, scene, self.tier)?;
+        if let Some(shadow) = &mut self.aircraft_shadow {
+            shadow.prepare(&self.gl, &self.fleet, scene, self.tier)?;
         }
         Ok(())
     }
@@ -508,14 +524,18 @@ impl Renderer {
             self.lit.draw(&self.gl, &self.test_mesh, instance)?;
         }
 
-        if !(scene.aircraft.is_empty() && scene.ordnance.bombs.is_empty())
-            && let Some(ac) = &self.hero_aircraft
-        {
+        for (ac, k) in self.fleet.iter().zip(0..) {
+            // Only the player's jet drops bombs.
+            let bombs: &[_] = if k == 0 { &scene.ordnance.bombs } else { &[] };
+            if bombs.is_empty() && !scene.aircraft.iter().any(|a| a.model == k) {
+                continue;
+            }
             self.aircraft_pass.draw_external(
                 &self.gl,
-                ac,
+                (k, ac),
                 &scene.aircraft,
-                &scene.ordnance.bombs,
+                bombs,
+                scene.cockpit.is_some(),
                 self.tier,
                 &scene.view,
                 &scene.palette,
@@ -547,12 +567,10 @@ impl Renderer {
         {
             clouds.draw(&self.gl, scene, view_proj, self.tier)?;
         }
-        if !scene.aircraft.is_empty()
-            && let Some(ac) = &self.hero_aircraft
-        {
+        for (ac, k) in self.fleet.iter().zip(0..) {
             self.aircraft_pass.draw_plumes(
                 &self.gl,
-                ac,
+                (k, ac),
                 &scene.aircraft,
                 self.tier,
                 view_proj,
@@ -560,7 +578,7 @@ impl Renderer {
             )?;
             self.aircraft_pass.draw_glass(
                 &self.gl,
-                ac,
+                (k, ac),
                 &scene.aircraft,
                 &scene.view,
                 &scene.palette,
@@ -568,12 +586,14 @@ impl Renderer {
                 view_proj,
                 &self.sky_cube,
             )?;
+        }
+        if !scene.aircraft.is_empty() {
             let haze = scene.palette.haze_density_per_m
                 * (-scene.view.camera_altitude_m.max(0.0) / scene.palette.haze_scale_height_m)
                     .exp();
             self.jet_lights.draw(
                 &self.gl,
-                &ac.lights,
+                &self.fleet,
                 &scene.aircraft,
                 &scene.view.camera,
                 view_proj,

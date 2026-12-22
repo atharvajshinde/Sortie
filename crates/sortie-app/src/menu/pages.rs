@@ -2,6 +2,7 @@
 
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
+use sortie_net::fleet::JET_NAMES;
 use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side};
 use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{CampaignDesc, CampaignFlight, MissionKind, PlayerStart, desc::MissionDesc};
@@ -495,6 +496,11 @@ fn entry(menu: &Menu, label: &str, value: &str, e: TextField, help: &str) -> Row
     row(item, Act::Type(e), help)
 }
 
+fn jet_choice(d: &MenuData<'_>, help: &str) -> Row {
+    let name = d.spec.name.split(" (").next().unwrap_or(&d.spec.name);
+    choice("Jet", name.to_owned(), Act::Aircraft, help)
+}
+
 fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let s = &d.settings.online;
     let mut rows = Vec::new();
@@ -508,6 +514,10 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
             &s.name,
             TextField::Name,
             "What the other players see. Up to 10 letters.",
+        ),
+        jet_choice(
+            d,
+            "The jet you join with. Everybody carries two AIM-9Ms and the gun.",
         ),
         link(
             "Host a game",
@@ -562,8 +572,6 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
             Act::Do(Command::JoinAddress),
             "The host must let UDP port 47600 through its router.",
         ),
-        heading("Aircraft"),
-        fact("Everybody flies", "F-16C, 2 × AIM-9M"),
     ]);
     rows
 }
@@ -635,6 +643,11 @@ fn rules(d: &MenuData<'_>) -> String {
         })
 }
 
+/// Short name of a jet on the score board.
+fn jet_label(jet: u8) -> &'static str {
+    JET_NAMES.get(usize::from(jet)).copied().unwrap_or("Jet")
+}
+
 /// Marks the player on the score board.
 pub(super) const YOU: &str = " (you)";
 
@@ -653,7 +666,13 @@ fn scores(d: &MenuData<'_>) -> Vec<Row> {
         let s = |n: u16| if n == 1 { "" } else { "s" };
         fact(
             &name,
-            format!("{} kill{}, {} lost, {link}", e.kills, s(e.kills), e.deaths),
+            format!(
+                "{}, {} kill{}, {} lost, {link}",
+                jet_label(e.jet),
+                e.kills,
+                s(e.kills),
+                e.deaths
+            ),
         )
     };
     let mut list = o.roster.clone();
@@ -983,15 +1002,9 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
     ];
     // Not over a flight, which goes on with the jet it began with.
     if d.flight.is_none() {
-        let name = d.spec.name.split(" (").next().unwrap_or(&d.spec.name);
         rows.insert(
             0,
-            choice(
-                "Jet",
-                name.to_owned(),
-                Act::Aircraft,
-                "The jet you fly, and every other jet in the air with you.",
-            ),
+            jet_choice(d, "The jet you fly, and your wingmen with you."),
         );
     }
     // Not over a flight, whose map it could unload.

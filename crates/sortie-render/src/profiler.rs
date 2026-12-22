@@ -11,6 +11,8 @@ use crate::color::Rgba8;
 use crate::font::Face;
 use crate::overlay::Overlay;
 
+/// The first frames also count what loading draws, so they set no peak.
+const START_FRAMES: u32 = 10;
 /// Frames of history kept for averages, percentiles and the graph.
 const HISTORY: usize = 240;
 /// Frames shown in the graph.
@@ -49,6 +51,8 @@ pub struct ProfilerSummary {
     pub gpu_p99: Option<Duration>,
     /// Draw statistics of the most recent complete frame.
     pub last_frame: DrawStats,
+    /// The most of each in any frame so far, without the start.
+    pub peak: DrawStats,
 }
 
 /// Collects per-frame measurements and renders the profiler panel.
@@ -61,6 +65,8 @@ pub struct Profiler {
     gpu_timer: Option<GpuTimer>,
     software_renderer: bool,
     last_stats: DrawStats,
+    peak: DrawStats,
+    frames_seen: u32,
     texture_bytes: usize,
     /// Static description of the context, built once.
     context_line: String,
@@ -101,6 +107,8 @@ impl Profiler {
             },
             software_renderer: caps.software_renderer,
             last_stats: DrawStats::default(),
+            peak: DrawStats::default(),
+            frames_seen: 0,
             texture_bytes: 0,
             context_line,
             line: String::with_capacity(128),
@@ -137,6 +145,14 @@ impl Profiler {
         self.interval.push(interval);
         self.last_stats = gl.take_stats();
         self.texture_bytes = gl.texture_bytes();
+        self.frames_seen = self.frames_seen.saturating_add(1);
+        if self.frames_seen <= START_FRAMES {
+            return;
+        }
+        let (now, peak) = (self.last_stats, &mut self.peak);
+        peak.draw_calls = peak.draw_calls.max(now.draw_calls);
+        peak.triangles = peak.triangles.max(now.triangles);
+        peak.state_changes = peak.state_changes.max(now.state_changes);
     }
 
     /// GPU time of the most recent frame whose timer result has arrived.
@@ -160,6 +176,7 @@ impl Profiler {
             gpu_mean: self.gpu.mean(),
             gpu_p99: self.gpu.percentile(99.0),
             last_frame: self.last_stats,
+            peak: self.peak,
         })
     }
 
