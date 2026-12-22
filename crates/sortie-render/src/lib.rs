@@ -31,6 +31,7 @@ pub mod scenery;
 mod shaders;
 pub mod sky;
 pub mod stroke_font;
+pub mod sun_shadow;
 pub mod terrain;
 pub mod texcomp;
 pub mod ui;

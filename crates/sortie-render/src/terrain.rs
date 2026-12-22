@@ -351,6 +351,8 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
 pub struct TerrainPass {
     plain: TerrainProgram,
     shadowed: TerrainProgram,
+    /// Cloud shadows plus the High-tier aircraft shadow.
+    aircraft_shadowed: TerrainProgram,
 }
 
 /// One compiled terrain program and its uniforms.
@@ -376,6 +378,9 @@ struct TerrainProgram {
     u_detail_strength: Uniform,
     u_camera_alt_m: Uniform,
     u_cloud_shadow: Uniform,
+    u_ac_shadow: Uniform,
+    u_ac_light: Uniform,
+    u_ac_center: Uniform,
     u_rwy_center: Uniform,
     u_rwy_dir: Uniform,
     u_rwy_size: Uniform,
@@ -386,9 +391,14 @@ impl TerrainPass {
     /// Compiles both terrain program variants.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
         let shadowed_frag = format!("#define CLOUD_SHADOWS 1\n{}", shaders::TERRAIN_FRAG);
+        let aircraft_frag = format!(
+            "#define CLOUD_SHADOWS 1\n#define AIRCRAFT_SHADOW 1\n{}",
+            shaders::TERRAIN_FRAG
+        );
         Ok(Self {
             plain: TerrainProgram::new(gl, "terrain", shaders::TERRAIN_FRAG)?,
             shadowed: TerrainProgram::new(gl, "terrain-cloud-shadows", &shadowed_frag)?,
+            aircraft_shadowed: TerrainProgram::new(gl, "terrain-aircraft-shadow", &aircraft_frag)?,
         })
     }
 }
@@ -423,6 +433,9 @@ impl TerrainProgram {
             u_detail_strength: program.uniform("u_detail_strength"),
             u_camera_alt_m: program.uniform("u_camera_alt_m"),
             u_cloud_shadow: program.uniform("u_cloud_shadow"),
+            u_ac_shadow: program.uniform("u_ac_shadow"),
+            u_ac_light: program.uniform("u_ac_light"),
+            u_ac_center: program.uniform("u_ac_center"),
             u_rwy_center: program.uniform("u_rwy_center"),
             u_rwy_dir: program.uniform("u_rwy_dir"),
             u_rwy_size: program.uniform("u_rwy_size"),
@@ -458,7 +471,26 @@ impl TerrainPass {
         sky_cube: &CubeTarget,
         cloud_shadow: Option<&Texture2d>,
     ) -> Result<(), GlError> {
-        let tp = if cloud_shadow.is_some() {
+        self.draw_with_shadows(gl, terrain, scene, view_proj, sky_cube, cloud_shadow, None)
+    }
+
+    /// As [`Self::draw_with_cloud_shadow`], also darkening sunlight under
+    /// the aircraft whose mask is given (only together with cloud shadows).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_shadows(
+        &self,
+        gl: &Gl,
+        terrain: &mut TerrainGpu,
+        scene: &Scene,
+        view_proj: Mat4,
+        sky_cube: &CubeTarget,
+        cloud_shadow: Option<&Texture2d>,
+        aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
+    ) -> Result<(), GlError> {
+        let aircraft_shadow = aircraft_shadow.filter(|_| cloud_shadow.is_some());
+        let tp = if aircraft_shadow.is_some() {
+            &self.aircraft_shadowed
+        } else if cloud_shadow.is_some() {
             &self.shadowed
         } else {
             &self.plain
@@ -517,6 +549,13 @@ impl TerrainPass {
         if let Some(tex) = cloud_shadow {
             tex.bind(4)?;
             p.set_i32(&tp.u_cloud_shadow, 4);
+        }
+        if let Some((tex, f)) = aircraft_shadow {
+            tex.bind(5)?;
+            p.set_i32(&tp.u_ac_shadow, 5);
+            p.set_mat4(&tp.u_ac_light, &f.light.to_cols_array());
+            let c = f.center_rel_m;
+            p.set_vec4(&tp.u_ac_center, [c.x, c.y, c.z, f.radius_m]);
         }
 
         gl.set_blend(BlendMode::Opaque);

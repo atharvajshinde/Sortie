@@ -19,6 +19,11 @@ uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
 uniform sampler2D u_cloud_shadow; // 1 = full sun; same mapping as u_macro
 #endif
+#ifdef AIRCRAFT_SHADOW
+uniform sampler2D u_ac_shadow; // aircraft silhouette seen from the sun
+uniform mat4 u_ac_light;       // camera-relative metres -> mask clip space
+uniform vec4 u_ac_center;      // aircraft centre (camera-relative), mask half-width
+#endif
 // First airfield: runway midpoint (world x, z), unit direction of its
 // heading, (length, width) in metres, and the designator digits (tens,
 // units) for the end landed on along the heading, then for the reciprocal
@@ -213,6 +218,31 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
     return vec4(col, cover * (1.0 - smoothstep(0.6 * AIRFIELD_FAR_M, AIRFIELD_FAR_M, dist)));
 }
 
+#ifdef AIRCRAFT_SHADOW
+// Sunlight left after the aircraft: 0 in the umbra. The blur widens with
+// the distance d behind the aircraft by the sun's angular radius
+// (0.00465 rad); past about 100 wingspans' worth the umbra is gone.
+float aircraft_sun(vec3 rel) {
+    float t = dot(rel - u_ac_center.xyz, u_sun_dir);
+    if (t > u_ac_center.w) {
+        return 1.0;
+    }
+    vec4 c = u_ac_light * vec4(rel, 1.0);
+    vec2 uv = c.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    float d = max(-t, 0.0);
+    float r = 0.00465 * d / (2.0 * u_ac_center.w) + 1.0 / 256.0;
+    float m = 0.2 * (texture(u_ac_shadow, uv).r
+        + texture(u_ac_shadow, uv + vec2(r, r * 0.4)).r
+        + texture(u_ac_shadow, uv + vec2(-r * 0.4, r)).r
+        + texture(u_ac_shadow, uv + vec2(-r, -r * 0.4)).r
+        + texture(u_ac_shadow, uv + vec2(r * 0.4, -r)).r);
+    return 1.0 - m * (1.0 - smoothstep(150.0, 700.0, d));
+}
+#endif
+
 void main() {
     float dist = length(v_rel_pos);
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
@@ -297,6 +327,9 @@ void main() {
     // blue shade the way they do in clear mountain air.
 #ifdef CLOUD_SHADOWS
     key_occ *= texture(u_cloud_shadow, v_uv).r;
+#endif
+#ifdef AIRCRAFT_SHADOW
+    key_occ *= aircraft_sun(v_rel_pos);
 #endif
     vec3 key = u_sun_color * 1.18 * max(dot(n_lit, u_sun_dir), 0.0) * key_occ;
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);

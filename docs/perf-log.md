@@ -286,3 +286,16 @@ not comparable.
   Sierra macro colour it measured BC3 at 40.0 dB PSNR and ETC2 at 40.0 dB (39.0 dB before the
   ETC2 encoder tried both roundings of each base channel), with alpha (land-use class)
   exact in both.
+
+Task 10: High-tier aircraft sun shadow (D-161); bloom not added (D-162). t9c -> t10a, medians of 3 (High)
+and 2 (Potato) alternating runs.
+
+| Tier | terrain | runway | chase | cockpit | combat | menu |
+|------|---------|--------|-------|---------|--------|------|
+| High (ms) | 112.0 -> 119.2 (no jet; noise) | 124.7 -> 127.7 | 138.0 -> 138.0 | 209.3 -> 209.2 | 138.9 -> 139.2 | 94.7 -> 94.7 |
+| Potato (ms) | 35.0 -> 34.7 | 38.1 -> 38.0 | 37.6 -> 37.8 | 48.1 -> 48.5 | 38.5 -> 38.4 | 28.7 -> 28.7 |
+
+The shadow only exists below 600 m AGL. In the runway view it adds 6 draw calls (the LOD 1 parts),
+8,017 triangles, 0.5 MB (mask and depth) and +3.0 ms (2.4%) on llvmpipe. Elsewhere it costs nothing.
+The terrain scene has no aircraft, so its +7 ms is run-to-run spread; its first runs were 84.6 and
+90.9 ms.

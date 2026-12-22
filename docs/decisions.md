@@ -435,6 +435,18 @@ Design in `docs/reference-notes/network.md`.
   masks; block artefacts in those would show as lighting faults. llvmpipe decodes S3TC per fetch, which
   measured 15 to 35% slower, so software renderers keep RGBA8. `SORTIE_TEXTURE_COMPRESSION=0|1`
   overrides the choice.
+- **D-161: High-tier aircraft sun shadow from a silhouette mask.** The nearest aircraft below 600 m AGL
+  is drawn from the sun into a 256² mask, using LOD 1 so the gear and control surfaces match. A third
+  terrain program variant projects each ground point along the sun into the mask. The blur widens by
+  the sun's angular radius (0.00465 rad) times the distance behind the aircraft, and the shadow fades
+  out between 150 and 700 m, where a fighter's umbra ends. It costs one extra draw of the aircraft and
+  five mask fetches per terrain pixel near the aircraft. Points on the sunward side are skipped, so
+  ridges above the jet stay lit. Only one aircraft casts; Potato keeps its blob decal, and Medium has
+  none.
+- **D-162: No bloom.** The scene target is display-encoded RGBA8. A bright pass therefore catches white
+  cloud tops, runway paint and snow as much as real light sources, and reads as haze. A float target
+  needs `EXT_color_buffer_float`, which is outside the GLES 3.0 subset. The sun glow is already in the
+  sky shader (D-153) and the afterburner is emissive, so bloom would add cost and mostly glow.
 
 ## Dependencies
 
