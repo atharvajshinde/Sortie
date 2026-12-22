@@ -4,7 +4,8 @@ How to make the F-16C sound like the real aircraft, from the cockpit, from the c
 ground. It covers the engine and the airflow noise that masks it. Guns, missiles, the F-15C and the F/A-18C
 come later.
 
-Status: planned on 2026-12-22. No stage has started.
+Status: 2026-12-22. First pass of E2-E4 is in `crates/sortie-audio/src/jet.rs`, not yet approved by ear. E1 is partly
+done (`--example render_engine`; recordings in the untracked `assets/raw/f16c/audio_refs`). E5 and E6 not started.
 
 ## 1. The target
 

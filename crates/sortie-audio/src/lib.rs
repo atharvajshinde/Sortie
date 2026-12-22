@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 pub mod engine;
+pub mod jet;
 pub mod music;
 pub mod player;
 pub mod synth;

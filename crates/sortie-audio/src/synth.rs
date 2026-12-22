@@ -26,73 +26,6 @@ impl SoundBuffer {
     }
 }
 
-/// Synthesises a seamless looping low-bypass turbofan turbine sound (2.0 s).
-pub fn synth_engine_loop() -> SoundBuffer {
-    let n = (SAMPLE_RATE * 2) as usize;
-    let mut rng = SplitMix64::new(0xE110_0001);
-    let mut lp1 = 0.0_f32;
-    let mut lp2 = 0.0_f32;
-    let mut samples = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let white = rng.next_f32() * 2.0 - 1.0;
-        // Two-stage lowpass for warm jet exhaust rumble.
-        lp1 += (white - lp1) * 0.09;
-        lp2 += (lp1 - lp2) * 0.06;
-        // Subtle compressor turbine whine harmonics (exact integer cycles over 2 s for seamless loop).
-        let whine = 0.14 * (TAU * 520.0 * t).sin()
-            + 0.07 * (TAU * 1040.0 * t).sin()
-            + 0.04 * (TAU * 1560.0 * t).sin();
-        let rumble = 0.20 * (TAU * 75.0 * t).sin() + 0.12 * (TAU * 112.5 * t).sin();
-        let s = (lp2 * 1.45 + whine + rumble * 0.45).clamp(-0.95, 0.95) * 0.45;
-        samples.push(s);
-    }
-    make_looping(samples)
-}
-
-/// Synthesises a seamless looping afterburner reheat roar (2.0 s).
-pub fn synth_afterburner_loop() -> SoundBuffer {
-    let n = (SAMPLE_RATE * 2) as usize;
-    let mut rng = SplitMix64::new(0xAB_0002);
-    let mut lp = 0.0_f32;
-    let mut sub = 0.0_f32;
-    let mut samples = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let white = rng.next_f32() * 2.0 - 1.0;
-        lp += (white - lp) * 0.14;
-        sub += (lp - sub) * 0.035;
-        let crackle = (white * white * white) * 0.25;
-        let flutter = 0.85 + 0.15 * (TAU * 18.0 * t).sin();
-        let s = ((sub * 2.4 + lp * 0.55 + crackle) * flutter).clamp(-0.95, 0.95) * 0.55;
-        samples.push(s);
-    }
-    make_looping(samples)
-}
-
-/// Synthesises a seamless looping high-speed airflow / cockpit wind rush (2.0 s).
-pub fn synth_wind_loop() -> SoundBuffer {
-    let n = (SAMPLE_RATE * 2) as usize;
-    let mut rng = SplitMix64::new(0x111D_0003);
-    let mut lp = 0.0_f32;
-    let mut hp_prev = 0.0_f32;
-    let mut samples = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let white = rng.next_f32() * 2.0 - 1.0;
-        lp += (white - lp) * 0.22;
-        let bp = lp - hp_prev * 0.88;
-        hp_prev = lp;
-        let swell = 0.92 + 0.08 * (TAU * 1.5 * t).sin();
-        let s = (bp * 1.6 * swell).clamp(-0.95, 0.95) * 0.35;
-        samples.push(s);
-    }
-    make_looping(samples)
-}
-
 /// Synthesises a seamless 100 Hz (6,000 rpm) M61A1 Vulcan rotary cannon loop (0.5 s).
 pub fn synth_vulcan_loop() -> SoundBuffer {
     let n = (SAMPLE_RATE / 2) as usize;
@@ -257,9 +190,6 @@ mod tests {
     #[test]
     fn all_synthesised_sounds_are_finite_and_audible() {
         let sounds = [
-            ("engine", synth_engine_loop()),
-            ("afterburner", synth_afterburner_loop()),
-            ("wind", synth_wind_loop()),
             ("vulcan", synth_vulcan_loop()),
             ("growl", synth_seeker_growl_loop()),
             ("lock", synth_seeker_lock_loop()),

@@ -3,6 +3,7 @@
 use sdl2::Sdl;
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 
+use crate::jet::{JetControls, JetVoice};
 use crate::music::{MusicStatus, MusicVoice, StereoPcm};
 use crate::synth::{self, SAMPLE_RATE, SoundBuffer};
 
@@ -110,9 +111,7 @@ const MAX_ONE_SHOTS: usize = 16;
 pub struct FighterMixer {
     out_rate: f64,
     channels: usize,
-    engine: LoopVoice,
-    afterburner: LoopVoice,
-    wind: LoopVoice,
+    jet: JetVoice,
     vulcan: LoopVoice,
     growl: LoopVoice,
     lock_tone: LoopVoice,
@@ -141,9 +140,7 @@ impl FighterMixer {
         Self {
             out_rate: f64::from(out_rate.max(8_000)),
             channels: usize::from(channels.max(1)),
-            engine: LoopVoice::new(synth::synth_engine_loop()),
-            afterburner: LoopVoice::new(synth::synth_afterburner_loop()),
-            wind: LoopVoice::new(synth::synth_wind_loop()),
+            jet: JetVoice::new(f64::from(out_rate.max(8_000))),
             vulcan: LoopVoice::new(synth::synth_vulcan_loop()),
             growl: LoopVoice::new(synth::synth_seeker_growl_loop()),
             lock_tone: LoopVoice::new(synth::synth_seeker_lock_loop()),
@@ -163,10 +160,15 @@ impl FighterMixer {
         self.music.set_ducked(
             !input.paused && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
         );
+        self.jet.set(JetControls {
+            audible: !input.paused,
+            in_cockpit: input.in_cockpit,
+            running: input.engine_running,
+            n2: input.rpm_frac,
+            afterburner: input.afterburner,
+            cas_mps: input.cas_mps,
+        });
         if input.paused {
-            self.engine.target_gain = 0.0;
-            self.afterburner.target_gain = 0.0;
-            self.wind.target_gain = 0.0;
             self.vulcan.target_gain = 0.0;
             self.growl.target_gain = 0.0;
             self.lock_tone.target_gain = 0.0;
@@ -176,36 +178,14 @@ impl FighterMixer {
         // Canopy attenuates external roar (~-5 dB) while keeping cockpit avionics clear.
         let ext_scale = if input.in_cockpit { 0.56_f32 } else { 1.0_f32 };
 
-        // 1. Engine turbine loop.
-        let rpm = input.rpm_frac.clamp(0.0, 1.0);
-        self.engine.target_gain = if input.engine_running {
-            (0.20 + 0.58 * rpm) * ext_scale
-        } else {
-            0.0
-        };
-        self.engine.target_rate = 0.55 + 0.78 * rpm;
-
-        // 2. Afterburner roar loop.
-        self.afterburner.target_gain = if input.engine_running {
-            input.afterburner.clamp(0.0, 1.0) * 0.78 * ext_scale
-        } else {
-            0.0
-        };
-        self.afterburner.target_rate = 0.90 + 0.20 * input.afterburner.clamp(0.0, 1.0);
-
-        // 3. Airframe wind rush loop.
-        let wind_frac = ((input.cas_mps - 45.0) / 280.0).clamp(0.0, 1.0);
-        self.wind.target_gain = wind_frac * 0.32;
-        self.wind.target_rate = 0.75 + 0.65 * wind_frac;
-
-        // 4. M61A1 Vulcan rotary cannon.
+        // 1. M61A1 Vulcan rotary cannon.
         self.vulcan.target_gain = if input.firing_gun {
             0.78 * ext_scale
         } else {
             0.0
         };
 
-        // 5. AIM-9 seeker growl / lock tone.
+        // 2. AIM-9 seeker growl / lock tone.
         self.growl.target_gain = if input.seeker_mode == SeekerAudioMode::Growl {
             0.28
         } else {
@@ -217,7 +197,7 @@ impl FighterMixer {
             0.0
         };
 
-        // 6. One-shot combat events.
+        // 3. One-shot combat events.
         if input.trigger_missile {
             self.spawn_one_shot(self.missile_sfx.clone(), 0.72 * ext_scale);
         }
@@ -228,7 +208,7 @@ impl FighterMixer {
             self.spawn_one_shot(self.explosion_sfx.clone(), 0.85 * ext_scale);
         }
 
-        // 7. Periodic cockpit warning beep.
+        // 4. Periodic cockpit warning beep.
         self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
         if input.warning_active && self.warning_cooldown_s <= 0.0 {
             self.spawn_one_shot(self.warning_sfx.clone(), 0.35);
@@ -253,10 +233,8 @@ impl FighterMixer {
         let smooth_alpha = (1.0 - (-1.0 / (0.020 * self.out_rate)).exp()) as f32;
         let ch = self.channels;
         for frame in out.chunks_mut(ch) {
-            let mut sum = self.engine.next_sample(self.out_rate, smooth_alpha)
-                + self.afterburner.next_sample(self.out_rate, smooth_alpha)
-                + self.wind.next_sample(self.out_rate, smooth_alpha)
-                + self.vulcan.next_sample(self.out_rate, smooth_alpha)
+            let jet = self.jet.next_frame();
+            let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
                 + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
 
@@ -270,13 +248,13 @@ impl FighterMixer {
                 }
             }
 
-            // Flight sounds are mono; music keeps its stereo image.
+            // Weapons and tones are mono; the jet and music are stereo.
             let music = self.music.next_frame(self.out_rate, smooth_alpha);
             if let [mono] = frame {
-                *mono = limit(sum + 0.5 * (music[0] + music[1]));
+                *mono = limit(sum + 0.5 * (jet[0] + jet[1] + music[0] + music[1]));
             } else {
                 for (c, sample) in frame.iter_mut().enumerate() {
-                    *sample = limit(sum + music[c % 2]);
+                    *sample = limit(sum + jet[c % 2] + music[c % 2]);
                 }
             }
         }
