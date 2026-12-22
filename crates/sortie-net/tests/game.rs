@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use glam::DVec3;
+use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
 use sortie_net::packet::Refusal;
 use sortie_net::protocol::{MapInfo, Mode};
@@ -134,7 +135,7 @@ impl Game {
             for (i, seat) in self.seats.iter_mut().enumerate() {
                 seat.client.poll(self.now_s);
                 if matches!(seat.client.phase(), Phase::Loading(_)) {
-                    seat.client.loaded(&mut seat.world);
+                    seat.client.loaded(&mut seat.world, self.now_s);
                 }
                 if *seat.client.phase() != Phase::Playing {
                     continue;
@@ -324,6 +325,50 @@ fn a_player_who_vanishes_or_leaves_is_removed() {
     assert_eq!(g.server.players(), 1);
     assert_eq!(g.seats[0].world.aircraft.len(), 1);
     assert_eq!(*g.seats[2].client.phase(), Phase::Ended(Refusal::TimedOut));
+}
+
+#[test]
+fn a_slow_machine_may_take_long_to_load_the_map() {
+    let mut g = Game::new(config(Mode::FreeForAll, 0), &[LinkProfile::BROADBAND]);
+    for _ in 0..1_200 {
+        g.now_s += SIM_DT_S;
+        g.net.advance(SIM_DT_S);
+        g.server.step(g.now_s);
+        let client = &mut g.seats[0].client;
+        if !matches!(client.phase(), Phase::Loading(_)) {
+            client.poll(g.now_s);
+        }
+    }
+    // Twenty seconds without a word, as a blocked program does.
+    for _ in 0..2_400 {
+        g.now_s += SIM_DT_S;
+        g.net.advance(SIM_DT_S);
+        g.server.step(g.now_s);
+    }
+    let seat = &mut g.seats[0];
+    seat.client.loaded(&mut seat.world, g.now_s);
+    g.weave(3.0);
+    assert_eq!(*g.seats[0].client.phase(), Phase::Playing);
+    assert!(g.seats[0].client.flying());
+}
+
+#[test]
+fn servers_are_found_and_forgotten() {
+    let mut g = Game::new(config(Mode::Teams, 3), &[LinkProfile::LAN]);
+    let end = g.net.endpoint(address(50), LinkProfile::LAN);
+    let mut b = Browser::new(end, vec![address(0), address(40)]);
+    for _ in 0..180 {
+        g.weave(SIM_DT_S * 1.5);
+        b.poll(g.now_s);
+    }
+    let [one] = b.found() else {
+        panic!("{:?}", b.found());
+    };
+    assert_eq!(one.address, address(0));
+    assert_eq!((one.info.players, one.info.bots), (1, 3));
+    assert!(one.ping_ms < 30, "{}", one.ping_ms);
+    b.poll(g.now_s + 10.0);
+    assert!(b.found().is_empty());
 }
 
 #[test]

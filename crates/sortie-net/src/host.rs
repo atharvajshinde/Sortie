@@ -4,8 +4,8 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -167,6 +167,7 @@ pub fn run(
 #[derive(Debug)]
 pub struct Hosted {
     stop: Arc<AtomicBool>,
+    failure: Arc<OnceLock<String>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -176,22 +177,28 @@ impl Hosted {
     pub fn start(data: PathBuf, options: HostOptions) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
+        let failure = Arc::new(OnceLock::new());
+        let failed = Arc::clone(&failure);
         let thread = std::thread::Builder::new()
             .name("server".to_owned())
             .spawn(move || match open(&data, &options) {
                 Ok(mut server) => run(&mut server, &flag, |_, _| {}),
-                Err(e) => tracing::error!("hosting failed: {e}"),
+                Err(e) => {
+                    tracing::error!("hosting failed: {e}");
+                    // Nothing else sets it.
+                    let _ = failed.set(e.to_string());
+                }
             })?;
         Ok(Self {
             stop,
+            failure,
             thread: Some(thread),
         })
     }
 
-    /// False once the server has ended by itself, which means that it could
-    /// not start.
-    pub fn running(&self) -> bool {
-        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    /// Why the server could not start, if it could not.
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.get().map(String::as_str)
     }
 }
 

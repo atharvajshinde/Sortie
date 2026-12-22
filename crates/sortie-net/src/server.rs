@@ -66,7 +66,7 @@ const HELLO_PER_S: f64 = 100.0;
 const SPAWN_AGL_M: f64 = 1_800.0;
 /// Speed of new aircraft, m/s.
 const SPAWN_MPS: f64 = 240.0;
-/// Seconds a client may take to load the map.
+/// Seconds a client may take to load the map. It may be silent meanwhile.
 const LOADING_S: f64 = 60.0;
 
 /// Counts of what the server did, for its log and for tests.
@@ -80,6 +80,19 @@ pub struct ServerStats {
     pub bad_packets: u64,
     /// Clients that timed out.
     pub timeouts: u64,
+}
+
+/// Names of the AI pilots; the score board marks them as such.
+const AI_NAMES: [&str; 24] = [
+    "Anvil", "Badger", "Cobalt", "Dagger", "Ember", "Flint", "Garnet", "Hammer", "Indigo",
+    "Jackal", "Kestrel", "Lancer", "Magpie", "Nomad", "Onyx", "Pepper", "Quartz", "Raven", "Sable",
+    "Talon", "Umber", "Vandal", "Walrus", "Yonder",
+];
+
+fn ai_name(i: u8) -> String {
+    AI_NAMES
+        .get(usize::from(i))
+        .map_or_else(|| format!("AI {}", i + 1), |n| (*n).to_owned())
 }
 
 /// Rate limit that allows short bursts.
@@ -218,7 +231,7 @@ impl<T: Transport> Server<T> {
             } else {
                 Side::Red
             };
-            server.add_pilot(MAX_PLAYERS as u8 + i, format!("AI {}", i + 1), side);
+            server.add_pilot(MAX_PLAYERS as u8 + i, ai_name(i), side);
         }
         server
     }
@@ -560,7 +573,7 @@ impl<T: Transport> Server<T> {
             .filter_map(|(p, c)| {
                 if c.channel.overflowed || (!c.ready && now - c.joined_s > LOADING_S) {
                     Some((*p, Refusal::Removed))
-                } else if now - c.heard_s > TIMEOUT_S {
+                } else if c.ready && now - c.heard_s > TIMEOUT_S {
                     Some((*p, Refusal::TimedOut))
                 } else {
                     None

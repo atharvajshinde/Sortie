@@ -250,7 +250,7 @@ fn a_game_survives_damaged_packets() {
         server.step(now);
         client.poll(now);
         if matches!(client.phase(), Phase::Loading(_)) {
-            client.loaded(&mut world);
+            client.loaded(&mut world, now);
         }
         if *client.phase() == Phase::Playing {
             let hands_off = ControlInputs::default();

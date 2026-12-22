@@ -177,6 +177,7 @@ pub struct Client<T> {
     server: SocketAddr,
     name: String,
     content: u64,
+    patience_s: f64,
     phase: Phase,
     salt: u64,
     step: Step,
@@ -240,6 +241,7 @@ impl<T: Transport> Client<T> {
             server,
             name: name.to_owned(),
             content,
+            patience_s: GIVE_UP_S,
             phase: Phase::Joining,
             salt: random_u64(),
             step: Step::Request,
@@ -273,6 +275,13 @@ impl<T: Transport> Client<T> {
             rng: SplitMix64::new(1),
             stats: ClientStats::default(),
         }
+    }
+
+    /// Keeps knocking for this long, seconds: a server that has just been
+    /// started has to load its map first.
+    pub fn with_patience(mut self, seconds: f64) -> Self {
+        self.patience_s = seconds;
+        self
     }
 
     /// How far the connection has come.
@@ -351,13 +360,15 @@ impl<T: Transport> Client<T> {
     }
 
     /// The map is loaded; ask for an aircraft. `world` gets the wind of the
-    /// game; its pavements are the caller's to set.
-    pub fn loaded(&mut self, world: &mut CombatWorld) {
+    /// game; its pavements are the caller's to set. Loading may have taken
+    /// longer than the time-out, so the silence is counted from `now_s`.
+    pub fn loaded(&mut self, world: &mut CombatWorld, now_s: f64) {
         if let Some(m) = &self.map {
             world.wind = m.air();
         }
         if matches!(self.phase, Phase::Loading(_)) {
             self.phase = Phase::Playing;
+            (self.now_s, self.heard_s) = (now_s, now_s);
             self.channel.send(ClientMessage::Ready.encode());
         }
     }
@@ -424,7 +435,7 @@ impl<T: Transport> Client<T> {
     }
 
     fn knock(&mut self) {
-        if self.now_s - self.started_s > GIVE_UP_S {
+        if self.now_s - self.started_s > self.patience_s {
             self.phase = Phase::Ended(Refusal::TimedOut);
             return;
         }
