@@ -99,3 +99,11 @@ done
 ```
 
 `airframe_kit.py` holds the mesh, UV and glTF helpers and `f16c_paint.py` the textures.
+
+The script also writes `f16c_<tier>_master_lod{1,2,3}.glb`; `bake` uses them instead of simplifying the mesh itself.
+Check that they still look like the full model (also run by `just test`):
+
+```bash
+SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+  ./target/release/sortie-tools jet-views --check-lods --size 640x360 --tier high
+```

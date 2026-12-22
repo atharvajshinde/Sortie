@@ -32,6 +32,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import bmesh  # noqa: E402
 import bpy  # noqa: E402
 from mathutils import Vector  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
@@ -379,7 +380,8 @@ def cut_surface(blade, hinge_a, hinge_b, side, gap, inner_mat):
     fit = np.polyfit(spans, mids, 1)
     origin = blade.pos(0.5 * (s0 + s1), hinge_c(0.5 * (s0 + s1)), np.polyval(fit, 0.5 * (s0 + s1)))
     axis = unit(blade.pos(1, slope, fit[0]))
-    # Round nose on the flap, matching cove in the wing.
+    # Round nose on the flap, matching cove in the wing. Both stay just under
+    # the skin, or their edges speckle through it along the hinge.
     ang = np.linspace(-math.pi / 2, math.pi / 2, 7)
 
     def strip(lo_s, hi_s, k):
@@ -393,10 +395,10 @@ def cut_surface(blade, hinge_a, hinge_b, side, gap, inner_mat):
         return rows
 
     centre = blade.pos(0.5 * (s0 + s1), hinge_c(0.5 * (s0 + s1)) + side * 5.0, mids[n // 2])
-    nose = sheet(strip(s0 + gap, s1 - gap, 0.985), inner_mat)
+    nose = sheet(strip(s0 + gap, s1 - gap, 0.955), inner_mat)
     away = blade.pos(0.5 * (s0 + s1), hinge_c(0.5 * (s0 + s1)) - side * 5.0, mids[n // 2])
     nose.facing(away * 1000)
-    cove = sheet(strip(s0, s1, 1.0), inner_mat)
+    cove = sheet(strip(s0, s1, 0.97), inner_mat)
     cove.facing(centre * 1000)
 
     def end(s, face, k0):
@@ -416,8 +418,8 @@ def cut_surface(blade, hinge_a, hinge_b, side, gap, inner_mat):
         return fan(pts_lo[::-1] + round_ + pts_hi, inner_mat, span * face)
 
     eps = 1e-3
-    flap_x = merge(nose, end(s0 + gap + eps, -1, 0.985), end(s1 - gap - eps, 1, 0.985))
-    wing_x = merge(cove, end(s0 + eps, 1, 1.0), end(s1 - eps, -1, 1.0))
+    flap_x = merge(nose, end(s0 + gap + eps, -1, 0.955), end(s1 - gap - eps, 1, 0.955))
+    wing_x = merge(cove, end(s0 + eps, 1, 0.97), end(s1 - eps, -1, 0.97))
     return rest, flap, flap_x, wing_x, origin, axis
 
 
@@ -446,10 +448,21 @@ def build_airframe(m: Model, src: Source):
         "fin": np.concatenate([ak.decimate(fin.p, 500), ak.decimate(rud_in.p, 170)]), "cap": ak.decimate(cap.p, 260),
         "base": np.concatenate([ak.decimate(b.p, 420) for b in base]),
     }
+    # The source has a wall across the tail and a floor along the engine.
+    # Neither may cross the bore.
+    bore = [(NOZ_C + 0.472 * V(math.cos(a), math.sin(a), 0), V(-math.cos(a), -math.sin(a), 0)) for a in np.arange(16) * math.pi / 8]
+    bore += [(V(0, 0, -5.60), V(0, 0, 1)), (V(0, 0, -3.70), V(0, 0, -1))]
+    for k in ("aft", "fus", "base"):
+        lo[k], wall = ak.carve(lo[k], bore)
+        log(f"nozzle wall: {len(wall)} triangles cut from {k}")
     mir = lambda p: p[:, ::-1] * V(-1, 1, 1)  # noqa: E731
     solid = [lo["fus"], lo["aft"], lo["nac"], lo["fin"], lo["base"], lo["wing"], mir(lo["wing"])]
     front = [s for s in (cut_front(lo["shelf"]), mir(cut_front(lo["shelf"])))]
     blockers = ak.bvh_of(np.concatenate(solid + front))
+    # The source cuts the cockpit opening in steps; trim it to a clean outline.
+    m.uncut_tree = ak.bvh_of(fus.p)
+    m.far_fus = ak.decimate(fus.p, 400)
+    lo["fus"], _ = ak.carve(lo["fus"], opening_planes(), lambda c, n: c[1] > 0.3 and n[1] > 0.1)
     log("airframe decimated")
 
     m.nac_tree = ak.bvh_of(lo["nac"])
@@ -480,9 +493,9 @@ def build_airframe(m: Model, src: Source):
 
     # Wings: flaperon, leading-edge flap, fixed box.
     blade = Blade(lo["wing"], 1, 0)
-    rest, flap, flap_x, wing_x, o, ax = cut_surface(blade, (1.40, -1.548), (3.61, -1.861), -1, 0.006, "innards")
+    rest, flap, flap_x, wing_x, o, ax = cut_surface(blade, (1.40, -1.548), (3.61, -1.861), -1, 0.001, "innards")
     blade2 = Blade(rest, 1, 0)
-    rest, lef, lef_x, wing_x2, o2, ax2 = cut_surface(blade2, (1.45, 1.05), (4.50, -1.30), 1, 0.008, "innards")
+    rest, lef, lef_x, wing_x2, o2, ax2 = cut_surface(blade2, (1.45, 1.05), (4.50, -1.30), 1, 0.001, "innards")
     rest = ak.drop_hidden(rest, blockers)
     two = [(0, 1, 0), (0, -1, 0)]
     for sx, side in ((1, "L"), (-1, "R")):
@@ -505,7 +518,7 @@ def build_airframe(m: Model, src: Source):
 
     # Fin and rudder.
     blade = Blade(lo["fin"], 0, 1)
-    rest, rud, rud_x, fin_x, o, ax = cut_surface(blade, (1.10, -4.675), (2.72, -5.871), -1, 0.008, "innards")
+    rest, rud, rud_x, fin_x, o, ax = cut_surface(blade, (1.10, -4.675), (2.72, -5.871), -1, 0.001, "innards")
     sides = [(1, 0, 0), (-1, 0, 0)]
     m.node("rudder", "root", frame_x(o, ax, (1, 0, 0)))
     m.skin("rudder", rud, "fin", field, sides, edges=True)
@@ -513,7 +526,7 @@ def build_airframe(m: Model, src: Source):
     m.part("fuselage", fin_x, 0.4)
     m.skin("fuselage", ak.drop_hidden(rest, blockers), "fin", field, sides)
     m.skin("fuselage", ak.drop_hidden(lo["base"], blockers), "fin", field, sides + [(0, 1, 0), (0, 0, -1)])
-    m.skin("fuselage", lo["cap"], "fin", field, sides + [(0, 1, 0)], lod=(0.2, 0.06, 0.02))
+    m.skin("fuselage", lo["cap"], "fin", field, sides + [(0, 1, 0)], lod=(0.25, 0.14, 0.02))
     for sx in (1, -1):
         s = src.pick("fin", (sx * 0.135, 0.82, -4.115), 84)
         m.skin("fuselage", s.p, "fin", None, sides, lod=MID)
@@ -538,12 +551,58 @@ def build_airframe(m: Model, src: Source):
     return lo
 
 
+# Right half of the cockpit opening seen from above (x, z), rear to front. The
+# whole outline is convex and lies just outside the source's stepped hole.
+OPENING = [(0.0, 3.300), (0.300, 3.300), (0.365, 3.322), (0.402, 3.380), (0.414, 3.500), (0.414, 4.640), (0.398, 4.860),
+           (0.372, 5.060), (0.340, 5.200), (0.300, 5.280), (0.200, 5.306), (0.0, 5.312)]
+
+
+def opening_outline():
+    """Closed outline, starting and ending at the rear centre."""
+    return [V(x, 0, z) for x, z in OPENING] + [V(-x, 0, z) for x, z in OPENING[-2::-1]]
+
+
+def opening_planes():
+    o = opening_outline()
+    out = []
+    for a, b in zip(o[:-1], o[1:]):
+        n = unit(np.cross(b - a, V(0, 1, 0)))
+        out.append((a, n if n @ (V(0, 0, 4.3) - a) > 0 else -n))
+    return out
+
+
+def build_sill(m):
+    """Raised coaming around the opening with a dark ledge inside it."""
+    o = []
+    for a, b in zip(opening_outline()[:-1], opening_outline()[1:]):
+        k = max(1, int(np.linalg.norm(b - a) / 0.20))
+        o += [a + (b - a) * i / k for i in range(k)]
+    count = len(o)
+    side = []
+    for i in range(count):
+        t = unit(o[(i + 1) % count] - o[i - 1])
+        n = np.cross(t, V(0, 1, 0))
+        side.append(n if n @ (o[i] - V(0, 0, 4.3)) > 0 else -n)
+
+    def skin_at(q):
+        return m.uncut_tree.ray_cast(Vector((q[0], 3, q[2])), Vector((0, -1, 0)))[0][1]
+
+    def ring(out, up):
+        row = [q + n * out + V(0, skin_at(q + n * max(out, 0.012)) + up, 0) for q, n in zip(o, side)]
+        return row + [row[0]]
+
+    top = V(0, 3, 4.3) * 1000
+    m.part("fuselage", sheet([ring(0.030, -0.003), ring(0.024, 0.006), ring(0.004, 0.007), ring(-0.004, 0.0), ring(-0.004, -0.050)], "frame", 50).facing(top), 0.8, (0.3, 0, 0))
+    m.part("fuselage", sheet([ring(-0.004, -0.040), ring(-0.060, -0.060)], "well").facing(top), 0.3, MID)
+
+
 def cut_front(shelf):
     return ak.carve(shelf, [(V(0, 0, AB_Z), V(0, 0, -1))])[0]
 
 
 def wick(p):
-    return tb([p, p - V(0, 0.004, 0.13)], [0.004, 0.002], 4, "black")
+    """Static wick: a small base on the trailing edge and a thin rod."""
+    return tb([p + V(0, 0, 0.015), p - V(0, 0, 0.012), p - V(0, 0.001, 0.016), p - V(0, 0.003, 0.10)], [0.0030, 0.0030, 0.0016, 0.0010], 4, "rubber")
 
 
 AB_Z = -5.02
@@ -712,7 +771,7 @@ def sheet_arm(a, b, w0, d0, d1, mat):
 
 
 def add_door(m, node, skin, axes, t, mat="nac"):
-    m.skin(node, skin, mat, m.field_lazy, axes, edges=True, lod=(0.3, 0.1, 0.0), density=1.0)
+    m.skin(node, skin, mat, m.field_lazy, axes, edges=True, lod=(0.3, 0.1, 0.05), density=1.0)
     inner, rim = thicken(skin, t, mat)
     m.skin(node, inner, "door_in", None, [(-a[0], -a[1], -a[2]) for a in axes], density=0.8, lod=(0.3, 0, 0), deg=60)
     q = m.skin(node, rim, "door_in", None, SIX, density=0.4, lod=(0.3, 0, 0))
@@ -971,7 +1030,7 @@ def build_nozzle(m, src):
                 m.copy(spare, name, at(c) @ rot((0, 0, 1), 2 * math.pi * (k - 1) / count) @ at(-c))
     # Augmentor: liner, flameholder rings with spokes, turbine face.
     e = V(0, -0.225, 0)
-    parts = [lathe([(0.468, -5.44), (0.455, -5.0), (0.445, -4.3), (0.43, -3.7)], 32, "liner", at(e)).facing((e + V(0, 0, -4.6)) * 1000)]
+    parts = [lathe([(0.476, -5.44), (0.455, -5.0), (0.445, -4.3), (0.43, -3.7)], 32, "liner", at(e)).facing((e + V(0, 0, -4.6)) * 1000)]
     parts[0] = inward(parts[0], e)
     for r in (0.17, 0.32):
         parts.append(lathe([(r - 0.018, -4.36), (r, -4.31), (r + 0.018, -4.36)], 28, "burner", at(e)))
@@ -1078,29 +1137,36 @@ def build_cockpit(m, path):
     p = np.concatenate(keep)
     # Nothing may stick out through the fuselage sides.
     out = np.zeros(len(p), bool)
+    sill_z, sill_x = [b for _, b in OPENING[1:-1]], [a for a, _ in OPENING[1:-1]]
     for i, q in enumerate(p.mean(1)):
         h = m.fus_tree.ray_cast(Vector((0, q[1], q[2])), Vector((1 if q[0] >= 0 else -1, 0, 0)))[0]
         out[i] = h is not None and abs(q[0]) > abs(h[0]) + 0.004
+        # Nor over the sill.
+        z = q[2]
+        if OPENING[1][1] < z < OPENING[-2][1] or OPENING[-2][1] < z < OPENING[1][1]:
+            half = np.interp(z, sill_z, sill_x)
+            top = m.uncut_tree.ray_cast(Vector((half + 0.02, 3, z)), Vector((0, -1, 0)))[0]
+            out[i] |= bool(((np.abs(p[i][:, 0]) > half - 0.01) & (p[i][:, 1] > top[1] - 0.06)).any())
     p = p[~out]
     p = ak.drop_hidden(p, ak.bvh_of(np.concatenate([p, m.lo["fus"]])), 40)
     log(f"exterior cockpit: {len(p)} triangles from {len(hi.p)}")
     p = ak.decimate(p, 4600)
     m.skin("fuselage", p, "cockpit", None, SIX, density=0.95, lod=(0.10, 0.02, 0), deg=30)
     # Dark well under the tub so nothing shows through the opening.
-    zs = np.linspace(3.22, 5.72, 9)
-    rows = []
-    for x, y in ((-1.0, 0.52), (-0.96, 0.30), (0.0, 0.16), (0.96, 0.30), (1.0, 0.52)):
-        rows.append([V(x * well_half(m, z), y, z) for z in zs])
-    m.part("fuselage", sheet(rows, "well").facing(V(0, 3, 4.4) * 1000), 0.2, MID)
-    m.part("fuselage", merge(*[fan([V(x * well_half(m, z), y, z) for x, y in ((-1.0, 0.52), (-0.96, 0.30), (0.0, 0.16), (0.96, 0.30), (1.0, 0.52))], "well", (0, 0, d)) for z, d in ((3.22, 1), (5.72, -1))]), 0.2, MID)
+    zs = [3.305, 3.36, 3.5, 3.9, 4.3, 4.64, 4.86, 5.06, 5.20, 5.28, 5.30]
+    half = np.interp(zs, [b for _, b in OPENING[1:-1]], [a for a, _ in OPENING[1:-1]]) - 0.006
+
+    def section(i):
+        # The walls stop under the ledge, well inside the fuselage skin.
+        y = m.uncut_tree.ray_cast(Vector((half[i] + 0.02, 3, zs[i])), Vector((0, -1, 0)))[0][1] - 0.035
+        return [V(a * half[i], b, zs[i]) for a, b in ((-1.0, y), (-0.96, 0.30), (0.0, 0.16), (0.96, 0.30), (1.0, y))]
+
+    m.part("fuselage", sheet(np.array([section(i) for i in range(len(zs))]).swapaxes(0, 1), "well").facing(V(0, 3, 4.4) * 1000), 0.2, MID)
+    m.part("fuselage", merge(*[fan(section(i), "well", (0, 0, d)) for i, d in ((0, 1), (-1, -1))]), 0.2, MID)
+    build_sill(m)
     hud = soups["hud_combiner"]
     q = m.skin("fuselage", hud.p + CK_ORIGIN, "glass", None, SIX, density=0.2, lod=FINE)
     q.glass = True
-
-
-def well_half(m, z):
-    h = m.fus_tree.ray_cast(Vector((0, 0.40, z)), Vector((1, 0, 0)))[0]
-    return h[0] - 0.02
 
 
 def build_pilot(m):
@@ -1184,7 +1250,7 @@ def build_missile(m):
         parts.append(fin_plate(g(r * 0.9, ln - 0.36), g(r * 0.9, ln - 0.66), g(0.275, ln - 0.58), g(0.255, ln - 0.67), 0.010, "msl"))
         parts.append(fin_plate(g(r * 0.9, 0.62), g(r * 0.9, 0.02), g(0.315, 0.32), g(0.315, 0.02), 0.012, "msl"))
         parts.append(bx((0, 0, 0), (0.05, 0.022, 0.06), "steel", frame_x(g(0.285, 0.035), d, (0, 0, 1)), 0.0))
-    m.part("missile_tip_L", merge(*parts), 0.9, (0.25, 0.10, 0.03))
+    m.part("missile_tip_L", merge(*parts), 0.9, (0.25, 0.20, 0.03))
     m.mirror_nodes(["missile_tip_L"])
     # Launcher rail on the tip, replacing the source's spike.
     rail = []
@@ -1198,9 +1264,53 @@ def build_missile(m):
     m.copy(q, "fuselage", MIRROR)
 
 
+def round_body(s, seg, mat, stations, front=True):
+    """The source's faceted body of revolution, rebuilt round. Stations come
+    from a smooth curve through the source's own rings."""
+    q = s.p.reshape(-1, 3)
+    z = np.unique(np.round(q[:, 2], 2))
+    rings = []
+    for c in z:
+        g = q[np.abs(q[:, 2] - c) < 0.02]
+        # Rings lean, so take each side's extreme over a short stretch.
+        rings.append((g[:, 2].mean(), (g[:, 0].min() + g[:, 0].max()) / 2, np.ptp(g[:, 0]) / 2))
+    rings = np.array(rings)
+    keep = np.concatenate([[True], np.diff(rings[:, 0]) > 0.05])
+    rings = rings[keep]
+    zs = np.unique(np.concatenate([rings[:, 0], np.linspace(rings[0, 0], rings[-1, 0], stations)]))
+    zs = zs[np.concatenate([[True], np.diff(zs) > 0.03])]
+    r = monotone(rings[:, 0], rings[:, 2], zs)
+    lo, hi = [], []
+    for c in rings[:, 0]:
+        g = q[np.abs(q[:, 2] - c) < 0.10]
+        lo.append(g[:, 1].min())
+        hi.append(g[:, 1].max())
+    # The axis is tilted; fit it through the ring centres.
+    y = np.polyval(np.polyfit(rings[:, 0], (np.array(lo) + np.array(hi)) / 2, 1), zs)
+    x = rings[:, 1].mean()
+    rows = [[V(x + max(b, 5e-4) * math.sin(a), c + max(b, 5e-4) * math.cos(a), d) for a in np.linspace(0, 2 * math.pi, seg + 1)] for d, b, c in zip(zs, r, y)]
+    part = sheet(rows, mat, 50)
+    axis = np.array([x, y.mean(), 0.0])
+    return inward(part, axis).flip()
+
+
+def monotone(x, y, at_x):
+    """Cubic interpolation that never overshoots its points."""
+    h, d = np.diff(x), np.diff(y) / np.diff(x)
+    g = np.zeros_like(y)
+    for i in range(1, len(y) - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            g[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    g[0], g[-1] = d[0], d[-1]
+    i = np.clip(np.searchsorted(x, at_x) - 1, 0, len(h) - 1)
+    t = (at_x - x[i]) / h[i]
+    return ((1 + 2 * t) * (1 - t) ** 2 * y[i] + t * (1 - t) ** 2 * h[i] * g[i] + t * t * (3 - 2 * t) * y[i + 1] + t * t * (t - 1) * h[i] * g[i + 1])
+
+
 def build_stores(m, src):
     tank = src.pick("hook_fairing", (1.88, -0.83, 0.395), 648)
-    q = m.skin("fuselage", ak.decimate(tank.p, 400), "tank", ak.NormalField(tank), [(1, 0.2, 0), (-1, -0.2, 0)], density=0.6, lod=(0.35, 0.12, 0.05))
+    q = m.part("fuselage", round_body(tank, 24, "tank", 13), 0.85, (0.35, 0.12, 0.05))
     m.copy(q, "fuselage", MIRROR)
     fins = [fin_plate((x0, -0.85 + 0.3 * s * 0.4, -1.45), (x0, -0.85 + 0.3 * s * 0.4, -1.86), (1.88 + (x0 - 1.88) * 2.6, -0.83 + 0.30 * s, -1.70), (1.88 + (x0 - 1.88) * 2.6, -0.83 + 0.30 * s, -1.92), 0.012, "tankfin")
             for x0, s in ((1.80, -1), (1.96, -1))]
@@ -1212,7 +1322,7 @@ def build_stores(m, src):
     m.copy(q, "fuselage", MIRROR)
     # Outer wing pylon with its empty launcher.
     pyl = []
-    for y, za, zb, w in ((-0.10, -0.62, -1.95, 0.075), (-0.31, -0.72, -1.90, 0.070)):
+    for y, za, zb, w in ((-0.125, -0.66, -1.72, 0.075), (-0.31, -0.72, -1.80, 0.070)):
         ring = [V(3.25 + a, y, z) * 1000 for a, z in ((0, za), (w * 0.5, za - 0.25), (w * 0.5, zb + 0.25), (0.004, zb), (-0.004, zb), (-w * 0.5, zb + 0.25), (-w * 0.5, za - 0.25))]
         pyl.append(ring + [ring[0]])
     lau = []
@@ -1224,13 +1334,16 @@ def build_stores(m, src):
     # Sensor pods on the intake cheeks.
     for sx, z, cy, tris, body in ((-1, 2.6145, -0.986, 176, 51), (1, 2.415, -0.991, 176, 52)):
         pod = src.pick("acc_1_0", (sx * 0.62, cy, z), tris)
-        m.skin("fuselage", pod.p, "pod", None, [(1, 0, 0), (-1, 0, 0)], density=0.7, lod=(0.4, 0.1, 0), deg=50)
+        m.part("fuselage", round_body(pod, 16, "pod", 5, front=False), 0.9, (0.4, 0.1, 0))
     for c in ((-0.62, -0.965, 3.27), (0.62, -0.96, 3.47)):
         s = src.pick("acc_1_0", c, 72)
         m.skin("fuselage", s.p, "podglass", None, SIX, density=0.7, lod=MID, deg=60)
     for c in ((-0.58, -0.859, 2.62), (0.58, -0.865, 2.42)):
         s = src.pick("acc_1_0", c, 108)
         m.skin("fuselage", s.p, "tankfin", None, SIX, density=0.5, lod=MID)
+
+
+TAIL_Z, TAIL_LEN = -5.449, 0.13
 
 
 def build_details(m, src):
@@ -1248,7 +1361,7 @@ def build_details(m, src):
         m.part("fuselage", fin_plate((sx * 0.50, -0.66, -1.76), (sx * 0.50, -0.66, -3.30), (sx * 0.735, -1.40, -2.32), (sx * 0.735, -1.40, -3.27), 0.045, "ventral"), 0.8, (1.0, 0.5, 0.17))
         # Static wicks on the fixed outer trailing edge.
         for x in (3.85, 4.12, 4.40):
-            m.part("fuselage", wick(V(sx * x, -0.110, -2.315)), 0.4)
+            m.part("fuselage", wick(V(sx * x, -0.138, -2.318)), 0.4)
         # Position lights: red to port, green to starboard.
         lens = "red" if sx > 0 else "green"
         for c, d in ((V(sx * 0.752, -0.505, 3.31), V(sx, 0, 0)), (V(sx * 4.612, -0.052, -0.28), V(0, 1, 0))):
@@ -1258,9 +1371,18 @@ def build_details(m, src):
         m.part("fuselage", wick(V(0, y, z)), 0.4)
     # Anti-collision light on the spine and white tail light.
     y = m.fus_tree.ray_cast(Vector((0, 5, 0.83)), Vector((0, -1, 0)))[0][1]
+    m.beacon = V(0, y + 0.045, 0.83)
     m.part("fuselage", merge(lathe([(0.060, -0.010), (0.058, 0.008), (0.044, 0.010)], 16, "steel", frame_z(V(0, y, 0.83), (0, 1, 0))),
                              lathe([(0.043, 0.008), (0.040, 0.034), (0.026, 0.052), (0.0005, 0.058)], 16, "red", frame_z(V(0, y, 0.83), (0, 1, 0)))), 0.8)
-    m.part("fuselage", lathe([(0.030, -0.01), (0.026, 0.012), (0.0005, 0.024)], 12, "white_lamp", frame_z(V(0, 0.795, -5.452), (0, 0, -1))), 0.8)
+    # Rounded fairing over the flat end of the fin base, with the tail light.
+    dome = []
+    for t in (0.0, 0.25, 0.5, 0.72, 0.9):
+        k = math.sqrt(1 - t * t)
+        ring = [V(a, 0.698 + 0.02 * t + b, TAIL_Z - TAIL_LEN * t) for a, b in ck.superellipse(0.130 * k, 0.303 * k, 20, 2.0)]
+        dome.append(ring + [ring[0]])
+    m.part("fuselage", sheet(dome, "aftpaint", 60).facing(V(0, 0.7, -9) * 1000), 0.9, (0.5, 0.2, 0))
+    m.part("fuselage", fan(dome[-1][:-1], "aftpaint", (0, 0, -1)), 0.9, MID)
+    m.part("fuselage", lathe([(0.030, -0.01), (0.026, 0.012), (0.0005, 0.024)], 12, "white_lamp", frame_z(V(0, 0.716, TAIL_Z - TAIL_LEN * 0.9), (0, 0, -1))), 0.8)
     skins("hook_fairing", (0, 0.805, -0.129), 704, "antenna")
     m.pieces[-1] = redo_blade(m, m.pieces.pop(), 0.022)
     skins("hook_fairing", (0, -0.988, 1.796), 572, "antenna")
@@ -1294,7 +1416,7 @@ def add_empties(m):
         "gun_muzzle_0": (0.795, 0.288, 3.05),
         "wheel_contact_nose": (0, -1.92, 3.334), "wheel_contact_main_L": (1.18, -1.92, -0.651), "wheel_contact_main_R": (-1.18, -1.92, -0.651),
         "countermeasure_dispenser": (0.45, -0.55, -4.6), "landing_light": (0, -1.05, 3.55),
-        "nav_light_L": (4.612, -0.05, -0.28), "nav_light_R": (-4.612, -0.05, -0.28), "nav_light_tail": (0, 0.795, -5.47),
+        "nav_light_L": (4.612, -0.05, -0.28), "nav_light_R": (-4.612, -0.05, -0.28), "nav_light_tail": (0, 0.716, TAIL_Z - TAIL_LEN * 0.9 - 0.02), "beacon": tuple(m.beacon),
         "damage_smoke_engine": (0, 0.1, -4.8), "damage_smoke_wing_L": (2.1, 0.02, -0.8), "damage_smoke_wing_R": (-2.1, 0.02, -0.8),
         "hardpoint_1": (4.815, -0.11, -1.3), "hardpoint_2": (3.25, -0.36, -1.1), "hardpoint_3": (1.88, -0.50, -0.3), "hardpoint_4": (0.62, -0.88, 2.4),
         "hardpoint_5": (0, -0.95, -0.2), "hardpoint_6": (-0.62, -0.88, 2.6), "hardpoint_7": (-1.88, -0.50, -0.3), "hardpoint_8": (-3.25, -0.36, -1.1), "hardpoint_9": (-4.815, -0.11, -1.3),
@@ -1317,6 +1439,7 @@ def atlas_layout(m, size):
         isl.append(i + k)
         k += i.max() + 1
     uv, isl = np.concatenate(uv), np.concatenate(isl)
+    isl_of = isl
     got = ak.pack(uv, isl, 3.0 / size)
 
     def e(u):
@@ -1336,13 +1459,14 @@ def atlas_layout(m, size):
     for p in uniq:
         p_uv = got[i : i + len(p.p)]
         i += len(p.p)
-        p.uv, p.isl = p_uv, None
+        p.uv, p.isl = p_uv, isl_of[i - len(p.p) : i]
     for p in m.pieces:
         if p.source is not None:
             u = p.source.uv
             p.uv = u[:, ::-1] if np.linalg.det(p.matrix[:3, :3]) < 0 else u
+            p.isl = p.source.isl
         elif p.glass:
-            p.uv = np.zeros((len(p.p), 3, 2))
+            p.uv, p.isl = np.zeros((len(p.p), 3, 2)), np.zeros(len(p.p), int)
     return uniq, scale
 
 
@@ -1358,12 +1482,136 @@ def rest_points(m, piece):
     return piece.p @ t[:3, :3].T + t[:3, 3]
 
 
-def export(m, path, tier, images):
+FAR_TRIS = {"potato": 23000, 1: 8000, 2: 2000}
+
+
+def far_pieces(m, level):
+    """Simplified copies of the pieces for LOD `level` (1 to 3), or for a
+    tier's LOD0 ("high", "potato")."""
+    if level == 3:
+        return whole_shells(m)
+    if level == "potato":
+        # The pods' small windows turn ragged when thinned.
+        glass = [p for p in m.pieces if p.mat[0] == "podglass"]
+        source, shells = [p for p in m.pieces if p.mat[0] != "podglass"], glass
+    else:
+        source, shells = mid_shells(m) if level == 2 else (m.pieces, [])
+    want = [len(p.p) * (1.0 if isinstance(level, str) else p.lod[level - 1]) for p in source]
+    if level == "high":
+        # Only gear, tyres, bays and the pilot have triangles to spare.
+        full, spare = sum(want), [p.mat[0] in ("white", "tyre", "bay", "vest") for p in m.pieces]
+        cut = 1 - (full - 39600) / sum(w for w, s in zip(want, spare) if s)
+        return [thinned(p, len(p.p) * min(cut, 1)) if s else p for p, s in zip(m.pieces, spare)]
+    # Small parts need a few triangles to exist at all, so fit the rest.
+    k = 1.0
+    for _ in range(20):
+        n = [0 if w <= 0 else min(len(p.p), max(FAR_MIN[level], w * k)) for w, p in zip(want, source)]
+        k *= (FAR_TRIS[level] * 0.97 - sum(len(q.p) for q in shells)) / sum(n)
+    out = shells
+    for p, t in zip(source, n):
+        # Below two triangles a part is smaller than a pixel.
+        if t < 1.5:
+            continue
+        out.append(thinned(p, t))
+    return out
+
+
+def thinned(p, count):
+    """`p` simplified to about `count` triangles."""
+    q = Piece()
+    for key in Piece.__slots__:
+        setattr(q, key, getattr(p, key))
+    if count > 0:
+        q.p, q.n, q.uv = ak.simplify(p.p, p.n, p.uv, p.isl, int(round(count)))
+    return q
+
+
+FAR_MIN = {"potato": 12, 1: 4, 2: 3}
+
+
+def shell_piece(pieces, mats, shape, n):
+    """One rigid piece of `n` triangles shaped like `shape`, textured from the
+    nearest opaque piece of the given materials."""
+    src = [p for p in pieces if not p.glass and p.mat[0] in mats and not p.node.startswith("missile")]
+    q = Piece()
+    q.node, q.glass, q.lod = "fuselage", False, SKIN_LOD
+    q.p, q.n, q.uv = ak.simplify(*[np.concatenate([getattr(p, k) for p in src]) for k in ("p", "n", "uv", "isl")], n, shape=shape)
+    return q
+
+
+def hull(p):
+    """Convex hull of a triangle soup."""
+    bm = bmesh.new()
+    for q in np.unique(np.round(p.reshape(-1, 3), 4), axis=0):
+        bm.verts.new(q)
+    got = bmesh.ops.convex_hull(bm, input=bm.verts)
+    bmesh.ops.delete(bm, geom=list({g for g in got["geom_interior"] + got["geom_unused"] if isinstance(g, bmesh.types.BMVert)}), context="VERTS")
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    out = np.array([[v.co[:] for v in f.verts] for f in bm.faces])
+    bm.free()
+    return out
+
+
+def nozzle_cone(seg):
+    ring = lambda r, z: [NOZ_C + V(r * math.sin(a), r * math.cos(a), z) for a in np.linspace(0, 2 * math.pi, seg + 1)]  # noqa: E731
+    cone = sheet([ring(0.50, 0.05), ring(0.325, -0.56)], "petal")
+    return np.array(inward(cone, NOZ_C).flip().p) / 1000
+
+
+def mid_shells(m):
+    """LOD2: the pieces that survive few triangles, and whole shells for the
+    fin and the nozzle, whose rudder and petals are too small to see move."""
+    def whole(p):
+        return p.mat[0] in ("fin", "petal", "petal_in", "seal") or p.mat[0] == "innards" and p.p[..., 1].mean() > 0.9
+    lo = m.lo
+    keep = [p for p in m.pieces if not whole(p)]
+    parts = [("fin", lo["fin"], 70), ("fin", lo["cap"], 30), ("fin", lo["base"], 60), ("petal", nozzle_cone(16), 32)]
+    return keep, [shell_piece(m.pieces, (mat,), shape, n) for mat, shape, n in parts]
+
+
+def whole_shells(m):
+    """LOD3: the airframe's uncut shells, since panels cut out for hinges and
+    doors fall apart at a few triangles each. Nothing but the missiles moves."""
+    lo = m.lo
+    mir = lambda p: p[:, ::-1] * V(-1, 1, 1)  # noqa: E731
+    parts = [(m.far_fus, 90), (lo["nac"], 46), (lo["aft"], 34), (lo["fin"], 24), (lo["cap"], 10), (lo["base"], 18), (nozzle_cone(6), 12)]
+    for k, n in (("wing", 40), ("stab", 10), ("shelf", 8)):
+        parts += [(lo[k], n), (mir(lo[k]), n)]
+    parts += [(p.p, 18) for p in m.pieces if p.mat[0] == "tank"]
+    out = [shell_piece(m.pieces, SHELL_MATS, p, n) for p, n in parts]
+    # Glass is not drawn this far away, so the canopy is a dark solid.
+    canopy = np.concatenate([p.p for p in m.pieces if p.glass and p.lod[2] > 0])
+    out.append(shell_piece(m.pieces, ("black",), hull(canopy), 24))
+    # Fills the crack that opens along the rudder at so few triangles, in one
+    # plain grey.
+    core = shell_piece(m.pieces, ("fin",), hull(np.concatenate([lo["fin"], lo["cap"]])) * V(0.1, 1, 1), 12)
+    grey = next(p for p in m.pieces if p.mat[0] == "ventral")
+    core.uv = np.broadcast_to(grey.uv[len(grey.uv) // 2].mean(0), core.uv.shape).copy()
+    out.append(core)
+    for p in m.pieces:
+        if p.node.startswith("missile"):
+            # The body alone; its fins are smaller than a pixel.
+            r = np.hypot(*np.moveaxis(p.p[..., :2] - np.median(p.p.reshape(-1, 3), 0)[:2], -1, 0)).max(1)
+            q = thinned(p, 0)
+            q.p, q.n, q.uv = ak.simplify(p.p, p.n, p.uv, p.isl, 14, shape=hull(p.p[r < 0.09]))
+            out.append(q)
+    return out
+
+
+SHELL_MATS = ("fus", "aft", "nac", "wing", "fin", "stab", "tank", "petal", "shelf")
+
+
+def export(m, path, images, pieces=None):
     from collections import OrderedDict
+
+    pieces = pieces or m.pieces
 
     w = ak.GlbWriter("sortie tools/blender/f16c_external.py")
     tex = {k: w.image(k, v) for k, v in images.items()}
-    body = {"name": "mat_airframe", "pbrMetallicRoughness": {"baseColorTexture": {"index": tex["albedo"]}, "metallicFactor": 0.0, "roughnessFactor": 0.6}}
+    # Two-sided, so a hairline crack shows the far skin and not the sky.
+    body = {"name": "mat_airframe", "doubleSided": True, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.6}}
+    if "albedo" in tex:
+        body["pbrMetallicRoughness"]["baseColorTexture"] = {"index": tex["albedo"]}
     if "orm" in tex:
         body["pbrMetallicRoughness"].update({"metallicRoughnessTexture": {"index": tex["orm"]}, "metallicFactor": 1.0, "roughnessFactor": 1.0})
         body["occlusionTexture"] = {"index": tex["orm"]}
@@ -1371,11 +1619,10 @@ def export(m, path, tier, images):
     glass = {"name": "mat_canopy_glass", "alphaMode": "BLEND", "doubleSided": True,
              "pbrMetallicRoughness": {"baseColorFactor": [0.055, 0.042, 0.020, 0.22], "metallicFactor": 0.0, "roughnessFactor": 0.05}}
     w.j["materials"] = [body, glass]
-    share = {"high": (0.98, 1.0, 1.0, 1.0), "potato": (0.45, 0.62, 0.8, 1.0)}[tier]
     index, total = {}, np.zeros(4)
     for name, nd in m.nodes.items():
         groups = OrderedDict()
-        for p in m.pieces:
+        for p in pieces:
             if p.node == name:
                 groups.setdefault((p.glass, tuple(f > 0 for f in p.lod)), []).append(p)
         mesh = None
@@ -1386,7 +1633,7 @@ def export(m, path, tier, images):
                 pos = np.concatenate([p.p for p in ps]) @ inv[:3, :3].T + inv[:3, 3]
                 nrm = np.concatenate([p.n for p in ps]) @ inv[:3, :3].T
                 prims.append((1 if gl else 0, pos, nrm, np.concatenate([p.uv for p in ps])))
-                n = [len(pos) * share[0]] + [sum(len(p.p) * p.lod[k] for p in ps) * share[k + 1] for k in range(3)]
+                n = [len(pos)] * 4
                 targets.append([int(math.ceil(x)) for x in n])
                 total += targets[-1]
             mesh = w.mesh(name, prims, {"lod_tris": targets})
@@ -1404,7 +1651,7 @@ def export(m, path, tier, images):
             w.j["nodes"][index[p]].setdefault("children", []).append(index[n])
     w.j["scenes"][0]["nodes"] = [index["root"]]
     w.save(path)
-    log(f"{path}: LOD targets {total.astype(int).tolist()}, {len(m.nodes)} nodes, {os.path.getsize(path) / 1e6:.1f} MB")
+    log(f"{path}: {int(total[0])} triangles, {len(m.nodes)} nodes, {os.path.getsize(path) / 1e6:.1f} MB")
 
 
 def stowed_parent(m, name):
@@ -1470,8 +1717,14 @@ def main() -> None:
     uniq, scale = atlas_layout(m, size)
     others = [rest_points(m, p) for p in m.pieces if p.source is not None]
     maps = f16c_paint.paint(m, src, uniq, scale, size, others, args.preview, log, FONT)
-    export(m, os.path.join(args.out_dir, "f16c_high_master.glb"), "high", {k: png(maps[k]) for k in ("albedo", "orm", "normal")})
-    export(m, os.path.join(args.out_dir, "f16c_potato_master.glb"), "potato", {"albedo": png(maps["potato"])})
+    export(m, os.path.join(args.out_dir, "f16c_high_master.glb"), {k: png(maps[k]) for k in ("albedo", "orm", "normal")}, far_pieces(m, "high"))
+    export(m, os.path.join(args.out_dir, "f16c_potato_master.glb"), {"albedo": png(maps["potato"])}, far_pieces(m, "potato"))
+    for level in (1, 2, 3):
+        far = far_pieces(m, level)
+        log(f"LOD{level}: {sum(len(p.p) for p in far)} triangles")
+        # Geometry only: `bake` takes materials and textures from LOD0.
+        for tier in ("high", "potato"):
+            export(m, os.path.join(args.out_dir, f"f16c_{tier}_master_lod{level}.glb"), {}, far)
 
 
 if __name__ == "__main__":

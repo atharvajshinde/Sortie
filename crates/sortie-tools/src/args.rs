@@ -34,6 +34,8 @@ pub struct JetViewsArgs {
     /// Aircraft id, for example `f16c`.
     pub aircraft: String,
     pub lod: usize,
+    /// Compare the far models with the full one instead of saving pictures.
+    pub check_lods: bool,
     /// Pose and view names.
     pub shots: Vec<(String, String)>,
 }
@@ -142,6 +144,8 @@ Usage:
                              [--lod 0-3] <POSE:VIEW>...
                                                    Render an aircraft in named poses, for example
                                                    gear-half:nose-gear (a wrong name lists them all)
+  sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
+                                                   drift from the full one
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -222,6 +226,7 @@ where
                 tier: QualityTier::High,
                 aircraft: "f16c".to_owned(),
                 lod: 0,
+                check_lods: false,
                 shots: Vec::new(),
             };
             let mut it = extra.into_iter();
@@ -235,6 +240,7 @@ where
                     "--aircraft" => {
                         out.aircraft = it.next().ok_or("--aircraft needs a value")?;
                     }
+                    "--check-lods" => out.check_lods = true,
                     "--lod" => {
                         let v = it.next().ok_or("--lod needs a value")?;
                         out.lod = v

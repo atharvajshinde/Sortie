@@ -172,8 +172,12 @@ pub fn run(args: &BakeArgs) -> Result<AssetBakeManifest, BakeError> {
 
     let mut reports = Vec::with_capacity(lod_plan.len());
     for (lod, (lod_name, target_tris, allow_sloppy)) in lod_plan.into_iter().enumerate() {
+        let made = match lod {
+            1.. => ready_made_lod(&args.input, lod, &source_meshes)?,
+            _ => None,
+        };
         let (opt_meshes, stats) = optimize_meshes_for_lod(
-            &source_meshes,
+            made.as_deref().unwrap_or(&source_meshes),
             total_src_tris,
             target_tris,
             allow_sloppy,
@@ -371,6 +375,49 @@ struct LodStats {
     acmr_after: f32,
     overdraw_after: f32,
     fetch_ratio_after: f32,
+}
+
+/// Meshes of `<input>_lod<n>.glb` beside `input`, if a model script has made
+/// that LOD itself. They are matched to LOD0's meshes by name, and a part left
+/// out at this distance stays empty, so every LOD keeps LOD0's node table.
+fn ready_made_lod(
+    input: &Path,
+    lod: usize,
+    lod0: &[SourceMesh],
+) -> Result<Option<Vec<SourceMesh>>, BakeError> {
+    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    let path = input.with_file_name(format!("{stem}_lod{lod}.glb"));
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = fs::read(&path).map_err(|source| BakeError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let (_, bin) = split_glb(&raw, &path)?;
+    let doc = gltf::Gltf::from_slice(&raw).map_err(|source| BakeError::Gltf {
+        path: path.clone(),
+        source,
+    })?;
+    let mut made = extract_meshes(&doc, bin)?;
+    let mut out = Vec::with_capacity(lod0.len());
+    for mesh in lod0 {
+        let at = made.iter().position(|m| m.name == mesh.name);
+        out.push(at.map_or_else(
+            || SourceMesh {
+                name: mesh.name.clone(),
+                primitives: Vec::new(),
+            },
+            |i| made.swap_remove(i),
+        ));
+    }
+    if let Some(extra) = made.first() {
+        return Err(BakeError::InvalidGlb {
+            path,
+            message: format!("mesh {:?} is not in LOD0", extra.name),
+        });
+    }
+    Ok(Some(out))
 }
 
 fn optimize_meshes_for_lod(
