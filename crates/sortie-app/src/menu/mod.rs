@@ -7,6 +7,8 @@
 mod capture;
 mod pages;
 
+use std::net::SocketAddr;
+
 use sdl2::keyboard::Keycode;
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_input::{InputConfig, InputSnapshot};
@@ -20,6 +22,7 @@ use sortie_sim::wind::WindLevel;
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
+use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
 use crate::settings::Settings;
 
 pub use capture::BindTarget;
@@ -32,6 +35,15 @@ pub enum Page {
     Main,
     Fly,
     FreeFlight,
+    /// Servers to join, and the way to host one.
+    Online,
+    OnlineHost,
+    /// Waiting for a server.
+    Joining,
+    /// Score board of the online game.
+    Scores,
+    /// Writing to the other players.
+    Chat,
     /// Briefing for a mission, by index.
     Briefing(usize),
     Hangar,
@@ -79,6 +91,17 @@ pub enum Command {
     /// The airshow to a track (index) of the player's music.
     Show(usize),
     FlyAgain,
+    /// Start a server here and join it.
+    HostGame,
+    /// Join the server at this address, which plays on this map.
+    Join {
+        address: SocketAddr,
+        theatre: String,
+    },
+    /// Join the server at the typed address.
+    JoinAddress,
+    /// Send a line of chat.
+    Say(String),
     Resume,
     Restart,
     LeaveFlight,
@@ -99,6 +122,9 @@ enum Act {
     /// Change what hangs on the jet.
     Loadout,
     Set(Field),
+    /// Type text into this row.
+    Type(TextField),
+    Host(HostField),
     Bind(BindTarget),
     Calibrate(usize, Calibrate),
     DefaultControls,
@@ -106,6 +132,27 @@ enum Act {
     ResetJet,
     Music(MusicRow),
 }
+
+/// Text the player can type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextField {
+    Name,
+    Address,
+    Chat,
+}
+
+/// Rules of a game to host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostField {
+    Map,
+    Sky,
+    Mode,
+    Bots,
+    Score,
+}
+
+/// Longest chat line, letters.
+const MAX_CHAT: usize = 100;
 
 /// Adjustable entries of [`Settings`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +257,7 @@ pub struct MenuData<'a> {
     pub snap: &'a InputSnapshot,
     pub tier: QualityTier,
     pub flight: Option<FlightInfo>,
+    pub online: OnlineView,
     /// Write changed controls and music settings to disk.
     pub persist: bool,
 }
@@ -229,6 +277,10 @@ pub struct Menu {
     /// Map chosen on the Fly pages.
     map: usize,
     capture: Capture,
+    /// Where letters go, while the player types.
+    typing: Option<TextField>,
+    /// The chat line being written.
+    chat: String,
 }
 
 /// Step of the volume and similar sliders, percent.
@@ -256,6 +308,7 @@ impl Menu {
             self.remember(l);
         }
         self.capture.cancel();
+        self.typing = None;
     }
 
     /// Shows `page` with nothing above it.
@@ -272,6 +325,11 @@ impl Menu {
             .find(|l| l.page == page)
             .map_or(0, |l| l.focus);
         self.stack.push(Level { page, focus });
+        self.typing = None;
+        if page == Page::Chat {
+            self.chat.clear();
+            self.typing = Some(TextField::Chat);
+        }
     }
 
     /// Opens the page called `path`, such as `settings/graphics`, with its
@@ -299,6 +357,59 @@ impl Menu {
         self.capture.is_active()
     }
 
+    /// The chat line being written.
+    pub fn chat_line(&self) -> &str {
+        &self.chat
+    }
+
+    /// True while letters go into a row, when keys are not commands.
+    pub fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    /// Takes typed or pasted text.
+    pub fn text(&mut self, text: &str, d: &mut MenuData<'_>) {
+        let (target, longest) = match self.typing {
+            None => return,
+            Some(TextField::Name) => (&mut d.settings.online.name, MAX_NAME),
+            Some(TextField::Address) => (&mut d.settings.online.address, MAX_ADDRESS),
+            Some(TextField::Chat) => (&mut self.chat, MAX_CHAT),
+        };
+        // The game's lettering has no other signs.
+        for c in text.chars().filter(|c| (' '..='~').contains(c)) {
+            if target.len() < longest {
+                target.push(c);
+            }
+        }
+    }
+
+    /// A key while typing. Returns false if the key means what it always does.
+    fn typing_key(&mut self, key: Keycode, d: &mut MenuData<'_>) -> bool {
+        let Some(field) = self.typing else {
+            return false;
+        };
+        match key {
+            Keycode::Backspace => {
+                match field {
+                    TextField::Name => d.settings.online.name.pop(),
+                    TextField::Address => d.settings.online.address.pop(),
+                    TextField::Chat => self.chat.pop(),
+                };
+            }
+            // The chat page sends or closes.
+            Keycode::Return | Keycode::KpEnter | Keycode::Escape if field == TextField::Chat => {
+                return false;
+            }
+            Keycode::Return | Keycode::KpEnter | Keycode::Escape => self.typing = None,
+            Keycode::Up | Keycode::Down if field != TextField::Chat => {
+                self.typing = None;
+                return false;
+            }
+            _ => {}
+        }
+        true
+    }
+
     fn remember(&mut self, l: Level) {
         match self.remembered.iter_mut().find(|r| r.page == l.page) {
             Some(r) => r.focus = l.focus,
@@ -316,6 +427,7 @@ impl Menu {
             }
             Page::Loading | Page::NeedSong => None,
             Page::Pause => Some(Command::Resume),
+            Page::Joining => Some(Command::LeaveFlight),
             Page::Debrief => Some(Command::LeaveFlight),
             page => {
                 if page == Page::Music && d.persist {
@@ -323,6 +435,7 @@ impl Menu {
                 }
                 let level = self.stack.pop()?;
                 self.remember(level);
+                self.typing = None;
                 // Opened from the air with F2 or F4: closing it flies on.
                 self.stack.is_empty().then_some(Command::Resume)
             }
@@ -351,9 +464,15 @@ impl Menu {
             Vec::new()
         };
         let path = match (level.page, path.len()) {
-            (Page::Main | Page::Pause | Page::Loading | Page::NeedSong | Page::Debrief, _) => {
-                Vec::new()
-            }
+            (
+                Page::Main
+                | Page::Pause
+                | Page::Joining
+                | Page::Loading
+                | Page::NeedSong
+                | Page::Debrief,
+                _,
+            ) => Vec::new(),
             (_, 0) => vec!["Back to flight".to_owned()],
             _ => path,
         };
@@ -367,8 +486,26 @@ impl Menu {
             help,
             keys,
             place: page.place,
-            dim: d.flight.is_some(),
+            // Whoever writes still has to see the sky.
+            dim: d.flight.is_some() && level.page != Page::Chat,
         })
+    }
+
+    /// The score board on its own, for while a key is held in flight.
+    pub fn score_board(&self, d: &MenuData<'_>) -> UiPage {
+        let page = pages::build(self, Page::Scores, d);
+        // A long board shows the part with the player.
+        let mine =
+            |r: &Row| matches!(&r.item, UiItem::Fact { label, .. } if label.ends_with(pages::YOU));
+        let focus = page.rows.iter().position(mine).unwrap_or(0);
+        UiPage {
+            focus,
+            title: page.title,
+            tag: page.tag,
+            items: page.rows.into_iter().map(|r| r.item).collect(),
+            place: page.place,
+            ..UiPage::default()
+        }
     }
 
     fn keys(&self, rows: &[Row], focus: usize, page: Page) -> Vec<(String, String)> {
@@ -376,11 +513,18 @@ impl Menu {
         if self.capture.is_active() {
             return vec![pair("Esc", "Cancel")];
         }
+        match self.typing {
+            Some(TextField::Chat) => return vec![pair("Enter", "Send"), pair("Esc", "Cancel")],
+            Some(_) => return vec![pair("Enter", "Done")],
+            None => {}
+        }
         let mut keys = Vec::new();
         match rows.get(focus).map(|r| (&r.item, &r.act)) {
             Some((UiItem::Slider { .. } | UiItem::Choice { .. }, _)) => {
                 keys.push(pair("Left/Right", "Change"));
             }
+            Some((UiItem::Binding { .. }, Act::Type(_))) => keys.push(pair("Enter", "Type")),
+            Some((UiItem::Link { .. }, Act::Do(_))) => keys.push(pair("Enter", "Join")),
             Some((UiItem::Binding { .. }, _)) => {
                 keys.push(pair("Enter", "Rebind"));
                 keys.push(pair("Del", "Clear"));
@@ -396,6 +540,7 @@ impl Menu {
         }
         match page {
             Page::Main | Page::Loading | Page::NeedSong => {}
+            Page::Joining => keys.push(pair("Esc", "Cancel")),
             Page::Pause => keys.push(pair("Esc", "Resume")),
             Page::Debrief => keys.push(pair("Esc", "Main menu")),
             _ => keys.push(pair("Esc", "Back")),
@@ -408,6 +553,9 @@ impl Menu {
         if !self.capture.is_active()
             && let Some(l) = self.stack.last_mut()
         {
+            if l.focus != index && self.typing != Some(TextField::Chat) {
+                self.typing = None;
+            }
             l.focus = index;
         }
     }
@@ -418,6 +566,9 @@ impl Menu {
             if key == Keycode::Escape {
                 self.capture.cancel();
             }
+            return None;
+        }
+        if self.typing_key(key, d) {
             return None;
         }
         let level = *self.stack.last()?;
@@ -538,6 +689,10 @@ impl Menu {
             }
             Act::Back => self.back(d),
             Act::Do(c) => Some(c.clone()),
+            Act::Type(e) => {
+                self.typing = Some(*e);
+                None
+            }
             Act::Bind(t) => {
                 self.capture.start(*t, d.snap);
                 None
@@ -600,6 +755,7 @@ impl Menu {
                 }
             }
             Act::Set(f) => step_field(d.settings, *f, step, wrap),
+            Act::Host(f) => step_host(*f, step, d),
             Act::Calibrate(axis, what) => {
                 let default = sortie_input::AxisAction::ALL[*axis].default_calibration();
                 if let Some(c) = calibration(d.config, *axis) {
@@ -620,6 +776,43 @@ impl Menu {
             Act::Part(p) => d.hangar.toggle(*p),
             Act::Music(row) => step_music(*row, step, wrap, d),
             _ => {}
+        }
+    }
+}
+
+fn step_host(field: HostField, step: i16, d: &mut MenuData<'_>) {
+    use sortie_net::protocol::Mode;
+    fn next<T: PartialEq>(all: &[T], now: &T, step: i16) -> Option<usize> {
+        let i = all.iter().position(|a| a == now).unwrap_or(0) as i16;
+        (!all.is_empty()).then(|| (i + step).rem_euclid(all.len() as i16) as usize)
+    }
+    let s = &mut d.settings.online;
+    match field {
+        HostField::Map => {
+            let ids: Vec<&String> = d.maps.iter().map(|m| &m.id).collect();
+            if let Some(i) = next(&ids, &&s.map, step) {
+                s.map = ids[i].clone();
+            }
+        }
+        HostField::Sky => {
+            let ids = OnlineSettings::SKIES.map(|s| s.0);
+            if let Some(i) = next(&ids, &s.sky.as_str(), step) {
+                s.sky = ids[i].to_owned();
+            }
+        }
+        HostField::Mode => {
+            if let Some(i) = next(&Mode::ALL, &s.mode, step) {
+                s.mode = Mode::ALL[i];
+            }
+        }
+        HostField::Bots => {
+            let n = i16::from(OnlineSettings::MAX_BOTS) + 1;
+            s.bots = (i16::from(s.bots) + step).rem_euclid(n) as u8;
+        }
+        HostField::Score => {
+            if let Some(i) = next(&OnlineSettings::SCORES, &s.score, step) {
+                s.score = OnlineSettings::SCORES[i];
+            }
         }
     }
 }

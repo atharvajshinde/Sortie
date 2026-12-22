@@ -2,6 +2,7 @@
 
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
+use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side};
 use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
@@ -10,11 +11,12 @@ use sortie_sim::stores::{StoreKind, StoresState};
 use sortie_sim::wind::WindLevel;
 
 use super::{
-    Act, BindTarget, CURVE, Calibrate, Command, Field, MAX_DEADZONE, Menu, MenuData, MusicRow,
-    Page, Row,
+    Act, BindTarget, CURVE, Calibrate, Command, Field, HostField, MAX_DEADZONE, Menu, MenuData,
+    MusicRow, Page, Row, TextField,
 };
 use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
+use crate::online::{OnlineSettings, cannot_join, team_scores};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 
 /// A page's content before layout.
@@ -112,6 +114,11 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
     match page {
         Page::Main => "Sortie",
         Page::Fly => "Fly",
+        Page::Online => "Online",
+        Page::OnlineHost => "Host a game",
+        Page::Joining => "Joining",
+        Page::Scores => "Scores",
+        Page::Chat => "Chat",
         Page::FreeFlight => "Free flight",
         Page::Briefing(i) => {
             return d
@@ -143,6 +150,8 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::Quit => "Quit",
         Page::Loading => "Loading",
         Page::NeedSong => "One song is missing",
+        // The others fly on.
+        Page::Pause if d.online.active => "Game menu",
         Page::Pause => "Paused",
         Page::Objectives => "Objectives",
         Page::Debrief => "Debrief",
@@ -154,7 +163,10 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
 /// Card shape of a page.
 pub(super) fn place(page: Page) -> Place {
     match page {
-        Page::Pause | Page::Debrief | Page::NeedSong => Place::Centre,
+        Page::Pause | Page::Debrief | Page::NeedSong | Page::Joining | Page::Scores => {
+            Place::Centre
+        }
+        Page::Online | Page::Chat => Place::Wide,
         Page::Graphics
         | Page::Sound
         | Page::Music
@@ -179,6 +191,9 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "main" => vec![P::Main],
         "quit" => vec![P::Main, P::Quit],
         "fly" => vec![P::Main, P::Fly],
+        "online" => vec![P::Main, P::Online],
+        "online/host" => vec![P::Main, P::Online, P::OnlineHost],
+        "online/joining" => vec![P::Main, P::Online, P::Joining],
         "fly/free" => vec![P::Main, P::Fly, P::FreeFlight],
         "fly/briefing" => vec![P::Main, P::Fly, P::Briefing(1)],
         "hangar" => vec![P::Main, P::Hangar],
@@ -216,6 +231,8 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "settings/credits" => vec![P::Main, P::Settings, P::Credits],
         "pause" => vec![P::Pause],
         "pause/objectives" => vec![P::Pause, P::Objectives],
+        "pause/scores" => vec![P::Pause, P::Scores],
+        "chat" => vec![P::Chat],
         "debrief" => vec![P::Debrief],
         "debrief/details" => vec![P::Debrief, P::DebriefDetails],
         "loading" => vec![P::Loading],
@@ -237,6 +254,17 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
             tag = map_name(menu, d).to_owned();
             free_flight(menu, d)
         }
+        Page::Online => online(menu, d),
+        Page::OnlineHost => online_host(d),
+        Page::Joining => vec![
+            text(d.online.message.clone()),
+            action("Cancel", Act::Do(Command::LeaveFlight), ""),
+        ],
+        Page::Scores => {
+            tag = rules(d);
+            scores(d)
+        }
+        Page::Chat => chat(menu),
         Page::Briefing(i) => briefing(i, d),
         Page::Hangar => hangar(d),
         Page::HangarOverview => overview(d),
@@ -355,6 +383,11 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
             "Choose a map, then a mission or free flight.",
         ),
         link(
+            "Online",
+            Page::Online,
+            "Fight other people on your network or over the internet.",
+        ),
+        link(
             "Hangar",
             Page::Hangar,
             "Choose your jet and look over its weapons and moving parts.",
@@ -410,6 +443,211 @@ fn fly(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
         "Fly where you like, from the air or the runway.",
     ));
     rows
+}
+
+/// A row the player types into.
+fn entry(menu: &Menu, label: &str, value: &str, e: TextField, help: &str) -> Row {
+    let typing = menu.typing == Some(e);
+    // The end matters while typing.
+    const SHOWN: usize = 44;
+    let skip = value.chars().count().saturating_sub(SHOWN);
+    let mut value: String = value.chars().skip(skip).collect();
+    if typing {
+        value.push('_');
+    }
+    let item = UiItem::Binding {
+        label: label.to_owned(),
+        value,
+        waiting: typing,
+    };
+    row(item, Act::Type(e), help)
+}
+
+fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
+    let s = &d.settings.online;
+    let mut rows = Vec::new();
+    if !d.online.message.is_empty() {
+        rows.push(text(d.online.message.clone()));
+    }
+    rows.extend([
+        entry(
+            menu,
+            "Your name",
+            &s.name,
+            TextField::Name,
+            "What the other players see. Up to 10 letters.",
+        ),
+        link(
+            "Host a game",
+            Page::OnlineHost,
+            "Start a server on this computer and play on it.",
+        ),
+        heading("Games on this network"),
+    ]);
+    if d.online.servers.is_empty() {
+        rows.push(text("None found yet. A game shows up here by itself."));
+    }
+    for f in &d.online.servers {
+        let i = &f.info;
+        if let Some(why) = cannot_join(i) {
+            rows.push(fact(&i.name, why));
+            continue;
+        }
+        let map = d.maps.iter().find(|m| m.id == i.theatre);
+        let detail = format!(
+            "{}, {}, {} of {}, {} ms",
+            i.mode.label(),
+            map.map_or(i.theatre.as_str(), |m| m.name.as_str()),
+            i.players,
+            i.places,
+            f.ping_ms
+        );
+        let act = Act::Do(Command::Join {
+            address: f.address,
+            theatre: i.theatre.clone(),
+        });
+        let help = format!("{}, {} AI pilots.", f.address, i.bots);
+        rows.push(row(
+            UiItem::Link {
+                label: i.name.clone(),
+                detail,
+            },
+            act,
+            &help,
+        ));
+    }
+    rows.extend([
+        heading("Game somewhere else"),
+        entry(
+            menu,
+            "Address",
+            &s.address,
+            TextField::Address,
+            "Name or number of the computer that hosts, such as 203.0.113.5. Ctrl+V pastes.",
+        ),
+        action(
+            "Join this address",
+            Act::Do(Command::JoinAddress),
+            "The host must let UDP port 47600 through its router.",
+        ),
+        heading("Aircraft"),
+        fact("Everybody flies", "F-16C, 2 × AIM-9M"),
+    ]);
+    rows
+}
+
+fn online_host(d: &MenuData<'_>) -> Vec<Row> {
+    let s = &d.settings.online;
+    let map = d.maps.iter().find(|m| m.id == s.map);
+    let sky = OnlineSettings::SKIES.iter().find(|k| k.0 == s.sky);
+    let set = |f| Act::Host(f);
+    let mut rows = vec![
+        choice(
+            "Map",
+            map.map_or(s.map.as_str(), |m| m.name.as_str()),
+            set(HostField::Map),
+            "Every player needs the same map.",
+        ),
+        choice(
+            "Time of day",
+            sky.map_or(s.sky.as_str(), |k| k.1),
+            set(HostField::Sky),
+            "The sun moves on from there while you play.",
+        ),
+        choice(
+            "Rules",
+            s.mode.label(),
+            set(HostField::Mode),
+            match s.mode {
+                Mode::FreeForAll => "Everybody against everybody, up to 12 players.",
+                Mode::Teams => "Blue against red, up to 12 players.",
+                Mode::Duel => "Two players, head to head, without AI pilots.",
+            },
+        ),
+    ];
+    if s.mode != Mode::Duel {
+        rows.push(choice(
+            "AI pilots",
+            s.bots.to_string(),
+            set(HostField::Bots),
+            "They fill the sky while few people are there.",
+        ));
+    }
+    rows.extend([
+        choice(
+            "Kills to win",
+            match s.score {
+                0 => "No end".to_owned(),
+                n => n.to_string(),
+            },
+            set(HostField::Score),
+            "The round ends at this score and a new one begins.",
+        ),
+        primary(
+            "Start",
+            Act::Do(Command::HostGame),
+            "Others on your network see the game in their list. The wind is the one set under Pilot.",
+        ),
+    ]);
+    rows
+}
+
+/// Rules of the running game, for the score board.
+fn rules(d: &MenuData<'_>) -> String {
+    d.online
+        .map
+        .as_ref()
+        .map_or_else(String::new, |m| match m.score_limit {
+            0 => m.mode.label().to_owned(),
+            n => format!("{}, first to {n}", m.mode.label()),
+        })
+}
+
+/// Marks the player on the score board.
+pub(super) const YOU: &str = " (you)";
+
+fn scores(d: &MenuData<'_>) -> Vec<Row> {
+    let o = &d.online;
+    let line = |e: &RosterEntry| {
+        let name = if e.player == o.me {
+            format!("{}{YOU}", e.name)
+        } else {
+            e.name.clone()
+        };
+        let link = match e.ping_ms {
+            _ if usize::from(e.player) >= MAX_PLAYERS => "AI".to_owned(),
+            ms => format!("{ms} ms"),
+        };
+        let s = |n: u16| if n == 1 { "" } else { "s" };
+        fact(
+            &name,
+            format!("{} kill{}, {} lost, {link}", e.kills, s(e.kills), e.deaths),
+        )
+    };
+    let mut list = o.roster.clone();
+    list.sort_by_key(|e| (std::cmp::Reverse(e.kills), e.deaths, e.player));
+    if o.map.as_ref().is_some_and(|m| m.mode != Mode::Teams) {
+        return list.iter().map(line).collect();
+    }
+    let (blue, red) = team_scores(&list);
+    let mut rows = Vec::new();
+    for (side, name, sum) in [(Side::Blue, "Blue", blue), (Side::Red, "Red", red)] {
+        rows.push(heading(&format!("{name}: {sum}")));
+        rows.extend(list.iter().filter(|e| e.side == side).map(line));
+    }
+    rows
+}
+
+fn chat(menu: &Menu) -> Vec<Row> {
+    let mut row = entry(
+        menu,
+        "Say",
+        &menu.chat,
+        TextField::Chat,
+        "Your jet flies on.",
+    );
+    row.act = Act::Do(Command::Say(menu.chat.clone()));
+    vec![row]
 }
 
 fn free_flight(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
@@ -1090,7 +1328,7 @@ const VIEW_BUTTONS: [ButtonAction; 8] = [
     ButtonAction::CenterView,
     ButtonAction::ToggleAutoLook,
 ];
-const OTHER_BUTTONS: [ButtonAction; 7] = [
+const OTHER_BUTTONS: [ButtonAction; 9] = [
     ButtonAction::Pause,
     ButtonAction::ToggleHelp,
     ButtonAction::OpenControls,
@@ -1098,6 +1336,8 @@ const OTHER_BUTTONS: [ButtonAction; 7] = [
     ButtonAction::MusicPlayPause,
     ButtonAction::MusicNext,
     ButtonAction::MusicPrevious,
+    ButtonAction::ShowScores,
+    ButtonAction::Chat,
 ];
 
 /// What pushing an axis each way does: positive, then negative.
@@ -1145,6 +1385,8 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::ToggleHelp => "Show flight keys",
         ButtonAction::OpenControls => "Controls",
         ButtonAction::Pause => "Pause",
+        ButtonAction::ShowScores => "Online: scores, while held",
+        ButtonAction::Chat => "Online: write to the others",
         other => other.label(),
     }
 }
@@ -1549,6 +1791,28 @@ fn credits() -> Vec<Row> {
 
 fn pause(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = vec![primary("Resume", Act::Do(Command::Resume), "")];
+    if d.online.active {
+        rows.extend([
+            link("Scores", Page::Scores, ""),
+            link("Chat", Page::Chat, ""),
+            link("Settings", Page::Settings, ""),
+            action(
+                "New aircraft",
+                Act::Do(Command::Restart),
+                "Counts as a loss.",
+            ),
+            action(
+                "Leave game",
+                Act::Do(Command::LeaveFlight),
+                if d.online.hosting {
+                    "Your server closes, and the others are sent home."
+                } else {
+                    ""
+                },
+            ),
+        ]);
+        return rows;
+    }
     if d.flight.as_ref().is_some_and(|f| !f.objective.is_empty()) {
         rows.push(link("Objectives", Page::Objectives, ""));
     }

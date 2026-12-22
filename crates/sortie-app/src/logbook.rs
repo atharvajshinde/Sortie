@@ -107,6 +107,9 @@ pub struct Recorder {
     /// Seconds spent off the ground since the last landing.
     airborne_s: f64,
     last_time_s: f64,
+    /// Rounds and missiles fired from aircraft lost before this one.
+    fired_before: (u32, u32),
+    lost_before: bool,
 }
 
 /// Off the ground for less than this is a bounce, not a flight.
@@ -133,6 +136,14 @@ impl Recorder {
         Self::new(&self.entry.title, self.entry.free_flight, &self.entry.map)
     }
 
+    /// The pilot goes on in a new aircraft within the same flight.
+    pub fn next_aircraft(&mut self) {
+        let e = &self.entry;
+        self.fired_before = (e.rounds_fired, e.missiles_fired);
+        self.lost_before = e.aircraft_lost;
+        self.airborne_s = 0.0;
+    }
+
     /// Takes in the state after a simulation step.
     pub fn observe(&mut self, world: &CombatWorld) {
         let p = world.player();
@@ -143,17 +154,20 @@ impl Recorder {
         e.time_s = world.sim_time_s;
         e.kills = world.player_kills;
         e.hits = world.player_hits;
-        e.rounds_fired = u32::from(
-            world
-                .gun_spec
-                .capacity_rounds
-                .saturating_sub(p.gun.rounds_left),
-        );
-        e.missiles_fired = u32::from(p.aim9_carried.saturating_sub(p.aim9_count));
+        let (rounds, missiles) = self.fired_before;
+        e.rounds_fired = rounds
+            + u32::from(
+                world
+                    .gun_spec
+                    .capacity_rounds
+                    .saturating_sub(p.gun.rounds_left),
+            );
+        e.missiles_fired = missiles + u32::from(p.aim9_carried.saturating_sub(p.aim9_count));
         e.fuel_left_kg = p.state.fuel_kg;
-        e.aircraft_lost = p.damage.destroyed || p.state.gear.crashed;
+        let lost = p.damage.destroyed || p.state.gear.crashed;
+        e.aircraft_lost = lost || self.lost_before;
         // The simulation settles in the first second; its spikes are not flying.
-        if world.sim_time_s > 1.0 && !e.aircraft_lost {
+        if world.sim_time_s > 1.0 && !lost {
             e.max_g = e.max_g.max(p.state.nz_g);
         }
         e.max_mach = e.max_mach.max(p.state.mach);

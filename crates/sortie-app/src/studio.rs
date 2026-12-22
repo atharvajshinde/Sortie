@@ -36,7 +36,9 @@ pub fn wanted(opts: &Options) -> bool {
         || opts.scene.is_some()
         || opts.show_beat.is_some()
         || opts.record.is_some()
-        || opts.open_screen.is_some())
+        || opts.open_screen.is_some()
+        || opts.host
+        || opts.join.is_some())
 }
 
 /// What the card is drawn with.

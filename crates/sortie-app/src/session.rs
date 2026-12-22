@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 
-use glam::{DVec3, Vec3};
+use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
+use sortie_net::client::Client;
+use sortie_net::transport::Udp;
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
@@ -46,6 +48,10 @@ use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
 use crate::steering::Steering;
+
+/// A jump of the player's jet longer than this within one tick means that the
+/// server gave it a new place, metres.
+const NEW_JET_M: f64 = 200.0;
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
@@ -125,6 +131,15 @@ pub struct FlightSession {
     range: Range,
     /// Result of the last bomb and the seconds it stays on the HUD.
     bomb_result: Option<(HudBombResult, f64)>,
+    /// A server decides what happens; this world follows it.
+    online: bool,
+    /// Where the player's jet is drawn beside its true place, so that
+    /// corrections from the server are not seen as jumps.
+    drawn_offset: (DVec3, DQuat),
+    /// The player got another jet from the server in this frame.
+    pub new_jet: bool,
+    /// Rounds of the player's struck, as the server reports.
+    pub server_hit: bool,
 }
 
 impl FlightSession {
@@ -199,6 +214,10 @@ impl FlightSession {
             gun_trace: GunTrace::default(),
             range: Range::new(terrain),
             bomb_result: None,
+            online: false,
+            drawn_offset: (DVec3::ZERO, DQuat::IDENTITY),
+            new_jet: false,
+            server_hit: false,
         };
         session.equip();
         session
@@ -208,6 +227,10 @@ impl FlightSession {
     fn equip(&mut self) {
         self.world.pavements.clone_from(&self.pavements);
         self.world.rail_half_span_m = self.stores_spec.pair_pos_m.0;
+        if self.online {
+            self.equip_online();
+            return;
+        }
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
         let spec = self.world.spec.clone();
@@ -222,6 +245,20 @@ impl FlightSession {
         self.pending_drop_bomb = false;
         self.bomb_demo = None;
         if !self.carries_bombs() && self.hud_mode == HudMode::Bomb {
+            self.hud_mode = HudMode::Nav;
+        }
+    }
+
+    /// The server flies every jet with the wingtip pair and no other stores,
+    /// so nothing is added to the state here: it would fly differently.
+    fn equip_online(&mut self) {
+        self.loadout = self.stores_spec.find("light").unwrap_or(0);
+        self.stores = StoresState::new(&self.stores_spec, self.loadout);
+        self.gun_trace.clear();
+        self.bomb_result = None;
+        self.bomb_demo = None;
+        self.demo_pilot = None;
+        if self.hud_mode == HudMode::Bomb {
             self.hud_mode = HudMode::Nav;
         }
     }
@@ -248,6 +285,13 @@ impl FlightSession {
     /// Takes fired missiles off their stations, with their weight and drag.
     fn sync_stores(&mut self) {
         let left = self.world.player().aim9_count;
+        if self.online {
+            if self.stores.count(StoreKind::Aim9m) < left {
+                self.stores = StoresState::new(&self.stores_spec, self.loadout);
+            }
+            self.stores.limit(StoreKind::Aim9m, left);
+            return;
+        }
         if self.stores.count(StoreKind::Aim9m) > left {
             self.stores.limit(StoreKind::Aim9m, left);
             let spec = self.world.spec.clone();
@@ -454,6 +498,7 @@ impl FlightSession {
             .airfields
             .first()
             .map(|af| DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m));
+        self.online = false;
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
         let spec = self.world.spec.clone();
         self.world = rt.build_world(spec, terrain);
@@ -487,7 +532,52 @@ impl FlightSession {
     pub fn start_free_flight(&mut self, terrain: &Terrain) {
         self.mission = None;
         self.active_mission_idx = None;
+        self.online = false;
         self.reset_airborne(terrain);
+    }
+
+    /// Starts to follow a server. The jet waits in the air until the server
+    /// gives the player one.
+    pub fn start_online(&mut self, terrain: &Terrain) {
+        self.mission = None;
+        self.active_mission_idx = None;
+        self.online = true;
+        self.master_arm = true;
+        self.drawn_offset = (DVec3::ZERO, DQuat::IDENTITY);
+        self.reset_airborne(terrain);
+    }
+
+    /// Takes the hands off the stick, for when a menu has the keyboard.
+    pub fn hands_off(&mut self) {
+        self.inputs.pitch = 0.0;
+        self.inputs.roll = 0.0;
+        self.inputs.yaw = 0.0;
+        self.pending_fire_gun = false;
+        self.pending_fire_missile = false;
+        self.pending_deploy_flare = false;
+    }
+
+    /// The server gave the player another jet, somewhere else.
+    fn take_new_jet(&mut self) {
+        self.new_jet = true;
+        self.inputs = ControlInputs {
+            throttle: 0.78,
+            fbw_mode: self.inputs.fbw_mode,
+            ..ControlInputs::default()
+        };
+        self.locked_target_id = None;
+        self.effects.clear();
+        self.gun_trace.clear();
+        self.last_climb_mps = None;
+        self.snap_camera();
+    }
+
+    /// The player's jet as it is drawn.
+    fn drawn_player(&self, blend: Blend) -> AircraftState {
+        let mut s = blend.aircraft(self.world.player());
+        s.pos_ned_m += self.drawn_offset.0;
+        s.att = (self.drawn_offset.1 * s.att).normalize();
+        s
     }
 
     /// Returns the active mission's latest update, if a Lua mission is running.
@@ -544,7 +634,9 @@ impl FlightSession {
     fn player_hit_something(&self) -> bool {
         let me = self.world.player().id;
         let ev = &self.frame_events;
-        !ev.target_hits.is_empty() || ev.gun_hits.iter().any(|h| h.shooter_id == me)
+        self.server_hit
+            || !ev.target_hits.is_empty()
+            || ev.gun_hits.iter().any(|h| h.shooter_id == me)
     }
 
     /// Resets the session to the map's airborne start.
@@ -657,11 +749,19 @@ impl FlightSession {
     }
 
     /// Advances the fixed-timestep 120 Hz combat simulation and particle effects.
-    pub fn step_sim(&mut self, terrain: &Terrain, frame_dt_s: f64) {
+    /// With `server`, that server decides what happens to everybody else.
+    pub fn step_sim(
+        &mut self,
+        terrain: &Terrain,
+        frame_dt_s: f64,
+        mut server: Option<&mut Client<Udp>>,
+    ) {
+        (self.new_jet, self.server_hit) = (false, false);
         let clamped_dt = frame_dt_s.min(0.1);
+        let pace = server.as_ref().map_or(1.0, |c| c.time_scale());
         self.time_s += clamped_dt as f32;
         self.sky_elapsed_s += clamped_dt * self.sun_rate;
-        self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
+        self.accumulator_s = (self.accumulator_s + clamped_dt * pace).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
         self.fly_bomb_demo(&ground);
@@ -693,7 +793,18 @@ impl FlightSession {
                 &self.world.player().state,
                 &mut self.inputs,
             );
-            let ev = self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S);
+            let ev = if let Some(c) = &mut server {
+                let was = self.world.player().state.pos_ned_m;
+                let ev = c.step(&mut self.world, &self.inputs, &cmds, &ground);
+                self.drawn_offset = c.drawn_offset();
+                // No jet flies this far in a tick.
+                if self.world.player().state.pos_ned_m.distance(was) > NEW_JET_M {
+                    self.take_new_jet();
+                }
+                ev
+            } else {
+                self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S)
+            };
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
             merged.player_flare_deployed |= ev.player_flare_deployed;
@@ -858,7 +969,7 @@ impl FlightSession {
 
         let blend = self.blend();
         let player = self.world.player();
-        let p_state = blend.aircraft(player);
+        let p_state = self.drawn_player(blend);
         let (hdg_rad, pitch_rad, roll_rad) = p_state.euler_rad();
 
         let jet_pos = p_state.render_pos_m();
@@ -1237,7 +1348,11 @@ impl FlightSession {
                 if ac.damage.destroyed && ac.destroyed_age_s > 6.0 {
                     continue;
                 }
-                let drawn = blend.aircraft(ac);
+                let drawn = if ac.is_player {
+                    self.drawn_player(blend)
+                } else {
+                    blend.aircraft(ac)
+                };
                 let pos = drawn.render_pos_m();
                 let rel = (pos - cam_pos).as_vec3();
                 if rel.length() > 35_000.0 {
@@ -1609,13 +1724,13 @@ mod tests {
             let p = s.world.player();
             [p.state.render_pos_m(), s.blend().aircraft(p).render_pos_m()]
         };
-        s.step_sim(&terrain, 0.05);
+        s.step_sim(&terrain, 0.05, None);
         let mut last = positions(&s);
         let mut worst = [0.0_f64; 2];
         for k in 0..600 {
             // Frame times wander by 5%, as under a real vertical sync.
             let dt = (1.0 + 0.05 * (f64::from(k) * 2.399).sin()) / refresh_hz;
-            s.step_sim(&terrain, dt);
+            s.step_sim(&terrain, dt, None);
             let now = positions(&s);
             let expected = s.world.player().state.vel_ned_mps.length() * dt;
             for i in 0..2 {

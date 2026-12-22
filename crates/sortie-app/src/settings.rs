@@ -9,6 +9,7 @@ use sortie_render::hud::HudUnits;
 
 use sortie_sim::wind::WindLevel;
 
+use crate::online::OnlineSettings;
 use crate::pilot::{AutoLook, HeadFeel, LookSettings};
 use crate::steering::MouseSteering;
 use crate::store;
@@ -288,6 +289,7 @@ pub struct Settings {
     /// How strongly the view reacts to speed and G, percent; 0 is rigid.
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
+    pub online: OnlineSettings,
     pub last_flight: Option<LastFlight>,
     /// Folder name of the jet, one of [`crate::jets::JETS`].
     pub aircraft: String,
@@ -315,6 +317,7 @@ impl Default for Settings {
             flight_hints: true,
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
+            online: OnlineSettings::default(),
             last_flight: None,
             aircraft: crate::jets::DEFAULT_JET.to_owned(),
             loadout: "dogfight".to_owned(),

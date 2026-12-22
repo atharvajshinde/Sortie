@@ -170,11 +170,15 @@ pub enum ButtonAction {
     ToggleHook,
     /// Turn the pilot's own looking round on or off.
     ToggleAutoLook,
+    /// Hold to see the score board of an online game.
+    ShowScores,
+    /// Write to the other players of an online game.
+    Chat,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -203,6 +207,8 @@ impl ButtonAction {
         Self::ToggleCanopy,
         Self::ToggleHook,
         Self::ToggleAutoLook,
+        Self::ShowScores,
+        Self::Chat,
     ];
 
     /// Total number of discrete actions.
@@ -239,6 +245,8 @@ impl ButtonAction {
             Self::ToggleCanopy => 25,
             Self::ToggleHook => 26,
             Self::ToggleAutoLook => 27,
+            Self::ShowScores => 28,
+            Self::Chat => 29,
         }
     }
 
@@ -273,6 +281,8 @@ impl ButtonAction {
             Self::ToggleCanopy => "Canopy",
             Self::ToggleHook => "Tailhook",
             Self::ToggleAutoLook => "Auto look",
+            Self::ShowScores => "Scores (hold)",
+            Self::Chat => "Chat",
         }
     }
 }

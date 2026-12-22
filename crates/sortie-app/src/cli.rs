@@ -53,6 +53,10 @@ pub struct Options {
     pub keys: Vec<Keycode>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
+    /// Host an online game with the saved rules, and play in it.
+    pub host: bool,
+    /// Address of an online game to join.
+    pub join: Option<String>,
     /// Jet to fly, a folder name under `data/aircraft`.
     pub aircraft: Option<String>,
     /// Bolt-on loadout id from the jet's `stores.ron`.
@@ -104,6 +108,8 @@ impl Default for Options {
             open_screen: None,
             keys: Vec::new(),
             mission: None,
+            host: false,
+            join: None,
             aircraft: None,
             loadout: None,
             combat_demo: false,
@@ -174,6 +180,8 @@ Options:
   --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
   --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
   --mission <ID>               Launch directly into a mission: a folder name in data/missions, e.g. 02_intercept
+  --host                       Host an online game with the rules set in the menu, and play in it
+  --join <ADDRESS>             Join the online game at this address
   --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
                                (the AIM-120Cs cannot be fired yet)
@@ -207,6 +215,7 @@ Default flight keys (F2 in the game changes them):
   C + mouse        Look round, keys fly       [ / ]               Zoom out / in
   R / T            Restart airborne / runway  H                   Key hints
   F2               Controls screen            F3                  Profiler
+  U / Y            Online: scores / chat
   F4               Music player               P / , / .           Music pause / previous / next
   Esc              Pause menu";
 
@@ -354,6 +363,8 @@ where
                 opts.open_screen = Some(v);
             }
             "--mission" => opts.mission = Some(value("--mission")?),
+            "--host" => opts.host = true,
+            "--join" => opts.join = Some(value("--join")?),
             "--aircraft" => opts.aircraft = Some(value("--aircraft")?),
             "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,

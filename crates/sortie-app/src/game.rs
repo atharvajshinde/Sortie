@@ -30,6 +30,7 @@ use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner}
 use crate::maps::{self, MapInfo};
 use crate::menu::{self, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
+use crate::online::{Event, Lobby, ONLINE_JET};
 use crate::pilot::AutoLook;
 use crate::session::{FlightSession, sky_palette};
 use crate::settings::{LastFlight, Settings};
@@ -44,6 +45,8 @@ pub enum Launch {
         map: usize,
         runway: bool,
     },
+    /// The game the lobby has joined.
+    Online,
 }
 
 /// The flight in progress.
@@ -116,6 +119,11 @@ pub struct Game {
     flight: Option<Flight>,
     pending: Option<Pending>,
     airshow: Option<Airshow>,
+    lobby: Lobby,
+    /// Menu page to open once an online game begins, for screenshots.
+    pub page_online: Option<String>,
+    /// The score board is shown while its key is held.
+    show_scores: bool,
     /// Seconds until the music folder is read again, while the song the game
     /// needs is missing.
     song_wait_s: Option<f64>,
@@ -179,6 +187,9 @@ impl Game {
             flight: None,
             pending: None,
             airshow: None,
+            lobby: Lobby::default(),
+            page_online: None,
+            show_scores: false,
             song_wait_s: None,
             free_cam: FreeCamera::default_start(),
             time_s: 0.0,
@@ -188,10 +199,16 @@ impl Game {
     /// Loads the jet chosen in the Hangar, if it is another one. The Hangar
     /// offers the choice only between flights.
     fn change_jet(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
-        if self.settings.aircraft == self.spec.id || self.flight.is_some() {
+        // The player's own choice stays in the settings for later.
+        let wanted = if self.lobby.active() {
+            ONLINE_JET
+        } else {
+            &self.settings.aircraft
+        };
+        if wanted == self.spec.id || self.flight.is_some() {
             return Ok(());
         }
-        let jet = self.data_dir.join("aircraft").join(&self.settings.aircraft);
+        let jet = self.data_dir.join("aircraft").join(wanted);
         self.spec = AircraftSpec::load(&jet.join("aircraft.ron"))?;
         self.stores = StoresSpec::load(&jet.join("stores.ron"))?;
         let (size, eye) = load_jet(&self.data_dir, &self.spec.id, renderer, self.tier, true)?;
@@ -247,9 +264,14 @@ impl Game {
         let sky = match (&self.sky, launch) {
             (Some(name), _) => name,
             (None, Launch::Mission(i)) => self.missions.get(i).map_or(DEFAULT_SKY, |m| &m.desc.sky),
+            (None, Launch::Online) => self.lobby.map().map_or(DEFAULT_SKY, |m| &m.sky),
             (None, Launch::Free { .. }) => DEFAULT_SKY,
         };
-        let sky = SkyState::load(&self.data_dir, sky)?;
+        let sky = SkyState::load(&self.data_dir, sky).or_else(|e| {
+            // Another player's server may use a sky this copy lacks.
+            tracing::warn!("sky `{sky}`: {e}");
+            SkyState::load(&self.data_dir, DEFAULT_SKY)
+        })?;
         session.set_sky(&sky, terrain, self.sun_rate);
         let recorder = match launch {
             Launch::Mission(i) => {
@@ -257,6 +279,11 @@ impl Game {
                 session.start_mission(i, entry, terrain)?;
                 self.settings.last_flight = Some(LastFlight::Mission(entry.desc.id.clone()));
                 Recorder::new(&entry.desc.title, false, map_name)
+            }
+            Launch::Online => {
+                session.start_online(terrain);
+                self.lobby.loaded(&mut session.world);
+                Recorder::new("Online", true, map_name)
             }
             Launch::Free { .. } => {
                 session.start_free_flight(terrain);
@@ -277,6 +304,11 @@ impl Game {
             logged: false,
         });
         self.menu.close();
+        if launch == Launch::Online
+            && let Some(page) = self.page_online.take()
+        {
+            self.menu.open_path(&page);
+        }
         Ok(())
     }
 
@@ -501,6 +533,10 @@ impl Game {
                 }
                 found
             }
+            Launch::Online => {
+                let id = &self.lobby.map()?.theatre;
+                self.maps.iter().position(|m| m.id == *id)
+            }
             Launch::Free { map, .. } => (map < self.maps.len()).then_some(map),
         }
     }
@@ -531,6 +567,74 @@ impl Game {
             p.shown = true;
         }
         self.start_pending(renderer)
+    }
+
+    /// Hosts a game, or joins the one at `address`, as the command line asks.
+    pub fn go_online(&mut self, address: Option<&str>) {
+        let command = match address {
+            None => Command::HostGame,
+            Some(a) => {
+                a.clone_into(&mut self.settings.online.address);
+                Command::JoinAddress
+            }
+        };
+        self.enter_lobby(command);
+    }
+
+    fn enter_lobby(&mut self, command: Command) {
+        let online = &self.settings.online;
+        match command {
+            Command::HostGame => {
+                self.lobby
+                    .host(&self.data_dir, online, self.settings.pilot.wind);
+            }
+            Command::Join { address, theatre } => {
+                self.lobby
+                    .join(&self.data_dir, address, &theatre, &online.name);
+            }
+            Command::JoinAddress => self.lobby.join_address(&online.address),
+            _ => return,
+        }
+        self.menu.show(Page::Main);
+        self.menu.open(Page::Online);
+        if self.lobby.active() {
+            self.menu.open(Page::Joining);
+        }
+    }
+
+    /// Keeps the connection and the list of servers going. Call every frame.
+    pub fn poll_online(&mut self, renderer: &mut Renderer, dt_s: f64) -> Result<(), AppError> {
+        let looking = self.menu.page() == Some(Page::Online);
+        self.lobby.browse(looking);
+        let event = self
+            .lobby
+            .poll(&self.data_dir, &self.settings.online.name, dt_s);
+        match event {
+            None => {}
+            Some(Event::Load(id)) => match self.map_of(Launch::Online) {
+                Some(map) => self.load_behind_card(Next::Launch(Launch::Online), map),
+                None => tracing::error!("the server's map `{id}` is not installed"),
+            },
+            Some(Event::Over) => {
+                self.pending = None;
+                self.leave_flight();
+                self.menu.open(Page::Online);
+            }
+        }
+        self.change_jet(renderer)
+    }
+
+    fn leave_flight(&mut self) {
+        self.log_flight();
+        self.flight = None;
+        self.menu.show(Page::Main);
+    }
+
+    /// Whether the flight in progress is an online game.
+    fn flies_online(&self) -> bool {
+        self.flight
+            .as_ref()
+            .is_some_and(|f| f.launch == Launch::Online)
     }
 
     /// Loads a requested map once the player has seen the loading card.
@@ -579,6 +683,7 @@ impl Game {
 
     /// Writes everything unsaved; call before exit.
     pub fn finish(&mut self, music: &mut MusicPlayer) {
+        self.lobby.leave();
         self.log_flight();
         self.save_settings();
         if self.persist && self.menu.page() == Some(Page::Music) {
@@ -595,7 +700,10 @@ impl Game {
             let s = &f.session;
             let update = s.mission_update();
             FlightInfo {
-                title: s.mission_title().unwrap_or("Free flight").to_owned(),
+                title: match f.launch {
+                    Launch::Online => "Online".to_owned(),
+                    _ => s.mission_title().unwrap_or("Free flight").to_owned(),
+                },
                 objective: update.map_or_else(String::new, |u| u.objective.clone()),
                 hint: update.map_or_else(String::new, |u| u.message.clone()),
                 record: f.recorder.finish(outcome(s), message(s)),
@@ -616,6 +724,7 @@ impl Game {
             snap: io.snap,
             tier: self.tier,
             flight,
+            online: self.lobby.view(),
             persist: self.persist,
         };
         f(&mut self.menu, &mut data)
@@ -628,7 +737,7 @@ impl Game {
         io: &mut Io<'_>,
         renderer: &mut Renderer,
     ) -> Result<bool, AppError> {
-        for &input in inputs {
+        for input in inputs.iter().cloned() {
             if !self.menu.is_open() || self.pending.is_some() {
                 break;
             }
@@ -654,13 +763,17 @@ impl Game {
                     d.hangar.zoom_by(f);
                     None
                 }
-                MenuInput::Key(Keycode::F2) if !menu.is_capturing() => {
+                MenuInput::Text(t) => {
+                    menu.text(&t, d);
+                    None
+                }
+                MenuInput::Key(Keycode::F2) if !menu.is_capturing() && !menu.is_typing() => {
                     if !menu.contains(Page::Controls) {
                         menu.open(Page::Controls);
                     }
                     None
                 }
-                MenuInput::Key(Keycode::F4) if !menu.is_capturing() => {
+                MenuInput::Key(Keycode::F4) if !menu.is_capturing() && !menu.is_typing() => {
                     if !menu.contains(Page::Music) {
                         d.music.rescan();
                         menu.open(Page::Music);
@@ -705,16 +818,32 @@ impl Game {
                     self.request(l, renderer)?;
                 }
             }
+            c @ (Command::HostGame | Command::Join { .. } | Command::JoinAddress) => {
+                self.enter_lobby(c);
+            }
+            Command::Say(text) => {
+                self.lobby.say(&text);
+                self.menu.close();
+            }
             Command::Resume => self.menu.close(),
+            Command::Restart if self.flies_online() => {
+                if let Some(c) = self.lobby.client() {
+                    c.respawn();
+                }
+                self.menu.close();
+            }
             Command::Restart => {
                 if let Some(l) = self.flight.as_ref().map(|f| f.launch) {
                     self.start(l, renderer)?;
                 }
             }
             Command::LeaveFlight => {
-                self.log_flight();
-                self.flight = None;
-                self.menu.show(Page::Main);
+                let online = self.lobby.active();
+                self.leave_flight();
+                self.lobby.leave();
+                if online {
+                    self.menu.open(Page::Online);
+                }
             }
             Command::Quit => return Ok(true),
         }
@@ -783,7 +912,19 @@ impl Game {
             io.music.previous(io.audio);
         }
         let to_runway = pressed(ButtonAction::ResetRunway);
-        let reset = to_runway || pressed(ButtonAction::ResetAirborne);
+        let mut reset = to_runway || pressed(ButtonAction::ResetAirborne);
+        let online = self.flies_online();
+        self.show_scores = online && actions.is_held(ButtonAction::ShowScores);
+        if online && pressed(ButtonAction::Chat) {
+            self.menu.show(Page::Chat);
+            return;
+        }
+        if online
+            && std::mem::take(&mut reset)
+            && let Some(c) = self.lobby.client()
+        {
+            c.respawn();
+        }
         if reset {
             self.log_flight();
         }
@@ -833,18 +974,41 @@ impl Game {
         }
         fl.steering.mode = self.settings.pilot.mouse_steering;
         fl.steering.speed = self.settings.pilot.steer_speed();
-        fl.world.wind = Wind::new(self.settings.pilot.wind, WIND_SEED);
+        if !online {
+            // Online the server says how the air moves.
+            fl.world.wind = Wind::new(self.settings.pilot.wind, WIND_SEED);
+        }
         fl.steering.self_centre = self.settings.pilot.mouse_self_centre;
         fl.take_mouse(actions, dt_s);
         if let Some(frame) = demo_frame {
             fl.drive_combat_demo_frame(frame);
         }
-        fl.step_sim(terrain, dt_s);
-        flight.recorder.observe(&fl.world);
-        if fl.mission_outcome() != MissionOutcome::Active {
+        self.advance(dt_s);
+        let over = |f: &Flight| f.session.mission_outcome() != MissionOutcome::Active;
+        if self.flight.as_ref().is_some_and(over) {
             self.menu.show(Page::Debrief);
             self.log_flight();
         }
+    }
+
+    /// Moves the flight on by one frame.
+    fn advance(&mut self, dt_s: f64) {
+        let (Some(flight), Some((_, terrain))) = (&mut self.flight, &self.terrain) else {
+            return;
+        };
+        let online = flight.launch == Launch::Online;
+        let fl = &mut flight.session;
+        let server = if online { self.lobby.client() } else { None };
+        fl.step_sim(terrain, dt_s, server);
+        if online {
+            if fl.new_jet {
+                flight.recorder.next_aircraft();
+            }
+            self.lobby.read_news();
+            fl.server_hit = self.lobby.take_hits();
+            fl.world.player_kills += self.lobby.take_kills();
+        }
+        flight.recorder.observe(&fl.world);
     }
 
     /// Builds the frame: the flight if there is one, else the jet preview,
@@ -867,6 +1031,15 @@ impl Game {
 
         // After the show, which opens the menu when it ends.
         let menu_open = self.menu.is_open();
+        let online = self.flies_online();
+        if online && menu_open {
+            // The others do not wait.
+            if let Some(f) = &mut self.flight {
+                f.session.hands_off();
+            }
+            self.advance(dt_s);
+        }
+        let writing = self.menu.page() == Some(Page::Chat);
         let mut ui = UiOverlay {
             night,
             fps: fps.filter(|_| self.settings.show_fps),
@@ -884,20 +1057,38 @@ impl Game {
             let mut scene = f
                 .session
                 .build_scene(t, &self.free_cam, width, height, dt_s);
-            if menu_open {
-                // Menus own the screen; the flight HUD would only add noise.
-                scene.hud = None;
-            } else {
-                if let Some(hud) = &mut scene.hud {
-                    hud.units = self.settings.units.hud();
-                    hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
-                    hud.night_cards = night;
-                    hud.show_hints = self.settings.flight_hints;
+            let alive = f.session.world.player().is_alive();
+            // Menus own the screen; the flight HUD would only add noise.
+            let quiet = (menu_open && !writing) || (online && !alive);
+            // From the cockpit the HUD is part of the jet, so it has its own.
+            let glass = scene.cockpit.as_mut().map(|c| &mut c.hud);
+            for hud in glass.into_iter().chain(&mut scene.hud) {
+                hud.units = self.settings.units.hud();
+                hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
+                hud.night_cards = night;
+                hud.show_hints = self.settings.flight_hints && !quiet;
+                if quiet {
+                    (hud.show_help, hud.crashed) = (false, false);
+                    (hud.gaze, hud.steering) = (None, None);
                 }
-                let objective = f
-                    .session
-                    .mission_update()
-                    .map(|u| objective_card(u, self.settings.flight_hints));
+            }
+            if quiet {
+                scene.hud = None;
+            }
+            if !menu_open || writing {
+                let objective = if online {
+                    let mut b = self.lobby.banner(alive);
+                    if writing {
+                        // No card: whoever writes still flies.
+                        b.lines.push(format!("Say: {}_", self.menu.chat_line()));
+                        b.lines.push("Enter sends, Esc cancels.".to_owned());
+                    }
+                    Some(b)
+                } else {
+                    f.session
+                        .mission_update()
+                        .map(|u| objective_card(u, self.settings.flight_hints))
+                };
                 let p = f.session.world.player().state.render_pos_m();
                 let home = leaving_area_return_heading_deg(p.x, p.z, t.extent_m());
                 ui.banner = with_leaving_area_banner(objective, home);
@@ -906,7 +1097,7 @@ impl Game {
                 ui.toast = io.music.notice().map(str::to_owned);
             }
             io.audio
-                .update(&f.session.audio_frame(menu_open), dt_s as f32);
+                .update(&f.session.audio_frame(menu_open && !online), dt_s as f32);
             scene
         } else {
             let page = self.menu.page().unwrap_or(Page::Main);
@@ -941,7 +1132,11 @@ impl Game {
             );
             scene
         };
-        ui.page = self.with_menu(io, |menu, d| menu.build(d));
+        let board = online && (self.show_scores || self.lobby.between_rounds());
+        ui.page = self.with_menu(io, |menu, d| {
+            let page = if writing { None } else { menu.build(d) };
+            page.or_else(|| board.then(|| menu.score_board(d)))
+        });
         scene.ui_overlay = Some(ui);
         scene
     }

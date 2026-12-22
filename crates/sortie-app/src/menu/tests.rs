@@ -15,6 +15,7 @@ struct Fixture {
     stores: StoresSpec,
     snap: InputSnapshot,
     flight: Option<FlightInfo>,
+    online: OnlineView,
 }
 
 impl Fixture {
@@ -40,6 +41,7 @@ impl Fixture {
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
             snap: InputSnapshot::default(),
             flight: None,
+            online: OnlineView::default(),
         }
     }
 
@@ -59,6 +61,7 @@ impl Fixture {
             snap: &self.snap,
             tier: QualityTier::Medium,
             flight: self.flight.clone(),
+            online: self.online.clone(),
             persist: false,
         }
     }
@@ -473,4 +476,77 @@ fn the_airshow_needs_its_track_and_no_flight() {
     });
     assert!(!has_row(&mut f), "not over a flight");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_name_and_an_address_can_be_typed() {
+    let mut f = Fixture::new();
+    f.settings.online.name.clear();
+    let mut menu = Menu::default();
+    menu.open_path("online");
+    menu.text("lost", &mut f.data());
+    assert!(f.settings.online.name.is_empty(), "nothing is being typed");
+    go_to(&mut menu, &mut f, "Your name");
+    press(&mut menu, &mut f, Keycode::Return);
+    menu.text("Ann of the long name\n", &mut f.data());
+    assert_eq!(f.settings.online.name, "Ann of the");
+    // Letters and the space bar are text now, not commands.
+    assert_eq!(press(&mut menu, &mut f, Keycode::Space), None);
+    press(&mut menu, &mut f, Keycode::Backspace);
+    assert_eq!(f.settings.online.name, "Ann of th");
+    press(&mut menu, &mut f, Keycode::Escape);
+    assert_eq!(menu.page(), Some(Page::Online), "Esc ends only the typing");
+    go_to(&mut menu, &mut f, "Address");
+    press(&mut menu, &mut f, Keycode::Return);
+    menu.text("10.0.0.7", &mut f.data());
+    press(&mut menu, &mut f, Keycode::Down);
+    assert!(!menu.is_typing());
+    assert_eq!(f.settings.online.address, "10.0.0.7");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::JoinAddress)
+    );
+}
+
+#[test]
+fn a_game_is_hosted_with_the_chosen_rules() {
+    use sortie_net::protocol::Mode;
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open_path("online/host");
+    go_to(&mut menu, &mut f, "Rules");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.online.mode, Mode::Teams);
+    go_to(&mut menu, &mut f, "AI pilots");
+    for _ in 0..5 {
+        press(&mut menu, &mut f, Keycode::Left);
+    }
+    assert_eq!(f.settings.online.bots, OnlineSettings::MAX_BOTS);
+    go_to(&mut menu, &mut f, "Map");
+    let first = f.settings.online.map.clone();
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_ne!(f.settings.online.map, first);
+    go_to(&mut menu, &mut f, "Start");
+    let start = press(&mut menu, &mut f, Keycode::Return);
+    assert_eq!(start, Some(Command::HostGame));
+}
+
+#[test]
+fn chat_is_sent_with_enter_and_dropped_with_escape() {
+    let mut f = Fixture::new();
+    f.online.active = true;
+    let mut menu = Menu::default();
+    menu.show(Page::Chat);
+    menu.text("hello there", &mut f.data());
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::Say("hello there".to_owned()))
+    );
+    menu.show(Page::Chat);
+    menu.text("oops", &mut f.data());
+    let left = press(&mut menu, &mut f, Keycode::Escape);
+    assert_eq!(left, Some(Command::Resume));
+    menu.show(Page::Chat);
+    let page = menu.build(&f.data()).expect("page");
+    assert!(matches!(&page.items[0], UiItem::Binding { value, .. } if value == "_"));
 }

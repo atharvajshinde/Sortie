@@ -12,7 +12,7 @@ use sortie_render::ui::{Hit, layout_page};
 use sortie_render::ui_overlay::UiPage;
 
 /// One step for the open menu.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MenuInput {
     /// Move the cursor to this item.
     Focus(usize),
@@ -22,6 +22,8 @@ pub enum MenuInput {
     Slide(usize, f32),
     /// Act as this key press.
     Key(Keycode),
+    /// Typed or pasted text.
+    Text(String),
     /// Turn and tilt the jet, radians.
     Turn(f32, f32),
     /// Move closer to the jet (above 1) or away.

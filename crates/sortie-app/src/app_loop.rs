@@ -136,6 +136,11 @@ fn open_game(
         game.start_show(None, Some(beat), renderer)?;
         return Ok(game);
     }
+    if opts.host || opts.join.is_some() {
+        game.page_online.clone_from(&opts.open_screen);
+        game.go_online(opts.join.as_deref());
+        return Ok(game);
+    }
     let page = opts.open_screen.as_deref();
     let over_flight = page.is_some_and(|p| p.starts_with("pause") || p.starts_with("debrief"));
     let direct = opts.starts_in_flight();
@@ -268,13 +273,14 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     };
     let mut music = MusicPlayer::new(&user_config_dir(), shuffle_seed());
     // Fixed-length runs are for tests and screenshots, which have no music.
+    let online = opts.host || opts.join.is_some();
     let mut opening = false;
     if interactive
         && !opts.bench
         && opts.show_beat.is_none()
         && let Mode::Game(g) = &mut mode
     {
-        opening = g.require_song(&mut music, opts.open_screen.is_none());
+        opening = g.require_song(&mut music, opts.open_screen.is_none() && !online);
     }
     if !opening && music.settings.play_at_launch && audio.is_active() && !music.tracks().is_empty()
     {
@@ -329,9 +335,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         fps.add(interval);
 
         let mut inputs: Vec<MenuInput> = Vec::new();
-        let (menu_open, capturing) = match &mode {
-            Mode::Game(g) => (g.menu.is_open(), g.menu.is_capturing()),
-            Mode::Test(_) => (false, false),
+        let (menu_open, capturing, typing) = match &mode {
+            Mode::Game(g) => (g.menu.is_open(), g.menu.is_capturing(), g.menu.is_typing()),
+            Mode::Test(_) => (false, false, false),
         };
         for event in event_pump.poll_iter() {
             input_hub.handle_event(&event);
@@ -378,10 +384,19 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                         key,
                         Keycode::Return | Keycode::KpEnter | Keycode::Space | Keycode::Escape
                     );
-                    if menu_open && !(repeat && (chooses || capturing)) {
+                    let pastes = key == Keycode::V
+                        && sdl.keyboard().mod_state().intersects(
+                            sdl2::keyboard::Mod::LCTRLMOD | sdl2::keyboard::Mod::RCTRLMOD,
+                        );
+                    if menu_open && pastes && typing {
+                        if let Ok(text) = video.clipboard().clipboard_text() {
+                            inputs.push(MenuInput::Text(text));
+                        }
+                    } else if menu_open && !(repeat && (chooses || capturing)) {
                         inputs.push(MenuInput::Key(key));
                     }
                 }
+                Event::TextInput { text, .. } if typing => inputs.push(MenuInput::Text(text)),
                 Event::Window {
                     win_event: WindowEvent::SizeChanged(..),
                     ..
@@ -406,6 +421,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             ),
             Mode::Game(g) => {
                 g.start_pending(&mut renderer)?;
+                g.poll_online(&mut renderer, dt_s)?;
                 if menu_open {
                     if !capturing {
                         inputs.extend(MenuPointer::stick(&snap, dt_s as f32));

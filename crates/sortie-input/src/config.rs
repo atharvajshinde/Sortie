@@ -504,6 +504,11 @@ impl InputConfig {
             vec![BindingSource::Key("L".to_owned())],
         );
         bind(
+            ButtonAction::ShowScores,
+            vec![BindingSource::Key("U".to_owned())],
+        );
+        bind(ButtonAction::Chat, vec![BindingSource::Key("Y".to_owned())]);
+        bind(
             ButtonAction::ToggleFbw,
             vec![BindingSource::Key("F".to_owned())],
         );
