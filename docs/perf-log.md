@@ -315,3 +315,44 @@ llvmpipe, desktop GL, render scale 1, medians of 3 alternating runs in one sessi
 Final Potato budget: 27 to 70 draw calls, 67,880 to 127,921 triangles, at most 46.6 MB of textures in
 every scene (limits 150 / 150,000 / 128 MB). Dynamic resolution then takes a further 18 to 22% off on
 llvmpipe. Not measured: any hardware GPU, including the effect of texture compression.
+
+---
+
+## Sierra Range 164 km map expansion (`sierra-164km`) (2026-12-22)
+
+163.84 × 163.84 km outer map (80 m heights, 40 m albedo/landuse, 2049² normals/AO) surrounding the
+40.96 × 40.96 km core (20 m heights, 10 m albedo/landuse, 2049² normals/AO) in one nested 9-level
+quadtree, with 240 km far clip plane, cloud spatial grid + camera-centred 40.96 km cloud-shadow window,
+full-map `TreeGround`, and Potato `morph_start_ratio = 0.72` (D-230..D-237).
+
+Same PC as above, Mesa llvmpipe (LLVM 23.1.7, 256-bit), desktop GL 4.6, 1280×720, `--no-vsync --bench`
+(`glFinish` per frame). Before (`main` at `89e4f7a`, 40.96 km map) and after (`sierra-164km`, 163.84 km
+map) were run alternately 3 times in one session for `terrain` Potato (300 frames each); High (30 frames)
+and peak RSS (separate child processes) were measured in the same session. **llvmpipe is a CPU software
+rasteriser, not a GPU; no hardware GPU was measured.**
+
+| Scene / tier | Metric | Before (41 km) | After (164 km) | Change / Limit |
+|---|---|---|---|---|
+| `terrain` Potato (300f, median of 3) | `frame_cost` mean | 43.83 ms (43.83, 45.68, 42.74) | 46.10 ms (48.43, 46.10, 45.30) | +5.2% (within 10% limit) |
+| `terrain` Potato (300f, median of 3) | `frame_cost` p99 | 54.90 ms | 58.29 ms | +6.2% |
+| `terrain` Potato | Draw calls | 41 | 43 | ≤ 150 |
+| `terrain` Potato | Triangles | 90,521 | 91,517 | ≤ 150,000 |
+| `terrain` Potato | Texture memory | 29.04 MB | 55.71 MB | ≤ 128 MB |
+| `terrain` Potato | Height VBO | 26.8 MiB (5,461 nodes) | 26.8 MiB (5,461 nodes) | 0% (L0/L1 skipped) |
+| `terrain` Potato (median of 3) | Terrain upload time | 611 ms (611, 574, 614) | 1,144 ms (1,167, 1,138, 1,144) | +533 ms (2× PNGs decoded sequentially) |
+| `terrain` Potato | Peak RSS | 350.1 MB | 430.9 MB | +80.8 MB |
+| `terrain` High (30f) | `frame_cost` mean | 178.39 ms | 182.38 ms | +2.2% |
+| `terrain` High | Draw calls / Triangles | 109 / 262,460 | 96 / 239,658 | −13 draws / −22.8k tris |
+| `terrain` High | Texture memory | 116.15 MB | 222.83 MB | ≤ 1 GB |
+| `terrain` High | Height VBO | 26.8 MiB (5,461 nodes) | 51.9 MiB (10,581 nodes) | +25.1 MiB |
+| `terrain` High | Terrain upload time | 520 ms | 915 ms | +395 ms |
+| `terrain` High | Peak RSS | 453.7 MB | 603.6 MB | +149.9 MB |
+| `aircraft-formation` Potato (16 jets) | Draws / Tris / Tex | 70 / 127,921 / 34.4 MB | 70 / 129,239 / 61.04 MB | ≤ 150 / ≤ 150k / ≤ 128 MB |
+| `aircraft-cockpit` Potato | Draws / Tris / Tex | 69 / 113,312 / 46.6 MB | 72 / 124,012 / 73.27 MB | ≤ 150 / ≤ 150k / ≤ 128 MB |
+
+- **Zero >10% regression on llvmpipe:** Potato `terrain` median frame cost increased by +5.2% (+2.27 ms)
+  while rendering 16× the geographic area (163.84² vs 40.96² km).
+- **GL vs GLES golden agreement on 164 km `terrain`:** max 12/255, mean 0.051, 0.001% outliers (limits:
+  mean ≤ 1.0, outliers ≤ 0.5%).
+- **Sequential texture decode/downsample** kept Peak RSS to 430.9 MB on Potato and 603.6 MB on High on
+  this 16 GB machine.

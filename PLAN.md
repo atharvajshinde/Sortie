@@ -229,7 +229,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 *Status (2026-12-04):* done. Golden tolerance and measured agreement in D-032 and `docs/perf-log.md`. llvmpipe absolute frame costs from the M1 run were contaminated by machine load and are re-measured at the start of M2.
 
 **M2 — Terrain and sky (the look of the world).** Height-field import and baker, tiled geomipmapping with morphing and skirts, baked macro colour and AO, detail layer, analytic aerial-perspective fog, sky gradient with sun glare, sky cubemap, first theatre palette.
-*Accept:* free-fly camera over a 40×40 km map; Potato tier meets its budget at ≥ 60 fps on the reference low-end device (or ≥ 60 fps projected from llvmpipe-relative metrics where hardware isn't available); screenshot critique round complete; no visible LOD cracks or pops in a recorded flythrough.
+*Accept:* free-fly camera over a 40×40 km map (expanded to 163.84×163.84 km via a single nested core+outer quadtree in D-230..D-236, keeping the 40.96 km centre at 20 m heights / 10 m albedo and surrounding it with 80 m heights / 40 m albedo); Potato tier meets its budget at ≥ 60 fps on the reference low-end device (or ≥ 60 fps projected from llvmpipe-relative metrics where hardware isn't available); screenshot critique round complete; no visible LOD cracks or pops in a recorded flythrough.
 
 ### Phase B — Flight
 **M3 — Flight model v1 (headless).** Rigid body, 0–25 km ISA atmosphere, transonic/supersonic aero tables, turbofan jet propulsion with afterburner, fly-by-wire control laws, tricycle ground contact; flight-test runner; first hero aircraft (`f16c`) data.

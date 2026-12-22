@@ -11,6 +11,14 @@ licence, and source URL.
 |-------|--------|---------|--------|
 | Built-in 5x8 bitmap font (`crates/sortie-render/src/font.rs`) | The Sortie contributors | MIT OR Apache-2.0 (with the code) | Original design |
 
+## Terrain Data (M2 / Sierra 164 km)
+
+| Asset | Local Path | Author | Licence | Source URL |
+|-------|------------|--------|---------|------------|
+| **USGS 3DEP Elevation** (core 40.96 km @ 20 m + outer 163.84 km @ 80 m, UTM 11N EPSG:26911) | `data/terrain/sierra/{height,outer_height,normal_ao,outer_normal_ao}.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer |
+| **USGS The National Map Imagery** (`USGSImageryOnly`, core 10 m + outer 40 m) | `data/terrain/sierra/{albedo,outer_albedo,landuse,outer_landuse}.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer |
+| **Poly Haven Terrain Micro-Detail** (`aerial_rocks_02`, `aerial_grass_rock`, `sand_01`, `snow_02`) | `data/terrain/sierra/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
+
 ## Hero Aircraft External Models (M4)
 
 | Asset | Local Path | Author | Licence | Source URL |
