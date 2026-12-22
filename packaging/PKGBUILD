@@ -1,0 +1,44 @@
+# Builds the newest commit from GitHub. In an empty folder with this file: makepkg -si
+pkgname=sortie-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Modern jet combat simulator for slow computers"
+arch=(x86_64 aarch64)
+url="https://github.com/atharvajshinde/Sortie"
+license=(MIT Apache-2.0)
+depends=(gcc-libs glibc libglvnd libx11 libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland)
+makedepends=(alsa-lib cmake git libpulse mesa python rust wayland-protocols)
+optdepends=("libpulse: sound through PulseAudio or PipeWire" "alsa-lib: sound through ALSA")
+provides=(sortie)
+conflicts=(sortie)
+# Link-time optimisation by makepkg breaks the C libraries inside the Rust build.
+options=(!lto !debug)
+source=("sortie::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+    cd sortie
+    printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+        "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd sortie
+    cargo fetch --locked
+}
+
+build() {
+    cd sortie
+    export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$srcdir=/build"
+    cargo build --release --frozen -p sortie-app -p sortie-net
+}
+
+check() {
+    cd sortie
+    cargo test --release --frozen -p sortie-core -p sortie-sim
+}
+
+package() {
+    cd sortie
+    packaging/install.sh target/release "$pkgdir/usr"
+}

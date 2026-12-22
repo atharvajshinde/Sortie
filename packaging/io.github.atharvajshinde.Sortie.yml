@@ -1,0 +1,26 @@
+# Packs the build that packaging/package.sh made. The runtime is only what the
+# programs run on, so nothing is compiled here.
+id: io.github.atharvajshinde.Sortie
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: sortie
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --socket=pulseaudio
+  - --share=network
+  # Joysticks and throttles, besides the graphics chip.
+  - --device=all
+build-options:
+  no-debuginfo: true
+  strip: false
+modules:
+  - name: sortie
+    buildsystem: simple
+    build-commands:
+      - cp -r bin share /app/
+    sources:
+      - type: dir
+        path: ../target/package/stage/usr

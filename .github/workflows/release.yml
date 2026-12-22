@@ -1,0 +1,200 @@
+# Builds the release files for both processor types and starts each of them on
+# clean systems. A tag such as v0.1.0 also puts them in a draft release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  APPIMAGETOOL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool
+  APPIMAGE_RUNTIMES: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    # The oldest Ubuntu there is: the files then run on every newer C library.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            appimagetool: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            runtime: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            appimagetool: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            runtime: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake desktop-file-utils file flatpak flatpak-builder zstd \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Get the AppImage tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSL -o appimagetool "$APPIMAGETOOL-${{ matrix.arch }}.AppImage"
+          curl -fsSL -o runtime "$APPIMAGE_RUNTIMES-${{ matrix.arch }}"
+          echo "${{ matrix.appimagetool }}  appimagetool" | sha256sum -c
+          echo "${{ matrix.runtime }}  runtime" | sha256sum -c
+          chmod +x appimagetool
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "APPIMAGE_RUNTIME=$PWD/runtime" >> "$GITHUB_ENV"
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Get the Flatpak runtime
+        run: |
+          flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Build and pack
+        run: packaging/package.sh archive deb appimage flatpak
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sortie-${{ matrix.arch }}
+          path: target/dist/*
+          compression-level: 0
+          if-no-files-found: error
+
+  start:
+    name: Start on ${{ matrix.system }} ${{ matrix.arch }}
+    needs: build
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    container: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: "debian:12", arch: x86_64 }
+          - { system: "ubuntu:24.04", arch: x86_64 }
+          - { system: "fedora:latest", arch: x86_64 }
+          - { system: "archlinux:latest", arch: x86_64 }
+          # Raspberry Pi OS is Debian for this processor type.
+          - { system: "debian:12", arch: aarch64 }
+          - { system: "debian:13", arch: aarch64 }
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sortie-${{ matrix.arch }}
+          path: dist
+
+      - name: Install
+        run: |
+          case "${{ matrix.system }}" in
+            debian* | ubuntu*)
+              apt-get update
+              apt-get install -y ./dist/*.deb libegl-mesa0 libgl1-mesa-dri
+              exit ;;
+            fedora*) dnf install -y zstd tar mesa-dri-drivers mesa-libEGL mesa-libGL ;;
+            archlinux*) pacman -Syu --noconfirm zstd mesa libglvnd ;;
+          esac
+          tar -xf dist/*.tar.zst
+          ln -s "$PWD"/sortie-*/sortie "$PWD"/sortie-*/sortie-server /usr/local/bin/
+
+      - name: Fly a mission without a screen
+        env:
+          SDL_VIDEODRIVER: offscreen
+          SDL_AUDIODRIVER: dummy
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          mkdir shots
+          sortie --version
+          sortie-server --help > /dev/null
+          sortie --mission 00_handling --tier potato --screenshot shots/mission.png
+          test -s shots/mission.png
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: start-${{ strategy.job-index }}
+          path: shots/*.png
+
+  bundles:
+    name: Start the AppImage and the Flatpak
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sortie-x86_64
+          path: dist
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libgles2
+
+      - name: AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          SDL_VIDEODRIVER: offscreen
+          SDL_AUDIODRIVER: dummy
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          mkdir shots
+          chmod +x dist/*.AppImage
+          dist/*.AppImage --mission 00_handling --tier potato --screenshot shots/appimage.png
+          test -s shots/appimage.png
+
+      - name: Flatpak
+        run: |
+          flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive dist/*.flatpak
+          dbus-run-session flatpak run --user --filesystem="$PWD/shots" \
+            --env=SDL_VIDEODRIVER=offscreen --env=SDL_AUDIODRIVER=dummy --env=LIBGL_ALWAYS_SOFTWARE=1 \
+            io.github.atharvajshinde.Sortie \
+            --mission 00_handling --tier potato --screenshot "$PWD/shots/flatpak.png"
+          test -s shots/flatpak.png
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: start-bundles
+          path: shots/*.png
+
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [build, start, bundles]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sortie-*
+          path: dist
+          merge-multiple: true
+      - name: Create it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --draft --title "Sortie $GITHUB_REF_NAME" --generate-notes

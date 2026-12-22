@@ -825,3 +825,13 @@ ban and source checks (`deny.toml`); `just` for task running.
   card, so whoever writes still sees the sky.
 - **D-419: A client that loads its map may be silent for 60 s.** Loading blocks the program, which is longer than the
   time-out of 6 s on a slow machine.
+
+## Packaging (2026-12-22)
+
+- **D-420: The programs look for their data in `../share/sortie`** after the folders of a checkout and an archive. One rule
+  then serves the Arch package, the `.deb`, the AppImage and the Flatpak.
+- **D-421: Release files are built on Ubuntu 22.04.** A program needs a C library as new as the one it was built with, so
+  a file built on Arch today runs only on systems from 2026. Raspberry Pi OS (Debian 12) has 2.36 and Ubuntu 22.04 has 2.35.
+- **D-422: The Flatpak packs the finished build** instead of compiling again. Flathub wants a build from source; that
+  needs a list of every crate and is not done.
+- **D-423: A tag makes a draft release.** A person looks at it and publishes it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the README's logo and screenshots in docs/media/.
+"""Makes the README's logo and screenshots in docs/media/, and the game's icon.
 
 Usage: cargo build --release -p sortie-app
        python3 scripts/readme_media.py [logo] [PICTURE...]    (default: all)
@@ -25,6 +25,7 @@ from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs/media"
+ICON = ROOT / "packaging/io.github.atharvajshinde.Sortie.svg"
 FONTS = {
     weight: TTFont(ROOT / f"data/fonts/src/B612-{weight}.ttf")
     for weight in ("Regular", "Bold")
@@ -107,6 +108,17 @@ def logo(t):
     ])
 
 
+def icon(t):
+    """The logo's jet and route on a card, for the launcher of the desktop."""
+    return svg(128, 128, "Sortie", [
+        f'<rect width="128" height="128" rx="3" fill="{t["paper"]}"/>',
+        f'<path d="M36 104C8 78 14 36 50 27M108 54C118 78 100 96 70 104" fill="none" '
+        f'stroke="{t["accent"]}" stroke-width="6" stroke-dasharray="12 8"/>',
+        f'<path d="M26 110H78" stroke="{t["ink"]}" stroke-width="10"/>',
+        f'<path d="{JET}" fill="{t["ink"]}" transform="translate(80 40) rotate(105) scale(1.35)"/>',
+    ])
+
+
 def shoot(job):
     """Takes one screenshot and writes it as a JPEG."""
     name, theme = job
@@ -141,6 +153,7 @@ def main():
     if "logo" in wanted:
         for name, theme in THEMES.items():
             (OUT / f"logo_{name}.svg").write_text(logo(theme))
+        ICON.write_text(icon(THEMES["light"]))
     jobs = [(w, theme) for w in wanted if w != "logo" for theme in THEMES]
     with ThreadPoolExecutor(PARALLEL) as pool:
         for out in pool.map(shoot, jobs):

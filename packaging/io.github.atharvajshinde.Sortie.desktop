@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sortie
+GenericName=Jet Combat Simulator
+Comment=Fly modern jets offline or with others
+Exec=sortie
+Icon=io.github.atharvajshinde.Sortie
+Terminal=false
+Categories=Game;Simulation;
+Keywords=flight;plane;jet;F-16;dogfight;
+StartupWMClass=sortie
