@@ -454,7 +454,7 @@ impl Renderer {
             let clip = view_proj * boresight_rel.extend(1.0);
             if clip.w > 0.01
                 && let Some(rect) =
-                    cp_gpu.project_hud_combiner_rect(view_proj, cp_inst.rotation, width, height)
+                    cp_gpu.project_hud_combiner_rect(view_proj, cp_inst, width, height)
             {
                 let ndc = clip.truncate() / clip.w;
                 let bx = (ndc.x * 0.5 + 0.5) * width as f32;

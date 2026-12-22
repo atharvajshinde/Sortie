@@ -111,6 +111,7 @@ enum Field {
     HudBrightness,
     NightCards,
     FlightHints,
+    CameraShake,
     DefaultGraphics,
     DefaultSound,
     DefaultInterface,
@@ -661,6 +662,7 @@ fn percent_field(s: &mut Settings, f: Field) -> Option<(&mut u8, u8)> {
         Field::Weapons => (&mut s.weapons_percent, 0),
         Field::Warnings => (&mut s.warnings_percent, 0),
         Field::HudBrightness => (&mut s.hud_brightness_percent, Settings::MIN_HUD),
+        Field::CameraShake => (&mut s.camera_shake_percent, 0),
         _ => return None,
     })
 }
@@ -720,9 +722,14 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.hud_brightness_percent = d.hud_brightness_percent;
             s.night_cards = d.night_cards;
             s.flight_hints = d.flight_hints;
+            s.camera_shake_percent = d.camera_shake_percent;
         }
-        Field::Master | Field::Engine | Field::Weapons | Field::Warnings | Field::HudBrightness => {
-        }
+        Field::Master
+        | Field::Engine
+        | Field::Weapons
+        | Field::Warnings
+        | Field::HudBrightness
+        | Field::CameraShake => {}
     }
 }
 

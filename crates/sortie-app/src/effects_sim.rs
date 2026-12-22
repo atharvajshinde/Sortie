@@ -7,6 +7,8 @@ use sortie_render::effects::{BillboardParticle, EffectScene, TracerStreak};
 use sortie_sim::combat::CombatWorld;
 use sortie_sim::frames;
 
+use crate::drawn::Blend;
+
 /// One persistent world-space smoke / vapor / fire puff.
 #[derive(Debug, Clone, Copy)]
 struct SmokePuff {
@@ -49,8 +51,9 @@ impl CombatEffects {
         self.emit_accum_s = 0.0;
     }
 
-    /// Advances existing puffs and emits fresh smoke/contrail/fire puffs from `world`.
-    pub fn update(&mut self, world: &CombatWorld, dt_s: f32) {
+    /// Advances existing puffs and emits fresh smoke/contrail/fire puffs from `world`,
+    /// where `blend` draws their sources.
+    pub fn update(&mut self, world: &CombatWorld, blend: Blend, dt_s: f32) {
         let dt = dt_s.clamp(0.0, 0.1);
         for p in &mut self.puffs {
             p.pos_render_m += p.vel_render_mps * f64::from(dt);
@@ -66,6 +69,8 @@ impl CombatEffects {
             if m.motor_burning {
                 let p0 = frames::ned_to_render_pos(m.prev_pos_ned_m);
                 let p1 = frames::ned_to_render_pos(m.pos_ned_m);
+                let behind = p1 - frames::ned_to_render_pos(blend.missile(m));
+                let (p0, p1) = (p0 - behind, p1 - behind);
                 let seg_len = (p1 - p0).length();
                 let spacing_m = 7.5_f64;
                 let count = ((seg_len / spacing_m).ceil() as usize).clamp(1, 8);
@@ -95,8 +100,9 @@ impl CombatEffects {
 
         // 1. Aircraft damage smoke, engine fire, high-G wingtip vapor and high-altitude contrails.
         for ac in &world.aircraft {
-            let pos_r = ac.state.render_pos_m();
-            let rot = frames::sim_quat_to_render_gltf(ac.state.att);
+            let drawn = blend.aircraft(ac);
+            let pos_r = drawn.render_pos_m();
+            let rot = frames::sim_quat_to_render_gltf(drawn.att);
             if ac.damage.smoking || ac.damage.on_fire {
                 let tail = pos_r + (rot * Vec3::new(0.0, 0.0, -5.5)).as_dvec3();
                 self.push_puff(SmokePuff {
@@ -150,7 +156,7 @@ impl CombatEffects {
 
         // 3. Burning IR flare smoke puffs.
         for fl in &world.flares {
-            let pos_r = frames::ned_to_render_pos(fl.pos_ned_m);
+            let pos_r = frames::ned_to_render_pos(blend.flare(fl));
             self.push_puff(SmokePuff {
                 pos_render_m: pos_r,
                 vel_render_mps: DVec3::new(0.0, 1.2, 0.0),
@@ -173,7 +179,12 @@ impl CombatEffects {
     }
 
     /// Builds a camera-relative [`EffectScene`] snapshot for rendering.
-    pub fn build_effect_scene(&self, world: &CombatWorld, camera_pos_m: DVec3) -> EffectScene {
+    pub fn build_effect_scene(
+        &self,
+        world: &CombatWorld,
+        blend: Blend,
+        camera_pos_m: DVec3,
+    ) -> EffectScene {
         let mut tracers = Vec::with_capacity(world.projectiles.len() / 4 + 8);
         let mut particles = Vec::with_capacity(
             self.puffs.len()
@@ -226,7 +237,7 @@ impl CombatEffects {
             if p.tracer_remaining_s <= 0.0 {
                 continue;
             }
-            let head_r = frames::ned_to_render_pos(p.pos_ned_m);
+            let head_r = frames::ned_to_render_pos(blend.projectile(p));
             let vel_r = frames::ned_to_render_vec(p.vel_ned_mps);
             // Draw a ~22 ms streak tail so rounds read crisply at 60 fps.
             let tail_r = head_r - vel_r * 0.022;
@@ -247,7 +258,7 @@ impl CombatEffects {
 
         // 3. Active AIM-9 missile body streak + bright rocket motor plume.
         for m in &world.missiles {
-            let head_r = frames::ned_to_render_pos(m.pos_ned_m);
+            let head_r = frames::ned_to_render_pos(blend.missile(m));
             let vel_r = frames::ned_to_render_vec(m.vel_ned_mps);
             let dir = vel_r.try_normalize().unwrap_or(DVec3::NEG_Z);
             let rel_head = (head_r - camera_pos_m).as_vec3();
@@ -276,7 +287,7 @@ impl CombatEffects {
 
         // 4. Burning IR flare cores (crisp white-amber glow).
         for fl in &world.flares {
-            let rel = (frames::ned_to_render_pos(fl.pos_ned_m) - camera_pos_m).as_vec3();
+            let rel = (frames::ned_to_render_pos(blend.flare(fl)) - camera_pos_m).as_vec3();
             let intensity = (fl.ir_strength() / 2.6).clamp(0.0, 1.0) as f32;
             particles.push(BillboardParticle {
                 pos_rel_m: rel,

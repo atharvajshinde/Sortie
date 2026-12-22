@@ -157,7 +157,7 @@ impl CockpitGpu {
     pub fn project_hud_combiner_rect(
         &self,
         view_proj: Mat4,
-        cockpit_rot: Quat,
+        inst: &CockpitInstance,
         width: u32,
         height: u32,
     ) -> Option<[f32; 4]> {
@@ -165,7 +165,7 @@ impl CockpitGpu {
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = Vec3::splat(f32::NEG_INFINITY);
         for c in corners {
-            let rel = cockpit_rot * (c - self.eye_point_local);
+            let rel = inst.rotation * (c - self.eye_point_local - inst.head_offset_m);
             let clip = view_proj * rel.extend(1.0);
             if clip.w <= 0.01 {
                 return None;
@@ -183,7 +183,8 @@ impl CockpitGpu {
     }
 
     fn root(&self, inst: &CockpitInstance) -> Mat4 {
-        Mat4::from_rotation_translation(inst.rotation, -(inst.rotation * self.eye_point_local))
+        let eye = self.eye_point_local + inst.head_offset_m;
+        Mat4::from_rotation_translation(inst.rotation, -(inst.rotation * eye))
     }
 
     /// Model-root matrix of `prim` for the current controls and readings.

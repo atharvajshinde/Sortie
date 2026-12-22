@@ -370,6 +370,7 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: Some(CockpitInstance {
                         rotation: jet_rot,
+                        head_offset_m: Vec3::ZERO,
                         controls: CockpitControls {
                             stick_pitch: 0.25,
                             stick_roll: -0.20,

@@ -10,6 +10,7 @@ mod app_loop;
 mod bench;
 mod cameras;
 mod cli;
+mod drawn;
 mod effects_sim;
 mod game;
 mod hangar;
