@@ -500,6 +500,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         };
 
+        if let Some([azimuth, elevation]) = opts.sun {
+            scene.view.sun_dir =
+                sortie_render::camera::direction(azimuth.to_radians(), elevation.to_radians());
+        }
+
         music.update(&mut audio, dt_s as f32);
 
         if rebind_ui.open {

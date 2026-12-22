@@ -36,6 +36,13 @@ shots:
     {{headless}} {{tools}} shots --gl es --out target/shots/llvmpipe-gles
     {{headless}} {{sortie}} --gl desktop --size 1920x1080 --time 2 --profiler --screenshot target/shots/game-llvmpipe-1080p.png
 
+# Contact sheets of the sky on every tier (llvmpipe), into target/sky/.
+sky:
+    cargo build --release -p sortie-tools
+    for tier in potato medium high; do \
+        {{headless}} {{tools}} sky-views --size 320x180 --tier $tier --out target/sky; \
+    done
+
 # Compare every scene with tests/golden/ on llvmpipe (GL and GLES).
 golden:
     cargo build --release -p sortie-tools

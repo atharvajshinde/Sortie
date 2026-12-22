@@ -6,6 +6,7 @@
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `jet-views` renders an aircraft in named poses from named sides.
+//! * `sky-views` renders a contact sheet of the sky at set sun heights.
 //! * `compare` compares two PNG files.
 //! * `bake-font` bakes the Roboto UI fonts into a distance-field atlas.
 //! * `terrain` runs the offline Vale terrain generator and can write a
@@ -23,6 +24,7 @@ mod cockpit_views;
 mod font_bake;
 mod harness;
 mod jet_views;
+mod sky_views;
 mod terrain;
 mod validate;
 
@@ -52,6 +54,7 @@ fn main() -> ExitCode {
         Command::Shots(a) => shots(&a).map(|()| true),
         Command::Golden(a) => golden(&a),
         Command::JetViews(a) => jet_views::run(&a).map(|()| true),
+        Command::SkyViews(a) => sky_views::run(&a).map(|()| true),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),
         Command::Terrain(a) => terrain::run(&a).map(|()| true),

@@ -1,0 +1,133 @@
+//! `sky-views`: the sky at set sun heights, altitudes and headings on one
+//! contact sheet, for judging sky work by eye (docs/sky-plan.md, S0).
+
+use glam::DVec3;
+use sortie_gl::RgbaImage;
+use sortie_render::camera::{CameraBasis, direction};
+use sortie_render::capture;
+use sortie_render::scene::{Scene, TestScene};
+
+use crate::args::SkyViewsArgs;
+use crate::harness::{Harness, HarnessError};
+
+/// Sheet rows, top to bottom.
+const SUN_ELEVATIONS_DEG: [f32; 6] = [60.0, 30.0, 10.0, 2.0, -4.0, -12.0];
+/// Sheet column groups, left to right. The lowest is above the ground at
+/// [`SPOT_XZ_M`], which lies at about 1,120 m.
+const HEIGHTS_M: [f64; 4] = [500.0, 3_000.0, 9_500.0, 15_000.0];
+/// Columns within a group: name and heading from the sun.
+const LOOKS: [(&str, f32); 3] = [("towards", 0.0), ("across", 90.0), ("away", 180.0)];
+/// Sun azimuth of every tile: over the open valley, not behind the crest.
+const SUN_AZIMUTH_DEG: f32 = 118.0;
+/// Over the runway, so there is ground, valley and crest in the views.
+const SPOT_XZ_M: [f64; 2] = [9_840.0, 7_680.0];
+/// Heights are above sea level except where the ground is higher; this lifts
+/// the lowest tile clear of the valley floor.
+const GROUND_M: f64 = 1_123.0;
+/// Black gap between tiles, and three times that between altitude groups.
+const GAP_PX: usize = 4;
+
+/// Camera altitude for a sheet height: the 500 m tile is above the ground.
+fn altitude_m(height_m: f64) -> f64 {
+    if height_m < GROUND_M {
+        GROUND_M + height_m
+    } else {
+        height_m
+    }
+}
+
+fn place(frame: &mut Scene, sun_deg: f32, height_m: f64, from_sun_deg: f32) {
+    let altitude = altitude_m(height_m);
+    frame.camera_pos_m = DVec3::new(SPOT_XZ_M[0], altitude, SPOT_XZ_M[1]);
+    frame.view.camera_altitude_m = altitude as f32;
+    frame.view.camera = CameraBasis::from_heading_pitch(
+        (SUN_AZIMUTH_DEG + from_sun_deg).to_radians(),
+        8f32.to_radians(),
+    );
+    frame.view.vertical_fov_rad = 70f32.to_radians();
+    frame.view.sun_dir = direction(SUN_AZIMUTH_DEG.to_radians(), sun_deg.to_radians());
+}
+
+/// Left edge of column `col` in a sheet of `tile_w` wide tiles.
+fn column_x(col: usize, tile_w: usize) -> usize {
+    col * (tile_w + GAP_PX) + (col / LOOKS.len()) * 2 * GAP_PX
+}
+
+/// Copies `tile` into `sheet` with its top-left corner at (`x`, `y`).
+fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
+    let row_bytes = tile.width as usize * 4;
+    let pitch = sheet.width as usize * 4;
+    for (i, row) in tile.pixels.chunks_exact(row_bytes).enumerate() {
+        let start = (y + i) * pitch + x * 4;
+        sheet.pixels[start..start + row_bytes].copy_from_slice(row);
+    }
+}
+
+/// Renders `<out>/sky-<tier>.png`, and every tile on its own beside it.
+pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
+    let r = &a.render;
+    let mut harness = Harness::new(r.api, r.width, r.height)?;
+    let base = TestScene::Terrain.frame(r.time_s, r.width, r.height);
+    let (tile_w, tile_h) = (r.width as usize, r.height as usize);
+    let columns = HEIGHTS_M.len() * LOOKS.len();
+    let width = column_x(columns - 1, tile_w) + tile_w;
+    let height = SUN_ELEVATIONS_DEG.len() * (tile_h + GAP_PX) - GAP_PX;
+    let mut sheet = RgbaImage {
+        width: width as u32,
+        height: height as u32,
+        pixels: vec![0; width * height * 4],
+    };
+    let tier = a.tier.name();
+    for (row, sun_deg) in SUN_ELEVATIONS_DEG.into_iter().enumerate() {
+        for (group, height_m) in HEIGHTS_M.into_iter().enumerate() {
+            for (look, (look_name, from_sun_deg)) in LOOKS.into_iter().enumerate() {
+                let mut frame = base.clone();
+                place(&mut frame, sun_deg, height_m, from_sun_deg);
+                let tile = harness.render_frame(TestScene::Terrain, a.tier, &frame)?;
+                let name = format!("{tier}/sun{sun_deg}-{height_m}m-{look_name}.png");
+                capture::write_png(&r.out_dir.join(name), &tile)?;
+                let col = group * LOOKS.len() + look;
+                blit(
+                    &mut sheet,
+                    &tile,
+                    column_x(col, tile_w),
+                    row * (tile_h + GAP_PX),
+                );
+            }
+        }
+    }
+    let path = r.out_dir.join(format!("sky-{tier}.png"));
+    capture::write_png(&path, &sheet)?;
+    tracing::info!("sky sheet -> {}", path.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn views_face_the_sun_as_named_and_stay_above_ground() {
+        for (name, from_sun_deg) in LOOKS {
+            let mut f = TestScene::Terrain.frame(0.0, 320, 180);
+            place(&mut f, 10.0, 500.0, from_sun_deg);
+            let flat = |v: [f32; 3]| Vec3::new(v[0], 0.0, v[2]).normalize();
+            let facing = flat(f.view.camera.forward).dot(flat(f.view.sun_dir));
+            let want = match name {
+                "towards" => 1.0,
+                "away" => -1.0,
+                _ => 0.0,
+            };
+            assert!((facing - want).abs() < 1e-3, "{name}: {facing}");
+            assert!(f.camera_pos_m.y > GROUND_M + 400.0);
+        }
+    }
+
+    #[test]
+    fn tiles_do_not_overlap() {
+        for col in 1..HEIGHTS_M.len() * LOOKS.len() {
+            assert!(column_x(col, 320) >= column_x(col - 1, 320) + 320);
+        }
+    }
+}
