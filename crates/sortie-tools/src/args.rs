@@ -40,6 +40,13 @@ pub struct JetViewsArgs {
     pub shots: Vec<(String, String)>,
 }
 
+/// `sky-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkyViewsArgs {
+    pub render: RenderArgs,
+    pub tier: QualityTier,
+}
+
 /// `golden` options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoldenArgs {
@@ -119,6 +126,7 @@ pub enum Command {
     Golden(GoldenArgs),
     CockpitViews(CockpitViewsArgs),
     JetViews(JetViewsArgs),
+    SkyViews(SkyViewsArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -146,6 +154,10 @@ Usage:
                                                    gear-half:nose-gear (a wrong name lists them all)
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
                                                    drift from the full one
+  sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high]
+                                                   Contact sheet of the sky. Rows: sun at 60, 30,
+                                                   10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
+                                                   and 15 km, each towards, across and away from it
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -258,6 +270,22 @@ where
                 }
             }
             Ok(Command::JetViews(out))
+        }
+        "sky-views" => {
+            let (render, extra) = parse_render(&rest, "target/sky")?;
+            let mut tier = QualityTier::High;
+            let mut it = extra.into_iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--tier" => {
+                        let v = it.next().ok_or("--tier needs a value")?;
+                        tier = QualityTier::from_name(&v)
+                            .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
+                    }
+                    other => return Err(format!("unknown argument `{other}`")),
+                }
+            }
+            Ok(Command::SkyViews(SkyViewsArgs { render, tier }))
         }
         "golden" => {
             let (render, extra) = parse_render(&rest, "target/golden")?;
@@ -551,6 +579,16 @@ mod tests {
         assert_eq!(g.golden_dir, PathBuf::from("g"));
         assert_eq!((g.render.width, g.render.height), (320, 200));
         assert_eq!(g.render.out_dir, PathBuf::from("target/golden"));
+    }
+
+    #[test]
+    fn sky_views_options() {
+        let Ok(Command::SkyViews(s)) = p(&["sky-views", "--tier", "potato"]) else {
+            panic!("sky-views should parse");
+        };
+        assert_eq!(s.tier, QualityTier::Potato);
+        assert_eq!(s.render.out_dir, PathBuf::from("target/sky"));
+        assert!(p(&["sky-views", "--tier", "ultra"]).is_err());
     }
 
     #[test]

@@ -1,9 +1,9 @@
-// Analytic sky and the flat plain beyond the terrain.
+// Sky and the plain beyond the terrain.
 //
 // Above the horizon: the shared sky model, plus the sun disc. Below it: the
 // featureless plain at u_plain_y_m (the level the terrain's edge blends
 // down to), lit and hazed exactly like terrain, so the map edge disappears
-// into the distance. Also renders the faces of the sky environment cube.
+// into the distance. Far out it curves away with the Earth. Also renders the faces of the sky environment cube.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -15,6 +15,8 @@ uniform vec3 u_cam_forward;
 uniform vec3 u_plain_albedo;      // linear RGB
 uniform float u_plain_y_m;        // altitude of the plain
 uniform float u_sun_disc;         // 1 draws the sun disc, 0 leaves it out
+uniform vec3 u_disc_color;        // sunlight at the camera's altitude
+uniform vec2 u_plain_km;          // flat radius of the plain, Earth radius
 
 // Glare around the sun as a camera or eye sees it: a bright core a few
 // degrees wide and six faint spikes. Drawn only on sky pixels, so terrain,
@@ -22,6 +24,9 @@ uniform float u_sun_disc;         // 1 draws the sun disc, 0 leaves it out
 vec3 sun_glare(vec3 d, float mu) {
     float a = acos(clamp(mu, -1.0, 1.0));
     float core = exp(-a * 45.0) * 0.8 + exp(-a * 10.0) * 0.10;
+    // Fades to nothing where main() stops drawing it; a cut-off, however
+    // faint, shows as a ring against a dark sky.
+    core *= smoothstep(0.94, 0.985, mu);
     // Spikes: angle around the sun in the plane facing the viewer.
     vec3 t1 = normalize(cross(u_sun_dir, abs(u_sun_dir.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 t2 = cross(u_sun_dir, t1);
@@ -30,7 +35,25 @@ vec3 sun_glare(vec3 d, float mu) {
     float spikes = pow(abs(cos(phi * 3.0)), 140.0) * exp(-a * 30.0) * 0.12;
     // Low sun shines through more air and glares less.
     float strength = smoothstep(-0.02, 0.25, u_sun_dir.y);
-    return u_sun_color * (core + spikes) * strength;
+    return u_disc_color * (core + spikes) * strength;
+}
+
+// Distance to the plain along `d`, or -1 when the ray misses it. The plain
+// is flat out to u_plain_km.x and then drops as (r - flat)^2 / 2R.
+// Kilometres keep the squares within single precision.
+float plain_distance(vec3 d, float height_m) {
+    if (d.y >= 0.0 || height_m <= 0.0) {
+        return -1.0;
+    }
+    float along = length(d.xz);
+    float h = height_m * 0.001;
+    if (h * along <= -d.y * u_plain_km.x) {
+        return height_m / -d.y;
+    }
+    float b = u_plain_km.x - u_plain_km.y * d.y / along;
+    float c = u_plain_km.x * u_plain_km.x + 2.0 * u_plain_km.y * h;
+    float disc = b * b - c;
+    return disc < 0.0 ? -1.0 : 1000.0 * c / (b + sqrt(disc)) / along;
 }
 
 void main() {
@@ -45,21 +68,20 @@ void main() {
     float sun_aa = 1.5 * fwidth(sun_angle);
 
     float height = u_camera_y_m - u_plain_y_m;
+    float dist = plain_distance(d, height);
     vec3 c;
-    if (d.y >= 0.0 || height <= 0.0) {
-        c = sky_radiance(d, mu);
-        // The environment cube is baked without the sun; beyond 20 degrees
-        // the glare adds under 0.3% and is skipped.
+    if (dist < 0.0) {
+        c = sky_radiance(d);
+        // The environment cube is baked without the sun.
         if (u_sun_disc > 0.5 && mu > 0.94) {
             c += sun_glare(d, mu);
         }
         float disc = 1.0 - smoothstep(SUN_ANGULAR_RADIUS_RAD - sun_aa,
                                       SUN_ANGULAR_RADIUS_RAD + sun_aa, sun_angle);
-        c = mix(c, u_sun_color * 3.0, disc * u_sun_disc);
+        c += u_disc_color * 6.0 * disc * u_sun_disc;
     } else {
-        float dist = height / max(-d.y, 1e-5);
         vec3 ground = light_matte(u_plain_albedo, vec3(0.0, 1.0, 0.0), 1.0, 1.0);
-        c = apply_aerial(ground, d, dist);
+        c = fade_into_air(ground, d, air_transmittance(dist, -height));
     }
 
     frag_color = encode_output(c);

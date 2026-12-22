@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod air;
 pub mod aircraft;
 pub mod atmosphere;
 pub mod avionics;
@@ -33,6 +34,7 @@ pub mod scene;
 pub mod scenery;
 mod shaders;
 pub mod sky;
+pub mod sky_model;
 pub mod stroke_font;
 pub mod sun_shadow;
 pub mod terrain;

@@ -34,6 +34,9 @@ pub enum RenderError {
 const TEST_TORUS_RINGS: u32 = 48;
 const TEST_TORUS_SIDES: u32 = 24;
 
+/// Climb after which the sky environment cubemap is baked again, in metres.
+const SKY_CUBE_STEP_M: f32 = 250.0;
+
 /// Cache key for the baked sky environment cubemap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SkyCubeKey {
@@ -41,6 +44,7 @@ struct SkyCubeKey {
     palette: SkyPalette,
     plain_albedo: [f32; 3],
     plain_y_m: f32,
+    altitude_step: i32,
 }
 
 /// The renderer: passes plus profiler, bound to one GL context.
@@ -48,6 +52,7 @@ struct SkyCubeKey {
 pub struct Renderer {
     gl: Gl,
     sky: SkyPass,
+    air: crate::air::AirState,
     sky_cube: CubeTarget,
     sky_cube_key: Option<SkyCubeKey>,
     terrain_pass: TerrainPass,
@@ -75,6 +80,7 @@ impl Renderer {
     /// never mid-frame).
     pub fn new(gl: Gl) -> Result<Self, RenderError> {
         let sky = SkyPass::new(&gl)?;
+        let air = crate::air::AirState::new(&gl)?;
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
         let terrain_pass = TerrainPass::new(&gl)?;
         let aircraft_pass = AircraftPass::new(&gl)?;
@@ -93,6 +99,7 @@ impl Renderer {
         Ok(Self {
             gl,
             sky,
+            air,
             sky_cube,
             sky_cube_key: None,
             terrain_pass,
@@ -237,18 +244,21 @@ impl Renderer {
     /// bakes the 64² sky environment cubemap if sun, palette or terrain
     /// changed, and draws the cockpit's sun shadow map.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
-        let palette = self.tier_palette(scene.palette);
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
         let key = SkyCubeKey {
             sun_dir: scene.view.sun_dir,
-            palette,
+            palette: scene.palette,
             plain_albedo,
             plain_y_m,
+            altitude_step: (scene.view.camera_altitude_m / SKY_CUBE_STEP_M).round() as i32,
         };
         if self.sky_cube_key != Some(key) {
+            let palette = self
+                .air
+                .resolve(&scene.palette, &scene.view, plain_albedo, plain_y_m)?;
             self.sky.bake_cube(
                 &self.gl,
                 &self.sky_cube,
@@ -273,24 +283,18 @@ impl Renderer {
         Ok(())
     }
 
-    /// The palette as this tier shows it.
-    fn tier_palette(&self, palette: SkyPalette) -> SkyPalette {
-        match self.tier {
-            QualityTier::High => palette.clear_air(),
-            QualityTier::Potato | QualityTier::Medium => palette,
-        }
-    }
-
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
-        let scene = &Scene {
-            palette: self.tier_palette(scene.palette),
-            ..scene.clone()
-        };
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
+        };
+        let scene = &Scene {
+            palette: self
+                .air
+                .resolve(&scene.palette, &scene.view, plain_albedo, plain_y_m)?,
+            ..scene.clone()
         };
 
         self.profiler.begin_gpu_frame();

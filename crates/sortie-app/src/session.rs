@@ -891,8 +891,8 @@ pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
 /// The sky colours for a map.
 fn sky_palette(terrain: &Terrain) -> SkyPalette {
     match terrain.desc.sky {
-        SkyPreset::Temperate => SkyPalette::TEMPERATE_MORNING,
-        SkyPreset::HighDesert => SkyPalette::SIERRA_MORNING,
+        SkyPreset::Temperate => SkyPalette::temperate(),
+        SkyPreset::HighDesert => SkyPalette::sierra(),
     }
 }
 

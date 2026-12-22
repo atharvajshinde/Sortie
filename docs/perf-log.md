@@ -377,3 +377,19 @@ llvmpipe: frame cost ms, mean of two 25-frame runs, so differences of a few perc
 
 Texture memory is unchanged. High on llvmpipe costs about 10% more in the chase scene; llvmpipe is meant for Potato.
 LOD triangles: High 39,588 / 7,677 / 2,076 / 454, Potato 22,257 / 7,677 / 2,076 / 454.
+
+## Sky plan S0 and S1 (2026-12-22)
+
+llvmpipe (LLVM 23.1.7), Potato, 1280x720, desktop GL, 100 frames. Fastest of three alternating runs, `ed755a7` -> S1.
+
+| Scene | Frame cost ms |
+|-------|---------------|
+| terrain | 40.7 -> 41.7 |
+| aircraft chase | 46.2 -> 43.1 |
+| sky | 12.3 -> 12.0 |
+
+**Not reliable yet:** other jobs kept the load near 8 on 12 threads, and one binary varied from 46 to 81 ms. Repeat on a
+quiet machine. No GPU was measured.
+
+Solving the air takes 0.4 to 0.5 s and filling a table 0.4 to 0.6 s (4 threads, same loaded machine), once per map and
+sun height. The sky texture is 0.125 MB; no draw call was added.

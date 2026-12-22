@@ -2,15 +2,9 @@
 
 use sortie_gl::{Program, Uniform};
 
-use crate::color::Srgb8;
+use crate::air::SKY_TABLE_UNIT;
 use crate::sky::{SkyPalette, SkyView};
-
-/// Strength of the hemisphere ambient relative to the palette's sky
-/// colours. Chosen so the sun-to-shade contrast of a lit matte surface is
-/// about 3:1, typical of a clear day with some haze.
-const SKY_AMBIENT_SCALE: f32 = 1.3;
-/// Fraction of the ground colour bounced back up into shadowed undersides.
-const GROUND_BOUNCE: f32 = 0.55;
+use crate::sky_model::RAYLEIGH_PER_M;
 
 /// Rendering quality tier (PLAN.md §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,31 +93,6 @@ impl QualityTier {
     }
 }
 
-/// Hemisphere ambient derived from a sky palette: the average sky colour
-/// from above, warm ground bounce from below.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HemisphereLight {
-    /// Linear RGB ambient from the upper hemisphere.
-    pub sky: [f32; 3],
-    /// Linear RGB light bounced from sun-lit ground.
-    pub ground: [f32; 3],
-}
-
-impl HemisphereLight {
-    /// Computes hemisphere ambient from a palette and optional ground albedo override.
-    pub fn from_palette(palette: &SkyPalette, ground_linear: [f32; 3]) -> Self {
-        let avg = |a: Srgb8, b: Srgb8| {
-            let (a, b) = (a.to_linear(), b.to_linear());
-            std::array::from_fn(|i| 0.5 * (a[i] + b[i]) * SKY_AMBIENT_SCALE)
-        };
-        let sun = palette.sun.to_linear();
-        Self {
-            sky: avg(palette.zenith, palette.horizon),
-            ground: std::array::from_fn(|i| ground_linear[i] * sun[i] * GROUND_BOUNCE),
-        }
-    }
-}
-
 /// Uniform locations for `data/shaders/atmosphere.frag`, shared across
 /// sky, terrain and lit-mesh passes so every shader sees identical air
 /// and sunlight.
@@ -131,14 +100,18 @@ impl HemisphereLight {
 pub struct AtmosphereUniforms {
     u_sun_dir: Uniform,
     u_sun_color: Uniform,
-    u_zenith: Uniform,
-    u_horizon: Uniform,
+    u_sun_flat: Uniform,
     u_sky_ambient: Uniform,
     u_ground_ambient: Uniform,
+    u_horizon: Uniform,
+    u_rayleigh_per_m: Uniform,
+    u_haze_per_m: Uniform,
+    u_inv_scale_height: Uniform,
+    u_horizon_y: Uniform,
     u_haze_density_per_m: Uniform,
     u_haze_scale_height_m: Uniform,
     u_camera_y_m: Uniform,
-    u_horizon_blend: Uniform,
+    u_sky_table: Uniform,
 }
 
 impl AtmosphereUniforms {
@@ -147,38 +120,53 @@ impl AtmosphereUniforms {
         Self {
             u_sun_dir: program.uniform("u_sun_dir"),
             u_sun_color: program.uniform("u_sun_color"),
-            u_zenith: program.uniform("u_zenith"),
-            u_horizon: program.uniform("u_horizon"),
+            u_sun_flat: program.uniform("u_sun_flat"),
             u_sky_ambient: program.uniform("u_sky_ambient"),
             u_ground_ambient: program.uniform("u_ground_ambient"),
+            u_horizon: program.uniform("u_horizon"),
+            u_rayleigh_per_m: program.uniform("u_rayleigh_per_m"),
+            u_haze_per_m: program.uniform("u_haze_per_m"),
+            u_inv_scale_height: program.uniform("u_inv_scale_height"),
+            u_horizon_y: program.uniform("u_horizon_y"),
             u_haze_density_per_m: program.uniform("u_haze_density_per_m"),
             u_haze_scale_height_m: program.uniform("u_haze_scale_height_m"),
             u_camera_y_m: program.uniform("u_camera_y_m"),
-            u_horizon_blend: program.uniform("u_horizon_blend"),
+            u_sky_table: program.uniform("u_sky_table"),
         }
     }
 
-    /// Uploads the atmosphere parameters for one frame. `program` must be bound
-    /// or will be bound before drawing; GL uniform setters on `Program` bind it
-    /// automatically.
+    /// Uploads the atmosphere parameters for one frame. `palette` must have
+    /// been resolved by [`crate::air::AirState`], which also accounts for
+    /// the ground's colour. `program` must be bound or will be bound before
+    /// drawing; GL uniform setters on `Program` bind it automatically.
     pub fn apply(
         &self,
         program: &Program,
         view: &SkyView,
         palette: &SkyPalette,
-        ground_linear: [f32; 3],
+        _ground_linear: [f32; 3],
     ) {
-        let light = HemisphereLight::from_palette(palette, ground_linear);
+        let l = &palette.light;
+        let [sx, _, sz] = view.sun_dir;
+        let flat = sx.hypot(sz).max(1e-6);
         program.set_vec3(&self.u_sun_dir, view.sun_dir);
-        program.set_vec3(&self.u_sun_color, palette.sun.to_linear());
-        program.set_vec3(&self.u_zenith, palette.zenith.to_linear());
-        program.set_vec3(&self.u_horizon, palette.horizon.to_linear());
-        program.set_vec3(&self.u_sky_ambient, light.sky);
-        program.set_vec3(&self.u_ground_ambient, light.ground);
-        program.set_f32(&self.u_haze_density_per_m, palette.haze_density_per_m);
-        program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
+        program.set_vec3(&self.u_sun_color, l.sun);
+        program.set_vec2(&self.u_sun_flat, [sx / flat, sz / flat]);
+        program.set_vec3(&self.u_sky_ambient, l.sky_ambient);
+        program.set_vec3(&self.u_ground_ambient, l.ground_ambient);
+        program.set_vec3(&self.u_rayleigh_per_m, l.rayleigh_per_m);
+        program.set_f32(&self.u_haze_per_m, l.haze_per_m);
+        program.set_vec2(&self.u_inv_scale_height, l.inv_scale_height);
+        program.set_f32(&self.u_horizon_y, l.horizon_y);
         program.set_f32(&self.u_camera_y_m, view.camera_altitude_m);
-        program.set_f32(&self.u_horizon_blend, palette.horizon_blend);
+        program.set_i32(&self.u_sky_table, SKY_TABLE_UNIT as i32);
+        // aircraft_potato.vert hazes per vertex with one density and colour.
+        program.set_vec3(&self.u_horizon, l.horizon);
+        program.set_f32(
+            &self.u_haze_density_per_m,
+            palette.haze_density_per_m + RAYLEIGH_PER_M[1],
+        );
+        program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
     }
 }
 
@@ -197,18 +185,6 @@ mod tests {
         for slow in ["Mesa Intel(R) HD Graphics 520", "V3D 7.1", "GeForce GT 710"] {
             assert_eq!(t(slow, false), QualityTier::Medium, "{slow}");
         }
-    }
-
-    #[test]
-    fn hemisphere_ambient_is_cool_above_and_warm_below() {
-        let p = SkyPalette::TEMPERATE_MORNING;
-        let l = HemisphereLight::from_palette(&p, p.ground.to_linear());
-        assert!(l.sky[2] > l.sky[0], "sky ambient should be bluish");
-        assert!(
-            l.ground[1] > l.ground[2],
-            "ground bounce should be warm/green"
-        );
-        assert!(l.ground.iter().sum::<f32>() < l.sky.iter().sum::<f32>());
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub struct Options {
     pub free_fly: bool,
     /// Free-fly camera start: x, altitude, z (m), heading, pitch (deg).
     pub view: Option<[f64; 5]>,
+    /// Sun azimuth and elevation in degrees, instead of the scene's own.
+    pub sun: Option<[f32; 2]>,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
     pub camera: Option<String>,
     /// Menu page to open at launch, by path (`settings/graphics`).
@@ -72,6 +74,7 @@ impl Default for Options {
             time_s: None,
             free_fly: false,
             view: None,
+            sun: None,
             camera: None,
             open_screen: None,
             keys: Vec::new(),
@@ -113,6 +116,7 @@ Options:
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
   --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
+  --sun <AZIMUTH,ELEVATION>    Sun position in degrees (default: the scene's own)
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-menu                  Open the main menu on launch
   --open-controls              Open the controls pages on launch
@@ -212,6 +216,19 @@ where
                     .map_err(|_| format!("--view expects x,alt,z,hdg,pitch, got `{v}`"))?;
                 opts.view = Some(pose);
                 opts.free_fly = true;
+            }
+            "--sun" => {
+                let v = value("--sun")?;
+                let parsed = v
+                    .split_once(',')
+                    .and_then(|(a, e)| {
+                        Some([a.trim().parse::<f32>().ok()?, e.trim().parse::<f32>().ok()?])
+                    })
+                    .filter(|[a, e]| a.is_finite() && (-90.0..=90.0).contains(e))
+                    .ok_or_else(|| {
+                        format!("--sun expects azimuth,elevation in degrees, got `{v}`")
+                    })?;
+                opts.sun = Some(parsed);
             }
             "--camera" => {
                 let v = value("--camera")?;
@@ -330,6 +347,15 @@ mod tests {
         assert_eq!(o.frames, Some(DEFAULT_SCREENSHOT_FRAMES));
         let o = run(&["--screenshot", "a.png", "--frames", "3"]).expect("valid");
         assert_eq!(o.frames, Some(3));
+    }
+
+    #[test]
+    fn sun_position() {
+        let o = run(&["--sun", "250,-4"]).expect("valid");
+        assert_eq!(o.sun, Some([250.0, -4.0]));
+        for bad in ["250", "250,91", "a,b", "NaN,4"] {
+            assert!(run(&["--sun", bad]).is_err(), "{bad}");
+        }
     }
 
     #[test]

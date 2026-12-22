@@ -392,7 +392,7 @@ impl Hangar {
                 sun_dir: Vec3::new(-0.52, 0.72, 0.46).normalize().to_array(),
             },
             camera_pos_m,
-            palette: STUDIO_LIGHT,
+            palette: studio_light(),
             show_terrain: false,
             test_mesh: None,
             aircraft: vec![AircraftInstance {
@@ -515,16 +515,15 @@ fn clip(a: [f32; 2], b: [f32; 2], inset: [f32; 2]) -> Option<[[f32; 2]; 2]> {
     (t0 <= t1).then(|| [at(t0), at(t1)])
 }
 
-/// Soft neutral light, as in a photographer's studio.
-const STUDIO_LIGHT: SkyPalette = SkyPalette {
-    zenith: Srgb8::new(150, 164, 172),
-    horizon: Srgb8::new(214, 219, 216),
-    sun: Srgb8::new(255, 248, 236),
-    ground: Srgb8::new(150, 152, 146),
-    haze_density_per_m: 1.0e-9,
-    haze_scale_height_m: 8000.0,
-    horizon_blend: 0.0,
-};
+/// Clear daylight over pale ground, with no haze.
+fn studio_light() -> SkyPalette {
+    SkyPalette {
+        ground: Srgb8::new(150, 152, 146),
+        haze_density_per_m: 1.0e-9,
+        haze_scale_height_m: 8000.0,
+        ..SkyPalette::sierra()
+    }
+}
 
 /// Beat of the slowed Macarena, measured from the recording it was made for.
 /// Other versions still dance, only not on the beat.

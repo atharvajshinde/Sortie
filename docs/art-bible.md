@@ -30,33 +30,27 @@ light.
    black or pure white surfaces, or untextured grey anywhere in a shipped
    scene.
 
-## Sky and haze model (M0, refined in M2)
+## Sky and haze model (S1)
 
-- Sky colour rises from the horizon colour to the zenith colour along
-  `1 - exp(-4 * sin(elevation))`: most of the change happens in the lowest
-  20 degrees, as in real hazy skies.
-- Near the horizon the sky is tinted warm towards the sun and cool away from
-  it.
-- The sun has a real-size disc (0.27 degree radius), a tight aureole and a
-  broad forward-scattering glow (Henyey-Greenstein, g = 0.76) that is
-  strongest through the thick air near the horizon.
-- Distant ground is seen through Beer-Lambert haze. In-scattered haze over the
-  ground is 10% dimmer than the sky just above the horizon, which draws the
-  soft horizon line seen in aerial photographs.
-- Highlights above linear 0.8 roll off smoothly instead of clipping. The
-  output is dithered (±1 LSB, triangular) so gradients never band.
+- The sky is computed, not painted: sunlight through clean air, haze and ozone (`docs/reference-notes/sky.md`). Its
+  colours follow from the sun's height and the camera's altitude.
+- All tiers use the same air. Distance fades red, green and blue separately, so far ridges turn blue and a low sun
+  turns haze orange.
+- Climbing darkens the sky overhead and lowers the horizon.
+- The sun has a real-size disc (0.27 degree radius). The sky around it is rolled off so that the disc still shows.
+- Highlights above linear 0.8 roll off smoothly and keep their hue. The output is dithered (±1 LSB, triangular) so
+  gradients never band.
 
 ## Theatre palettes
 
-### Temperate Europe, late-morning summer (`SkyPalette::TEMPERATE_MORNING`)
+Only the haze and the ground colour are authored (`SkyPalette`).
 
-| Role | sRGB | Notes |
-|------|------|-------|
-| Zenith | 52, 92, 150 | Deep clear high-altitude sky blue, no artificial cyan |
-| Horizon haze | 190, 205, 212 | Pale milky grey-blue with a faint green-cyan lean, so the mid-sky blend does not drift to lavender |
-| Sun | 255, 240, 214 | Warm white |
-| Distant ground albedo | 68, 84, 54 | Muted farmland olive before haze |
-| Visibility | 45 km | Clear summer day with some haze |
+| Theatre | Haze extinction at sea level | Haze scale height | Visibility | Distant ground, sRGB |
+|---------|------------------------------|-------------------|------------|----------------------|
+| Temperate Europe, `temperate()` | 5.0e-5 /m | 1,500 m | about 60 km | 84, 98, 64 |
+| Sierra Nevada, `sierra()` | 2.2e-5 /m | 2,000 m | about 110 km | 136, 130, 116 |
+
+The haze values are art choices within the normal range, not measurements.
 
 Critique history:
 

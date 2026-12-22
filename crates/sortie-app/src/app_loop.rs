@@ -375,6 +375,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         if let Some(t) = opts.time_s {
             scene.time_s = t;
         }
+
+        if let Some([azimuth, elevation]) = opts.sun {
+            scene.view.sun_dir =
+                sortie_render::camera::direction(azimuth.to_radians(), elevation.to_radians());
+        }
+
         music.update(&mut audio, dt_s as f32);
 
         pointer.set_frame(
