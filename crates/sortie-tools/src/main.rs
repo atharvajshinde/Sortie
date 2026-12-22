@@ -7,6 +7,7 @@
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `jet-views` renders an aircraft in named poses from named sides.
 //! * `sky-views` renders a contact sheet of the sky at set sun heights.
+//! * `sky-lapse` plays an evening in one view and looks for jumps.
 //! * `compare` compares two PNG files.
 //! * `bake-font` bakes the B612 UI fonts into a distance-field atlas.
 //! * `terrain` runs the offline Vale terrain generator and can write a
@@ -25,6 +26,7 @@ mod font_bake;
 mod harness;
 mod jet_views;
 mod lod_check;
+mod sky_lapse;
 mod sky_views;
 mod terrain;
 mod validate;
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
         Command::JetViews(a) if a.check_lods => lod_check::run(&a),
         Command::JetViews(a) => jet_views::run(&a).map(|()| true),
         Command::SkyViews(a) => sky_views::run(&a).map(|()| true),
+        Command::SkyLapse(a) => sky_lapse::run(&a),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),
         Command::Terrain(a) => terrain::run(&a).map(|()| true),

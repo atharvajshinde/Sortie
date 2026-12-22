@@ -1,0 +1,6 @@
+// The sun at its highest.
+SkyState(
+    date: (year: 2026, month: 6, day: 21),
+    time: Noon,
+    haze: 1.0,
+)

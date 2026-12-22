@@ -40,11 +40,33 @@ const SKY_CUBE_STEP_M: f32 = 250.0;
 /// Cache key for the baked sky environment cubemap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SkyCubeKey {
-    sun_dir: [f32; 3],
     palette: SkyPalette,
     plain_albedo: [f32; 3],
     plain_y_m: f32,
     altitude_step: i32,
+}
+
+/// The light a sky cubemap was baked in.
+#[derive(Debug, Clone, Copy)]
+struct SkyCubeLight {
+    sun_dir: Vec3,
+    ambient: f32,
+}
+
+impl SkyCubeLight {
+    fn of(scene: &Scene, palette: &SkyPalette) -> Self {
+        Self {
+            sun_dir: Vec3::from_array(scene.view.sun_dir),
+            ambient: palette.light.sky_ambient.iter().sum(),
+        }
+    }
+
+    /// True while reflections baked in this light still look right in `now`:
+    /// the sun within a quarter of a degree and the sky within 2%.
+    fn serves(&self, now: &Self) -> bool {
+        (self.sun_dir - now.sun_dir).length() < 0.0044
+            && (now.ambient / self.ambient - 1.0).abs() < 0.02
+    }
 }
 
 /// The renderer: passes plus profiler, bound to one GL context.
@@ -54,7 +76,9 @@ pub struct Renderer {
     sky: SkyPass,
     air: crate::air::AirState,
     sky_cube: CubeTarget,
-    sky_cube_key: Option<SkyCubeKey>,
+    sky_cube_key: Option<(SkyCubeKey, SkyCubeLight)>,
+    /// Finish background sky work within the frame that asks for it.
+    wait_for_sky: bool,
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
     clouds: Option<crate::clouds::CloudLayer>,
@@ -107,6 +131,7 @@ impl Renderer {
             air,
             sky_cube,
             sky_cube_key: None,
+            wait_for_sky: false,
             terrain_pass,
             terrain_gpu: None,
             clouds: None,
@@ -200,6 +225,12 @@ impl Renderer {
         Ok(())
     }
 
+    /// Finishes background sky and shadow work within each frame, so that
+    /// images of a moving sun repeat exactly. Slow; for tools.
+    pub fn set_wait_for_sky(&mut self, wait: bool) {
+        self.wait_for_sky = wait;
+    }
+
     /// Sets the active rendering quality tier.
     pub fn set_tier(&mut self, tier: QualityTier) {
         self.tier = tier;
@@ -288,7 +319,7 @@ impl Renderer {
     }
 
     /// Off-screen work that must finish before the frame's own target is bound:
-    /// bakes the 64² sky environment cubemap if sun, palette or terrain
+    /// bakes the 64² sky environment cubemap if the light, air or terrain
     /// changed, and draws the cockpit's sun shadow map.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
@@ -296,16 +327,24 @@ impl Renderer {
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
         let key = SkyCubeKey {
-            sun_dir: scene.view.sun_dir,
             palette: scene.palette,
             plain_albedo,
             plain_y_m,
             altitude_step: (scene.view.camera_altitude_m / SKY_CUBE_STEP_M).round() as i32,
         };
-        if self.sky_cube_key != Some(key) {
-            let palette = self
-                .air
-                .resolve(&scene.palette, &scene.view, plain_albedo, plain_y_m)?;
+        let palette = self.air.resolve(
+            &scene.palette,
+            &scene.view,
+            plain_albedo,
+            plain_y_m,
+            self.wait_for_sky,
+        )?;
+        let light = SkyCubeLight::of(scene, &palette);
+        if !self
+            .sky_cube_key
+            .as_ref()
+            .is_some_and(|(k, l)| *k == key && l.serves(&light))
+        {
             self.sky.bake_cube(
                 &self.gl,
                 &self.sky_cube,
@@ -314,7 +353,7 @@ impl Renderer {
                 plain_albedo,
                 plain_y_m,
             )?;
-            self.sky_cube_key = Some(key);
+            self.sky_cube_key = Some((key, light));
         }
         if let Some(inst) = &scene.cockpit
             && let Some(cp) = &self.hero_cockpit
@@ -338,9 +377,13 @@ impl Renderer {
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
         let scene = &Scene {
-            palette: self
-                .air
-                .resolve(&scene.palette, &scene.view, plain_albedo, plain_y_m)?,
+            palette: self.air.resolve(
+                &scene.palette,
+                &scene.view,
+                plain_albedo,
+                plain_y_m,
+                self.wait_for_sky,
+            )?,
             ..scene.clone()
         };
 
@@ -382,7 +425,7 @@ impl Renderer {
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
             if let Some(clouds) = &mut self.clouds {
-                clouds.prepare(&self.gl, scene)?;
+                clouds.prepare(&self.gl, scene, self.wait_for_sky)?;
             }
             let cloud_shadow = self.clouds.as_ref().and_then(|c| c.shadow());
             self.terrain_pass.draw_with_shadows(

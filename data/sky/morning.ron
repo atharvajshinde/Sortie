@@ -1,0 +1,6 @@
+// Clear mid-morning. The default sky.
+SkyState(
+    date: (year: 2026, month: 6, day: 21),
+    time: SunAt(elevation_deg: 30.0, half: Morning),
+    haze: 1.0,
+)

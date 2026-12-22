@@ -57,6 +57,10 @@ pub struct WaypointDef {
     pub render_z_m: f64,
 }
 
+fn default_sky() -> String {
+    sortie_core::sky_state::DEFAULT_SKY.to_owned()
+}
+
 /// Complete mission descriptor loaded from `data/missions/<id>/mission.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MissionDesc {
@@ -66,6 +70,9 @@ pub struct MissionDesc {
     pub title: String,
     /// Map it is flown on: a folder name in `data/terrain/`.
     pub theatre: String,
+    /// Day and time: a file name in `data/sky/`, without `.ron`.
+    #[serde(default = "default_sky")]
+    pub sky: String,
     /// One-line mission briefing shown in the start menu.
     pub briefing: String,
     /// Lua script filename inside the mission folder (e.g. `"mission.lua"`).

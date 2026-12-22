@@ -2,6 +2,7 @@ MissionDesc(
     id: "02_intercept",
     title: "Owens Valley intercept",
     theatre: "sierra",
+    sky: "golden_hour",
     briefing: "Scramble from runway 34, shoot down Bandit 1 with the gun or an AIM-9, then return and land.",
     script_file: "mission.lua",
     seed: 2002,

@@ -12,6 +12,8 @@ use crate::error::{GlError, to_gl_i32};
 pub enum TextureFormat {
     /// One 8-bit unsigned-normalised channel, sampled as `.r`.
     R8,
+    /// Two 8-bit unsigned-normalised channels, sampled as `.rg`.
+    Rg8,
     /// Four 8-bit unsigned-normalised channels.
     Rgba8,
     /// sRGB-encoded colour with linear alpha: sampling returns linear light,
@@ -27,6 +29,7 @@ impl TextureFormat {
     pub fn bytes_per_texel(self) -> usize {
         match self {
             Self::R8 => 1,
+            Self::Rg8 => 2,
             Self::Rgba8 | Self::Srgba8 => 4,
             Self::Rgba16f => 8,
         }
@@ -35,6 +38,7 @@ impl TextureFormat {
     fn gl_formats(self) -> (i32, u32) {
         match self {
             Self::R8 => (glow::R8 as i32, glow::RED),
+            Self::Rg8 => (glow::RG8 as i32, glow::RG),
             Self::Rgba8 => (glow::RGBA8 as i32, glow::RGBA),
             Self::Srgba8 => (glow::SRGB8_ALPHA8 as i32, glow::RGBA),
             Self::Rgba16f => (glow::RGBA16F as i32, glow::RGBA),
@@ -43,7 +47,7 @@ impl TextureFormat {
 
     fn gl_type(self) -> u32 {
         match self {
-            Self::R8 | Self::Rgba8 | Self::Srgba8 => glow::UNSIGNED_BYTE,
+            Self::R8 | Self::Rg8 | Self::Rgba8 | Self::Srgba8 => glow::UNSIGNED_BYTE,
             Self::Rgba16f => glow::HALF_FLOAT,
         }
     }
@@ -375,7 +379,10 @@ impl Gl {
         format: TextureFormat,
     ) -> Result<CubeTarget, GlError> {
         self.check_size(size, size)?;
-        if matches!(format, TextureFormat::R8 | TextureFormat::Rgba16f) {
+        if matches!(
+            format,
+            TextureFormat::R8 | TextureFormat::Rg8 | TextureFormat::Rgba16f
+        ) {
             return Err(GlError::Create {
                 kind: "cube target",
                 message: format!("{format:?} cube targets are not supported"),

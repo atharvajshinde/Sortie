@@ -511,10 +511,9 @@ fn cockpit_head_basis(
     }
 }
 
-/// Direction to the sun over Sierra Range: mid-morning, off to the side of
-/// the runway and of the usual course to the mountains, so that shapes are
-/// modelled by light and shadow and not lit flat from behind.
-pub fn morning_sun() -> [f32; 3] {
+/// Direction to the sun for looking at terrain outside a flight:
+/// mid-morning, so that shapes are modelled by light and shadow.
+fn morning_sun() -> [f32; 3] {
     direction(76f32.to_radians(), 30f32.to_radians())
 }
 

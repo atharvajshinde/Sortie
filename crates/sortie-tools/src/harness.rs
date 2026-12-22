@@ -90,6 +90,7 @@ impl Harness {
         let mut renderer = Renderer::new(gl.clone())?;
         // The panel shows live timings, which differ on every run.
         renderer.profiler.visible = false;
+        renderer.set_wait_for_sky(true);
         let target = gl.create_render_target(width, height)?;
         tracing::info!(
             "harness on {} ({}), capture {width}x{height}",

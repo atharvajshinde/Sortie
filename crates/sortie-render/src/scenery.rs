@@ -25,6 +25,7 @@ use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::color::Srgb8;
 use crate::scene::Scene;
+use crate::sun_map::low_sun_fade;
 
 const SCENERY_VERT: &str = include_str!("../../../data/shaders/scenery.vert");
 const SCENERY_FRAG: &str = concat!(
@@ -522,14 +523,17 @@ impl Mesh {
 /// Ground shadows of `footprints` for a sun towards `sun_dir`: the convex
 /// hull of each footprint and its copy shifted along the sunlight, drawn
 /// 0.2 m above the ground. Parked jets drop the outline in `silhouettes`
-/// instead. Empty when the sun is down.
+/// instead. All fade out as the sun gets low (see [`low_sun_fade`]).
 fn building_shadows(
     footprints: &[Footprint],
     silhouettes: &[[DVec2; 3]],
     sun_dir: Vec3,
 ) -> Vec<u8> {
     let mut mesh = Mesh::new();
-    if sun_dir.y < 0.05 {
+    let fade = low_sun_fade(sun_dir.y);
+    let alpha = (115.0 * fade).round() as u8;
+    let jet_alpha = (130.0 * fade).round() as u8;
+    if alpha == 0 {
         return mesh.bytes;
     }
     let shift = -DVec2::new(f64::from(sun_dir.x), f64::from(sun_dir.z)) / f64::from(sun_dir.y);
@@ -546,14 +550,14 @@ fn building_shadows(
             // Upward-facing (counter-clockwise seen from above).
             let (a, b, c) = (v(hull[0]), v(hull[k]), v(hull[k + 1]));
             for p in [a, c, b] {
-                mesh.vertex(p, Vec3::Y, [0, 0, 0, 115], Vec2::ZERO);
+                mesh.vertex(p, Vec3::Y, [0, 0, 0, alpha], Vec2::ZERO);
             }
         }
     }
     for t in silhouettes {
         for p in t.map(|p| p + shift * JET_SHADOW_HEIGHT_M) {
             let at = Vec3::new(p.x as f32, 0.12, p.y as f32);
-            mesh.vertex(at, Vec3::Y, [0, 0, 0, 130], Vec2::ZERO);
+            mesh.vertex(at, Vec3::Y, [0, 0, 0, jet_alpha], Vec2::ZERO);
         }
     }
     mesh.bytes

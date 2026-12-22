@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
+use sortie_core::sun::Place;
 
 use crate::error::TerrainError;
 use crate::heightfield::Heightfield;
@@ -57,14 +58,23 @@ impl Default for FreeFlightStart {
     }
 }
 
-/// Sky and light over a map.
+/// The air over a map: its usual haze and the colour of distant ground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SkyPreset {
-    /// Hazy lowland summer morning.
+    /// Hazy lowland air.
     #[default]
     Temperate,
-    /// Clear, dry mountain morning.
+    /// Clear, dry mountain air.
     HighDesert,
+}
+
+/// Place used by maps that name none: central Germany.
+pub(crate) fn temperate_europe() -> Place {
+    Place {
+        latitude_deg: 50.0,
+        longitude_deg: 9.0,
+        utc_offset_h: 1.0,
+    }
 }
 
 /// Optional coarser outer terrain surrounding the high-resolution core.
@@ -128,9 +138,12 @@ pub struct TerrainDesc {
     /// Airborne start for free flight.
     #[serde(default)]
     pub free_flight: FreeFlightStart,
-    /// Sky and light.
+    /// The air over this map.
     #[serde(default)]
     pub sky: SkyPreset,
+    /// Where on Earth the map is, for the sun's path and the clock.
+    #[serde(default = "temperate_europe")]
+    pub location: Place,
     /// Theatre palette: how each land-use class looks.
     pub palette: LandPalette,
 }
@@ -227,6 +240,13 @@ impl TerrainDesc {
             message: e.to_string(),
         })?;
         desc.palette.validate()?;
+        let p = desc.location;
+        if !((-90.0..=90.0).contains(&p.latitude_deg)
+            && (-180.0..=180.0).contains(&p.longitude_deg)
+            && (-12.0..=14.0).contains(&p.utc_offset_h))
+        {
+            return Err(TerrainError::Invalid(format!("location {p:?}")));
+        }
         if !(desc.edge_blend_m >= 0.0 && desc.edge_blend_m.is_finite()) {
             return Err(TerrainError::Invalid(format!(
                 "edge_blend_m {}",

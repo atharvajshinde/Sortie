@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use glam::{DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
+use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
@@ -11,6 +12,7 @@ use sortie_render::avionics::{
     AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat,
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
+use sortie_render::camera::direction;
 use sortie_render::hud::{HudAim9Cue, HudMode, HudState, HudSteerpoint, HudTargetCue};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -74,6 +76,13 @@ pub struct FlightSession {
     accumulator_s: f64,
     eye_point_local: Vec3,
     time_s: f32,
+    sky: SkyClock,
+    /// Haze against what is usual for the map.
+    haze: f32,
+    /// Seconds of the day since the flight began.
+    sky_elapsed_s: f64,
+    /// Seconds of the day per second of flight.
+    sun_rate: f64,
     /// Rolling wheels per aircraft id, for drawing only.
     wheels: HashMap<u32, WheelRoll>,
     pending_fire_gun: bool,
@@ -131,6 +140,10 @@ impl FlightSession {
             accumulator_s: 0.0,
             eye_point_local,
             time_s: 0.0,
+            sky: SkyState::default().at(terrain.desc.location),
+            haze: 1.0,
+            sky_elapsed_s: 0.0,
+            sun_rate: 1.0,
             wheels: HashMap::new(),
             pending_fire_gun: false,
             pending_fire_missile: false,
@@ -164,6 +177,30 @@ impl FlightSession {
     /// Chooses a loadout; the next start or reset hangs it on the jet.
     pub fn set_loadout(&mut self, index: usize) {
         self.loadout = index;
+    }
+
+    /// Puts the flight at the start of the day `sky` describes. `sun_rate` is
+    /// how fast the day then passes, 1 being real time.
+    pub fn set_sky(&mut self, sky: &SkyState, terrain: &Terrain, sun_rate: f64) {
+        self.sky = sky.at(terrain.desc.location);
+        self.haze = sky.haze as f32;
+        self.sky_elapsed_s = 0.0;
+        self.sun_rate = sun_rate;
+    }
+
+    /// Unit vector towards the sun, Y up.
+    fn sun_dir(&self) -> [f32; 3] {
+        let sun = self.sky.sun(self.sky_elapsed_s);
+        direction(sun.azimuth_rad as f32, sun.elevation_rad as f32)
+    }
+
+    fn sky_palette(&self, terrain: &Terrain) -> SkyPalette {
+        let mut palette = match terrain.desc.sky {
+            SkyPreset::Temperate => SkyPalette::temperate(),
+            SkyPreset::HighDesert => SkyPalette::sierra(),
+        };
+        palette.haze_density_per_m *= self.haze;
+        palette
     }
 
     /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
@@ -390,6 +427,7 @@ impl FlightSession {
     pub fn step_sim(&mut self, terrain: &Terrain, frame_dt_s: f64) {
         let clamped_dt = frame_dt_s.min(0.1);
         self.time_s += clamped_dt as f32;
+        self.sky_elapsed_s += clamped_dt * self.sun_rate;
         self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
 
@@ -505,7 +543,8 @@ impl FlightSession {
         dt_s: f64,
     ) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
-        let sun_dir = crate::cameras::morning_sun();
+        let sun_dir = self.sun_dir();
+        let palette = self.sky_palette(terrain);
 
         let blend = self.blend();
         let player = self.world.player();
@@ -841,7 +880,8 @@ impl FlightSession {
 
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
-            sc.palette = sky_palette(terrain);
+            sc.view.sun_dir = sun_dir;
+            sc.palette = palette;
             sc.aircraft = collect_aircraft(sc.camera_pos_m, true);
             sc.effects = self
                 .effects
@@ -864,7 +904,7 @@ impl FlightSession {
                     sun_dir,
                 },
                 camera_pos_m: pose.pos_m,
-                palette: sky_palette(terrain),
+                palette,
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, false),
@@ -897,7 +937,7 @@ impl FlightSession {
                     sun_dir,
                 },
                 camera_pos_m: pose.pos_m,
-                palette: sky_palette(terrain),
+                palette,
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, true),
@@ -1012,14 +1052,6 @@ pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
         START_FUEL_FRACTION,
         0.78,
     )
-}
-
-/// The sky colours for a map.
-fn sky_palette(terrain: &Terrain) -> SkyPalette {
-    match terrain.desc.sky {
-        SkyPreset::Temperate => SkyPalette::temperate(),
-        SkyPreset::HighDesert => SkyPalette::sierra(),
-    }
 }
 
 /// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.

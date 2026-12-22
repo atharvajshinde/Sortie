@@ -4,8 +4,10 @@
 //! Medium and High.
 //!
 //! The layer sits above the highest terrain on the map, so puffs never cut
-//! into a mountain. Clouds are static: a sortie lasts minutes, and moving
-//! them would mean re-baking the shadow map and wrapping the field.
+//! into a mountain. The shadow map follows the sun ([`crate::sun_map`]); the
+//! clouds themselves do not move.
+
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec3};
 use sortie_gl::{
@@ -13,12 +15,13 @@ use sortie_gl::{
     GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
     VertexAttribute, Wrap,
 };
-use sortie_terrain::{Heightfield, Terrain};
+use sortie_terrain::Terrain;
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cloud_volume::{CloudVolume, bake_sun_map};
 use crate::color::Srgb8;
 use crate::scene::Scene;
+use crate::sun_map::{Bake, SunMap, low_sun_fade};
 
 const CLOUD_VERT: &str = include_str!("../../../data/shaders/cloud.vert");
 const CLOUD_FRAG: &str = concat!(
@@ -333,7 +336,8 @@ pub fn bake_shadow(
 ) -> Vec<u8> {
     let n = size as usize;
     let mut acc = vec![0.0f32; n * n];
-    if sun_dir.y > 0.05 {
+    let strength = low_sun_fade(sun_dir.y);
+    if strength > 0.0 {
         let texel = extent / f64::from(size);
         let slope = DVec2::new(f64::from(sun_dir.x), f64::from(sun_dir.z)) / f64::from(sun_dir.y);
         // Only puffs whose projected shadow can land in [origin, origin + extent]
@@ -370,7 +374,7 @@ pub fn bake_shadow(
         }
     }
     acc.iter()
-        .map(|&a| ((1.0 - 0.6 * a.clamp(0.0, 1.0)) * 255.0).round() as u8)
+        .map(|&a| ((1.0 - 0.6 * strength * a.clamp(0.0, 1.0)) * 255.0).round() as u8)
         .collect()
 }
 
@@ -416,12 +420,8 @@ fn max_distance_m(tier: QualityTier) -> f32 {
 /// GPU cloud layer for one map.
 #[derive(Debug)]
 pub struct CloudLayer {
-    field: CloudField,
-    ground_m: Vec<f64>,
-    origin_m: DVec2,
-    extent_m: f64,
+    field: Arc<CloudField>,
     ground_linear: [f32; 3],
-    shadows: bool,
     program: Program,
     atmo: AtmosphereUniforms,
     u_view_proj: Uniform,
@@ -432,14 +432,15 @@ pub struct CloudLayer {
     vbo: Buffer,
     vao: VertexArray,
     atlas: Texture2d,
-    shadow: Option<Texture2d>,
-    shadow_sun: Option<[f32; 3]>,
-    shadow_origin_m: DVec2,
+    /// Sunlight on the ground (Medium and High), and its window's side.
+    sun_map: Option<SunMap>,
     shadow_extent_m: f64,
+    /// Corner of the window where it does not follow the camera.
+    fixed_origin_m: Option<DVec2>,
     order: Vec<(f32, u32)>,
     verts: Vec<u8>,
-    /// High tier: ray-marched clouds, and the terrain their shadow map needs.
-    volume: Option<(CloudVolume, Heightfield)>,
+    /// High tier: ray-marched clouds.
+    volume: Option<CloudVolume>,
 }
 
 impl CloudLayer {
@@ -454,7 +455,7 @@ impl CloudLayer {
             &CloudSettings::default(),
         );
         let base = terrain.desc.base_level_m;
-        let ground_m = field
+        let ground_m: Vec<f64> = field
             .puffs
             .iter()
             .map(|p| {
@@ -521,7 +522,7 @@ impl CloudLayer {
                 origin_m - DVec2::splat(margin),
                 extent_m + 2.0 * margin,
             )?;
-            Some((v, terrain.heightfield.clone()))
+            Some(v)
         } else {
             None
         };
@@ -535,21 +536,38 @@ impl CloudLayer {
             field.base_m,
             field.top_m
         );
-        let (shadow_origin_m, shadow_extent_m) = match &volume {
-            // Sun-map texels are centred on the height samples, so its rect
-            // reaches half a sample beyond them on every side.
-            Some((_, hf)) => (
-                hf.origin_m() - DVec2::splat(hf.spacing_m() * 0.5),
-                hf.extent_m() + hf.spacing_m(),
-            ),
-            None => (origin_m, extent_m.min(SHADOW_MAX_EXTENT_M)),
+        let field = Arc::new(field);
+        let (fixed_origin_m, shadow_extent_m, size, bake): (_, _, _, Bake) = match &volume {
+            Some(v) => {
+                let (hf, tops) = (terrain.heightfield.clone(), v.tops());
+                let base_m = field.base_m;
+                (
+                    // The sun map stays on the terrain core. Its texels are
+                    // centred on the height samples, so its rect reaches half
+                    // a sample beyond them on every side.
+                    Some(hf.origin_m() - DVec2::splat(hf.spacing_m() * 0.5)),
+                    hf.extent_m() + hf.spacing_m(),
+                    hf.size(),
+                    Arc::new(move |sun, _| bake_sun_map(&hf, sun, &tops, base_m)),
+                )
+            }
+            None => {
+                let extent = extent_m.min(SHADOW_MAX_EXTENT_M);
+                let field = field.clone();
+                (
+                    (extent_m <= SHADOW_MAX_EXTENT_M + 1.0).then_some(origin_m),
+                    extent,
+                    SHADOW_SIZE,
+                    Arc::new(move |sun, origin| {
+                        bake_shadow(&field, &ground_m, sun, origin, extent, SHADOW_SIZE)
+                    }),
+                )
+            }
         };
+        let sun_map =
+            (tier != QualityTier::Potato).then(|| SunMap::new(size, shadow_extent_m, bake));
         Ok(Self {
-            ground_m,
-            origin_m,
-            extent_m,
             ground_linear: Srgb8::new(dp[0], dp[1], dp[2]).to_linear(),
-            shadows: tier != QualityTier::Potato,
             atmo: AtmosphereUniforms::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_puffs: program.uniform("u_puffs"),
@@ -560,10 +578,9 @@ impl CloudLayer {
             vbo,
             vao,
             atlas,
-            shadow: None,
-            shadow_sun: None,
-            shadow_origin_m,
+            sun_map,
             shadow_extent_m,
+            fixed_origin_m,
             order: Vec::with_capacity(visible_cap),
             verts: Vec::with_capacity(visible_cap * 6 * STRIDE),
             volume,
@@ -576,82 +593,25 @@ impl CloudLayer {
         &self.field
     }
 
-    /// Re-bakes the camera-centred cloud-shadow map when the sun or shadow
-    /// window has moved (Medium and High only).
-    pub fn prepare(&mut self, gl: &Gl, scene: &Scene) -> Result<(), GlError> {
-        if !self.shadows {
+    /// Keeps the map of sunlight on the ground up to date with the sun and
+    /// the camera (Medium and High only). `wait` finishes background work
+    /// first, for repeatable images.
+    pub fn prepare(&mut self, gl: &Gl, scene: &Scene, wait: bool) -> Result<(), GlError> {
+        let Some(map) = &mut self.sun_map else {
             return Ok(());
-        }
-        let sun = scene.view.sun_dir;
-        let desired_origin = if self.volume.is_some() {
-            // The sun map stays on the terrain core.
-            self.shadow_origin_m
-        } else if self.extent_m <= SHADOW_MAX_EXTENT_M + 1.0 {
-            self.origin_m
-        } else {
-            let cx = (scene.camera_pos_m.x / SHADOW_SNAP_M).round() * SHADOW_SNAP_M;
-            let cz = (scene.camera_pos_m.z / SHADOW_SNAP_M).round() * SHADOW_SNAP_M;
-            DVec2::new(cx, cz) - DVec2::splat(self.shadow_extent_m * 0.5)
         };
-        let sun_moved = self.shadow_sun.is_none_or(|old| {
-            (old[0] - sun[0]).abs() + (old[1] - sun[1]).abs() + (old[2] - sun[2]).abs() > 1e-3
+        let origin = self.fixed_origin_m.unwrap_or_else(|| {
+            let cam = DVec2::new(scene.camera_pos_m.x, scene.camera_pos_m.z);
+            (cam / SHADOW_SNAP_M).round() * SHADOW_SNAP_M - DVec2::splat(self.shadow_extent_m * 0.5)
         });
-        let win_moved =
-            self.shadow.is_none() || (desired_origin - self.shadow_origin_m).length() > 1.0;
-        if !sun_moved && !win_moved {
-            return Ok(());
-        }
-        let (bytes, size) = match &self.volume {
-            Some((v, hf)) => (
-                bake_sun_map(hf, Vec3::from_array(sun), v.tops(), self.field.base_m),
-                hf.size(),
-            ),
-            None => (
-                bake_shadow(
-                    &self.field,
-                    &self.ground_m,
-                    Vec3::from_array(sun),
-                    desired_origin,
-                    self.shadow_extent_m,
-                    SHADOW_SIZE,
-                ),
-                SHADOW_SIZE,
-            ),
-        };
-        match &self.shadow {
-            Some(tex) => tex.update_sub_image(0, 0, size, size, &bytes)?,
-            None => {
-                self.shadow = Some(gl.create_texture_2d(&TextureDesc {
-                    width: size,
-                    height: size,
-                    format: TextureFormat::R8,
-                    filter: Filter::Linear,
-                    wrap: Wrap::Clamp,
-                    anisotropy: 1.0,
-                    data: Some(&bytes),
-                })?);
-            }
-        }
-        self.shadow_sun = Some(sun);
-        self.shadow_origin_m = desired_origin;
-        Ok(())
+        map.update(gl, Vec3::from_array(scene.view.sun_dir), origin, wait)
     }
 
-    /// Shadow map and its world rect `[origin_x, origin_z, 1/extent_m, 0]`
-    /// (255 = full sun), when baked. On High it also holds mountain shadows
-    /// and covers the terrain core, one texel per height sample.
+    /// The map of sunlight on the ground and its world rect (see
+    /// [`SunMap::current`]). On High it also holds mountain shadows and
+    /// covers the terrain core, one texel per height sample.
     pub fn shadow(&self) -> Option<(&Texture2d, [f32; 4])> {
-        self.shadow.as_ref().map(|tex| {
-            (
-                tex,
-                [
-                    self.shadow_origin_m.x as f32,
-                    self.shadow_origin_m.y as f32,
-                    (1.0 / self.shadow_extent_m) as f32,
-                    0.0,
-                ],
-            )
-        })
+        self.sun_map.as_ref().and_then(SunMap::current)
     }
 
     /// Draws the clouds: a ray-marched volume on High, otherwise the visible
@@ -663,7 +623,7 @@ impl CloudLayer {
         view_proj: Mat4,
         tier: QualityTier,
     ) -> Result<(), GlError> {
-        if let Some((volume, _)) = &self.volume {
+        if let Some(volume) = &self.volume {
             return volume.draw(
                 gl,
                 scene,

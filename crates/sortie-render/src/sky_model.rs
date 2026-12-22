@@ -371,15 +371,15 @@ impl SkyModel {
     }
 
     /// Fills the lookup table for the sun at zenith cosine `mu_sun`, one
-    /// slice per altitude, on up to four threads.
-    pub fn table(&self, size: TableSize, mu_sun: f32) -> Vec<SkyTexel> {
-        const THREADS: usize = 4;
+    /// slice per altitude, on `threads` threads.
+    pub fn table(&self, size: TableSize, mu_sun: f32, threads: usize) -> Vec<SkyTexel> {
+        let threads = threads.max(1);
         let mut slices: Vec<Vec<SkyTexel>> = vec![Vec::new(); size.altitude];
         std::thread::scope(|scope| {
             let mut lanes: Vec<Vec<(usize, &mut Vec<SkyTexel>)>> =
-                (0..THREADS).map(|_| Vec::new()).collect();
+                (0..threads).map(|_| Vec::new()).collect();
             for (a, slice) in slices.iter_mut().enumerate() {
-                lanes[a % THREADS].push((a, slice));
+                lanes[a % threads].push((a, slice));
             }
             for lane in lanes {
                 scope.spawn(move || {
@@ -403,19 +403,39 @@ pub struct SkyTexel {
     pub haze: Rgb,
 }
 
-/// Blends the two altitude slices around `h_m` into `out`.
-pub fn blend_slice(size: TableSize, table: &[SkyTexel], h_m: f32, out: &mut Vec<SkyTexel>) {
+/// Blends the two altitude slices around `h_m` of each table, then the
+/// tables by their weights, into `out`.
+pub fn blend_slice(
+    size: TableSize,
+    tables: [(&[SkyTexel], f32); 2],
+    h_m: f32,
+    out: &mut Vec<SkyTexel>,
+) {
     let at = (h_m / TABLE_TOP_M).clamp(0.0, 1.0).sqrt() * (size.altitude - 1) as f32;
     let low = (at as usize).min(size.altitude - 2);
     let f = at - low as f32;
     let n = size.azimuth * size.elevation;
-    let (a, b) = (&table[low * n..][..n], &table[(low + 1) * n..][..n]);
-    let mix = |a: Rgb, b: Rgb| std::array::from_fn(|c| a[c] * (1.0 - f) + b[c] * f);
     out.clear();
-    out.extend(a.iter().zip(b).map(|(a, b)| SkyTexel {
-        radiance: mix(a.radiance, b.radiance),
-        haze: mix(a.haze, b.haze),
-    }));
+    out.resize(
+        n,
+        SkyTexel {
+            radiance: [0.0; 3],
+            haze: [0.0; 3],
+        },
+    );
+    for (table, weight) in tables {
+        for (slice, share) in [(low, (1.0 - f) * weight), (low + 1, f * weight)] {
+            if share == 0.0 {
+                continue;
+            }
+            for (sum, px) in out.iter_mut().zip(&table[slice * n..][..n]) {
+                for c in 0..3 {
+                    sum.radiance[c] += px.radiance[c] * share;
+                    sum.haze[c] += px.haze[c] * share;
+                }
+            }
+        }
+    }
 }
 
 /// Texel counts of the sky table.
@@ -523,7 +543,7 @@ mod tests {
             altitude: 5,
         };
         for sun in [90.0, 30.0, 2.0, 0.0, -4.0, -12.0, -90.0] {
-            for px in m.table(size, deg(sun)) {
+            for px in m.table(size, deg(sun), 4) {
                 let px = [px.radiance, px.haze].concat();
                 assert!(
                     px.iter().all(|v| v.is_finite() && *v >= 0.0),

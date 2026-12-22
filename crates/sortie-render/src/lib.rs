@@ -39,11 +39,13 @@ pub mod sky;
 pub mod sky_model;
 pub mod stores;
 pub mod stroke_font;
+pub mod sun_map;
 pub mod sun_shadow;
 pub mod terrain;
 pub mod texcomp;
 pub mod ui;
 pub mod ui_overlay;
+mod worker;
 
 pub use atmosphere::QualityTier;
 pub use renderer::{RenderError, Renderer};

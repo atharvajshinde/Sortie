@@ -1,0 +1,6 @@
+// The sun just up, long light, some valley haze.
+SkyState(
+    date: (year: 2026, month: 6, day: 21),
+    time: SunAt(elevation_deg: 2.0, half: Morning),
+    haze: 1.5,
+)

@@ -28,6 +28,9 @@ const RADIUS_M: f32 = 12.5;
 /// Height above ground below which a shadow is drawn. Above it the shadow
 /// lies so far away that the umbra has gone.
 const MAX_AGL_M: f32 = 600.0;
+/// Sine of the sun height at which even a jet at altitude is out of the
+/// sunlight, so its shadow can stop without a visible change.
+const SUN_GONE: f32 = -0.05;
 /// LOD with animated gear and surfaces, so the shadow matches the jet.
 const CASTER_LOD: usize = 1;
 
@@ -107,7 +110,7 @@ impl AircraftShadow {
         self.frame = None;
         self.self_frame = None;
         let sun = Vec3::from_array(scene.view.sun_dir).normalize_or_zero();
-        if tier != QualityTier::High || sun.y <= 0.02 {
+        if tier != QualityTier::High || sun.y <= SUN_GONE {
             return Ok(());
         }
         self.prepare_self(gl, aircraft, scene, sun)?;

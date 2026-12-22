@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use glam::Vec3;
 use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
+use sortie_core::sky_state::{DEFAULT_SKY, SkyState};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
@@ -68,6 +69,10 @@ pub struct Game {
     pub settings: Settings,
     pub menu: Menu,
     config_dir: PathBuf,
+    data_dir: PathBuf,
+    /// Sky from the command line, instead of the flight's own.
+    sky: Option<String>,
+    sun_rate: f64,
     /// Save settings, controls and the logbook. Off for fixed-length runs,
     /// so a screenshot never changes the player's files.
     persist: bool,
@@ -121,6 +126,9 @@ impl Game {
             saved: settings.clone(),
             settings,
             config_dir,
+            data_dir: data_dir.to_owned(),
+            sky: opts.sky.clone(),
+            sun_rate: opts.sun_rate,
             tier,
             hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
             spec,
@@ -196,6 +204,13 @@ impl Game {
             session.parked_detail_m = 28.0;
             session.parked_range_m = 1_500.0;
         }
+        let sky = match (&self.sky, launch) {
+            (Some(name), _) => name,
+            (None, Launch::Mission(i)) => self.missions.get(i).map_or(DEFAULT_SKY, |m| &m.desc.sky),
+            (None, Launch::Free { .. }) => DEFAULT_SKY,
+        };
+        let sky = SkyState::load(&self.data_dir, sky)?;
+        session.set_sky(&sky, terrain, self.sun_rate);
         let recorder = match launch {
             Launch::Mission(i) => {
                 let entry = self.missions.get(i).ok_or(AppError::MissingDataDir)?;

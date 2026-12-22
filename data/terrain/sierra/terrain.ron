@@ -32,6 +32,7 @@ TerrainDesc(
         speed_mps: 250.0,
     ),
     sky: HighDesert,
+    location: (latitude_deg: 36.72, longitude_deg: -118.16, utc_offset_h: -8.0),
     airfields: [
         AirfieldDesc(
             name: "Sierra Range AFB (RWY 16/34)",

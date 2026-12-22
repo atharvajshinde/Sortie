@@ -259,6 +259,7 @@ pub fn generate_vale(p: &ValeParams) -> Result<Generated, TerrainError> {
             speed_mps: 250.0,
         },
         sky: SkyPreset::Temperate,
+        location: crate::desc::temperate_europe(),
         palette: temperate_summer_palette(),
     };
     Ok(Generated {

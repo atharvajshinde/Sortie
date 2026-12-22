@@ -2,6 +2,7 @@ MissionDesc(
     id: "01_training",
     title: "Training sortie",
     theatre: "sierra",
+    sky: "morning",
     briefing: "Take off from runway 34, fly through the Owens North gate, then come back and land.",
     script_file: "mission.lua",
     seed: 1001,

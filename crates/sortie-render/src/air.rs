@@ -1,8 +1,9 @@
 //! The frame's air and light: solves [`SkyModel`] when the day changes,
-//! keeps the sky table for the current sun, uploads the slice for the
-//! camera's altitude, and derives sunlight, ambient light and exposure.
+//! keeps sky tables for the sun's path, uploads the slice for the camera's
+//! altitude, and derives sunlight, ambient light and exposure.
 
 use std::f32::consts::PI;
+use std::sync::Arc;
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
@@ -11,6 +12,7 @@ use crate::sky_model::{
     self, Air, EARTH_RADIUS_M, RAYLEIGH_PER_M, RAYLEIGH_SCALE_HEIGHT_M, Rgb, SkyModel, SkyTexel,
     TableSize,
 };
+use crate::worker::{Job, Progress};
 
 /// Texture unit the sky table stays bound to. Every pass binds its own
 /// textures from unit 0 up, so the top one is free.
@@ -145,21 +147,158 @@ fn horizon_mean(slice: &[SkyTexel]) -> Rgb {
     sum
 }
 
+/// Sun movement between two sky tables, in radians. At real speed the sun
+/// takes at least two minutes to cross it.
+const SUN_STEP_RAD: f32 = 0.5 * PI / 180.0;
+/// Threads that fill a table while the player waits for it.
+const LOADING_THREADS: usize = 4;
+
 #[derive(Debug)]
 struct SunTable {
-    mu_sun: f32,
     texels: Vec<SkyTexel>,
+    /// Natural logarithm of the exposure, which blends evenly.
+    ln_exposure: f32,
+}
+
+impl SunTable {
+    fn new(model: &SkyModel, mu_sun: f32, reference_daylight: f32, threads: usize) -> Self {
+        Self {
+            texels: model.table(SIZE, mu_sun, threads),
+            ln_exposure: exposure(daylight(model, mu_sun), reference_daylight).ln(),
+        }
+    }
+}
+
+/// The two tables either side of the sun. `t` is the share of the second.
+struct Blend<'a> {
+    keys: [i32; 2],
+    tables: [&'a SunTable; 2],
+    t: f32,
+}
+
+/// Sky tables along the sun's path: the first at exactly the height the sun
+/// had then, the others whole steps above or below, filled on a worker
+/// thread before the sun gets there.
+#[derive(Debug, Default)]
+struct SunTables {
+    /// Sun height of table 0.
+    origin_rad: f32,
+    held: Vec<(i32, SunTable)>,
+    job: Option<(i32, Job<SunTable>)>,
+}
+
+impl SunTables {
+    fn holds(&self, key: i32) -> bool {
+        self.held.iter().any(|(k, _)| *k == key)
+    }
+
+    /// Makes ready for the sun at `mu_sun`. Fills a table on this thread
+    /// only when none is near. With `wait`, both neighbours are finished.
+    fn follow(&mut self, model: &Arc<SkyModel>, reference_daylight: f32, mu_sun: f32, wait: bool) {
+        let height = mu_sun.asin();
+        let at = (height - self.origin_rad) / SUN_STEP_RAD;
+        let low = at.floor() as i32;
+        if !(self.holds(low) || self.holds(low + 1)) {
+            let started = std::time::Instant::now();
+            let table = SunTable::new(model, mu_sun, reference_daylight, LOADING_THREADS);
+            *self = Self {
+                origin_rad: height,
+                held: vec![(0, table)],
+                job: None,
+            };
+            tracing::info!("sky table filled in {} ms", started.elapsed().as_millis());
+            return;
+        }
+        // A sun that stands still needs only its own table.
+        if at == 0.0 {
+            return;
+        }
+        let part = at - low as f32;
+        let nearly = match part {
+            p if p > 0.6 => low + 2,
+            p if p < 0.4 => low - 1,
+            _ => low,
+        };
+        loop {
+            if let Some((key, job)) = &self.job {
+                match job.poll(wait) {
+                    Progress::Running => return,
+                    Progress::Done(table) => {
+                        self.held.retain(|(k, _)| (low - 1..=low + 2).contains(k));
+                        self.held.push((*key, table));
+                    }
+                    Progress::Failed => {}
+                }
+                self.job = None;
+            }
+            let Some(key) = [low, low + 1, nearly].into_iter().find(|k| !self.holds(*k)) else {
+                return;
+            };
+            let model = model.clone();
+            let mu = (self.origin_rad + key as f32 * SUN_STEP_RAD)
+                .clamp(-PI / 2.0, PI / 2.0)
+                .sin();
+            self.job = Some((
+                key,
+                Job::start(move || SunTable::new(&model, mu, reference_daylight, 1)),
+            ));
+            if !wait {
+                return;
+            }
+        }
+    }
+
+    /// What to show for the sun at `mu_sun`; the nearer table alone while the
+    /// other is not ready.
+    fn blend(&self, mu_sun: f32) -> Option<Blend<'_>> {
+        let at = (mu_sun.asin() - self.origin_rad) / SUN_STEP_RAD;
+        let low = at.floor() as i32;
+        let get = |key: i32| self.held.iter().find(|(k, _)| *k == key).map(|(_, t)| t);
+        let (a, b, keys, t) = match (get(low), get(low + 1)) {
+            (Some(a), Some(b)) => (a, b, [low, low + 1], at - low as f32),
+            (Some(a), None) => (a, a, [low; 2], 0.0),
+            (None, Some(b)) => (b, b, [low + 1; 2], 0.0),
+            (None, None) => return None,
+        };
+        Some(Blend {
+            keys,
+            tables: [a, b],
+            t,
+        })
+    }
+}
+
+/// What the texture holds, and the light measured from it.
+#[derive(Debug, Clone, Copy)]
+struct Uploaded {
+    altitude_m: f32,
+    keys: [i32; 2],
+    t: f32,
     exposure: f32,
+    /// Light on level ground from the sky, and the mean haze at the horizon,
+    /// before exposure.
+    irradiance: Rgb,
+    horizon: Rgb,
+}
+
+impl Uploaded {
+    /// Five metres, or a hundredth of a sun step, change the sky by less
+    /// than one display level.
+    fn serves(&self, altitude_m: f32, blend: &Blend<'_>) -> bool {
+        (self.altitude_m - altitude_m).abs() <= 5.0
+            && self.keys == blend.keys
+            && (self.t - blend.t).abs() <= 0.01
+    }
 }
 
 /// The solved sky and its texture.
 #[derive(Debug)]
 pub struct AirState {
     texture: Texture2d,
-    model: Option<(Air, SkyModel)>,
+    model: Option<(Air, Arc<SkyModel>)>,
     reference_daylight: f32,
-    table: Option<SunTable>,
-    uploaded_altitude_m: Option<f32>,
+    tables: SunTables,
+    uploaded: Option<Uploaded>,
     slice: Vec<SkyTexel>,
 }
 
@@ -179,22 +318,24 @@ impl AirState {
             texture,
             model: None,
             reference_daylight: 1.0,
-            table: None,
-            uploaded_altitude_m: None,
+            tables: SunTables::default(),
+            uploaded: None,
             slice: Vec::new(),
         })
     }
 
     /// Returns `palette` with this frame's light filled in, and leaves the
-    /// matching sky table bound to [`SKY_TABLE_UNIT`]. Solving a new kind of
-    /// air or sun height takes a noticeable part of a second; a frame that
-    /// only moves the camera costs one small upload.
+    /// matching sky table bound to [`SKY_TABLE_UNIT`]. A new kind of air, or
+    /// a sun that has jumped, takes a noticeable part of a second; a frame
+    /// that only moves the camera, or the sun at its own pace, costs one
+    /// small upload. `wait` finishes background work, for repeatable images.
     pub fn resolve(
         &mut self,
         palette: &SkyPalette,
         view: &SkyView,
         ground: Rgb,
         plain_y_m: f32,
+        wait: bool,
     ) -> Result<SkyPalette, GlError> {
         let air = Air {
             haze_scattering_per_m: palette.haze_density_per_m * HAZE_SCATTER_SHARE,
@@ -206,56 +347,57 @@ impl AirState {
             let started = std::time::Instant::now();
             let model = SkyModel::new(air);
             self.reference_daylight = daylight(&model, 30f32.to_radians().sin());
-            self.model = Some((air, model));
-            self.table = None;
+            self.model = Some((air, Arc::new(model)));
+            self.tables = SunTables::default();
+            self.uploaded = None;
             tracing::info!("sky model solved in {} ms", started.elapsed().as_millis());
         }
         let Some((_, model)) = &self.model else {
             return Ok(*palette);
         };
         let mu_sun = view.sun_dir[1].clamp(-1.0, 1.0);
-        if self.table.as_ref().is_none_or(|t| t.mu_sun != mu_sun) {
-            let started = std::time::Instant::now();
-            self.table = Some(SunTable {
-                mu_sun,
-                texels: model.table(SIZE, mu_sun),
-                exposure: exposure(daylight(model, mu_sun), self.reference_daylight),
-            });
-            self.uploaded_altitude_m = None;
-            tracing::info!("sky table filled in {} ms", started.elapsed().as_millis());
-        }
-        let Some(table) = &self.table else {
+        self.tables
+            .follow(model, self.reference_daylight, mu_sun, wait);
+        let Some(blend) = self.tables.blend(mu_sun) else {
             return Ok(*palette);
         };
 
         let altitude = view.camera_altitude_m.clamp(0.0, sky_model::TABLE_TOP_M);
-        // Five metres change the sky by far less than one display level.
-        if self
-            .uploaded_altitude_m
-            .is_none_or(|a| (a - altitude).abs() > 5.0)
-        {
-            sky_model::blend_slice(SIZE, &table.texels, altitude, &mut self.slice);
-            self.texture.update_sub_image(
-                0,
-                0,
-                SIZE.azimuth as u32 * 2,
-                SIZE.elevation as u32,
-                &encode_slice(&self.slice, table.exposure),
-            )?;
-            self.uploaded_altitude_m = Some(altitude);
-        }
+        let up_to_date = self.uploaded.filter(|u| u.serves(altitude, &blend));
+        let sky = match up_to_date {
+            Some(u) => u,
+            None => {
+                let [a, b] = blend.tables;
+                let weights = [(&a.texels[..], 1.0 - blend.t), (&b.texels[..], blend.t)];
+                sky_model::blend_slice(SIZE, weights, altitude, &mut self.slice);
+                let exposure = (a.ln_exposure + (b.ln_exposure - a.ln_exposure) * blend.t).exp();
+                self.texture.update_sub_image(
+                    0,
+                    0,
+                    SIZE.azimuth as u32 * 2,
+                    SIZE.elevation as u32,
+                    &encode_slice(&self.slice, exposure),
+                )?;
+                Uploaded {
+                    altitude_m: altitude,
+                    keys: blend.keys,
+                    t: blend.t,
+                    exposure,
+                    irradiance: sky_irradiance(&self.slice, sky_model::horizon_mu(altitude)),
+                    horizon: horizon_mean(&self.slice),
+                }
+            }
+        };
+        self.uploaded = Some(sky);
         self.texture.bind(SKY_TABLE_UNIT)?;
 
-        let k = table.exposure;
+        let k = sky.exposure;
         let lit = |c: Rgb| c.map(|v| v * k);
         // The ground's daylight, not that of a jet far above it.
         let sun = lit(model.sun_transmittance(altitude.min(4_000.0), mu_sun));
         let glow =
             |c: Rgb, gain: f32| -> Rgb { std::array::from_fn(|i| c[i] * k * gain + NIGHT_GLOW[i]) };
-        let sky_ambient = glow(
-            sky_irradiance(&self.slice, sky_model::horizon_mu(altitude)),
-            SKY_GAIN,
-        );
+        let sky_ambient = glow(sky.irradiance, SKY_GAIN);
         let up = mu_sun.max(0.0);
         let thin = |scale: f32| (-view.camera_altitude_m / scale).exp();
         let light = AirLight {
@@ -263,7 +405,7 @@ impl AirState {
             disc: lit(model.sun_transmittance(altitude, mu_sun)),
             sky_ambient,
             ground_ambient: std::array::from_fn(|i| ground[i] * (sun[i] * up + sky_ambient[i])),
-            horizon: roll_off(glow(horizon_mean(&self.slice), PI * SKY_GAIN)),
+            horizon: roll_off(glow(sky.horizon, PI * SKY_GAIN)),
             rayleigh_per_m: RAYLEIGH_PER_M.map(|b| b * thin(RAYLEIGH_SCALE_HEIGHT_M)),
             haze_per_m: palette.haze_density_per_m * thin(palette.haze_scale_height_m),
             inv_scale_height: [
@@ -382,5 +524,45 @@ mod tests {
         let e = sky_irradiance(&vec![px; SIZE.azimuth * SIZE.elevation], 0.0);
         assert!((e[1] - PI).abs() < 0.05, "{e:?}");
         assert!((horizon_mean(&vec![px; SIZE.azimuth * SIZE.elevation])[0] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn blended_tables_follow_the_sun_closely() {
+        let model = Arc::new(SkyModel::new(Air::CLEAN));
+        let reference = daylight(&model, 0.5);
+        let mut tables = SunTables::default();
+        let mu = |deg: f32| deg.to_radians().sin();
+        tables.follow(&model, reference, mu(-1.0), true);
+        // The first table is for exactly the sun it was asked for.
+        assert_eq!(
+            tables.blend(mu(-1.0)).map(|b| (b.keys, b.t)),
+            Some(([0, 0], 0.0))
+        );
+        assert!(tables.job.is_none());
+        // Down through dusk, where the light changes fastest.
+        for deg in [-1.25, -1.6, -2.25] {
+            tables.follow(&model, reference, mu(deg), true);
+            let b = tables.blend(mu(deg)).expect("tables ready");
+            assert_ne!(b.keys[0], b.keys[1], "{deg}");
+            let mut got = Vec::new();
+            let weights = [
+                (&b.tables[0].texels[..], 1.0 - b.t),
+                (&b.tables[1].texels[..], b.t),
+            ];
+            sky_model::blend_slice(SIZE, weights, 1_500.0, &mut got);
+            let k = (b.tables[0].ln_exposure * (1.0 - b.t) + b.tables[1].ln_exposure * b.t).exp();
+            let want = SunTable::new(&model, mu(deg), reference, 4);
+            let mut exact = Vec::new();
+            sky_model::blend_slice(
+                SIZE,
+                [(&want.texels[..], 1.0), (&want.texels[..], 0.0)],
+                1_500.0,
+                &mut exact,
+            );
+            let e = sky_irradiance(&got, 0.0)[1] * k;
+            let x = sky_irradiance(&exact, 0.0)[1] * want.ln_exposure.exp();
+            assert!((e / x - 1.0).abs() < 0.03, "{deg}: {e} {x}");
+        }
+        assert!(tables.held.len() <= 4);
     }
 }

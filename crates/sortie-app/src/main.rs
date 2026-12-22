@@ -52,6 +52,8 @@ pub(crate) enum AppError {
     Asset(#[from] sortie_assets::AssetError),
     #[error(transparent)]
     Script(#[from] sortie_script::ScriptError),
+    #[error(transparent)]
+    Sky(#[from] sortie_core::sky_state::SkyStateError),
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
 }

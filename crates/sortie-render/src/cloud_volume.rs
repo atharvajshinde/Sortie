@@ -5,6 +5,8 @@
 //! of cloud-top heights that the shader ray-marches together with a tiling
 //! noise volume.
 
+use std::sync::Arc;
+
 use glam::{DVec2, Mat4, Vec3};
 use sortie_gl::{
     BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, Texture2d,
@@ -16,6 +18,7 @@ use crate::atmosphere::AtmosphereUniforms;
 use crate::clouds::CloudField;
 use crate::scene::Scene;
 use crate::shaders;
+use crate::sun_map::low_sun_fade;
 
 const FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
@@ -180,9 +183,10 @@ fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
 /// sun's slope, so the cost is linear in the number of samples.
 pub fn bake_sun_map(hf: &Heightfield, sun: Vec3, clouds: &CloudTops, cloud_base_m: f64) -> Vec<u8> {
     let n = hf.size() as usize;
-    if sun.y <= 0.02 {
-        return vec![255; n * n];
-    }
+    // A sun on or below the horizon shades like one just above it, so
+    // nothing changes at the moment its own light runs out.
+    let sun = Vec3::new(sun.x, sun.y.max(0.004), sun.z);
+    let cloud_strength = 0.72 * f64::from(low_sun_fade(sun.y));
     let mut ceiling: Vec<f32> = hf
         .samples()
         .iter()
@@ -225,9 +229,13 @@ pub fn bake_sun_map(hf: &Heightfield, sun: Vec3, clouds: &CloudTops, cloud_base_
             let depth = f64::from(ceiling[iz * n + ix]) - ground;
             let mountain = 1.0 - smoothstep(1.0, 28.0, depth);
             let p = hf.sample_position(ix as i64, iz as i64);
-            let up = cloud_base_m + 150.0 - ground;
-            let cover = f64::from(clouds.at(p + slope * up));
-            let cloud = 1.0 - 0.72 * smoothstep(0.22, 0.60, cover);
+            let cloud = if cloud_strength > 0.0 {
+                let up = cloud_base_m + 150.0 - ground;
+                let cover = f64::from(clouds.at(p + slope * up));
+                1.0 - cloud_strength * smoothstep(0.22, 0.60, cover)
+            } else {
+                1.0
+            };
             out.push((mountain * cloud * 255.0).round() as u8);
         }
     }
@@ -301,7 +309,7 @@ pub struct CloudVolume {
     program: Program,
     atmo: AtmosphereUniforms,
     vao: VertexArray,
-    tops: CloudTops,
+    tops: Arc<CloudTops>,
     tops_tex: Texture2d,
     noise: Texture3d,
     u_tan_half_fov: Uniform,
@@ -332,7 +340,7 @@ impl CloudVolume {
             attributes: &[],
             fragment_output: "frag_color",
         })?;
-        let tops = CloudTops::new(field, origin_m, extent_m, TOPS_SIZE);
+        let tops = Arc::new(CloudTops::new(field, origin_m, extent_m, TOPS_SIZE));
         let bytes = tops.texels();
         let tops_tex = gl.create_texture_2d(&TextureDesc {
             width: TOPS_SIZE as u32,
@@ -365,8 +373,8 @@ impl CloudVolume {
     }
 
     /// The cloud-top map, for baking shadows.
-    pub fn tops(&self) -> &CloudTops {
-        &self.tops
+    pub fn tops(&self) -> Arc<CloudTops> {
+        self.tops.clone()
     }
 
     /// Draws the layer over the finished opaque scene and sky.

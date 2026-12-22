@@ -20,7 +20,7 @@ const LOOKS: [(&str, f32); 3] = [("towards", 0.0), ("across", 90.0), ("away", 18
 /// Sun azimuth of every tile: over the open valley, not behind the crest.
 const SUN_AZIMUTH_DEG: f32 = 118.0;
 /// Over the runway, so there is ground, valley and crest in the views.
-const SPOT_XZ_M: [f64; 2] = [9_840.0, 7_680.0];
+pub const SPOT_XZ_M: [f64; 2] = [9_840.0, 7_680.0];
 /// Heights are above sea level except where the ground is higher; this lifts
 /// the lowest tile clear of the valley floor.
 const GROUND_M: f64 = 1_123.0;
@@ -54,7 +54,7 @@ fn column_x(col: usize, tile_w: usize) -> usize {
 }
 
 /// Copies `tile` into `sheet` with its top-left corner at (`x`, `y`).
-fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
+pub fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
     let row_bytes = tile.width as usize * 4;
     let pitch = sheet.width as usize * 4;
     for (i, row) in tile.pixels.chunks_exact(row_bytes).enumerate() {

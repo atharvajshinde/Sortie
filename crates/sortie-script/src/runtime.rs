@@ -388,6 +388,7 @@ end
             id: "sandbox".to_owned(),
             title: "Sandbox".to_owned(),
             theatre: "sierra".to_owned(),
+            sky: "morning".to_owned(),
             briefing: String::new(),
             script_file: "sandbox.lua".to_owned(),
             seed: 1,

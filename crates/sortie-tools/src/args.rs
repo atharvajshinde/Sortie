@@ -44,7 +44,7 @@ pub struct JetViewsArgs {
     pub shots: Vec<(String, String)>,
 }
 
-/// `sky-views` options.
+/// `sky-views` and `sky-lapse` options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkyViewsArgs {
     pub render: RenderArgs,
@@ -131,6 +131,7 @@ pub enum Command {
     CockpitViews(CockpitViewsArgs),
     JetViews(JetViewsArgs),
     SkyViews(SkyViewsArgs),
+    SkyLapse(SkyViewsArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -162,6 +163,9 @@ Usage:
                                                    Contact sheet of the sky. Rows: sun at 60, 30,
                                                    10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
                                                    and 15 km, each towards, across and away from it
+  sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
+                                                   One view from 20 degrees of sun to night, a tenth
+                                                   of a degree a frame; fails if the picture jumps
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -288,7 +292,8 @@ where
             }
             Ok(Command::JetViews(out))
         }
-        "sky-views" => {
+        name @ ("sky-views" | "sky-lapse") => {
+            let lapse = name == "sky-lapse";
             let (render, extra) = parse_render(&rest, "target/sky")?;
             let mut tier = QualityTier::High;
             let mut it = extra.into_iter();
@@ -302,7 +307,12 @@ where
                     other => return Err(format!("unknown argument `{other}`")),
                 }
             }
-            Ok(Command::SkyViews(SkyViewsArgs { render, tier }))
+            let args = SkyViewsArgs { render, tier };
+            Ok(if lapse {
+                Command::SkyLapse(args)
+            } else {
+                Command::SkyViews(args)
+            })
         }
         "golden" => {
             let (render, extra) = parse_render(&rest, "target/golden")?;
@@ -606,6 +616,7 @@ mod tests {
         assert_eq!(s.tier, QualityTier::Potato);
         assert_eq!(s.render.out_dir, PathBuf::from("target/sky"));
         assert!(p(&["sky-views", "--tier", "ultra"]).is_err());
+        assert!(matches!(p(&["sky-lapse"]), Ok(Command::SkyLapse(_))));
     }
 
     #[test]

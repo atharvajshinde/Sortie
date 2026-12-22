@@ -41,6 +41,10 @@ pub struct Options {
     pub view: Option<[f64; 5]>,
     /// Sun azimuth and elevation in degrees, instead of the scene's own.
     pub sun: Option<[f32; 2]>,
+    /// Sky to fly under, by file name in `data/sky/`, instead of the mission's.
+    pub sky: Option<String>,
+    /// How many times faster than real time the sun moves.
+    pub sun_rate: f64,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
     pub camera: Option<String>,
     /// Menu page to open at launch, by path (`settings/graphics`).
@@ -82,6 +86,8 @@ impl Default for Options {
             free_fly: false,
             view: None,
             sun: None,
+            sky: None,
+            sun_rate: 1.0,
             camera: None,
             open_screen: None,
             keys: Vec::new(),
@@ -127,6 +133,8 @@ Options:
   --free-fly                   Start with free-fly camera controls enabled
   --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --sun <AZIMUTH,ELEVATION>    Sun position in degrees (default: the scene's own)
+  --sky <NAME>                 Day and time: dawn, morning, noon, golden_hour, dusk (default: the mission's own)
+  --sun-rate <X>               Speed of the sun, 0 to 1000 times real time (default: 1)
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-menu                  Open the main menu on launch
   --open-controls              Open the controls pages on launch
@@ -265,6 +273,15 @@ where
                     })?;
                 opts.sun = Some(parsed);
             }
+            "--sky" => opts.sky = Some(value("--sky")?),
+            "--sun-rate" => {
+                let v = value("--sun-rate")?;
+                opts.sun_rate = v
+                    .parse()
+                    .ok()
+                    .filter(|r| (0.0..=1000.0).contains(r))
+                    .ok_or_else(|| format!("--sun-rate expects 0 to 1000, got `{v}`"))?;
+            }
             "--camera" => {
                 let v = value("--camera")?;
                 match v.as_str() {
@@ -402,6 +419,16 @@ mod tests {
         assert_eq!(o.sun, Some([250.0, -4.0]));
         for bad in ["250", "250,91", "a,b", "NaN,4"] {
             assert!(run(&["--sun", bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sky_and_sun_rate() {
+        let o = run(&["--sky", "dusk", "--sun-rate", "60"]).expect("valid");
+        assert_eq!((o.sky.as_deref(), o.sun_rate), (Some("dusk"), 60.0));
+        assert_eq!(run(&[]).expect("valid").sun_rate, 1.0);
+        for bad in ["-1", "fast", "NaN", "5000"] {
+            assert!(run(&["--sun-rate", bad]).is_err(), "{bad}");
         }
     }
 

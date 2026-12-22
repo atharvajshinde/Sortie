@@ -697,6 +697,8 @@ dependencies = [
 name = "sortie-core"
 version = "0.1.0"
 dependencies = [
+ "ron",
+ "serde",
  "thiserror",
  "tracing",
  "tracing-subscriber",
@@ -746,6 +748,7 @@ dependencies = [
  "mlua",
  "ron",
  "serde",
+ "sortie-core",
  "sortie-sim",
  "sortie-terrain",
  "thiserror",
