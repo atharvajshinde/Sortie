@@ -1,39 +1,117 @@
-# Sortie
+<div align="center">
 
-A free, open-source modern jet combat flight simulator for Linux, written from scratch
-in Rust. The goal is realistic supersonic/transonic flight, detailed modern tactical aircraft,
-glass cockpits and HUDs, missiles and rotary cannons, and online dogfights,
-with good-looking graphics at a steady 60 fps on very modest hardware: old Intel
-integrated graphics, a Raspberry Pi 5, a Steam Deck on battery, or even a
-software renderer.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo_dark.svg">
+  <img src="docs/media/logo_light.svg" width="300" alt="Sortie" />
+</picture>
 
-## Status
+**A free, open-source modern jet combat simulator for Linux, built to look good on slow computers.**
 
-**Early development, but you can fly it.** What works today:
+[![Rust: 2024 edition](https://img.shields.io/badge/Rust-2024%20edition-a3265e?style=flat-square)](Cargo.toml)
+[![Graphics: OpenGL 3.1 or GLES 3.0](https://img.shields.io/badge/graphics-GL%203.1%20%7C%20GLES%203.0-4a5650?style=flat-square)](PLAN.md)
+[![Flight model: 120 Hz](https://img.shields.io/badge/flight%20model-120%20Hz-4a5650?style=flat-square)](#proof)
+[![Status: early development](https://img.shields.io/badge/status-early%20development-923e00?style=flat-square)](#where-it-stands)
+[![Licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-4a5650?style=flat-square)](#licence)
 
-- An F-16C Block 50 with a 6-DOF flight model, fly-by-wire laws and an
-  afterburning engine, checked against published performance by automated tests.
-- The Sierra Range map with a detailed airbase, trees, clouds and haze.
-- A 3D cockpit with HUD, radar, stores and RWR displays, plus chase, flyby,
-  padlock and free cameras.
-- The cannon, AIM-9 missiles, flares, battle damage and AI opponents.
-- Four loadouts to choose in the hangar. The AIM-120C and Mk 82 add weight and drag but cannot be fired yet.
-- Two Lua missions, a training flight and an intercept, plus free flight.
-- Keyboard, mouse, gamepad and joystick input, all rebindable in the game.
+<!-- PLACEHOLDER: replace hero_light.svg and hero_dark.svg with real screenshots, 1640 x 820. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero_dark.svg">
+  <img src="docs/media/hero_light.svg" width="820" alt="Placeholder for a screenshot of the F-16C over the Sierra Nevada" />
+</picture>
 
-The F-15C and F/A-18C have models but no flight data yet, so they cannot be flown.
-Multiplayer has not been started. The roadmap and acceptance criteria are in
-[`PLAN.md`](PLAN.md), and measured performance is in
-[`docs/perf-log.md`](docs/perf-log.md).
+<sub>Placeholder. A screenshot from the game goes here.</sub>
 
-## Building
+[Install](#install) · [First flight](#first-flight) · [Controls](#controls) · [Proof](#proof) · [Roadmap](PLAN.md)
 
-You need a recent stable Rust toolchain (edition 2024), a C compiler and CMake.
-SDL2 is built from source and linked statically, so a system SDL is not needed,
-but SDL only enables the video and audio backends whose development headers are
-installed.
+</div>
 
-Arch and derivatives:
+Fly an F-16C over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
+pictures. The jet has a full flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking missiles.
+
+Sortie is written from scratch in Rust. It targets 60 fps on old Intel graphics, a Raspberry Pi 5 or a Steam Deck. That
+is the goal, and those machines have [not been measured yet](#frame-cost).
+
+## Where it stands
+
+| Works today | Not yet |
+|---|---|
+| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | F-15C and F/A-18C: they have models but no flight data |
+| **Cockpit** with HUD, radar, stores and radar-warning displays | Multiplayer: not started |
+| **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage | AIM-120C and Mk 82: they add weight and drag, but cannot be fired |
+| **Two missions** in Lua, a training flight and an intercept, plus free flight | A campaign, and more maps |
+| **Hangar** with four loadouts and moving parts | Ready-made downloads: you build it yourself for now |
+| **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
+
+## Pictures
+
+<!-- PLACEHOLDERS: 800 x 450 each. Replace the light and dark file of each pair with real screenshots. -->
+<table>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cockpit_dark.svg">
+  <img src="docs/media/cockpit_light.svg" width="400" alt="Placeholder for a cockpit screenshot" />
+</picture>
+<br><sub>The F-16C cockpit. Its displays read live data from the simulation.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/afterburner_dark.svg">
+  <img src="docs/media/afterburner_light.svg" width="400" alt="Placeholder for an afterburner screenshot" />
+</picture>
+<br><sub>Afterburner. It lights above 75% throttle.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/airbase_dark.svg">
+  <img src="docs/media/airbase_light.svg" width="400" alt="Placeholder for an airbase screenshot" />
+</picture>
+<br><sub>Sierra Range airbase, with a 3 km runway.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hangar_dark.svg">
+  <img src="docs/media/hangar_light.svg" width="400" alt="Placeholder for a hangar screenshot" />
+</picture>
+<br><sub>The hangar, where you choose what hangs under the wings.</sub>
+</td>
+</tr>
+</table>
+
+## One game, three quality levels
+
+Sortie picks a level for your graphics chip, and you can change it in the settings. The sun, haze and colours stay the
+same. Only the detail changes.
+
+<table>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/potato_dark.svg">
+  <img src="docs/media/potato_light.svg" width="400" alt="Placeholder for a screenshot on Potato" />
+</picture>
+<br><sub><b>Potato</b>: 42 draw calls, 99,212 triangles</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/high_dark.svg">
+  <img src="docs/media/high_light.svg" width="400" alt="Placeholder for the same view on High" />
+</picture>
+<br><sub><b>High</b>: 94 draw calls, 286,605 triangles</sub>
+</td>
+</tr>
+</table>
+
+Medium sits between them. The counts are for the chase scene, measured on 22 December 2026.
+
+## Install
+
+You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
+
+<details open>
+<summary><b>Arch and derivatives</b></summary>
 
 ```sh
 sudo pacman -S --needed base-devel rust cmake mesa libx11 libxext libxrandr \
@@ -41,7 +119,12 @@ sudo pacman -S --needed base-devel rust cmake mesa libx11 libxext libxrandr \
     alsa-lib libpulse
 ```
 
-Debian and Ubuntu (install Rust through [rustup](https://rustup.rs)):
+</details>
+
+<details>
+<summary><b>Debian and Ubuntu</b></summary>
+
+Install Rust through [rustup](https://rustup.rs), then:
 
 ```sh
 sudo apt install build-essential cmake libegl1-mesa-dev libgl1-mesa-dev \
@@ -51,48 +134,112 @@ sudo apt install build-essential cmake libegl1-mesa-dev libgl1-mesa-dev \
     libasound2-dev libpulse-dev
 ```
 
-Then:
+</details>
+
+Then get the game and start it:
 
 ```sh
+git clone https://github.com/atharvajshinde/Sortie.git
+cd Sortie
 cargo run --release -p sortie-app
 ```
 
-`Esc` opens the pause menu, `F2` the controls screen, `H` shows key hints and `F3`
-toggles the profiler. `F4` opens the music player. `cargo run --release -p sortie-app -- --help` lists every
-option and the default keys.
+SDL only includes the display and sound systems whose development packages are installed. If there is no window or no
+sound, check the list above and build again.
 
-### Your own music
+## First flight
 
-Sortie ships no music, but it can play yours. Put WAV or MP3 files in the
-`music` folder next to the game's settings, then press `F4`:
+1. Choose **Fly**, then **Training sortie**. You start on runway 34.
+2. Hold `Shift` for full throttle. Above 75% the afterburner lights.
+3. At 150 knots pull back with `S`. When you are climbing, press `G` to raise the gear.
+4. Follow the diamond on the HUD north to the gate, then come back.
+5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
 
+Press `H` in flight for key hints. `R` starts again in the air and `T` on the runway.
+
+## Controls
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `W` `S` | Nose down, nose up | `Space` | Fire the cannon |
+| `A` `D` | Roll left, right | `Enter` | Launch a missile |
+| `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare |
+| `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
+| `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
+| `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `Esc` | Pause |
+
+Padlock keeps the camera on your target. `F2` shows every key and lets you change it.
+
+<details>
+<summary><b>Play your own music</b></summary>
+
+Sortie ships no music, but it plays yours. Put WAV or MP3 files in this folder, then press `F4`:
+
+- Linux: `~/.config/sortie/music`, or under `$XDG_CONFIG_HOME`
 - Windows: `%APPDATA%\sortie\music`
-- Linux: `~/.config/sortie/music` (or under `$XDG_CONFIG_HOME`)
 
-In flight, `P` plays or pauses, `,` and `.` change track. The player has volume,
-speed (50 to 150%), shuffle and repeat, and it can start with the game. Music gets
-quieter while a warning or missile tone sounds. Tracks can be up to 20 minutes
-long and use about 10 MB of memory per minute.
+In flight, `P` plays or pauses, and `,` and `.` change track. The player has volume, speed (50 to 150%), shuffle and
+repeat. Music gets quieter while a warning or missile tone sounds. A track can be up to 20 minutes long and uses about
+10 MB of memory per minute.
 
-If a file with "Macarena" in its name is in the folder, the main menu gets an item that
-plays it, and the jet behind the menu dances along.
+If a file has "Macarena" in its name, the main menu gets an item that plays it, and the jet behind the menu dances along.
+
+</details>
+
+## Proof
+
+### Does it fly like an F-16?
+
+An automated test flies the simulated jet and compares it with published figures. Results from 22 December 2026, clean
+jet at sea level unless noted:
+
+| | Sortie | Target | Difference |
+|---|---|---|---|
+| Top speed | 408.8 m/s (Mach 1.20) | 408 m/s | +0.2% |
+| Top speed at 12 km | 593.2 m/s (Mach 2.01) | 590 m/s | +0.5% |
+| Climb rate | 260.9 m/s | 255 m/s | +2.3% |
+| Stall speed | 66.8 m/s (130 knots) | 66 m/s | +1.2% |
+| Take-off roll | 443 m | 520 m | -15% |
+| Sustained turn | 13.4 degrees/s | 21 to 22 degrees/s | **about -38%** |
+
+- The test allows 5% on speed, climb and stall, and 15% on take-off. The turn rate only has to be plausible, and it is
+  clearly too low today.
+- Sources and estimates are listed in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md).
+
+### Frame cost
+
+Time to draw one frame at 1280 x 720. 60 fps allows 16.7 ms.
+
+| View | Quality | Intel Iris Xe | No graphics chip (Mesa llvmpipe) |
+|---|---|---|---|
+| Chase scene | Potato | 1.86 ms | 40.0 ms |
+| 16 jets in formation | Potato | 2.00 ms | 30.4 ms |
+| Chase scene | High | 3.90 ms | 228 ms |
+| 16 jets in formation | High | 7.67 ms | 267.5 ms |
+
+- Iris Xe is graphics chip time only. llvmpipe is the whole frame, drawn by the processor.
+- Measured on 22 December 2026, before the larger map and the detailed airbase were merged. On llvmpipe the map added
+  about 5%, and the airbase about 17% in the runway view. Neither has been measured on a graphics chip.
+
+> **Not measured yet:** Raspberry Pi, Steam Deck and older Intel graphics. Every measurement so far is in
+> [`docs/perf-log.md`](docs/perf-log.md).
 
 ## Development
 
-Tasks are run with [`just`](https://github.com/casey/just). Linting also needs
-[`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny).
+Tasks run with [`just`](https://github.com/casey/just). Linting also needs
+[`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny). Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending
+changes.
 
-| Command | Does |
-|---------|------|
+| Command | What it does |
+|---|---|
 | `just build` | Release build of every crate |
-| `just test` | Test suite |
-| `just lint` | `rustfmt`, `clippy` with warnings as errors, dependency policy |
-| `just shots` | Headless reference screenshots on Mesa llvmpipe, into `target/shots/` |
+| `just test` | Runs the test suite |
+| `just lint` | Formatting, `clippy` with warnings as errors, and dependency rules |
+| `just shots` | Reference screenshots without a display or graphics chip, into `target/shots/` |
 | `just bench` | Frame-cost benchmark |
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending changes.
-
-## Layout
+<details>
+<summary><b>Where everything is</b></summary>
 
 | Path | Contents |
 |------|----------|
@@ -110,17 +257,27 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending changes.
 | `data/` | Shaders, aircraft, terrain, fonts and missions |
 | `docs/` | Decisions, art bible, performance log, reference notes |
 
-## Independence
+</details>
 
-Sortie was inspired by Linux Air Combat but is a separate project. It shares no
-code, assets, file formats or network protocol with it. See [`NOTICE`](NOTICE).
+| Read | For |
+|---|---|
+| [`PLAN.md`](PLAN.md) | Architecture, milestones and what counts as done |
+| [`DESIGN.md`](DESIGN.md) | The rules behind the menus |
+| [`docs/art-bible.md`](docs/art-bible.md) | How the world should look |
+| [`docs/decisions.md`](docs/decisions.md) | Why things are the way they are |
+
+## Credits
+
+The map uses public-domain data from the US Geological Survey. The F-16C airframe is based on a CC0 model by `mgg8`, and
+the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
+licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
+
+Sortie was inspired by Linux Air Combat but is a separate project. It shares no code, assets, file formats or network
+protocol with it. See [`NOTICE`](NOTICE).
 
 ## Licence
 
-Licensed under either of [Apache License 2.0](LICENSE-APACHE) or the
-[MIT licence](LICENSE-MIT), at your option. Asset attributions are in
-[`assets/CREDITS.md`](assets/CREDITS.md).
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or the [MIT licence](LICENSE-MIT), at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in Sortie by you, as defined in the Apache-2.0 licence, shall be
-dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Sortie by you, as
+defined in the Apache-2.0 licence, shall be dual licensed as above, without any additional terms or conditions.
