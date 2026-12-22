@@ -70,6 +70,11 @@ pub struct Renderer {
     effects: EffectsPass,
     overlay: Overlay,
     post: crate::post::PostPass,
+    motion: crate::motion::MotionTracker,
+    /// Part of the frame the shutter stays open; 0 turns motion blur off.
+    shutter: f32,
+    /// Frame time dynamic resolution aims for, in milliseconds.
+    target_frame_ms: f32,
     aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
@@ -117,6 +122,9 @@ impl Renderer {
             effects,
             overlay,
             post,
+            motion: crate::motion::MotionTracker::default(),
+            shutter: 0.0,
+            target_frame_ms: crate::post::TARGET_FRAME_MS,
             aircraft_shadow: None,
             profiler,
         })
@@ -235,13 +243,38 @@ impl Renderer {
     }
 
     /// Records timing for a presented frame and closes its statistics.
-    pub fn record_frame(&mut self, cpu: std::time::Duration, interval: std::time::Duration) {
+    /// `waited` is the part of `interval` spent holding a frame rate limit.
+    pub fn record_frame(
+        &mut self,
+        cpu: std::time::Duration,
+        interval: std::time::Duration,
+        waited: std::time::Duration,
+    ) {
         self.profiler.record_frame(cpu, interval, &self.gl);
-        self.post.observe(self.profiler.last_gpu(), interval);
+        self.post.observe(
+            self.profiler.last_gpu(),
+            interval.saturating_sub(waited),
+            self.target_frame_ms,
+        );
     }
 
-    /// Pins the Potato render scale (for benchmarks and screenshots), or
-    /// leaves it to the dynamic resolution controller with `None`.
+    /// Tells dynamic resolution about a frame rate limit, so it does not
+    /// blur the picture to beat a rate the player did not ask for.
+    pub fn set_frame_limit(&mut self, limit: Option<u16>) {
+        self.target_frame_ms = limit.map_or(crate::post::TARGET_FRAME_MS, |l| {
+            (1000.0 / f32::from(l.max(1))).max(crate::post::TARGET_FRAME_MS)
+        });
+    }
+
+    /// Sets how long the shutter stays open, as a part of each frame: 0 is
+    /// no motion blur, 0.5 what a film camera does. Not drawn on Potato.
+    pub fn set_motion_blur(&mut self, shutter: f32) {
+        self.shutter = shutter.clamp(0.0, 1.0);
+        self.motion.reset();
+    }
+
+    /// Pins the 3D resolution scale. With `None` it adapts on Potato and is
+    /// full elsewhere.
     pub fn set_render_scale(&mut self, scale: Option<f32>) {
         self.post.set_fixed_scale(scale);
     }
@@ -477,7 +510,13 @@ impl Renderer {
             }
         }
 
-        self.post.end(&self.gl, width, height)?;
+        let motion = if self.shutter > 0.0 && self.tier != QualityTier::Potato {
+            self.motion.advance(scene)
+        } else {
+            None
+        };
+        let blur = motion.as_ref().map(|m| (m, self.shutter));
+        self.post.end(&self.gl, width, height, blur)?;
 
         self.overlay.clear();
         if let Some((rect, boresight)) = combiner_proj

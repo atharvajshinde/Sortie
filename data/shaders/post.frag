@@ -3,7 +3,9 @@
 // anti-aliasing (blend along the local edge direction where luma contrast
 // is high). Mode 2: upscale from a reduced render resolution with a
 // contrast-limited sharpen, so dynamic resolution stays crisp. Mode 3:
-// anti-aliasing plus the High-tier grade.
+// anti-aliasing plus the High-tier grade. Modes 1 and 3 sharpen too when
+// the 3D resolution is reduced. MOTION_BLUR adds blur along the path each
+// pixel took since the last frame.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -12,7 +14,28 @@ uniform sampler2D u_scene;
 uniform vec2 u_texel;     // 1 / scene size in pixels
 uniform vec2 u_uv_scale;  // part of the scene texture that holds the image
 uniform float u_mode;
-uniform float u_sharpen;  // 0..1
+uniform float u_sharpen;  // 0..1, 0 at full resolution
+#ifdef MOTION_BLUR
+uniform sampler2D u_depth;
+uniform vec2 u_planes;          // near and far clip distances, metres
+uniform vec2 u_tan_half_fov;
+uniform float u_shutter;        // part of the frame the shutter is open
+uniform float u_in_cockpit;
+uniform mat4 u_world_prev;      // camera space -> previous clip space
+uniform int u_jet_count;
+uniform mat4 u_jet_local[MAX_JETS]; // camera space -> jet axes
+uniform mat4 u_jet_prev[MAX_JETS];  // jet axes -> previous clip space
+
+const int BLUR_TAPS = 10;
+// Longest blur as a part of the picture's height. More hides the view.
+const float BLUR_MAX = 0.06;
+// Box around the F-16C in its own axes (z ahead, y up), metres. Its floor is
+// above the wheels, so the runway under a parked jet is left out.
+const vec3 JET_CENTER = vec3(0.0, 1.0, 0.5);
+const vec3 JET_HALF = vec3(5.4, 2.7, 9.0);
+// The cockpit is nearer than this, metres.
+const float COCKPIT_M = 3.5;
+#endif
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
@@ -49,8 +72,7 @@ vec3 fxaa(vec2 uv) {
     return (lw < lo || lw > hi) ? near : wide;
 }
 
-vec3 sharpen_upscale(vec2 uv) {
-    vec3 c = scene_at(uv);
+vec3 sharpened(vec3 c, vec2 uv) {
     vec3 n = scene_at(uv + vec2(0.0, u_texel.y));
     vec3 s = scene_at(uv - vec2(0.0, u_texel.y));
     vec3 e = scene_at(uv + vec2(u_texel.x, 0.0));
@@ -61,6 +83,65 @@ vec3 sharpen_upscale(vec2 uv) {
     // Never overshoot the neighbourhood: no halos on the horizon or HUD.
     return clamp(sharp, lo, hi);
 }
+
+#ifdef MOTION_BLUR
+float view_distance(vec2 uv) {
+    float d = texture(u_depth, min(uv, u_uv_scale - 0.5 * u_texel)).r;
+    return u_planes.x * u_planes.y / (u_planes.y - d * (u_planes.y - u_planes.x));
+}
+
+// How far the picture at `ndc` moved while the shutter was open, in NDC.
+// `z` is its distance ahead of the camera.
+vec2 smear(vec2 ndc, float z) {
+    if (u_in_cockpit > 0.5 && z < COCKPIT_M) {
+        return vec2(0.0);
+    }
+    vec4 p = vec4(ndc * u_tan_half_fov * z, -z, 1.0);
+    vec4 before = u_world_prev * p;
+    for (int i = 0; i < MAX_JETS; i++) {
+        if (i >= u_jet_count) {
+            break;
+        }
+        vec3 local = (u_jet_local[i] * p).xyz;
+        if (all(lessThan(abs(local - JET_CENTER), JET_HALF))) {
+            before = u_jet_prev[i] * vec4(local, 1.0);
+            break;
+        }
+    }
+    if (before.w <= 0.0) {
+        return vec2(0.0);
+    }
+    vec2 v = (ndc - before.xy / before.w) * u_shutter;
+    float aspect = u_tan_half_fov.x / u_tan_half_fov.y;
+    float len = length(v * vec2(aspect, 1.0));
+    // NDC spans 2 across the height.
+    return v * min(1.0, 2.0 * BLUR_MAX / max(len, 1e-6));
+}
+
+vec3 motion_blur(vec3 c, vec2 uv) {
+    float z = view_distance(uv);
+    vec2 v = smear(v_ndc, z) * 0.5 * u_uv_scale;
+    float pixels = length(v / u_texel);
+    if (pixels < 1.0) {
+        return c;
+    }
+    // A different start for each pixel turns banding into fine grain.
+    float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 sum = c * c;
+    float n = 1.0;
+    for (int i = 0; i < BLUR_TAPS; i++) {
+        vec2 at = clamp(uv + v * ((float(i) + start) / float(BLUR_TAPS) - 0.5), vec2(0.0), u_uv_scale);
+        // Something much nearer moves its own way: keep the jet and the
+        // cockpit from smearing over what lies behind them.
+        float keep = step(0.6 * z, view_distance(at));
+        vec3 s = scene_at(at);
+        // Squares stand in for linear light, so highlights stay bright.
+        sum += s * s * keep;
+        n += keep;
+    }
+    return mix(c, sqrt(sum / n), smoothstep(1.0, 3.0, pixels));
+}
+#endif
 
 // Photographic finish in display space: deeper shadows and richer colour,
 // with skies and highlights held back, and slightly darker corners.
@@ -80,13 +161,22 @@ void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
     vec3 c;
     if (u_mode > 2.5) {
-        c = grade(fxaa(uv));
+        c = fxaa(uv);
     } else if (u_mode > 1.5) {
-        c = sharpen_upscale(uv);
+        c = scene_at(uv);
     } else if (u_mode > 0.5) {
         c = fxaa(uv);
     } else {
         c = scene_at(uv);
+    }
+    if (u_sharpen > 0.0) {
+        c = sharpened(c, uv);
+    }
+#ifdef MOTION_BLUR
+    c = motion_blur(c, uv);
+#endif
+    if (u_mode > 2.5) {
+        c = grade(c);
     }
     frag_color = vec4(c, 1.0);
 }

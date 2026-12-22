@@ -734,7 +734,13 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "3D resolution",
             resolution,
             Act::Set(Field::Resolution),
-            "Low quality only. Automatic lowers it when frames take too long.",
+            "Lower is faster and softer; text stays sharp. Automatic is full, but adapts on Low quality.",
+        ),
+        choice(
+            "Motion blur",
+            s.motion_blur.label(),
+            Act::Set(Field::MotionBlur),
+            "Streaks the ground at speed; your jet stays sharp. Medium and High quality only.",
         ),
         choice(
             "Fullscreen",
@@ -747,6 +753,13 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             on_off(s.vsync),
             Act::Set(Field::Vsync),
             "Vsync: stops the picture tearing. Turn it off for the lowest delay.",
+        ),
+        choice(
+            "Frame rate limit",
+            s.fps_limit
+                .map_or_else(|| "None".to_owned(), |l| format!("{l} per second")),
+            Act::Set(Field::FpsLimit),
+            "Saves power and heat, and evens out the pace. Above the display's own rate it has no effect while waiting for the display.",
         ),
         choice(
             "Show frame rate",

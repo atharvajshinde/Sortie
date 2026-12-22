@@ -593,6 +593,16 @@ Design in `docs/reference-notes/network.md`.
 - **D-282: Far-model colour limits raised from 10 to 11 (LOD2) and 17 to 18 (LOD3).** The physical sky lights the jet
   more strongly, which scales the differences: the quarter view went from 9.1 to 10.3 and from 15.9 to 17.2 with
   the same models.
+- **D-283: Motion blur runs inside the final image pass, on Medium and High.** Each pixel's path since the last frame
+  comes from the depth buffer and the two camera poses. The four nearest jets carry their own motion and the cockpit
+  has none, so what the pilot follows stays sharp. Light keeps the shutter open for a quarter of each frame, Full for
+  half; streaks stop at 6% of the picture's height. Low has none: it draws straight to the screen and has no budget
+  for it. Fixed-length runs (`--frames`) leave it off unless asked, so reference pictures do not depend on speed.
+- **D-284: The frame rate limit waits before the controls are read.** Waiting after drawing would add the wait to the
+  control delay. Frames keep to a fixed grid and a long one is not made up for. Dynamic resolution ignores the time
+  spent waiting and aims for the limit when that is below 60.
+- **D-285: 3D resolution works on every quality, 40 to 100%.** Automatic still adapts on Low only (60% at the
+  lowest). Menus and the HUD are always drawn at full resolution.
 - **Known:** above 2,550 m the snow rings of D-237 remain as thin pale lines around some trees, because single
   10 m texels between forest and rock carry the alpha that means snow.
 

@@ -25,7 +25,8 @@ use crate::cli::Options;
 use crate::game::{Game, Io};
 use crate::hangar::ModelSize;
 use crate::menu_pointer::{MenuInput, MenuPointer};
-use crate::settings::Settings;
+use crate::pacer::Pacer;
+use crate::settings::{MotionBlur, Settings};
 
 /// Every loadout's parts as the renderer takes them.
 fn store_parts(spec: &StoresSpec) -> Vec<Vec<StorePart>> {
@@ -246,6 +247,20 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         })
     };
     renderer.set_render_scale(render_scale(&settings));
+    // Off in fixed-length runs, so a screenshot does not depend on the
+    // speed of the PC that took it.
+    let shutter = |s: &Settings| {
+        let blur = opts.motion_blur.unwrap_or(if interactive {
+            s.motion_blur
+        } else {
+            MotionBlur::Off
+        });
+        blur.shutter()
+    };
+    renderer.set_motion_blur(shutter(&settings));
+    let fps_limit = |s: &Settings| opts.fps_limit.or(s.fps_limit);
+    renderer.set_frame_limit(fps_limit(&settings));
+    let mut pacer = Pacer::default();
     let mut applied = settings.clone();
 
     let mut mode = match opts.scene {
@@ -270,6 +285,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut previous_start: Option<Instant> = None;
     let run_started = Instant::now();
     'main: loop {
+        let waited = pacer.wait(fps_limit(&applied));
         let start = Instant::now();
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
@@ -382,6 +398,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 if s.resolution_percent != applied.resolution_percent {
                     renderer.set_render_scale(render_scale(s));
                 }
+                if s.motion_blur != applied.motion_blur {
+                    renderer.set_motion_blur(shutter(s));
+                }
+                if s.fps_limit != applied.fps_limit {
+                    renderer.set_frame_limit(fps_limit(s));
+                }
                 applied.clone_from(s);
                 let mut io = Io {
                     config: &mut mapper.config,
@@ -430,7 +452,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
         window.swap();
         if let Some(interval) = interval {
-            renderer.record_frame(cpu, interval);
+            renderer.record_frame(cpu, interval, waited);
         }
         if last_frame {
             break;

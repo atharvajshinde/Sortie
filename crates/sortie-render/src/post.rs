@@ -1,5 +1,5 @@
-//! Final image pass: FXAA on Medium and High, and dynamic resolution with
-//! a sharpened upscale on Potato.
+//! Final image pass: FXAA on Medium and High, reduced 3D resolution with a
+//! sharpened upscale, and motion blur.
 //!
 //! When a pass is active the 3D scene is drawn into an offscreen target
 //! (at a reduced size when the resolution scale is below 1), then one
@@ -16,14 +16,18 @@ use sortie_gl::{
 };
 
 use crate::atmosphere::QualityTier;
+use crate::lit::{FAR_PLANE_M, NEAR_PLANE_M};
+use crate::motion::{MAX_JETS, Motion};
 
 const FULLSCREEN_VERT: &str = include_str!("../../../data/shaders/fullscreen.vert");
 const POST_FRAG: &str = include_str!("../../../data/shaders/post.frag");
 
 /// Frame time the resolution controller aims for (60 Hz), in milliseconds.
 pub const TARGET_FRAME_MS: f32 = 1000.0 / 60.0;
-/// Lowest dynamic resolution scale.
+/// Lowest scale the controller chooses by itself.
 pub const MIN_SCALE: f32 = 0.6;
+/// Lowest scale the player can choose.
+pub const MIN_FIXED_SCALE: f32 = 0.4;
 /// Scale change per controller step.
 const SCALE_STEP: f32 = 0.05;
 /// Smoothing of the frame-cost average (weight of the newest frame).
@@ -77,14 +81,14 @@ impl ScaleController {
         self.scale
     }
 
-    /// Feeds one frame: its GPU time when timer queries work, and the time
-    /// since the previous frame.
+    /// Feeds one frame: its GPU time when timer queries work, the time
+    /// since the previous frame, and the frame time to aim for.
     ///
     /// Without GPU time the frame interval stands in for the cost. It
     /// cannot show headroom under vsync, so the scale is then raised only
     /// by slow probing while frames arrive on time; a probe that misses
     /// steps straight back down.
-    pub fn observe(&mut self, gpu: Option<Duration>, interval: Duration) {
+    pub fn observe(&mut self, gpu: Option<Duration>, interval: Duration, target_ms: f32) {
         let ms = gpu.unwrap_or(interval).as_secs_f32() * 1000.0;
         let avg = match self.cost_ms {
             Some(a) => a + (ms - a) * COST_SMOOTHING,
@@ -100,10 +104,10 @@ impl ScaleController {
         } else {
             (1.04, 4.0)
         };
-        if avg > TARGET_FRAME_MS * 1.08 && self.scale > MIN_SCALE {
+        if avg > target_ms * 1.08 && self.scale > MIN_SCALE {
             self.scale = (self.scale - SCALE_STEP).max(MIN_SCALE);
             self.cooldown_s = 0.4;
-        } else if avg < TARGET_FRAME_MS * raise_below && self.scale < 1.0 {
+        } else if avg < target_ms * raise_below && self.scale < 1.0 {
             self.scale = (self.scale + SCALE_STEP).min(1.0);
             self.cooldown_s = raise_cooldown_s;
         }
@@ -113,18 +117,102 @@ impl ScaleController {
 /// The final image pass and its offscreen target.
 #[derive(Debug)]
 pub struct PostPass {
-    program: Program,
+    plain: PostProgram,
+    /// Compiled when motion blur is first switched on.
+    blurred: Option<BlurProgram>,
     vao: VertexArray,
-    u_scene: Uniform,
-    u_texel: Uniform,
-    u_uv_scale: Uniform,
-    u_mode: Uniform,
-    u_sharpen: Uniform,
     target: Option<RenderTarget>,
     controller: ScaleController,
     fixed_scale: Option<f32>,
     /// Set by `begin` when the scene goes offscreen this frame.
     active: Option<Active>,
+}
+
+#[derive(Debug)]
+struct PostProgram {
+    program: Program,
+    u_scene: Uniform,
+    u_texel: Uniform,
+    u_uv_scale: Uniform,
+    u_mode: Uniform,
+    u_sharpen: Uniform,
+}
+
+impl PostProgram {
+    fn new(gl: &Gl, label: &'static str, fragment: &str) -> Result<Self, GlError> {
+        let program = gl.create_program(&ProgramDesc {
+            label,
+            vertex: FULLSCREEN_VERT,
+            fragment,
+            attributes: &[],
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self {
+            u_scene: program.uniform("u_scene"),
+            u_texel: program.uniform("u_texel"),
+            u_uv_scale: program.uniform("u_uv_scale"),
+            u_mode: program.uniform("u_mode"),
+            u_sharpen: program.uniform("u_sharpen"),
+            program,
+        })
+    }
+}
+
+/// The final pass with motion blur, and the uniforms only it has.
+#[derive(Debug)]
+struct BlurProgram {
+    post: PostProgram,
+    u_depth: Uniform,
+    u_planes: Uniform,
+    u_tan_half_fov: Uniform,
+    u_shutter: Uniform,
+    u_in_cockpit: Uniform,
+    u_world_prev: Uniform,
+    u_jet_count: Uniform,
+    u_jets: Vec<(Uniform, Uniform)>,
+}
+
+impl BlurProgram {
+    fn new(gl: &Gl) -> Result<Self, GlError> {
+        let fragment = format!("#define MOTION_BLUR 1\n#define MAX_JETS {MAX_JETS}\n{POST_FRAG}");
+        let post = PostProgram::new(gl, "post-motion-blur", &fragment)?;
+        let p = &post.program;
+        Ok(Self {
+            u_depth: p.uniform("u_depth"),
+            u_planes: p.uniform("u_planes"),
+            u_tan_half_fov: p.uniform("u_tan_half_fov"),
+            u_shutter: p.uniform("u_shutter"),
+            u_in_cockpit: p.uniform("u_in_cockpit"),
+            u_world_prev: p.uniform("u_world_prev"),
+            u_jet_count: p.uniform("u_jet_count"),
+            u_jets: (0..MAX_JETS)
+                .map(|i| {
+                    (
+                        p.uniform(&format!("u_jet_local[{i}]")),
+                        p.uniform(&format!("u_jet_prev[{i}]")),
+                    )
+                })
+                .collect(),
+            post,
+        })
+    }
+
+    fn apply(&self, target: &RenderTarget, m: &Motion, shutter: f32) -> Result<(), GlError> {
+        let p = &self.post.program;
+        target.bind_depth(1)?;
+        p.set_i32(&self.u_depth, 1);
+        p.set_vec2(&self.u_planes, [NEAR_PLANE_M, FAR_PLANE_M]);
+        p.set_vec2(&self.u_tan_half_fov, m.tan_half_fov);
+        p.set_f32(&self.u_shutter, shutter);
+        p.set_f32(&self.u_in_cockpit, if m.in_cockpit { 1.0 } else { 0.0 });
+        p.set_mat4(&self.u_world_prev, &m.world_to_previous.to_cols_array());
+        p.set_i32(&self.u_jet_count, m.jets.len() as i32);
+        for ((u_local, u_prev), (local, prev)) in self.u_jets.iter().zip(&m.jets) {
+            p.set_mat4(u_local, &local.to_cols_array());
+            p.set_mat4(u_prev, &prev.to_cols_array());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -139,21 +227,10 @@ struct Active {
 impl PostPass {
     /// Compiles the pass; the target is created on first use.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
-        let program = gl.create_program(&ProgramDesc {
-            label: "post",
-            vertex: FULLSCREEN_VERT,
-            fragment: POST_FRAG,
-            attributes: &[],
-            fragment_output: "frag_color",
-        })?;
         Ok(Self {
+            plain: PostProgram::new(gl, "post", POST_FRAG)?,
+            blurred: None,
             vao: gl.create_empty_vertex_array()?,
-            u_scene: program.uniform("u_scene"),
-            u_texel: program.uniform("u_texel"),
-            u_uv_scale: program.uniform("u_uv_scale"),
-            u_mode: program.uniform("u_mode"),
-            u_sharpen: program.uniform("u_sharpen"),
-            program,
             target: None,
             controller: ScaleController::default(),
             fixed_scale: None,
@@ -161,20 +238,23 @@ impl PostPass {
         })
     }
 
-    /// Pins the Potato resolution scale (clamped to `MIN_SCALE..=1`), or
-    /// returns it to the controller with `None`.
+    /// Pins the 3D resolution scale (clamped to `MIN_FIXED_SCALE..=1`). With
+    /// `None` the controller sets it on Potato, and it is 1 elsewhere.
     pub fn set_fixed_scale(&mut self, scale: Option<f32>) {
-        self.fixed_scale = scale.map(|s| s.clamp(MIN_SCALE, 1.0));
+        self.fixed_scale = scale.map(|s| s.clamp(MIN_FIXED_SCALE, 1.0));
     }
 
-    /// Resolution scale the next frame will use on Potato.
-    pub fn scale(&self) -> f32 {
-        self.fixed_scale.unwrap_or(self.controller.scale())
+    /// Resolution scale the next frame will use on `tier`.
+    pub fn scale(&self, tier: QualityTier) -> f32 {
+        self.fixed_scale.unwrap_or(match tier {
+            QualityTier::Potato => self.controller.scale(),
+            QualityTier::Medium | QualityTier::High => 1.0,
+        })
     }
 
     /// Feeds the dynamic resolution controller with a finished frame.
-    pub fn observe(&mut self, gpu: Option<Duration>, interval: Duration) {
-        self.controller.observe(gpu, interval);
+    pub fn observe(&mut self, gpu: Option<Duration>, interval: Duration, target_ms: f32) {
+        self.controller.observe(gpu, interval, target_ms);
     }
 
     /// Starts a frame of `width` x `height` output pixels. Binds the
@@ -189,10 +269,7 @@ impl PostPass {
     ) -> Result<(u32, u32), GlError> {
         self.active = None;
         let mode = PostMode::for_tier(tier);
-        let scale = match mode {
-            PostMode::Direct => self.scale(),
-            PostMode::Fxaa | PostMode::Graded => 1.0,
-        };
+        let scale = self.scale(tier);
         if mode == PostMode::Direct && scale >= 1.0 {
             return Ok((width, height));
         }
@@ -218,16 +295,28 @@ impl PostPass {
                 PostMode::Direct => 2.0,
                 PostMode::Graded => 3.0,
             },
-            // More sharpening the further the image is stretched.
-            sharpen: ((1.0 - scale) / (1.0 - MIN_SCALE)).clamp(0.0, 1.0) * 0.8 + 0.2,
+            // More sharpening the further the image is stretched, but
+            // little enough that slanted edges do not turn into steps.
+            sharpen: if scale < 1.0 {
+                ((1.0 - scale) / (1.0 - MIN_SCALE)).clamp(0.0, 1.0) * 0.3 + 0.15
+            } else {
+                0.0
+            },
         });
         Ok((w, h))
     }
 
     /// Ends the 3D part of the frame: writes the offscreen image to the
     /// caller's framebuffer at full size. Does nothing when `begin` drew
-    /// straight to the output.
-    pub fn end(&mut self, gl: &Gl, width: u32, height: u32) -> Result<(), GlError> {
+    /// straight to the output. `blur` is the frame's motion and how much of
+    /// the frame the shutter stays open for, `0..=1`.
+    pub fn end(
+        &mut self,
+        gl: &Gl,
+        width: u32,
+        height: u32,
+        blur: Option<(&Motion, f32)>,
+    ) -> Result<(), GlError> {
         let (Some(a), Some(target)) = (self.active.take(), self.target.as_ref()) else {
             return Ok(());
         };
@@ -236,18 +325,26 @@ impl PostPass {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::Disabled);
         gl.set_cull(CullMode::None);
-        let p = &self.program;
+        if blur.is_some() && self.blurred.is_none() {
+            self.blurred = Some(BlurProgram::new(gl)?);
+        }
+        let blur = blur.zip(self.blurred.as_ref());
+        let post = blur.map_or(&self.plain, |(_, b)| &b.post);
+        let p = &post.program;
         p.bind();
+        if let Some(((motion, shutter), program)) = blur {
+            program.apply(target, motion, shutter)?;
+        }
         target.color().bind(0)?;
-        p.set_i32(&self.u_scene, 0);
+        p.set_i32(&post.u_scene, 0);
         let (tw, th) = (target.width() as f32, target.height() as f32);
-        p.set_vec2(&self.u_texel, [1.0 / tw, 1.0 / th]);
+        p.set_vec2(&post.u_texel, [1.0 / tw, 1.0 / th]);
         p.set_vec2(
-            &self.u_uv_scale,
+            &post.u_uv_scale,
             [a.width as f32 / tw, a.height as f32 / th],
         );
-        p.set_f32(&self.u_mode, a.mode);
-        p.set_f32(&self.u_sharpen, a.sharpen);
+        p.set_f32(&post.u_mode, a.mode);
+        p.set_f32(&post.u_sharpen, a.sharpen);
         gl.draw_triangles(&self.vao, 0, 3)
     }
 }
@@ -264,11 +361,11 @@ mod tests {
     fn scale_drops_under_load_and_recovers_with_headroom() {
         let mut c = ScaleController::default();
         for _ in 0..600 {
-            c.observe(Some(ms(40.0)), ms(40.0));
+            c.observe(Some(ms(40.0)), ms(40.0), TARGET_FRAME_MS);
         }
         assert_eq!(c.scale(), MIN_SCALE);
         for _ in 0..2000 {
-            c.observe(Some(ms(6.0)), ms(16.7));
+            c.observe(Some(ms(6.0)), ms(16.7), TARGET_FRAME_MS);
         }
         assert_eq!(c.scale(), 1.0);
     }
@@ -277,7 +374,7 @@ mod tests {
     fn scale_holds_near_the_target() {
         let mut c = ScaleController::default();
         for _ in 0..600 {
-            c.observe(Some(ms(15.5)), ms(16.7));
+            c.observe(Some(ms(15.5)), ms(16.7), TARGET_FRAME_MS);
         }
         assert_eq!(c.scale(), 1.0);
     }
@@ -286,12 +383,21 @@ mod tests {
     fn without_gpu_time_the_interval_drives_the_scale() {
         let mut c = ScaleController::default();
         for _ in 0..300 {
-            c.observe(None, ms(33.3));
+            c.observe(None, ms(33.3), TARGET_FRAME_MS);
         }
         assert!(c.scale() < 1.0);
         // On-time vsync frames probe back up to full resolution.
         for _ in 0..3000 {
-            c.observe(None, ms(16.7));
+            c.observe(None, ms(16.7), TARGET_FRAME_MS);
+        }
+        assert_eq!(c.scale(), 1.0);
+    }
+
+    #[test]
+    fn a_lower_frame_rate_limit_allows_slower_frames() {
+        let mut c = ScaleController::default();
+        for _ in 0..600 {
+            c.observe(Some(ms(30.0)), ms(33.3), 1000.0 / 30.0);
         }
         assert_eq!(c.scale(), 1.0);
     }
@@ -301,7 +407,7 @@ mod tests {
         let mut c = ScaleController::default();
         // One second of 40 ms frames allows at most three steps down.
         for _ in 0..25 {
-            c.observe(Some(ms(40.0)), ms(40.0));
+            c.observe(Some(ms(40.0)), ms(40.0), TARGET_FRAME_MS);
         }
         assert!(c.scale() >= 1.0 - 3.0 * SCALE_STEP - 1e-6, "{}", c.scale());
     }

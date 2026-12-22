@@ -488,3 +488,19 @@ other light work on the PC (load about 6 on 12 threads).
 | Mission 02 | - | 56 | 127,366 | 76.1 |
 
 The runway chase costs about 17% more and the apron 22%, from the detailed pavement and base. No hardware GPU was measured.
+
+## Motion blur and 3D resolution, 2026-12-22
+
+Iris Xe, 1280x720, desktop GL, flyby camera low over the valley, 200 frames, two runs each. GPU ms, both runs. The PC was
+in use by other jobs and the runs disagree widely, so read these as rough.
+
+| Tier | Setting | GPU ms |
+|---|---|---|
+| Medium | blur off | 1.1, 3.2 |
+| Medium | blur full | 2.8, 3.2 |
+| High | blur off | 3.2, 5.4 |
+| High | blur full | 3.2, 3.2 |
+| High | 3D resolution 70% | 2.6, 3.1 |
+| High | 3D resolution 50% | 2.4, 2.5 |
+
+No extra texture memory: depth moved from a renderbuffer to a texture of the same size.

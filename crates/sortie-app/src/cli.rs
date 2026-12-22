@@ -8,6 +8,7 @@ use sortie_render::QualityTier;
 use sortie_render::scene::TestScene;
 
 use crate::menu::is_page_path;
+use crate::settings::MotionBlur;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,9 +53,13 @@ pub struct Options {
     pub loadout: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
-    /// Potato render scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
+    /// 3D resolution scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
     /// `None` is dynamic in play and 1 for reproducible runs.
     pub render_scale: Option<Option<f32>>,
+    /// Motion blur in place of the saved setting.
+    pub motion_blur: Option<MotionBlur>,
+    /// Frame rate limit in place of the saved setting.
+    pub fps_limit: Option<u16>,
 }
 
 impl Default for Options {
@@ -84,6 +89,8 @@ impl Default for Options {
             loadout: None,
             combat_demo: false,
             render_scale: None,
+            motion_blur: None,
+            fps_limit: None,
         }
     }
 }
@@ -132,7 +139,9 @@ Options:
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
-  --render-scale <0.6-1|auto>  Potato 3D resolution scale (default: auto; 1 with --frames)
+  --render-scale <0.4-1|auto>  3D resolution scale (default: the saved setting; 1 with --frames)
+  --motion-blur <off|light|full>  Motion blur on Medium and High (default: the saved setting; off with --frames)
+  --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
   -V, --version                Show the version
@@ -203,12 +212,33 @@ where
                     _ => Some(
                         v.parse::<f32>()
                             .ok()
-                            .filter(|s| (0.6..=1.0).contains(s))
+                            .filter(|s| (0.4..=1.0).contains(s))
                             .ok_or_else(|| {
-                                format!("--render-scale expects 0.6-1 or auto, got `{v}`")
+                                format!("--render-scale expects 0.4-1 or auto, got `{v}`")
                             })?,
                     ),
                 });
+            }
+            "--motion-blur" => {
+                opts.motion_blur = Some(match value("--motion-blur")?.as_str() {
+                    "off" => MotionBlur::Off,
+                    "light" => MotionBlur::Light,
+                    "full" => MotionBlur::Full,
+                    v => {
+                        return Err(format!(
+                            "--motion-blur expects off, light or full, got `{v}`"
+                        ));
+                    }
+                });
+            }
+            "--fps-limit" => {
+                let v = value("--fps-limit")?;
+                opts.fps_limit = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|l| (20..=1000).contains(l))
+                        .ok_or_else(|| format!("--fps-limit expects 20 to 1000, got `{v}`"))?,
+                );
             }
             "--no-profiler" => opts.no_profiler = true,
             "--profiler" => opts.profiler = true,
@@ -308,6 +338,17 @@ mod tests {
             Command::Run(o) => Ok(o),
             other => Err(format!("unexpected {other:?}")),
         }
+    }
+
+    #[test]
+    fn picture_and_pace_options() {
+        let o = run(&["--motion-blur", "full", "--fps-limit", "60"]).expect("valid");
+        assert_eq!(o.motion_blur, Some(MotionBlur::Full));
+        assert_eq!(o.fps_limit, Some(60));
+        assert!(run(&["--fps-limit", "5"]).is_err());
+        assert!(run(&["--motion-blur", "maybe"]).is_err());
+        let o = run(&["--render-scale", "0.4"]).expect("valid");
+        assert_eq!(o.render_scale, Some(Some(0.4)));
     }
 
     #[test]

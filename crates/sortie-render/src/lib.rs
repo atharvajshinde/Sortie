@@ -26,6 +26,7 @@ pub mod hud;
 pub mod jet_lights;
 pub mod lit;
 pub mod mesh;
+pub mod motion;
 pub mod overlay;
 pub mod post;
 pub mod profiler;

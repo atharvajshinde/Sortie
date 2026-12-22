@@ -6,11 +6,11 @@ use crate::context::Gl;
 use crate::error::{GlError, to_gl_i32};
 use crate::texture::{Filter, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-/// Bytes per texel of the 24-bit depth renderbuffer, as drivers store it
+/// Bytes per texel of the 24-bit depth texture, as drivers store it
 /// (usually padded to 32 bits).
 const DEPTH_BYTES_PER_TEXEL: usize = 4;
 
-/// An offscreen colour (RGBA8 texture) + depth (24-bit renderbuffer) target.
+/// An offscreen colour (RGBA8) + depth (24-bit) target; both are textures.
 ///
 /// Used for dynamic resolution scaling, captures at a fixed size independent
 /// of the window, and golden-image tests.
@@ -18,7 +18,7 @@ const DEPTH_BYTES_PER_TEXEL: usize = 4;
 pub struct RenderTarget {
     gl: Gl,
     fbo: glow::Framebuffer,
-    depth: glow::Renderbuffer,
+    depth: glow::Texture,
     color: Texture2d,
 }
 
@@ -44,12 +44,12 @@ impl Gl {
                 kind: "framebuffer",
                 message,
             })?;
-            match gl.create_renderbuffer() {
+            match gl.create_texture() {
                 Ok(depth) => (fbo, depth),
                 Err(message) => {
                     gl.delete_framebuffer(fbo);
                     return Err(GlError::Create {
-                        kind: "renderbuffer",
+                        kind: "texture",
                         message,
                     });
                 }
@@ -61,15 +61,32 @@ impl Gl {
             depth,
             color,
         };
+        self.bind_texture_raw(0, glow::TEXTURE_2D, depth)?;
         self.bind_framebuffer_raw(Some(fbo));
         // SAFETY: (current) (owned) `fbo`, `depth` and the colour texture are
-        // live; the FBO is bound above; DEPTH_COMPONENT24 renderbuffers and
-        // RGBA8 colour attachments are required formats in GL 3.1 and
-        // GLES 3.0.
+        // live; the FBO and depth texture are bound above; DEPTH_COMPONENT24
+        // textures (nearest filter) and RGBA8 colour attachments are required
+        // formats in GL 3.1 and GLES 3.0. No host memory is read (`None`).
         let status = unsafe {
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, w, h);
-            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::DEPTH_COMPONENT24 as i32,
+                w,
+                h,
+                0,
+                glow::DEPTH_COMPONENT,
+                glow::UNSIGNED_INT,
+                glow::PixelUnpackData::Slice(None),
+            );
+            for (name, value) in [
+                (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+                (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
+            }
             gl.framebuffer_texture_2d(
                 glow::FRAMEBUFFER,
                 glow::COLOR_ATTACHMENT0,
@@ -77,11 +94,12 @@ impl Gl {
                 Some(target.color.raw()),
                 0,
             );
-            gl.framebuffer_renderbuffer(
+            gl.framebuffer_texture_2d(
                 glow::FRAMEBUFFER,
                 glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
+                glow::TEXTURE_2D,
                 Some(depth),
+                0,
             );
             gl.check_framebuffer_status(glow::FRAMEBUFFER)
         };
@@ -133,6 +151,11 @@ impl RenderTarget {
         &self.color
     }
 
+    /// Binds the depth attachment to `unit` for a `sampler2D`.
+    pub fn bind_depth(&self, unit: u32) -> Result<(), GlError> {
+        self.gl.bind_texture_raw(unit, glow::TEXTURE_2D, self.depth)
+    }
+
     fn depth_bytes(&self) -> usize {
         self.width() as usize * self.height() as usize * DEPTH_BYTES_PER_TEXEL
     }
@@ -141,6 +164,7 @@ impl RenderTarget {
 impl Drop for RenderTarget {
     fn drop(&mut self) {
         self.gl.sub_gpu_bytes(self.depth_bytes());
+        self.gl.forget_texture(self.depth);
         if self.gl.inner.cache.framebuffer.get() == Some(Some(self.fbo)) {
             self.gl.bind_framebuffer_raw(None);
         }
@@ -149,7 +173,7 @@ impl Drop for RenderTarget {
         // by its own Drop.
         unsafe {
             self.gl.raw().delete_framebuffer(self.fbo);
-            self.gl.raw().delete_renderbuffer(self.depth);
+            self.gl.raw().delete_texture(self.depth);
         }
     }
 }

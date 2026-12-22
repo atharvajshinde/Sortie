@@ -280,14 +280,35 @@ fn settings_change_both_ways_and_restore() {
     menu.show(Page::Graphics);
     go_to(&mut menu, &mut f, "3D resolution");
     let mut steps = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..8 {
         press(&mut menu, &mut f, Keycode::Return);
         steps.push(f.settings.resolution_percent);
     }
     assert_eq!(
         steps,
-        [Some(60), Some(70), Some(80), Some(90), Some(100), None]
+        [
+            Some(40),
+            Some(50),
+            Some(60),
+            Some(70),
+            Some(80),
+            Some(90),
+            Some(100),
+            None
+        ]
     );
+
+    go_to(&mut menu, &mut f, "Motion blur");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.motion_blur, crate::settings::MotionBlur::Full);
+    go_to(&mut menu, &mut f, "Frame rate limit");
+    press(&mut menu, &mut f, Keycode::Left);
+    assert_eq!(f.settings.fps_limit, Some(240));
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.fps_limit, None);
+    f.settings.fps_limit = Some(70);
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.fps_limit, Some(90));
 }
 
 #[test]

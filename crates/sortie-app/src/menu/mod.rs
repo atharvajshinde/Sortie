@@ -103,8 +103,10 @@ enum Act {
 enum Field {
     Quality,
     Resolution,
+    MotionBlur,
     Fullscreen,
     Vsync,
+    FpsLimit,
     ShowFps,
     Master,
     Engine,
@@ -687,7 +689,7 @@ fn step_percent(v: &mut u8, step: i16, lo: u8, hi: u8, wrap: bool) {
 }
 
 fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
-    use crate::settings::{Quality, Units};
+    use crate::settings::{MotionBlur, Quality, Units};
     if let Some((v, lo)) = percent_field(s, f) {
         step_percent(v, step, lo, 100, wrap);
         return;
@@ -701,13 +703,32 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.quality = Quality::ALL[next as usize];
         }
         Field::Resolution => {
-            // Automatic, then 60 to 100% in tens.
+            // Automatic, then 40 to 100% in tens.
             let i = s
                 .resolution_percent
                 .map_or(0, |p| i16::from((p - Settings::MIN_RESOLUTION) / 10) + 1);
-            let next = (i + step).rem_euclid(6);
+            let next = (i + step).rem_euclid(8);
             s.resolution_percent =
                 (next > 0).then(|| Settings::MIN_RESOLUTION + 10 * (next as u8 - 1));
+        }
+        Field::MotionBlur => {
+            let n = MotionBlur::ALL.len() as i16;
+            let i = MotionBlur::ALL.iter().position(|m| *m == s.motion_blur);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            s.motion_blur = MotionBlur::ALL[next as usize];
+        }
+        Field::FpsLimit => {
+            // No limit, then the list. A limit typed into the file counts as
+            // the next one up.
+            let limits = Settings::FPS_LIMITS;
+            let i = s.fps_limit.map_or(0, |l| {
+                1 + limits
+                    .iter()
+                    .position(|x| *x >= l)
+                    .unwrap_or(limits.len() - 1)
+            });
+            let next = (i as i16 + step).rem_euclid(limits.len() as i16 + 1);
+            s.fps_limit = (next > 0).then(|| limits[next as usize - 1]);
         }
         Field::Fullscreen => s.fullscreen = !s.fullscreen,
         Field::Vsync => s.vsync = !s.vsync,

@@ -45,6 +45,36 @@ pub fn tier_label(tier: QualityTier) -> &'static str {
     }
 }
 
+/// How strong motion blur is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MotionBlur {
+    Off,
+    #[default]
+    Light,
+    Full,
+}
+
+impl MotionBlur {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Full];
+
+    /// Part of each frame the shutter stays open.
+    pub fn shutter(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Light => 0.25,
+            Self::Full => 0.5,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Light => "Light",
+            Self::Full => "Full",
+        }
+    }
+}
+
 /// Units shown in flight and in the menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Units {
@@ -102,8 +132,12 @@ pub enum LastFlight {
 #[serde(default)]
 pub struct Settings {
     pub quality: Quality,
-    /// 3D resolution on Low quality, in percent; `None` adapts it.
+    /// 3D resolution in percent; `None` adapts it on Low quality and is full
+    /// on the others.
     pub resolution_percent: Option<u8>,
+    pub motion_blur: MotionBlur,
+    /// Most frames per second; `None` for no limit.
+    pub fps_limit: Option<u16>,
     pub fullscreen: bool,
     pub vsync: bool,
     pub show_fps: bool,
@@ -125,6 +159,8 @@ impl Default for Settings {
         Self {
             quality: Quality::Automatic,
             resolution_percent: None,
+            motion_blur: MotionBlur::default(),
+            fps_limit: None,
             fullscreen: false,
             vsync: true,
             show_fps: false,
@@ -144,7 +180,9 @@ impl Default for Settings {
 
 impl Settings {
     /// Lowest 3D resolution offered, percent.
-    pub const MIN_RESOLUTION: u8 = 60;
+    pub const MIN_RESOLUTION: u8 = 40;
+    /// Frame rate limits offered. The file may hold any other from 20 up.
+    pub const FPS_LIMITS: [u16; 11] = [30, 40, 50, 60, 75, 90, 100, 120, 144, 165, 240];
     /// Lowest HUD brightness offered, percent: still readable by day.
     pub const MIN_HUD: u8 = 40;
 
@@ -166,6 +204,7 @@ impl Settings {
         self.resolution_percent = self
             .resolution_percent
             .map(|p| p.clamp(Self::MIN_RESOLUTION, 100));
+        self.fps_limit = self.fps_limit.map(|l| l.clamp(20, 1000));
         self.hud_brightness_percent = self.hud_brightness_percent.clamp(Self::MIN_HUD, 100);
         for v in [
             &mut self.master_percent,
@@ -183,6 +222,8 @@ impl Settings {
         let d = Self::default();
         self.quality = d.quality;
         self.resolution_percent = d.resolution_percent;
+        self.motion_blur = d.motion_blur;
+        self.fps_limit = d.fps_limit;
         self.fullscreen = d.fullscreen;
         self.vsync = d.vsync;
         self.show_fps = d.show_fps;
@@ -244,13 +285,14 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(
             dir.join(FILE),
-            "(engine_percent: 180, hud_brightness_percent: 3, resolution_percent: Some(10))",
+            "(engine_percent: 180, hud_brightness_percent: 3, resolution_percent: Some(10), fps_limit: Some(3))",
         )
         .expect("write");
         let s = Settings::load(&dir);
         assert_eq!(s.engine_percent, 100);
         assert_eq!(s.hud_brightness_percent, Settings::MIN_HUD);
         assert_eq!(s.resolution_percent, Some(Settings::MIN_RESOLUTION));
+        assert_eq!(s.fps_limit, Some(20));
         assert!(s.vsync);
         let _ = std::fs::remove_dir_all(&dir);
     }
