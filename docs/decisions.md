@@ -620,6 +620,17 @@ Design in `docs/reference-notes/network.md`.
 - **D-303: Free flight starts about 400 m above ground at 250 m/s**, heading 326 on Sierra: over the runway, with the
   ground below 1,182 m for 30 km. The start was 1,128 m above ground, heading 302 towards the mountains.
 
+- **D-304: The game opens with an airshow set to a song the player supplies.** Requested by the project owner. Four
+  jets fly 64 beats (51 s at 75.2 BPM) over the home airfield at dusk. Poses, camera, smoke and flares are functions
+  of the song position, so it follows pauses and speed changes; it is choreography, not simulation. The bank
+  comes from the lift each path needs, so turns, barrel rolls and crossings look flown. "Airshow" in the hangar plays it again, which replaces the menu item of D-170. `--show-beat` draws one beat for screenshots.
+- **D-305: Sortie does not start without that song.** Requested by the project owner. The recording cannot be shipped
+  (D-169), so a page names it and its folder, and the game goes on once the file is there. Runs with `--frames`,
+  `--bench` or `--show-beat` do not need it, so tests and CI work without it. Without a sound device the show runs
+  silently, but the file is still needed.
+- **D-306: The logo in the game is worked out from the README's SVG.** It is turned into pixels once per size and drawn
+  with the overlay's rectangles, which needs no texture, shader or crate.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

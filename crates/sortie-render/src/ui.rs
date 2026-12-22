@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas};
 use crate::overlay::Overlay;
-use crate::ui_overlay::{Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
+use crate::ui_overlay::{Letterbox, Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
 
 /// Colours of one card style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -979,6 +979,30 @@ pub fn draw_toast(p: &mut Painter<'_>, width: u32, text: &str) {
         ink,
         text,
     );
+}
+
+/// Draws cinema bars, and the fade over everything.
+pub fn draw_letterbox(p: &mut Painter<'_>, width: u32, height: u32, l: &Letterbox) {
+    let (w, h) = (width as f32, height as f32);
+    let bar = (h * l.bar).round();
+    let black = Rgba8([0, 0, 0, 255]);
+    p.overlay.rect(0.0, 0.0, w, bar, black);
+    p.overlay.rect(0.0, h - bar, w, bar, black);
+    if let Some(hint) = &l.hint {
+        let r = Rect::new(0.0, h - bar, w - 6.0 * p.m.unit, bar);
+        let size = p.m.small;
+        p.label_right(r, Face::Ui, size, Rgba8([150, 150, 150, 255]), hint);
+    }
+    let alpha = (l.logo.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if alpha > 0 {
+        let size = (h * 0.2).min(w * 0.18).round() as u32;
+        let white = Rgba8([255, 255, 255, alpha]);
+        p.overlay.logo(w * 0.5, h * 0.19, size, white);
+    }
+    let fade = (l.fade.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if fade > 0 {
+        p.overlay.rect(0.0, 0.0, w, h, Rgba8([0, 0, 0, fade]));
+    }
 }
 
 /// Draws the frame rate at the bottom centre, clear of cards and the HUD.

@@ -534,3 +534,15 @@ Potato, 1280x720, llvmpipe. Counts only. Limits: 150 draws, 150,000 triangles, 1
 | Mission 02 | 64 | 129,296 | 76.1 |
 | runway chase | 63 | 128,690 | 76.1 |
 | `aircraft-formation` (16 jets) | 70 | 128,167 | 63.9 |
+
+## Opening airshow, 2026-12-22
+
+Potato, 1280x720, llvmpipe. Counts only: other programs were running. Limits: 150 draws, 150,000 triangles, 128 MB of
+textures. With the full jet model the third part drew 186,679 triangles, so Potato uses the next lighter one within 250 m.
+
+| Beat | Draws | Triangles | Textures MB |
+|---|---|---|---|
+| 20.5, barrel rolls | 52 | 117,513 | 76.1 |
+| 35.75, crossing | 55 | 124,481 | 76.1 |
+| 40.3, opposite rolls | 50 | 122,419 | 76.1 |
+| 45, third turn | 49 | 120,343 | 76.1 |

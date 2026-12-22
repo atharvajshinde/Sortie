@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState};
@@ -25,10 +25,11 @@ use crate::hangar::{Hangar, ModelSize, dance_roll_rad, ease_roll};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
-use crate::menu::{self, Command, FlightInfo, MACARENA, Menu, MenuData, Page};
+use crate::menu::{self, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
-use crate::session::FlightSession;
+use crate::session::{FlightSession, sky_palette};
 use crate::settings::{LastFlight, Settings};
+use crate::show::{Show, Song, Stage};
 
 /// A flight to start, once its map is loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +50,29 @@ struct Flight {
     logged: bool,
 }
 
+/// The airshow in progress.
+struct Airshow {
+    show: Show,
+    /// Page to show when it ends.
+    back_to: Page,
+    /// Track it is flown to, and whether that has been started.
+    track: Option<usize>,
+    started: bool,
+    sun_dir: [f32; 3],
+    haze: f32,
+}
+
+/// What waits for its map.
+#[derive(Debug, Clone, Copy)]
+enum Next {
+    Launch(Launch),
+    /// The airshow to this track, and the page to show after it.
+    Show(usize, Page),
+}
+
 /// Where a launch has got to.
 struct Pending {
-    launch: Launch,
+    next: Next,
     /// The loading card has been on screen.
     shown: bool,
 }
@@ -90,6 +111,10 @@ pub struct Game {
     terrain: Option<(usize, Terrain)>,
     flight: Option<Flight>,
     pending: Option<Pending>,
+    airshow: Option<Airshow>,
+    /// Seconds until the music folder is read again, while the song the game
+    /// needs is missing.
+    song_wait_s: Option<f64>,
     free_cam: FreeCamera,
     dance_roll: f64,
     /// Seconds since launch, for the jet preview.
@@ -149,6 +174,8 @@ impl Game {
             terrain: None,
             flight: None,
             pending: None,
+            airshow: None,
+            song_wait_s: None,
             free_cam: FreeCamera::default_start(),
             dance_roll: 0.0,
             time_s: 0.0,
@@ -173,13 +200,7 @@ impl Game {
     pub fn start(&mut self, launch: Launch, renderer: &mut Renderer) -> Result<(), AppError> {
         self.log_flight();
         let map = self.map_of(launch).ok_or(AppError::MissingDataDir)?;
-        if self.terrain.as_ref().map(|(i, _)| *i) != Some(map) {
-            self.terrain = None;
-            self.flight = None;
-            let t = Terrain::load(&self.maps[map].dir)?;
-            renderer.load_terrain(&t, self.tier)?;
-            self.terrain = Some((map, t));
-        }
+        self.load_map(map, renderer)?;
         let Some((_, terrain)) = &self.terrain else {
             return Err(AppError::MissingDataDir);
         };
@@ -240,6 +261,165 @@ impl Game {
         Ok(())
     }
 
+    fn load_map(&mut self, map: usize, renderer: &mut Renderer) -> Result<(), AppError> {
+        if self.terrain.as_ref().map(|(i, _)| *i) != Some(map) {
+            self.terrain = None;
+            self.flight = None;
+            let t = Terrain::load(&self.maps[map].dir)?;
+            renderer.load_terrain(&t, self.tier)?;
+            self.terrain = Some((map, t));
+        }
+        Ok(())
+    }
+
+    fn home_map(&self) -> Option<usize> {
+        self.maps.iter().position(|m| m.id == HOME_MAP)
+    }
+
+    /// Starts the airshow over the home airfield. `track` starts with it;
+    /// `frozen` stays on one beat instead.
+    pub fn start_show(
+        &mut self,
+        track: Option<usize>,
+        frozen: Option<f64>,
+        renderer: &mut Renderer,
+    ) -> Result<(), AppError> {
+        let map = self.home_map().ok_or(AppError::MissingDataDir)?;
+        self.load_map(map, renderer)?;
+        let Some((_, terrain)) = &self.terrain else {
+            return Err(AppError::MissingDataDir);
+        };
+        let centre = terrain.desc.airfields.first().map_or(DVec3::ZERO, |a| {
+            DVec3::new(a.center_x_m, a.elevation_m, a.center_z_m)
+        });
+        let sky = SkyState::load(&self.data_dir, self.sky.as_deref().unwrap_or(SHOW_SKY))?;
+        let sun = sky.at(terrain.desc.location).sun(0.0);
+        self.airshow = Some(Airshow {
+            show: Show::new(centre, frozen),
+            back_to: Page::Hangar,
+            track,
+            started: false,
+            sun_dir: sortie_render::camera::direction(
+                sun.azimuth_rad as f32,
+                sun.elevation_rad as f32,
+            ),
+            haze: sky.haze as f32,
+        });
+        tracing::info!("airshow started");
+        self.menu.close();
+        Ok(())
+    }
+
+    /// Ends the airshow, if there is one, and goes back to the menu.
+    pub fn skip_show(&mut self) -> bool {
+        let Some(a) = self.airshow.take() else {
+            return false;
+        };
+        tracing::info!("airshow ended");
+        self.menu.show(Page::Main);
+        if a.back_to != Page::Main {
+            self.menu.open(a.back_to);
+        }
+        true
+    }
+
+    /// The game does not run without its song: asks for it if it is missing.
+    /// Otherwise starts the opening, if `opening` and no flight is on.
+    /// Returns true if the opening will play now or once the song is there.
+    pub fn require_song(&mut self, music: &mut MusicPlayer, opening: bool) -> bool {
+        let opening = opening && self.flight.is_none();
+        match music.find(DANCE_TRACK) {
+            Some(track) if opening => self.open_with_show(track),
+            Some(_) => {}
+            None => {
+                tracing::info!("the opening song is missing");
+                music.create_dir();
+                self.menu.show(Page::NeedSong);
+                self.song_wait_s = Some(SONG_LOOK_S);
+            }
+        }
+        opening
+    }
+
+    fn open_with_show(&mut self, track: usize) {
+        if let Some(map) = self.home_map() {
+            self.menu.show(Page::Main);
+            self.load_behind_card(Next::Show(track, Page::Main), map);
+        }
+    }
+
+    /// Looks for the missing song now and then, and goes on once it is there.
+    fn look_for_song(&mut self, music: &mut MusicPlayer, dt_s: f64) {
+        let Some(left) = &mut self.song_wait_s else {
+            return;
+        };
+        *left -= dt_s;
+        if *left <= 0.0 {
+            *left = SONG_LOOK_S;
+            music.rescan();
+        }
+        let Some(track) = music.find(DANCE_TRACK) else {
+            return;
+        };
+        self.song_wait_s = None;
+        if self.flight.is_some() {
+            self.menu.close();
+        } else {
+            self.open_with_show(track);
+        }
+    }
+
+    /// Moves the airshow on and draws it; `None` when there is none.
+    fn show_frame(&mut self, io: &mut Io<'_>, width: u32, height: u32, dt_s: f64) -> Option<Scene> {
+        let a = self.airshow.as_mut()?;
+        if let Some(track) = a.track
+            && !a.started
+            && io.audio.is_active()
+        {
+            a.started = true;
+            io.music.play(track, io.audio);
+        }
+        let song = if !io.audio.is_active() {
+            Song::Silent
+        } else if io.music.current() != a.track {
+            Song::Gone
+        } else {
+            match io.music.state() {
+                PlayState::Loading => Song::Loading,
+                PlayState::Playing => Song::Playing {
+                    position_s: io.music.status().position_s,
+                    speed: f64::from(io.music.settings.speed_percent) / 100.0,
+                },
+                PlayState::Paused => Song::Paused,
+                PlayState::Stopped => Song::Gone,
+            }
+        };
+        if !a.show.advance(song, dt_s) {
+            self.skip_show();
+            return None;
+        }
+        let (a, (_, terrain)) = (self.airshow.as_ref()?, self.terrain.as_ref()?);
+        let stage = Stage {
+            palette: sky_palette(terrain, a.haze),
+            sun_dir: a.sun_dir,
+            tier: self.tier,
+            ground_m: &|x, z| terrain.height_at(x, z),
+        };
+        let mut scene = a.show.scene(&stage, width, height);
+        scene.ui_overlay = Some(UiOverlay {
+            letterbox: Some(a.show.letterbox()),
+            ..UiOverlay::default()
+        });
+        io.audio.update(
+            &AudioFrameInput {
+                paused: true,
+                ..AudioFrameInput::default()
+            },
+            dt_s as f32,
+        );
+        Some(scene)
+    }
+
     /// Scripted dogfight for screenshots.
     pub fn setup_combat_demo(&mut self) {
         if let Some(f) = &mut self.flight {
@@ -279,20 +459,30 @@ impl Game {
         if self.terrain.as_ref().map(|(i, _)| *i) == Some(map) {
             return self.start(launch, renderer);
         }
+        self.load_behind_card(Next::Launch(launch), map);
+        Ok(())
+    }
+
+    fn load_behind_card(&mut self, next: Next, map: usize) {
         let id = self.maps[map].id.clone();
         self.menu.select_map(&self.maps, &id);
         self.menu.open(Page::Loading);
-        self.pending = Some(Pending {
-            launch,
-            shown: false,
-        });
-        Ok(())
+        self.pending = Some(Pending { next, shown: false });
     }
 
     /// Loads a requested map once the player has seen the loading card.
     pub fn start_pending(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
         match self.pending.take() {
-            Some(p) if p.shown => self.start(p.launch, renderer),
+            Some(p) if p.shown => match p.next {
+                Next::Launch(l) => self.start(l, renderer),
+                Next::Show(track, back_to) => {
+                    self.start_show(Some(track), None, renderer)?;
+                    if let Some(a) = &mut self.airshow {
+                        a.back_to = back_to;
+                    }
+                    Ok(())
+                }
+            },
             Some(p) => {
                 self.pending = Some(Pending { shown: true, ..p });
                 Ok(())
@@ -437,6 +627,15 @@ impl Game {
             Command::StartFree { map, runway } => {
                 self.request(Launch::Free { map, runway }, renderer)?;
             }
+            Command::Show(track) => {
+                if let Some(map) = self.home_map() {
+                    if self.terrain.as_ref().map(|(i, _)| *i) == Some(map) {
+                        self.start_show(Some(track), None, renderer)?;
+                    } else {
+                        self.load_behind_card(Next::Show(track, Page::Hangar), map);
+                    }
+                }
+            }
             Command::FlyAgain => {
                 if let Some(l) = self.last_launch() {
                     self.request(l, renderer)?;
@@ -493,6 +692,9 @@ impl Game {
         dt_s: f64,
         demo_frame: Option<u64>,
     ) {
+        if self.airshow.is_some() {
+            return;
+        }
         let pressed = |b| actions.just_pressed(b);
         if pressed(ButtonAction::Pause) {
             self.menu.show(Page::Pause);
@@ -570,16 +772,21 @@ impl Game {
         fps: Option<u32>,
     ) -> Scene {
         self.time_s += dt_s;
+        self.look_for_song(io.music, dt_s);
         let night = self.settings.night_cards;
-        let menu_open = self.menu.is_open();
         io.audio.set_levels(self.settings.audio_levels());
         let dance = io
             .music
-            .find(MACARENA)
+            .find(DANCE_TRACK)
             .filter(|m| io.music.current() == Some(*m) && io.music.state() == PlayState::Playing);
         let roll = dance.map_or(0.0, |_| dance_roll_rad(io.music.status().position_s));
         self.dance_roll = ease_roll(self.dance_roll, roll, dt_s);
+        if let Some(scene) = self.show_frame(io, width, height, dt_s) {
+            return scene;
+        }
 
+        // After the show, which opens the menu when it ends.
+        let menu_open = self.menu.is_open();
         let mut ui = UiOverlay {
             night,
             fps: fps.filter(|_| self.settings.show_fps),
@@ -653,6 +860,10 @@ impl Game {
 
 /// Map used for the first free flight and by the command line.
 const HOME_MAP: &str = "sierra";
+/// Sky of the airshow.
+const SHOW_SKY: &str = "dusk";
+/// Seconds between looks into the music folder for the missing song.
+const SONG_LOOK_S: f64 = 1.0;
 
 /// Cockpit switches that act when pressed.
 fn apply_switches(fl: &mut FlightSession, actions: &ActionFrame) {
@@ -711,5 +922,91 @@ fn objective_card(update: &MissionUpdate, hints: bool) -> UiBanner {
             Vec::new()
         },
         accent: update.outcome != MissionOutcome::Active,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game() -> Game {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let bundle = sortie_assets::load_external_bundle(
+            &data.join("aircraft/f16c"),
+            "f16c",
+            sortie_assets::AircraftAssetTier::Potato,
+        )
+        .expect("jet");
+        let opts = Options {
+            frames: Some(1),
+            ..Options::default()
+        };
+        Game::new(
+            &opts,
+            Settings::default(),
+            std::env::temp_dir().join("sortie-no-such-folder"),
+            &data,
+            QualityTier::Potato,
+            ModelSize::measure(&bundle),
+            Vec3::ZERO,
+        )
+        .expect("game")
+    }
+
+    #[test]
+    fn it_waits_for_the_song_and_then_opens_with_it() {
+        let dir = std::env::temp_dir().join(format!("sortie-song-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut music = MusicPlayer::new(&dir, 1);
+        let mut g = game();
+        assert!(g.require_song(&mut music, true));
+        assert_eq!(g.menu.page(), Some(Page::NeedSong));
+        g.look_for_song(&mut music, 5.0);
+        assert_eq!(g.menu.page(), Some(Page::NeedSong), "still missing");
+
+        std::fs::write(dir.join("music").join("My Macarena.mp3"), b"").expect("file");
+        g.look_for_song(&mut music, 5.0);
+        assert_eq!(g.menu.page(), Some(Page::Loading));
+        assert!(matches!(
+            g.pending,
+            Some(Pending {
+                next: Next::Show(0, Page::Main),
+                ..
+            })
+        ));
+
+        let mut g = game();
+        assert!(!g.require_song(&mut music, false), "asked for another page");
+        assert!(!g.menu.is_open() && g.pending.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_airshow_can_be_skipped_at_any_beat() {
+        let mut game = game();
+        assert!(!game.skip_show(), "nothing to skip");
+        for beat in 0..64 {
+            game.menu.close();
+            game.airshow = Some(Airshow {
+                show: Show::new(DVec3::ZERO, Some(f64::from(beat))),
+                back_to: if beat % 2 == 0 {
+                    Page::Hangar
+                } else {
+                    Page::Main
+                },
+                track: None,
+                started: false,
+                sun_dir: [0.0, 1.0, 0.0],
+                haze: 1.0,
+            });
+            assert!(game.skip_show());
+            assert!(game.airshow.is_none());
+            let page = if beat % 2 == 0 {
+                Page::Hangar
+            } else {
+                Page::Main
+            };
+            assert_eq!(game.menu.page(), Some(page), "beat {beat}");
+        }
     }
 }

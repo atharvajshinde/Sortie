@@ -110,6 +110,9 @@ Medium sits between them. The counts are for the chase scene, measured on 22 Dec
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
+Sortie opens with a song that it cannot include, and does not start without it. The first start says which one it is and
+which folder your own copy goes in.
+
 <details open>
 <summary><b>Arch and derivatives</b></summary>
 
@@ -181,8 +184,6 @@ Sortie ships no music, but it plays yours. Put WAV or MP3 files in this folder, 
 In flight, `P` plays or pauses, and `,` and `.` change track. The player has volume, speed (50 to 150%), shuffle and
 repeat. Music gets quieter while a warning or missile tone sounds. A track can be up to 20 minutes long and uses about
 10 MB of memory per minute.
-
-If a file has "Macarena" in its name, the main menu gets an item that plays it, and the jet behind the menu dances along.
 
 </details>
 

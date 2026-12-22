@@ -15,6 +15,7 @@ use sortie_gl::{
 
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas, UvRect};
+use crate::logo::Logo;
 use crate::shaders;
 
 const ATTR_POSITION: u32 = 0;
@@ -47,6 +48,7 @@ pub struct Overlay {
     vertices: Vec<u8>,
     vertex_count: usize,
     opacity: f32,
+    logo: Option<Logo>,
 }
 
 /// Errors creating the overlay.
@@ -130,6 +132,7 @@ impl Overlay {
             vertices: Vec::with_capacity(STRIDE * 6 * 2048),
             vertex_count: 0,
             opacity: 1.0,
+            logo: None,
         })
     }
 
@@ -160,6 +163,28 @@ impl Overlay {
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba8) {
         let uv = self.font.solid_uv();
         self.quad(x, y, w, h, uv, color, GLYPH_EDGE);
+    }
+
+    /// Queues the logo in one colour, `height` pixels high, centred on `x`.
+    pub fn logo(&mut self, x: f32, y: f32, height: u32, color: Rgba8) {
+        // Kept between frames: working it out takes far longer than drawing.
+        let logo = match self.logo.take() {
+            Some(l) if l.height == height => l,
+            _ => Logo::new(height),
+        };
+        let left = (x - logo.width as f32 * 0.5).round();
+        let [r, g, b, a] = color.0;
+        for run in &logo.runs {
+            let alpha = (u32::from(a) * u32::from(run.alpha) / 255) as u8;
+            self.rect(
+                left + run.x as f32,
+                y.round() + run.y as f32,
+                run.width as f32,
+                1.0,
+                Rgba8([r, g, b, alpha]),
+            );
+        }
+        self.logo = Some(logo);
     }
 
     /// Queues a rectangle outline of thickness `t` drawn inside the bounds.

@@ -25,7 +25,7 @@ pub(super) struct Content {
 }
 
 /// Name that gives a track its own row in the hangar.
-pub const MACARENA: &str = "macarena";
+pub const DANCE_TRACK: &str = "macarena";
 
 fn row(item: UiItem, act: Act, help: &str) -> Row {
     Row {
@@ -139,6 +139,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::Credits => "Credits",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
+        Page::NeedSong => "One song is missing",
         Page::Pause => "Paused",
         Page::Objectives => "Objectives",
         Page::Debrief => "Debrief",
@@ -150,7 +151,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
 /// Card shape of a page.
 pub(super) fn place(page: Page) -> Place {
     match page {
-        Page::Pause | Page::Debrief => Place::Centre,
+        Page::Pause | Page::Debrief | Page::NeedSong => Place::Centre,
         Page::Graphics
         | Page::Sound
         | Page::Music
@@ -211,6 +212,7 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "debrief" => vec![P::Debrief],
         "debrief/details" => vec![P::Debrief, P::DebriefDetails],
         "loading" => vec![P::Loading],
+        "need-song" => vec![P::NeedSong],
         _ => return None,
     };
     Some(pages)
@@ -274,6 +276,7 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
             action("Quit to desktop", Act::Do(Command::Quit), ""),
         ],
         Page::Loading => vec![text("Reading the map and building the ground.")],
+        Page::NeedSong => need_song(d),
         Page::Pause => {
             tag = d
                 .flight
@@ -534,6 +537,21 @@ fn load_rows(d: &MenuData<'_>) -> Vec<Row> {
     rows
 }
 
+fn need_song(d: &MenuData<'_>) -> Vec<Row> {
+    vec![
+        text("Sortie opens with \"Macarena\" and does not start without it."),
+        text(
+            "The song is not included, because the recording is not ours to give away. Put your \
+             own copy, MP3 or WAV, in the folder below. Its file name must contain the title. \
+             A slowed and reverb version fits the scene best.",
+        ),
+        text(d.music.dir().display().to_string()),
+        text("The game goes on by itself once the file is there."),
+        action("Look again", Act::Music(MusicRow::Rescan), ""),
+        action("Quit to desktop", Act::Do(Command::Quit), ""),
+    ]
+}
+
 fn hangar(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = vec![
         link(
@@ -557,12 +575,14 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
             "Close everything and turn the jet back.",
         ),
     ];
-    if let Some(track) = d.music.find(MACARENA) {
-        let dancing = d.music.current() == Some(track) && d.music.state() == PlayState::Playing;
+    // Not over a flight, whose map it could unload.
+    if let Some(track) = d.music.find(DANCE_TRACK)
+        && d.flight.is_none()
+    {
         rows.push(action(
-            if dancing { "Stop dancing" } else { "Macarena" },
-            Act::Music(MusicRow::Dance(track)),
-            "Play the Macarena from your music folder. The jet dances along.",
+            "Airshow",
+            Act::Do(Command::Show(track)),
+            "Watch the opening again.",
         ));
     }
     rows

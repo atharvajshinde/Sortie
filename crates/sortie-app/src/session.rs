@@ -194,15 +194,6 @@ impl FlightSession {
         direction(sun.azimuth_rad as f32, sun.elevation_rad as f32)
     }
 
-    fn sky_palette(&self, terrain: &Terrain) -> SkyPalette {
-        let mut palette = match terrain.desc.sky {
-            SkyPreset::Temperate => SkyPalette::temperate(),
-            SkyPreset::HighDesert => SkyPalette::sierra(),
-        };
-        palette.haze_density_per_m *= self.haze;
-        palette
-    }
-
     /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
     /// The bandit spawns with 0 flares so the player's real AIM-9 achieves a genuine proximity-fuze kill.
     pub fn setup_combat_demo(&mut self) {
@@ -544,7 +535,7 @@ impl FlightSession {
     ) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = self.sun_dir();
-        let palette = self.sky_palette(terrain);
+        let palette = sky_palette(terrain, self.haze);
 
         let blend = self.blend();
         let player = self.world.player();
@@ -980,6 +971,16 @@ impl WheelRoll {
         }
         self.travel_m = (self.travel_m + self.speed_mps * dt_s) % Self::WRAP_M;
     }
+}
+
+/// Colours of the air over a map; `haze` is against what is usual there.
+pub fn sky_palette(terrain: &Terrain, haze: f32) -> SkyPalette {
+    let mut palette = match terrain.desc.sky {
+        SkyPreset::Temperate => SkyPalette::temperate(),
+        SkyPreset::HighDesert => SkyPalette::sierra(),
+    };
+    palette.haze_density_per_m *= haze;
+    palette
 }
 
 /// Converts simulation animation angles into renderer animation values, with

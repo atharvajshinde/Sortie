@@ -173,6 +173,10 @@ fn open_game(
         size,
         eye,
     )?;
+    if let Some(beat) = opts.show_beat {
+        game.start_show(None, Some(beat), renderer)?;
+        return Ok(game);
+    }
     let page = opts.open_screen.as_deref();
     let over_flight = page.is_some_and(|p| p.starts_with("pause") || p.starts_with("debrief"));
     let direct = opts.runway
@@ -274,7 +278,17 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         AudioEngine::silent()
     };
     let mut music = MusicPlayer::new(&user_config_dir(), shuffle_seed());
-    if music.settings.play_at_launch && audio.is_active() && !music.tracks().is_empty() {
+    // Fixed-length runs are for tests and screenshots, which have no music.
+    let mut opening = false;
+    if interactive
+        && !opts.bench
+        && opts.show_beat.is_none()
+        && let Mode::Game(g) = &mut mode
+    {
+        opening = g.require_song(&mut music, opts.open_screen.is_none());
+    }
+    if !opening && music.settings.play_at_launch && audio.is_active() && !music.tracks().is_empty()
+    {
         music.toggle(&mut audio);
     }
 
@@ -299,6 +313,21 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         };
         for event in event_pump.poll_iter() {
             input_hub.handle_event(&event);
+            let skips = match &event {
+                Event::KeyDown {
+                    keycode, repeat, ..
+                } => !repeat && *keycode != Some(Keycode::F3),
+                Event::MouseButtonDown { .. }
+                | Event::JoyButtonDown { .. }
+                | Event::ControllerButtonDown { .. } => true,
+                _ => false,
+            };
+            if skips
+                && let Mode::Game(g) = &mut mode
+                && g.skip_show()
+            {
+                continue;
+            }
             if menu_open && !capturing {
                 inputs.extend(pointer.handle(renderer.ui_font(), &event));
             }

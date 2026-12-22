@@ -559,9 +559,9 @@ mod tests {
 
     #[test]
     fn find_ignores_case() {
-        let dir = library("find", &["Other.wav", "MACARENA (slowed).wav"]);
+        let dir = library("find", &["Other.wav", "SOME Song (live).wav"]);
         let p = MusicPlayer::new(&dir, 1);
-        assert_eq!(p.find("Macarena"), Some(0));
+        assert_eq!(p.find("some song"), Some(1));
         assert_eq!(p.find("nothing"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

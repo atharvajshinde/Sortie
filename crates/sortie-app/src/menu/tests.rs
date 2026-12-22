@@ -437,3 +437,40 @@ fn every_loadout_can_be_chosen_in_the_hangar() {
     press(&mut menu, &mut f, Keycode::Left);
     assert_eq!(Some(&f.settings.loadout), seen.last());
 }
+
+#[test]
+fn the_airshow_needs_its_track_and_no_flight() {
+    let mut f = Fixture::new();
+    let has_row = |f: &mut Fixture| {
+        let mut menu = Menu::default();
+        menu.open_path("hangar");
+        let page = menu.build(&f.data()).expect("page");
+        page.items
+            .iter()
+            .any(|i| matches!(i, UiItem::Action { label, .. } if label == "Airshow"))
+    };
+    assert!(!has_row(&mut f), "no track, no row");
+
+    let dir = std::env::temp_dir().join(format!("sortie-dance-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("music")).expect("folder");
+    std::fs::write(dir.join("music").join(format!("{DANCE_TRACK} x.wav")), b"").expect("file");
+    f.music = MusicPlayer::new(&dir, 1);
+    f.music.rescan();
+    assert!(has_row(&mut f));
+    let mut menu = Menu::default();
+    menu.open_path("hangar");
+    go_to(&mut menu, &mut f, "Airshow");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::Show(0))
+    );
+
+    f.flight = Some(FlightInfo {
+        title: String::new(),
+        objective: String::new(),
+        hint: String::new(),
+        record: Entry::default(),
+    });
+    assert!(!has_row(&mut f), "not over a flight");
+    let _ = std::fs::remove_dir_all(&dir);
+}

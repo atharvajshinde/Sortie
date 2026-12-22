@@ -23,7 +23,7 @@ use crate::settings::Settings;
 
 pub use capture::BindTarget;
 use capture::Capture;
-pub use pages::MACARENA;
+pub use pages::DANCE_TRACK;
 
 /// Every page of the menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,8 @@ pub enum Page {
     Credits,
     Quit,
     Loading,
+    /// The song the game opens with is missing.
+    NeedSong,
     Pause,
     Objectives,
     Debrief,
@@ -71,6 +73,8 @@ pub enum Command {
         map: usize,
         runway: bool,
     },
+    /// The airshow to a track (index) of the player's music.
+    Show(usize),
     FlyAgain,
     Resume,
     Restart,
@@ -142,8 +146,6 @@ enum MusicRow {
     PlayAtLaunch,
     Rescan,
     Track(usize),
-    /// Plays a track by its name (the Macarena in the hangar).
-    Dance(usize),
 }
 
 /// One row of a page.
@@ -284,7 +286,7 @@ impl Menu {
                 self.open(Page::Quit);
                 None
             }
-            Page::Loading => None,
+            Page::Loading | Page::NeedSong => None,
             Page::Pause => Some(Command::Resume),
             Page::Debrief => Some(Command::LeaveFlight),
             page => {
@@ -321,7 +323,9 @@ impl Menu {
             Vec::new()
         };
         let path = match (level.page, path.len()) {
-            (Page::Main | Page::Pause | Page::Loading | Page::Debrief, _) => Vec::new(),
+            (Page::Main | Page::Pause | Page::Loading | Page::NeedSong | Page::Debrief, _) => {
+                Vec::new()
+            }
             (_, 0) => vec!["Back to flight".to_owned()],
             _ => path,
         };
@@ -363,7 +367,7 @@ impl Menu {
             keys.push(pair("+/-", "Zoom"));
         }
         match page {
-            Page::Main | Page::Loading => {}
+            Page::Main | Page::Loading | Page::NeedSong => {}
             Page::Pause => keys.push(pair("Esc", "Resume")),
             Page::Debrief => keys.push(pair("Esc", "Main menu")),
             _ => keys.push(pair("Esc", "Back")),
@@ -539,7 +543,6 @@ impl Menu {
                         | MusicRow::Previous
                         | MusicRow::Rescan
                         | MusicRow::Track(_)
-                        | MusicRow::Dance(_)
                 )
         );
         if !one_shot {
@@ -780,15 +783,6 @@ fn step_music(row: MusicRow, step: i16, wrap: bool, d: &mut MenuData<'_>) {
         MusicRow::Previous => d.music.previous(d.audio),
         MusicRow::Rescan => d.music.rescan(),
         MusicRow::Track(i) => d.music.play(i, d.audio),
-        MusicRow::Dance(i) => {
-            let playing =
-                d.music.current() == Some(i) && d.music.state() != sortie_audio::PlayState::Stopped;
-            if playing {
-                d.music.toggle(d.audio);
-            } else {
-                d.music.play(i, d.audio);
-            }
-        }
     }
 }
 

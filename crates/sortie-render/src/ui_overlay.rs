@@ -122,6 +122,19 @@ pub struct UiBanner {
     pub accent: bool,
 }
 
+/// Cinema bars and fade over a cutscene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Letterbox {
+    /// Height of each bar as a part of the screen.
+    pub bar: f32,
+    /// Blackness of the whole picture, 0 to 1.
+    pub fade: f32,
+    /// Opacity of the white logo in the upper part of the picture.
+    pub logo: f32,
+    /// Small line in the lower bar.
+    pub hint: Option<String>,
+}
+
 /// Everything drawn over the scene for one frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiOverlay {
@@ -135,11 +148,15 @@ pub struct UiOverlay {
     pub toast: Option<String>,
     /// Frame rate, when the player asked to see it.
     pub fps: Option<u32>,
+    pub letterbox: Option<Letterbox>,
 }
 
 /// Queues `ui` into the shared overlay batch.
 pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
     let mut p = crate::ui::Painter::new(overlay, width, height, ui.night);
+    if let Some(l) = &ui.letterbox {
+        crate::ui::draw_letterbox(&mut p, width, height, l);
+    }
     if let Some(sheet) = &ui.sheet {
         crate::ui::draw_sheet(&mut p, width, height, sheet);
     }

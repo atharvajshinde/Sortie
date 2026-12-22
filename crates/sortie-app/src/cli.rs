@@ -57,6 +57,8 @@ pub struct Options {
     pub loadout: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
+    /// Draw this beat of the hangar's airshow and stay on it.
+    pub show_beat: Option<f64>,
     /// 3D resolution scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
     /// `None` is dynamic in play and 1 for reproducible runs.
     pub render_scale: Option<Option<f32>>,
@@ -94,6 +96,7 @@ impl Default for Options {
             mission: None,
             loadout: None,
             combat_demo: false,
+            show_beat: None,
             render_scale: None,
             motion_blur: None,
             fps_limit: None,
@@ -144,6 +147,7 @@ Options:
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
                                (only the AIM-9Ms can be fired so far)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
+  --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
@@ -307,6 +311,15 @@ where
             "--mission" => opts.mission = Some(value("--mission")?),
             "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,
+            "--show-beat" => {
+                let v = value("--show-beat")?;
+                opts.show_beat = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|b| (0.0..=crate::show::SHOW_BEATS).contains(b))
+                        .ok_or_else(|| format!("--show-beat expects 0 to 64, got `{v}`"))?,
+                );
+            }
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =

@@ -23,6 +23,7 @@ mod menu_pointer;
 mod pacer;
 mod session;
 mod settings;
+mod show;
 mod store;
 
 use std::process::ExitCode;

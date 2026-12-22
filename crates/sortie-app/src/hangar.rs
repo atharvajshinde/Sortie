@@ -13,6 +13,7 @@ use sortie_render::ui::{UiMetrics, sheet_edge};
 use sortie_render::ui_overlay::SheetMark;
 
 use crate::session::project_world_to_uv;
+use crate::show::SONG_BPM;
 
 /// Parts of the jet that the model can move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -534,16 +535,13 @@ fn studio_light() -> SkyPalette {
     }
 }
 
-/// Beat of the slowed Macarena, measured from the recording it was made for.
-/// Other versions still dance, only not on the beat.
-const DANCE_BPM: f64 = 75.2;
 /// How far the jet rocks to each side.
 const DANCE_SWAY_RAD: f64 = 0.4;
 
 /// Roll of the dancing jet at `song_s` into the song: twelve beats rocking
 /// side to side, then a full roll over four.
 pub fn dance_roll_rad(song_s: f64) -> f64 {
-    let beat = (song_s * DANCE_BPM / 60.0).rem_euclid(16.0);
+    let beat = (song_s * SONG_BPM / 60.0).rem_euclid(16.0);
     if beat < 12.0 {
         let ease = beat.min(12.0 - beat).min(1.0);
         (beat * std::f64::consts::PI).sin() * DANCE_SWAY_RAD * ease
