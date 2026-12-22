@@ -23,7 +23,10 @@ use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
 use crate::menu_pointer::{MenuInput, MenuPointer};
-use crate::menu_ui::{MenuAction, MenuScreen, MenuUi, build_objective_banner};
+use crate::menu_ui::{
+    MenuAction, MenuScreen, MenuUi, build_objective_banner, leaving_area_return_heading_deg,
+    with_leaving_area_banner,
+};
 use crate::rebind_ui::RebindUi;
 use crate::session::FlightSession;
 
@@ -358,7 +361,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
 
                     if fl.camera.mode == CameraMode::FreeFly {
                         let keys = event_pump.keyboard_state();
-                        let ground_y = t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
+                        let ground_y = t.height_at(free_cam.pos_m.x, free_cam.pos_m.z);
                         free_cam.update(&keys, dt_s, ground_y);
                     } else {
                         fl.apply_action_frame(&actions, t);
@@ -400,9 +403,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     free_cam_override = true;
                 }
                 if free_cam_override {
-                    let ground_y = terrain.as_ref().map_or(1160.0, |t| {
-                        t.heightfield.height_at(free_cam.pos_m.x, free_cam.pos_m.z)
-                    });
+                    let ground_y = terrain
+                        .as_ref()
+                        .map_or(1160.0, |t| t.height_at(free_cam.pos_m.x, free_cam.pos_m.z));
                     free_cam.update(&keys, dt_s, ground_y);
                 }
             }
@@ -429,13 +432,22 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 fl.mission_update(),
                 &fl.world,
             );
-            let banner = if menu_ui.screen == MenuScreen::Playing
+            let objective_banner = if menu_ui.screen == MenuScreen::Playing
                 && let (Some(title), Some(upd)) = (fl.mission_title(), fl.mission_update())
             {
                 Some(build_objective_banner(title, upd))
             } else {
                 None
             };
+            let area_hdg = if menu_ui.screen == MenuScreen::Playing
+                && let Some(t) = terrain.as_ref()
+            {
+                let p = fl.world.player().state.render_pos_m();
+                leaving_area_return_heading_deg(p.x, p.z, t.extent_m())
+            } else {
+                None
+            };
+            let banner = with_leaving_area_banner(objective_banner, area_hdg);
             if panel.is_some() || banner.is_some() {
                 scene.ui_overlay = Some(UiOverlay { panel, banner });
             }
