@@ -11,6 +11,7 @@ mod bench;
 mod cameras;
 mod campaign;
 mod cli;
+mod crash;
 mod drawn;
 mod effects_sim;
 mod film;
@@ -63,7 +64,7 @@ pub(crate) enum AppError {
     Script(#[from] sortie_script::ScriptError),
     #[error(transparent)]
     Sky(#[from] sortie_core::sky_state::SkyStateError),
-    #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
+    #[error("the game's data folder was not found; keep it beside the program, or set SORTIE_DATA")]
     MissingDataDir,
 }
 
@@ -89,11 +90,14 @@ fn main() -> ExitCode {
     if let Err(e) = sortie_core::logging::init() {
         eprintln!("sortie: {e}");
     }
-    match app_loop::run(&opts) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            tracing::error!("{e}");
-            ExitCode::FAILURE
-        }
+    let Err(failure) = crash::guard(|| app_loop::run(&opts)) else {
+        return ExitCode::SUCCESS;
+    };
+    tracing::error!("{}", failure.reason);
+    // Runs of a fixed length are checks, with nobody there to close a window.
+    if opts.frames.is_none() {
+        let report = failure.write(&app_loop::user_config_dir());
+        failure.show(report.as_deref());
     }
+    ExitCode::FAILURE
 }

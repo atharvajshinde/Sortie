@@ -586,7 +586,7 @@ impl FpsCounter {
 }
 
 /// Folder holding the user's settings and music.
-fn user_config_dir() -> PathBuf {
+pub(crate) fn user_config_dir() -> PathBuf {
     InputConfig::user_config_path()
         .parent()
         .map(Path::to_path_buf)

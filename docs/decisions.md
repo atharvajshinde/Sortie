@@ -860,3 +860,9 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-431: Aircraft to protect fly straight to their goal at 165 m/s and do not defend themselves.** They are damaged jets
   in the story, so no new model is needed and the player knows what they will do. The computer pilot won the mission 8 of
   8 times and lost one of the two jets each time.
+
+## When the game cannot go on (2026-12-22)
+
+- **D-432: An error or a crash opens a system message window and writes `crash.txt`** beside the settings. Started from a
+  desktop menu there is no terminal to read. The file holds the version, the system type, the reason and the call stack,
+  and is never sent anywhere. Runs with `--frames` do neither, because nobody is there to close the window.
