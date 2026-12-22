@@ -15,14 +15,20 @@
 #![forbid(unsafe_code)]
 
 pub mod aero;
+pub mod ai;
 pub mod aircraft;
 pub mod animation;
 pub mod atmosphere;
+pub mod combat;
+pub mod damage;
 pub mod fbw;
 pub mod flight_test;
 pub mod frames;
 pub mod gear;
+pub mod gun;
+pub mod missile;
 pub mod propulsion;
+pub mod sensors;
 pub mod table;
 
 use std::path::PathBuf;

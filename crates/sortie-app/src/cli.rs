@@ -32,6 +32,16 @@ pub struct Options {
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
     pub free_fly: bool,
+    /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
+    pub camera: Option<String>,
+    /// Open the Controls & Calibration overlay immediately on launch.
+    pub open_controls: bool,
+    /// Open the Start Menu overlay immediately on launch (for interactive or screenshot use).
+    pub open_menu: bool,
+    /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
+    pub mission: Option<String>,
+    /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
+    pub combat_demo: bool,
 }
 
 impl Default for Options {
@@ -51,6 +61,11 @@ impl Default for Options {
             no_profiler: false,
             time_s: None,
             free_fly: false,
+            camera: None,
+            open_controls: false,
+            open_menu: false,
+            mission: None,
+            combat_demo: false,
         }
     }
 }
@@ -83,6 +98,11 @@ Options:
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
+  --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
+  --open-controls              Open the controls rebinding screen on launch
+  --open-menu                  Open the mission start menu on launch
+  --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
+  --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --no-profiler                Start with the profiler panel hidden
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
@@ -142,6 +162,17 @@ where
             "--bench" => opts.bench = true,
             "--no-profiler" => opts.no_profiler = true,
             "--free-fly" => opts.free_fly = true,
+            "--camera" => {
+                let v = value("--camera")?;
+                match v.as_str() {
+                    "cockpit" | "chase" | "flyby" | "padlock" | "free" => opts.camera = Some(v),
+                    other => return Err(format!("unknown --camera value `{other}`")),
+                }
+            }
+            "--open-controls" => opts.open_controls = true,
+            "--open-menu" => opts.open_menu = true,
+            "--mission" => opts.mission = Some(value("--mission")?),
+            "--combat-demo" => opts.combat_demo = true,
             "--scene" => {
                 let v = value("--scene")?;
                 opts.scene =

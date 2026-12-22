@@ -12,9 +12,11 @@ use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitIn
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
+use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::sky::{SkyPalette, SkyView};
+use crate::ui_overlay::UiOverlay;
 
 /// Everything the renderer needs for one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +39,10 @@ pub struct Scene {
     pub cockpit: Option<CockpitInstance>,
     /// Optional fighter Head-Up Display telemetry (external/chase views).
     pub hud: Option<HudState>,
+    /// Batched 3D combat & flight effects (tracers, smoke, flares, explosions, contrails).
+    pub effects: EffectScene,
+    /// Optional modal menu, controls rebinding panel, or objective banner.
+    pub ui_overlay: Option<UiOverlay>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
     pub time_s: f32,
 }
@@ -150,6 +156,8 @@ impl TestScene {
                 aircraft: Vec::new(),
                 cockpit: None,
                 hud: None,
+                effects: EffectScene::default(),
+                ui_overlay: None,
                 time_s,
             },
             Self::LitMesh => {
@@ -178,6 +186,8 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -207,6 +217,8 @@ impl TestScene {
                     aircraft: Vec::new(),
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -281,7 +293,10 @@ impl TestScene {
                         vertical_fov_rad: 50f32.to_radians(),
                         camera_label: "CHASE",
                         show_help: false,
+                        ..HudState::default()
                     }),
+                    effects: EffectScene::default(),
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -319,6 +334,7 @@ impl TestScene {
                     vertical_fov_rad: fov,
                     camera_label: "COCKPIT",
                     show_help: false,
+                    ..HudState::default()
                 };
                 Scene {
                     view: SkyView {
@@ -355,6 +371,8 @@ impl TestScene {
                         },
                     }),
                     hud: None,
+                    effects: EffectScene::default(),
+                    ui_overlay: None,
                     time_s,
                 }
             }
@@ -436,6 +454,8 @@ impl TestScene {
                     aircraft,
                     cockpit: None,
                     hud: None,
+                    effects: EffectScene::default(),
+                    ui_overlay: None,
                     time_s,
                 }
             }

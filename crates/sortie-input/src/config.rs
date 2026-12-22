@@ -1,0 +1,727 @@
+//! Serializable input binding configuration and persistence in user config dir.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::actions::{AxisAction, ButtonAction};
+use crate::calibration::AxisCalibration;
+
+/// Current on-disk schema version for `controls.ron`.
+pub const CONFIG_VERSION: u32 = 1;
+
+/// Errors returned while loading or saving control bindings.
+#[derive(Debug, thiserror::Error)]
+pub enum InputConfigError {
+    /// File read/write error.
+    #[error("I/O error on `{path}`: {source}")]
+    Io {
+        /// File path.
+        path: PathBuf,
+        /// Underlying OS error.
+        source: std::io::Error,
+    },
+    /// RON serialization or parsing failure.
+    #[error("failed to parse or encode `{path}`: {message}")]
+    Format {
+        /// File path.
+        path: PathBuf,
+        /// Error text.
+        message: String,
+    },
+}
+
+/// Which physical joystick/HOTAS device a binding targets.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum DeviceMatch {
+    /// Any connected joystick (great for single-stick setups).
+    #[default]
+    Any,
+    /// Match a specific device by substring of its SDL name (e.g. `"Thrustmaster"`).
+    NameContains(String),
+}
+
+impl DeviceMatch {
+    /// True if this matcher accepts a joystick named `device_name`.
+    pub fn matches(&self, device_name: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::NameContains(pat) => device_name
+                .to_ascii_lowercase()
+                .contains(&pat.to_ascii_lowercase()),
+        }
+    }
+}
+
+/// Mouse movement / scroll axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MouseAxisKind {
+    /// Horizontal mouse delta.
+    X,
+    /// Vertical mouse delta.
+    Y,
+    /// Mouse scroll wheel.
+    Wheel,
+}
+
+/// POV hat cardinal direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HatDir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Standard SDL GameController axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GamepadAxisKind {
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    TriggerLeft,
+    TriggerRight,
+}
+
+/// Standard SDL GameController buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GamepadButtonKind {
+    A,
+    B,
+    X,
+    Y,
+    LeftShoulder,
+    RightShoulder,
+    DPadUp,
+    DPadDown,
+    DPadLeft,
+    DPadRight,
+    Start,
+    Back,
+    LeftStick,
+    RightStick,
+}
+
+/// A single physical input source that can drive an axis or button action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BindingSource {
+    /// Keyboard scancode name (e.g. `"W"`, `"LShift"`, `"Space"`, `"F2"`).
+    Key(String),
+    /// Mouse button index (`1` = Left, `2` = Middle, `3` = Right).
+    MouseButton(u8),
+    /// Mouse motion or scroll axis with scale.
+    MouseAxis {
+        axis: MouseAxisKind,
+        sensitivity: f32,
+    },
+    /// Raw SDL joystick / HOTAS axis.
+    JoyAxis { device: DeviceMatch, axis: u8 },
+    /// Raw SDL joystick / HOTAS button.
+    JoyButton { device: DeviceMatch, button: u8 },
+    /// Raw SDL joystick POV hat direction.
+    JoyHat {
+        device: DeviceMatch,
+        hat: u8,
+        dir: HatDir,
+    },
+    /// Standard gamepad axis.
+    GamepadAxis(GamepadAxisKind),
+    /// Standard gamepad button.
+    GamepadButton(GamepadButtonKind),
+}
+
+impl BindingSource {
+    /// Compact label for menus and HUD help text.
+    pub fn display_label(&self) -> String {
+        match self {
+            Self::Key(k) => k.to_ascii_uppercase(),
+            Self::MouseButton(1) => "LMB".to_owned(),
+            Self::MouseButton(2) => "MMB".to_owned(),
+            Self::MouseButton(3) => "RMB".to_owned(),
+            Self::MouseButton(n) => format!("MB{n}"),
+            Self::MouseAxis { axis, .. } => match axis {
+                MouseAxisKind::X => "MOUSE X".to_owned(),
+                MouseAxisKind::Y => "MOUSE Y".to_owned(),
+                MouseAxisKind::Wheel => "WHEEL".to_owned(),
+            },
+            Self::JoyAxis { device, axis } => match device {
+                DeviceMatch::Any => format!("JOY AXIS {axis}"),
+                DeviceMatch::NameContains(n) => format!("{}:AX{axis}", short_dev(n)),
+            },
+            Self::JoyButton { device, button } => match device {
+                DeviceMatch::Any => format!("JOY BTN {button}"),
+                DeviceMatch::NameContains(n) => format!("{}:B{button}", short_dev(n)),
+            },
+            Self::JoyHat { hat, dir, .. } => format!("HAT{hat} {dir:?}").to_ascii_uppercase(),
+            Self::GamepadAxis(a) => format!("PAD {a:?}").to_ascii_uppercase(),
+            Self::GamepadButton(b) => format!("PAD {b:?}").to_ascii_uppercase(),
+        }
+    }
+}
+
+fn short_dev(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.len() <= 8 {
+        trimmed.to_ascii_uppercase()
+    } else {
+        trimmed[..8].to_ascii_uppercase()
+    }
+}
+
+/// Bindings and calibration for one continuous [`AxisAction`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AxisBinding {
+    /// Digital inputs that drive the positive direction (`+1`).
+    pub digital_pos: Vec<BindingSource>,
+    /// Digital inputs that drive the negative direction (`-1`).
+    pub digital_neg: Vec<BindingSource>,
+    /// Analog axes (joystick, HOTAS throttle, gamepad stick, mouse axis).
+    pub analog: Vec<BindingSource>,
+    /// Dead zone, saturation, response curve and inversion.
+    pub calibration: AxisCalibration,
+}
+
+impl AxisBinding {
+    /// Compact summary of all bound sources for the rebinding menu.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.digital_neg.is_empty() || !self.digital_pos.is_empty() {
+            let neg = self
+                .digital_neg
+                .first()
+                .map_or_else(|| "-".to_owned(), BindingSource::display_label);
+            let pos = self
+                .digital_pos
+                .first()
+                .map_or_else(|| "-".to_owned(), BindingSource::display_label);
+            parts.push(format!("{neg}/{pos}"));
+        }
+        for a in &self.analog {
+            parts.push(a.display_label());
+        }
+        if parts.is_empty() {
+            "UNBOUND".to_owned()
+        } else {
+            parts.join(" | ")
+        }
+    }
+}
+
+/// Full rebindable input configuration stored in the user's config folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputConfig {
+    /// Schema version.
+    pub version: u32,
+    /// Per-axis bindings and calibration.
+    pub axes: BTreeMap<AxisAction, AxisBinding>,
+    /// Per-button bindings (multiple sources per action are OR'd).
+    pub buttons: BTreeMap<ButtonAction, Vec<BindingSource>>,
+    /// Digital keyboard stick smoothing rate in `1/s`.
+    pub keyboard_smoothing_hz: f32,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self::default_profile()
+    }
+}
+
+impl InputConfig {
+    /// Returns the default keyboard + mouse + gamepad + joystick/HOTAS profile.
+    pub fn default_profile() -> Self {
+        let mut axes = BTreeMap::new();
+        axes.insert(
+            AxisAction::Pitch,
+            AxisBinding {
+                digital_pos: vec![
+                    BindingSource::Key("S".to_owned()),
+                    BindingSource::Key("Down".to_owned()),
+                ],
+                digital_neg: vec![
+                    BindingSource::Key("W".to_owned()),
+                    BindingSource::Key("Up".to_owned()),
+                ],
+                analog: vec![
+                    BindingSource::JoyAxis {
+                        device: DeviceMatch::Any,
+                        axis: 1,
+                    },
+                    BindingSource::GamepadAxis(GamepadAxisKind::LeftY),
+                ],
+                calibration: AxisAction::Pitch.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::Roll,
+            AxisBinding {
+                digital_pos: vec![
+                    BindingSource::Key("D".to_owned()),
+                    BindingSource::Key("Right".to_owned()),
+                ],
+                digital_neg: vec![
+                    BindingSource::Key("A".to_owned()),
+                    BindingSource::Key("Left".to_owned()),
+                ],
+                analog: vec![
+                    BindingSource::JoyAxis {
+                        device: DeviceMatch::Any,
+                        axis: 0,
+                    },
+                    BindingSource::GamepadAxis(GamepadAxisKind::LeftX),
+                ],
+                calibration: AxisAction::Roll.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::Yaw,
+            AxisBinding {
+                digital_pos: vec![BindingSource::Key("E".to_owned())],
+                digital_neg: vec![BindingSource::Key("Q".to_owned())],
+                analog: vec![
+                    BindingSource::JoyAxis {
+                        device: DeviceMatch::Any,
+                        axis: 2,
+                    },
+                    BindingSource::GamepadAxis(GamepadAxisKind::RightX),
+                ],
+                calibration: AxisAction::Yaw.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::Throttle,
+            AxisBinding {
+                digital_pos: vec![
+                    BindingSource::Key("LShift".to_owned()),
+                    BindingSource::Key("RShift".to_owned()),
+                    BindingSource::Key("Equals".to_owned()),
+                    BindingSource::GamepadButton(GamepadButtonKind::RightShoulder),
+                ],
+                digital_neg: vec![
+                    BindingSource::Key("LCtrl".to_owned()),
+                    BindingSource::Key("RCtrl".to_owned()),
+                    BindingSource::Key("Minus".to_owned()),
+                    BindingSource::GamepadButton(GamepadButtonKind::LeftShoulder),
+                ],
+                analog: vec![BindingSource::JoyAxis {
+                    device: DeviceMatch::Any,
+                    axis: 3,
+                }],
+                calibration: AxisAction::Throttle.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::WheelBrake,
+            AxisBinding {
+                digital_pos: vec![BindingSource::Key("K".to_owned())],
+                digital_neg: Vec::new(),
+                analog: vec![BindingSource::GamepadAxis(GamepadAxisKind::TriggerLeft)],
+                calibration: AxisAction::WheelBrake.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::LookYaw,
+            AxisBinding {
+                digital_pos: vec![
+                    BindingSource::Key("Kp6".to_owned()),
+                    BindingSource::JoyHat {
+                        device: DeviceMatch::Any,
+                        hat: 0,
+                        dir: HatDir::Right,
+                    },
+                ],
+                digital_neg: vec![
+                    BindingSource::Key("Kp4".to_owned()),
+                    BindingSource::JoyHat {
+                        device: DeviceMatch::Any,
+                        hat: 0,
+                        dir: HatDir::Left,
+                    },
+                ],
+                analog: vec![
+                    BindingSource::MouseAxis {
+                        axis: MouseAxisKind::X,
+                        sensitivity: 0.004,
+                    },
+                    BindingSource::GamepadAxis(GamepadAxisKind::RightX),
+                ],
+                calibration: AxisAction::LookYaw.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::LookPitch,
+            AxisBinding {
+                digital_pos: vec![
+                    BindingSource::Key("Kp8".to_owned()),
+                    BindingSource::JoyHat {
+                        device: DeviceMatch::Any,
+                        hat: 0,
+                        dir: HatDir::Up,
+                    },
+                ],
+                digital_neg: vec![
+                    BindingSource::Key("Kp2".to_owned()),
+                    BindingSource::JoyHat {
+                        device: DeviceMatch::Any,
+                        hat: 0,
+                        dir: HatDir::Down,
+                    },
+                ],
+                analog: vec![
+                    BindingSource::MouseAxis {
+                        axis: MouseAxisKind::Y,
+                        sensitivity: -0.004,
+                    },
+                    BindingSource::GamepadAxis(GamepadAxisKind::RightY),
+                ],
+                calibration: AxisAction::LookPitch.default_calibration(),
+            },
+        );
+        axes.insert(
+            AxisAction::Zoom,
+            AxisBinding {
+                digital_pos: vec![BindingSource::Key("RightBracket".to_owned())],
+                digital_neg: vec![BindingSource::Key("LeftBracket".to_owned())],
+                analog: vec![BindingSource::MouseAxis {
+                    axis: MouseAxisKind::Wheel,
+                    sensitivity: 0.25,
+                }],
+                calibration: AxisAction::Zoom.default_calibration(),
+            },
+        );
+
+        let mut buttons = BTreeMap::new();
+        let mut bind = |act: ButtonAction, srcs: Vec<BindingSource>| {
+            buttons.insert(act, srcs);
+        };
+        bind(
+            ButtonAction::FireGun,
+            vec![
+                BindingSource::Key("Space".to_owned()),
+                BindingSource::MouseButton(1),
+                BindingSource::JoyButton {
+                    device: DeviceMatch::Any,
+                    button: 0,
+                },
+                BindingSource::GamepadButton(GamepadButtonKind::A),
+            ],
+        );
+        bind(
+            ButtonAction::FireMissile,
+            vec![
+                BindingSource::Key("Return".to_owned()),
+                BindingSource::MouseButton(3),
+                BindingSource::JoyButton {
+                    device: DeviceMatch::Any,
+                    button: 1,
+                },
+                BindingSource::GamepadButton(GamepadButtonKind::B),
+            ],
+        );
+        bind(
+            ButtonAction::CycleWeapon,
+            vec![
+                BindingSource::Key("M".to_owned()),
+                BindingSource::JoyButton {
+                    device: DeviceMatch::Any,
+                    button: 2,
+                },
+                BindingSource::GamepadButton(GamepadButtonKind::Y),
+            ],
+        );
+        bind(
+            ButtonAction::DeployFlare,
+            vec![
+                BindingSource::Key("X".to_owned()),
+                BindingSource::JoyButton {
+                    device: DeviceMatch::Any,
+                    button: 3,
+                },
+                BindingSource::GamepadButton(GamepadButtonKind::X),
+            ],
+        );
+        bind(
+            ButtonAction::ToggleMasterArm,
+            vec![BindingSource::Key("N".to_owned())],
+        );
+        bind(
+            ButtonAction::ToggleGear,
+            vec![
+                BindingSource::Key("G".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::DPadDown),
+            ],
+        );
+        bind(
+            ButtonAction::ToggleAirbrake,
+            vec![
+                BindingSource::Key("B".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::DPadLeft),
+            ],
+        );
+        bind(
+            ButtonAction::ToggleFbw,
+            vec![BindingSource::Key("F".to_owned())],
+        );
+        bind(
+            ButtonAction::CycleCamera,
+            vec![
+                BindingSource::Key("V".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::Back),
+            ],
+        );
+        bind(
+            ButtonAction::CameraCockpit,
+            vec![BindingSource::Key("1".to_owned())],
+        );
+        bind(
+            ButtonAction::CameraChase,
+            vec![BindingSource::Key("2".to_owned())],
+        );
+        bind(
+            ButtonAction::CameraFlyby,
+            vec![BindingSource::Key("3".to_owned())],
+        );
+        bind(
+            ButtonAction::CameraPadlock,
+            vec![BindingSource::Key("4".to_owned())],
+        );
+        bind(
+            ButtonAction::FreeLook,
+            vec![
+                BindingSource::Key("C".to_owned()),
+                BindingSource::MouseButton(2),
+            ],
+        );
+        bind(
+            ButtonAction::CenterView,
+            vec![BindingSource::Key("Kp5".to_owned())],
+        );
+        bind(
+            ButtonAction::CycleTarget,
+            vec![
+                BindingSource::Key("Tab".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::DPadUp),
+            ],
+        );
+        bind(
+            ButtonAction::ToggleHelp,
+            vec![BindingSource::Key("H".to_owned())],
+        );
+        bind(
+            ButtonAction::OpenControls,
+            vec![BindingSource::Key("F2".to_owned())],
+        );
+        bind(
+            ButtonAction::ResetAirborne,
+            vec![BindingSource::Key("R".to_owned())],
+        );
+        bind(
+            ButtonAction::ResetRunway,
+            vec![BindingSource::Key("T".to_owned())],
+        );
+        bind(
+            ButtonAction::Pause,
+            vec![
+                BindingSource::Key("Escape".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::Start),
+            ],
+        );
+
+        Self {
+            version: CONFIG_VERSION,
+            axes,
+            buttons,
+            keyboard_smoothing_hz: 12.0,
+        }
+    }
+
+    /// Fills any actions missing from an older or hand-edited config file.
+    pub fn fill_missing_defaults(&mut self) {
+        let def = Self::default_profile();
+        for (k, v) in def.axes {
+            self.axes.entry(k).or_insert(v);
+        }
+        for (k, v) in def.buttons {
+            self.buttons.entry(k).or_insert(v);
+        }
+        if !self.keyboard_smoothing_hz.is_finite() || self.keyboard_smoothing_hz < 1.0 {
+            self.keyboard_smoothing_hz = def.keyboard_smoothing_hz;
+        }
+    }
+
+    /// Replaces the primary binding for `action` (preserving secondary bindings of other device classes).
+    pub fn set_primary_button(&mut self, action: ButtonAction, source: BindingSource) {
+        let list = self.buttons.entry(action).or_default();
+        if let Some(pos) = list.iter().position(|s| s == &source) {
+            list.remove(pos);
+        }
+        list.insert(0, source);
+    }
+
+    /// Sets an analog source on `action` (replacing existing analog binding if any).
+    pub fn set_analog_axis(&mut self, action: AxisAction, source: BindingSource) {
+        let entry = self
+            .axes
+            .entry(action)
+            .or_insert_with(|| Self::default_profile().axes[&action].clone());
+        if let Some(pos) = entry.analog.iter().position(|s| s == &source) {
+            entry.analog.remove(pos);
+        }
+        entry.analog.insert(0, source);
+    }
+
+    /// Sets the primary digital positive key/button on `action`.
+    pub fn set_digital_pos(&mut self, action: AxisAction, source: BindingSource) {
+        let entry = self
+            .axes
+            .entry(action)
+            .or_insert_with(|| Self::default_profile().axes[&action].clone());
+        entry.digital_pos.clear();
+        entry.digital_pos.push(source);
+    }
+
+    /// Sets the primary digital negative key/button on `action`.
+    pub fn set_digital_neg(&mut self, action: AxisAction, source: BindingSource) {
+        let entry = self
+            .axes
+            .entry(action)
+            .or_insert_with(|| Self::default_profile().axes[&action].clone());
+        entry.digital_neg.clear();
+        entry.digital_neg.push(source);
+    }
+
+    /// Clears all bindings for a button action.
+    pub fn clear_button(&mut self, action: ButtonAction) {
+        if let Some(list) = self.buttons.get_mut(&action) {
+            list.clear();
+        }
+    }
+
+    /// Returns a compact label for a button action's bindings.
+    pub fn button_summary(&self, action: ButtonAction) -> String {
+        match self.buttons.get(&action) {
+            Some(list) if !list.is_empty() => list
+                .iter()
+                .take(3)
+                .map(BindingSource::display_label)
+                .collect::<Vec<_>>()
+                .join(" | "),
+            _ => "UNBOUND".to_owned(),
+        }
+    }
+
+    /// Returns the default user config path (`$XDG_CONFIG_HOME/sortie/controls.ron`
+    /// or `$HOME/.config/sortie/controls.ron`).
+    pub fn user_config_path() -> PathBuf {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg).join("sortie/controls.ron");
+        }
+        if let Some(home) = std::env::var_os("HOME")
+            && !home.is_empty()
+        {
+            return PathBuf::from(home).join(".config/sortie/controls.ron");
+        }
+        PathBuf::from("controls.ron")
+    }
+
+    /// Loads an [`InputConfig`] from `path`.
+    pub fn load_from_path(path: &Path) -> Result<Self, InputConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| InputConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let mut cfg: Self = ron::from_str(&text).map_err(|e| InputConfigError::Format {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        cfg.fill_missing_defaults();
+        Ok(cfg)
+    }
+
+    /// Writes this [`InputConfig`] to `path`, creating parent directories as needed.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), InputConfigError> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|source| InputConfigError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let pretty = ron::ser::PrettyConfig::default();
+        let text =
+            ron::ser::to_string_pretty(self, pretty).map_err(|e| InputConfigError::Format {
+                path: path.to_path_buf(),
+                message: e.to_string(),
+            })?;
+        std::fs::write(path, text).map_err(|source| InputConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    /// Loads the user config file, falling back to defaults if absent or invalid.
+    pub fn load_user_or_default() -> Self {
+        let path = Self::user_config_path();
+        if !path.is_file() {
+            return Self::default_profile();
+        }
+        match Self::load_from_path(&path) {
+            Ok(cfg) => {
+                tracing::info!("loaded input config from {}", path.display());
+                cfg
+            }
+            Err(e) => {
+                tracing::warn!("ignoring invalid input config ({e}); using defaults");
+                Self::default_profile()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_profile_covers_every_action_and_round_trips_ron() {
+        let cfg = InputConfig::default_profile();
+        for a in AxisAction::ALL {
+            assert!(cfg.axes.contains_key(&a), "missing axis {a:?}");
+        }
+        for b in ButtonAction::ALL {
+            assert!(cfg.buttons.contains_key(&b), "missing button {b:?}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("sortie-input-test-{}", std::process::id()));
+        let file = dir.join("controls.ron");
+        cfg.save_to_path(&file).expect("save");
+        let loaded = InputConfig::load_from_path(&file).expect("load");
+        assert_eq!(cfg, loaded);
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn device_match_is_case_insensitive() {
+        let m = DeviceMatch::NameContains("warthog".to_owned());
+        assert!(m.matches("Thrustmaster HOTAS Warthog Joystick"));
+        assert!(!m.matches("Logitech Extreme 3D Pro"));
+        assert!(DeviceMatch::Any.matches("anything"));
+    }
+
+    #[test]
+    fn rebind_and_clear_mutate_expected_slots() {
+        let mut cfg = InputConfig::default_profile();
+        cfg.set_primary_button(ButtonAction::FireGun, BindingSource::Key("J".to_owned()));
+        assert_eq!(
+            cfg.buttons[&ButtonAction::FireGun][0],
+            BindingSource::Key("J".to_owned())
+        );
+        cfg.clear_button(ButtonAction::FireGun);
+        assert!(cfg.buttons[&ButtonAction::FireGun].is_empty());
+    }
+}

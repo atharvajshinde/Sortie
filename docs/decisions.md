@@ -327,6 +327,23 @@ Design in `docs/reference-notes/network.md`.
   biome-blended shading in `terrain.frag`. Pre-baking offline also cuts terrain
   load time by ~10× while keeping Potato strictly inside budget. (M2)
 
+## Controls, combat, scripting and audio (M5–M6, Gemini)
+
+- **D-120: Rebindable input system in `sortie-input` with SDL2 hot-plug and RON persistence.**
+  Separates logical flight/combat actions (8 `AxisAction`s, 21 `ButtonAction`s) from raw keyboard, mouse, gamepad and joystick/HOTAS inputs. Applies bipolar/unipolar deadzone, saturation, exponential curve and axis invert calibration; persists user bindings to `$XDG_CONFIG_HOME/sortie/controls.ron` with an in-game `F2` rebind/calibration overlay (`rebind_ui.rs` + `ui_overlay.rs`). (M5)
+- **D-121: Five-mode terrain-clamped camera rig (`Cockpit`, `Chase`, `Flyby`, `Padlock`, `FreeFly`).**
+  `CameraBasis::look_at` and `clamp_above_terrain` guarantee the camera never clips beneath Sierra Range terrain (including chase midpoint clamping and dynamic flyby repositioning ahead of the aircraft). (M5)
+- **D-122: Honest sensor and weapon physics in `sortie-sim`.**
+  Radar (`scan_radar`, ±60° az / ±30° el / 35 km), AIM-9 IR seeker (`evaluate_seeker`), in-flight missile tracking (`step_missiles`), RWR (`player_rwr_threats`) and AI target/missile spotting all enforce terrain line-of-sight (`has_terrain_los`). AIM-9 launches track strictly what the IR seeker locked (no radar-id cheat fallback), passive IR missiles never trigger RWR launch warnings, and AI fighters fly the identical 6-DOF `step_aircraft` flight model via standard `ControlInputs`. (M5–M6)
+- **D-123: M61A1 Vulcan cannon and AIM-9M Sidewinder models with cited specs and marked estimates.**
+  M61A1 uses published USAF/GD parameters (511 rounds, 6,000 rpm, 102 g, 1,050 m/s, 2.3 mrad dispersion, 4:1 tracer belt) integrated via Heun RK2 with sub-tick emission, swept target-frame per-part OBB intersection (`f16c_hit_volumes`) and body-axis recoil impulse. AIM-9M uses published USAF figures (85.3 kg, 0.127 m diameter, ±40° gimbal, 35 G) with clearly marked estimated motor burn/thrust/drag/fuze parameters, 3D true proportional navigation (`N = 4.0`), swept CPA proximity fuze and deterministic IR flare seduction. (M6)
+- **D-124: Batched 3D combat effects pass (`effects.rs` + `effects.{vert,frag}`).**
+  Renders tracers, missile smoke trails (distance-interpolated every ~7.5 m along missile flight paths), flares, contrails, damage smoke/fire and layered explosions in at most 2 draw calls per frame (1 alpha-blended + 1 additive), 0 texture bytes, explosions prioritised ahead of old smoke puffs under Potato's particle cap (< 3,000 tris on Potato). (M6)
+- **D-125: Sandboxed Lua 5.4 mission scripting via vendored `mlua` 0.12 (`sortie-script`).**
+  Exposes only `TABLE | STRING | MATH | UTF8` stdlib modules (`os`, `io`, `package` blocked) to `data/missions/<id>/mission.{ron,lua}` scripts. Ships `01_training` and `02_intercept` with Start/Pause/Debrief menus, objective banner, and automated headless end-to-end win/lose tests on real Sierra Range terrain. (M6)
+- **D-126: Procedural fighter audio in `sortie-audio` backed by `sdl2::audio` instead of `kira`.**
+  Evaluated `kira 0.12` (pulls in `triple_buffer` under MPL-2.0, violating D-002 / `deny.toml`) and `kira 0.8` (pulls in `ringbuf 0.3.3` with RUSTSEC-2026-0293). Built a deterministic 44.1 kHz procedural DSP synthesiser (turbofan, afterburner, wind, 100 Hz M61A1 Vulcan, AIM-9 growl/lock tones, missile launch, flare pop, explosion, cockpit warning beep) with a smooth-interpolated stereo `FighterMixer` on `sdl2::audio` — zero new crates, zero `deny.toml` exceptions, and silent no-op fallback when no audio device exists. (M6)
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
@@ -344,6 +361,7 @@ Each crate added to the workspace, with its justification.
 | `glam` 0.34 | render, sim, assets, app, tools | Locked decision. SIMD vector/matrix/quaternion maths for transforms; default features only. |
 | `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
+| `mlua` 0.12 (`lua54`, `vendored`) | script | Locked decision (PLAN §2, D-125). Sandboxed Lua 5.4 mission runtime statically vendored with zero system Lua requirement. |
 | `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,

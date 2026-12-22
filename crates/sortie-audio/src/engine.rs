@@ -1,0 +1,460 @@
+//! Real-time stereo procedural fighter audio mixer backed by SDL2 audio.
+
+use sdl2::Sdl;
+use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
+
+use crate::synth::{self, SAMPLE_RATE, SoundBuffer};
+
+/// AIM-9 seeker audio mode requested by the simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SeekerAudioMode {
+    #[default]
+    Silent,
+    Growl,
+    Lock,
+}
+
+/// Per-frame telemetry driving continuous mixes and one-shot combat audio.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioFrameInput {
+    /// True when paused or in menu (mutes flight loops cleanly).
+    pub paused: bool,
+    /// True when viewing from inside the 3D cockpit (attenuates external roar, boosts avionics tones).
+    pub in_cockpit: bool,
+    /// Core engine RPM fraction `0.0..=1.0`.
+    pub rpm_frac: f32,
+    /// True if engine is running.
+    pub engine_running: bool,
+    /// Afterburner stage `0.0..=1.0`.
+    pub afterburner: f32,
+    /// Calibrated airspeed in m/s.
+    pub cas_mps: f32,
+    /// True while M61A1 Vulcan cannon is firing.
+    pub firing_gun: bool,
+    /// Active AIM-9 seeker tone.
+    pub seeker_mode: SeekerAudioMode,
+    /// True when any cockpit master caution / pull-up / stall alarm is active.
+    pub warning_active: bool,
+    /// One-shot trigger: player launched an AIM-9.
+    pub trigger_missile: bool,
+    /// One-shot trigger: player dispensed a flare.
+    pub trigger_flare: bool,
+    /// One-shot trigger: nearby explosion detonated.
+    pub trigger_explosion: bool,
+}
+
+struct LoopVoice {
+    buf: SoundBuffer,
+    phase: f64,
+    gain: f32,
+    target_gain: f32,
+    rate: f32,
+    target_rate: f32,
+}
+
+impl LoopVoice {
+    fn new(buf: SoundBuffer) -> Self {
+        Self {
+            buf,
+            phase: 0.0,
+            gain: 0.0,
+            target_gain: 0.0,
+            rate: 1.0,
+            target_rate: 1.0,
+        }
+    }
+
+    fn next_sample(&mut self, out_rate: f64, smooth_alpha: f32) -> f32 {
+        self.gain += (self.target_gain - self.gain) * smooth_alpha;
+        self.rate += (self.target_rate - self.rate) * smooth_alpha;
+        let len = self.buf.samples.len();
+        if len == 0 || (self.gain < 1e-4 && self.target_gain < 1e-4) {
+            return 0.0;
+        }
+        let i0 = (self.phase as usize) % len;
+        let i1 = (i0 + 1) % len;
+        let frac = (self.phase - self.phase.floor()) as f32;
+        let sample = self.buf.samples[i0] * (1.0 - frac) + self.buf.samples[i1] * frac;
+        let step = f64::from(self.rate) * (f64::from(self.buf.sample_rate) / out_rate.max(1.0));
+        self.phase = (self.phase + step).rem_euclid(len as f64);
+        sample * self.gain
+    }
+}
+
+struct OneShotVoice {
+    buf: SoundBuffer,
+    phase: f64,
+    gain: f32,
+}
+
+impl OneShotVoice {
+    fn next_sample(&mut self, out_rate: f64) -> Option<f32> {
+        let len = self.buf.samples.len();
+        let idx = self.phase as usize;
+        if idx >= len {
+            return None;
+        }
+        let s0 = self.buf.samples[idx];
+        let s1 = self.buf.samples[(idx + 1).min(len - 1)];
+        let frac = (self.phase - self.phase.floor()) as f32;
+        let step = f64::from(self.buf.sample_rate) / out_rate.max(1.0);
+        self.phase += step;
+        Some((s0 * (1.0 - frac) + s1 * frac) * self.gain)
+    }
+}
+
+const MAX_ONE_SHOTS: usize = 16;
+
+/// Lock-guarded real-time stereo audio mixer running inside the SDL2 audio callback.
+pub struct FighterMixer {
+    out_rate: f64,
+    channels: usize,
+    engine: LoopVoice,
+    afterburner: LoopVoice,
+    wind: LoopVoice,
+    vulcan: LoopVoice,
+    growl: LoopVoice,
+    lock_tone: LoopVoice,
+    missile_sfx: SoundBuffer,
+    flare_sfx: SoundBuffer,
+    explosion_sfx: SoundBuffer,
+    warning_sfx: SoundBuffer,
+    one_shots: Vec<OneShotVoice>,
+    warning_cooldown_s: f32,
+}
+
+impl std::fmt::Debug for FighterMixer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FighterMixer")
+            .field("out_rate", &self.out_rate)
+            .field("channels", &self.channels)
+            .field("one_shots", &self.one_shots.len())
+            .finish()
+    }
+}
+
+impl FighterMixer {
+    /// Builds a new mixer at the given device output sample rate and channel count.
+    pub fn new(out_rate: u32, channels: u8) -> Self {
+        Self {
+            out_rate: f64::from(out_rate.max(8_000)),
+            channels: usize::from(channels.max(1)),
+            engine: LoopVoice::new(synth::synth_engine_loop()),
+            afterburner: LoopVoice::new(synth::synth_afterburner_loop()),
+            wind: LoopVoice::new(synth::synth_wind_loop()),
+            vulcan: LoopVoice::new(synth::synth_vulcan_loop()),
+            growl: LoopVoice::new(synth::synth_seeker_growl_loop()),
+            lock_tone: LoopVoice::new(synth::synth_seeker_lock_loop()),
+            missile_sfx: synth::synth_missile_launch(),
+            flare_sfx: synth::synth_flare_pop(),
+            explosion_sfx: synth::synth_explosion(),
+            warning_sfx: synth::synth_warning_beep(),
+            one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
+            warning_cooldown_s: 0.0,
+        }
+    }
+
+    /// Updates target loop gains/rates and triggers one-shot effects for one game frame.
+    pub fn apply_frame(&mut self, input: &AudioFrameInput, dt_s: f32) {
+        if input.paused {
+            self.engine.target_gain = 0.0;
+            self.afterburner.target_gain = 0.0;
+            self.wind.target_gain = 0.0;
+            self.vulcan.target_gain = 0.0;
+            self.growl.target_gain = 0.0;
+            self.lock_tone.target_gain = 0.0;
+            return;
+        }
+
+        // Canopy attenuates external roar (~-5 dB) while keeping cockpit avionics clear.
+        let ext_scale = if input.in_cockpit { 0.56_f32 } else { 1.0_f32 };
+
+        // 1. Engine turbine loop.
+        let rpm = input.rpm_frac.clamp(0.0, 1.0);
+        self.engine.target_gain = if input.engine_running {
+            (0.20 + 0.58 * rpm) * ext_scale
+        } else {
+            0.0
+        };
+        self.engine.target_rate = 0.55 + 0.78 * rpm;
+
+        // 2. Afterburner roar loop.
+        self.afterburner.target_gain = if input.engine_running {
+            input.afterburner.clamp(0.0, 1.0) * 0.78 * ext_scale
+        } else {
+            0.0
+        };
+        self.afterburner.target_rate = 0.90 + 0.20 * input.afterburner.clamp(0.0, 1.0);
+
+        // 3. Airframe wind rush loop.
+        let wind_frac = ((input.cas_mps - 45.0) / 280.0).clamp(0.0, 1.0);
+        self.wind.target_gain = wind_frac * 0.32;
+        self.wind.target_rate = 0.75 + 0.65 * wind_frac;
+
+        // 4. M61A1 Vulcan rotary cannon.
+        self.vulcan.target_gain = if input.firing_gun {
+            0.78 * ext_scale
+        } else {
+            0.0
+        };
+
+        // 5. AIM-9 seeker growl / lock tone.
+        self.growl.target_gain = if input.seeker_mode == SeekerAudioMode::Growl {
+            0.28
+        } else {
+            0.0
+        };
+        self.lock_tone.target_gain = if input.seeker_mode == SeekerAudioMode::Lock {
+            0.38
+        } else {
+            0.0
+        };
+
+        // 6. One-shot combat events.
+        if input.trigger_missile {
+            self.spawn_one_shot(self.missile_sfx.clone(), 0.72 * ext_scale);
+        }
+        if input.trigger_flare {
+            self.spawn_one_shot(self.flare_sfx.clone(), 0.50 * ext_scale);
+        }
+        if input.trigger_explosion {
+            self.spawn_one_shot(self.explosion_sfx.clone(), 0.85 * ext_scale);
+        }
+
+        // 7. Periodic cockpit warning beep.
+        self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
+        if input.warning_active && self.warning_cooldown_s <= 0.0 {
+            self.spawn_one_shot(self.warning_sfx.clone(), 0.35);
+            self.warning_cooldown_s = 0.75;
+        }
+    }
+
+    fn spawn_one_shot(&mut self, buf: SoundBuffer, gain: f32) {
+        if self.one_shots.len() >= MAX_ONE_SHOTS {
+            self.one_shots.remove(0);
+        }
+        self.one_shots.push(OneShotVoice {
+            buf,
+            phase: 0.0,
+            gain,
+        });
+    }
+
+    /// Mixes interleaved `f32` audio frames into `out` with soft-clip limiting.
+    pub fn mix(&mut self, out: &mut [f32]) {
+        // ~20 ms smoothing time constant for click-free parameter updates.
+        let smooth_alpha = (1.0 - (-1.0 / (0.020 * self.out_rate)).exp()) as f32;
+        let ch = self.channels;
+        for frame in out.chunks_mut(ch) {
+            let mut sum = self.engine.next_sample(self.out_rate, smooth_alpha)
+                + self.afterburner.next_sample(self.out_rate, smooth_alpha)
+                + self.wind.next_sample(self.out_rate, smooth_alpha)
+                + self.vulcan.next_sample(self.out_rate, smooth_alpha)
+                + self.growl.next_sample(self.out_rate, smooth_alpha)
+                + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
+
+            let mut i = 0;
+            while i < self.one_shots.len() {
+                if let Some(s) = self.one_shots[i].next_sample(self.out_rate) {
+                    sum += s;
+                    i += 1;
+                } else {
+                    self.one_shots.swap_remove(i);
+                }
+            }
+
+            // Gentle soft limiter prevents harsh clipping during simultaneous explosions + Vulcan.
+            let limited = (sum * 0.85).tanh();
+            for sample in frame.iter_mut() {
+                *sample = limited;
+            }
+        }
+    }
+}
+
+impl AudioCallback for FighterMixer {
+    type Channel = f32;
+
+    fn callback(&mut self, out: &mut [f32]) {
+        self.mix(out);
+    }
+}
+
+/// Top-level audio engine that degrades cleanly to a no-op if no audio device exists.
+pub struct AudioEngine {
+    device: Option<AudioDevice<FighterMixer>>,
+}
+
+impl std::fmt::Debug for AudioEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioEngine")
+            .field("active", &self.device.is_some())
+            .finish()
+    }
+}
+
+impl AudioEngine {
+    /// Attempts to open the default SDL2 audio output device.
+    /// Never errors: returns a silent no-op engine if audio hardware is absent.
+    pub fn new_or_silent(sdl: &Sdl) -> Self {
+        match Self::try_init(sdl) {
+            Ok(device) => {
+                let spec = device.spec();
+                tracing::info!(
+                    "procedural audio engine initialised ({} Hz, {} ch, {} samples)",
+                    spec.freq,
+                    spec.channels,
+                    spec.samples
+                );
+                Self {
+                    device: Some(device),
+                }
+            }
+            Err(reason) => {
+                tracing::warn!("audio device unavailable ({reason}); running silently");
+                Self { device: None }
+            }
+        }
+    }
+
+    /// Creates an explicitly silent audio engine (used for headless screenshots/benchmarks).
+    pub fn silent() -> Self {
+        Self { device: None }
+    }
+
+    /// True if a live audio device is active.
+    pub fn is_active(&self) -> bool {
+        self.device.is_some()
+    }
+
+    fn try_init(sdl: &Sdl) -> Result<AudioDevice<FighterMixer>, String> {
+        let audio = sdl.audio()?;
+        let desired = AudioSpecDesired {
+            freq: Some(SAMPLE_RATE as i32),
+            channels: Some(2),
+            samples: Some(1024),
+        };
+        let device = audio.open_playback(None, &desired, |spec| {
+            FighterMixer::new(spec.freq.max(8_000) as u32, spec.channels)
+        })?;
+        device.resume();
+        Ok(device)
+    }
+
+    /// Updates continuous loops and fires one-shot combat/warning sounds for one frame.
+    pub fn update(&mut self, input: &AudioFrameInput, dt_s: f32) {
+        let Some(dev) = &mut self.device else {
+            return;
+        };
+        let mut guard = dev.lock();
+        guard.apply_frame(input, dt_s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rms(samples: &[f32]) -> f32 {
+        let sum_sq: f32 = samples.iter().map(|s| s * s).sum();
+        (sum_sq / samples.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn silent_engine_handles_all_updates_without_panicking() {
+        let mut audio = AudioEngine::silent();
+        assert!(!audio.is_active());
+        audio.update(
+            &AudioFrameInput {
+                paused: false,
+                in_cockpit: true,
+                rpm_frac: 0.95,
+                engine_running: true,
+                afterburner: 0.8,
+                cas_mps: 220.0,
+                firing_gun: true,
+                seeker_mode: SeekerAudioMode::Lock,
+                warning_active: true,
+                trigger_missile: true,
+                trigger_flare: true,
+                trigger_explosion: true,
+            },
+            1.0 / 60.0,
+        );
+    }
+
+    #[test]
+    fn mixer_produces_audible_output_and_mutes_on_pause() {
+        let mut mixer = FighterMixer::new(44_100, 2);
+        let mut buf = vec![0.0_f32; 4096];
+
+        // Engine + afterburner + gun + explosion should produce strong non-clipping audio.
+        mixer.apply_frame(
+            &AudioFrameInput {
+                paused: false,
+                in_cockpit: false,
+                rpm_frac: 0.95,
+                engine_running: true,
+                afterburner: 1.0,
+                cas_mps: 250.0,
+                firing_gun: true,
+                seeker_mode: SeekerAudioMode::Lock,
+                warning_active: true,
+                trigger_missile: true,
+                trigger_flare: true,
+                trigger_explosion: true,
+            },
+            1.0 / 60.0,
+        );
+        mixer.mix(&mut buf);
+        let active_rms = rms(&buf);
+        assert!(active_rms > 0.08, "active mix too quiet: {active_rms}");
+        assert!(
+            buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
+            "mix samples must stay finite and bounded"
+        );
+
+        // Cockpit attenuation should lower external roar relative to external camera.
+        let mut ext_mixer = FighterMixer::new(44_100, 2);
+        let mut pit_mixer = FighterMixer::new(44_100, 2);
+        let base = AudioFrameInput {
+            engine_running: true,
+            rpm_frac: 0.95,
+            afterburner: 1.0,
+            ..AudioFrameInput::default()
+        };
+        ext_mixer.apply_frame(&base, 0.016);
+        pit_mixer.apply_frame(
+            &AudioFrameInput {
+                in_cockpit: true,
+                ..base
+            },
+            0.016,
+        );
+        let mut ext_buf = vec![0.0_f32; 8192];
+        let mut pit_buf = vec![0.0_f32; 8192];
+        ext_mixer.mix(&mut ext_buf);
+        pit_mixer.mix(&mut pit_buf);
+        assert!(
+            rms(&pit_buf) < rms(&ext_buf),
+            "cockpit canopy should attenuate external jet roar"
+        );
+
+        // Pausing should smoothly decay continuous loops to silence.
+        ext_mixer.apply_frame(
+            &AudioFrameInput {
+                paused: true,
+                ..base
+            },
+            0.016,
+        );
+        for _ in 0..8 {
+            ext_mixer.mix(&mut ext_buf);
+        }
+        assert!(
+            rms(&ext_buf) < 0.005,
+            "paused mix should decay to near-silence, got {}",
+            rms(&ext_buf)
+        );
+    }
+}

@@ -716,6 +716,7 @@ pub(crate) mod tests {
             vertical_fov_rad: 1.0,
             camera_label: "",
             show_help: false,
+            ..HudState::default()
         }
     }
 

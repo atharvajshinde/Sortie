@@ -16,6 +16,7 @@ pub mod cockpit;
 pub mod cockpit_dials;
 pub mod cockpit_displays;
 pub mod color;
+pub mod effects;
 pub mod font;
 pub mod hud;
 pub mod lit;
@@ -28,6 +29,7 @@ mod shaders;
 pub mod sky;
 pub mod stroke_font;
 pub mod terrain;
+pub mod ui_overlay;
 
 pub use atmosphere::QualityTier;
 pub use renderer::{RenderError, Renderer};

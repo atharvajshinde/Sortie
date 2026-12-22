@@ -1,0 +1,23 @@
+MissionDesc(
+    id: "01_training",
+    title: "01: SIERRA TRAINING SORTIE",
+    briefing: "TAKE OFF RWY 34, FLY THROUGH OWENS NORTH GATE, RETURN AND LAND SAFELY.",
+    script_file: "mission.lua",
+    seed: 1001,
+    player_start: Runway,
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "GATE 1",
+            render_x_m: 8470.0,
+            altitude_m: 1650.0,
+            render_z_m: 3920.0,
+        ),
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 9840.0,
+            altitude_m: 1130.0,
+            render_z_m: 7680.0,
+        ),
+    ],
+)

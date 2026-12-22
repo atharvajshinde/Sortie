@@ -1,0 +1,448 @@
+//! Non-cheating BFM/WVR fighter AI pilot that flies the real 6-DOF flight model.
+//!
+//! The AI reads only sensor/situational inputs and outputs standard
+//! [`ControlInputs`] plus weapon triggers. It never modifies velocities,
+//! forces or attitudes directly and obeys the exact same aircraft limits.
+
+use glam::DVec3;
+
+use crate::aircraft::{AircraftState, ControlInputs};
+use crate::fbw::FbwMode;
+use crate::missile::SeekerStatus;
+use crate::sensors::compute_gun_lead_ned;
+
+/// High-level tactical state of an AI fighter pilot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiTactic {
+    /// Orbiting its assigned CAP anchor point.
+    Patrol,
+    /// Closing on a detected enemy aircraft.
+    Intercept,
+    /// Maneuvering inside weapons range for gun / AIM-9 shot.
+    Attack,
+    /// Defending against an incoming missile or close-range rear threat.
+    Evade,
+    /// Emergency terrain-clearance pull-up.
+    TerrainAvoid,
+}
+
+/// Situational awareness snapshot supplied to [`AiPilot::step`].
+#[derive(Debug, Clone, Copy)]
+pub struct AiSituation {
+    /// Current target aircraft position in NED metres (`None` if no target).
+    pub target_pos_ned: Option<DVec3>,
+    /// Current target aircraft velocity in NED m/s.
+    pub target_vel_ned: Option<DVec3>,
+    /// Nearest incoming missile position in NED metres (`None` if none threatening).
+    pub incoming_missile_pos_ned: Option<DVec3>,
+    /// Live AIM-9 seeker readout for this AI's rail-mounted missiles.
+    pub seeker: SeekerStatus,
+    /// Remaining cannon rounds.
+    pub gun_rounds: u16,
+    /// Remaining AIM-9 missiles.
+    pub aim9_count: u8,
+    /// Remaining flares.
+    pub flares: u16,
+}
+
+/// Weapon and countermeasure commands issued by the AI on one tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AiWeaponOrders {
+    /// Hold M61A1 cannon trigger.
+    pub fire_gun: bool,
+    /// Launch one AIM-9 missile.
+    pub fire_missile: bool,
+    /// Dispense one IR flare.
+    pub deploy_flare: bool,
+}
+
+/// Complete per-tick output from [`AiPilot::step`].
+#[derive(Debug, Clone, Copy)]
+pub struct AiDecision {
+    /// Active tactic for debugging/telemetry.
+    pub tactic: AiTactic,
+    /// Standard flight-model stick, rudder and throttle commands.
+    pub controls: ControlInputs,
+    /// Weapon and countermeasure triggers.
+    pub weapons: AiWeaponOrders,
+}
+
+/// Stateful AI fighter pilot controlling one aircraft via [`ControlInputs`].
+#[derive(Debug, Clone)]
+pub struct AiPilot {
+    /// Patrol orbit anchor in NED metres.
+    pub patrol_anchor_ned: DVec3,
+    /// Minimum safe AGL clearance in metres.
+    pub min_agl_m: f64,
+    /// Current tactical state.
+    pub tactic: AiTactic,
+    /// Cooldown before next AIM-9 launch (seconds).
+    missile_cooldown_s: f64,
+    /// Cooldown before next flare dispense (seconds).
+    flare_cooldown_s: f64,
+    /// Remaining burst timer for cannon fire (seconds).
+    gun_burst_s: f64,
+    /// Break-turn direction (`+1.0` right, `-1.0` left).
+    evade_side: f64,
+    /// Elapsed combat clock for deterministic break-side alternation.
+    clock_s: f64,
+}
+
+impl AiPilot {
+    /// Creates a new AI fighter pilot patrolling around `patrol_anchor_ned`.
+    pub fn new(patrol_anchor_ned: DVec3) -> Self {
+        Self {
+            patrol_anchor_ned,
+            min_agl_m: 320.0,
+            tactic: AiTactic::Patrol,
+            missile_cooldown_s: 3.0,
+            flare_cooldown_s: 0.0,
+            gun_burst_s: 0.0,
+            evade_side: 1.0,
+            clock_s: 0.0,
+        }
+    }
+
+    /// Computes standard flight controls and weapon orders for one simulation tick.
+    pub fn step<F>(
+        &mut self,
+        own: &AircraftState,
+        sit: &AiSituation,
+        ground_height_m: &F,
+        dt_s: f64,
+    ) -> AiDecision
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        self.clock_s += dt_s;
+        self.missile_cooldown_s = (self.missile_cooldown_s - dt_s).max(0.0);
+        self.flare_cooldown_s = (self.flare_cooldown_s - dt_s).max(0.0);
+        self.gun_burst_s = (self.gun_burst_s - dt_s).max(0.0);
+
+        let mut weapons = AiWeaponOrders::default();
+
+        // 1. Check look-ahead terrain clearance (3.5 s ahead along velocity vector).
+        let look_pos = own.pos_ned_m + own.vel_ned_mps * 3.5;
+        let ground_ahead = ground_height_m(look_pos.y, -look_pos.x);
+        let alt_ahead = -look_pos.z;
+        let terrain_danger =
+            own.agl_m < self.min_agl_m || alt_ahead < ground_ahead + self.min_agl_m * 0.85;
+
+        // 2. Check defensive threat (incoming missile or enemy close behind 3-9 line).
+        let missile_threat = sit
+            .incoming_missile_pos_ned
+            .filter(|m_pos| (*m_pos - own.pos_ned_m).length() < 4_800.0);
+
+        let rear_threat = match (sit.target_pos_ned, sit.target_vel_ned) {
+            (Some(tp), Some(_)) => {
+                let rel_body = own.att.conjugate() * (tp - own.pos_ned_m);
+                let dist = rel_body.length();
+                dist < 1_300.0 && rel_body.x < -120.0
+            }
+            _ => false,
+        };
+
+        // 3. Select tactic and desired 3D aim point in NED.
+        let (tactic, aim_point_ned, desired_speed_mps, allow_ab) = if terrain_danger {
+            let fwd_horiz = DVec3::new(own.vel_ned_mps.x, own.vel_ned_mps.y, 0.0)
+                .try_normalize()
+                .unwrap_or(DVec3::X);
+            let safe_alt = (ground_ahead + self.min_agl_m + 550.0).max(-own.pos_ned_m.z + 300.0);
+            let pull_target = DVec3::new(
+                own.pos_ned_m.x + fwd_horiz.x * 1_800.0,
+                own.pos_ned_m.y + fwd_horiz.y * 1_800.0,
+                -safe_alt,
+            );
+            (AiTactic::TerrainAvoid, pull_target, 260.0, true)
+        } else if let Some(m_pos) = missile_threat {
+            if self.flare_cooldown_s <= 0.0 && sit.flares > 0 {
+                weapons.deploy_flare = true;
+                self.flare_cooldown_s = 0.45;
+            }
+            // Break perpendicular to missile line-of-sight and drop out of AB to starve IR seeker.
+            let to_m = (m_pos - own.pos_ned_m).try_normalize().unwrap_or(DVec3::X);
+            let perp = to_m.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::Y) * self.evade_side;
+            let break_pt = own.pos_ned_m + perp * 2_000.0 + DVec3::new(0.0, 0.0, -250.0);
+            (AiTactic::Evade, break_pt, 230.0, false)
+        } else if rear_threat {
+            if ((self.clock_s * 0.2) as i64) % 2 == 0 {
+                self.evade_side = 1.0;
+            } else {
+                self.evade_side = -1.0;
+            }
+            let right = (own.att * DVec3::Y) * self.evade_side;
+            let break_pt = own.pos_ned_m + right * 1_500.0 + DVec3::new(0.0, 0.0, -300.0);
+            (AiTactic::Evade, break_pt, 225.0, true)
+        } else if let (Some(tp), Some(tv)) = (sit.target_pos_ned, sit.target_vel_ned) {
+            let rel = tp - own.pos_ned_m;
+            let range = rel.length();
+            if range < 5_500.0 {
+                // Close-in attack: compute ballistic gun lead when inside 1.8 km, else pure/lead intercept.
+                let aim = if range < 1_800.0 {
+                    compute_gun_lead_ned(own.pos_ned_m, own.vel_ned_mps, tp, tv, 1_050.0)
+                        .map_or(tp, |(p, _)| p)
+                } else {
+                    tp + tv * (range / 420.0).min(4.0)
+                };
+
+                // Weapon employment logic (honest sensor & geometry checks).
+                let aim_body = own.att.conjugate() * (aim - own.pos_ned_m);
+                let aim_dist = aim_body.length().max(1.0);
+                let off_aim_rad = (aim_body.x / aim_dist).clamp(-1.0, 1.0).acos();
+
+                if sit.aim9_count > 0
+                    && sit.seeker.in_shoot_zone
+                    && self.missile_cooldown_s <= 0.0
+                    && range > 900.0
+                    && range < 4_800.0
+                {
+                    weapons.fire_missile = true;
+                    self.missile_cooldown_s = 7.5;
+                }
+
+                if sit.gun_rounds > 0 && range < 1_150.0 && off_aim_rad < 5.5f64.to_radians() {
+                    self.gun_burst_s = 0.45;
+                }
+                weapons.fire_gun = self.gun_burst_s > 0.0
+                    && sit.gun_rounds > 0
+                    && off_aim_rad < 9.0f64.to_radians();
+
+                let target_spd = if range < 700.0 { 195.0 } else { 240.0 };
+                (AiTactic::Attack, aim, target_spd, range > 900.0)
+            } else {
+                let lead_t = (range / 450.0).min(6.0);
+                let aim = tp + tv * lead_t;
+                (AiTactic::Intercept, aim, 270.0, true)
+            }
+        } else {
+            // Smooth circular CAP orbit around patrol anchor.
+            let orbit_angle = self.clock_s * 0.08;
+            let orbit_r = 2_800.0;
+            let wp = DVec3::new(
+                self.patrol_anchor_ned.x + orbit_r * orbit_angle.cos(),
+                self.patrol_anchor_ned.y + orbit_r * orbit_angle.sin(),
+                self.patrol_anchor_ned.z,
+            );
+            (AiTactic::Patrol, wp, 220.0, false)
+        };
+        self.tactic = tactic;
+
+        // 4. Bank-to-turn guidance mapped to standard FLCS ControlInputs.
+        let controls =
+            compute_flight_controls(own, aim_point_ned, desired_speed_mps, allow_ab, tactic);
+
+        AiDecision {
+            tactic,
+            controls,
+            weapons,
+        }
+    }
+}
+
+/// Converts a desired 3D NED aim point and airspeed into standard FLCS stick & throttle commands.
+fn compute_flight_controls(
+    own: &AircraftState,
+    aim_ned: DVec3,
+    desired_tas_mps: f64,
+    allow_ab: bool,
+    tactic: AiTactic,
+) -> ControlInputs {
+    let rel_body = own.att.conjugate() * (aim_ned - own.pos_ned_m);
+    let dist = rel_body.length().max(1.0);
+    let dir_b = rel_body / dist; // +X forward, +Y right, +Z down
+
+    // Angle between nose (+X) and desired vector in body frame.
+    let off_nose = dir_b.x.clamp(-1.0, 1.0).acos();
+    let (_, pitch_euler, roll_euler) = own.euler_rad();
+
+    let (roll_cmd, pitch_cmd) = if tactic == AiTactic::TerrainAvoid {
+        // Wings level and crisp nose-up pull until climbing safely.
+        let r = (-roll_euler * 1.8 - own.omega_body_rad_s.x * 0.45).clamp(-1.0, 1.0);
+        let p = ((22f64.to_radians() - pitch_euler) * 2.5).clamp(0.15, 0.85);
+        (r, p)
+    } else if off_nose < 12f64.to_radians() {
+        // Fine tracking mode: small wings-level roll + direct pitch/yaw alignment for gun tracking.
+        let desired_bank = (dir_b.y * 3.0).clamp(-0.9, 0.9);
+        let r =
+            ((desired_bank - roll_euler) * 1.4 - own.omega_body_rad_s.x * 0.35).clamp(-1.0, 1.0);
+        let p = (-dir_b.z * 3.8 - own.omega_body_rad_s.y * 0.30).clamp(-0.6, 0.85);
+        (r, p)
+    } else {
+        // Bank-to-turn: align aircraft lift vector (-Z body) toward target direction in YZ plane.
+        let bank_err = dir_b.y.atan2(-dir_b.z);
+        let r = (bank_err * 1.35 - own.omega_body_rad_s.x * 0.32).clamp(-1.0, 1.0);
+        // Pull hard only once lift vector is roughly aligned with the target (avoids diving turns).
+        let align = bank_err.cos().max(0.0);
+        let pull_gain = if tactic == AiTactic::Evade {
+            0.85
+        } else {
+            0.78
+        };
+        let p = ((off_nose * 1.6).min(1.0) * align * pull_gain - own.omega_body_rad_s.y * 0.18)
+            .clamp(-0.35, 0.85);
+        (r, p)
+    };
+
+    // Guard against low-speed stall: ease off pitch pull and push full throttle below 115 m/s.
+    let stall_guard = if own.tas_mps < 115.0 { 0.35 } else { 1.0 };
+    let pitch_final = (pitch_cmd * stall_guard).clamp(-0.4, 0.85);
+    let yaw_cmd = (dir_b.y * 0.6).clamp(-0.3, 0.3);
+
+    // Energy-aware throttle + speedbrake controller.
+    let spd_err = desired_tas_mps - own.tas_mps;
+    let max_thr = if allow_ab || own.tas_mps < 145.0 {
+        1.0
+    } else {
+        0.74 // stay just below military detent (no AB plume)
+    };
+    let throttle = (0.68 + spd_err * 0.012).clamp(0.15, max_thr);
+    let airbrake = if spd_err < -55.0 && tactic == AiTactic::Attack {
+        0.8
+    } else {
+        0.0
+    };
+
+    ControlInputs {
+        pitch: pitch_final,
+        roll: roll_cmd,
+        yaw: yaw_cmd,
+        throttle,
+        airbrake,
+        gear_down: false,
+        brake_l: 0.0,
+        brake_r: 0.0,
+        canopy_open: false,
+        tailhook_down: false,
+        fbw_mode: FbwMode::Normal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::SIM_DT_S;
+    use crate::aircraft::{AircraftSpec, step_aircraft};
+
+    fn load_f16c() -> AircraftSpec {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
+            .expect("load f16c spec")
+    }
+
+    #[test]
+    fn ai_pursues_target_using_real_flight_model_without_cheating() {
+        let spec = load_f16c();
+        let mut ai_state = AircraftState::airborne(
+            &spec,
+            DVec3::new(0.0, 0.0, -3000.0),
+            0.0, // facing north
+            230.0,
+            0.65,
+            0.75,
+        );
+        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
+        // Target starts 3.5 km to the east and flies gently north-east.
+        let mut tgt_pos = DVec3::new(1500.0, 3500.0, -3000.0);
+        let tgt_vel = DVec3::new(160.0, 40.0, 0.0);
+        let start_dist = (tgt_pos - ai_state.pos_ned_m).length();
+        let ground = |_: f64, _: f64| 0.0;
+
+        for _ in 0..(18 * 120) {
+            tgt_pos += tgt_vel * SIM_DT_S;
+            let sit = AiSituation {
+                target_pos_ned: Some(tgt_pos),
+                target_vel_ned: Some(tgt_vel),
+                incoming_missile_pos_ned: None,
+                seeker: SeekerStatus::default(),
+                gun_rounds: 511,
+                aim9_count: 2,
+                flares: 30,
+            };
+            let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+            step_aircraft(
+                &spec,
+                &mut ai_state,
+                &dec.controls,
+                DVec3::ZERO,
+                &ground,
+                SIM_DT_S,
+            );
+            assert!(ai_state.altitude_m() > 500.0, "AI crashed while pursuing");
+            assert!(
+                ai_state.nz_g < 10.5 && ai_state.nz_g > -4.0,
+                "G limit violated: {}",
+                ai_state.nz_g
+            );
+        }
+        let end_dist = (tgt_pos - ai_state.pos_ned_m).length();
+        assert!(
+            end_dist < start_dist * 0.65,
+            "AI failed to close range: start={start_dist:.0}, end={end_dist:.0}"
+        );
+    }
+
+    #[test]
+    fn ai_evades_incoming_missile_cuts_ab_and_deploys_flares() {
+        let spec = load_f16c();
+        let ai_state =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 230.0, 0.65, 1.0);
+        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
+        let sit = AiSituation {
+            target_pos_ned: Some(DVec3::new(-3000.0, 0.0, -3000.0)),
+            target_vel_ned: Some(DVec3::new(230.0, 0.0, 0.0)),
+            incoming_missile_pos_ned: Some(DVec3::new(-1800.0, 100.0, -3000.0)),
+            seeker: SeekerStatus::default(),
+            gun_rounds: 511,
+            aim9_count: 2,
+            flares: 30,
+        };
+        let ground = |_: f64, _: f64| 0.0;
+        let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+        assert_eq!(dec.tactic, AiTactic::Evade);
+        assert!(dec.weapons.deploy_flare);
+        assert!(
+            dec.controls.throttle < 0.75,
+            "AI should cut AB when evading IR missile"
+        );
+    }
+
+    #[test]
+    fn ai_recovers_from_steep_dive_before_terrain() {
+        let spec = load_f16c();
+        let mut ai_state =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1800.0), 0.0, 240.0, 0.65, 0.75);
+        ai_state.att = crate::frames::quat_from_euler_ned(0.0, -30f64.to_radians(), 0.0);
+        ai_state.vel_ned_mps = ai_state.att * DVec3::new(240.0, 0.0, 0.0);
+        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
+        let ground = |_: f64, _: f64| 1200.0;
+        let sit = AiSituation {
+            target_pos_ned: None,
+            target_vel_ned: None,
+            incoming_missile_pos_ned: None,
+            seeker: SeekerStatus::default(),
+            gun_rounds: 511,
+            aim9_count: 2,
+            flares: 30,
+        };
+        for _ in 0..(8 * 120) {
+            let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+            step_aircraft(
+                &spec,
+                &mut ai_state,
+                &dec.controls,
+                DVec3::ZERO,
+                &ground,
+                SIM_DT_S,
+            );
+            assert!(!ai_state.gear.crashed, "AI crashed into terrain!");
+            assert!(
+                ai_state.altitude_m() > 1210.0,
+                "alt={}",
+                ai_state.altitude_m()
+            );
+        }
+        assert!(ai_state.climb_rate_mps() > 0.0);
+    }
+}

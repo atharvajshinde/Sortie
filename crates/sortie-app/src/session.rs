@@ -1,0 +1,816 @@
+//! Live playable combat & flight session state, 120 Hz stepping and scene assembly.
+
+use glam::{DVec3, Vec3};
+use sortie_audio::{AudioFrameInput, SeekerAudioMode};
+use sortie_input::{ActionFrame, ButtonAction};
+use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
+use sortie_render::avionics::{
+    AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat,
+    SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
+};
+use sortie_render::camera::direction;
+use sortie_render::hud::{HudAim9Cue, HudMode, HudState, HudSteerpoint, HudTargetCue};
+use sortie_render::scene::Scene;
+use sortie_render::sky::{SkyPalette, SkyView};
+use sortie_script::{
+    MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
+};
+use sortie_sim::SIM_DT_S;
+use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
+use sortie_sim::animation::AircraftAnimationState;
+use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
+use sortie_sim::fbw::FbwMode;
+use sortie_sim::frames;
+use sortie_sim::missile::SeekerTone;
+use sortie_sim::sensors::compute_gun_lead_ned;
+use sortie_terrain::Terrain;
+
+use crate::cameras::{CameraMode, CameraRig, FreeCamera};
+use crate::effects_sim::CombatEffects;
+use crate::input::apply_flight_axes;
+
+/// Live playable F-16C flight and combat session over Sierra Range.
+pub struct FlightSession {
+    /// Deterministic multi-aircraft combat simulation world.
+    pub world: CombatWorld,
+    /// Player stick/throttle/gear/airbrake control inputs.
+    pub inputs: ControlInputs,
+    /// Active camera rig (cockpit, chase, flyby, padlock, free-fly).
+    pub camera: CameraRig,
+    /// Active HUD weapon mode (`NAV`, `EEGS`, `SRM`).
+    pub hud_mode: HudMode,
+    /// Master Arm switch.
+    pub master_arm: bool,
+    /// Currently radar/padlock designated target entity id.
+    pub locked_target_id: Option<u32>,
+    /// Show bottom-right controls legend.
+    pub show_help: bool,
+    /// Visual smoke/contrail/fire/explosion particle trails.
+    pub effects: CombatEffects,
+    /// Most recent seeker audio tone (for audio engine).
+    pub seeker_tone: SeekerTone,
+    /// Accumulated player combat events from the latest render frame.
+    pub frame_events: CombatTickEvents,
+    /// Active Lua mission runtime (`None` in free flight).
+    pub mission: Option<MissionRuntime>,
+    /// Index of the active mission in the discovered list (for restart).
+    pub active_mission_idx: Option<usize>,
+    mission_eval_accum_s: f64,
+    accumulator_s: f64,
+    eye_point_local: Vec3,
+    time_s: f32,
+    pending_fire_gun: bool,
+    pending_fire_missile: bool,
+    pending_deploy_flare: bool,
+}
+
+impl FlightSession {
+    /// Creates a new flight session either airborne or on Sierra Range AFB RWY 34.
+    pub fn new(
+        spec: AircraftSpec,
+        terrain: &Terrain,
+        eye_point_local: Vec3,
+        start_on_runway: bool,
+        initial_camera: CameraMode,
+    ) -> Self {
+        let player_state = if start_on_runway {
+            spawn_on_airfield(&spec, terrain)
+        } else {
+            spawn_airborne_sierra(&spec)
+        };
+        let inputs = ControlInputs {
+            throttle: if start_on_runway { 0.0 } else { 0.78 },
+            gear_down: start_on_runway,
+            ..ControlInputs::default()
+        };
+        let render_pos = player_state.render_pos_m();
+        let (_, _, fwd) = frames::sim_quat_to_render_basis(player_state.att);
+        let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
+        let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
+        Self {
+            world,
+            inputs,
+            camera: CameraRig::new(initial_camera, render_pos, fwd_d),
+            hud_mode: HudMode::Nav,
+            master_arm: true,
+            locked_target_id: None,
+            show_help: true,
+            effects: CombatEffects::new(),
+            seeker_tone: SeekerTone::Silent,
+            frame_events: CombatTickEvents::default(),
+            mission: None,
+            active_mission_idx: None,
+            mission_eval_accum_s: 0.0,
+            accumulator_s: 0.0,
+            eye_point_local,
+            time_s: 0.0,
+            pending_fire_gun: false,
+            pending_fire_missile: false,
+            pending_deploy_flare: false,
+        }
+    }
+
+    /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
+    /// The bandit spawns with 0 flares so the player's real AIM-9 achieves a genuine proximity-fuze kill.
+    pub fn setup_combat_demo(&mut self) {
+        let p = self.world.player().state;
+        let fwd_ned = (p.att * DVec3::X).normalize();
+        let right_ned = (p.att * DVec3::Y).normalize();
+        let bandit_pos =
+            p.pos_ned_m + fwd_ned * 620.0 + right_ned * 20.0 + DVec3::new(0.0, 0.0, -15.0);
+        let bandit_state = AircraftState::airborne(
+            &self.world.spec,
+            bandit_pos,
+            302f64.to_radians(),
+            215.0,
+            0.65,
+            1.0,
+        );
+        let id = self
+            .world
+            .spawn_ai("BANDIT 1", false, bandit_state, p.pos_ned_m);
+        if let Some(b) = self.world.aircraft.get_mut(1) {
+            b.flares_left = 0;
+        }
+        self.locked_target_id = Some(id);
+        self.hud_mode = HudMode::Gun;
+        self.master_arm = true;
+    }
+
+    /// Drives live weapon inputs during `--combat-demo` (real gun burst, real AIM-9 launch & kill, flares).
+    pub fn drive_combat_demo_frame(&mut self, frame: u64) {
+        self.inputs.throttle = 0.92;
+        self.pending_fire_gun = (2..=55).contains(&frame);
+        if frame == 4 {
+            self.pending_fire_missile = true;
+        }
+        if frame == 10 || frame == 18 {
+            self.pending_deploy_flare = true;
+        }
+        if frame == 24 {
+            self.hud_mode = HudMode::Aim9;
+        }
+    }
+
+    /// Starts a Lua mission from `entry`, rebuilding the combat world and Lua VM.
+    pub fn start_mission(
+        &mut self,
+        idx: usize,
+        entry: &MissionEntry,
+        terrain: &Terrain,
+    ) -> Result<(), ScriptError> {
+        let runway_pos = terrain
+            .desc
+            .airfields
+            .first()
+            .map_or(DVec3::new(9840.0, 1123.4, 7680.0), |af| {
+                DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m)
+            });
+        let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
+        let spec = self.world.spec.clone();
+        self.world = rt.build_world(spec, terrain);
+        let on_runway = matches!(entry.desc.player_start, sortie_script::PlayerStart::Runway);
+        self.inputs = ControlInputs {
+            throttle: if on_runway { 0.0 } else { 0.78 },
+            gear_down: on_runway,
+            fbw_mode: self.inputs.fbw_mode,
+            ..ControlInputs::default()
+        };
+        self.locked_target_id = None;
+        self.hud_mode = HudMode::Nav;
+        self.master_arm = true;
+        self.effects.clear();
+        self.mission_eval_accum_s = 0.0;
+        let _ = rt.evaluate(&self.world)?;
+        self.mission = Some(rt);
+        self.active_mission_idx = Some(idx);
+        self.snap_camera();
+        Ok(())
+    }
+
+    /// Leaves any active Lua mission and returns to airborne free flight.
+    pub fn start_free_flight(&mut self) {
+        self.mission = None;
+        self.active_mission_idx = None;
+        self.reset_airborne();
+    }
+
+    /// Returns the active mission's latest update, if a Lua mission is running.
+    pub fn mission_update(&self) -> Option<&MissionUpdate> {
+        self.mission.as_ref().map(|m| &m.latest)
+    }
+
+    /// Returns the active mission's title, if any.
+    pub fn mission_title(&self) -> Option<&str> {
+        self.mission.as_ref().map(|m| m.desc.title.as_str())
+    }
+
+    /// Returns the active mission's outcome (`Active` in free flight).
+    pub fn mission_outcome(&self) -> MissionOutcome {
+        self.mission
+            .as_ref()
+            .map_or(MissionOutcome::Active, |m| m.latest.outcome)
+    }
+
+    /// Builds per-frame audio telemetry from the latest simulation state and events.
+    pub fn audio_frame(&self, paused: bool) -> AudioFrameInput {
+        let player = self.world.player();
+        let st = &player.state;
+        let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock);
+        let warning_active = player.damage.on_fire
+            || !st.engine.running
+            || st.engine.health < 0.35
+            || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
+            || st.fuel_kg < self.world.spec.mass.max_internal_fuel_kg * 0.15;
+        let seeker_mode = match self.seeker_tone {
+            SeekerTone::Silent => SeekerAudioMode::Silent,
+            SeekerTone::Growl => SeekerAudioMode::Growl,
+            SeekerTone::Lock => SeekerAudioMode::Lock,
+        };
+        AudioFrameInput {
+            paused,
+            in_cockpit,
+            rpm_frac: st.engine.n2 as f32,
+            engine_running: st.engine.running,
+            afterburner: st.engine.afterburner as f32,
+            cas_mps: st.cas_mps as f32,
+            firing_gun: self.frame_events.player_gun_fired,
+            seeker_mode,
+            warning_active,
+            trigger_missile: self.frame_events.player_missile_launched,
+            trigger_flare: self.frame_events.player_flare_deployed,
+            trigger_explosion: !self.frame_events.explosions.is_empty(),
+        }
+    }
+
+    /// Resets the session to the airborne Owens Valley spawn.
+    pub fn reset_airborne(&mut self) {
+        let spec = self.world.spec.clone();
+        let st = spawn_airborne_sierra(&spec);
+        self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        self.inputs = ControlInputs {
+            throttle: 0.78,
+            gear_down: false,
+            fbw_mode: self.inputs.fbw_mode,
+            ..ControlInputs::default()
+        };
+        self.locked_target_id = None;
+        self.effects.clear();
+        self.snap_camera();
+    }
+
+    /// Resets the session to Sierra Range AFB Runway 34.
+    pub fn reset_runway(&mut self, terrain: &Terrain) {
+        let spec = self.world.spec.clone();
+        let st = spawn_on_airfield(&spec, terrain);
+        self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        self.inputs = ControlInputs {
+            throttle: 0.0,
+            gear_down: true,
+            fbw_mode: self.inputs.fbw_mode,
+            ..ControlInputs::default()
+        };
+        self.locked_target_id = None;
+        self.effects.clear();
+        self.snap_camera();
+    }
+
+    /// Cycles locked target strictly across aircraft currently detected on the player's radar.
+    pub fn cycle_target(&mut self, terrain: &Terrain) {
+        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let detected_ids: Vec<u32> = self
+            .world
+            .player_radar_contacts(self.locked_target_id, &ground)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        if detected_ids.is_empty() {
+            self.locked_target_id = None;
+            return;
+        }
+        let next_idx = self
+            .locked_target_id
+            .and_then(|cur| detected_ids.iter().position(|&id| id == cur))
+            .map_or(0, |i| (i + 1) % detected_ids.len());
+        self.locked_target_id = Some(detected_ids[next_idx]);
+    }
+
+    fn snap_camera(&mut self) {
+        let render_pos = self.world.player().state.render_pos_m();
+        let (_, _, fwd) = frames::sim_quat_to_render_basis(self.world.player().state.att);
+        let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
+        self.camera.snap_to_jet(render_pos, fwd_d);
+    }
+
+    /// Applies an evaluated [`ActionFrame`] to continuous flight and combat inputs.
+    pub fn apply_action_frame(&mut self, frame: &ActionFrame, terrain: &Terrain) {
+        apply_flight_axes(frame, &mut self.inputs);
+        self.pending_fire_gun = frame.is_held(ButtonAction::FireGun);
+        if frame.just_pressed(ButtonAction::FireMissile) {
+            self.pending_fire_missile = true;
+        }
+        if frame.just_pressed(ButtonAction::DeployFlare) {
+            self.pending_deploy_flare = true;
+        }
+        if frame.just_pressed(ButtonAction::CycleTarget) {
+            self.cycle_target(terrain);
+        }
+    }
+
+    /// Advances the fixed-timestep 120 Hz combat simulation and particle effects.
+    pub fn step_sim(&mut self, terrain: &Terrain, frame_dt_s: f64) {
+        let clamped_dt = frame_dt_s.min(0.1);
+        self.time_s += clamped_dt as f32;
+        self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
+        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+
+        // Clear dead locked target automatically.
+        if let Some(tid) = self.locked_target_id
+            && !self.world.aircraft_by_id(tid).is_some_and(|a| a.is_alive())
+        {
+            self.locked_target_id = None;
+        }
+
+        let mut merged = CombatTickEvents::default();
+        let mut steps = 0;
+        while self.accumulator_s >= SIM_DT_S && steps < 12 {
+            let cmds = PlayerCombatCommands {
+                master_arm: self.master_arm,
+                fire_gun: self.pending_fire_gun,
+                fire_missile: std::mem::take(&mut self.pending_fire_missile),
+                deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
+                locked_target_id: self.locked_target_id,
+            };
+            let ev = self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S);
+            merged.player_gun_fired |= ev.player_gun_fired;
+            merged.player_missile_launched |= ev.player_missile_launched;
+            merged.player_flare_deployed |= ev.player_flare_deployed;
+            merged.gun_hits.extend(ev.gun_hits);
+            merged.missile_detonations.extend(ev.missile_detonations);
+            merged.explosions.extend(ev.explosions);
+
+            self.accumulator_s -= SIM_DT_S;
+            steps += 1;
+        }
+        self.frame_events = merged;
+        self.effects.update(&self.world, clamped_dt as f32);
+
+        if let Some(rt) = &mut self.mission {
+            self.mission_eval_accum_s += clamped_dt;
+            if self.mission_eval_accum_s >= 0.1 {
+                self.mission_eval_accum_s = 0.0;
+                if let Err(e) = rt.evaluate(&self.world) {
+                    tracing::error!("Lua mission evaluation failed: {e}");
+                }
+            }
+        }
+    }
+
+    /// Extracts a render-ready [`Scene`] snapshot for the active camera mode.
+    pub fn build_scene(
+        &mut self,
+        terrain: &Terrain,
+        free_cam: &FreeCamera,
+        width: u32,
+        height: u32,
+        dt_s: f64,
+    ) -> Scene {
+        let aspect = width as f32 / height.max(1) as f32;
+        let sun_dir = direction(118f32.to_radians(), 28f32.to_radians());
+
+        let player = self.world.player();
+        let p_state = player.state;
+        let (hdg_rad, pitch_rad, roll_rad) = p_state.euler_rad();
+
+        let jet_pos = p_state.render_pos_m();
+        let jet_vel_render = frames::ned_to_render_vec(p_state.vel_ned_mps);
+        let jet_rot = frames::sim_quat_to_render_gltf(p_state.att);
+        let jet_basis = frames::sim_quat_to_render_basis(p_state.att);
+        let anim = to_render_anim(&p_state.animation_state(&self.world.spec));
+
+        // Padlock tracks locked target (or nearest live enemy if none locked).
+        let padlock_target = self
+            .locked_target_id
+            .and_then(|id| self.world.aircraft_by_id(id))
+            .filter(|a| a.is_alive())
+            .map(|a| a.state.render_pos_m());
+
+        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let pose = self.camera.evaluate(
+            jet_pos,
+            jet_vel_render,
+            jet_rot,
+            jet_basis,
+            self.eye_point_local,
+            padlock_target,
+            &ground,
+            dt_s,
+        );
+
+        let mission_wp = self.mission.as_ref().and_then(|rt| {
+            let idx = rt.latest.active_waypoint?;
+            let wp = rt.desc.waypoints.get(idx)?;
+            let pos = DVec3::new(wp.render_x_m, wp.altitude_m, wp.render_z_m);
+            let rel = pos - pose.pos_m;
+            let dist = rel.length() as f32;
+            let bearing = (rel.x.atan2(-rel.z))
+                .rem_euclid(std::f64::consts::TAU)
+                .to_degrees() as f32;
+            let label: &'static str = match wp.label.as_str() {
+                "GATE 1" => "GATE1",
+                "CAP 1" => "CAP 1",
+                "RWY34" => "RWY34",
+                _ => "STPT",
+            };
+            Some(HudSteerpoint {
+                screen_uv: project_world_to_uv(
+                    &pose.basis,
+                    pose.pos_m,
+                    pose.vertical_fov_rad,
+                    aspect,
+                    pos,
+                )
+                .filter(|&(_, _, in_front)| in_front)
+                .map(|(u, v, _)| [u, v]),
+                bearing_deg: bearing,
+                distance_m: dist,
+                label,
+            })
+        });
+
+        let steerpoint = mission_wp.or_else(|| {
+            terrain.desc.airfields.first().map(|af| {
+                let af_pos = DVec3::new(af.center_x_m, af.elevation_m + 5.0, af.center_z_m);
+                let rel = af_pos - pose.pos_m;
+                let dist = rel.length() as f32;
+                let bearing = (rel.x.atan2(-rel.z))
+                    .rem_euclid(std::f64::consts::TAU)
+                    .to_degrees() as f32;
+                HudSteerpoint {
+                    screen_uv: project_world_to_uv(
+                        &pose.basis,
+                        pose.pos_m,
+                        pose.vertical_fov_rad,
+                        aspect,
+                        af_pos,
+                    )
+                    .filter(|&(_, _, in_front)| in_front)
+                    .map(|(u, v, _)| [u, v]),
+                    bearing_deg: bearing,
+                    distance_m: dist,
+                    label: "RWY34",
+                }
+            })
+        });
+
+        // Live radar contacts (real aircraft in forward cone with terrain LOS), RWR and AIM-9 seeker.
+        let radar_sim = self
+            .world
+            .player_radar_contacts(self.locked_target_id, &ground);
+        // Drop radar lock honestly when the target leaves the radar picture or drops behind terrain.
+        if let Some(tid) = self.locked_target_id
+            && !radar_sim.iter().any(|c| c.id == tid)
+        {
+            self.locked_target_id = None;
+        }
+        let mut contacts = [None; MAX_CONTACTS];
+        for (slot, c) in contacts.iter_mut().zip(radar_sim.iter()) {
+            *slot = Some(RadarContact {
+                azimuth_rad: c.azimuth_rad as f32,
+                elevation_rad: c.elevation_rad as f32,
+                range_m: c.range_m as f32,
+                closure_mps: c.closure_mps as f32,
+                locked: c.locked,
+                friendly: c.friendly,
+            });
+        }
+
+        let rwr_sim = self.world.player_rwr_threats(&ground);
+        let mut threats = [None; MAX_THREATS];
+        for (slot, th) in threats.iter_mut().zip(rwr_sim.iter()) {
+            *slot = Some(RwrThreat {
+                azimuth_rad: th.azimuth_rad as f32,
+                strength: th.strength as f32,
+                level: match th.level {
+                    0 => ThreatLevel::Search,
+                    1 => ThreatLevel::Track,
+                    _ => ThreatLevel::Launch,
+                },
+            });
+        }
+
+        let seeker = self
+            .world
+            .player_seeker(self.locked_target_id, self.master_arm, &ground);
+        self.seeker_tone = if self.hud_mode == HudMode::Aim9 {
+            seeker.tone
+        } else {
+            SeekerTone::Silent
+        };
+
+        // Locked target HUD TD box + ballistic gun lead pipper.
+        let hud_target = self
+            .locked_target_id
+            .and_then(|id| self.world.aircraft_by_id(id))
+            .filter(|a| a.is_alive())
+            .map(|tgt| {
+                let tgt_render = tgt.state.render_pos_m();
+                let (u, v, in_front) = project_world_to_uv(
+                    &pose.basis,
+                    pose.pos_m,
+                    pose.vertical_fov_rad,
+                    aspect,
+                    tgt_render,
+                )
+                .unwrap_or((0.5, 0.5, false));
+                let rel_ned = tgt.state.pos_ned_m - p_state.pos_ned_m;
+                let range_m = rel_ned.length().max(1.0);
+                let closure_mps =
+                    -(tgt.state.vel_ned_mps - p_state.vel_ned_mps).dot(rel_ned / range_m);
+                let nose_ned = (p_state.att * DVec3::X).normalize();
+                let off_bore_deg = nose_ned
+                    .dot(rel_ned / range_m)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
+                let gun_pipper_uv = compute_gun_lead_ned(
+                    p_state.pos_ned_m,
+                    p_state.vel_ned_mps,
+                    tgt.state.pos_ned_m,
+                    tgt.state.vel_ned_mps,
+                    self.world.gun_spec.muzzle_velocity_mps,
+                )
+                .and_then(|(aim_ned, _)| {
+                    project_world_to_uv(
+                        &pose.basis,
+                        pose.pos_m,
+                        pose.vertical_fov_rad,
+                        aspect,
+                        frames::ned_to_render_pos(aim_ned),
+                    )
+                })
+                .filter(|&(_, _, front)| front)
+                .map(|(pu, pv, _)| [pu, pv]);
+
+                HudTargetCue {
+                    screen_u: u,
+                    screen_v: v,
+                    in_front,
+                    range_m: range_m as f32,
+                    closure_mps: closure_mps as f32,
+                    off_boresight_deg: off_bore_deg as f32,
+                    gun_pipper_uv,
+                    friendly: tgt.friendly,
+                }
+            });
+
+        let aim9_cue = HudAim9Cue {
+            seeker_az_rad: seeker.seeker_az_rad as f32,
+            seeker_el_rad: seeker.seeker_el_rad as f32,
+            locked: seeker.locked_target_id.is_some(),
+            in_shoot_zone: seeker.in_shoot_zone,
+            r_max_m: seeker.dlz.r_max_m as f32,
+            r_ne_m: seeker.dlz.r_ne_m as f32,
+            r_min_m: seeker.dlz.r_min_m as f32,
+        };
+
+        let hud = HudState {
+            heading_deg: hdg_rad.to_degrees() as f32,
+            pitch_rad: pitch_rad as f32,
+            roll_rad: roll_rad as f32,
+            alpha_rad: p_state.alpha_rad as f32,
+            beta_rad: p_state.beta_rad as f32,
+            cas_kt: (p_state.cas_mps * 1.943844) as f32,
+            mach: p_state.mach as f32,
+            altitude_m: p_state.altitude_m() as f32,
+            agl_m: p_state.agl_m as f32,
+            climb_mps: p_state.climb_rate_mps() as f32,
+            nz_g: p_state.nz_g as f32,
+            throttle: self.inputs.throttle as f32,
+            afterburner: p_state.engine.afterburner as f32,
+            fuel_kg: p_state.fuel_kg as f32,
+            gear_deploy: p_state.gear.deploy as f32,
+            airbrake: p_state.fbw.surfaces.airbrake_frac as f32,
+            fbw_normal: self.inputs.fbw_mode == FbwMode::Normal,
+            crashed: p_state.gear.crashed || player.damage.destroyed,
+            vertical_fov_rad: pose.vertical_fov_rad,
+            camera_label: pose.label,
+            show_help: self.show_help,
+            mode: self.hud_mode,
+            master_arm: self.master_arm,
+            gun_rounds: player.gun.rounds_left,
+            aim9_count: player.aim9_count,
+            flares: player.flares_left,
+            target: hud_target,
+            steerpoint,
+            aim9: aim9_cue,
+        };
+
+        // Build complete WarningLamps & AvionicsState from real simulation state.
+        let engine_fire = player.damage.on_fire;
+        let engine_fail = !p_state.engine.running || p_state.engine.health < 0.35;
+        let fuel_low = p_state.fuel_kg < self.world.spec.mass.max_internal_fuel_kg * 0.15;
+        let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
+        let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
+        let master_caution = engine_fire
+            || engine_fail
+            || fuel_low
+            || flcs_fault
+            || stall
+            || rwr_sim.iter().any(|t| t.level >= 2);
+        let avionics = AvionicsState {
+            engine: EngineReadout {
+                rpm_frac: p_state.engine.n2 as f32,
+                egt_c: p_state.engine.egt_c as f32,
+                nozzle_open: p_state.engine.nozzle_open as f32,
+                fuel_flow_kg_s: p_state.engine.fuel_flow_kg_s as f32,
+                running: p_state.engine.running,
+            },
+            contacts,
+            threats,
+            stores: StoresReadout {
+                master_arm: self.master_arm,
+                selected: match self.hud_mode {
+                    HudMode::Nav => SelectedWeapon::None,
+                    HudMode::Gun => SelectedWeapon::Gun,
+                    HudMode::Aim9 => SelectedWeapon::Aim9,
+                },
+                gun_rounds: player.gun.rounds_left,
+                aim9_count: player.aim9_count,
+                seeker_lock: seeker.locked_target_id.is_some(),
+                flares: player.flares_left,
+                chaff: player.chaff_left,
+            },
+            lamps: WarningLamps {
+                master_caution,
+                engine_fire,
+                engine_fail,
+                fuel_low,
+                flcs_fault,
+                stall,
+            },
+            elapsed_s: self.time_s,
+        };
+
+        // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
+        let collect_aircraft = |cam_pos: DVec3, include_player: bool| -> Vec<AircraftInstance> {
+            let mut list = Vec::with_capacity(self.world.aircraft.len());
+            for ac in &self.world.aircraft {
+                if ac.is_player && !include_player {
+                    continue;
+                }
+                if ac.damage.destroyed && ac.destroyed_age_s > 6.0 {
+                    continue;
+                }
+                let pos = ac.state.render_pos_m();
+                let rel = (pos - cam_pos).as_vec3();
+                if rel.length() > 35_000.0 {
+                    continue;
+                }
+                list.push(AircraftInstance {
+                    position_rel_m: rel,
+                    rotation: frames::sim_quat_to_render_gltf(ac.state.att),
+                    anim: to_render_anim(&ac.state.animation_state(&self.world.spec)),
+                    forced_lod: None,
+                    agl_m: Some(ac.state.agl_m as f32),
+                });
+            }
+            list
+        };
+
+        if self.camera.mode == CameraMode::FreeFly {
+            let mut sc = free_cam.scene(width, height);
+            sc.aircraft = collect_aircraft(sc.camera_pos_m, true);
+            sc.effects = self
+                .effects
+                .build_effect_scene(&self.world, sc.camera_pos_m);
+            sc.hud = Some(hud);
+            sc.time_s = self.time_s;
+            return sc;
+        }
+
+        let effects = self.effects.build_effect_scene(&self.world, pose.pos_m);
+        if pose.draw_cockpit {
+            Scene {
+                view: SkyView {
+                    camera: pose.basis,
+                    vertical_fov_rad: pose.vertical_fov_rad,
+                    aspect,
+                    camera_altitude_m: pose.pos_m.y as f32,
+                    sun_dir,
+                },
+                camera_pos_m: pose.pos_m,
+                palette: SkyPalette::SIERRA_MORNING,
+                show_terrain: true,
+                test_mesh: None,
+                aircraft: collect_aircraft(pose.pos_m, false),
+                cockpit: Some(CockpitInstance {
+                    rotation: jet_rot,
+                    controls: CockpitControls {
+                        stick_pitch: self.inputs.pitch as f32,
+                        stick_roll: self.inputs.roll as f32,
+                        yaw: self.inputs.yaw as f32,
+                        throttle: self.inputs.throttle as f32,
+                        canopy_open: anim.canopy_open,
+                    },
+                    hud,
+                    avionics,
+                }),
+                hud: None,
+                effects,
+                ui_overlay: None,
+                time_s: self.time_s,
+            }
+        } else {
+            Scene {
+                view: SkyView {
+                    camera: pose.basis,
+                    vertical_fov_rad: pose.vertical_fov_rad,
+                    aspect,
+                    camera_altitude_m: pose.pos_m.y as f32,
+                    sun_dir,
+                },
+                camera_pos_m: pose.pos_m,
+                palette: SkyPalette::SIERRA_MORNING,
+                show_terrain: true,
+                test_mesh: None,
+                aircraft: collect_aircraft(pose.pos_m, true),
+                cockpit: None,
+                hud: Some(hud),
+                effects,
+                ui_overlay: None,
+                time_s: self.time_s,
+            }
+        }
+    }
+}
+
+/// Converts simulation animation angles into renderer animation values.
+pub fn to_render_anim(a: &AircraftAnimationState) -> AircraftAnim {
+    AircraftAnim {
+        flaperon_l_rad: a.flaperon_l_rad,
+        flaperon_r_rad: a.flaperon_r_rad,
+        lef_l_rad: a.lef_l_rad,
+        lef_r_rad: a.lef_r_rad,
+        stabilator_l_rad: a.stabilator_l_rad,
+        stabilator_r_rad: a.stabilator_r_rad,
+        rudder_rad: a.rudder_rad,
+        airbrake_l_rad: a.airbrake_l_rad,
+        airbrake_r_rad: a.airbrake_r_rad,
+        gear_nose_deploy: a.gear_nose_deploy,
+        gear_nose_steer_rad: a.gear_nose_steer_rad,
+        gear_nose_compress_m: a.gear_nose_compress_m,
+        gear_main_l_deploy: a.gear_main_l_deploy,
+        gear_main_l_compress_m: a.gear_main_l_compress_m,
+        gear_main_r_deploy: a.gear_main_r_deploy,
+        gear_main_r_compress_m: a.gear_main_r_compress_m,
+        canopy_open: a.canopy_open,
+        nozzle_open: a.nozzle_open,
+        afterburner_plume: a.afterburner_plume,
+        tailhook_deploy: a.tailhook_deploy,
+    }
+}
+
+/// Projects a render-world point into normalized screen `(u, v, in_front)`.
+pub fn project_world_to_uv(
+    basis: &sortie_render::camera::CameraBasis,
+    cam_pos: DVec3,
+    vertical_fov_rad: f32,
+    aspect: f32,
+    world_pos: DVec3,
+) -> Option<(f32, f32, bool)> {
+    let rel = (world_pos - cam_pos).as_vec3();
+    let x_cam = rel.dot(Vec3::from(basis.right));
+    let y_cam = rel.dot(Vec3::from(basis.up));
+    let z_cam = rel.dot(Vec3::from(basis.forward));
+    if z_cam.abs() < 1e-4 {
+        return None;
+    }
+    let tan_half_y = (vertical_fov_rad * 0.5).tan().max(1e-4);
+    let tan_half_x = tan_half_y * aspect.max(0.1);
+    let ndc_x = x_cam / (z_cam.abs() * tan_half_x);
+    let ndc_y = y_cam / (z_cam.abs() * tan_half_y);
+    let u = ndc_x * 0.5 + 0.5;
+    let v = 0.5 - ndc_y * 0.5;
+    Some((u, v, z_cam > 0.0))
+}
+
+/// Spawns an F-16C airborne over Owens Valley heading toward Mt. Whitney.
+pub fn spawn_airborne_sierra(spec: &AircraftSpec) -> AircraftState {
+    let pos_ned = frames::render_to_ned_pos(DVec3::new(11800.0, 2250.0, 10600.0));
+    AircraftState::airborne(spec, pos_ned, 302f64.to_radians(), 230.0, 0.65, 0.78)
+}
+
+/// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.
+pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
+    if let Some(af) = terrain.desc.airfields.first() {
+        let hdg = af.heading_deg.to_radians();
+        let fx = hdg.sin();
+        let fz = -hdg.cos();
+        let start_x = af.center_x_m - fx * (af.length_m * 0.42);
+        let start_z = af.center_z_m - fz * (af.length_m * 0.42);
+        AircraftState::on_runway(spec, start_x, start_z, af.elevation_m, hdg, 0.65)
+    } else {
+        spawn_airborne_sierra(spec)
+    }
+}
