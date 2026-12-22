@@ -288,9 +288,14 @@ void main() {
 
     // Material weights from baked alpha (0=water, 0.25=rock, 0.5=valley/sand,
     // 0.78=snow, 1.0=forest) combined with real geometric slope for cliffs.
+    // Gate snow by alpine altitude so bilinear blending between forest (1.0)
+    // and scrub (0.5) never triggers snow rings around low-elevation trees.
+    float h_m = v_rel_pos.y + u_camera_alt_m;
     float water = 1.0 - smoothstep(0.02, 0.14, mac.a);
     float forest = smoothstep(0.84, 0.97, mac.a);
-    float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784))) * smoothstep(0.55, 0.92, n.y);
+    float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784)))
+        * smoothstep(0.55, 0.92, n.y)
+        * smoothstep(2550.0, 2850.0, h_m);
     float slope = clamp(1.0 - n.y, 0.0, 1.0);
     float rock_mat = 1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25));
     float rock = clamp(max(rock_mat, smoothstep(0.045, 0.18, slope)) * (1.0 - water) * (1.0 - snow), 0.0, 1.0);
@@ -327,7 +332,6 @@ void main() {
 
     // Height and slope tint: thin, grey-blue lichen rock above the tree
     // line, a warmer dry valley floor, and darker scree and cliff faces.
-    float h_m = v_rel_pos.y + u_camera_alt_m;
     float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     float alpine = smoothstep(2700.0, 3700.0, h_m) * (1.0 - snow) * (1.0 - water);
     albedo = mix(albedo, luma * vec3(0.95, 1.0, 1.08), 0.25 * alpine);

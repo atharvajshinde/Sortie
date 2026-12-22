@@ -104,7 +104,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
     // diagonal / ratio. Potato starts later (a 38% morph zone) for a ~20%
     // shorter range and fewer terrain triangles; the others keep 50%.
     let morph_start_ratio = match tier {
-        QualityTier::Potato => 0.62,
+        QualityTier::Potato => 0.72,
         QualityTier::Medium | QualityTier::High => 0.50,
     };
     let (finest_level, target_cells) = match tier {
