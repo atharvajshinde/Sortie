@@ -8,8 +8,21 @@ TerrainDesc(
         max_m: 600.0,
     ),
     land_use_file: "landuse.png",
+    albedo_file: None,
+    surface_file: None,
+    detail_file: None,
+    outer: None,
     base_level_m: 40.0,
     edge_blend_m: 2600.0,
+    airfields: [],
+    free_flight: FreeFlightStart(
+        x_m: 0.0,
+        altitude_m: 500.0,
+        z_m: 8000.0,
+        heading_deg: 0.0,
+        speed_mps: 250.0,
+    ),
+    sky: Temperate,
     palette: LandPalette(
         classes: {
             Pasture: ClassStyle(
