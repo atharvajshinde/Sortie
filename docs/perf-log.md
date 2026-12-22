@@ -347,3 +347,17 @@ RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, no vsync, 400 frames, one r
 
 LOD triangles: High 39,689 / 21,511 / 1,676 / 487, Potato 25,803 / 20,768 / 1,418 / 487. LOD1 misses its 8k target:
 texture seams stop the simplifier. Not measured: llvmpipe (no Mesa found on this machine).
+
+## UI redesign, menus and hangar, 2026-12-22
+
+Potato, 1280x720, Mesa llvmpipe, desktop GL, `--bench --frames 90 --no-vsync`. Medians of 3 alternating runs
+against the build before the redesign, on a PC with other work running.
+
+| View | Before ms | After ms | Draw calls | Triangles | Textures MB |
+|------|-----------|----------|------------|-----------|-------------|
+| Main menu | 42.1 | 9.9 | 23 -> 4 | 64,198 -> 26,222 | 46.6 -> 18.2 |
+| Settings, flight keys | - | 9.0 | 4 | 26,658 | 18.2 |
+| Mission 02 | 44.9 | 45.9 | 46 | 115,660 | 46.6 |
+
+The menu is cheaper because it no longer draws a map. The flight difference is inside the run-to-run spread
+(44.2 to 67.7 ms before, 45.3 to 46.3 ms after). Not measured: any hardware GPU.

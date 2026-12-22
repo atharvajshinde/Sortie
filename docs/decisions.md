@@ -346,7 +346,7 @@ Design in `docs/reference-notes/network.md`.
 
 ## Graphics and UI (M5, graphics session)
 
-- **D-150: Roboto, Roboto Medium and Roboto Mono Medium in one signed-distance-field atlas.**
+- **D-150: Three faces in one signed-distance-field atlas.** The faces are now B612 (D-261); the method is unchanged.
   The 5 x 8 bitmap font looked like debug output and only scaled in whole steps. Roboto (SIL OFL 1.1) is
   plain and very legible on small screens; Roboto Mono keeps HUD digits from shifting. `sortie-tools bake-font`
   rasterises each glyph at 160 px per em, runs an exact Euclidean distance transform and samples it to 40 px
@@ -357,13 +357,7 @@ Design in `docs/reference-notes/network.md`.
 - **D-151: Anti-aliased overlay lines in the same draw call.** Each overlay vertex carries a pixel distance
   across its stroke, so lines, circles and the HUD ladder get a one-pixel soft edge with no extra pass or
   MSAA. Rectangles and text share the batch, so the whole 2D layer stays one draw call.
-- **D-152: One calm UI theme in `ui.rs`.** Near-black flat panels with 1 px borders, Roboto text, spacing in
-  4 px units scaled by `min(w/1280, h/720)`, so 720p and the Steam Deck (1280 x 800) get the same layout and
-  4K gets three times the size. One blue accent marks focus and the main action; amber means waiting or
-  caution, red means failure. No glow, gradients, rounded pills or animation. Layout is a pure function
-  (`layout_panel`), shared by drawing and mouse hit-testing, and unit-tested to fit 720p to 4K. Panels
-  come in three kinds: a left menu column that leaves the game visible, a tabbed settings table, and a
-  centred report.
+- **D-152: superseded by the UI redesign (D-260).** It was one near-black theme with a blue accent.
 - **D-153: Sun glare in the sky shader only; a cheap grade in the shared output.** Glare (a bright core a few
   degrees wide and six faint spikes) is added to sky pixels within 20 degrees of the sun, so terrain,
   aircraft and the canopy frame occlude it with no depth read, query or extra pass. The grade is +8%
@@ -491,6 +485,23 @@ Design in `docs/reference-notes/network.md`.
 - **D-175: `bake` reads per-part LOD targets** from the mesh extra `lod_tris`; zero drops the part at that LOD.
 - **D-176: The canopy (`O`) and tailhook (`J`) have keys.** The simulation had both but no way to use them.
 
+## UI redesign
+
+- **D-260: "Chart and kneeboard" interface, described in `DESIGN.md`.** Printed cards, ink text and one magenta
+  accent replace the dark panels. Layout is still a pure function shared by drawing and mouse hit-testing.
+- **D-261: B612 replaces Roboto.** It was drawn for cockpit screens and is under SIL OFL 1.1. Atlas size stays
+  1024 x 512; `²` was added.
+- **D-262: Menus are a stack of pages built from live state.** One function returns the rows of a page, and
+  drawing, input and tests all use it. It replaces three separate state machines (start menu, music, controls).
+- **D-263: Settings in `settings.ron` and flights in `logbook.ron`, beside `controls.ron`.** Written to a
+  temporary file and renamed. A damaged file is kept as `.bad` and defaults are used. Runs with `--frames`
+  never write them and ignore saved graphics settings, so screenshots and benchmarks stay repeatable.
+- **D-264: The main menu loads no map.** The jet stands on a drawing sheet; a map is loaded when a flight on it
+  starts, and the previous one is freed first.
+- **D-265: Maps are found by scanning `data/terrain/`.** `terrain.ron` may give a free-flight start and a sky,
+  and `mission.ron` names its map in `theatre`.
+- **D-266: Only the F-16C appears in the interface.** The other two aircraft are not finished. Their files stay.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
@@ -510,6 +521,7 @@ Each crate added to the workspace, with its justification.
 | `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
 | `mlua` 0.12 (`lua54`, `vendored`) | script | Locked decision (PLAN §2, D-125). Sandboxed Lua 5.4 mission runtime statically vendored with zero system Lua requirement. |
+| `serde`, `ron` | app | Read and write `settings.ron` and `logbook.ron` (D-263). Already used by the other crates. |
 | `ab_glyph` 0.2 | tools | Reads TrueType outlines and rasterises them for `bake-font` (D-150). Pure Rust, Apache-2.0, two small dependencies (`ab_glyph_rasterizer`, `ttf-parser`); not linked into the game. |
 | `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 
