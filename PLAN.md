@@ -127,7 +127,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 2. **Baked lighting wherever possible.** Terrain gets a baked macro colour plus baked directional shading and ambient occlusion into a per-tile texture. Aircraft get baked AO in vertex colours or the albedo. Static objects get baked vertex colours.
 3. **Terrain: geomipmapping with prebuilt index buffers per LOD level**, tile-based, heights baked into static VBOs (no vertex-texture-fetch, which is slow or absent on the worst GPUs), skirts to hide cracks, vertex-morphing attribute to avoid pops. Frustum and distance culling per tile. Texture: one baked macro-colour tile (e.g. 512²) plus one tiling detail texture blended by distance.
 4. **Trees, buildings, props via instancing** (when `ARB_instanced_arrays`/GL 3.1 instancing is available; batched static meshes otherwise). Trees are 3 LODs: low-poly mesh, crossed-quad billboards, and impostor sprites, with a single shared atlas.
-5. **Sky:** analytic gradient from sun elevation (cheap Preetham/Hosek-style or lookup-table version), a sun disc and glare sprite, a star-free day sky with optional dusk/dawn presets, and a small baked sky **cubemap (64² per face) used for aircraft ambient and reflections**.
+5. **Sky:** analytic gradient from sun elevation (cheap Preetham/Hosek-style or lookup-table version), a sun disc and glare sprite, and a small baked sky **cubemap (64² per face) used for aircraft ambient and reflections**. This is the current sky; `docs/sky-plan.md` replaces the gradient with a physically based one and adds time of day, more cloud layers, weather and night.
 6. **Clouds** (Potato and Medium; High ray-marches them, D-164) are camera-facing billboard clusters with soft lighting baked from sun direction, sorted back to front on a distance budget, with fade near the camera.
 7. **Water:** a large single mesh around the coast with depth-tint from a baked shoreline distance map, a fresnel blend of sky colour and deep colour, and (Medium+) a scrolling normal map and sparkle.
 8. **Dynamic resolution scaling** driven by a rolling GPU/CPU frame-time average; render to an offscreen target when scaling is active (single FBO, no MSAA on Potato) and upscale with a sharpening pass.
@@ -248,7 +248,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 **M7 — AI, weapons and damage.** Autocannon ballistics, IR/ARH air-to-air missiles, bombs/rockets, chaff/flares, radar/RWR abstraction, per-part hit volumes, subsystem damage with visual and aerodynamic consequences, AI wingmen and bandit pilots (BVR/WVR BFM).
 *Accept:* scripted AI duels produce plausible, non-cheating modern dogfights; damage regression tests pass.
 
-**M8 — Content scale-up.** Aircraft batch 2 (hero #2 F-15C, #3 F/A-18C, then 4–6 more modern jets), more theatres (Desert, Mountain, Maritime islands), trees/buildings/modern concrete airbases, weather and time of day.
+**M8 — Content scale-up.** Aircraft batch 2 (hero #2 F-15C, #3 F/A-18C, then 4–6 more modern jets), more theatres (Desert, Mountain, Maritime islands), trees/buildings/modern concrete airbases, weather and time of day (stages S2, S4 and S5 of `docs/sky-plan.md`).
 *Accept:* every shipped aircraft passes the model validator and flight validation; every theatre meets the Potato budget.
 
 **M9 — Missions and campaign.** Tutorials and combat missions in Lua (offence, defence, escort, strategic airfield attack), mission selection UI, gun-camera film recording and replay, debrief screen.
