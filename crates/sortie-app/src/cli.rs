@@ -57,6 +57,10 @@ pub struct Options {
     pub loadout: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
+    /// The computer flies the player's jet against one enemy.
+    pub dogfight_demo: bool,
+    /// Folder for a picture of every frame.
+    pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
     pub show_beat: Option<f64>,
     /// 3D resolution scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
@@ -96,6 +100,8 @@ impl Default for Options {
             mission: None,
             loadout: None,
             combat_demo: false,
+            dogfight_demo: false,
+            record: None,
             show_beat: None,
             render_scale: None,
             motion_blur: None,
@@ -147,6 +153,8 @@ Options:
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
                                (only the AIM-9Ms can be fired so far)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
+  --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
+  --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
@@ -168,7 +176,7 @@ Default flight keys (F2 in the game changes them):
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare                 Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
-  C                Cockpit free look          [ / ]               Zoom out / in
+  C + mouse        Look round (tap: keep on)  [ / ]               Zoom out / in
   R / T            Restart airborne / runway  H                   Key hints
   F2               Controls screen            F3                  Profiler
   F4               Music player               P / , / .           Music pause / previous / next
@@ -311,6 +319,8 @@ where
             "--mission" => opts.mission = Some(value("--mission")?),
             "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,
+            "--dogfight-demo" => opts.dogfight_demo = true,
+            "--record" => opts.record = Some(PathBuf::from(value("--record")?)),
             "--show-beat" => {
                 let v = value("--show-beat")?;
                 opts.show_beat = Some(

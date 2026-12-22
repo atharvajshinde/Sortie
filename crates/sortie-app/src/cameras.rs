@@ -7,8 +7,9 @@ use sortie_render::camera::{CameraBasis, clamp_above_terrain, direction};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
 
-/// Default cockpit resting head pitch (-8 deg frames HUD + glare shield + MFDs).
-const DEFAULT_COCKPIT_PITCH_RAD: f32 = -8.0 * std::f32::consts::PI / 180.0;
+use crate::pilot::head::Aim;
+use crate::pilot::{Attention, AutoLook, Focus, Head, Motion, Sight};
+
 const COCKPIT_DEFAULT_FOV_DEG: f32 = 66.0;
 const EXTERNAL_DEFAULT_FOV_DEG: f32 = 60.0;
 const MIN_FOV_DEG: f32 = 24.0;
@@ -27,11 +28,6 @@ const SPEED_FOV_RANGE_MPS: (f64, f64) = (120.0, 420.0);
 /// acceleration that takes it there, m/s².
 const CHASE_DROP_BACK_M: f64 = 4.0;
 const CHASE_DROP_BACK_AT_MPS2: f64 = 10.0;
-/// Pilot's head sinks this far per G above one, up to a limit, metres.
-const HEAD_SINK_M_PER_G: f64 = 0.006;
-const HEAD_SINK_RANGE_M: (f64, f64) = (-0.02, 0.045);
-/// Pilot's head moves back this far at [`CHASE_DROP_BACK_AT_MPS2`], metres.
-const HEAD_BACK_M: f64 = 0.02;
 
 /// World height the flyby camera tries to fit in the frame around the jet, metres.
 const FLYBY_FRAMED_HEIGHT_M: f64 = 34.0;
@@ -109,15 +105,58 @@ pub struct CameraPose {
     pub label: &'static str,
 }
 
+/// Turn of the view for each pixel of mouse movement at 100% and default zoom.
+const MOUSE_LOOK_RAD_PER_PX: f32 = 0.12 * std::f32::consts::PI / 180.0;
+/// A press of the free look key shorter than this keeps free look on.
+const TAP_S: f32 = 0.25;
+
+/// Looking round with the mouse: while the key is held, or from a tap of it to
+/// the next press.
+#[derive(Debug, Clone, Copy, Default)]
+struct FreeLook {
+    /// Kept on by a tap.
+    kept: bool,
+    /// Seconds the key is down, if this press may still turn out to be a tap.
+    down_s: Option<f32>,
+    held: bool,
+}
+
+impl FreeLook {
+    fn step(&mut self, pressed: bool, held: bool, dt_s: f32) {
+        if pressed {
+            // Pressing it again ends a kept look.
+            self.down_s = (!self.kept).then_some(0.0);
+            self.kept = false;
+        }
+        if held {
+            self.down_s = self.down_s.map(|s| s + dt_s);
+        } else if let Some(s) = self.down_s.take() {
+            self.kept = s < TAP_S;
+        }
+        self.held = held;
+    }
+
+    fn on(self) -> bool {
+        self.kept || self.held
+    }
+}
+
 /// Stateful flight camera rig supporting cockpit head-look, zoom, chase, flyby and padlock.
 #[derive(Debug, Clone)]
 pub struct CameraRig {
     /// Active view mode.
     pub mode: CameraMode,
-    /// Cockpit head-look azimuth in radians (`+` right, clamped ±155 deg).
-    pub head_yaw_rad: f32,
-    /// Cockpit head-look elevation in radians (`+` up, clamped -45..+85 deg).
-    pub head_pitch_rad: f32,
+    /// The pilot's head, for the views from the cockpit.
+    pub head: Head,
+    /// What the pilot looks at by themselves.
+    pub attention: Attention,
+    /// Where the player has turned the head, until auto look takes over.
+    own_look: Option<Aim>,
+    free_look: FreeLook,
+    /// Speed of the mouse in free look, 1 is normal; negative pitch inverts.
+    pub mouse_look: [f32; 2],
+    /// What the pilot looks at now.
+    pub focus: Option<Focus>,
     /// Cockpit FOV in degrees.
     pub cockpit_fov_deg: f32,
     /// External FOV in degrees.
@@ -134,8 +173,6 @@ pub struct CameraRig {
     accel_mps2: f64,
     /// Extra view angle from speed, degrees at the default zoom.
     speed_fov_deg: f64,
-    /// Smoothed head movement in cockpit space, metres.
-    head_offset_m: Vec3,
     /// Smoothed chase camera position relative to the jet. Smoothing the
     /// offset rather than the world position keeps the distance independent
     /// of airspeed.
@@ -154,8 +191,12 @@ impl CameraRig {
         let chase_offset_m = chase_rest_offset(jet_fwd);
         Self {
             mode: initial_mode,
-            head_yaw_rad: 0.0,
-            head_pitch_rad: DEFAULT_COCKPIT_PITCH_RAD,
+            head: Head::default(),
+            attention: Attention::default(),
+            own_look: None,
+            free_look: FreeLook::default(),
+            mouse_look: [1.0; 2],
+            focus: None,
             cockpit_fov_deg: COCKPIT_DEFAULT_FOV_DEG,
             external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
             chase_orbit_yaw: 0.0,
@@ -164,7 +205,6 @@ impl CameraRig {
             last_speed_mps: None,
             accel_mps2: 0.0,
             speed_fov_deg: 0.0,
-            head_offset_m: Vec3::ZERO,
             chase_offset_m,
             flyby_pos_m: jet_pos + chase_offset_m,
             flyby_seeded: false,
@@ -178,13 +218,16 @@ impl CameraRig {
         self.flyby_seeded = false;
         self.last_speed_mps = None;
         self.accel_mps2 = 0.0;
-        self.head_offset_m = Vec3::ZERO;
+        self.head.settle();
+        self.head.snap(Aim::REST);
+        self.attention.reset();
+        self.own_look = None;
+        self.focus = None;
     }
 
-    /// Follows the jet's speed and load factor, which widen the view, let
-    /// the chase camera fall back and push the pilot's head. Call once per
-    /// frame before [`Self::evaluate`].
-    pub fn react(&mut self, speed_mps: f64, nz_g: f64, dt_s: f64) {
+    /// Follows the jet's speed, which widens the view and lets the chase
+    /// camera fall back. Call once per frame before [`Self::look`].
+    pub fn react(&mut self, speed_mps: f64, dt_s: f64) {
         if dt_s <= 0.0 {
             return;
         }
@@ -197,12 +240,38 @@ impl CameraRig {
         let (lo, hi) = SPEED_FOV_RANGE_MPS;
         let t = ((speed_mps - lo) / (hi - lo)).clamp(0.0, 1.0);
         self.speed_fov_deg = SPEED_FOV_DEG * t * t * (3.0 - 2.0 * t);
+    }
 
-        let sink =
-            ((nz_g - 1.0) * HEAD_SINK_M_PER_G).clamp(HEAD_SINK_RANGE_M.0, HEAD_SINK_RANGE_M.1);
-        let back = HEAD_BACK_M * (self.accel_mps2 / CHASE_DROP_BACK_AT_MPS2).clamp(-1.0, 1.0);
-        let target = Vec3::new(0.0, -sink as f32, -back as f32);
-        self.head_offset_m += (target - self.head_offset_m) * (1.0 - (-dt_s / 0.12).exp()) as f32;
+    /// Moves the pilot's head: to where the player turned it, or to what the
+    /// pilot finds worth a look in `sight`. Call once per frame before
+    /// [`Self::evaluate`].
+    pub fn look(&mut self, sight: &Sight, motion: &Motion, dt_s: f64) {
+        let dt = dt_s as f32;
+        let gaze = (self.head.yaw_rad(), self.head.pitch_rad());
+        self.focus = match self.mode {
+            // The player may look away from the target for a while.
+            CameraMode::Padlock if !self.attention.is_steered() => {
+                self.attention.padlock(sight, gaze, dt)
+            }
+            _ => self.attention.update(sight, gaze, dt),
+        };
+        let taken_over = self.focus.is_some()
+            || (!self.attention.is_steered()
+                && (self.mode == CameraMode::Padlock
+                    || self.attention.settings.mode == AutoLook::Always));
+        if taken_over {
+            self.own_look = None;
+        }
+        let aim = self
+            .focus
+            .map(|f| f.aim)
+            .or(self.own_look)
+            .unwrap_or(Aim::REST);
+        let motion = Motion {
+            accel_mps2: self.accel_mps2 as f32,
+            ..*motion
+        };
+        self.head.step(aim, &motion, dt);
     }
 
     /// `zoom_deg` widened by speed, in radians. The widening shrinks with
@@ -214,12 +283,36 @@ impl CameraRig {
 
     /// Resets cockpit head look, chase orbit and FOV zoom to their defaults.
     pub fn center_view(&mut self) {
-        self.head_yaw_rad = 0.0;
-        self.head_pitch_rad = DEFAULT_COCKPIT_PITCH_RAD;
+        self.own_look = None;
         self.cockpit_fov_deg = COCKPIT_DEFAULT_FOV_DEG;
         self.external_fov_deg = EXTERNAL_DEFAULT_FOV_DEG;
         self.chase_orbit_yaw = 0.0;
         self.chase_orbit_pitch = 0.0;
+    }
+
+    /// The mouse turns the view now, so the pointer belongs to the game.
+    pub fn uses_mouse(&self) -> bool {
+        self.free_look.on() && (self.mode.is_cockpit() || self.mode == CameraMode::Chase)
+    }
+
+    /// Free look stays on without the key.
+    pub fn free_look_kept(&self) -> bool {
+        self.free_look.kept
+    }
+
+    /// The pilot looks ahead again, or at what auto look finds.
+    fn end_free_look(&mut self) {
+        self.own_look = None;
+        self.attention.released();
+    }
+
+    /// Forgets a key that was down when a menu opened.
+    pub fn drop_free_look_key(&mut self) {
+        if self.free_look.held && !self.free_look.kept {
+            self.end_free_look();
+        }
+        self.free_look.down_s = None;
+        self.free_look.held = false;
     }
 
     /// Switches camera mode, seeding flyby position cleanly on transition.
@@ -267,28 +360,60 @@ impl CameraRig {
             }
         }
 
+        let was_on = self.free_look.on();
+        self.free_look.step(
+            frame.just_pressed(ButtonAction::FreeLook),
+            frame.is_held(ButtonAction::FreeLook),
+            dt,
+        );
+        if was_on && !self.free_look.on() {
+            self.end_free_look();
+        }
+        let mouse = if self.uses_mouse() {
+            let (zoom, normal) = if self.mode.is_cockpit() {
+                (self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG)
+            } else {
+                (self.external_fov_deg, EXTERNAL_DEFAULT_FOV_DEG)
+            };
+            // A zoomed view turns less, so the picture moves as fast.
+            let per_px = MOUSE_LOOK_RAD_PER_PX * zoom / normal;
+            [0, 1].map(|k| frame.mouse_look_px[k] * self.mouse_look[k] * per_px)
+        } else {
+            [0.0; 2]
+        };
+
         match self.mode {
-            CameraMode::Cockpit => {
-                // Head look moves freely via hat/numpad/stick, or mouse when FreeLook is held.
+            CameraMode::Cockpit | CameraMode::Padlock => {
+                // Hat, numpad or stick set a speed; the mouse in free look
+                // moves the head by a distance.
                 let rate = 2.0_f32;
-                let allow_look = frame.is_held(ButtonAction::FreeLook)
-                    || look_yaw.abs() > 0.01
-                    || look_pitch.abs() > 0.01;
-                if allow_look {
-                    self.head_yaw_rad = (self.head_yaw_rad + look_yaw * rate * dt)
-                        .clamp(-155f32.to_radians(), 155f32.to_radians());
-                    self.head_pitch_rad = (self.head_pitch_rad + look_pitch * rate * dt)
-                        .clamp(-45f32.to_radians(), 85f32.to_radians());
+                let looks = look_yaw.abs() > 0.01 || look_pitch.abs() > 0.01;
+                if looks || self.free_look.on() {
+                    self.attention.steered();
+                    let from = self.own_look.unwrap_or(Aim {
+                        yaw_rad: self.head.yaw_rad(),
+                        pitch_rad: self.head.pitch_rad(),
+                        steered: true,
+                    });
+                    self.own_look = Some(
+                        Aim {
+                            yaw_rad: from.yaw_rad + look_yaw * rate * dt,
+                            pitch_rad: from.pitch_rad + look_pitch * rate * dt,
+                            steered: true,
+                        }
+                        .pushed(mouse[0], mouse[1]),
+                    );
                 }
             }
             CameraMode::Chase => {
                 let rate = 1.8_f32;
-                self.chase_orbit_yaw = (self.chase_orbit_yaw + look_yaw * rate * dt)
+                self.chase_orbit_yaw = (self.chase_orbit_yaw + look_yaw * rate * dt + mouse[0])
                     .clamp(-std::f32::consts::PI, std::f32::consts::PI);
-                self.chase_orbit_pitch = (self.chase_orbit_pitch + look_pitch * rate * dt)
-                    .clamp(-35f32.to_radians(), 60f32.to_radians());
+                self.chase_orbit_pitch =
+                    (self.chase_orbit_pitch + look_pitch * rate * dt + mouse[1])
+                        .clamp(-35f32.to_radians(), 60f32.to_radians());
             }
-            CameraMode::Flyby | CameraMode::Padlock | CameraMode::FreeFly => {}
+            CameraMode::Flyby | CameraMode::FreeFly => {}
         }
     }
 
@@ -302,7 +427,6 @@ impl CameraRig {
         jet_rot: Quat,
         jet_basis: ([f32; 3], [f32; 3], [f32; 3]),
         eye_point_local: Vec3,
-        padlock_target: Option<DVec3>,
         ground_height_m: &F,
         dt_s: f64,
     ) -> CameraPose
@@ -313,18 +437,19 @@ impl CameraRig {
         let right_v = Vec3::from(right_a);
         let up_v = Vec3::from(up_a);
         let fwd_v = Vec3::from(fwd_a);
-        let head_offset_m = self.head_offset_m * self.reaction;
 
         match self.mode {
-            CameraMode::Cockpit => {
+            CameraMode::Cockpit | CameraMode::Padlock => {
+                let head_offset_m = self.head.eye_offset_m();
                 let raw_eye = jet_pos + (jet_rot * (eye_point_local + head_offset_m)).as_dvec3();
                 let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
                 let basis = cockpit_head_basis(
                     right_v,
                     up_v,
                     fwd_v,
-                    self.head_yaw_rad,
-                    self.head_pitch_rad,
+                    self.head.yaw_rad(),
+                    self.head.pitch_rad(),
+                    self.head.roll_rad(),
                 );
                 CameraPose {
                     pos_m: eye,
@@ -333,48 +458,11 @@ impl CameraRig {
                         .view_angle_rad(self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG),
                     draw_cockpit: true,
                     head_offset_m,
-                    label: self.mode.label(),
-                }
-            }
-            CameraMode::Padlock => {
-                let raw_eye = jet_pos + (jet_rot * (eye_point_local + head_offset_m)).as_dvec3();
-                let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
-                let (yaw, pitch, label) = if let Some(tgt) = padlock_target {
-                    let to_tgt = (tgt - eye).as_vec3();
-                    if to_tgt.length_squared() > 1e-4 {
-                        // Project target vector into jet local (right, up, fwd).
-                        let lx = to_tgt.dot(right_v);
-                        let ly = to_tgt.dot(up_v);
-                        let lz = to_tgt.dot(fwd_v);
-                        let desired_yaw = lx
-                            .atan2(lz)
-                            .clamp(-160f32.to_radians(), 160f32.to_radians());
-                        let horiz = (lx * lx + lz * lz).sqrt().max(1e-4);
-                        let desired_pitch = ly
-                            .atan2(horiz)
-                            .clamp(-45f32.to_radians(), 85f32.to_radians());
-                        let slew = 1.0 - (-dt_s as f32 * 12.0).exp();
-                        self.head_yaw_rad += (desired_yaw - self.head_yaw_rad) * slew;
-                        self.head_pitch_rad += (desired_pitch - self.head_pitch_rad) * slew;
-                        (self.head_yaw_rad, self.head_pitch_rad, "PADLOCK")
+                    label: if self.mode == CameraMode::Padlock && self.focus.is_none() {
+                        "PADLOCK (NO TGT)"
                     } else {
-                        (0.0, DEFAULT_COCKPIT_PITCH_RAD, "PADLOCK (NO TGT)")
-                    }
-                } else {
-                    let slew = 1.0 - (-dt_s as f32 * 8.0).exp();
-                    self.head_yaw_rad += (0.0 - self.head_yaw_rad) * slew;
-                    self.head_pitch_rad += (DEFAULT_COCKPIT_PITCH_RAD - self.head_pitch_rad) * slew;
-                    (self.head_yaw_rad, self.head_pitch_rad, "PADLOCK (NO TGT)")
-                };
-                let basis = cockpit_head_basis(right_v, up_v, fwd_v, yaw, pitch);
-                CameraPose {
-                    pos_m: eye,
-                    basis,
-                    vertical_fov_rad: self
-                        .view_angle_rad(self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG),
-                    draw_cockpit: true,
-                    head_offset_m,
-                    label,
+                        self.mode.label()
+                    },
                 }
             }
             CameraMode::Chase => {
@@ -488,13 +576,15 @@ fn chase_rest_offset(jet_fwd: DVec3) -> DVec3 {
     -jet_fwd * CHASE_ARM_M + DVec3::Y * CHASE_HEIGHT_M
 }
 
-/// Rotates the pilot's view inside the aircraft body frame by `(yaw_rad, pitch_rad)`.
+/// Turns the pilot's view inside the aircraft body frame by `yaw_rad` and
+/// `pitch_rad`, then tilts it clockwise by `roll_rad`.
 fn cockpit_head_basis(
     right_v: Vec3,
     up_v: Vec3,
     fwd_v: Vec3,
     yaw_rad: f32,
     pitch_rad: f32,
+    roll_rad: f32,
 ) -> CameraBasis {
     let (sy, cy) = yaw_rad.sin_cos();
     let (sp, cp) = pitch_rad.sin_cos();
@@ -504,9 +594,10 @@ fn cockpit_head_basis(
     // Vertical pitch around yaw_right:
     let look_fwd = (yaw_fwd * cp + up_v * sp).normalize();
     let look_up = (up_v * cp - yaw_fwd * sp).normalize();
+    let (sr, cr) = roll_rad.sin_cos();
     CameraBasis {
-        right: yaw_right.to_array(),
-        up: look_up.to_array(),
+        right: (yaw_right * cr - look_up * sr).to_array(),
+        up: (look_up * cr + yaw_right * sr).to_array(),
         forward: look_fwd.to_array(),
     }
 }
@@ -615,6 +706,7 @@ impl FreeCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pilot::attention::Flying;
 
     fn level_basis() -> ([f32; 3], [f32; 3], [f32; 3]) {
         ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0])
@@ -632,7 +724,6 @@ mod tests {
             Quat::IDENTITY,
             level_basis(),
             Vec3::Y,
-            None,
             &ground,
             0.1,
         );
@@ -649,7 +740,6 @@ mod tests {
             Quat::IDENTITY,
             level_basis(),
             Vec3::Y,
-            None,
             &ground,
             0.1,
         );
@@ -678,7 +768,6 @@ mod tests {
                     Quat::IDENTITY,
                     level_basis(),
                     Vec3::Y,
-                    None,
                     &ground,
                     dt,
                 );
@@ -702,72 +791,256 @@ mod tests {
         assert!(Vec3::from(basis.forward).dot(expected) > 0.9999);
     }
 
+    /// A jet flying level with one bandit at `at_m`, if any.
+    fn sight(eye_m: DVec3, at_m: Option<DVec3>) -> Sight {
+        Sight {
+            eye_m,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: Vec3::NEG_Z,
+            bandits: at_m
+                .map(|pos_m| Flying {
+                    id: 1,
+                    pos_m,
+                    vel_mps: DVec3::ZERO,
+                    clear: true,
+                    attacking: false,
+                    locked: false,
+                })
+                .into_iter()
+                .collect(),
+            missiles: Vec::new(),
+            tracked_from_rad: Vec::new(),
+            runway_m: None,
+            agl_m: 1500.0,
+            climb_mps: 0.0,
+            speed_mps: 200.0,
+            bank_rad: 0.0,
+            nz_g: 1.0,
+            gear_down: false,
+            on_ground: false,
+            aiming_gun: false,
+        }
+    }
+
+    fn cockpit_pose(rig: &mut CameraRig, jet: DVec3) -> CameraPose {
+        rig.evaluate(
+            jet,
+            DVec3::NEG_Z * 200.0,
+            Quat::from_rotation_y(std::f32::consts::PI),
+            level_basis(),
+            Vec3::new(0.0, 0.8, 3.0),
+            &|_, _| 0.0,
+            1.0 / 60.0,
+        )
+    }
+
     #[test]
     fn padlock_tracks_target_and_handles_missing_target() {
-        let ground = |_: f64, _: f64| 0.0;
         let jet = DVec3::new(0.0, 1500.0, 0.0);
         let target = DVec3::new(400.0, 1700.0, -400.0);
         let mut rig = CameraRig::new(CameraMode::Padlock, jet, DVec3::NEG_Z);
-        let mut pose = rig.evaluate(
-            jet,
-            DVec3::NEG_Z * 200.0,
-            Quat::IDENTITY,
-            level_basis(),
-            Vec3::new(0.0, 0.8, 3.0),
-            Some(target),
-            &ground,
-            0.5,
-        );
-        for _ in 0..10 {
-            pose = rig.evaluate(
-                jet,
-                DVec3::NEG_Z * 200.0,
-                Quat::IDENTITY,
-                level_basis(),
-                Vec3::new(0.0, 0.8, 3.0),
-                Some(target),
-                &ground,
-                0.2,
+        let mut pose = cockpit_pose(&mut rig, jet);
+        for _ in 0..120 {
+            rig.look(
+                &sight(pose.pos_m, Some(target)),
+                &Motion::default(),
+                1.0 / 60.0,
             );
+            pose = cockpit_pose(&mut rig, jet);
         }
         assert_eq!(pose.label, "PADLOCK");
         let expected = (target - pose.pos_m).normalize().as_vec3();
         let actual = Vec3::from(pose.basis.forward);
-        assert!(actual.dot(expected) > 0.99, "dot={}", actual.dot(expected));
+        assert!(actual.dot(expected) > 0.999, "dot={}", actual.dot(expected));
 
-        let no_tgt = rig.evaluate(
-            jet,
-            DVec3::NEG_Z * 200.0,
-            Quat::IDENTITY,
-            level_basis(),
-            Vec3::new(0.0, 0.8, 3.0),
-            None,
-            &ground,
-            0.2,
-        );
-        assert_eq!(no_tgt.label, "PADLOCK (NO TGT)");
+        rig.look(&sight(jet, None), &Motion::default(), 1.0 / 60.0);
+        assert_eq!(cockpit_pose(&mut rig, jet).label, "PADLOCK (NO TGT)");
+    }
+
+    fn frame(yaw: f32, zoom: f32) -> ActionFrame {
+        let mut frame = ActionFrame {
+            axes: [0.0; AxisAction::COUNT],
+            mouse_look_px: [0.0; 2],
+            throttle: 0.5,
+            held: [false; ButtonAction::COUNT],
+            pressed: [false; ButtonAction::COUNT],
+        };
+        frame.axes[AxisAction::LookYaw.index()] = yaw;
+        frame.axes[AxisAction::Zoom.index()] = zoom;
+        frame
     }
 
     #[test]
     fn cockpit_head_look_and_zoom_respect_limits_and_center() {
         let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
-        let mut frame = ActionFrame {
-            axes: [0.0; AxisAction::COUNT],
-            throttle: 0.5,
-            held: [false; ButtonAction::COUNT],
-            pressed: [false; ButtonAction::COUNT],
-        };
-        frame.axes[AxisAction::LookYaw.index()] = 1.0;
-        frame.axes[AxisAction::Zoom.index()] = 1.0;
-        for _ in 0..60 {
-            rig.apply_input(&frame, 0.1);
+        let quiet = sight(DVec3::ZERO, None);
+        for _ in 0..120 {
+            rig.apply_input(&frame(1.0, 1.0), 0.05);
+            rig.look(&quiet, &Motion::default(), 0.05);
         }
-        assert!(rig.head_yaw_rad <= 155f32.to_radians() + 1e-4);
+        let yaw = rig.head.yaw_rad().to_degrees();
+        assert!((154.0..155.1).contains(&yaw), "{yaw}");
         assert!((rig.cockpit_fov_deg - MIN_FOV_DEG).abs() < 1e-4);
 
+        // The look stays where the player left it while nothing happens.
+        for _ in 0..600 {
+            rig.look(&quiet, &Motion::default(), 1.0 / 60.0);
+        }
+        assert!((rig.head.yaw_rad().to_degrees() - yaw).abs() < 2.0);
+
         rig.center_view();
-        assert_eq!(rig.head_yaw_rad, 0.0);
+        for _ in 0..120 {
+            rig.look(&quiet, &Motion::default(), 1.0 / 60.0);
+        }
+        assert!(rig.head.yaw_rad().abs() < 0.01);
         assert!((rig.cockpit_fov_deg - COCKPIT_DEFAULT_FOV_DEG).abs() < 1e-4);
+    }
+
+    /// Head yaw in degrees after moving the mouse 500 px in `frames` frames.
+    fn mouse_turn(key: bool, frames: u32) -> f32 {
+        let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+        let quiet = sight(DVec3::ZERO, None);
+        let dt = 0.5 / f64::from(frames);
+        for k in 0..frames * 3 {
+            let mut f = frame(0.0, 0.0);
+            f.held[ButtonAction::FreeLook.index()] = key;
+            f.pressed[ButtonAction::FreeLook.index()] = key && k == 0;
+            if k < frames {
+                f.mouse_look_px[0] = 500.0 / frames as f32;
+            }
+            rig.apply_input(&f, dt);
+            rig.look(&quiet, &Motion::default(), dt);
+        }
+        rig.head.yaw_rad().to_degrees()
+    }
+
+    #[test]
+    fn mouse_turns_the_head_by_the_same_angle_at_any_frame_rate() {
+        for frames in [10, 30, 120, 400] {
+            let deg = mouse_turn(true, frames);
+            assert!((deg - 60.0).abs() < 1.0, "{frames} frames: {deg}");
+        }
+        assert!(mouse_turn(false, 60).abs() < 0.01, "only in free look");
+    }
+
+    #[test]
+    fn letting_go_of_free_look_brings_the_head_back_smoothly() {
+        let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+        let quiet = sight(DVec3::ZERO, None);
+        let (mut last, mut farthest) = (0.0_f32, 0.0_f32);
+        for k in 0..240 {
+            let mut f = frame(0.0, 0.0);
+            f.held[ButtonAction::FreeLook.index()] = k < 60;
+            f.pressed[ButtonAction::FreeLook.index()] = k == 0;
+            f.mouse_look_px[0] = if k < 40 { 20.0 } else { 0.0 };
+            rig.apply_input(&f, 1.0 / 60.0);
+            rig.look(&quiet, &Motion::default(), 1.0 / 60.0);
+            let yaw = rig.head.yaw_rad();
+            assert!((yaw - last).abs() < 0.1, "jump at frame {k}");
+            last = yaw;
+            farthest = farthest.max(yaw);
+        }
+        assert!(farthest > 1.4 && last.abs() < 0.02, "{farthest} {last}");
+    }
+
+    /// One frame with the given buttons and mouse movement to the right.
+    fn play(rig: &mut CameraRig, sight: &Sight, press: &[ButtonAction], look: bool, px: f32) {
+        let mut f = frame(0.0, 0.0);
+        for b in press {
+            f.held[b.index()] = true;
+            f.pressed[b.index()] = true;
+        }
+        f.held[ButtonAction::FreeLook.index()] |= look;
+        f.mouse_look_px[0] = px;
+        rig.apply_input(&f, 1.0 / 60.0);
+        rig.look(sight, &Motion::default(), 1.0 / 60.0);
+    }
+
+    #[test]
+    fn free_look_works_in_every_seat_view_after_changing_views() {
+        let quiet = sight(DVec3::ZERO, None);
+        let bandit = sight(DVec3::ZERO, Some(DVec3::new(-2000.0, 300.0, -600.0)));
+        for sight in [&quiet, &bandit] {
+            let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+            for _ in 0..10 {
+                play(&mut rig, sight, &[ButtonAction::CycleCamera], false, 0.0);
+                for _ in 0..90 {
+                    play(&mut rig, sight, &[], false, 0.0);
+                }
+                if !rig.mode.is_cockpit() {
+                    continue;
+                }
+                let before = rig.head.yaw_rad();
+                play(&mut rig, sight, &[ButtonAction::FreeLook], true, 0.0);
+                for k in 0..60 {
+                    play(&mut rig, sight, &[], true, if k < 40 { 10.0 } else { 0.0 });
+                }
+                let turned = (rig.head.yaw_rad() - before).to_degrees();
+                assert!((turned - 48.0).abs() < 2.0, "{:?}: {turned}", rig.mode);
+                for _ in 0..180 {
+                    play(&mut rig, sight, &[], false, 0.0);
+                }
+                let back = (rig.head.yaw_rad() - before).abs();
+                assert!(back < 0.05, "{:?}: {back}", rig.mode);
+            }
+        }
+    }
+
+    #[test]
+    fn letting_go_in_another_view_does_not_leave_the_head_turned() {
+        let quiet = sight(DVec3::ZERO, None);
+        let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+        play(&mut rig, &quiet, &[ButtonAction::FreeLook], true, 0.0);
+        for _ in 0..60 {
+            play(&mut rig, &quiet, &[], true, 10.0);
+        }
+        play(&mut rig, &quiet, &[ButtonAction::CameraChase], true, 0.0);
+        play(&mut rig, &quiet, &[], false, 0.0);
+        play(&mut rig, &quiet, &[ButtonAction::CameraCockpit], false, 0.0);
+        for _ in 0..180 {
+            play(&mut rig, &quiet, &[], false, 0.0);
+        }
+        assert!(rig.head.yaw_rad().abs() < 0.02);
+    }
+
+    #[test]
+    fn a_tap_keeps_free_look_on_and_a_hold_does_not() {
+        let mut look = FreeLook::default();
+        let press = |look: &mut FreeLook, frames: u32| {
+            for k in 0..frames {
+                look.step(k == 0, true, 0.02);
+                assert!(look.on());
+            }
+            look.step(false, false, 0.02);
+        };
+        press(&mut look, 40);
+        assert!(!look.on(), "held");
+        press(&mut look, 4);
+        assert!(look.on(), "tapped");
+        press(&mut look, 4);
+        assert!(!look.on(), "tapped again");
+    }
+
+    #[test]
+    fn the_players_look_interrupts_auto_look_without_a_jump() {
+        let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
+        let bandit = sight(DVec3::ZERO, Some(DVec3::new(2000.0, 300.0, -600.0)));
+        for _ in 0..180 {
+            rig.look(&bandit, &Motion::default(), 1.0 / 60.0);
+        }
+        let before = rig.head.yaw_rad();
+        assert!(before > 1.0 && rig.focus.is_some());
+        rig.apply_input(&frame(-1.0, 0.0), 1.0 / 60.0);
+        rig.look(&bandit, &Motion::default(), 1.0 / 60.0);
+        assert!(rig.focus.is_none());
+        assert!((rig.head.yaw_rad() - before).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_head_tilted_clockwise_sees_the_horizon_tilt_the_other_way() {
+        let b = cockpit_head_basis(Vec3::X, Vec3::Y, Vec3::NEG_Z, 0.0, 0.0, 0.2);
+        assert!(b.right[1] < 0.0 && b.up[0] > 0.0);
     }
 
     #[test]
@@ -775,16 +1048,21 @@ mod tests {
         let settle = |reaction: f32, speed0: f64, accel: f64, nz: f64, mode: CameraMode| {
             let mut rig = CameraRig::new(mode, DVec3::new(0.0, 3000.0, 0.0), DVec3::NEG_Z);
             rig.reaction = reaction;
+            rig.head.feel.shake = reaction;
             let dt = 1.0 / 60.0;
             for k in 0..240 {
-                rig.react(speed0 + accel * dt * f64::from(k), nz, dt);
+                rig.react(speed0 + accel * dt * f64::from(k), dt);
+                let motion = Motion {
+                    nz_g: nz as f32,
+                    ..Motion::default()
+                };
+                rig.look(&sight(DVec3::new(0.0, 3000.0, 0.0), None), &motion, dt);
                 rig.evaluate(
                     DVec3::new(0.0, 3000.0, 0.0),
                     DVec3::NEG_Z * speed0,
                     Quat::IDENTITY,
                     level_basis(),
                     Vec3::Y,
-                    None,
                     &|_, _| 0.0,
                     dt,
                 );
@@ -795,7 +1073,6 @@ mod tests {
                 Quat::IDENTITY,
                 level_basis(),
                 Vec3::Y,
-                None,
                 &|_, _| 0.0,
                 dt,
             )

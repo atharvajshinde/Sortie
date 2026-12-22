@@ -27,6 +27,7 @@ use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner}
 use crate::maps::{self, MapInfo};
 use crate::menu::{self, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
+use crate::pilot::AutoLook;
 use crate::session::{FlightSession, sky_palette};
 use crate::settings::{LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
@@ -166,7 +167,7 @@ impl Game {
                 .unwrap_or(if opts.free_fly {
                     CameraMode::FreeFly
                 } else {
-                    CameraMode::Chase
+                    CameraMode::Cockpit
                 }),
             missions: discover_missions(data_dir)?,
             maps,
@@ -420,10 +421,28 @@ impl Game {
         Some(scene)
     }
 
+    /// The pointer should be hidden and held, because the mouse turns the view.
+    pub fn holds_pointer(&mut self) -> bool {
+        let open = self.menu.is_open();
+        self.flight.as_mut().is_some_and(|f| {
+            if open {
+                f.session.camera.drop_free_look_key();
+            }
+            !open && f.session.camera.uses_mouse()
+        })
+    }
+
     /// Scripted dogfight for screenshots.
     pub fn setup_combat_demo(&mut self) {
         if let Some(f) = &mut self.flight {
             f.session.setup_combat_demo();
+        }
+    }
+
+    /// Fight flown by the computer on both sides, for recordings.
+    pub fn setup_dogfight_demo(&mut self) {
+        if let Some(f) = &mut self.flight {
+            f.session.setup_dogfight_demo();
         }
     }
 
@@ -739,7 +758,24 @@ impl Game {
         let fl = &mut flight.session;
         apply_switches(fl, actions);
         let camera_before = fl.camera.mode;
+        let kept = fl.camera.free_look_kept();
         fl.camera.apply_input(actions, dt_s);
+        if fl.camera.free_look_kept() != kept {
+            let text = if kept {
+                "FREE LOOK OFF"
+            } else {
+                "FREE LOOK ON"
+            };
+            fl.note = Some((text, NOTE_S));
+        }
+        if actions.just_pressed(ButtonAction::ToggleAutoLook) {
+            let mode = &mut self.settings.pilot.auto_look;
+            (*mode, fl.note) = if *mode == AutoLook::Off {
+                (AutoLook::default(), Some(("AUTO LOOK ON", NOTE_S)))
+            } else {
+                (AutoLook::Off, Some(("AUTO LOOK OFF", NOTE_S)))
+            };
+        }
         if fl.camera.mode == CameraMode::FreeFly {
             if camera_before != CameraMode::FreeFly {
                 fl.place_free_camera(&mut self.free_cam);
@@ -793,7 +829,14 @@ impl Game {
             ..UiOverlay::default()
         };
         let mut scene = if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
-            f.session.camera.reaction = f32::from(self.settings.camera_shake_percent) / 100.0;
+            let shake = f32::from(self.settings.camera_shake_percent) / 100.0;
+            f.session.g_vision = self.settings.pilot.g_vision;
+            f.session.show_body = self.settings.pilot.show_body;
+            let rig = &mut f.session.camera;
+            rig.reaction = shake;
+            rig.head.feel = self.settings.pilot.feel(shake);
+            rig.attention.settings = self.settings.pilot.look();
+            rig.mouse_look = self.settings.pilot.mouse();
             let mut scene = f
                 .session
                 .build_scene(t, &self.free_cam, width, height, dt_s);
@@ -858,6 +901,8 @@ impl Game {
     }
 }
 
+/// Seconds a short note stays beside the view.
+const NOTE_S: f64 = 2.0;
 /// Map used for the first free flight and by the command line.
 const HOME_MAP: &str = "sierra";
 /// Sky of the airshow.

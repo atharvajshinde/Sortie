@@ -168,11 +168,13 @@ pub enum ButtonAction {
     ToggleCanopy,
     /// Lower or raise the tailhook.
     ToggleHook,
+    /// Turn the pilot's own looking round on or off.
+    ToggleAutoLook,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -200,6 +202,7 @@ impl ButtonAction {
         Self::OpenMusic,
         Self::ToggleCanopy,
         Self::ToggleHook,
+        Self::ToggleAutoLook,
     ];
 
     /// Total number of discrete actions.
@@ -235,6 +238,7 @@ impl ButtonAction {
             Self::OpenMusic => 24,
             Self::ToggleCanopy => 25,
             Self::ToggleHook => 26,
+            Self::ToggleAutoLook => 27,
         }
     }
 
@@ -268,6 +272,7 @@ impl ButtonAction {
             Self::OpenMusic => "Music player",
             Self::ToggleCanopy => "Canopy",
             Self::ToggleHook => "Tailhook",
+            Self::ToggleAutoLook => "Auto look",
         }
     }
 }

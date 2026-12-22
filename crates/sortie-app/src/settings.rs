@@ -7,6 +7,7 @@ use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
 
+use crate::pilot::{AutoLook, HeadFeel, LookSettings};
 use crate::store;
 
 const FILE: &str = "settings.ron";
@@ -117,6 +118,119 @@ impl Units {
     }
 }
 
+/// The pilot in the cockpit: the Pilot page.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PilotSettings {
+    pub auto_look: AutoLook,
+    /// How far towards the target the head turns.
+    pub strength_percent: u8,
+    /// 100 is normal, up to 200.
+    pub turn_speed_percent: u8,
+    /// Farthest it turns to the side, degrees.
+    pub widest_deg: u8,
+    /// Tenths of a second after the player's own look.
+    pub return_ds: u8,
+    pub at_missiles: bool,
+    pub at_bandits: bool,
+    pub at_warnings: bool,
+    pub at_turns: bool,
+    pub at_runway: bool,
+    pub at_instruments: bool,
+    pub head_movement_percent: u8,
+    pub horizon_tilt_percent: u8,
+    /// Grey-out, blackout and red-out.
+    pub g_vision: bool,
+    pub show_body: bool,
+    /// Speed of the mouse in free look, 100 is normal.
+    pub mouse_look_percent: u8,
+    /// Mouse forward looks down.
+    pub mouse_look_inverted: bool,
+}
+
+impl Default for PilotSettings {
+    fn default() -> Self {
+        Self {
+            auto_look: AutoLook::default(),
+            strength_percent: 100,
+            turn_speed_percent: 100,
+            widest_deg: 150,
+            return_ds: 20,
+            at_missiles: true,
+            at_bandits: true,
+            at_warnings: true,
+            at_turns: true,
+            at_runway: true,
+            at_instruments: true,
+            head_movement_percent: 100,
+            horizon_tilt_percent: 100,
+            g_vision: true,
+            show_body: true,
+            mouse_look_percent: 100,
+            mouse_look_inverted: false,
+        }
+    }
+}
+
+impl PilotSettings {
+    pub const TURN_SPEED: (u8, u8) = (40, 200);
+    pub const WIDEST_DEG: (u8, u8) = (40, 155);
+    pub const RETURN_DS: (u8, u8) = (5, 100);
+    pub const MOUSE_LOOK: (u8, u8) = (20, 250);
+
+    fn clamped(self) -> Self {
+        let within = |v: u8, (lo, hi): (u8, u8)| v.clamp(lo, hi);
+        Self {
+            strength_percent: self.strength_percent.min(100),
+            turn_speed_percent: within(self.turn_speed_percent, Self::TURN_SPEED),
+            widest_deg: within(self.widest_deg, Self::WIDEST_DEG),
+            return_ds: within(self.return_ds, Self::RETURN_DS),
+            mouse_look_percent: within(self.mouse_look_percent, Self::MOUSE_LOOK),
+            head_movement_percent: self.head_movement_percent.min(100),
+            horizon_tilt_percent: self.horizon_tilt_percent.min(100),
+            ..self
+        }
+    }
+
+    pub fn look(&self) -> LookSettings {
+        LookSettings {
+            mode: self.auto_look,
+            strength: f32::from(self.strength_percent) / 100.0,
+            widest_rad: f32::from(self.widest_deg).to_radians(),
+            return_s: f32::from(self.return_ds) / 10.0,
+            missiles: self.at_missiles,
+            bandits: self.at_bandits,
+            warnings: self.at_warnings,
+            turns: self.at_turns,
+            runway: self.at_runway,
+            instruments: self.at_instruments,
+        }
+    }
+
+    /// Speed of the mouse in free look, sideways and up.
+    pub fn mouse(&self) -> [f32; 2] {
+        let speed = f32::from(self.mouse_look_percent) / 100.0;
+        [
+            speed,
+            if self.mouse_look_inverted {
+                -speed
+            } else {
+                speed
+            },
+        ]
+    }
+
+    /// How the head moves; `shake` comes from the Interface page.
+    pub fn feel(&self, shake: f32) -> HeadFeel {
+        HeadFeel {
+            movement: f32::from(self.head_movement_percent) / 100.0,
+            tilt: f32::from(self.horizon_tilt_percent) / 100.0,
+            shake,
+            turn_speed: f32::from(self.turn_speed_percent) / 100.0,
+        }
+    }
+}
+
 /// The flight that "Fly again" repeats.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LastFlight {
@@ -151,6 +265,7 @@ pub struct Settings {
     pub flight_hints: bool,
     /// How strongly the view reacts to speed and G, percent; 0 is rigid.
     pub camera_shake_percent: u8,
+    pub pilot: PilotSettings,
     pub last_flight: Option<LastFlight>,
     /// Loadout id from the aircraft's `stores.ron`.
     pub loadout: String,
@@ -175,6 +290,7 @@ impl Default for Settings {
             night_cards: false,
             flight_hints: true,
             camera_shake_percent: 100,
+            pilot: PilotSettings::default(),
             last_flight: None,
             loadout: "dogfight".to_owned(),
         }
@@ -208,6 +324,7 @@ impl Settings {
             .resolution_percent
             .map(|p| p.clamp(Self::MIN_RESOLUTION, 100));
         self.fps_limit = self.fps_limit.map(|l| l.clamp(20, 1000));
+        self.pilot = self.pilot.clamped();
         self.hud_brightness_percent = self.hud_brightness_percent.clamp(Self::MIN_HUD, 100);
         for v in [
             &mut self.master_percent,
@@ -289,7 +406,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(
             dir.join(FILE),
-            "(engine_percent: 180, hud_brightness_percent: 3, resolution_percent: Some(10), fps_limit: Some(3))",
+            "(pilot: (auto_look: Always, turn_speed_percent: 5), engine_percent: 180, hud_brightness_percent: 3, resolution_percent: Some(10), fps_limit: Some(3))",
         )
         .expect("write");
         let s = Settings::load(&dir);
@@ -298,6 +415,9 @@ mod tests {
         assert_eq!(s.resolution_percent, Some(Settings::MIN_RESOLUTION));
         assert_eq!(s.fps_limit, Some(20));
         assert!(s.vsync);
+        assert_eq!(s.pilot.auto_look, AutoLook::Always);
+        assert_eq!(s.pilot.turn_speed_percent, PilotSettings::TURN_SPEED.0);
+        assert!(s.pilot.show_body, "fields that are not in the file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

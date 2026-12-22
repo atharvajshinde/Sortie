@@ -16,6 +16,7 @@ use crate::color::Rgba8;
 use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
+use crate::pilot_body::PilotPose;
 use crate::sky::{SkyPalette, SkyView};
 use crate::ui_overlay::UiOverlay;
 
@@ -369,6 +370,7 @@ impl TestScene {
                     test_mesh: None,
                     aircraft: Vec::new(),
                     cockpit: Some(CockpitInstance {
+                        g_effect: 0.0,
                         rotation: jet_rot,
                         head_offset_m: Vec3::ZERO,
                         controls: CockpitControls {
@@ -377,6 +379,7 @@ impl TestScene {
                             yaw: 0.05,
                             throttle: 0.88,
                             canopy_open: 0.0,
+                            gear_lever_down: false,
                         },
                         hud,
                         avionics: AvionicsState {
@@ -389,6 +392,7 @@ impl TestScene {
                             },
                             ..AvionicsState::default()
                         },
+                        pilot: Some(PilotPose::default()),
                     }),
                     hud: None,
                     effects: EffectScene::default(),

@@ -15,6 +15,7 @@ pub mod types;
 pub use error::AssetError;
 pub use loader::{
     load_cockpit, load_external_bundle, load_glb, load_glb_bytes, load_glb_without_images,
+    load_pilot,
 };
 pub use types::{
     AircraftAssetTier, AircraftEmpties, AircraftExternalBundle, AlphaMode, DecodedImage,

@@ -23,9 +23,6 @@ const GAUGE_SPAN_DEG: f32 = 300.0;
 const AOA_DRUM_DEG_PER_DEG: f32 = 4.5;
 const VVI_DRUM_DEG_PER_KFPM: f32 = 25.0;
 
-/// Gear lever throw either side of the middle.
-const GEAR_LEVER_DEG: f32 = 21.0;
-
 /// Clockwise needle angle for `value` on a gauge running from `lo` to `hi`.
 fn gauge_deg(value: f32, lo: f32, hi: f32) -> f32 {
     GAUGE_LO_DEG + GAUGE_SPAN_DEG * ((value - lo) / (hi - lo)).clamp(0.0, 1.0)
@@ -64,10 +61,6 @@ pub fn instrument_rotation(node: &str, h: &HudState, a: &AvionicsState) -> Optio
         "vvi_drum" => {
             let kfpm = (h.climb_mps * FT_PER_M * 60.0 / 1000.0).clamp(-6.0, 6.0);
             Quat::from_rotation_x((kfpm * VVI_DRUM_DEG_PER_KFPM).to_radians())
-        }
-        "gear_handle" => {
-            let down = if h.gear_deploy > 0.5 { 1.0 } else { -1.0 };
-            Quat::from_rotation_x((down * GEAR_LEVER_DEG).to_radians())
         }
         _ => return None,
     })
@@ -145,18 +138,5 @@ mod tests {
             ..blank_hud()
         };
         assert!((turned("hsi_card", &east, &a, RIGHT) - UP).length() < 1e-4);
-    }
-
-    #[test]
-    fn gear_lever_follows_the_gear() {
-        let a = AvionicsState::default();
-        let mut h = HudState {
-            gear_deploy: 1.0,
-            ..blank_hud()
-        };
-        assert!(turned("gear_handle", &h, &a, OUT).dot(UP) < -0.3);
-        h.gear_deploy = 0.0;
-        assert!(turned("gear_handle", &h, &a, OUT).dot(UP) > 0.3);
-        assert!(instrument_rotation("cockpit_tub", &h, &a).is_none());
     }
 }

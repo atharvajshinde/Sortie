@@ -74,6 +74,24 @@ impl InputSnapshot {
         }
     }
 
+    /// Pixels the mouse moved along `src` if it is a mouse direction bound to a
+    /// look axis. The binding's sensitivity scales them from its default.
+    fn look_px(&self, action: AxisAction, src: &BindingSource) -> Option<f32> {
+        const DEFAULT_SENSITIVITY: f32 = 0.004;
+        if !matches!(action, AxisAction::LookYaw | AxisAction::LookPitch) {
+            return None;
+        }
+        let BindingSource::MouseAxis { axis, sensitivity } = src else {
+            return None;
+        };
+        let px = match axis {
+            MouseAxisKind::X => self.mouse_dx,
+            MouseAxisKind::Y => self.mouse_dy,
+            MouseAxisKind::Wheel => return None,
+        };
+        Some(px * sensitivity / DEFAULT_SENSITIVITY)
+    }
+
     /// Reads an analog [`BindingSource`] value (`None` if disconnected or not an analog source).
     pub fn read_analog_raw(&self, src: &BindingSource) -> Option<f32> {
         match src {
@@ -115,6 +133,9 @@ impl InputSnapshot {
 pub struct ActionFrame {
     /// Continuous axis values (bipolar `-1..=1` or unipolar `0..=1`).
     pub axes: [f32; AxisAction::COUNT],
+    /// Mouse movement bound to the look axes, right and up, in pixels. Kept out
+    /// of `axes`: the hand gives a distance, not a speed.
+    pub mouse_look_px: [f32; 2],
     /// Updated throttle command (`0.0..=1.0`), combining HOTAS absolute slider + digital keys.
     pub throttle: f64,
     /// Whether each discrete button is currently held down.
@@ -172,6 +193,7 @@ impl InputMapper {
         current_throttle: f64,
     ) -> ActionFrame {
         let mut axes = [0.0_f32; AxisAction::COUNT];
+        let mut mouse_look_px = [0.0_f32; 2];
         let mut held = [false; ButtonAction::COUNT];
         let mut pressed = [false; ButtonAction::COUNT];
 
@@ -268,6 +290,11 @@ impl InputMapper {
             let mut best_analog = 0.0_f32;
             let mut has_mouse = false;
             for src in &binding.analog {
+                if let Some(px) = snap.look_px(action, src) {
+                    let px = if binding.calibration.invert { -px } else { px };
+                    mouse_look_px[usize::from(action == AxisAction::LookPitch)] += px;
+                    continue;
+                }
                 if let Some(raw) = snap.read_analog_raw(src) {
                     let mapped = if matches!(src, BindingSource::MouseAxis { .. }) {
                         has_mouse = true;
@@ -293,6 +320,7 @@ impl InputMapper {
 
         ActionFrame {
             axes,
+            mouse_look_px,
             throttle,
             held,
             pressed,
@@ -479,5 +507,21 @@ mod tests {
                 axis: 1,
             })
         );
+    }
+
+    #[test]
+    fn the_smallest_mouse_movement_counts_and_is_not_an_axis() {
+        let mut mapper = InputMapper::new(InputConfig::default());
+        let snap = InputSnapshot {
+            mouse_dx: 1.0,
+            mouse_dy: -900.0,
+            ..InputSnapshot::default()
+        };
+        let f = mapper.evaluate(&snap, 1.0 / 60.0, 0.5);
+        // Right is right, and away from the player is up.
+        assert!((f.mouse_look_px[0] - 1.0).abs() < 1e-3);
+        assert!((f.mouse_look_px[1] - 900.0).abs() < 1e-1);
+        assert_eq!(f.axis(AxisAction::LookYaw), 0.0);
+        assert_eq!(f.axis(AxisAction::LookPitch), 0.0);
     }
 }

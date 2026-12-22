@@ -6,7 +6,7 @@ use std::time::Instant;
 use glam::DVec3;
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb, load_pilot};
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::{InputConfig, InputMapper, SdlInputHub};
@@ -134,6 +134,9 @@ fn load_jet(
         None
     };
     renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
+    if with_cockpit && let Some(body) = load_pilot(&dir, "f16c", assets)? {
+        renderer.load_pilot(&body)?;
+    }
     let stores = StoresSpec::load(&dir.join("stores.ron"))?;
     let file = match assets {
         AircraftAssetTier::High => "stores/stores_high.glb",
@@ -182,6 +185,7 @@ fn open_game(
     let direct = opts.runway
         || opts.free_fly
         || opts.combat_demo
+        || opts.dogfight_demo
         || opts.mission.is_some()
         || opts.camera.is_some()
         || opts.frames.is_some()
@@ -192,6 +196,9 @@ fn open_game(
         if opts.combat_demo {
             game.setup_combat_demo();
         }
+        if opts.dogfight_demo {
+            game.setup_dogfight_demo();
+        }
         game.place_free_camera(opts.view.is_some().then(|| start_camera(opts)));
     }
     if let Some(p) = page {
@@ -201,6 +208,9 @@ fn open_game(
     }
     Ok(game)
 }
+
+/// Game time between two pictures of `--record`, however long they take.
+const RECORD_STEP_S: f64 = 1.0 / 30.0;
 
 /// Runs the application until exit or `--frames` limit.
 pub fn run(opts: &Options) -> Result<(), AppError> {
@@ -303,7 +313,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         let start = Instant::now();
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
-        let dt_s = interval.map_or(1.0 / 60.0, |d| d.as_secs_f64().min(0.1));
+        let dt_s = if opts.record.is_some() {
+            RECORD_STEP_S
+        } else {
+            interval.map_or(1.0 / 60.0, |d| d.as_secs_f64().min(0.1))
+        };
         fps.add(interval);
 
         let mut inputs: Vec<MenuInput> = Vec::new();
@@ -453,6 +467,14 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 sortie_render::camera::direction(azimuth.to_radians(), elevation.to_radians());
         }
 
+        let hold_pointer = match &mut mode {
+            Mode::Game(g) => g.holds_pointer(),
+            Mode::Test(_) => false,
+        };
+        if sdl.mouse().relative_mouse_mode() != hold_pointer {
+            sdl.mouse().set_relative_mouse_mode(hold_pointer);
+        }
+
         music.update(&mut audio, dt_s as f32);
 
         pointer.set_frame(
@@ -469,6 +491,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             renderer.gl().finish();
         }
         let cpu = start.elapsed();
+        if let Some(dir) = &opts.record {
+            let image = renderer.gl().read_pixels_rgba(width, height)?;
+            capture::write_png(&dir.join(format!("{frame:05}.png")), &image)?;
+        }
         if last_frame && let Some(path) = &opts.screenshot {
             let image = renderer.gl().read_pixels_rgba(width, height)?;
             capture::write_png(path, &image)?;

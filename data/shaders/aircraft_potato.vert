@@ -26,7 +26,7 @@ out vec3 v_haze_color;
 out float v_haze_trans;
 
 void main() {
-#ifdef BONES
+#if defined(BONES) || defined(SKINNED)
     vec4 rel = u_model * vec4(bone_point(a_position), 1.0);
     vec3 n = normalize(u_normal_matrix * bone_dir(a_normal));
 #else

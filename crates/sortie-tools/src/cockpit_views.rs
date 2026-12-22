@@ -7,6 +7,7 @@ use sortie_render::avionics::{
 };
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
+use sortie_render::pilot_body::PilotPose;
 use sortie_render::scene::TestScene;
 
 use crate::args::CockpitViewsArgs;
@@ -23,6 +24,75 @@ const VIEWS: [(&str, f32, f32, f32); 7] = [
     ("up", 125.0, 28.0, 68.0),
 ];
 
+/// One thing the pilot does, and where the head is meanwhile.
+struct Pose {
+    name: &'static str,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    pilot: PilotPose,
+    /// Eyes from the design eye point, metres.
+    head_m: Vec3,
+    g_effect: f32,
+}
+
+/// Left hand to the gear lever, trigger, looks over each shoulder, G.
+fn poses() -> Vec<Pose> {
+    let base = Pose {
+        name: "",
+        yaw_deg: -22.0,
+        pitch_deg: -40.0,
+        pilot: PilotPose::default(),
+        head_m: Vec3::ZERO,
+        g_effect: 0.0,
+    };
+    let reach = |name, reach| Pose {
+        name,
+        pilot: PilotPose {
+            reach,
+            ..PilotPose::default()
+        },
+        ..base
+    };
+    let back = |name, side: f32| Pose {
+        name,
+        yaw_deg: 140.0 * side,
+        pitch_deg: -18.0,
+        pilot: PilotPose {
+            torso_yaw_rad: 0.42 * side,
+            ..PilotPose::default()
+        },
+        head_m: Vec3::new(-0.13 * side, 0.01, 0.0),
+        ..base
+    };
+    let g = |name, g_effect| Pose {
+        name,
+        yaw_deg: 0.0,
+        pitch_deg: -8.0,
+        g_effect,
+        ..base
+    };
+    vec![
+        reach("reach_50", 0.5),
+        reach("reach_100", 1.0),
+        Pose {
+            name: "trigger",
+            yaw_deg: 45.0,
+            pitch_deg: -48.0,
+            pilot: PilotPose {
+                trigger: 1.0,
+                breath: 1.0,
+                ..PilotPose::default()
+            },
+            ..base
+        },
+        back("back_left", -1.0),
+        back("back_right", 1.0),
+        g("grey_out", 0.5),
+        g("blackout", 0.85),
+        g("red_out", -0.6),
+    ]
+}
+
 /// Renders every view into `<out>/<name>.png`.
 pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
@@ -30,6 +100,22 @@ pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     harness.set_aircraft(&a.aircraft);
     let scene = TestScene::AircraftCockpit;
     let base = scene.frame(r.time_s, r.width, r.height);
+    if a.poses {
+        for p in poses() {
+            let mut frame = base.clone();
+            if let Some(cockpit) = &mut frame.cockpit {
+                cockpit.pilot = Some(p.pilot);
+                cockpit.head_offset_m = p.head_m;
+                cockpit.g_effect = p.g_effect;
+                frame.view.camera = head_camera(cockpit.rotation, p.yaw_deg, p.pitch_deg);
+            }
+            let image = harness.render_frame(scene, a.tier, &frame)?;
+            let path = r.out_dir.join(format!("{}.png", p.name));
+            capture::write_png(&path, &image)?;
+            tracing::info!("{} -> {}", p.name, path.display());
+        }
+        return Ok(());
+    }
     for (name, yaw, pitch, fov) in VIEWS {
         let mut frame = base.clone();
         frame.view.vertical_fov_rad = fov.to_radians();

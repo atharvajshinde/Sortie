@@ -18,6 +18,7 @@ use crate::profiler::Profiler;
 use crate::scene::Scene;
 use crate::sky::{SKY_CUBE_SIZE, SkyPalette, SkyPass};
 use crate::terrain::{TerrainGpu, TerrainPass};
+use crate::vision::VisionPass;
 
 /// Errors from the renderer.
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +87,7 @@ pub struct Renderer {
     aircraft_pass: AircraftPass,
     jet_lights: JetLightPass,
     cockpit_pass: CockpitPass,
+    vision: VisionPass,
     hero_aircraft: Option<AircraftGpu>,
     hero_cockpit: Option<CockpitGpu>,
     tier: QualityTier,
@@ -115,6 +117,7 @@ impl Renderer {
         let aircraft_pass = AircraftPass::new(&gl)?;
         let jet_lights = JetLightPass::new(&gl)?;
         let cockpit_pass = CockpitPass::new(&gl)?;
+        let vision = VisionPass::new(&gl)?;
         let lit = LitPass::new(&gl)?;
         let test_mesh = GpuMesh::upload(
             &gl,
@@ -139,6 +142,7 @@ impl Renderer {
             aircraft_pass,
             jet_lights,
             cockpit_pass,
+            vision,
             hero_aircraft: None,
             hero_cockpit: None,
             tier: QualityTier::Medium,
@@ -208,6 +212,16 @@ impl Renderer {
         }
         self.tier = tier;
         self.gl.check_errors("aircraft upload")?;
+        Ok(())
+    }
+
+    /// Seats the player's own body in the loaded cockpit. Call after
+    /// [`Renderer::load_aircraft`].
+    pub fn load_pilot(&mut self, model: &ModelAsset) -> Result<(), RenderError> {
+        if let Some(cp) = &mut self.hero_cockpit {
+            cp.load_pilot(&self.gl, model, self.tier)?;
+            self.gl.check_errors("pilot upload")?;
+        }
         Ok(())
     }
 
@@ -581,6 +595,16 @@ impl Renderer {
             );
         } else if let Some(hud_state) = &scene.hud {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
+        }
+        if let Some(cp_inst) = &scene.cockpit {
+            hud::draw_gaze(&mut self.overlay, width, height, &cp_inst.hud);
+            if VisionPass::shows(cp_inst.g_effect) {
+                // The veil covers the HUD but not menus and messages.
+                self.overlay.draw(&self.gl, width, height)?;
+                self.overlay.clear();
+                self.vision
+                    .draw(&self.gl, width, height, cp_inst.g_effect)?;
+            }
         }
         if let Some(ui) = &scene.ui_overlay {
             crate::ui_overlay::draw(&mut self.overlay, width, height, ui);

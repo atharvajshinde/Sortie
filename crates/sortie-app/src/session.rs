@@ -13,19 +13,20 @@ use sortie_render::avionics::{
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
-use sortie_render::hud::{HudAim9Cue, HudMode, HudState, HudSteerpoint, HudTargetCue};
+use sortie_render::hud::{HudAim9Cue, HudGaze, HudMode, HudState, HudSteerpoint, HudTargetCue};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_script::{
     MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
 };
 use sortie_sim::SIM_DT_S;
+use sortie_sim::ai::{AiPilot, AiSituation};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
-use sortie_sim::missile::SeekerTone;
+use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::sensors::compute_gun_lead_ned;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_terrain::{SkyPreset, Terrain};
@@ -34,6 +35,8 @@ use crate::cameras::{CameraMode, CameraRig, FreeCamera};
 use crate::drawn::Blend;
 use crate::effects_sim::CombatEffects;
 use crate::input::apply_flight_axes;
+use crate::pilot::body::Body;
+use crate::pilot::scan::{self, Own};
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
@@ -85,6 +88,19 @@ pub struct FlightSession {
     sun_rate: f64,
     /// Rolling wheels per aircraft id, for drawing only.
     wheels: HashMap<u32, WheelRoll>,
+    /// Where the pilots of the other jets look, per aircraft id.
+    glances: HashMap<u32, Glance>,
+    /// Grey-out, blackout and red-out are drawn.
+    pub g_vision: bool,
+    /// The pilot's own body is drawn in the cockpit.
+    pub show_body: bool,
+    body: Body,
+    /// Short note beside the view, and the seconds it stays.
+    pub note: Option<(&'static str, f64)>,
+    /// Climb rate at the last frame in the air, for the bump of a landing.
+    last_climb_mps: Option<f64>,
+    /// Flies the player's jet in the dogfight demo.
+    demo_pilot: Option<AiPilot>,
     pending_fire_gun: bool,
     pending_fire_missile: bool,
     pending_deploy_flare: bool,
@@ -145,6 +161,13 @@ impl FlightSession {
             sky_elapsed_s: 0.0,
             sun_rate: 1.0,
             wheels: HashMap::new(),
+            glances: HashMap::new(),
+            g_vision: true,
+            show_body: true,
+            body: Body::new(start_on_runway),
+            note: None,
+            last_climb_mps: None,
+            demo_pilot: None,
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
@@ -219,6 +242,54 @@ impl FlightSession {
         self.locked_target_id = Some(id);
         self.hud_mode = HudMode::Gun;
         self.master_arm = true;
+    }
+
+    /// An enemy without missiles crosses ahead and turns in; the computer flies
+    /// the player's jet too.
+    pub fn setup_dogfight_demo(&mut self) {
+        let p = self.world.player().state;
+        let (fwd, right) = (p.att * DVec3::X, p.att * DVec3::Y);
+        let heading = fwd.y.atan2(fwd.x);
+        let bandit = AircraftState::airborne(
+            &self.world.spec,
+            p.pos_ned_m + fwd * 2200.0 + right * 700.0 + DVec3::new(0.0, 0.0, -150.0),
+            heading + 200f64.to_radians(),
+            230.0,
+            START_FUEL_FRACTION,
+            1.0,
+        );
+        let id = self.world.spawn_ai("BANDIT 1", false, bandit, p.pos_ned_m);
+        if let Some(b) = self.world.aircraft.iter_mut().find(|a| a.id == id) {
+            b.aim9_count = 0;
+        }
+        self.locked_target_id = Some(id);
+        self.demo_pilot = Some(AiPilot::new(p.pos_ned_m));
+    }
+
+    /// Stick, throttle and flares of the demo's pilot for this frame.
+    fn fly_demo(&mut self, ground: &impl Fn(f64, f64) -> f64, dt_s: f64) {
+        let Some(pilot) = &mut self.demo_pilot else {
+            return;
+        };
+        let me = self.world.player();
+        let enemy = self
+            .world
+            .aircraft
+            .iter()
+            .find(|a| !a.friendly && a.is_alive());
+        let sit = AiSituation {
+            target_pos_ned: enemy.map(|a| a.state.pos_ned_m),
+            target_vel_ned: enemy.map(|a| a.state.vel_ned_mps),
+            incoming_missile_pos_ned: None,
+            seeker: SeekerStatus::default(),
+            gun_rounds: me.gun.rounds_left,
+            aim9_count: 0,
+            flares: 0,
+        };
+        let order = pilot.step(&me.state, &sit, ground, dt_s);
+        self.inputs = order.controls;
+        self.master_arm = true;
+        self.pending_fire_gun = order.weapons.fire_gun;
     }
 
     /// Drives live weapon inputs during `--combat-demo` (real gun burst, real AIM-9 launch & kill, flares).
@@ -383,6 +454,7 @@ impl FlightSession {
     }
 
     fn snap_camera(&mut self) {
+        self.body = Body::new(self.inputs.gear_down);
         self.camera.snap_to_jet(self.player_forward());
     }
 
@@ -421,6 +493,7 @@ impl FlightSession {
         self.sky_elapsed_s += clamped_dt * self.sun_rate;
         self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        self.fly_demo(&ground, clamped_dt);
 
         // Clear dead locked target automatically.
         if let Some(tid) = self.locked_target_id
@@ -461,6 +534,20 @@ impl FlightSession {
                 st.vel_ned_mps.dot(st.att * DVec3::X),
                 clamped_dt,
             );
+        }
+
+        for ac in self.world.aircraft.iter().filter(|a| !a.is_player) {
+            let enemy = self
+                .world
+                .aircraft
+                .iter()
+                .filter(|a| a.friendly != ac.friendly && a.is_alive())
+                .map(|a| ac.state.att.conjugate() * (a.state.pos_ned_m - ac.state.pos_ned_m))
+                .min_by(|a, b| a.length().total_cmp(&b.length()));
+            self.glances
+                .entry(ac.id)
+                .or_default()
+                .step(enemy, clamped_dt as f32);
         }
 
         if let Some(rt) = &mut self.mission {
@@ -548,32 +635,44 @@ impl FlightSession {
         let jet_basis = frames::sim_quat_to_render_basis(p_state.att);
         let anim = to_render_anim(&p_state.animation_state(&self.world.spec), 0.0, 0);
 
-        // Padlock tracks the locked target, or the nearest live enemy within
-        // visual range if none is locked.
-        let padlock_target = self
-            .locked_target_id
-            .and_then(|id| self.world.aircraft_by_id(id))
-            .filter(|a| a.is_alive())
-            .map(|a| blend.aircraft(a).render_pos_m())
-            .or_else(|| {
-                self.world
-                    .aircraft
-                    .iter()
-                    .filter(|a| !a.friendly && a.is_alive())
-                    .map(|a| blend.aircraft(a).render_pos_m())
-                    .filter(|p| p.distance(jet_pos) < PADLOCK_VISUAL_RANGE_M)
-                    .min_by(|a, b| a.distance(jet_pos).total_cmp(&b.distance(jet_pos)))
-            });
-
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
-        self.camera.react(p_state.tas_mps, p_state.nz_g, dt_s);
+        self.note = self.note.map(|(n, s)| (n, s - dt_s)).filter(|n| n.1 > 0.0);
+        self.camera.react(p_state.tas_mps, dt_s);
+        let firing = self.pending_fire_gun && self.master_arm;
+        self.body.step(
+            p_state.nz_g as f32,
+            firing,
+            self.inputs.gear_down,
+            dt_s as f32,
+        );
+        // Outside views too: they show the pilot's head turning.
+        let own = Own {
+            state: &p_state,
+            eye_m: jet_pos + (jet_rot * self.eye_point_local).as_dvec3(),
+            axes: jet_basis,
+        };
+        let sight = scan::sight(
+            &self.world,
+            blend,
+            &own,
+            self.locked_target_id,
+            self.hud_mode,
+            terrain,
+        );
+        let touchdown_mps = if p_state.gear.weight_on_wheels {
+            self.last_climb_mps.take().map_or(0.0, |c| (-c).max(0.0))
+        } else {
+            self.last_climb_mps = Some(p_state.climb_rate_mps());
+            0.0
+        };
+        self.camera
+            .look(&sight, &scan::motion(&p_state, touchdown_mps), dt_s);
         let pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,
             jet_rot,
             jet_basis,
             self.eye_point_local,
-            padlock_target,
             &ground,
             dt_s,
         );
@@ -777,6 +876,12 @@ impl FlightSession {
             target: hud_target,
             steerpoint,
             aim9: aim9_cue,
+            gaze: self.camera.mode.is_cockpit().then(|| HudGaze {
+                off_nose_rad: self.camera.head.off_nose_rad(),
+                yaw_rad: self.camera.head.yaw_rad(),
+                label: self.camera.focus.map_or("", |f| f.kind.label()),
+                note: self.note.map_or("", |n| n.0),
+            }),
             ..HudState::default()
         };
 
@@ -853,7 +958,11 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
+                let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
+                (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);
                 if ac.is_player {
+                    let head = &self.camera.head;
+                    (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
                     anim.stores_gone = self.stores.gone_mask();
                 }
@@ -902,15 +1011,25 @@ impl FlightSession {
                 cockpit: Some(CockpitInstance {
                     rotation: jet_rot,
                     head_offset_m: pose.head_offset_m,
+                    g_effect: if self.g_vision {
+                        p_state.pilot_g_effect as f32
+                    } else {
+                        0.0
+                    },
                     controls: CockpitControls {
                         stick_pitch: self.inputs.pitch as f32,
                         stick_roll: self.inputs.roll as f32,
                         yaw: self.inputs.yaw as f32,
                         throttle: self.inputs.throttle as f32,
                         canopy_open: anim.canopy_open,
+                        gear_lever_down: self.body.lever_down(),
                     },
                     hud,
                     avionics,
+                    pilot: self.show_body.then(|| {
+                        let head = &self.camera.head;
+                        self.body.pose(head.torso_yaw_rad(), head.body_push_m())
+                    }),
                 }),
                 hud: None,
                 effects,
@@ -943,11 +1062,36 @@ impl FlightSession {
     }
 }
 
-/// Range at which padlock picks up an unlocked bandit by eye, metres.
-const PADLOCK_VISUAL_RANGE_M: f64 = 10_000.0;
-
 /// AIM-9 missiles a jet starts with, one per wingtip rail.
 const AIM9_PER_JET: u8 = 2;
+
+/// Where the pilot of another jet looks, for drawing only.
+#[derive(Debug, Clone, Copy, Default)]
+struct Glance {
+    yaw_rad: f32,
+    pitch_rad: f32,
+}
+
+impl Glance {
+    /// Farther enemies are not watched, metres.
+    const RANGE_M: f64 = 6000.0;
+    /// ESTIMATED: quickness of the turn, 1/s, and its top speed, rad/s.
+    const PER_S: f32 = 5.0;
+    const TOP_RAD_S: f32 = 4.0;
+
+    /// Turns towards `enemy`, in body axes (forward, right, down), or ahead.
+    fn step(&mut self, enemy: Option<DVec3>, dt_s: f32) {
+        let (yaw, pitch) = enemy
+            .filter(|e| e.length() < Self::RANGE_M)
+            .map_or((0.0, 0.0), |e| {
+                (e.y.atan2(e.x) as f32, (-e.z).atan2(e.x.hypot(e.y)) as f32)
+            });
+        let most = Self::TOP_RAD_S * dt_s;
+        let ease = 1.0 - (-dt_s * Self::PER_S).exp();
+        self.yaw_rad += ((yaw - self.yaw_rad) * ease).clamp(-most, most);
+        self.pitch_rad += ((pitch - self.pitch_rad) * ease).clamp(-most, most);
+    }
+}
 
 /// How far an aircraft's wheels have rolled. The simulation has no wheel
 /// inertia, so the spin after take-off is a drawing effect.
@@ -1080,6 +1224,23 @@ pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftStat
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn enemy_pilots_turn_smoothly_towards_the_nearest_enemy() {
+        let mut g = Glance::default();
+        // To the right, above, a little behind.
+        let enemy = DVec3::new(-200.0, 900.0, -300.0);
+        for _ in 0..180 {
+            let was = g.yaw_rad;
+            g.step(Some(enemy), 1.0 / 60.0);
+            assert!((g.yaw_rad - was).abs() < 0.08);
+        }
+        assert!((1.6..1.9).contains(&g.yaw_rad) && g.pitch_rad > 0.2);
+        for _ in 0..300 {
+            g.step(Some(DVec3::X * 9000.0), 1.0 / 60.0);
+        }
+        assert!(g.yaw_rad.abs() < 0.01);
+    }
 
     /// Largest difference between how far the jet moves in a frame and
     /// speed x time, as a fraction: (latest tick, as drawn).

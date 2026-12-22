@@ -21,6 +21,16 @@ pub const MAX_BONES: usize = 56;
 /// Name of the empty that marks a model built for this rig.
 const MARKER: &str = "rig_hinged";
 
+/// The pilot's helmet, visor and mask are part of the fuselage mesh. They are
+/// what lies this near to the centre of the helmet, given from the eye point.
+const HELMET_FROM_EYE_M: Vec3 = Vec3::new(0.0, 0.005, -0.045);
+const HELMET_RADIUS_M: f32 = 0.19;
+/// The neck the head turns on.
+const NECK_FROM_EYE_M: Vec3 = Vec3::new(0.0, -0.085, -0.095);
+/// Farthest the drawn head turns: past this the hose would cut the shoulder.
+const HEAD_YAW_RAD: f32 = 1.4;
+const HEAD_PITCH_RAD: (f32, f32) = (-0.5, 0.8);
+
 /// Part of the gear cycle in which the doors move.
 const DOOR_PHASE: (f32, f32) = (0.0, 0.25);
 /// Part in which the legs move. The simulation takes ground load above 0.85.
@@ -124,6 +134,16 @@ struct Links {
     bend: Vec3,
 }
 
+/// Head of the pilot, cut out of the node it was modelled in.
+#[derive(Debug, Clone, Copy)]
+struct PilotHead {
+    /// Fuselage node with the pilot.
+    node: usize,
+    bone: u8,
+    helmet: Vec3,
+    neck: Vec3,
+}
+
 /// Animation skeleton shared by every LOD of one aircraft type.
 #[derive(Debug, Clone)]
 pub struct Rig {
@@ -131,6 +151,7 @@ pub struct Rig {
     /// Node indices with parents before children.
     order: Vec<usize>,
     links: Vec<Links>,
+    head: Option<PilotHead>,
     bones: usize,
 }
 
@@ -270,6 +291,21 @@ impl Rig {
             tracing::error!("aircraft rig has {bones} parts, limit {MAX_BONES}");
             return None;
         }
+        let head = model
+            .find_node("fuselage")
+            .filter(|&n| nodes[n].bone.is_some() && bones < MAX_BONES)
+            .zip(u8::try_from(bones).ok())
+            .map(|(node, bone)| {
+                let to_node = model.rest_world_matrix(node).inverse();
+                let eye = model.empties.eye_point_cockpit;
+                PilotHead {
+                    node,
+                    bone,
+                    helmet: to_node.transform_point3(eye + HELMET_FROM_EYE_M),
+                    neck: to_node.transform_point3(eye + NECK_FROM_EYE_M),
+                }
+            });
+        bones += usize::from(head.is_some());
         let mut order = Vec::with_capacity(nodes.len());
         let mut stack: Vec<usize> = (0..nodes.len())
             .filter(|&i| nodes[i].parent.is_none())
@@ -304,6 +340,7 @@ impl Rig {
             nodes,
             order,
             links,
+            head,
             bones,
         })
     }
@@ -312,8 +349,13 @@ impl Rig {
     /// glass mesh. LODs share the node table, so bone numbers carry over.
     pub fn skin(&self, model: &ModelAsset) -> [Skinned; 2] {
         let mut out = [Skinned::default(), Skinned::default()];
-        for (node, src) in self.nodes.iter().zip(&model.nodes) {
+        for (i, (node, src)) in self.nodes.iter().zip(&model.nodes).enumerate() {
             let Some(bone) = node.bone else { continue };
+            let head = self.head.filter(|h| h.node == i);
+            let bone_of = |v: &MeshVertex| match head {
+                Some(h) if h.helmet.distance(Vec3::from(v.position)) < HELMET_RADIUS_M => h.bone,
+                _ => bone,
+            };
             for prim in &src.primitives {
                 let blend = prim
                     .material
@@ -323,7 +365,7 @@ impl Rig {
                 let base = dst.vertices.len() as u32;
                 dst.material = prim.material;
                 dst.vertices
-                    .extend(prim.vertices.iter().map(|v| (*v, bone)));
+                    .extend(prim.vertices.iter().map(|v| (*v, bone_of(v))));
                 dst.indices.extend(prim.indices.iter().map(|i| base + i));
             }
         }
@@ -340,6 +382,17 @@ impl Rig {
             {
                 bones[usize::from(b)] = *m;
             }
+        }
+        if let Some(h) = self.head {
+            let turn = Quat::from_rotation_y(-anim.head_yaw_rad.clamp(-HEAD_YAW_RAD, HEAD_YAW_RAD))
+                * Quat::from_rotation_x(
+                    -anim
+                        .head_pitch_rad
+                        .clamp(HEAD_PITCH_RAD.0, HEAD_PITCH_RAD.1),
+                );
+            bones[usize::from(h.bone)] = world[h.node]
+                * Mat4::from_rotation_translation(turn, h.neck)
+                * Mat4::from_translation(-h.neck);
         }
         Pose { bones }
     }

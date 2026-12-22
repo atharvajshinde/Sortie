@@ -24,6 +24,8 @@ pub struct CockpitViewsArgs {
     pub aircraft: String,
     /// Fill the displays with a made-up test picture instead of the scene's.
     pub test_picture: bool,
+    /// Show what the pilot's body does instead of the seven directions.
+    pub poses: bool,
 }
 
 /// `jet-views` options.
@@ -151,7 +153,7 @@ Usage:
   sortie-tools shots   [RENDER OPTIONS]            Render every scene to PNG
   sortie-tools golden  [RENDER OPTIONS] [--update] Compare scenes with golden images
   sortie-tools cockpit-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
-                             [--test-picture]      Render a cockpit (default f16c): forward,
+                             [--test-picture] [--poses]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>] <POSE:VIEW>...
@@ -216,6 +218,7 @@ where
             let (render, extra) = parse_render(&rest, "target/cockpit")?;
             let mut tier = QualityTier::High;
             let mut test_picture = false;
+            let mut poses = false;
             let mut aircraft = "f16c".to_owned();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
@@ -226,6 +229,7 @@ where
                             .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
                     }
                     "--test-picture" => test_picture = true,
+                    "--poses" => poses = true,
                     "--aircraft" => {
                         aircraft = it.next().ok_or("--aircraft needs a value")?;
                     }
@@ -237,6 +241,7 @@ where
                 tier,
                 aircraft,
                 test_picture,
+                poses,
             }))
         }
         "jet-views" => {

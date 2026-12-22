@@ -348,3 +348,29 @@ fn bones_fit_the_shader_palette() {
     let shader = include_str!("../../../../data/shaders/bones.vert");
     assert!(shader.contains(&format!("u_bones[{}]", MAX_BONES * 3)));
 }
+
+#[test]
+fn pilots_head_turns_on_the_neck_and_nothing_else_moves() {
+    let (model, rig) = jet();
+    let head = rig.head.expect("head");
+    let [opaque, glass] = rig.skin(&model);
+    let is_head = |b: u8| b == head.bone;
+    let count = opaque.vertices.iter().filter(|(_, b)| is_head(*b)).count();
+    assert!((200..500).contains(&count), "{count} vertices in the head");
+    assert!(glass.vertices.iter().all(|(_, b)| !is_head(*b)));
+
+    let still = rig.pose(&AircraftAnim::default());
+    let look = rig.pose(&AircraftAnim {
+        head_yaw_rad: 1.0,
+        ..AircraftAnim::default()
+    });
+    let visor = head.helmet + Vec3::new(0.0, 0.0, 0.14);
+    let at = |p: &Pose, q| p.bones[usize::from(head.bone)].transform_point3(q);
+    assert!(at(&still, visor).distance(visor) < 1e-4);
+    // Port is +X, so a look to the right carries the visor to -X.
+    assert!(at(&look, visor).x < -0.12);
+    assert!(at(&look, head.neck).distance(head.neck) < 1e-4);
+    for (i, (a, b)) in still.bones.iter().zip(&look.bones).enumerate() {
+        assert!(i == usize::from(head.bone) || a == b, "bone {i} moved");
+    }
+}

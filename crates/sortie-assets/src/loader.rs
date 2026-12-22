@@ -90,6 +90,20 @@ pub fn load_cockpit(
     Ok(asset)
 }
 
+/// Loads `<id>_pilot_<tier>.glb`, the player's own body, from `aircraft_dir`.
+/// `None` if the aircraft has none.
+pub fn load_pilot(
+    aircraft_dir: &Path,
+    id: &str,
+    tier: AircraftAssetTier,
+) -> Result<Option<ModelAsset>, AssetError> {
+    let path = aircraft_dir.join(format!("{id}_pilot_{}.glb", tier.name()));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    load_glb_inner(&path, true).map(Some)
+}
+
 /// Parses a `.glb` byte slice into a [`ModelAsset`].
 pub fn load_glb_bytes(
     bytes: &[u8],

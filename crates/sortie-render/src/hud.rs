@@ -95,6 +95,19 @@ pub struct HudAim9Cue {
     pub r_min_m: f32,
 }
 
+/// Where the pilot looks, for the readout beside the view.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HudGaze {
+    /// Angle between the view and the jet's nose, radians.
+    pub off_nose_rad: f32,
+    /// Head turn, `+` right, radians.
+    pub yaw_rad: f32,
+    /// Name of what the pilot looks at by themselves; may be empty.
+    pub label: &'static str,
+    /// Short note shown for a moment, such as `AUTO LOOK OFF`; may be empty.
+    pub note: &'static str,
+}
+
 /// HUD telemetry snapshot provided by the simulation for one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudState {
@@ -159,6 +172,8 @@ pub struct HudState {
     pub steerpoint: Option<HudSteerpoint>,
     /// AIM-9 seeker and DLZ cue.
     pub aim9: HudAim9Cue,
+    /// Where the pilot looks, in views from the cockpit.
+    pub gaze: Option<HudGaze>,
     /// Units for figures.
     pub units: HudUnits,
     /// Symbol brightness, 0.4 to 1.
@@ -247,6 +262,7 @@ impl Default for HudState {
             steerpoint: None,
             aim9: HudAim9Cue::default(),
             units: HudUnits::Metric,
+            gaze: None,
             brightness: 1.0,
             night_cards: false,
             show_hints: true,
@@ -918,6 +934,58 @@ pub fn draw_cockpit_hud(
     }
 
     draw_help_box(overlay, width, height, h);
+}
+
+/// Speed, height and horizon beside the view while the pilot looks away from
+/// the HUD, with an arrow towards the nose and the name of the target.
+pub fn draw_gaze(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    let Some(g) = h.gaze else {
+        return;
+    };
+    let (w, ht) = (width as f32, height as f32);
+    let t = (ht * 0.021).clamp(11.0, 40.0).round();
+    let (cx, cy) = (0.5 * w, ht - t * 4.4);
+    if !g.note.is_empty() {
+        overlay.set_opacity(h.brightness);
+        hud_text_centre(overlay, cx, ht * 0.16, t, HUD_GREEN, g.note);
+    }
+    let shown = ((g.off_nose_rad.to_degrees() - 32.0) / 14.0).clamp(0.0, 1.0);
+    if shown <= 0.0 || h.crashed {
+        return;
+    }
+    overlay.set_opacity(h.brightness * shown);
+    let r = t * 1.7;
+    overlay.circle(cx, cy, r, 1.5, HUD_DIM);
+    // Horizon in the ring: bank turns it, pitch moves it up or down.
+    let (s, c) = (-h.roll_rad).sin_cos();
+    let down = (h.pitch_rad / 0.6).clamp(-0.85, 0.85) * r;
+    let half = (r * r - down * down).max(0.0).sqrt();
+    let at = |x: f32| (cx + x * c - down * s, cy + x * s + down * c);
+    let (a, b) = (at(-half), at(half));
+    overlay.line(a.0, a.1, b.0, b.1, 2.0, HUD_GREEN);
+    overlay.line(cx - r * 0.35, cy, cx + r * 0.35, cy, 2.0, HUD_GREEN);
+
+    let gap = r + t * 0.9;
+    hud_text_right(
+        overlay,
+        cx - gap,
+        cy - t * 0.6,
+        t,
+        HUD_GREEN,
+        &format!("{:.0} KT", h.cas_kt.clamp(0.0, 999.0)),
+    );
+    let (alt, unit) = h.units.altitude(h.altitude_m);
+    let altitude = format!("{:.0} {unit}", alt.clamp(0.0, 99_999.0));
+    hud_text(overlay, cx + gap, cy - t * 0.6, t, HUD_GREEN, &altitude);
+    if !g.label.is_empty() {
+        hud_text_centre(overlay, cx, cy - r - t * 1.6, t, HUD_GREEN, g.label);
+    }
+    // The nose is on the other side from where the head has turned.
+    let side = -g.yaw_rad.signum();
+    let tip = cx + side * (gap + t * 7.0);
+    for dy in [-0.45, 0.45] {
+        overlay.line(tip, cy, tip - side * t * 0.6, cy + dy * t, 2.0, HUD_GREEN);
+    }
 }
 
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {

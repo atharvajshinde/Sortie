@@ -53,6 +53,8 @@ pub enum Page {
     /// Response of one axis, by index into `AxisAction::ALL`.
     CalibrationAxis(usize),
     Interface,
+    Pilot,
+    PilotLook,
     Credits,
     Quit,
     Loading,
@@ -121,6 +123,24 @@ enum Field {
     NightCards,
     FlightHints,
     CameraShake,
+    AutoLook,
+    LookStrength,
+    TurnSpeed,
+    WidestLook,
+    LookReturn,
+    AtMissiles,
+    AtBandits,
+    AtWarnings,
+    AtTurns,
+    AtRunway,
+    AtInstruments,
+    HeadMovement,
+    HorizonTilt,
+    MouseLook,
+    MouseLookInverted,
+    GVision,
+    ShowBody,
+    DefaultPilot,
     DefaultGraphics,
     DefaultSound,
     DefaultInterface,
@@ -680,6 +700,9 @@ fn percent_field(s: &mut Settings, f: Field) -> Option<(&mut u8, u8)> {
         Field::Warnings => (&mut s.warnings_percent, 0),
         Field::HudBrightness => (&mut s.hud_brightness_percent, Settings::MIN_HUD),
         Field::CameraShake => (&mut s.camera_shake_percent, 0),
+        Field::LookStrength => (&mut s.pilot.strength_percent, 0),
+        Field::HeadMovement => (&mut s.pilot.head_movement_percent, 0),
+        Field::HorizonTilt => (&mut s.pilot.horizon_tilt_percent, 0),
         _ => return None,
     })
 }
@@ -694,13 +717,46 @@ fn step_percent(v: &mut u8, step: i16, lo: u8, hi: u8, wrap: bool) {
 }
 
 fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
-    use crate::settings::{MotionBlur, Quality, Units};
+    use crate::pilot::AutoLook;
+    use crate::settings::{MotionBlur, PilotSettings, Quality, Units};
     if let Some((v, lo)) = percent_field(s, f) {
         step_percent(v, step, lo, 100, wrap);
         return;
     }
     let d = Settings::default();
+    let p = &mut s.pilot;
     match f {
+        Field::AutoLook => {
+            let n = AutoLook::ALL.len() as i16;
+            let i = AutoLook::ALL.iter().position(|a| *a == p.auto_look);
+            p.auto_look = AutoLook::ALL[(i.unwrap_or(0) as i16 + step).rem_euclid(n) as usize];
+        }
+        Field::TurnSpeed => {
+            let (lo, hi) = PilotSettings::TURN_SPEED;
+            step_percent(&mut p.turn_speed_percent, 2 * step, lo, hi, wrap);
+        }
+        Field::WidestLook => {
+            let (lo, hi) = PilotSettings::WIDEST_DEG;
+            step_percent(&mut p.widest_deg, step, lo, hi, wrap);
+        }
+        Field::LookReturn => {
+            let (lo, hi) = PilotSettings::RETURN_DS;
+            step_percent(&mut p.return_ds, step, lo, hi, wrap);
+        }
+        Field::AtMissiles => p.at_missiles = !p.at_missiles,
+        Field::AtBandits => p.at_bandits = !p.at_bandits,
+        Field::AtWarnings => p.at_warnings = !p.at_warnings,
+        Field::AtTurns => p.at_turns = !p.at_turns,
+        Field::AtRunway => p.at_runway = !p.at_runway,
+        Field::AtInstruments => p.at_instruments = !p.at_instruments,
+        Field::GVision => p.g_vision = !p.g_vision,
+        Field::ShowBody => p.show_body = !p.show_body,
+        Field::MouseLookInverted => p.mouse_look_inverted = !p.mouse_look_inverted,
+        Field::MouseLook => {
+            let (lo, hi) = PilotSettings::MOUSE_LOOK;
+            step_percent(&mut p.mouse_look_percent, 2 * step, lo, hi, wrap);
+        }
+        Field::DefaultPilot => *p = d.pilot,
         Field::Quality => {
             let n = Quality::ALL.len() as i16;
             let i = Quality::ALL.iter().position(|q| *q == s.quality);
@@ -765,7 +821,10 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         | Field::Weapons
         | Field::Warnings
         | Field::HudBrightness
-        | Field::CameraShake => {}
+        | Field::CameraShake
+        | Field::LookStrength
+        | Field::HeadMovement
+        | Field::HorizonTilt => {}
     }
 }
 

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
-use crate::settings::{LastFlight, Quality, Settings, Units, tier_label};
+use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 
 /// A page's content before layout.
 pub(super) struct Content {
@@ -136,6 +136,8 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::Calibration => "Stick calibration",
         Page::CalibrationAxis(i) => AxisAction::ALL[i].label(),
         Page::Interface => "Interface",
+        Page::Pilot => "Pilot",
+        Page::PilotLook => "Looks at",
         Page::Credits => "Credits",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
@@ -161,6 +163,8 @@ pub(super) fn place(page: Page) -> Place {
         | Page::ControlsOther
         | Page::CalibrationAxis(_)
         | Page::Interface
+        | Page::Pilot
+        | Page::PilotLook
         | Page::Credits
         | Page::Logbook => Place::Wide,
         _ => Place::Left,
@@ -206,6 +210,8 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
             P::CalibrationAxis(0),
         ],
         "settings/interface" => vec![P::Main, P::Settings, P::Interface],
+        "settings/pilot" => vec![P::Main, P::Settings, P::Pilot],
+        "settings/pilot/looks" => vec![P::Main, P::Settings, P::Pilot, P::PilotLook],
         "settings/credits" => vec![P::Main, P::Settings, P::Credits],
         "pause" => vec![P::Pause],
         "pause/objectives" => vec![P::Pause, P::Objectives],
@@ -270,6 +276,8 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
         Page::Calibration => calibration_list(d),
         Page::CalibrationAxis(i) => calibration(i, d),
         Page::Interface => interface(d),
+        Page::Pilot => pilot(d),
+        Page::PilotLook => pilot_look(d),
         Page::Credits => credits(),
         Page::Quit => vec![
             action("Stay", Act::Back, ""),
@@ -727,6 +735,11 @@ fn settings() -> Vec<Row> {
             Page::Interface,
             "Units, HUD brightness, night cards and hints.",
         ),
+        link(
+            "Pilot",
+            Page::Pilot,
+            "Auto look, head movement, G effects and body.",
+        ),
         link("Credits", Page::Credits, "Who made the parts of Sortie."),
     ]
 }
@@ -1019,7 +1032,7 @@ const WEAPON_BUTTONS: [ButtonAction; 6] = [
     ButtonAction::DeployFlare,
     ButtonAction::ToggleMasterArm,
 ];
-const VIEW_BUTTONS: [ButtonAction; 7] = [
+const VIEW_BUTTONS: [ButtonAction; 8] = [
     ButtonAction::CycleCamera,
     ButtonAction::CameraCockpit,
     ButtonAction::CameraChase,
@@ -1027,6 +1040,7 @@ const VIEW_BUTTONS: [ButtonAction; 7] = [
     ButtonAction::CameraPadlock,
     ButtonAction::FreeLook,
     ButtonAction::CenterView,
+    ButtonAction::ToggleAutoLook,
 ];
 const OTHER_BUTTONS: [ButtonAction; 7] = [
     ButtonAction::Pause,
@@ -1078,7 +1092,7 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::CameraChase => "Chase",
         ButtonAction::CameraFlyby => "Flyby",
         ButtonAction::CameraPadlock => "Watch the target",
-        ButtonAction::FreeLook => "Hold to look around",
+        ButtonAction::FreeLook => "Look around with the mouse",
         ButtonAction::CenterView => "Look ahead again",
         ButtonAction::ToggleHelp => "Show flight keys",
         ButtonAction::OpenControls => "Controls",
@@ -1263,6 +1277,169 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             "How much the view reacts to speed and G. At 0% it is rigid.",
         ),
         defaults(Field::DefaultInterface),
+    ]
+}
+
+fn pilot(d: &MenuData<'_>) -> Vec<Row> {
+    let p = &d.settings.pilot;
+    let slider = |label: &str, value: String, v: u8, (lo, hi): (u8, u8), f, help: &str| {
+        let part = u32::from(v.saturating_sub(lo)) * 1000 / u32::from(hi - lo);
+        let item = UiItem::Slider {
+            label: label.to_owned(),
+            value,
+            permille: part as u16,
+        };
+        row(item, Act::Set(f), help)
+    };
+    vec![
+        heading("Auto look"),
+        choice(
+            "Look round by itself",
+            p.auto_look.label(),
+            Act::Set(Field::AutoLook),
+            "The pilot looks at what matters. Your own look always comes first.",
+        ),
+        link_with(
+            "Looks at",
+            looks_at(p),
+            Page::PilotLook,
+            "Choose what is worth a look.",
+        ),
+        percent_slider(
+            "Strength",
+            p.strength_percent,
+            0,
+            100,
+            Act::Set(Field::LookStrength),
+            "At 100% the target comes to the middle. Lower turns only part of the way.",
+        ),
+        slider(
+            "Turn speed",
+            format!("{}%", p.turn_speed_percent),
+            p.turn_speed_percent,
+            PilotSettings::TURN_SPEED,
+            Field::TurnSpeed,
+            "How fast the head turns to a target.",
+        ),
+        slider(
+            "Widest angle",
+            format!("{} deg", p.widest_deg),
+            p.widest_deg,
+            PilotSettings::WIDEST_DEG,
+            Field::WidestLook,
+            "Farthest auto look turns to either side.",
+        ),
+        slider(
+            "Return delay",
+            format!("{:.1} s", f32::from(p.return_ds) / 10.0),
+            p.return_ds,
+            PilotSettings::RETURN_DS,
+            Field::LookReturn,
+            "Time after a look with the numpad or stick before auto look goes on.",
+        ),
+        heading("Free look"),
+        slider(
+            "Mouse speed",
+            format!("{}%", p.mouse_look_percent),
+            p.mouse_look_percent,
+            PilotSettings::MOUSE_LOOK,
+            Field::MouseLook,
+            "How far the view turns when you move the mouse.",
+        ),
+        choice(
+            "Invert up and down",
+            on_off(p.mouse_look_inverted),
+            Act::Set(Field::MouseLookInverted),
+            "Mouse forward looks down.",
+        ),
+        heading("Head and body"),
+        percent_slider(
+            "Head movement",
+            p.head_movement_percent,
+            0,
+            100,
+            Act::Set(Field::HeadMovement),
+            "How much the eyes move with the neck, and the lean when looking behind.",
+        ),
+        percent_slider(
+            "Horizon tilt",
+            p.horizon_tilt_percent,
+            0,
+            100,
+            Act::Set(Field::HorizonTilt),
+            "The head tilts towards the horizon in turns.",
+        ),
+        choice(
+            "G vision",
+            on_off(p.g_vision),
+            Act::Set(Field::GVision),
+            "Grey-out and blackout in hard turns, red-out in hard pushes.",
+        ),
+        choice(
+            "Body",
+            on_off(p.show_body),
+            Act::Set(Field::ShowBody),
+            "Your own arms, legs and chest in the cockpit.",
+        ),
+        defaults(Field::DefaultPilot),
+    ]
+}
+
+/// Sum of the switches on the "Looks at" page.
+fn looks_at(p: &PilotSettings) -> String {
+    let on = [
+        p.at_missiles,
+        p.at_bandits,
+        p.at_warnings,
+        p.at_turns,
+        p.at_runway,
+        p.at_instruments,
+    ];
+    format!("{} of {}", on.iter().filter(|b| **b).count(), on.len())
+}
+
+fn pilot_look(d: &MenuData<'_>) -> Vec<Row> {
+    let p = &d.settings.pilot;
+    let switch = |label: &str, on, f, help: &str| choice(label, on_off(on), Act::Set(f), help);
+    vec![
+        heading("In a fight"),
+        switch(
+            "Missiles",
+            p.at_missiles,
+            Field::AtMissiles,
+            "Missiles that home on you, if you could see them.",
+        ),
+        switch(
+            "Bandits",
+            p.at_bandits,
+            Field::AtBandits,
+            "Attackers first, then your locked target, then the nearest.",
+        ),
+        switch(
+            "Radar warnings",
+            p.at_warnings,
+            Field::AtWarnings,
+            "A short look towards a radar that tracks you.",
+        ),
+        heading("Only with auto look set to Always"),
+        switch(
+            "Turns",
+            p.at_turns,
+            Field::AtTurns,
+            "Up and into a hard turn.",
+        ),
+        switch(
+            "Runway",
+            p.at_runway,
+            Field::AtRunway,
+            "The touchdown point, with the gear down.",
+        ),
+        switch(
+            "Instruments",
+            p.at_instruments,
+            Field::AtInstruments,
+            "A short look down now and then.",
+        ),
     ]
 }
 

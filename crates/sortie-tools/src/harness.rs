@@ -1,6 +1,6 @@
 //! Headless rendering of verification scenes into an offscreen target.
 
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb, load_pilot};
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
 use sortie_render::scene::{Scene, TestScene};
@@ -167,6 +167,9 @@ impl Harness {
                 None
             };
             self.renderer.load_aircraft(&bundle, cp.as_ref(), tier)?;
+            if need_cp && let Some(body) = load_pilot(&ac_dir, &self.aircraft, asset_tier)? {
+                self.renderer.load_pilot(&body)?;
+            }
             let stores = ac_dir.join("stores.ron");
             if stores.is_file() {
                 let spec = StoresSpec::load(&stores)?;

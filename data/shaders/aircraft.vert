@@ -20,7 +20,7 @@ out vec3 v_body_normal;
 #endif
 
 void main() {
-#ifdef BONES
+#if defined(BONES) || defined(SKINNED)
     vec3 p = bone_point(a_position);
     vec3 n = bone_dir(a_normal);
 #else

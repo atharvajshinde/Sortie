@@ -29,6 +29,7 @@ use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::avionics::AvionicsState;
 use crate::hud::HudState;
 use crate::jet_lights::JetLights;
+use crate::pilot_body::PilotPose;
 use crate::rig::{Pose, Rig, Skinned};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
@@ -148,6 +149,9 @@ pub struct AircraftAnim {
     pub stores_gone: u32,
     /// Nobody aboard: no navigation, beacon or landing lights.
     pub lights_off: bool,
+    /// Pilot's head, `+` right and `+` up.
+    pub head_yaw_rad: f32,
+    pub head_pitch_rad: f32,
 }
 
 /// One external aircraft placed in camera-relative render space.
@@ -178,6 +182,8 @@ pub struct CockpitControls {
     pub throttle: f32,
     /// Canopy opening (`0` closed .. `1` open).
     pub canopy_open: f32,
+    /// Landing gear lever: up or down.
+    pub gear_lever_down: bool,
 }
 
 /// First-person 3D cockpit state anchored at `eye_point_cockpit`.
@@ -188,12 +194,17 @@ pub struct CockpitInstance {
     /// Pilot's head away from the design eye point, metres in cockpit space
     /// (`+Y` up, `+Z` forward). The camera must be moved by the same amount.
     pub head_offset_m: Vec3,
+    /// What G does to the pilot's sight: up to `1` blackout, down to `-1`
+    /// red-out.
+    pub g_effect: f32,
     /// Live control deflection for stick/throttle/pedals/canopy.
     pub controls: CockpitControls,
     /// Telemetry rendered onto `mfd_L`, `mfd_R`, `rwr`, and `ded`.
     pub hud: HudState,
     /// Engine, radar, threat, weapon and warning data for the cockpit.
     pub avionics: AvionicsState,
+    /// The player's own body, or `None` to leave the seat empty.
+    pub pilot: Option<PilotPose>,
 }
 
 #[derive(Debug)]
@@ -871,21 +882,25 @@ pub(crate) struct PotatoProgram {
 }
 
 impl PotatoProgram {
-    pub(crate) fn new(gl: &Gl) -> Result<Self, GlError> {
-        Self::variant(gl, false)
+    fn variant(gl: &Gl, bones: bool) -> Result<Self, GlError> {
+        if bones {
+            Self::with_prelude(gl, shaders::BONES_VERT, RIG_ATTRIBUTES)
+        } else {
+            Self::with_prelude(gl, "", AIRCRAFT_ATTRIBUTES)
+        }
     }
 
-    fn variant(gl: &Gl, bones: bool) -> Result<Self, GlError> {
-        let palette = if bones { shaders::BONES_VERT } else { "" };
+    /// Program with `prelude` in front of the vertex shader.
+    pub(crate) fn with_prelude(
+        gl: &Gl,
+        prelude: &str,
+        attributes: &[(u32, &str)],
+    ) -> Result<Self, GlError> {
         let pot_prog = gl.create_program(&ProgramDesc {
             label: "aircraft-potato",
-            vertex: &format!("{palette}{}", shaders::AIRCRAFT_POTATO_VERT),
+            vertex: &format!("{prelude}{}", shaders::AIRCRAFT_POTATO_VERT),
             fragment: shaders::AIRCRAFT_POTATO_FRAG,
-            attributes: if bones {
-                RIG_ATTRIBUTES
-            } else {
-                AIRCRAFT_ATTRIBUTES
-            },
+            attributes,
             fragment_output: "frag_color",
         })?;
         Ok(Self {
@@ -962,7 +977,7 @@ pub struct AircraftPass {
 impl AircraftPass {
     /// Compiles all aircraft shaders and uploads shared plume & shadow meshes.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
-        let potato = PotatoProgram::new(gl)?;
+        let potato = PotatoProgram::variant(gl, false)?;
 
         let plume_prog = gl.create_program(&ProgramDesc {
             label: "afterburner",

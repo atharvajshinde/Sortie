@@ -30,6 +30,7 @@ pub mod logo;
 pub mod mesh;
 pub mod motion;
 pub mod overlay;
+pub mod pilot_body;
 pub mod post;
 pub mod profiler;
 mod renderer;
@@ -47,6 +48,7 @@ pub mod terrain;
 pub mod texcomp;
 pub mod ui;
 pub mod ui_overlay;
+pub mod vision;
 mod worker;
 
 pub use atmosphere::QualityTier;
