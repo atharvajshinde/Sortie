@@ -289,18 +289,6 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         None => Mode::Game(open_game(opts, settings, &mut renderer, tier)?),
     };
 
-    if let Some(card) = card {
-        let ending = card.close(&mut studio::Stage {
-            window: &window,
-            renderer: &mut renderer,
-            events: &mut event_pump,
-            input: &mut input_hub,
-        })?;
-        if ending == Ending::Quit {
-            return Ok(());
-        }
-    }
-
     let mut audio = if interactive && !opts.bench {
         AudioEngine::new_or_silent(&sdl)
     } else {
@@ -319,6 +307,35 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if !opening && music.settings.play_at_launch && audio.is_active() && !music.tracks().is_empty()
     {
         music.toggle(&mut audio);
+    }
+
+    if let Some(card) = card {
+        if let Mode::Game(g) = &mut mode {
+            // The studio card hides this load, so no loading card is shown.
+            // The first picture is drawn unseen: it works out the sky, which
+            // would hold up the opening just after its song starts.
+            g.load_pending(&mut renderer)?;
+            let (width, height) = window.drawable_size();
+            let mut io = Io {
+                config: &mut mapper.config,
+                music: &mut music,
+                audio: &mut audio,
+                snap: &input_hub.poll_snapshot(&event_pump),
+                devices: &input_hub.connected_device_names(),
+            };
+            let scene = g.frame(&mut io, width, height, 0.0, None);
+            renderer.prepare_sky_cube(&scene)?;
+            renderer.render(width, height, &scene)?;
+        }
+        let ending = card.close(&mut studio::Stage {
+            window: &window,
+            renderer: &mut renderer,
+            events: &mut event_pump,
+            input: &mut input_hub,
+        })?;
+        if ending == Ending::Quit {
+            return Ok(());
+        }
     }
 
     let mut pointer = MenuPointer::default();

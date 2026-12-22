@@ -489,6 +489,14 @@ impl Game {
         self.pending = Some(Pending { next, shown: false });
     }
 
+    /// Loads a requested map at once, for when something else covers the wait.
+    pub fn load_pending(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
+        if let Some(p) = &mut self.pending {
+            p.shown = true;
+        }
+        self.start_pending(renderer)
+    }
+
     /// Loads a requested map once the player has seen the loading card.
     pub fn start_pending(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
         match self.pending.take() {

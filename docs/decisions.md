@@ -668,8 +668,8 @@ Design in `docs/reference-notes/network.md`.
 
 ## Start-up
 
-- **D-328: Sortie opens on black with "atharvajshinde studios"** (`studio.rs`), before the airshow. The game loads behind
-  it, so it hides part of the wait. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
+- **D-328: Sortie opens on black with "atharvajshinde studios"** (`studio.rs`), before the airshow. The game, the
+  opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
 ## Dependencies
