@@ -476,13 +476,25 @@ Design in `docs/reference-notes/network.md`.
   Potato, Medium and High. Shock-cell spacing, length and colours are artistic, not measured.
 - **D-171: The F-16C exterior is built by script from a CC0 model.** `tools/blender/f16c_external.py` takes the
   airframe skin from mgg8's model and adds gear, bays, nozzle, pilot, missiles and all texturing. The model's
-  wheelbase is 3.99 m and the simulation's 5.0 m, so the main wheels sit on their contact points and the nose
-  wheel is about 1.02 m aft of its own. Simulation data was not changed.
+  wheelbase is 3.99 m; the simulation's was 5.0 m until D-180.
 - **D-172: Hinged aircraft use a matrix palette.** A model with the empty `rig_hinged` has every moving node's
   origin on its hinge and its local +X along it; `<node>_alt` holds the other pose. All parts are one draw, plus one
   for blended glass, animated at every LOD (`rig.rs`). The bone index uses the vertex's padding byte.
   The F-16C no longer uses the procedural skin of D-166; the F-15C and F/A-18C still do.
 - **D-175: `bake` reads per-part LOD targets** from the mesh extra `lod_tris`; zero drops the part at that LOD.
+- **D-177: The F-16C's far models are built by the script, not by `bake`.** `bake` simplified across texture seams,
+  which smeared the paint. `f16c_external.py` now writes `<master>_lod1..3.glb`, and `bake` uses such files when they
+  sit beside the master. Every simplified face takes its texture from one chart of the original. LOD2 has a whole fin
+  and nozzle, LOD3 whole shells and a dark solid canopy, so rudder and petals stop moving there (beyond 500 m).
+- **D-178: Far models are tested against the full one.** `jet-views --check-lods` compares outline and colour from five
+  sides on llvmpipe; `tests/far_models.rs` runs it on Potato and High. The models before D-177 fail it.
+- **D-179: Aircraft lights are one additive draw for all jets** (`jet_lights.rs`), placed by the model's empties.
+  Wingtip and tail lights follow the usual sectors (110 degrees a side, 140 aft), the beacon flashes every 1.2 s, the
+  landing light needs the gear down. Colours, sizes and flash timing are artistic. They do not light the ground.
+- **D-180: The F-16C's simulated wheelbase is 4.0 m** (13.17 ft, aerospaceweb.org/aircraft/fighter/f16), as on the
+  model. It was 5.0 m without a source, so the nose wheel was drawn 1.02 m aft of its contact point.
+- **D-181: Hinged aircraft get more light from below** than the shared ambient gives, on every tier, because the belly
+  read as black over sunlit ground. The amount is judged by eye.
 - **D-176: The canopy (`O`) and tailhook (`J`) have keys.** The simulation had both but no way to use them.
 
 ## UI redesign

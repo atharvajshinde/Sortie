@@ -361,3 +361,19 @@ against the build before the redesign, on a PC with other work running.
 
 The menu is cheaper because it no longer draws a map. The flight difference is inside the run-to-run spread
 (44.2 to 67.7 ms before, 45.3 to 46.3 ms after). Not measured: any hardware GPU.
+
+## F-16C detail pass, 2026-12-22
+
+This PC, Linux, 1280x720, offscreen desktop GL 3.1, no vsync. Before is commit `ed755a7`. Iris Xe: GPU ms, mean of two
+300-frame runs (Potato formation: median of eight 800-frame runs, which ranged 1.91-2.57 before and 1.82-2.44 after).
+llvmpipe: frame cost ms, mean of two 25-frame runs, so differences of a few percent there are noise.
+
+| View | Tier | Iris Xe ms | llvmpipe ms | Draws | Triangles |
+|------|------|-----------|-------------|-------|-----------|
+| chase scene | Potato | 2.15 -> 1.86 | 40.1 -> 40.0 | 41 -> 42 | 102,754 -> 99,212 |
+| 16-jet formation | Potato | 2.25 -> 2.00 | 33.3 -> 30.4 | 69 -> 70 | 131,846 -> 119,855 |
+| chase scene | High | 4.12 -> 3.90 | 206.9 -> 228.0 | 93 -> 94 | 286,803 -> 286,605 |
+| 16-jet formation | High | 7.88 -> 7.67 | 257.7 -> 267.5 | 102 -> 103 | 275,734 -> 264,542 |
+
+Texture memory is unchanged. High on llvmpipe costs about 10% more in the chase scene; llvmpipe is meant for Potato.
+LOD triangles: High 39,588 / 7,677 / 2,076 / 454, Potato 22,257 / 7,677 / 2,076 / 454.

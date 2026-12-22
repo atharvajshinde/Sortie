@@ -37,12 +37,20 @@ void main() {
     vec3 view_dir = rel.xyz / dist;
     vec3 to_eye = -view_dir;
 
+#ifndef BONES
     if (u_two_sided > 0.5 && dot(n, to_eye) < 0.0) {
         n = -n;
     }
+#endif
 
     float n_dot_l = max(dot(n, u_sun_dir), 0.0);
     vec3 hemi = mix(u_ground_ambient, u_sky_ambient, 0.5 + 0.5 * n.y);
+#ifdef BONES
+    // Sunlit ground lights a jet from below (as in aircraft.frag).
+    float below = max(-n.y, 0.0);
+    hemi = mix(hemi, vec3(dot(hemi, vec3(0.2126, 0.7152, 0.0722))), 0.45 * below);
+    hemi *= 1.0 + 1.1 * below;
+#endif
     // Gentle grazing sheen term keeps canopy/wing silhouettes legible on Potato.
     vec3 h = normalize(u_sun_dir + to_eye);
     float spec = 0.08 * pow(max(dot(n, h), 0.0), 20.0) * n_dot_l;

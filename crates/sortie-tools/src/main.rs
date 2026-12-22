@@ -23,6 +23,7 @@ mod cockpit_views;
 mod font_bake;
 mod harness;
 mod jet_views;
+mod lod_check;
 mod terrain;
 mod validate;
 
@@ -51,6 +52,7 @@ fn main() -> ExitCode {
         }
         Command::Shots(a) => shots(&a).map(|()| true),
         Command::Golden(a) => golden(&a),
+        Command::JetViews(a) if a.check_lods => lod_check::run(&a),
         Command::JetViews(a) => jet_views::run(&a).map(|()| true),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),

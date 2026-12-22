@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import math
+import multiprocessing
+import os
 import struct
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -180,6 +182,53 @@ def decimate(p: np.ndarray, target: int) -> np.ndarray:
     return out
 
 
+def simplify(p, n, uv, isl, target: int, shape=None):
+    """Decimates a textured soup. Each new face takes its texture from one
+    chart of the original, so no face stretches across the atlas. `shape`
+    gives other geometry to decimate, still textured from the soup."""
+    if shape is None and len(p) <= target:
+        return p, n, uv
+    out = decimate(p if shape is None else shape, target)
+    tree = bvh_of(p)
+    fn = face_normals(p)
+    charts, normals = {}, {}
+
+    def chart(k):
+        if k not in charts:
+            ids = np.nonzero(isl == k)[0]
+            charts[k] = (ids, bvh_of(p[ids]))
+        return charts[k]
+
+    def facing(k):
+        if k not in normals:
+            normals[k] = fn[isl == k].mean(0)
+        return normals[k]
+
+    def reach(sub, tri):
+        return sum(sub.find_nearest(Vector(q))[3] for q in tri)
+
+    nn, tt = np.zeros_like(out), np.zeros((len(out), 3, 2))
+    for i, (tri, f) in enumerate(zip(out, face_normals(out))):
+        c = Vector(tri.mean(0))
+        near = [(d - 0.05 * max(0.0, float(fn[t] @ f)), t) for _, _, t, d in tree.find_nearest_range(c, 0.12)]
+        t = min(near)[1] if near else tree.find_nearest(c)[2]
+        ids, sub = chart(isl[t])
+        if reach(sub, tri) > 0.04:
+            # The nearest face may sit on a thin rim; prefer the chart that
+            # covers the whole new face.
+            best = min({isl[u] for _, u in sorted(near)[:40]} | {isl[t]}, key=lambda k: reach(chart(k)[1], tri) - 0.05 * float(facing(k) @ f))
+            ids, sub = chart(best)
+        for j, q in enumerate(tri):
+            hit, _, u, _ = sub.find_nearest(Vector(q))
+            u = ids[u]
+            w = barycentric(p[u], np.array(hit))
+            tt[i, j] = w @ uv[u]
+            # Shade with the original's normal unless it belongs to another side.
+            v = w @ n[u]
+            nn[i, j] = v / max(np.linalg.norm(v), 1e-9) if v @ f > 0.2 else f
+    return out, nn, tt
+
+
 def carve(p: np.ndarray, planes, extra=None) -> Tuple[np.ndarray, np.ndarray]:
     """Splits a surface by an intersection of half-spaces. `planes` are
     (point, normal) with the wanted side along the normal; `extra(centre,
@@ -219,6 +268,28 @@ def face_normals(p: np.ndarray) -> np.ndarray:
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
+_JOB = None
+
+
+def _run(span):
+    return _JOB(*span)
+
+
+def parallel(fn, count: int, least: int = 20000):
+    """`fn(start, stop)` over 0..count in forked workers, joined in order.
+    Only for work that reads numpy arrays and BVH trees, not Blender data."""
+    global _JOB
+    if count < least or not hasattr(os, "fork"):
+        return fn(0, count)
+    edges = np.linspace(0, count, WORKERS * 4 + 1).astype(int)
+    _JOB = fn
+    with multiprocessing.get_context("fork").Pool(WORKERS) as pool:
+        return np.concatenate(pool.map(_run, list(zip(edges[:-1], edges[1:])), 1))
+
+
+WORKERS = max(1, min(8, (os.cpu_count() or 2) - 2))
+
+
 def fibonacci(n: int) -> np.ndarray:
     i = np.arange(n) + 0.5
     ph, th = np.arccos(1 - 2 * i / n), math.pi * (1 + 5**0.5) * i
@@ -252,6 +323,9 @@ class NormalField:
 
     def lookup(self, pts: np.ndarray, facing: Optional[np.ndarray] = None, reach: float = 0.05) -> np.ndarray:
         """Normal at each point; zero where nothing similar is within `reach`."""
+        return parallel(lambda a, b: self._lookup(pts[a:b], None if facing is None else facing[a:b], reach), len(pts))
+
+    def _lookup(self, pts, facing, reach):
         out = np.zeros_like(pts)
         for i, q in enumerate(pts):
             _, _, t, d = self.tree.find_nearest(Vector(q), reach)

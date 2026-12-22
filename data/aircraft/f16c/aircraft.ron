@@ -168,7 +168,8 @@ AircraftSpec(
     gear: GearSpec(
         nose: StrutSpec(
             name: "gear_nose",
-            contact_body_m: (4.35, 0.0, 1.92),
+            // Wheelbase 4.0 m (13.17 ft), aerospaceweb.org/aircraft/fighter/f16.
+            contact_body_m: (3.35, 0.0, 1.92),
             max_stroke_m: 0.38,
             spring_n_per_m: 145000.0,
             damp_compress_ns_per_m: 28000.0,

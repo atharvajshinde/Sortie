@@ -21,6 +21,7 @@ pub mod color;
 pub mod effects;
 pub mod font;
 pub mod hud;
+pub mod jet_lights;
 pub mod lit;
 pub mod mesh;
 pub mod overlay;

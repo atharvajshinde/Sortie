@@ -11,8 +11,8 @@ use crate::args::JetViewsArgs;
 use crate::harness::{Harness, HarnessError};
 
 /// A camera in the aircraft frame (`+X` port, `+Y` up, `+Z` nose).
-struct View {
-    name: &'static str,
+pub(crate) struct View {
+    pub(crate) name: &'static str,
     eye: Vec3,
     look_at: Vec3,
     fov_deg: f32,
@@ -27,7 +27,7 @@ const fn view(name: &'static str, eye: [f32; 3], look_at: [f32; 3], fov_deg: f32
     }
 }
 
-const VIEWS: [View; 14] = [
+pub(crate) const VIEWS: [View; 14] = [
     view("quarter", [11.0, 4.0, 15.0], [0.0, 0.0, 1.0], 34.0),
     view("rear-quarter", [9.0, 4.0, -16.0], [0.0, 0.2, -1.0], 34.0),
     view("front", [0.0, -0.2, 22.0], [0.0, 0.3, 0.0], 30.0),
@@ -149,7 +149,7 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
 }
 
 /// Moves the frame's camera to `view` about its first aircraft.
-fn place_camera(frame: &mut Scene, view: &View) {
+pub(crate) fn place_camera(frame: &mut Scene, view: &View) {
     let Some(jet) = frame.aircraft.first_mut() else {
         return;
     };

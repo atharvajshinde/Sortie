@@ -28,6 +28,7 @@ use sortie_gl::{
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::avionics::AvionicsState;
 use crate::hud::HudState;
+use crate::jet_lights::JetLights;
 use crate::rig::{Pose, Rig, Skinned};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
@@ -243,6 +244,8 @@ pub struct AircraftGpu {
     lods: [LodGpu; 4],
     rig: Option<RigGpu>,
     afterburner_anchors: Vec<Vec3>,
+    /// Lamps read from the model's empties.
+    pub(crate) lights: JetLights,
 }
 
 impl AircraftGpu {
@@ -336,6 +339,7 @@ impl AircraftGpu {
             lods,
             rig,
             afterburner_anchors,
+            lights: JetLights::from_model(&bundle.lods[0]),
         })
     }
 
@@ -971,11 +975,11 @@ impl AircraftPass {
                 false,
             )?,
             potato,
-            rig_pbr: PbrProgram::new(gl, "aircraft-rig", "", true)?,
+            rig_pbr: PbrProgram::new(gl, "aircraft-rig", "#define HINGED 1\n", true)?,
             rig_high: PbrProgram::new(
                 gl,
                 "aircraft-rig-high",
-                "#define SHADOW 1\n#define NORMAL_MAP 1\n",
+                "#define SHADOW 1\n#define NORMAL_MAP 1\n#define HINGED 1\n",
                 true,
             )?,
             rig_potato: PotatoProgram::variant(gl, true)?,

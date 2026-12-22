@@ -25,7 +25,7 @@ LIGHT = (152, 158, 162)  # 36375 light ghost grey, lower surfaces
 
 # Surface: colour, roughness, metalness, edge wear 0..1.
 SURF = {
-    "innards": ((150, 156, 158), 0.55, 0.0, 0.2), "bay": ((205, 208, 203), 0.50, 0.0, 0.5), "door_in": ((205, 208, 203), 0.48, 0.0, 0.4),
+    "innards": ((86, 91, 95), 0.60, 0.0, 0.2), "bay": ((205, 208, 203), 0.50, 0.0, 0.5), "door_in": ((205, 208, 203), 0.48, 0.0, 0.4),
     "brake_in": ((200, 203, 198), 0.50, 0.0, 0.4), "white": ((214, 217, 214), 0.34, 0.0, 0.5), "steel": ((132, 134, 136), 0.36, 0.9, 0.2),
     "chrome": ((206, 208, 210), 0.14, 1.0, 0.0), "tyre": ((38, 38, 39), 0.86, 0.0, 0.0), "hub": ((206, 209, 206), 0.38, 0.0, 0.5),
     "brake": ((74, 70, 68), 0.55, 0.6, 0.2), "rubber": ((32, 32, 34), 0.70, 0.0, 0.0), "black": ((36, 37, 39), 0.60, 0.0, 0.1),
@@ -42,6 +42,8 @@ SURF = {
     "pod": ((140, 146, 150), 0.52, 0.0, 0.1), "ventral": ((138, 144, 148), 0.56, 0.0, 0.2), "aftpaint": ((138, 144, 148), 0.56, 0.0, 0.1),
     "well": ((22, 23, 24), 0.85, 0.0, 0.0), "cockpit": ((90, 92, 94), 0.65, 0.0, 0.0),
 }
+# Turns noise lattices off the airframe's axes, so they do not read as squares.
+TURN = np.linalg.qr(np.array([[2.0, 1.0, 0.3], [-1.0, 2.0, 0.7], [0.4, -0.8, 2.2]]))[0]
 PAINTED = ("fus", "aft", "nac", "wing", "fin", "stab")
 SKIN = PAINTED + ("tank", "pod", "ventral", "rail", "tankfin", "msl", "aftpaint", "antenna")
 
@@ -376,7 +378,7 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
             grad = Nn[g][:, [a, b]] @ np.array([-d[1], d[0]])
             dist = np.hypot(ac[i] * np.sqrt(1 + (grad / lean[i]) ** 2), over)
             t = px[g]
-            cov = np.clip((half + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 2.4 * half / t)
+            cov = np.clip((half + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 3.2 * half / t)
             line[g] = np.maximum(line[g], cov)
             if riv:
                 pitch = 0.045
@@ -407,6 +409,10 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     # Per-bay tone so panels read as separate sheets.
     cell = np.stack([np.floor(P[:, 2] / 0.86 + 0.02), np.floor(np.abs(P[:, 0]) / 0.58), np.floor(P[:, 1] / 0.42)], 1)
     tone += skin * (ak.value_noise(cell * 1.0 + 0.001, 7).astype(np.float32) - 0.5) * 0.07
+    # Touched-up patches of newer or faded paint.
+    patch = np.stack([np.floor(P[:, 2] / 0.37 + 0.3), np.floor(np.abs(P[:, 0]) / 0.29 + 0.6), np.floor(P[:, 1] / 0.21) + 40 * (P[:, 0] > 0)], 1)
+    pick = ak.value_noise(patch + 0.001, 71).astype(np.float32)
+    tone += skin * ((pick > 0.93) * 0.10 - (pick < 0.07) * 0.09)
     # Streaks blown aft from the seams, and dirt along them.
     streak = ak.value_noise(P * (15.0, 15.0, 0.9), 11).astype(np.float32)
     grime = step(0.60, 0.95, streak) * 0.16 * (1 - np.abs(Nn[:, 2]))
@@ -417,14 +423,20 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     grime += belly * (0.20 + 0.35 * step(0.5, 0.9, streak))
     # Gun gas behind the muzzle.
     gas = fus * step(0.10, 0.0, np.hypot((y - 0.29) * 0.8, 0) - 0.02 * (3.1 - z)) * (z < 3.1) * step(1.2, 3.0, z) * (x > 0.3)
-    grime += gas * 0.40
+    grime += gas * (0.42 + 0.30 * step(0.35, 0.8, streak)) * step(-0.02, 0.10, 0.17 - np.abs(y - 0.29) + 0.05 * (n4 - 0.5))
     # Heat and soot ahead of the nozzle.
-    soot = tx.any("aft", "fus", "aftpaint") * step(-4.6, -5.45, z)
-    grime += soot * 0.30 * (0.6 + 0.8 * n4)
+    low = np.maximum(tx.any("aft", "fus", "aftpaint"), tx.any("fin") * step(0.62, 0.42, y))
+    soot = low * step(-4.6, -5.45, z)
+    grime += soot * (0.34 * (0.6 + 0.8 * n4) + 0.10 * step(0.3, 0.9, streak))
+    # Aft of the last frame the skin is heat-browned metal.
+    hot = np.maximum(tx.any("aft", "aftpaint"), tx.any("fin") * step(0.62, 0.42, y)) * step(-5.22, -5.30, z)
+    col = mix(col, lin((92, 87, 80)), hot * 0.55)
+    metal = np.maximum(metal, hot * 0.45)
     # Walkways beside the spine and on the wing roots.
     walk = (tx.any("wing") & (np.abs(x) < 1.95) & (Nn[:, 1] > 0.6) & (z < 0.55) & (z > -1.5)) | (fus & (np.abs(x) > 0.62) & (Nn[:, 1] > 0.6) & (z < 2.2) & (z > -1.5))
-    scuff = walk * step(0.45, 0.8, ak.value_noise(P * 26.0, 21).astype(np.float32)) * step(0.35, 0.7, n4)
-    tone += scuff * 0.16
+    rub = sum(ak.value_noise(P @ TURN * f, 21 + i).astype(np.float32) * w for i, (f, w) in enumerate(((7.0, 0.45), (17.0, 0.33), (41.0, 0.22))))
+    scuff = walk * step(0.50, 0.72, rub)
+    tone += scuff * 0.13 - walk * 0.05
     rough += walk * 0.10
     tone *= 1 - np.clip(grime, 0, 0.6) * skin
     # Chips on worn leading edges.
@@ -457,7 +469,7 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     rough[strips] = 0.35
     # Lines and rivets go over the markings.
     seam = skin * line
-    col *= (1 - 0.58 * seam)[:, None]
+    col *= (1 - 0.66 * seam)[:, None]
     col *= (1 - 0.24 * rivet * skin)[:, None]
     rough = np.clip(rough + 0.2 * seam, 0.06, 1)
     log("colour painted")
@@ -567,12 +579,17 @@ def detail_parts(m, tx, col, rough, metal, H, px, n4, n30):
     # Nozzle: straw to blue heat tint towards the lip, soot inside.
     s = tx.any("petal")
     t = np.clip((-5.47 - z) / 0.56, 0, 1)
-    tint = np.stack([1.0 + 0.05 * np.sin(t * 9), 1.0 + 0.0 * t, 1.0 - 0.07 * np.sin(t * 9)], 1)
-    col[s] = (col * tint * (1.05 - 0.35 * t[:, None]) * (0.86 + 0.28 * n4[:, None]))[s]
+    u = np.clip(t + 0.22 * (n4 - 0.5), 0, 1)
+    stops = (0.0, 0.30, 0.55, 0.75, 1.0)
+    tint = np.stack([np.interp(u, stops, c) for c in ((1.0, 1.14, 1.02, 0.74, 0.80), (1.0, 1.02, 0.84, 0.78, 0.76), (1.0, 0.80, 0.82, 1.06, 0.72))], 1)
+    col[s] = (col * tint * (1.18 - 0.30 * t[:, None]) * (0.84 + 0.32 * n30[:, None]))[s]
     s = tx.any("petal_in", "liner")
     ringy = np.abs((z / 0.055) % 1 - 0.5) * 0.055
     H[s] += (step(0.012, 0.0, ringy)[s] * 0.002).astype(np.float32)
-    col[s] *= (0.75 + 0.5 * n4[s])[:, None]
+    col[s] *= ((0.75 + 0.5 * n4[s]) * (0.45 + 0.75 * step(0.016, 0.004, ringy[s])))[:, None]
+    # The liner darkens with soot towards the flameholder.
+    s = tx.any("liner")
+    col[s] *= (0.35 + 0.65 * np.clip((-4.2 - z[s]) / 1.2, 0, 1))[:, None]
     pale = tx.any("petal_in") * step(0.55, 0.9, n4)
     col += (pale * 0.05)[:, None]
     # Missile: coloured bands and rocket-motor markings.
@@ -605,6 +622,11 @@ ak_lin = lin
 def cockpit(m, tx, col, rough):
     """Copies the first-person cockpit's own baked colour onto the light copy."""
     sel = np.nonzero(tx.any("cockpit"))[0]
+    if len(sel):
+        col[sel] = ak.parallel(lambda a, b: cockpit_colours(m, tx, col, sel[a:b]), len(sel))
+
+
+def cockpit_colours(m, tx, col, sel):
     dark = lin((14, 16, 17))
     for i in sel:
         q = tx.p[i]
@@ -624,6 +646,7 @@ def cockpit(m, tx, col, rough):
         a = m.ck_img[im]
         h, wd = a.shape[:2]
         col[i] = lin(a[int(v % 1 * h) % h, int(u % 1 * wd) % wd] * 255)
+    return col[sel]
 
 
 def detail_normals(m, tx, own, p, uv, n, skin):
