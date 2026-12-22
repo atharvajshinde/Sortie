@@ -220,45 +220,90 @@ impl Aabb {
     }
 }
 
-/// The node quadtree over one heightfield.
+/// Which texture set a node or quadrant covers in a nested terrain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeRegion {
+    /// Fully inside the high-resolution core (or the only heightfield).
+    Core,
+    /// Fully outside the core (outer terrain only).
+    Outer,
+    /// Overlaps both core and outer terrain.
+    Straddles,
+}
+
+/// Active node grid range for one level of a [`LodTree`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LevelGrid {
+    ix0: u32,
+    iz0: u32,
+    nx: u32,
+    nz: u32,
+    base: usize,
+}
+
+/// The node quadtree over one heightfield, or a high-resolution core nested
+/// inside a coarser outer heightfield.
 #[derive(Debug, Clone)]
 pub struct LodTree {
     levels: u32,
+    /// Finest level that actually has built nodes in `nodes`/`heights`.
+    built_min_level: u32,
+    /// Finest level present across the full map (0 for single-heightfield trees).
+    outer_min_level: u32,
     origin_m: DVec2,
     spacing_m: f64,
     min_m: f64,
     quantum_m: f64,
-    /// Index of the first node of each level in [`Self::nodes`].
-    level_base: Vec<usize>,
+    /// Core world bounds `(min_xz, max_xz)` when built with an outer terrain.
+    core_bounds_xz: Option<(DVec2, DVec2)>,
+    /// Per-level node grid bounds and base offset into [`Self::nodes`].
+    level_grid: Vec<LevelGrid>,
     nodes: Vec<NodeInfo>,
     /// Heights and morph targets, [`NODE_VERTS`] pairs per node, node order.
     heights: Vec<[u16; 2]>,
 }
 
 impl LodTree {
-    /// Builds the tree and every node's vertex heights. The heightfield must
-    /// have `32 * 2^k + 1` samples per side.
+    /// Builds the tree and every node's vertex heights over one heightfield.
+    /// The heightfield must have `32 * 2^k + 1` samples per side.
     pub fn build(hf: &Heightfield) -> Option<Self> {
+        Self::build_from(hf, 0)
+    }
+
+    /// Builds a single-heightfield tree starting from `min_level` (skipping
+    /// finer levels that the active tier never draws).
+    pub fn build_from(hf: &Heightfield, min_level: u32) -> Option<Self> {
         let cells = hf.size() - 1;
         if cells < CHUNK_CELLS || !cells.is_power_of_two() {
             return None;
         }
         let levels = (cells / CHUNK_CELLS).trailing_zeros() + 1;
-        let mut level_base = Vec::with_capacity(levels as usize);
+        let built_min = min_level.min(levels - 1);
+        let mut level_grid = Vec::with_capacity(levels as usize);
         let mut count = 0usize;
         for level in 0..levels {
-            level_base.push(count);
-            let n = (cells / (CHUNK_CELLS << level)) as usize;
-            count += n * n;
+            let n = if level < built_min {
+                0
+            } else {
+                cells / (CHUNK_CELLS << level)
+            };
+            level_grid.push(LevelGrid {
+                ix0: 0,
+                iz0: 0,
+                nx: n,
+                nz: n,
+                base: count,
+            });
+            count += (n as usize) * (n as usize);
         }
         let mut nodes = Vec::with_capacity(count);
         let mut heights = Vec::with_capacity(count * NODE_VERTS as usize);
         let mut scratch = Vec::with_capacity(NODE_VERTS as usize);
-        for level in 0..levels {
-            let n = cells / (CHUNK_CELLS << level);
-            for iz in 0..n {
-                for ix in 0..n {
-                    let info = node_heights(hf, levels, level, ix, iz, &mut scratch);
+        for level in built_min..levels {
+            let g = level_grid[level as usize];
+            for iz in 0..g.nz {
+                for ix in 0..g.nx {
+                    let info = node_heights(hf, levels, level, level, ix, iz, &mut scratch);
                     nodes.push(info);
                     heights.extend_from_slice(&scratch);
                 }
@@ -266,14 +311,166 @@ impl LodTree {
         }
         Some(Self {
             levels,
+            built_min_level: built_min,
+            outer_min_level: 0,
             origin_m: hf.origin_m(),
             spacing_m: hf.spacing_m(),
             min_m: hf.min_m(),
             quantum_m: hf.quantum_m(),
-            level_base,
+            core_bounds_xz: None,
+            level_grid,
             nodes,
             heights,
         })
+    }
+
+    /// Builds one nested quadtree covering `outer` everywhere and `core` at
+    /// finer levels inside the core square. Both heightfields must share the
+    /// same `min_m`/`max_m`, `outer.spacing_m() / core.spacing_m()` must be a
+    /// power of two `>= 2`, and `core` must align with node borders at the
+    /// outer finest level.
+    pub fn build_nested(core: &Heightfield, outer: &Heightfield) -> Option<Self> {
+        Self::build_nested_from(core, outer, 0)
+    }
+
+    /// As [`Self::build_nested`], skipping levels finer than `min_level` so
+    /// lower tiers (e.g. Potato with `min_level = 2`) do not build or upload
+    /// unused vertex blocks.
+    pub fn build_nested_from(
+        core: &Heightfield,
+        outer: &Heightfield,
+        min_level: u32,
+    ) -> Option<Self> {
+        let core_cells = core.size() - 1;
+        let outer_cells = outer.size() - 1;
+        if core_cells < CHUNK_CELLS
+            || !core_cells.is_power_of_two()
+            || outer_cells < CHUNK_CELLS
+            || !outer_cells.is_power_of_two()
+        {
+            return None;
+        }
+        if (core.min_m() - outer.min_m()).abs() > 1e-9
+            || (core.max_m() - outer.max_m()).abs() > 1e-9
+        {
+            return None;
+        }
+        let ratio_f = outer.spacing_m() / core.spacing_m();
+        let ratio = ratio_f.round() as u32;
+        if ratio < 2 || !ratio.is_power_of_two() || (ratio_f - f64::from(ratio)).abs() > 1e-6 {
+            return None;
+        }
+        let outer_min_level = ratio.trailing_zeros();
+        let total_cells = outer_cells.checked_mul(ratio)?;
+        if total_cells < core_cells {
+            return None;
+        }
+        let levels = (total_cells / CHUNK_CELLS).trailing_zeros() + 1;
+        let built_min = min_level.min(levels - 1);
+
+        // Core north-west offset in virtual finest-level (core) cells.
+        let off_f = (core.origin_m() - outer.origin_m()) / core.spacing_m();
+        let off_x = off_f.x.round() as i64;
+        let off_z = off_f.y.round() as i64;
+        if (off_f.x - off_x as f64).abs() > 1e-4 || (off_f.y - off_z as f64).abs() > 1e-4 {
+            return None;
+        }
+        if off_x < 0 || off_z < 0 {
+            return None;
+        }
+        let (off_x, off_z) = (off_x as u32, off_z as u32);
+        if off_x + core_cells > total_cells || off_z + core_cells > total_cells {
+            return None;
+        }
+        // Core must sit on exact node borders at every core-only level
+        // (0..outer_min_level) and at outer_min_level itself.
+        let align_cells = CHUNK_CELLS << outer_min_level;
+        if !off_x.is_multiple_of(align_cells)
+            || !off_z.is_multiple_of(align_cells)
+            || !core_cells.is_multiple_of(align_cells)
+        {
+            return None;
+        }
+
+        let mut level_grid = Vec::with_capacity(levels as usize);
+        let mut count = 0usize;
+        for level in 0..levels {
+            let (ix0, iz0, nx, nz) = if level < built_min {
+                (0, 0, 0, 0)
+            } else if level < outer_min_level {
+                let node_cells = CHUNK_CELLS << level;
+                (
+                    off_x / node_cells,
+                    off_z / node_cells,
+                    core_cells / node_cells,
+                    core_cells / node_cells,
+                )
+            } else {
+                let n = total_cells / (CHUNK_CELLS << level);
+                (0, 0, n, n)
+            };
+            level_grid.push(LevelGrid {
+                ix0,
+                iz0,
+                nx,
+                nz,
+                base: count,
+            });
+            count += (nx as usize) * (nz as usize);
+        }
+
+        let mut nodes = Vec::with_capacity(count);
+        let mut heights = Vec::with_capacity(count * NODE_VERTS as usize);
+        let mut scratch = Vec::with_capacity(NODE_VERTS as usize);
+        for level in built_min..levels {
+            let g = level_grid[level as usize];
+            if level < outer_min_level {
+                for lz in 0..g.nz {
+                    for lx in 0..g.nx {
+                        let info = node_heights(core, levels, level, level, lx, lz, &mut scratch);
+                        nodes.push(info);
+                        heights.extend_from_slice(&scratch);
+                    }
+                }
+            } else {
+                let outer_level = level - outer_min_level;
+                for iz in 0..g.nz {
+                    for ix in 0..g.nx {
+                        let info =
+                            node_heights(outer, levels, level, outer_level, ix, iz, &mut scratch);
+                        nodes.push(info);
+                        heights.extend_from_slice(&scratch);
+                    }
+                }
+            }
+        }
+
+        let core_min = core.origin_m();
+        let core_max = core_min + DVec2::splat(core.extent_m());
+        Some(Self {
+            levels,
+            built_min_level: built_min,
+            outer_min_level,
+            origin_m: outer.origin_m(),
+            spacing_m: core.spacing_m(),
+            min_m: core.min_m(),
+            quantum_m: core.quantum_m(),
+            core_bounds_xz: Some((core_min, core_max)),
+            level_grid,
+            nodes,
+            heights,
+        })
+    }
+
+    /// Builds a tree for `terrain` (nested when `terrain.outer` is present,
+    /// single-heightfield otherwise), skipping levels finer than `min_level`.
+    pub fn build_for_terrain(terrain: &crate::Terrain, min_level: u32) -> Option<Self> {
+        match &terrain.outer {
+            Some(outer) => {
+                Self::build_nested_from(&terrain.heightfield, &outer.heightfield, min_level)
+            }
+            None => Self::build_from(&terrain.heightfield, min_level),
+        }
     }
 
     /// Number of levels; the root is level `levels() - 1`.
@@ -281,14 +478,38 @@ impl LodTree {
         self.levels
     }
 
+    /// Finest level that has built vertex data in this tree.
+    pub fn built_min_level(&self) -> u32 {
+        self.built_min_level
+    }
+
+    /// Finest level covering the whole map (0 for a single-heightfield tree).
+    pub fn outer_min_level(&self) -> u32 {
+        self.outer_min_level
+    }
+
     /// The root level.
     pub fn root_level(&self) -> u32 {
         self.levels - 1
     }
 
-    /// Nodes per side at `level`.
+    /// Virtual nodes per side at `level` across the whole map.
     pub fn nodes_per_side(&self, level: u32) -> u32 {
         1 << (self.root_level() - level)
+    }
+
+    /// True if node `(level, ix, iz)` exists in this tree.
+    pub fn has_node(&self, level: u32, ix: u32, iz: u32) -> bool {
+        let Some(g) = self.level_grid.get(level as usize) else {
+            return false;
+        };
+        ix >= g.ix0 && ix < g.ix0 + g.nx && iz >= g.iz0 && iz < g.iz0 + g.nz
+    }
+
+    /// Active `(ix_range, iz_range)` of nodes present at `level`.
+    pub fn level_node_range(&self, level: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+        let g = self.level_grid[level as usize];
+        (g.ix0..g.ix0 + g.nx, g.iz0..g.iz0 + g.nz)
     }
 
     /// Total number of nodes over all levels.
@@ -298,7 +519,47 @@ impl LodTree {
 
     /// Flat index of node `(level, ix, iz)` (also its vertex block number).
     pub fn node_index(&self, level: u32, ix: u32, iz: u32) -> usize {
-        self.level_base[level as usize] + (iz * self.nodes_per_side(level) + ix) as usize
+        let g = self.level_grid[level as usize];
+        debug_assert!(ix >= g.ix0 && ix < g.ix0 + g.nx && iz >= g.iz0 && iz < g.iz0 + g.nz);
+        g.base + ((iz - g.iz0) * g.nx + (ix - g.ix0)) as usize
+    }
+
+    /// Which texture set node `(level, ix, iz)` belongs to.
+    pub fn node_region(&self, level: u32, ix: u32, iz: u32) -> NodeRegion {
+        let o = self.node_origin(level, ix, iz);
+        let s = self.node_size_m(level);
+        self.rect_region(o, o + DVec2::splat(s))
+    }
+
+    /// Which texture set quadrant `q` (ring order) of node `(level, ix, iz)` belongs to.
+    pub fn quadrant_region(&self, level: u32, ix: u32, iz: u32, q: usize) -> NodeRegion {
+        let o = self.node_origin(level, ix, iz);
+        let half = self.node_size_m(level) * 0.5;
+        let (qx, qz) = QUADRANTS[q];
+        let min = o + DVec2::new(f64::from(qx) * half, f64::from(qz) * half);
+        self.rect_region(min, min + DVec2::splat(half))
+    }
+
+    fn rect_region(&self, min: DVec2, max: DVec2) -> NodeRegion {
+        let Some((cmin, cmax)) = self.core_bounds_xz else {
+            return NodeRegion::Core;
+        };
+        const EPS: f64 = 1e-3;
+        if min.x >= cmin.x - EPS
+            && min.y >= cmin.y - EPS
+            && max.x <= cmax.x + EPS
+            && max.y <= cmax.y + EPS
+        {
+            NodeRegion::Core
+        } else if max.x <= cmin.x + EPS
+            || max.y <= cmin.y + EPS
+            || min.x >= cmax.x - EPS
+            || min.y >= cmax.y - EPS
+        {
+            NodeRegion::Outer
+        } else {
+            NodeRegion::Straddles
+        }
     }
 
     /// Facts about a node.
@@ -399,8 +660,25 @@ impl LodTree {
         if !visible(&bounds) {
             return true;
         }
-        let finest = ranges.finest_level().min(self.root_level());
+        let finest = ranges
+            .finest_level()
+            .max(self.built_min_level)
+            .min(self.root_level());
         if level <= finest || dist > ranges.range_m(level - 1) {
+            out.push(ChunkDraw {
+                level,
+                ix,
+                iz,
+                quadrants: ChunkDraw::ALL_QUADRANTS,
+            });
+            return true;
+        }
+        // In a nested tree, outer nodes at `outer_min_level` have no children
+        // outside the core; draw them directly even when the camera is close.
+        let any_child = QUADRANTS
+            .iter()
+            .any(|&(qx, qz)| self.has_node(level - 1, ix * 2 + qx, iz * 2 + qz));
+        if !any_child {
             out.push(ChunkDraw {
                 level,
                 ix,
@@ -411,15 +689,12 @@ impl LodTree {
         }
         let mut own = 0u8;
         for (q, &(qx, qz)) in QUADRANTS.iter().enumerate() {
-            let handled = self.select_node(
-                level - 1,
-                ix * 2 + qx,
-                iz * 2 + qz,
-                camera,
-                ranges,
-                visible,
-                out,
-            );
+            let (cx, cz) = (ix * 2 + qx, iz * 2 + qz);
+            let handled = if self.has_node(level - 1, cx, cz) {
+                self.select_node(level - 1, cx, cz, camera, ranges, visible, out)
+            } else {
+                false
+            };
             if !handled && visible(&self.quadrant_bounds(level, ix, iz, q)) {
                 own |= 1 << q;
             }
@@ -474,21 +749,24 @@ impl LodTree {
 }
 
 /// Builds one node's height pairs into `out` and returns its facts.
+/// `tree_level` is the level in the full quadtree (used to detect the root);
+/// `hf_level` is the sample-stride exponent within `hf` (`0` = every sample).
 fn node_heights(
     hf: &Heightfield,
     levels: u32,
-    level: u32,
+    tree_level: u32,
+    hf_level: u32,
     ix: u32,
     iz: u32,
     out: &mut Vec<[u16; 2]>,
 ) -> NodeInfo {
     out.clear();
-    let stride = 1i64 << level;
+    let stride = 1i64 << hf_level;
     let x0 = i64::from(ix * CHUNK_CELLS) * stride;
     let z0 = i64::from(iz * CHUNK_CELLS) * stride;
     let q = |i: i64, j: i64| hf.sample(x0 + i * stride, z0 + j * stride);
     let avg = |a: u16, b: u16| ((u32::from(a) + u32::from(b)).div_ceil(2)) as u16;
-    let is_root = level + 1 == levels;
+    let is_root = tree_level + 1 == levels;
     let (mut lo, mut hi, mut morph) = (u16::MAX, 0u16, 0u16);
     for j in 0..i64::from(CHUNK_VERTS) {
         for i in 0..i64::from(CHUNK_VERTS) {
@@ -669,11 +947,12 @@ impl LodRanges {
     /// before level `L+1` starts morphing. This also keeps neighbouring
     /// levels within one of each other.
     pub fn validate(&self, tree: &LodTree) -> Result<(), String> {
-        for level in self.finest..tree.root_level() {
-            let n = tree.nodes_per_side(level);
+        let start_level = self.finest.max(tree.built_min_level());
+        for level in start_level..tree.root_level() {
+            let (xs, zs) = tree.level_node_range(level);
             let mut diag: f64 = 0.0;
-            for iz in 0..n {
-                for ix in 0..n {
+            for iz in zs {
+                for ix in xs.clone() {
                     diag = diag.max(tree.node_bounds(level, ix, iz).diagonal());
                 }
             }
@@ -1068,6 +1347,138 @@ mod tests {
                 assert!(
                     worst > 1.0,
                     "control: expected pops without morphing, worst {worst:.3}"
+                );
+            }
+        }
+    }
+
+    /// Builds a synthetic nested (core + outer) pair matching the Sierra
+    /// layout at 1/4 linear scale: outer 513^2 @ 80 m (40.96 km), core 513^2
+    /// @ 20 m (10.24 km, starting at outer cell 192).
+    fn nested_hills() -> (Heightfield, Heightfield) {
+        let f = Fractal::fbm(4);
+        let n = 513u32;
+        let outer_ext = f64::from(n - 1) * 80.0; // 40,960 m
+        let core_ext = f64::from(n - 1) * 20.0; // 10,240 m
+        let outer_orig = DVec2::splat(-outer_ext * 0.5);
+        let core_orig = DVec2::splat(-core_ext * 0.5);
+        let off = 192usize; // (20480 - 5120) / 80 = 192
+
+        let sample_h = |x: f64, z: f64| -> f32 {
+            600.0
+                + 400.0 * f.sample(7, x / 2400.0, z / 2400.0)
+                + 80.0 * f.sample(11, x / 400.0, z / 400.0)
+        };
+        let mut core_h = vec![0.0f32; (n * n) as usize];
+        for j in 0..n {
+            for i in 0..n {
+                let x = core_orig.x + f64::from(i) * 20.0;
+                let z = core_orig.y + f64::from(j) * 20.0;
+                core_h[(j * n + i) as usize] = sample_h(x, z);
+            }
+        }
+        let mut outer_h = vec![0.0f32; (n * n) as usize];
+        for j in 0..n {
+            for i in 0..n {
+                let x = outer_orig.x + f64::from(i) * 80.0;
+                let z = outer_orig.y + f64::from(j) * 80.0;
+                outer_h[(j * n + i) as usize] = sample_h(x, z);
+            }
+        }
+        // Shared samples inside core
+        for j in 0..=(n - 1) / 4 {
+            for i in 0..=(n - 1) / 4 {
+                outer_h[((off + j as usize) * n as usize) + (off + i as usize)] =
+                    core_h[((j * 4) * n + (i * 4)) as usize];
+            }
+        }
+        let min_m = 0.0;
+        let max_m = 1500.0;
+        let outer_hf =
+            Heightfield::from_heights(n, 80.0, outer_orig, min_m, max_m, &outer_h).expect("outer");
+        let core_hf_raw =
+            Heightfield::from_heights(n, 20.0, core_orig, min_m, max_m, &core_h).expect("core");
+        let mut q_core = core_hf_raw.samples().to_vec();
+        let avg = |a: u16, b: u16| ((u32::from(a) + u32::from(b)).div_ceil(2)) as u16;
+        // Enforce div_ceil(2) border halving on all 4 core edges
+        let fix = |samples: &mut [u16], get_idx: &dyn Fn(usize) -> usize| {
+            for k in (0..(n as usize - 1)).step_by(4) {
+                let a = samples[get_idx(k)];
+                let b = samples[get_idx(k + 4)];
+                let m = avg(a, b);
+                samples[get_idx(k + 2)] = m;
+                samples[get_idx(k + 1)] = avg(a, m);
+                samples[get_idx(k + 3)] = avg(m, b);
+            }
+        };
+        let nu = n as usize;
+        fix(&mut q_core, &|i| i);
+        fix(&mut q_core, &|i| (nu - 1) * nu + i);
+        fix(&mut q_core, &|j| j * nu);
+        fix(&mut q_core, &|j| j * nu + (nu - 1));
+        let core_hf =
+            Heightfield::from_samples(n, 20.0, core_orig, min_m, max_m, q_core).expect("core q");
+        (core_hf, outer_hf)
+    }
+
+    #[test]
+    fn nested_tree_partitions_and_borders_are_watertight() {
+        let (core, outer) = nested_hills();
+        let full = LodTree::build_nested(&core, &outer).expect("nested");
+        let potato = LodTree::build_nested_from(&core, &outer, 2).expect("potato");
+        // Levels 0..=6: core L0=16x16 (256), L1=8x8 (64); outer L2..L6 = 256+64+16+4+1 = 341
+        assert_eq!(full.levels(), 7);
+        assert_eq!(full.node_count(), 256 + 64 + 341);
+        assert_eq!(potato.node_count(), 341);
+
+        let cams = [
+            DVec3::new(5120.0, 700.0, 0.0),       // right on east core border
+            DVec3::new(5120.0, 700.0, 5120.0),    // right on SE corner
+            DVec3::new(-5100.0, 2500.0, -5100.0), // above NW corner
+            DVec3::new(15000.0, 3000.0, 2000.0),  // far outside core
+            DVec3::new(0.0, 1200.0, 0.0),         // centre of core
+        ];
+        for (tree, finest, range_m, ratio) in [
+            (&full, 0, 2200.0, 0.50),
+            (&full, 1, 4200.0, 0.50),
+            (&potato, 2, 7500.0, 0.62),
+        ] {
+            let ranges = LodRanges::new(
+                tree.levels(),
+                &LodSettings {
+                    finest_level: finest,
+                    finest_range_m: range_m,
+                    morph_start_ratio: ratio,
+                },
+            );
+            assert!(ranges.validate(tree).is_ok(), "{:?}", ranges.validate(tree));
+            let mut draws = Vec::new();
+            for cam in cams {
+                tree.select(cam, &ranges, &mut |_| true, &mut draws);
+                assert_partition(tree, &draws);
+                // Check rendered_height agreement along all 4 core borders
+                let half = 5120.0;
+                let eps = 0.02;
+                let mut worst = 0.0_f64;
+                for k in 0..=128 {
+                    let t = -half + f64::from(k) * (2.0 * half / 128.0);
+                    let pairs = [
+                        (t, -half + eps, t, -half - eps),
+                        (t, half - eps, t, half + eps),
+                        (-half + eps, t, -half - eps, t),
+                        (half - eps, t, half + eps, t),
+                    ];
+                    for (ax, az, bx, bz) in pairs {
+                        let da = draws.iter().find(|d| d.covers(tree, ax, az)).expect("a");
+                        let db = draws.iter().find(|d| d.covers(tree, bx, bz)).expect("b");
+                        let ha = tree.rendered_height(da, &ranges, cam, ax, az);
+                        let hb = tree.rendered_height(db, &ranges, cam, bx, bz);
+                        worst = worst.max((ha - hb).abs());
+                    }
+                }
+                assert!(
+                    worst < 0.1,
+                    "core border crack {worst:.4} m at finest={finest}, cam={cam}"
                 );
             }
         }

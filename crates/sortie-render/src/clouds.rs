@@ -37,6 +37,13 @@ const PUFFS_PER_CLUSTER: usize = 12;
 const PUFF_TILE: u32 = 128;
 /// Side of the cloud-shadow map over the terrain, in texels.
 pub const SHADOW_SIZE: u32 = 256;
+/// Maximum world side length of the camera-centred cloud-shadow window, in
+/// metres (keeps 160 m/texel sharpness on maps larger than 41 km).
+const SHADOW_MAX_EXTENT_M: f64 = 40_960.0;
+/// Snap interval for the camera-centred cloud-shadow window, in metres.
+const SHADOW_SNAP_M: f64 = 4_096.0;
+/// Conservative upper bound on a cluster's horizontal radius (half_w * stretch + puff r).
+const MAX_CLUSTER_REACH_M: f64 = 4_500.0;
 
 /// How the cloud field is laid out over a map.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,7 +93,8 @@ pub struct Puff {
     pub rank: u8,
 }
 
-/// A generated cloud layer.
+/// A generated cloud layer with a spatial grid so per-frame culling visits
+/// only cells near the camera regardless of map size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CloudField {
     /// All puffs, cluster by cluster.
@@ -95,6 +103,14 @@ pub struct CloudField {
     pub base_m: f64,
     /// Highest tops, metres MSL.
     pub top_m: f64,
+    /// Grid north-west corner in world metres.
+    grid_origin: DVec2,
+    /// Grid cell spacing in metres.
+    grid_cell_m: f64,
+    /// Grid cells per side (`grid_cells * grid_cells` entries in `cell_ranges`).
+    grid_cells: i64,
+    /// For each cell `iz * grid_cells + ix`: `(first_puff, puff_count)`.
+    cell_ranges: Vec<(u32, u32)>,
 }
 
 impl CloudField {
@@ -106,12 +122,15 @@ impl CloudField {
         let lo = origin - DVec2::splat(s.margin_m);
         let cells = ((extent + 2.0 * s.margin_m) / s.cell_m).ceil() as i64;
         let mut puffs = Vec::new();
+        let mut cell_ranges = Vec::with_capacity((cells * cells) as usize);
         for iz in 0..cells {
             for ix in 0..cells {
                 let mut rng = Rng::new(s.seed, ix, iz);
                 if rng.next() > s.coverage {
+                    cell_ranges.push((0, 0));
                     continue;
                 }
+                let start = puffs.len() as u32;
                 let c = lo
                     + DVec2::new(
                         (ix as f64 + 0.15 + 0.7 * rng.next()) * s.cell_m,
@@ -146,12 +165,44 @@ impl CloudField {
                         rank: k as u8,
                     });
                 }
+                cell_ranges.push((start, PUFFS_PER_CLUSTER as u32));
             }
         }
         Self {
             puffs,
             base_m,
             top_m,
+            grid_origin: lo,
+            grid_cell_m: s.cell_m,
+            grid_cells: cells,
+            cell_ranges,
+        }
+    }
+
+    /// Calls `f(puff_index)` for every puff in grid cells intersecting
+    /// `[min_xz, max_xz]` expanded by `MAX_CLUSTER_REACH_M`.
+    fn for_each_in_rect(&self, min_xz: DVec2, max_xz: DVec2, mut f: impl FnMut(usize)) {
+        if self.grid_cells <= 0 || self.cell_ranges.is_empty() {
+            for i in 0..self.puffs.len() {
+                f(i);
+            }
+            return;
+        }
+        let pad = DVec2::splat(MAX_CLUSTER_REACH_M);
+        let lo = (min_xz - pad - self.grid_origin) / self.grid_cell_m;
+        let hi = (max_xz + pad - self.grid_origin) / self.grid_cell_m;
+        let ix0 = (lo.x.floor() as i64).max(0);
+        let ix1 = (hi.x.floor() as i64).min(self.grid_cells - 1);
+        let iz0 = (lo.y.floor() as i64).max(0);
+        let iz1 = (hi.y.floor() as i64).min(self.grid_cells - 1);
+        for iz in iz0..=iz1 {
+            let row = (iz * self.grid_cells) as usize;
+            for ix in ix0..=ix1 {
+                let (start, count) = self.cell_ranges[row + ix as usize];
+                for i in start..start + count {
+                    f(i as usize);
+                }
+            }
         }
     }
 }
@@ -270,13 +321,24 @@ pub fn bake_shadow(
     if sun_dir.y > 0.05 {
         let texel = extent / f64::from(size);
         let slope = DVec2::new(f64::from(sun_dir.x), f64::from(sun_dir.z)) / f64::from(sun_dir.y);
-        for (p, &g) in field.puffs.iter().zip(ground_m) {
+        // Only puffs whose projected shadow can land in [origin, origin + extent]
+        // need to be visited.
+        let max_up = (field.top_m - (-500.0)).max(0.0);
+        let shift = slope * max_up;
+        let query_min = origin + shift.min(DVec2::ZERO);
+        let query_max = origin + DVec2::splat(extent) + shift.max(DVec2::ZERO);
+        field.for_each_in_rect(query_min, query_max, |idx| {
+            let p = &field.puffs[idx];
+            let g = ground_m[idx];
             let up = (p.center_m.y - g).max(0.0);
             let hit = DVec2::new(p.center_m.x, p.center_m.z) - slope * up;
             let c = (hit - origin) / texel;
             let r = p.radius_m * 1.3 / texel;
             let (i0, i1) = ((c.x - r).floor() as i64, (c.x + r).ceil() as i64);
             let (j0, j1) = ((c.y - r).floor() as i64, (c.y + r).ceil() as i64);
+            if i1 < 0 || j1 < 0 || i0 >= n as i64 || j0 >= n as i64 {
+                return;
+            }
             for j in j0.max(0)..=j1.min(n as i64 - 1) {
                 for i in i0.max(0)..=i1.min(n as i64 - 1) {
                     let dx = (i as f64 + 0.5 - c.x) / r;
@@ -287,7 +349,7 @@ pub fn bake_shadow(
                     }
                 }
             }
-        }
+        });
         for _ in 0..2 {
             acc = box_blur(&acc, n);
         }
@@ -357,6 +419,8 @@ pub struct CloudLayer {
     atlas: Texture2d,
     shadow: Option<Texture2d>,
     shadow_sun: Option<[f32; 3]>,
+    shadow_origin_m: DVec2,
+    shadow_extent_m: f64,
     order: Vec<(f32, u32)>,
     verts: Vec<u8>,
 }
@@ -364,17 +428,21 @@ pub struct CloudLayer {
 impl CloudLayer {
     /// Generates the field over `terrain` and uploads the puff atlas.
     pub fn new(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
-        let hf = &terrain.heightfield;
-        let origin_m = hf.origin_m();
-        let extent_m = hf.extent_m();
-        let field = CloudField::generate(origin_m, extent_m, hf.max_m(), &CloudSettings::default());
+        let origin_m = terrain.origin_m();
+        let extent_m = terrain.extent_m();
+        let field = CloudField::generate(
+            origin_m,
+            extent_m,
+            terrain.max_m(),
+            &CloudSettings::default(),
+        );
         let base = terrain.desc.base_level_m;
         let ground_m = field
             .puffs
             .iter()
             .map(|p| {
-                if hf.contains(p.center_m.x, p.center_m.z) {
-                    hf.height_at(p.center_m.x, p.center_m.z)
+                if terrain.contains(p.center_m.x, p.center_m.z) {
+                    terrain.height_at(p.center_m.x, p.center_m.z)
                 } else {
                     base
                 }
@@ -430,12 +498,15 @@ impl CloudLayer {
         })?;
         let dp = terrain.desc.palette.distant_plain;
         let max_puffs = field.puffs.len();
+        // Reserve enough for the visible disc around the camera (flat across map sizes).
+        let visible_cap = max_puffs.min(1800);
         tracing::info!(
             "clouds: {} puffs, base {:.0} m, tops {:.0} m",
             max_puffs,
             field.base_m,
             field.top_m
         );
+        let shadow_extent_m = extent_m.min(SHADOW_MAX_EXTENT_M);
         Ok(Self {
             ground_m,
             origin_m,
@@ -454,8 +525,10 @@ impl CloudLayer {
             atlas,
             shadow: None,
             shadow_sun: None,
-            order: Vec::with_capacity(max_puffs),
-            verts: Vec::with_capacity(max_puffs * 6 * STRIDE),
+            shadow_origin_m: origin_m,
+            shadow_extent_m,
+            order: Vec::with_capacity(visible_cap),
+            verts: Vec::with_capacity(visible_cap * 6 * STRIDE),
             field,
         })
     }
@@ -465,25 +538,34 @@ impl CloudLayer {
         &self.field
     }
 
-    /// Re-bakes the cloud-shadow map when the sun has moved (Medium and
-    /// High only).
+    /// Re-bakes the camera-centred cloud-shadow map when the sun or shadow
+    /// window has moved (Medium and High only).
     pub fn prepare(&mut self, gl: &Gl, scene: &Scene) -> Result<(), GlError> {
         if !self.shadows {
             return Ok(());
         }
         let sun = scene.view.sun_dir;
-        let moved = self.shadow_sun.is_none_or(|old| {
+        let desired_origin = if self.extent_m <= SHADOW_MAX_EXTENT_M + 1.0 {
+            self.origin_m
+        } else {
+            let cx = (scene.camera_pos_m.x / SHADOW_SNAP_M).round() * SHADOW_SNAP_M;
+            let cz = (scene.camera_pos_m.z / SHADOW_SNAP_M).round() * SHADOW_SNAP_M;
+            DVec2::new(cx, cz) - DVec2::splat(self.shadow_extent_m * 0.5)
+        };
+        let sun_moved = self.shadow_sun.is_none_or(|old| {
             (old[0] - sun[0]).abs() + (old[1] - sun[1]).abs() + (old[2] - sun[2]).abs() > 1e-3
         });
-        if !moved {
+        let win_moved =
+            self.shadow.is_none() || (desired_origin - self.shadow_origin_m).length() > 1.0;
+        if !sun_moved && !win_moved {
             return Ok(());
         }
         let bytes = bake_shadow(
             &self.field,
             &self.ground_m,
             Vec3::from_array(sun),
-            self.origin_m,
-            self.extent_m,
+            desired_origin,
+            self.shadow_extent_m,
             SHADOW_SIZE,
         );
         match &self.shadow {
@@ -501,12 +583,24 @@ impl CloudLayer {
             }
         }
         self.shadow_sun = Some(sun);
+        self.shadow_origin_m = desired_origin;
         Ok(())
     }
 
-    /// Cloud-shadow map over the terrain (255 = full sun), when baked.
-    pub fn shadow(&self) -> Option<&Texture2d> {
-        self.shadow.as_ref()
+    /// Cloud-shadow map and its world rect `[origin_x, origin_z, 1/extent_m, 0]`
+    /// (255 = full sun), when baked.
+    pub fn shadow(&self) -> Option<(&Texture2d, [f32; 4])> {
+        self.shadow.as_ref().map(|tex| {
+            (
+                tex,
+                [
+                    self.shadow_origin_m.x as f32,
+                    self.shadow_origin_m.y as f32,
+                    (1.0 / self.shadow_extent_m) as f32,
+                    0.0,
+                ],
+            )
+        })
     }
 
     /// Draws the visible puffs back to front. Call after the sky.
@@ -525,18 +619,23 @@ impl CloudLayer {
         let max_d = max_distance_m(tier);
 
         self.order.clear();
-        for (i, p) in self.field.puffs.iter().enumerate() {
+        let cam_xz = DVec2::new(cam.x, cam.z);
+        let reach = DVec2::splat(f64::from(max_d) + 1500.0);
+        let field = &self.field;
+        let order = &mut self.order;
+        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i| {
+            let p = &field.puffs[i];
             if p.rank >= limit {
-                continue;
+                return;
             }
             let rel = (p.center_m - cam).as_vec3();
             let r = p.radius_m as f32;
             let d = rel.length();
             if d > max_d + r || rel.dot(fwd) < -r {
-                continue;
+                return;
             }
-            self.order.push((d, i as u32));
-        }
+            order.push((d, i as u32));
+        });
         if self.order.is_empty() {
             return Ok(());
         }
@@ -682,6 +781,10 @@ mod tests {
             }],
             base_m: 4800.0,
             top_m: 5900.0,
+            grid_origin: DVec2::ZERO,
+            grid_cell_m: 6500.0,
+            grid_cells: 0,
+            cell_ranges: Vec::new(),
         };
         let ground = [1000.0];
         let origin = DVec2::splat(-20_000.0);
@@ -705,5 +808,43 @@ mod tests {
             400,
         );
         assert!(night.iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn spatial_grid_visits_every_nearby_puff_on_164km_map() {
+        let field = CloudField::generate(
+            DVec2::splat(-81_920.0),
+            163_840.0,
+            4440.0,
+            &CloudSettings::default(),
+        );
+        let cam = DVec3::new(12_345.0, 3_000.0, -23_456.0);
+        let max_d = max_distance_m(QualityTier::Potato);
+        let mut grid_hits = Vec::new();
+        let cam_xz = DVec2::new(cam.x, cam.z);
+        let reach = DVec2::splat(f64::from(max_d) + 1500.0);
+        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i| {
+            let p = &field.puffs[i];
+            if (p.center_m - cam).length() <= f64::from(max_d) + p.radius_m {
+                grid_hits.push(i);
+            }
+        });
+        let brute: Vec<usize> = field
+            .puffs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| (p.center_m - cam).length() <= f64::from(max_d) + p.radius_m)
+            .map(|(i, _)| i)
+            .collect();
+        grid_hits.sort_unstable();
+        assert_eq!(grid_hits, brute);
+        // Grid visits only a small fraction of the full 164 km field.
+        let mut visited = 0usize;
+        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |_| visited += 1);
+        assert!(
+            visited < field.puffs.len() / 3,
+            "grid visited {visited} of {} puffs",
+            field.puffs.len()
+        );
     }
 }

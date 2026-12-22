@@ -282,7 +282,7 @@ impl FlightSession {
 
     /// Cycles locked target strictly across aircraft currently detected on the player's radar.
     pub fn cycle_target(&mut self, terrain: &Terrain) {
-        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
         let detected_ids: Vec<u32> = self
             .world
             .player_radar_contacts(self.locked_target_id, &ground)
@@ -327,7 +327,7 @@ impl FlightSession {
         let clamped_dt = frame_dt_s.min(0.1);
         self.time_s += clamped_dt as f32;
         self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
-        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
 
         // Clear dead locked target automatically.
         if let Some(tid) = self.locked_target_id
@@ -400,7 +400,7 @@ impl FlightSession {
             .filter(|a| a.is_alive())
             .map(|a| a.state.render_pos_m());
 
-        let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
         let pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,

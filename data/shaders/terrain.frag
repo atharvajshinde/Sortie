@@ -17,7 +17,14 @@ uniform float u_surface_texels; // surface texels per side (one per height sampl
 uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
-uniform sampler2D u_cloud_shadow; // 1 = full sun; same mapping as u_macro
+uniform sampler2D u_cloud_shadow; // 1 = full sun
+uniform vec4 u_cloud_shadow_rect; // origin_x, origin_z, 1 / extent_m, unused
+#endif
+#ifdef DUAL_MAPS
+uniform sampler2D u_core_macro;      // core sRGB satellite albedo + material alpha
+uniform sampler2D u_core_surface;    // core normal x, normal z, horizon AO
+uniform float u_core_surface_texels; // core surface texels per side
+uniform vec4 u_core_uv_rect;         // core origin_x, origin_z, 1 / core_extent_m, unused
 #endif
 #ifdef AIRCRAFT_SHADOW
 uniform sampler2D u_ac_shadow; // aircraft silhouette seen from the sun
@@ -247,10 +254,34 @@ void main() {
     float dist = length(v_rel_pos);
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
 
+#ifdef DUAL_MAPS
+    vec2 outer_suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
+    vec2 core_uv = (v_world_xz - u_core_uv_rect.xy) * u_core_uv_rect.z;
+    vec2 core_suv = (core_uv * (u_core_surface_texels - 1.0) + 0.5) / u_core_surface_texels;
+    // Gradients must be taken outside any per-pixel branch.
+    vec2 o_dx = dFdx(v_uv);
+    vec2 o_dy = dFdy(v_uv);
+    vec2 os_dx = dFdx(outer_suv);
+    vec2 os_dy = dFdy(outer_suv);
+    vec2 c_dx = dFdx(core_uv);
+    vec2 c_dy = dFdy(core_uv);
+    vec2 cs_dx = dFdx(core_suv);
+    vec2 cs_dy = dFdy(core_suv);
+    vec4 mac;
+    vec4 surf;
+    if (core_uv.x >= 0.0 && core_uv.x <= 1.0 && core_uv.y >= 0.0 && core_uv.y <= 1.0) {
+        mac = textureGrad(u_core_macro, core_uv, c_dx, c_dy);
+        surf = textureGrad(u_core_surface, core_suv, cs_dx, cs_dy);
+    } else {
+        mac = textureGrad(u_macro, v_uv, o_dx, o_dy);
+        surf = textureGrad(u_surface, outer_suv, os_dx, os_dy);
+    }
+#else
     vec4 mac = texture(u_macro, v_uv);
     // Surface texels sit on the height samples.
     vec2 suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
     vec4 surf = texture(u_surface, suv);
+#endif
     vec2 nxz = surf.rg * 2.0 - 1.0;
     vec3 n = vec3(nxz.x, sqrt(max(1.0 - dot(nxz, nxz), 0.0)), nxz.y);
     float ao = surf.b;
@@ -326,7 +357,11 @@ void main() {
     // the shared matte model, so slopes facing away from the sun fall into
     // blue shade the way they do in clear mountain air.
 #ifdef CLOUD_SHADOWS
-    key_occ *= texture(u_cloud_shadow, v_uv).r;
+    vec2 cs_uv = (v_world_xz - u_cloud_shadow_rect.xy) * u_cloud_shadow_rect.z;
+    vec2 cs_d = abs(cs_uv - vec2(0.5));
+    float cs_edge = 1.0 - smoothstep(0.40, 0.50, max(cs_d.x, cs_d.y));
+    float cs_val = texture(u_cloud_shadow, clamp(cs_uv, vec2(0.0), vec2(1.0))).r;
+    key_occ *= mix(1.0, cs_val, cs_edge);
 #endif
 #ifdef AIRCRAFT_SHADOW
     key_occ *= aircraft_sun(v_rel_pos);

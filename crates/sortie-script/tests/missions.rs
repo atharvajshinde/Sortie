@@ -164,7 +164,7 @@ fn fly_landing(st: &AircraftState, terrain: &Terrain, leg: &mut LandingLeg) -> C
     let faf_xz = rwy_center - approach_dir * 6_200.0;
 
     let dist_to_center = (-(p_ren - rwy_center)).dot(approach_dir);
-    let local_ground = terrain.heightfield.height_at(p_ren.x, p_ren.z);
+    let local_ground = terrain.height_at(p_ren.x, p_ren.z);
     if *leg == LandingLeg::Final && dist_to_center < -1_300.0 {
         *leg = LandingLeg::Base;
     }
@@ -258,7 +258,7 @@ fn discovers_both_shipped_missions() {
 #[test]
 fn training_mission_scripted_win_and_lose() {
     let (spec, terrain) = load_spec_and_terrain();
-    let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+    let ground = |x: f64, z: f64| terrain.height_at(x, z);
     let rwy = runway_pos_render(&terrain);
     let entry = discover_missions(&data_dir())
         .expect("discover")
@@ -331,7 +331,7 @@ fn training_mission_scripted_win_and_lose() {
 #[test]
 fn intercept_mission_scripted_win_and_lose() {
     let (spec, terrain) = load_spec_and_terrain();
-    let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
+    let ground = |x: f64, z: f64| terrain.height_at(x, z);
     let rwy = runway_pos_render(&terrain);
     let entry = discover_missions(&data_dir())
         .expect("discover")
