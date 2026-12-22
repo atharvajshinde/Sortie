@@ -1,369 +1,813 @@
-//! Live CPU-rasterised glass-cockpit avionics textures for `mfd_L`, `mfd_R`,
-//! `rwr`, and `ded` display quads in `cockpit.glb`.
+//! Live textures of the 3D cockpit: two MFDs, RWR, DED, and one shared sheet of
+//! warning lamps and digit windows.
 //!
-//! Uses Sortie's built-in 5x8 bitmap font (`font.rs`) and reusable byte
-//! buffers updated in-place via `Texture2d::update_sub_image` so rendering
-//! incurs zero per-frame texture reallocations.
+//! Symbols are anti-aliased vector strokes drawn on the CPU into reused
+//! buffers. One surface is repainted per frame, so each refreshes at 12 Hz when
+//! the game runs at 60 fps. Every value comes from [`HudState`] or
+//! [`AvionicsState`]; a page with nothing to show says so.
+
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-use crate::font::{ADVANCE, FontAtlas, GLYPH_HEIGHT, GLYPH_WIDTH};
+use crate::avionics::{AvionicsState, SelectedWeapon, ThreatLevel};
+use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
+use crate::stroke_font;
 
-const MFD_SIZE: u32 = 128;
-const RWR_SIZE: u32 = 96;
-const DED_W: u32 = 128;
-const DED_H: u32 = 64;
+const M_PER_NM: f32 = 1852.0;
+const KT_PER_MPS: f32 = 1.943_84;
 
-/// GPU textures + reusable scratch buffers for the four 3D cockpit displays.
+type Rgb = [u8; 3];
+const GREEN: Rgb = [84, 255, 128];
+const DIM: Rgb = [30, 118, 58];
+const WHITE: Rgb = [226, 236, 228];
+const CYAN: Rgb = [92, 224, 255];
+const AMBER: Rgb = [255, 184, 48];
+const RED: Rgb = [255, 70, 50];
+const SCREEN: Rgb = [2, 9, 5];
+
+/// Lamp sheet grid; must match `LIVE_COLS`/`LIVE_ROWS` in
+/// `tools/blender/cockpit_f16c.py`.
+const LAMP_COLS: u32 = 8;
+const LAMP_W: u32 = 64;
+const LAMP_H: u32 = 32;
+
+const SURFACES: usize = 5;
+const NAMES: [&str; SURFACES] = ["mfd_L", "mfd_R", "rwr", "ded", "indicators"];
+const SIZES: [(u32, u32); SURFACES] = [(256, 256), (256, 256), (128, 128), (256, 112), (512, 256)];
+
+/// GPU textures and paint buffers of the cockpit displays.
 #[derive(Debug)]
 pub struct CockpitDisplays {
-    font: FontAtlas,
-    /// Left MFD (FCR / tactical radar & HSI scope).
-    pub mfd_l: Texture2d,
-    /// Right MFD (ENG / FUEL / FLCS / SMS page).
-    pub mfd_r: Texture2d,
-    /// Radar Warning Receiver scope.
-    pub rwr: Texture2d,
-    /// Up-front Data Entry Display.
-    pub ded: Texture2d,
-    buf_mfd_l: Vec<u8>,
-    buf_mfd_r: Vec<u8>,
-    buf_rwr: Vec<u8>,
-    buf_ded: Vec<u8>,
+    textures: Vec<Texture2d>,
+    canvases: Vec<Canvas>,
+    next: usize,
+    repaint_all: bool,
 }
 
 impl CockpitDisplays {
-    /// Allocates the four small RGBA8 display textures on the GPU.
+    /// Allocates the display textures.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
-        let make = |w: u32, h: u32| {
-            gl.create_texture_2d(&TextureDesc {
-                width: w,
-                height: h,
-                format: TextureFormat::Rgba8,
-                filter: Filter::Linear,
+        let mut textures = Vec::with_capacity(SURFACES);
+        for (width, height) in SIZES {
+            textures.push(gl.create_texture_2d(&TextureDesc {
+                width,
+                height,
+                format: TextureFormat::Srgba8,
+                filter: Filter::Trilinear,
                 wrap: Wrap::Clamp,
-                anisotropy: 1.0,
+                anisotropy: 4.0,
                 data: None,
-            })
-        };
+            })?);
+        }
         Ok(Self {
-            font: FontAtlas::build(),
-            mfd_l: make(MFD_SIZE, MFD_SIZE)?,
-            mfd_r: make(MFD_SIZE, MFD_SIZE)?,
-            rwr: make(RWR_SIZE, RWR_SIZE)?,
-            ded: make(DED_W, DED_H)?,
-            buf_mfd_l: vec![0u8; (MFD_SIZE * MFD_SIZE * 4) as usize],
-            buf_mfd_r: vec![0u8; (MFD_SIZE * MFD_SIZE * 4) as usize],
-            buf_rwr: vec![0u8; (RWR_SIZE * RWR_SIZE * 4) as usize],
-            buf_ded: vec![0u8; (DED_W * DED_H * 4) as usize],
+            textures,
+            canvases: SIZES.iter().map(|&(w, h)| Canvas::new(w, h)).collect(),
+            next: 0,
+            repaint_all: true,
         })
     }
 
-    /// Looks up the live display texture matching a §6.2 cockpit quad node name.
-    pub fn texture_for_node(&self, name: &str) -> Option<&Texture2d> {
-        match name {
-            "mfd_L" => Some(&self.mfd_l),
-            "mfd_R" => Some(&self.mfd_r),
-            "rwr" => Some(&self.rwr),
-            "ded" => Some(&self.ded),
-            _ => None,
-        }
+    /// True for nodes that show one of these textures.
+    pub fn is_display(node: &str) -> bool {
+        NAMES.contains(&node)
     }
 
-    /// Redraws all four avionics panels from `hud` telemetry and uploads them.
-    pub fn update(&mut self, hud: &HudState) -> Result<(), GlError> {
-        self.paint_mfd_left(hud);
-        self.paint_mfd_right(hud);
-        self.paint_rwr(hud);
-        self.paint_ded(hud);
+    /// The live texture of a display node.
+    pub fn texture_for_node(&self, node: &str) -> Option<&Texture2d> {
+        NAMES
+            .iter()
+            .position(|n| *n == node)
+            .map(|i| &self.textures[i])
+    }
 
-        self.mfd_l
-            .update_sub_image(0, 0, MFD_SIZE, MFD_SIZE, &self.buf_mfd_l)?;
-        self.mfd_r
-            .update_sub_image(0, 0, MFD_SIZE, MFD_SIZE, &self.buf_mfd_r)?;
-        self.rwr
-            .update_sub_image(0, 0, RWR_SIZE, RWR_SIZE, &self.buf_rwr)?;
-        self.ded
-            .update_sub_image(0, 0, DED_W, DED_H, &self.buf_ded)?;
+    /// GPU memory of all display textures in bytes.
+    pub fn size_bytes(&self) -> usize {
+        self.textures.iter().map(Texture2d::size_bytes).sum()
+    }
+
+    /// Repaints every surface on the next update.
+    pub fn repaint_all_next(&mut self) {
+        self.repaint_all = true;
+    }
+
+    /// Repaints the next surface in turn (all of them after a reset).
+    pub fn update(&mut self, h: &HudState, a: &AvionicsState) -> Result<(), GlError> {
+        let range = if self.repaint_all {
+            0..SURFACES
+        } else {
+            self.next..self.next + 1
+        };
+        self.repaint_all = false;
+        self.next = (self.next + 1) % SURFACES;
+        for i in range {
+            let c = &mut self.canvases[i];
+            paint(i, c, h, a);
+            self.textures[i].update_sub_image(0, 0, c.w, c.h, &c.buf)?;
+        }
         Ok(())
     }
+}
 
-    fn paint_mfd_left(&mut self, h: &HudState) {
-        let mut c = Canvas::new(&mut self.buf_mfd_l, MFD_SIZE, MFD_SIZE, &self.font);
-        c.clear([8, 28, 16, 255]);
-        c.rect_outline(2, 2, MFD_SIZE - 4, MFD_SIZE - 4, [52, 235, 110, 255]);
-        let g = [56, 255, 118, 255];
-        let dim = [28, 130, 62, 255];
-        let amber = [255, 184, 52, 255];
-        c.text(8, 6, 1, g, "HSI  CRM");
-        c.text(
-            86,
-            6,
-            1,
-            amber,
-            &format!("{:03.0}", h.heading_deg.rem_euclid(360.0)),
-        );
-
-        // Compass rose circle + heading lubber line + bank ticks.
-        let cx = 64i32;
-        let cy = 66i32;
-        c.circle(cx, cy, 42, dim);
-        c.circle(cx, cy, 24, dim);
-        c.hline(cx - 42, cx + 42, cy, dim);
-        c.vline(cx, cy - 42, cy + 42, dim);
-
-        // Artificial horizon line rotating by roll.
-        let (sr, cr) = (-h.roll_rad).sin_cos();
-        let pitch_off = (h.pitch_rad.to_degrees() * 0.9).clamp(-20.0, 20.0);
-        for d in -22i32..=22 {
-            let x = cx + (d as f32 * cr - pitch_off * sr).round() as i32;
-            let y = cy + (d as f32 * sr + pitch_off * cr).round() as i32;
-            c.px(x, y, g);
-        }
-        // Center aircraft symbol.
-        c.rect_fill(60, 65, 9, 2, amber);
-        c.rect_fill(63, 62, 3, 5, amber);
-
-        c.text(
-            8,
-            112,
-            1,
-            g,
-            &format!("KT{:3.0}", h.cas_kt.clamp(0.0, 999.0)),
-        );
-        c.text(68, 112, 1, g, &format!("M{:4.2}", h.mach.clamp(0.0, 9.9)));
-    }
-
-    fn paint_mfd_right(&mut self, h: &HudState) {
-        let mut c = Canvas::new(&mut self.buf_mfd_r, MFD_SIZE, MFD_SIZE, &self.font);
-        c.clear([8, 28, 16, 255]);
-        let g = [56, 255, 118, 255];
-        let amber = [255, 178, 48, 255];
-        let red = [255, 76, 56, 255];
-        c.rect_outline(2, 2, MFD_SIZE - 4, MFD_SIZE - 4, [52, 235, 110, 255]);
-        c.text(8, 6, 1, g, "ENG  FLCS");
-
-        // Throttle / afterburner vertical bar.
-        let thr_col = if h.afterburner > 0.05 { amber } else { g };
-        c.text(
-            10,
-            22,
-            1,
-            thr_col,
-            &format!("THR {:3.0}%", h.throttle * 100.0),
-        );
-        c.rect_outline(10, 34, 108, 10, g);
-        let fill_w = (104.0 * h.throttle.clamp(0.0, 1.0)).round() as u32;
-        if fill_w > 0 {
-            c.rect_fill(12, 36, fill_w, 6, thr_col);
-        }
-        c.vline(12 + (104.0 * 0.75) as i32, 32, 46, amber);
-
-        c.text(10, 50, 1, g, &format!("FUEL {:4.0}", h.fuel_kg.max(0.0)));
-        c.text(
-            10,
-            62,
-            1,
-            g,
-            &format!("ALT  {:4.0}M", h.altitude_m.clamp(0.0, 9999.0)),
-        );
-        c.text(
-            10,
-            74,
-            1,
-            if h.nz_g > 7.5 { red } else { g },
-            &format!("G    {:+4.1}", h.nz_g),
-        );
-        c.text(
-            10,
-            86,
-            1,
-            g,
-            &format!("AOA  {:4.1}", h.alpha_rad.to_degrees()),
-        );
-        let gear = if h.gear_deploy > 0.9 {
-            "DN"
-        } else if h.gear_deploy < 0.1 {
-            "UP"
-        } else {
-            "TR"
-        };
-        c.text(
-            10,
-            102,
-            1,
-            if h.gear_deploy > 0.9 { amber } else { g },
-            &format!("GR:{gear} AB:{:2.0}", h.afterburner * 100.0),
-        );
-        c.text(
-            10,
-            114,
-            1,
-            if h.fbw_normal { g } else { amber },
-            if h.fbw_normal {
-                "LAW: NORM"
-            } else {
-                "LAW: DIR"
-            },
-        );
-    }
-
-    fn paint_rwr(&mut self, h: &HudState) {
-        let mut c = Canvas::new(&mut self.buf_rwr, RWR_SIZE, RWR_SIZE, &self.font);
-        c.clear([6, 22, 12, 255]);
-        let g = [56, 255, 118, 255];
-        let dim = [28, 128, 60, 255];
-        let cx = (RWR_SIZE / 2) as i32;
-        let cy = (RWR_SIZE / 2) as i32;
-        c.circle(cx, cy, 42, g);
-        c.circle(cx, cy, 26, dim);
-        c.circle(cx, cy, 10, dim);
-        c.hline(cx - 42, cx + 42, cy, dim);
-        c.vline(cx, cy - 42, cy + 42, dim);
-        // Center aircraft crosshair.
-        c.rect_fill(cx as u32 - 1, cy as u32 - 1, 3, 3, g);
-        c.text(6, 5, 1, g, "RWR");
-        if h.agl_m < 140.0 {
-            c.text(58, 82, 1, [255, 76, 56, 255], "LOW");
-        } else {
-            c.text(60, 82, 1, dim, "CLR");
-        }
-    }
-
-    fn paint_ded(&mut self, h: &HudState) {
-        let mut c = Canvas::new(&mut self.buf_ded, DED_W, DED_H, &self.font);
-        c.clear([6, 20, 10, 255]);
-        let g = [88, 255, 128, 255];
-        let amber = [255, 190, 64, 255];
-        c.rect_outline(1, 1, DED_W - 2, DED_H - 2, [40, 180, 84, 255]);
-        c.text(6, 6, 1, g, "UHF 251.00  STPT 1");
-        c.text(
-            6,
-            20,
-            1,
-            amber,
-            &format!(
-                "HDG {:03.0}  M {:4.2}",
-                h.heading_deg.rem_euclid(360.0),
-                h.mach
-            ),
-        );
-        c.text(
-            6,
-            34,
-            1,
-            g,
-            &format!("ALT {:5.0}M  AGL {:4.0}", h.altitude_m, h.agl_m),
-        );
-        c.text(
-            6,
-            48,
-            1,
-            if h.fbw_normal { g } else { amber },
-            &format!(
-                "VSI {:+4.0}  {}",
-                h.climb_mps,
-                if h.fbw_normal { "FLCS" } else { "DRCT" }
-            ),
-        );
+fn paint(surface: usize, c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    c.clear(SCREEN);
+    match surface {
+        0 => radar_page(c, h, a),
+        1 if a.stores.master_arm || a.stores.selected != SelectedWeapon::None => stores_page(c, a),
+        1 => engine_page(c, h, a),
+        2 => rwr_page(c, a),
+        3 => ded_page(c, h, a),
+        _ => lamp_sheet(c, h, a),
     }
 }
 
-struct Canvas<'a> {
-    buf: &'a mut [u8],
+/// Labels beside the display buttons, top and bottom rows.
+fn button_labels(c: &mut Canvas, top: [&str; 5], bottom: [&str; 5], boxed: usize) {
+    for (i, (t, b)) in top.iter().zip(bottom).enumerate() {
+        let x = 40.0 + 44.0 * i as f32;
+        c.text_mid(x, 12.0, 9.0, GREEN, t);
+        c.text_mid(x, 244.0, 9.0, GREEN, b);
+        if i == boxed {
+            c.rect(x - 19.0, 236.0, 38.0, 16.0, GREEN);
+        }
+    }
+}
+
+/// Smallest radar scale, in nautical miles, that shows every contact.
+fn radar_scale_nm(a: &AvionicsState) -> f32 {
+    let far = a
+        .contacts
+        .iter()
+        .flatten()
+        .map(|t| t.range_m / M_PER_NM)
+        .fold(0.0, f32::max);
+    [10.0, 20.0, 40.0, 80.0]
+        .into_iter()
+        .find(|s| far <= *s)
+        .unwrap_or(160.0)
+}
+
+/// Fire-control radar: azimuth across (+-60 degrees), range upwards.
+fn radar_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    const X0: f32 = 34.0;
+    const X1: f32 = 222.0;
+    const Y0: f32 = 222.0;
+    const Y1: f32 = 38.0;
+    let mid = 0.5 * (X0 + X1);
+    button_labels(
+        c,
+        ["CRM", "RWS", "NORM", "", "CNTL"],
+        ["", "FCR", "", "", "SWAP"],
+        1,
+    );
+    for i in 1..4 {
+        let f = i as f32 / 4.0;
+        c.line(
+            X0,
+            Y0 + (Y1 - Y0) * f,
+            X0 + 6.0,
+            Y0 + (Y1 - Y0) * f,
+            1.4,
+            GREEN,
+        );
+        c.line(
+            X1 - 6.0,
+            Y0 + (Y1 - Y0) * f,
+            X1,
+            Y0 + (Y1 - Y0) * f,
+            1.4,
+            GREEN,
+        );
+    }
+    for i in -1..=1 {
+        let x = mid + (X1 - X0) * i as f32 / 4.0;
+        c.line(x, Y0 - 6.0, x, Y0, 1.4, GREEN);
+    }
+    // Horizon line: bank and pitch at a glance.
+    let (s, k) = (-h.roll_rad).sin_cos();
+    let y = 0.5 * (Y0 + Y1) + (h.pitch_rad.to_degrees() * 1.5).clamp(-70.0, 70.0);
+    for side in [-1.0, 1.0] {
+        let (a0, a1) = (side * 14.0, side * 66.0);
+        c.line(
+            mid + a0 * k,
+            y + a0 * s,
+            mid + a1 * k,
+            y + a1 * s,
+            1.6,
+            CYAN,
+        );
+        c.line(
+            mid + a1 * k,
+            y + a1 * s,
+            mid + a1 * k - 7.0 * s,
+            y + a1 * s + 7.0 * k,
+            1.6,
+            CYAN,
+        );
+    }
+    let scale = radar_scale_nm(a);
+    c.text(4.0, 62.0, 11.0, GREEN, &format!("{scale:.0}"));
+
+    let mut any = false;
+    for t in a.contacts.iter().flatten() {
+        any = true;
+        let x = mid + (t.azimuth_rad.to_degrees() / 60.0).clamp(-1.0, 1.0) * 0.5 * (X1 - X0);
+        let y = Y0 + (Y1 - Y0) * (t.range_m / M_PER_NM / scale).clamp(0.0, 1.0);
+        let col = if t.friendly { GREEN } else { WHITE };
+        if t.friendly {
+            c.circle(x, y, 6.0, 2.0, col);
+        } else {
+            c.fill(x - 5.0, y - 5.0, 10.0, 10.0, col);
+        }
+        if t.locked {
+            c.circle(x, y, 11.0, 1.8, AMBER);
+            // Closure caret and digits against the range scale.
+            c.line(X1 - 12.0, y, X1 - 3.0, y - 6.0, 1.8, AMBER);
+            c.line(X1 - 12.0, y, X1 - 3.0, y + 6.0, 1.8, AMBER);
+            let closure = t.closure_mps * KT_PER_MPS;
+            c.text(168.0, 33.0, 10.0, AMBER, &format!("{closure:+.0}"));
+            let nm = t.range_m / M_PER_NM;
+            c.text(X0, 33.0, 10.0, AMBER, &format!("{nm:.1}NM"));
+        }
+    }
+    if !any {
+        c.text_mid(mid, 200.0, 10.0, DIM, "NO CONTACTS");
+    }
+}
+
+/// Stores page: what is loaded, what is selected, armed or safe.
+fn stores_page(c: &mut Canvas, a: &AvionicsState) {
+    let s = &a.stores;
+    button_labels(c, ["A-A", "", "", "", "INV"], ["", "", "", "SMS", ""], 3);
+    // Planform with the nine stations.
+    let wing = [
+        (128.0, 44.0),
+        (134.0, 78.0),
+        (204.0, 116.0),
+        (204.0, 128.0),
+        (138.0, 128.0),
+        (134.0, 150.0),
+    ];
+    for side in [-1.0, 1.0] {
+        for w in wing.windows(2) {
+            let m = |p: (f32, f32)| (128.0 + side * (p.0 - 128.0), p.1);
+            let (p, q) = (m(w[0]), m(w[1]));
+            c.line(p.0, p.1, q.0, q.1, 1.4, DIM);
+        }
+    }
+    // AIM-9s hang on the outer stations first, left and right in turn.
+    let xs = [52.0, 204.0, 72.0, 184.0, 92.0, 164.0];
+    let aim9 = s.selected == SelectedWeapon::Aim9;
+    for (i, x) in xs.iter().enumerate() {
+        let loaded = i < usize::from(s.aim9_count);
+        let col = match (loaded, aim9) {
+            (true, true) => WHITE,
+            (true, false) => GREEN,
+            _ => DIM,
+        };
+        c.line(*x, 104.0, *x, 134.0, if loaded { 3.0 } else { 1.2 }, col);
+        if loaded {
+            c.line(x - 4.0, 134.0, x + 4.0, 134.0, 2.0, col);
+            c.line(x - 3.0, 110.0, x + 3.0, 110.0, 2.0, col);
+        }
+    }
+    let row = |c: &mut Canvas, y: f32, on: bool, text: &str| {
+        c.text(24.0, y, 12.0, if on { WHITE } else { GREEN }, text);
+        if on {
+            c.rect(18.0, y - 15.0, 112.0, 20.0, WHITE);
+        }
+    };
+    row(c, 176.0, aim9, &format!("{} AIM-9", s.aim9_count));
+    row(
+        c,
+        202.0,
+        s.selected == SelectedWeapon::Gun,
+        &format!("GUN {}", s.gun_rounds),
+    );
+    c.text(148.0, 176.0, 11.0, GREEN, &format!("FLR {:3}", s.flares));
+    c.text(148.0, 202.0, 11.0, GREEN, &format!("CHF {:3}", s.chaff));
+    let (text, col) = match (s.master_arm, aim9 && s.seeker_lock) {
+        (true, true) => ("LOCK", RED),
+        (true, false) => ("ARM", AMBER),
+        (false, _) => ("SAFE", GREEN),
+    };
+    c.text_mid(128.0, 34.0, 13.0, col, text);
+}
+
+/// Engine and aircraft state, shown while no weapon is selected.
+fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    let e = &a.engine;
+    button_labels(c, ["ENG", "", "FUEL", "", "FLCS"], ["", "", "", "", ""], 9);
+    let bar = |c: &mut Canvas, i: usize, name: &str, frac: f32, text: String, col: Rgb| {
+        let x = 30.0 + 52.0 * i as f32;
+        c.text_mid(x + 8.0, 38.0, 9.0, GREEN, name);
+        c.rect(x, 48.0, 16.0, 78.0, DIM);
+        let f = 76.0 * frac.clamp(0.0, 1.0);
+        c.fill(x + 1.0, 125.0 - f, 14.0, f, col);
+        c.text_mid(x + 8.0, 144.0, 10.0, col, &text);
+    };
+    let rpm = e.rpm_frac * 100.0;
+    bar(c, 0, "RPM", rpm / 110.0, format!("{rpm:.0}"), GREEN);
+    let hot = if e.egt_c > 1000.0 { RED } else { GREEN };
+    bar(
+        c,
+        1,
+        "FTIT",
+        (e.egt_c - 200.0) / 1000.0,
+        format!("{:.0}", e.egt_c),
+        hot,
+    );
+    let noz = e.nozzle_open * 100.0;
+    bar(c, 2, "NOZ", e.nozzle_open, format!("{noz:.0}"), GREEN);
+    let ab = if h.afterburner > 0.05 { AMBER } else { DIM };
+    bar(
+        c,
+        3,
+        "AB",
+        h.afterburner,
+        format!("{:.0}", h.afterburner * 100.0),
+        ab,
+    );
+
+    let lb = h.fuel_kg * LB_PER_KG;
+    let low = if a.lamps.fuel_low { AMBER } else { GREEN };
+    c.text(20.0, 172.0, 11.0, low, &format!("FUEL {lb:5.0} LB"));
+    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
+    c.text(20.0, 192.0, 11.0, GREEN, &format!("FLOW {pph:5.0} PPH"));
+    let g_col = if h.nz_g > 7.5 { RED } else { GREEN };
+    c.text(178.0, 172.0, 11.0, g_col, &format!("G {:+.1}", h.nz_g));
+    c.text(
+        178.0,
+        192.0,
+        11.0,
+        GREEN,
+        &format!("A {:.1}", h.alpha_rad.to_degrees()),
+    );
+    let gear = match h.gear_deploy {
+        g if g > 0.99 => ("GEAR DN", GREEN),
+        g if g < 0.01 => ("GEAR UP", GREEN),
+        _ => ("GEAR --", AMBER),
+    };
+    c.text(20.0, 218.0, 11.0, gear.1, gear.0);
+    let law = if h.fbw_normal {
+        ("FLCS NORM", GREEN)
+    } else {
+        ("FLCS DIRECT", AMBER)
+    };
+    c.text(118.0, 218.0, 11.0, law.1, law.0);
+    if !e.running {
+        c.fill(70.0, 76.0, 116.0, 24.0, SCREEN);
+        c.rect(70.0, 76.0, 116.0, 24.0, AMBER);
+        c.text_mid(128.0, 88.0, 12.0, AMBER, "ENG OFF");
+    }
+}
+
+/// Radar warning receiver: stronger emitters sit nearer the centre.
+fn rwr_page(c: &mut Canvas, a: &AvionicsState) {
+    let m = 64.0;
+    c.circle(m, m, 58.0, 1.2, DIM);
+    c.circle(m, m, 30.0, 1.2, GREEN);
+    c.line(m - 6.0, m, m + 6.0, m, 1.4, GREEN);
+    c.line(m, m - 6.0, m, m + 6.0, 1.4, GREEN);
+    for i in 0..12 {
+        let (s, k) = (i as f32 * PI / 6.0).sin_cos();
+        let r = if i % 3 == 0 { 50.0 } else { 54.0 };
+        c.line(m + s * r, m - k * r, m + s * 58.0, m - k * 58.0, 1.4, GREEN);
+    }
+    for t in a.threats.iter().flatten() {
+        let r = 12.0 + 40.0 * (1.0 - t.strength.clamp(0.0, 1.0));
+        let (s, k) = t.azimuth_rad.sin_cos();
+        let (x, y) = (m + s * r, m - k * r);
+        let col = match t.level {
+            ThreatLevel::Search => GREEN,
+            ThreatLevel::Track => AMBER,
+            ThreatLevel::Launch => RED,
+        };
+        // A hat marks an airborne radar.
+        c.line(x - 5.0, y + 4.0, x, y - 5.0, 1.8, col);
+        c.line(x, y - 5.0, x + 5.0, y + 4.0, 1.8, col);
+        if t.level != ThreatLevel::Search {
+            let d = 9.5;
+            for (p, q) in [
+                ((0.0, -d), (d, 0.0)),
+                ((d, 0.0), (0.0, d)),
+                ((0.0, d), (-d, 0.0)),
+                ((-d, 0.0), (0.0, -d)),
+            ] {
+                c.line(x + p.0, y + p.1, x + q.0, y + q.1, 1.6, col);
+            }
+        }
+        if t.level == ThreatLevel::Launch {
+            c.circle(x, y, 13.0, 2.0, col);
+        }
+    }
+}
+
+/// Data entry display: five short lines of flight data.
+fn ded_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    let s = &a.stores;
+    let lines = [
+        format!(
+            "HDG {:03.0}      MACH {:4.2}",
+            h.heading_deg.rem_euclid(360.0).floor(),
+            h.mach
+        ),
+        format!("ALT {:5.0} FT", h.altitude_m * FT_PER_M),
+        format!(
+            "AGL {:5.0} FT  VS {:+6.0}",
+            h.agl_m * FT_PER_M,
+            h.climb_mps * FT_PER_M * 60.0
+        ),
+        format!("FUEL {:5.0} LB", h.fuel_kg * LB_PER_KG),
+        format!(
+            "CH {:02}  FL {:02}  GUN {:3}",
+            s.chaff, s.flares, s.gun_rounds
+        ),
+    ];
+    for (i, l) in lines.iter().enumerate() {
+        c.text(10.0, 22.0 + 20.0 * i as f32, 11.5, GREEN, l);
+    }
+}
+
+/// One warning lamp: colour when lit, engraved legend when dark.
+fn lamp(c: &mut Canvas, cell: u32, on: bool, col: Rgb, text: &str) {
+    let (x, y) = cell_origin(cell);
+    let (w, h) = (LAMP_W as f32, LAMP_H as f32);
+    let (back, ink) = if on {
+        (col.map(|v| (f32::from(v) * 0.95) as u8), [22, 14, 8])
+    } else {
+        ([13, 14, 14], [66, 70, 68])
+    };
+    // A dark rim keeps a lit lamp from bleeding into its neighbours' mips.
+    c.fill(x, y, w, h, [8, 8, 8]);
+    c.fill(x + 3.0, y + 3.0, w - 6.0, h - 6.0, back);
+    let n = text.split('\n').count() as f32;
+    let widest = text.split('\n').map(stroke_font::width).fold(1.0, f32::max);
+    let cap = ((w - 8.0) / widest * stroke_font::CAP_HEIGHT)
+        .min((h - 6.0) / n - 2.0)
+        .min(11.0);
+    for (i, l) in text.split('\n').enumerate() {
+        let mid = y + h * (i as f32 + 0.5) / n;
+        c.text_mid(x + w * 0.5, mid, cap, ink, l);
+    }
+}
+
+fn cell_origin(cell: u32) -> (f32, f32) {
+    (
+        (cell % LAMP_COLS * LAMP_W) as f32,
+        (cell / LAMP_COLS * LAMP_H) as f32,
+    )
+}
+
+/// White digits on black, filling `span` cells.
+fn digits(c: &mut Canvas, cell: u32, span: u32, text: &str) {
+    let (x, y) = cell_origin(cell);
+    let w = (LAMP_W * span) as f32;
+    c.fill(x, y, w, LAMP_H as f32, [6, 7, 7]);
+    let cap = ((w - 8.0) / stroke_font::width(text) * stroke_font::CAP_HEIGHT).min(20.0);
+    c.text_mid(x + w * 0.5, y + 16.0, cap, WHITE, text);
+}
+
+/// Lamps lit by a condition the aircraft state implies.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct Derived {
+    /// Low, slow and sinking with the wheels up.
+    landing_config: bool,
+    /// Angle of attack above, on and below approach speed.
+    aoa: [bool; 3],
+    launch: bool,
+}
+
+fn derive(h: &HudState, a: &AvionicsState) -> Derived {
+    let deg = h.alpha_rad.to_degrees();
+    let airborne = h.agl_m > 4.0;
+    let approach = airborne && h.gear_deploy > 0.5;
+    Derived {
+        landing_config: airborne
+            && h.gear_deploy < 0.5
+            && h.cas_kt < 190.0
+            && h.altitude_m * FT_PER_M < 10_000.0
+            && h.climb_mps * FT_PER_M * 60.0 < -250.0,
+        aoa: [
+            approach && deg > 14.0,
+            approach && (11.0..=15.0).contains(&deg),
+            approach && deg < 11.5,
+        ],
+        launch: a
+            .threats
+            .iter()
+            .flatten()
+            .any(|t| t.level == ThreatLevel::Launch),
+    }
+}
+
+fn lamp_sheet(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    let l = &a.lamps;
+    let e = &a.engine;
+    let d = derive(h, a);
+    let down = h.gear_deploy > 0.99;
+    let threat = a.threats.iter().flatten().next().is_some();
+    lamp(c, 0, l.master_caution, AMBER, "MASTER\nCAUTION");
+    lamp(c, 1, l.engine_fire, RED, "ENG\nFIRE");
+    lamp(c, 2, l.engine_fail, RED, "ENGINE");
+    lamp(c, 3, !e.running, RED, "HYD/OIL\nPRESS");
+    lamp(c, 4, l.flcs_fault, RED, "FLCS");
+    lamp(c, 6, d.landing_config, RED, "TO/LDG\nCONFIG");
+    lamp(c, 8, false, RED, "FLOW");
+    // Approach indexer symbols: too slow, on speed, too fast.
+    for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
+        let (x, y) = cell_origin(9 + i as u32);
+        c.fill(x, y, 64.0, 32.0, [8, 8, 8]);
+        let ink = if d.aoa[i] { col } else { [40, 42, 41] };
+        let (m, n) = (x + 32.0, y + 16.0);
+        match i {
+            1 => c.ellipse(m, n, 15.0, 10.0, 3.4, ink),
+            _ => {
+                let s = if i == 0 { 1.0 } else { -1.0 };
+                c.line(m - 16.0, n - 7.0 * s, m, n + 7.0 * s, 3.4, ink);
+                c.line(m, n + 7.0 * s, m + 16.0, n - 7.0 * s, 3.4, ink);
+            }
+        }
+    }
+    lamp(c, 12, false, CYAN, "RDY");
+    lamp(c, 13, down && h.agl_m < 4.0, GREEN, "AR\nNWS");
+    lamp(c, 14, false, AMBER, "DISC");
+    for cell in 16..19 {
+        lamp(c, cell, down, GREEN, "");
+    }
+    let caution = [
+        ("FLCS\nFAULT", l.flcs_fault),
+        ("ENGINE\nFAULT", l.engine_fail),
+        ("AVIONICS\nFAULT", false),
+        ("SEAT NOT\nARMED", false),
+        ("ELEC\nSYS", !e.running),
+        ("SEC", false),
+        ("EQUIP\nHOT", false),
+        ("NWS\nFAIL", false),
+        ("PROBE\nHEAT", false),
+        ("FUEL/OIL\nHOT", false),
+        ("RADAR\nALT", false),
+        ("ANTI\nSKID", false),
+        ("CADC", false),
+        ("INLET\nICING", false),
+        ("IFF", false),
+        ("HOOK", false),
+        ("STORES\nCONFIG", false),
+        ("OVER\nHEAT", l.engine_fire),
+        ("OBOGS", false),
+        ("CABIN\nPRESS", false),
+        ("FWD FUEL\nLOW", l.fuel_low),
+        ("BUC", false),
+        ("AFT FUEL\nLOW", l.fuel_low),
+        ("STALL", l.stall),
+    ];
+    for (i, (text, on)) in caution.into_iter().enumerate() {
+        lamp(c, 24 + i as u32, on, AMBER, text);
+    }
+    digits(
+        c,
+        48,
+        2,
+        &format!("{:05.0}", (h.altitude_m * FT_PER_M).max(0.0)),
+    );
+    digits(c, 50, 1, &format!("{:4.2}", h.mach));
+    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
+    digits(c, 51, 1, &format!("{:05.0}", (pph / 100.0).round() * 100.0));
+    digits(c, 52, 1, &format!("{:04.0}", h.fuel_kg * LB_PER_KG));
+    digits(c, 53, 1, &format!("{:02}", a.stores.chaff));
+    digits(c, 54, 1, &format!("{:02}", a.stores.flares));
+    lamp(c, 56, d.launch, RED, "MISSILE\nLAUNCH");
+    lamp(c, 57, threat, GREEN, "ACTIVITY");
+    lamp(c, 58, false, GREEN, "PRIORITY\nMODE");
+    lamp(c, 59, e.running, GREEN, "SYSTEM\nPOWER");
+    lamp(c, 60, a.stores.master_arm, AMBER, "ARMED");
+    lamp(c, 61, false, GREEN, "STBY\nACTIVE");
+}
+
+/// RGBA8 raster with anti-aliased strokes. Origin is the top-left corner.
+#[derive(Debug)]
+struct Canvas {
+    buf: Vec<u8>,
     w: u32,
     h: u32,
-    font: &'a FontAtlas,
 }
 
-impl<'a> Canvas<'a> {
-    fn new(buf: &'a mut [u8], w: u32, h: u32, font: &'a FontAtlas) -> Self {
-        Self { buf, w, h, font }
-    }
-
-    fn clear(&mut self, rgba: [u8; 4]) {
-        for p in self.buf.as_chunks_mut::<4>().0 {
-            *p = rgba;
+impl Canvas {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            buf: vec![255; (w * h * 4) as usize],
+            w,
+            h,
         }
     }
 
-    fn px(&mut self, x: i32, y: i32, rgba: [u8; 4]) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
+    fn clear(&mut self, rgb: Rgb) {
+        for p in self.buf.as_chunks_mut::<4>().0 {
+            *p = [rgb[0], rgb[1], rgb[2], 255];
+        }
+    }
+
+    fn blend(&mut self, x: i32, y: i32, rgb: Rgb, cover: f32) {
+        if cover <= 0.0 || x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
             return;
         }
         let i = ((y as u32 * self.w + x as u32) * 4) as usize;
-        self.buf[i..i + 4].copy_from_slice(&rgba);
+        let k = cover.min(1.0);
+        for (d, s) in self.buf[i..i + 3].iter_mut().zip(rgb) {
+            *d = (f32::from(*d) + (f32::from(s) - f32::from(*d)) * k).round() as u8;
+        }
     }
 
-    fn rect_fill(&mut self, x: u32, y: u32, rw: u32, rh: u32, rgba: [u8; 4]) {
-        for py in y..y.saturating_add(rh).min(self.h) {
-            for px in x..x.saturating_add(rw).min(self.w) {
-                self.px(px as i32, py as i32, rgba);
+    /// Solid stroke with round ends, `width` pixels wide.
+    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, rgb: Rgb) {
+        let r = width * 0.5 + 1.0;
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = (dx * dx + dy * dy).max(1e-6);
+        for y in (y0.min(y1) - r).floor() as i32..=(y0.max(y1) + r).ceil() as i32 {
+            for x in (x0.min(x1) - r).floor() as i32..=(x0.max(x1) + r).ceil() as i32 {
+                let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                let t = ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
+                let dist = (px - t * dx).hypot(py - t * dy);
+                self.blend(x, y, rgb, width * 0.5 + 0.5 - dist);
             }
         }
     }
 
-    fn rect_outline(&mut self, x: u32, y: u32, rw: u32, rh: u32, rgba: [u8; 4]) {
-        if rw == 0 || rh == 0 {
-            return;
-        }
-        self.hline(x as i32, (x + rw - 1) as i32, y as i32, rgba);
-        self.hline(x as i32, (x + rw - 1) as i32, (y + rh - 1) as i32, rgba);
-        self.vline(x as i32, y as i32, (y + rh - 1) as i32, rgba);
-        self.vline((x + rw - 1) as i32, y as i32, (y + rh - 1) as i32, rgba);
-    }
-
-    fn hline(&mut self, x0: i32, x1: i32, y: i32, rgba: [u8; 4]) {
-        for x in x0.min(x1)..=x0.max(x1) {
-            self.px(x, y, rgba);
-        }
-    }
-
-    fn vline(&mut self, x: i32, y0: i32, y1: i32, rgba: [u8; 4]) {
-        for y in y0.min(y1)..=y0.max(y1) {
-            self.px(x, y, rgba);
-        }
-    }
-
-    fn circle(&mut self, cx: i32, cy: i32, r: i32, rgba: [u8; 4]) {
-        let mut x = r;
-        let mut y = 0;
-        let mut err = 1 - r;
-        while x >= y {
-            for (dx, dy) in [
-                (x, y),
-                (y, x),
-                (-y, x),
-                (-x, y),
-                (-x, -y),
-                (-y, -x),
-                (y, -x),
-                (x, -y),
-            ] {
-                self.px(cx + dx, cy + dy, rgba);
-            }
-            y += 1;
-            if err < 0 {
-                err += 2 * y + 1;
-            } else {
-                x -= 1;
-                err += 2 * (y - x + 1);
+    fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: Rgb) {
+        for py in y.round() as i32..(y + h).round() as i32 {
+            for px in x.round() as i32..(x + w).round() as i32 {
+                self.blend(px, py, rgb, 1.0);
             }
         }
     }
 
-    fn text(&mut self, x: u32, y: u32, scale: u32, rgba: [u8; 4], s: &str) {
-        let mut cursor = x;
-        for ch in s.chars() {
-            for gy in 0..GLYPH_HEIGHT {
-                for gx in 0..GLYPH_WIDTH {
-                    if self.font.glyph_inked(ch, gx, gy) {
-                        self.rect_fill(cursor + gx * scale, y + gy * scale, scale, scale, rgba);
-                    }
-                }
-            }
-            cursor += ADVANCE * scale;
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: Rgb) {
+        let (r, b) = (x + w, y + h);
+        for (x0, y0, x1, y1) in [(x, y, r, y), (r, y, r, b), (r, b, x, b), (x, b, x, y)] {
+            self.line(x0, y0, x1, y1, 1.3, rgb);
         }
+    }
+
+    fn circle(&mut self, cx: f32, cy: f32, r: f32, width: f32, rgb: Rgb) {
+        self.ellipse(cx, cy, r, r, width, rgb);
+    }
+
+    fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, width: f32, rgb: Rgb) {
+        let n = (rx.max(ry) * 0.8).max(12.0) as u32;
+        let at = |i: u32| {
+            let (s, k) = (i as f32 / n as f32 * 2.0 * PI + FRAC_PI_2).sin_cos();
+            (cx + rx * k, cy + ry * s)
+        };
+        for i in 0..n {
+            let (p, q) = (at(i), at(i + 1));
+            self.line(p.0, p.1, q.0, q.1, width, rgb);
+        }
+    }
+
+    /// Text with its baseline at `y` and capitals `cap` pixels high.
+    fn text(&mut self, x: f32, y: f32, cap: f32, rgb: Rgb, s: &str) {
+        let k = cap / stroke_font::CAP_HEIGHT;
+        let width = (cap * 0.14).max(1.1);
+        stroke_font::for_each_segment(s, |x0, y0, x1, y1| {
+            self.line(x + x0 * k, y - y0 * k, x + x1 * k, y - y1 * k, width, rgb);
+        });
+    }
+
+    /// Text centred on `(x, y)`.
+    fn text_mid(&mut self, x: f32, y: f32, cap: f32, rgb: Rgb, s: &str) {
+        let k = cap / stroke_font::CAP_HEIGHT;
+        self.text(
+            x - stroke_font::width(s) * k * 0.5,
+            y + cap * 0.5,
+            cap,
+            rgb,
+            s,
+        );
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::avionics::{RadarContact, RwrThreat, StoresReadout};
+
+    /// Level, clean and cold: a base for tests to change.
+    pub(crate) fn blank_hud() -> HudState {
+        HudState {
+            heading_deg: 0.0,
+            pitch_rad: 0.0,
+            roll_rad: 0.0,
+            alpha_rad: 0.0,
+            beta_rad: 0.0,
+            cas_kt: 0.0,
+            mach: 0.0,
+            altitude_m: 0.0,
+            agl_m: 0.0,
+            climb_mps: 0.0,
+            nz_g: 1.0,
+            throttle: 0.0,
+            afterburner: 0.0,
+            fuel_kg: 0.0,
+            gear_deploy: 0.0,
+            airbrake: 0.0,
+            fbw_normal: true,
+            crashed: false,
+            vertical_fov_rad: 1.0,
+            camera_label: "",
+            show_help: false,
+        }
+    }
+
+    fn painted(surface: usize, h: &HudState, a: &AvionicsState) -> Canvas {
+        let mut c = Canvas::new(SIZES[surface].0, SIZES[surface].1);
+        paint(surface, &mut c, h, a);
+        c
+    }
+
+    fn px(c: &Canvas, x: u32, y: u32) -> Rgb {
+        let i = ((y * c.w + x) * 4) as usize;
+        [c.buf[i], c.buf[i + 1], c.buf[i + 2]]
+    }
+
+    #[test]
+    fn a_contact_is_drawn_where_the_radar_sees_it() {
+        let h = blank_hud();
+        let mut a = AvionicsState::default();
+        let empty = painted(0, &h, &a);
+        a.contacts[3] = Some(RadarContact {
+            azimuth_rad: 30f32.to_radians(),
+            range_m: 15.0 * M_PER_NM,
+            ..RadarContact::default()
+        });
+        assert!((radar_scale_nm(&a) - 20.0).abs() < f32::EPSILON);
+        let c = painted(0, &h, &a);
+        // Half of the right side across, three quarters of 20 NM up.
+        assert_eq!(px(&c, 175, 84), WHITE);
+        assert_ne!(px(&empty, 175, 84), WHITE);
+    }
+
+    #[test]
+    fn selecting_a_weapon_brings_up_the_stores_page() {
+        let h = blank_hud();
+        let mut a = AvionicsState::default();
+        let engine = painted(1, &h, &a);
+        a.stores = StoresReadout {
+            selected: SelectedWeapon::Aim9,
+            aim9_count: 2,
+            ..StoresReadout::default()
+        };
+        let stores = painted(1, &h, &a);
+        assert_ne!(engine.buf, stores.buf);
+        assert_eq!(px(&stores, 52, 120), WHITE, "left wingtip missile");
+        assert_ne!(px(&stores, 72, 120), WHITE, "empty station");
+    }
+
+    #[test]
+    fn threats_appear_on_their_bearing() {
+        let h = blank_hud();
+        let mut a = AvionicsState::default();
+        a.threats[0] = Some(RwrThreat {
+            azimuth_rad: FRAC_PI_2,
+            strength: 1.0,
+            level: ThreatLevel::Launch,
+        });
+        let c = painted(2, &h, &a);
+        let red = |x0: u32, x1: u32| {
+            (0..128)
+                .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                .filter(|&(x, y)| px(&c, x, y) == RED)
+                .count()
+        };
+        assert!(red(66, 128) > 30, "drawn to the right");
+        assert_eq!(red(0, 60), 0, "nothing on the left");
+        assert!(derive(&h, &a).launch);
+    }
+
+    #[test]
+    fn lamps_follow_their_conditions() {
+        let mut h = blank_hud();
+        let mut a = AvionicsState::default();
+        a.engine.running = true;
+        let centre = |c: &Canvas, cell: u32| {
+            let (x, y) = cell_origin(cell);
+            px(c, x as u32 + 4, y as u32 + 4)
+        };
+        let dark = painted(4, &h, &a);
+        assert_eq!(centre(&dark, 0), [13, 14, 14]);
+        a.lamps.master_caution = true;
+        h.gear_deploy = 1.0;
+        let lit = painted(4, &h, &a);
+        assert!(centre(&lit, 0)[0] > 200, "master caution is amber");
+        assert!(centre(&lit, 17)[1] > 200, "left gear is green");
+        // Gear up, slow, low and sinking sets the landing warning.
+        h.gear_deploy = 0.0;
+        h.agl_m = 200.0;
+        h.altitude_m = 1400.0;
+        h.cas_kt = 160.0;
+        h.climb_mps = -4.0;
+        assert!(derive(&h, &a).landing_config);
+        h.cas_kt = 260.0;
+        assert!(!derive(&h, &a).landing_config);
     }
 }

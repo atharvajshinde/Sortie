@@ -73,7 +73,11 @@ mod tests {
         let dir = f16c_dir();
         for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
             let cp = load_cockpit(&dir, "f16c", tier).expect("cockpit loads");
-            assert!(cp.total_triangles >= 30_000 && cp.total_triangles <= 60_000);
+            let limit = match tier {
+                AircraftAssetTier::High => 120_000,
+                AircraftAssetTier::Potato => 34_000,
+            };
+            assert!((15_000..=limit).contains(&cp.total_triangles));
             assert!(cp.find_node("stick").is_some());
             assert!(cp.find_node("throttle").is_some());
             assert!(cp.find_node("pedals").is_some());

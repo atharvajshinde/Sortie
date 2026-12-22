@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use sortie_gl::ApiRequest;
+use sortie_render::QualityTier;
 
 /// Options shared by the rendering commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +13,17 @@ pub struct RenderArgs {
     pub height: u32,
     pub time_s: f32,
     pub out_dir: PathBuf,
+}
+
+/// `cockpit-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CockpitViewsArgs {
+    pub render: RenderArgs,
+    pub tier: QualityTier,
+    /// Aircraft id, for example `f16c`.
+    pub aircraft: String,
+    /// Fill the displays with a made-up test picture instead of the scene's.
+    pub test_picture: bool,
 }
 
 /// `golden` options.
@@ -75,6 +87,7 @@ pub enum Command {
     Shots(RenderArgs),
     Terrain(TerrainArgs),
     Golden(GoldenArgs),
+    CockpitViews(CockpitViewsArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -92,6 +105,9 @@ pub const USAGE: &str = "\
 Usage:
   sortie-tools shots   [RENDER OPTIONS]            Render every scene to PNG
   sortie-tools golden  [RENDER OPTIONS] [--update] Compare scenes with golden images
+  sortie-tools cockpit-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
+                             [--test-picture]      Render a cockpit (default f16c): forward,
+                                                   down, left, right, panel, back and up
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -134,6 +150,33 @@ where
             let (render, extra) = parse_render(&rest, "target/shots")?;
             reject_extra(&extra)?;
             Ok(Command::Shots(render))
+        }
+        "cockpit-views" => {
+            let (render, extra) = parse_render(&rest, "target/cockpit")?;
+            let mut tier = QualityTier::High;
+            let mut test_picture = false;
+            let mut aircraft = "f16c".to_owned();
+            let mut it = extra.into_iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--tier" => {
+                        let v = it.next().ok_or("--tier needs a value")?;
+                        tier = QualityTier::from_name(&v)
+                            .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
+                    }
+                    "--test-picture" => test_picture = true,
+                    "--aircraft" => {
+                        aircraft = it.next().ok_or("--aircraft needs a value")?;
+                    }
+                    other => return Err(format!("unknown argument `{other}`")),
+                }
+            }
+            Ok(Command::CockpitViews(CockpitViewsArgs {
+                render,
+                tier,
+                aircraft,
+                test_picture,
+            }))
         }
         "golden" => {
             let (render, extra) = parse_render(&rest, "target/golden")?;

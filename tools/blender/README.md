@@ -13,7 +13,7 @@ and validating sourced **CC0 / CC-BY** aircraft and cockpit models
     stripped to a lightweight proxy tub + pilot silhouette behind tinted canopy
     glass; `≤ 4` materials/draw calls on Potato; `1024²` Potato / `2048²` High
     textures; LOD targets ~25–40k / 8k / 2k / 400 tris.
-  - `<id>_cockpit_<tier>.glb` (first-person only): 30–60k tris, `≤ 6` draw calls,
+  - `<id>_cockpit_<tier>.glb` (first-person only): High ≤ 120k tris, Potato ≤ 35k, `≤ 6` materials,
     `2048²` High / `1024²` Potato, separated pivots (`stick`, `throttle`,
     `pedals`, `canopy`), clean `[0, 1]²` UV-mapped display quads (`hud_combiner`,
     `mfd_L`, `mfd_R`, `rwr`, `ded`), and `eye_point_cockpit` empty.
@@ -58,3 +58,27 @@ blender --background --python tools/blender/render_turntable.py -- \
 Note: `sortie-tools bake` (Rust + `meshopt`) consumes the normalized master
 `.glb` files to apply vertex-cache, overdraw, and vertex-fetch optimization plus
 seam-preserving `meshopt` LOD simplification and content-hash bundling.
+
+## F-16C cockpit (`cockpit_f16c.py`)
+
+The F-16C cockpit is modelled entirely by script, with helpers in
+`cockpit_kit.py`. It needs no input files.
+
+```bash
+# Full build, both tiers. Add --preview for a 20 s low-quality build.
+blender --background --python tools/blender/cockpit_f16c.py -- \
+  --out-dir assets/prepared/f16c --tier both
+for t in high potato; do
+  ./target/release/sortie-tools bake assets/prepared/f16c/f16c_cockpit_$t.glb \
+    --id f16c --out data/aircraft/f16c --tier $t --cockpit --lod0 130000
+  ./target/release/sortie-tools validate-model \
+    data/aircraft/f16c/f16c_cockpit_$t.glb --tier $t --cockpit
+done
+# Look at it: six directions, optionally with a test picture on the displays.
+SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+  ./target/release/sortie-tools cockpit-views --tier high --test-picture --out .scratch/views
+```
+
+- `--lod0 130000` keeps `bake` from simplifying the mesh.
+- Dial scales and lamp cells in the script must match
+  `crates/sortie-render/src/cockpit_dials.rs` and `cockpit_displays.rs`.

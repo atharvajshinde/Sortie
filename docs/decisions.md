@@ -194,6 +194,33 @@ section. Format: **ID: decision.** Reason. (Milestone)
   `#![forbid(unsafe_code)]`. `LOD2`/`LOD3` merge rest-pose nodes by material
   into 1 draw call per distant aircraft on upload. (M4)
 
+- **D-100: The F-16C cockpit is modelled by script, not sourced.** A search of
+  Sketchfab and the Objaverse mirror found no usable base: the CC-BY F-16
+  models with an interior need a login, and the photogrammetry cockpit is
+  non-commercial. `tools/blender/cockpit_f16c.py` builds an original model.
+  The F-15C and F/A-18C still use `preprocess_cockpit.py`. (M5)
+- **D-101: Layout from public F-16 references, sizes estimated.** RWR upper
+  left, up-front controls and DED under the HUD, a 4 x 4 inch class MFD each
+  side of the centre pedestal, flight dials on the pedestal, engine dials on
+  the right, side stick right, throttle left. Panel positions and sizes in the
+  script are estimates, not taken from drawings. (M5)
+- **D-102: Cockpit limits per tier.** High 120,000 triangles and 2048² textures,
+  Potato 35,000 and 1024². The limit is on materials (6), not draw calls,
+  because every needle and lever is its own node and so its own draw. (M5)
+- **D-103: The cockpit has its own render pass and depth range.** Panels and
+  canopy come closer than the world's 0.25 m near plane. The cockpit is drawn
+  with a 0.06 m near plane, squeezed in front of the world's depth. (M5)
+- **D-104: Tangents come from screen-space derivatives.** The vertex stays at 24
+  bytes, and models without a normal map cost nothing extra. (M5)
+- **D-105: One sun shadow map covers only the cockpit.** 2048² on High, 1024² on
+  Medium, none on Potato, where the baked sky light is multiplied into the
+  colour texture instead. (M5)
+- **D-106: Displays are vector strokes drawn on the CPU, one surface a frame.**
+  Every value comes from `HudState` or `AvionicsState`. Systems the simulator
+  does not model (oil and hydraulic pressure, oxygen, EPU fuel, cabin
+  altitude) show a parked needle with an OFF flag; their caution lamps stay
+  dark. (M5)
+
 ## Networking
 
 Design in `docs/reference-notes/network.md`.

@@ -3,7 +3,7 @@
 use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
-use sortie_render::scene::TestScene;
+use sortie_render::scene::{Scene, TestScene};
 use sortie_render::{QualityTier, RenderError, Renderer};
 use sortie_terrain::Terrain;
 
@@ -49,6 +49,7 @@ pub struct Harness {
     height: u32,
     loaded_tier: Option<QualityTier>,
     loaded_cockpit: bool,
+    aircraft: String,
 }
 
 impl std::fmt::Debug for Harness {
@@ -97,6 +98,7 @@ impl Harness {
             height,
             loaded_tier: None,
             loaded_cockpit: false,
+            aircraft: "f16c".to_owned(),
         })
     }
 
@@ -106,9 +108,24 @@ impl Harness {
         format!("{} [{}]", caps.renderer, caps.api_label())
     }
 
+    /// Chooses the aircraft whose models the scenes use. Call before rendering.
+    pub fn set_aircraft(&mut self, id: &str) {
+        id.clone_into(&mut self.aircraft);
+    }
+
     /// Renders `scene` at `time_s` and reads the image back.
     pub fn render(&mut self, scene: TestScene, time_s: f32) -> Result<RgbaImage, HarnessError> {
-        let tier = scene.default_tier();
+        let frame = scene.frame(time_s, self.width, self.height);
+        self.render_frame(scene, scene.default_tier(), &frame)
+    }
+
+    /// Renders a (possibly changed) `frame` of `scene` at `tier`.
+    pub fn render_frame(
+        &mut self,
+        scene: TestScene,
+        tier: QualityTier,
+        frame: &Scene,
+    ) -> Result<RgbaImage, HarnessError> {
         let tier_changed = self.loaded_tier != Some(tier);
         if scene.needs_terrain() && (!self.renderer.has_terrain() || tier_changed) {
             let data_dir =
@@ -129,14 +146,14 @@ impl Harness {
         {
             let data_dir =
                 sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
-            let ac_dir = data_dir.join("aircraft/f16c");
+            let ac_dir = data_dir.join("aircraft").join(&self.aircraft);
             let asset_tier = match tier {
                 QualityTier::Potato => AircraftAssetTier::Potato,
                 QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
             };
-            let bundle = load_external_bundle(&ac_dir, "f16c", asset_tier)?;
+            let bundle = load_external_bundle(&ac_dir, &self.aircraft, asset_tier)?;
             let cp = if need_cp {
-                Some(load_cockpit(&ac_dir, "f16c", asset_tier)?)
+                Some(load_cockpit(&ac_dir, &self.aircraft, asset_tier)?)
             } else {
                 None
             };
@@ -146,12 +163,12 @@ impl Harness {
         self.loaded_tier = Some(tier);
         self.renderer.set_tier(tier);
 
-        let frame = scene.frame(time_s, self.width, self.height);
-        self.renderer.prepare_sky_cube(&frame)?;
+        self.renderer.refresh_cockpit_displays();
+        self.renderer.prepare_sky_cube(frame)?;
         let gl = self.renderer.gl().clone();
         let _ = gl.take_stats();
         gl.bind_render_target(Some(&self.target));
-        self.renderer.render(self.width, self.height, &frame)?;
+        self.renderer.render(self.width, self.height, frame)?;
         let stats = gl.take_stats();
         let tex_mb = gl.texture_bytes() as f64 / (1024.0 * 1024.0);
         tracing::info!(
