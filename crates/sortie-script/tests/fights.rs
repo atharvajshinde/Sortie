@@ -1,0 +1,444 @@
+//! Flies the shorter missions start to finish without a person: the game's own
+//! AI pilot sits in the player's seat, with the same jet, weapons and senses.
+//! It is no proof that a mission is fun, but it is one that it can be won.
+
+use std::path::PathBuf;
+
+use glam::DVec3;
+use sortie_script::desc::MissionEntry;
+use sortie_script::{MissionOutcome, MissionRuntime, discover_missions};
+use sortie_sim::SIM_DT_S;
+use sortie_sim::ai::{AiPilot, AiSituation, Skill};
+use sortie_sim::aim;
+use sortie_sim::aircraft::{AircraftSpec, ControlInputs};
+use sortie_sim::bombs::predict_impact;
+use sortie_sim::combat::{CombatWorld, PLAYER_ID, PlayerCombatCommands};
+use sortie_sim::fbw::FbwMode;
+use sortie_sim::frames;
+use sortie_sim::missile::MissileTrack;
+use sortie_sim::sensors::{GunTarget, solve_gun_lead};
+use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_sim::wind::{Wind, WindLevel};
+use sortie_terrain::Terrain;
+
+/// Where the bombs hang, body metres.
+const RACK: DVec3 = DVec3::new(-0.1, 0.15, 1.2);
+
+/// Flights of each mission.
+const TRIES: usize = 4;
+
+type Ground<'a> = &'a dyn Fn(f64, f64) -> f64;
+
+fn data() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+fn entry(id: &str) -> MissionEntry {
+    discover_missions(&data())
+        .expect("missions")
+        .into_iter()
+        .find(|m| m.desc.id == id)
+        .expect("mission")
+}
+
+struct Flight {
+    world: CombatWorld,
+    rt: MissionRuntime,
+    pilot: AiPilot,
+    bombs: u8,
+}
+
+/// Flies mission `id` until it ends or `limit_s` is over. `fly` gives the
+/// controls for each tick. `gusts` chooses the wind, so that every try differs.
+fn play(
+    id: &str,
+    limit_s: f64,
+    gusts: u64,
+    mut fly: impl FnMut(&mut Flight, Ground<'_>) -> (ControlInputs, PlayerCombatCommands),
+) -> (MissionOutcome, Flight) {
+    let e = entry(id);
+    let map = data().join("terrain").join(&e.desc.theatre);
+    let terrain = Terrain::load(&map).expect("map");
+    let spec = AircraftSpec::load(&data().join("aircraft/f16c/aircraft.ron")).expect("aircraft");
+    let ground = |x: f64, z: f64| terrain.height_at(x, z);
+    let mut rt = MissionRuntime::load(e.desc.clone(), &e.dir, None).expect("script");
+    let mut world = rt.build_world(spec, &terrain);
+    // What the game uses unless the player changes it.
+    world.wind = Wind::new(WindLevel::Light, gusts);
+    // The missiles of the loadout, as the game hangs them.
+    let stores = StoresSpec::load(&data().join("aircraft/f16c/stores.ron")).expect("stores");
+    let loadout = e.desc.loadout.as_deref().unwrap_or("dogfight");
+    let hung = StoresState::new(&stores, stores.find(loadout).expect("loadout"));
+    world.player_mut().aim9_count = hung.count(StoreKind::Aim9m);
+    let mut pilot = AiPilot::new(world.player().state.pos_ned_m);
+    pilot.skill = Skill::Ace;
+    let mut f = Flight {
+        world,
+        rt,
+        pilot,
+        bombs: hung.count(StoreKind::Mk82),
+    };
+    for tick in 0..(limit_s / SIM_DT_S) as u32 {
+        let (inputs, cmds) = fly(&mut f, &ground);
+        f.world.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
+        if tick.is_multiple_of(12) {
+            let now = f.rt.evaluate(&mut f.world).expect("step").outcome;
+            if now != MissionOutcome::Active {
+                return (now, f);
+            }
+        }
+    }
+    (MissionOutcome::Active, f)
+}
+
+/// Lets the AI pilot fight for the player; without an enemy it flies to `goal`.
+fn fight(
+    f: &mut Flight,
+    ground: Ground<'_>,
+    goal: Option<DVec3>,
+    missiles: bool,
+) -> (ControlInputs, PlayerCombatCommands) {
+    let me = f.world.player();
+    let at = me.state.pos_ned_m;
+    let enemy = f
+        .world
+        .aircraft
+        .iter()
+        .filter(|a| !a.friendly && a.is_alive())
+        .min_by(|a, b| {
+            let d = |p: DVec3| (p - at).length_squared();
+            d(a.state.pos_ned_m).total_cmp(&d(b.state.pos_ned_m))
+        });
+    let threat = f.world.missiles.iter().find(|m| {
+        m.track == MissileTrack::Aircraft(PLAYER_ID) && (m.pos_ned_m - at).length() < 4_500.0
+    });
+    let lock = enemy.map(|e| e.id);
+    let sit = AiSituation {
+        target_pos_ned: enemy.map(|e| e.state.pos_ned_m),
+        target_vel_ned: enemy.map(|e| e.state.vel_ned_mps),
+        incoming_missile_pos_ned: threat.map(|m| m.pos_ned_m),
+        seeker: f.world.player_seeker(lock, true, &ground),
+        gun_aim_ned: enemy.and_then(|e| {
+            let target = GunTarget {
+                acc_ned_mps2: DVec3::ZERO,
+                ..e.gun_target()
+            };
+            let wind = f.world.known_wind(at, &ground);
+            solve_gun_lead(&f.world.gun_spec, &me.pose(), &target, wind).map(|(aim, _)| aim)
+        }),
+        gun_rounds: me.gun.rounds_left,
+        aim9_count: if missiles { me.aim9_count } else { 0 },
+        flares: me.flares_left,
+    };
+    let own = me.state;
+    if let Some(goal) = goal {
+        f.pilot.patrol_anchor_ned = goal;
+    }
+    let order = f.pilot.step(&own, &sit, &ground, SIM_DT_S);
+    let cmds = PlayerCombatCommands {
+        master_arm: true,
+        fire_gun: order.weapons.fire_gun,
+        fire_missile: order.weapons.fire_missile,
+        deploy_flare: order.weapons.deploy_flare,
+        locked_target_id: lock,
+        ..PlayerCombatCommands::default()
+    };
+    (order.controls, cmds)
+}
+
+/// Controls that bring the nose to `aim`, at about `mps`.
+fn point_at(f: &Flight, aim: DVec3, mps: f64) -> ControlInputs {
+    let s = &f.world.player().state;
+    let steer = aim::steer(s, &f.world.spec.fbw, FbwMode::Normal, aim - s.pos_ned_m);
+    ControlInputs {
+        pitch: steer.pitch,
+        roll: steer.roll,
+        yaw: steer.yaw,
+        throttle: (0.6 + (mps - s.tas_mps) * 0.02).clamp(0.0, 1.0),
+        airbrake: f64::from(u8::from(s.tas_mps > mps + 25.0)),
+        ..ControlInputs::default()
+    }
+}
+
+/// Attacks the ground targets: shallow dives with bombs, then the gun, with a
+/// climb away to `out` after every pass.
+fn strike(
+    f: &mut Flight,
+    ground: Ground<'_>,
+    away: &mut bool,
+) -> (ControlInputs, PlayerCombatCommands) {
+    let s = f.world.player().state;
+    let live = f.world.ground_targets.iter().filter(|t| !t.destroyed());
+    let Some(target) = live
+        .min_by_key(|t| u8::from(t.kind == sortie_sim::ground::GroundTargetKind::Armour))
+        .map(|t| t.pos_ned_m)
+    else {
+        return (
+            point_at(f, s.pos_ned_m + s.vel_ned_mps, 230.0),
+            PlayerCombatCommands::default(),
+        );
+    };
+    let flat = DVec3::new(1.0, 1.0, 0.0);
+    let dist = ((target - s.pos_ned_m) * flat).length();
+    let mut cmds = PlayerCombatCommands {
+        master_arm: true,
+        ..PlayerCombatCommands::default()
+    };
+    if *away {
+        // Out and up, then round again.
+        if dist > 5_500.0 {
+            *away = false;
+        }
+        if s.agl_m < 900.0 {
+            // Out of the dive first, straight ahead.
+            let ahead = (s.vel_ned_mps * flat).normalize_or(DVec3::X);
+            let up = s.pos_ned_m + (ahead - DVec3::Z * 0.35) * 4_000.0;
+            return (point_at(f, up, 260.0), cmds);
+        }
+        let out = ((s.pos_ned_m - target) * flat).normalize_or(DVec3::X);
+        let mut p = s.pos_ned_m + out * 4_000.0;
+        p.z = target.z - 1_500.0;
+        return (point_at(f, p, 240.0), cmds);
+    }
+    let floor_m = if f.bombs > 0 { 300.0 } else { 150.0 };
+    if s.agl_m < floor_m || (dist < 550.0 && f.bombs == 0) {
+        *away = true;
+    }
+    let wind = |p: DVec3| f.world.known_wind(p, &ground);
+    if f.bombs > 0 {
+        let (p, v) = (s.pos_ned_m, s.vel_ned_mps);
+        let hit = predict_impact(&f.world.bomb_spec, RACK, p, v, s.att, &wind, &ground);
+        // Before the dive stay level; in it steer the impact point onto the target.
+        let level = dist > 3_200.0;
+        let mut aim = target;
+        if level {
+            aim = s.pos_ned_m + (target - s.pos_ned_m) * flat;
+            aim.z = target.z - 1_500.0;
+        } else if let Some(h) = hit {
+            let short = (target - h.pos_ned_m) * flat;
+            aim += short.clamp_length_max(900.0) * 1.6;
+            if short.length() < 9.0 && f.world.bombs.is_empty() {
+                cmds.drop_bomb = Some(RACK);
+                f.bombs -= 1;
+                *away = true;
+            } else if s.agl_m < 520.0 {
+                *away = true;
+            }
+        }
+        return (point_at(f, aim, 220.0), cmds);
+    }
+    let still = GunTarget {
+        pos_ned_m: target - DVec3::Z,
+        vel_ned_mps: DVec3::ZERO,
+        acc_ned_mps2: DVec3::ZERO,
+    };
+    let pose = f.world.player().pose();
+    let lead = solve_gun_lead(&f.world.gun_spec, &pose, &still, wind(s.pos_ned_m));
+    let aim = lead.map_or(target, |(a, _)| a);
+    let nose = s.att * DVec3::X;
+    let to = (aim - s.pos_ned_m).normalize_or(nose);
+    cmds.fire_gun = lead.is_some() && dist < 1_400.0 && nose.angle_between(to) < 0.008;
+    // The steering trails a moving mark a little, so it aims past it.
+    let past = s.pos_ned_m + (to + (to - nose).clamp_length_max(0.05) * 2.0) * 1_000.0;
+    (point_at(f, past, 190.0), cmds)
+}
+
+/// Flies a mission several times and wants it won at least `wins` times.
+fn tries(id: &str, wins: usize, mut flight: impl FnMut(u64) -> (MissionOutcome, Flight)) {
+    let mut won = 0;
+    let mut told = String::new();
+    for gusts in 0..TRIES as u64 {
+        let (outcome, f) = flight(gusts);
+        won += usize::from(outcome == MissionOutcome::Won);
+        let p = f.world.player();
+        told += &format!(
+            "\n  {outcome:?} after {:.0} s, kills {}, stage {}, crashed {}, rounds {}: {} / {}",
+            f.world.sim_time_s,
+            f.world.player_kills,
+            f.rt.latest.completed_stages,
+            p.state.gear.crashed,
+            p.gun.rounds_left,
+            f.rt.latest.objective,
+            f.rt.latest.message,
+        );
+    }
+    eprintln!("{id}: won {won} of {TRIES}{told}");
+    assert!(won >= wins, "{id}: won {won} of {TRIES}{told}");
+}
+
+fn dogfight(id: &str, limit_s: f64, missiles: bool, wins: usize) {
+    tries(id, wins, |gusts| {
+        play(id, limit_s, gusts, |f, ground| {
+            let wp = f.rt.latest.active_waypoint.unwrap_or(0);
+            let goal = f.rt.desc.waypoints.get(wp).map(|w| {
+                frames::render_to_ned_pos(DVec3::new(w.render_x_m, w.altitude_m, w.render_z_m))
+            });
+            fight(f, ground, goal, missiles)
+        })
+    });
+}
+
+#[test]
+fn first_flight() {
+    let id = "00_handling";
+    tries(id, TRIES, |gusts| {
+        play(id, 300.0, gusts, |f, _| {
+            let s = f.world.player().state;
+            let p = s.pos_ned_m;
+            let ahead = |north: f64, east: f64, up: f64| p + DVec3::new(north, east, -up) * 5_000.0;
+            let inputs = match f.rt.latest.completed_stages {
+                0 => point_at(f, ahead(0.0, 1.0, 0.0), 230.0),
+                1 => point_at(f, ahead(1.0, 0.0, 0.35), 230.0),
+                2 => point_at(f, ahead(1.0, 0.0, 0.0), 360.0),
+                3 => {
+                    let (_, _, roll) = s.euler_rad();
+                    ControlInputs {
+                        roll: ((1.35 - roll) * 1.5).clamp(-1.0, 1.0),
+                        pitch: 0.85,
+                        throttle: 1.0,
+                        ..ControlInputs::default()
+                    }
+                }
+                _ => {
+                    let w = &f.rt.desc.waypoints[1];
+                    let at = DVec3::new(w.render_x_m, w.altitude_m, w.render_z_m);
+                    point_at(f, frames::render_to_ned_pos(at), 250.0)
+                }
+            };
+            (inputs, PlayerCombatCommands::default())
+        })
+    });
+}
+
+#[test]
+fn gunnery() {
+    dogfight("03_gunnery", 420.0, false, TRIES);
+}
+
+#[test]
+fn heat_seekers() {
+    dogfight("04_missiles", 420.0, true, TRIES);
+}
+
+/// Evades with flares and turns, and never shoots back.
+#[test]
+fn missile_defence() {
+    let id = "05_defence";
+    tries(id, TRIES, |gusts| {
+        play(id, 420.0, gusts, |f, ground| {
+            let (mut inputs, cmds) = fight(f, ground, None, false);
+            if !cmds.deploy_flare && f.world.missiles.is_empty() {
+                // Nothing in the air: fly on, a fair target.
+                let s = &f.world.player().state;
+                let mut to = s.pos_ned_m + s.vel_ned_mps * 20.0;
+                to.z = -3_000.0;
+                inputs = point_at(f, to, 230.0);
+            }
+            let only_flares = PlayerCombatCommands {
+                deploy_flare: cmds.deploy_flare,
+                ..PlayerCombatCommands::default()
+            };
+            (inputs, only_flares)
+        })
+    });
+}
+
+/// A ground attack; the AI pilot first deals with any fighters.
+fn attack(id: &str, limit_s: f64) {
+    tries(id, 1, |gusts| {
+        let mut away = false;
+        play(id, limit_s, gusts, |f, ground| {
+            let fighters = f.world.aircraft.iter().any(|a| !a.friendly && a.is_alive());
+            if fighters {
+                return fight(f, ground, None, true);
+            }
+            if f.rt.latest.active_waypoint == Some(1) {
+                let w = &f.rt.desc.waypoints[1];
+                let at = DVec3::new(w.render_x_m, w.altitude_m + 1_200.0, w.render_z_m);
+                let to = frames::render_to_ned_pos(at);
+                return (point_at(f, to, 240.0), PlayerCombatCommands::default());
+            }
+            strike(f, ground, &mut away)
+        })
+    });
+}
+
+#[test]
+fn dive_bombing() {
+    attack("06_bombing", 600.0);
+}
+
+#[test]
+fn pair() {
+    dogfight("07_pair", 600.0, true, 1);
+}
+
+#[test]
+fn base() {
+    dogfight("08_base", 900.0, true, 1);
+}
+
+#[test]
+fn convoy() {
+    attack("09_convoy", 900.0);
+}
+
+#[test]
+fn ace() {
+    dogfight("10_ace", 600.0, true, 1);
+}
+
+#[test]
+fn outnumbered() {
+    dogfight("11_outnumbered", 600.0, true, 1);
+}
+
+#[test]
+fn vale_sweep() {
+    dogfight("12_vale_sweep", 900.0, true, 1);
+}
+
+#[test]
+fn vale_depot() {
+    attack("13_vale_depot", 900.0);
+}
+
+#[test]
+fn every_mission_is_lost_with_the_aircraft() {
+    let ids: Vec<String> = discover_missions(&data())
+        .expect("missions")
+        .into_iter()
+        .map(|m| m.desc.id)
+        .collect();
+    for id in ids {
+        let (outcome, f) = play(&id, 1.0, 0, |f, _| {
+            f.world.player_mut().damage.destroyed = true;
+            Default::default()
+        });
+        assert_eq!(outcome, MissionOutcome::Lost, "{id}");
+        assert!(!f.rt.latest.message.is_empty(), "{id} says why");
+    }
+}
+
+#[test]
+fn nothing_starts_inside_a_hill() {
+    for e in discover_missions(&data()).expect("missions") {
+        let map = data().join("terrain").join(&e.desc.theatre);
+        let terrain = Terrain::load(&map).expect("map");
+        for a in &e.desc.enemies {
+            // The first seconds of flight, and the circle it goes to.
+            let hdg = a.heading_deg.to_radians();
+            for t in 0..12 {
+                let d = a.speed_mps * f64::from(t);
+                let ground =
+                    terrain.height_at(a.render_x_m + hdg.sin() * d, a.render_z_m - hdg.cos() * d);
+                assert!(
+                    a.altitude_m > ground + 250.0,
+                    "{}: {} at {t} s, ground {ground:.0} m",
+                    e.desc.id,
+                    a.callsign
+                );
+            }
+        }
+    }
+}

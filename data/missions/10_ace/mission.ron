@@ -1,0 +1,32 @@
+MissionDesc(
+    id: "10_ace",
+    title: "The ace",
+    kind: Combat,
+    theatre: "sierra",
+    sky: "dusk",
+    briefing: "One enemy, their best pilot, the same jet as yours. No wingman. The hardest flight here.",
+    script_file: "mission.lua",
+    seed: 2010,
+    player_start: Airborne(
+        render_x_m: 9400.0,
+        altitude_m: 3800.0,
+        render_z_m: 8500.0,
+        heading_deg: 340.0,
+        speed_mps: 250.0,
+    ),
+    enemies: [
+        EnemySpawn(
+            callsign: "ACE",
+            friendly: false,
+            render_x_m: 8000.0,
+            altitude_m: 3800.0,
+            render_z_m: -1500.0,
+            heading_deg: 160.0,
+            speed_mps: 250.0,
+            flares: 20,
+            aim9_count: 2,
+            skill: Ace,
+        ),
+    ],
+    waypoints: [],
+)

@@ -3,7 +3,7 @@
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_render::ui_overlay::{Place, UiItem};
-use sortie_script::{PlayerStart, desc::MissionDesc};
+use sortie_script::{MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
 use sortie_sim::combat::START_FLARES;
 use sortie_sim::stores::{StoreKind, StoresState};
@@ -382,15 +382,25 @@ fn fly(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
         Act::Map,
         "Missions and free flight below are for this map.",
     )];
-    rows.push(heading("Missions"));
-    let mut any = false;
-    for (i, m) in d.missions.iter().enumerate() {
-        if m.desc.theatre == map.id {
-            any = true;
+    for (kind, title) in [
+        (MissionKind::Training, "Training"),
+        (MissionKind::Combat, "Missions"),
+    ] {
+        let mut listed = d
+            .missions
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.desc.theatre == map.id && m.desc.kind == kind)
+            .peekable();
+        if listed.peek().is_some() {
+            rows.push(heading(title));
+        }
+        for (i, m) in listed {
             rows.push(link(&m.desc.title, Page::Briefing(i), &m.desc.briefing));
         }
     }
-    if !any {
+    if d.missions.iter().all(|m| m.desc.theatre != map.id) {
+        rows.push(heading("Missions"));
         rows.push(text("No missions on this map yet."));
     }
     rows.push(heading("No objectives"));
@@ -487,7 +497,7 @@ fn briefing(i: usize, d: &MenuData<'_>) -> Vec<Row> {
             ),
         ));
     }
-    rows.push(heading("Threat"));
+    rows.push(heading("Forces"));
     let hostile: Vec<_> = desc.enemies.iter().filter(|e| !e.friendly).collect();
     if hostile.is_empty() {
         rows.push(fact("Enemy aircraft", "None expected"));
@@ -495,12 +505,34 @@ fn briefing(i: usize, d: &MenuData<'_>) -> Vec<Row> {
     for e in hostile {
         rows.push(fact(
             &sentence_case(&e.callsign),
-            format!("Gun, {} × AIM-9, {} flares", e.aim9_count, e.flares),
+            if e.drone {
+                "Target drone, unarmed".to_owned()
+            } else {
+                let gun = if e.rounds == Some(0) { "No gun" } else { "Gun" };
+                format!("{gun}, {} × AIM-9, {} flares", e.aim9_count, e.flares)
+            },
         ));
     }
+    let friends = desc.enemies.iter().filter(|e| e.friendly).count();
+    if friends > 0 {
+        rows.push(fact("On your side", wingmen(friends)));
+    }
+    let on_ground = desc.ground_targets.len();
+    if on_ground > 0 {
+        rows.push(fact("On the ground", format!("{on_ground} targets")));
+    }
     rows.push(heading("Your jet"));
-    rows.extend(load_rows(d));
+    let loadout = desc.loadout.as_deref().unwrap_or(&d.settings.loadout);
+    rows.extend(load_rows(d, loadout));
     rows
+}
+
+fn wingmen(n: usize) -> String {
+    if n == 1 {
+        "1 wingman".to_owned()
+    } else {
+        format!("{n} wingmen")
+    }
 }
 
 /// `BANDIT 1` as `Bandit 1`.
@@ -514,11 +546,11 @@ fn sentence_case(s: &str) -> String {
 }
 
 /// Weapons and fuel every flight starts with.
-fn load_rows(d: &MenuData<'_>) -> Vec<Row> {
+fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let u = d.settings.units;
     let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
     let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
-    let hung = StoresState::new(d.stores, d.stores.find(&d.settings.loadout).unwrap_or(0));
+    let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
     let mut rows = vec![
         fact("Gun", format!("M61A1, {} rounds", gun.capacity_rounds)),
         fact(
@@ -650,7 +682,7 @@ fn loadout(d: &MenuData<'_>) -> Vec<Row> {
         ));
     }
     rows.push(heading("Aboard at start"));
-    rows.extend(load_rows(d));
+    rows.extend(load_rows(d, &d.settings.loadout));
     rows
 }
 

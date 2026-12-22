@@ -87,8 +87,10 @@ pub struct MissionRuntime {
     /// Mission descriptor.
     pub desc: MissionDesc,
     lua: Lua,
-    /// Aircraft of the groups that have appeared.
+    /// Enemies of the groups that have appeared.
     members: BTreeMap<u32, Vec<u32>>,
+    /// Friends that stay near the player.
+    wingmen: Vec<u32>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
     runway_pos_render: Option<DVec3>,
@@ -156,6 +158,7 @@ impl MissionRuntime {
             desc,
             lua,
             members: BTreeMap::new(),
+            wingmen: Vec::new(),
             latest: initial,
             runway_pos_render,
         })
@@ -228,6 +231,7 @@ impl MissionRuntime {
             })
             .collect();
         self.members.clear();
+        self.wingmen.clear();
         self.deploy(&mut world, 0);
         world
     }
@@ -257,12 +261,19 @@ impl MissionRuntime {
                 ac.flares_left = e.flares;
                 ac.aim9_count = e.aim9_count;
                 ac.aim9_carried = e.aim9_count;
+                if let Some(n) = e.rounds {
+                    ac.gun.rounds_left = n;
+                }
                 if let Some(ai) = &mut ac.ai {
                     ai.skill = e.skill;
                     ai.drone = e.drone;
                 }
             }
-            ids.push(id);
+            if !e.friendly {
+                ids.push(id);
+            } else if e.patrol_m.is_none() {
+                self.wingmen.push(id);
+            }
         }
         self.members.insert(group, ids);
     }
@@ -305,6 +316,14 @@ impl MissionRuntime {
             .filter(|&i| i < self.desc.waypoints.len());
         let completed_stages: u32 = res.get("completed_stages").unwrap_or(0);
 
+        let near = world.player().state.pos_ned_m;
+        for ac in &mut world.aircraft {
+            if let Some(ai) = &mut ac.ai
+                && self.wingmen.contains(&ac.id)
+            {
+                ai.patrol_anchor_ned = near;
+            }
+        }
         if let Ok(group) = res.get::<u32>("deploy") {
             self.deploy(world, group);
         }

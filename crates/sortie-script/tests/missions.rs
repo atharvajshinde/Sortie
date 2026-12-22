@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use glam::DVec3;
-use sortie_script::{MissionOutcome, MissionRuntime, discover_missions};
+use sortie_script::{MissionKind, MissionOutcome, MissionRuntime, discover_missions};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::combat::{PLAYER_ID, PlayerCombatCommands};
@@ -258,11 +258,14 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
 }
 
 #[test]
-fn discovers_both_shipped_missions() {
+fn discovers_the_shipped_missions_training_first() {
     let list = discover_missions(&data_dir()).expect("discover");
-    assert_eq!(list.len(), 2);
-    assert_eq!(list[0].desc.id, "01_training");
-    assert_eq!(list[1].desc.id, "02_intercept");
+    assert_eq!(list.len(), 14);
+    let training = list
+        .iter()
+        .take_while(|m| m.desc.kind == MissionKind::Training);
+    assert_eq!(training.count(), 6);
+    assert!(list.iter().any(|m| m.desc.id == "02_intercept"));
 }
 
 #[test]

@@ -796,3 +796,17 @@ Each crate added to the workspace, with its justification.
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,
 ban and source checks (`deny.toml`); `just` for task running.
+
+## Missions (2026-12-22)
+
+- **D-410: Fourteen missions, six of them training.** Each training flight teaches one thing: handling, take-off and
+  landing, gun, missiles, missile defence, bombs. The menu lists training first.
+- **D-411: A script asks for new aircraft by group number** (`deploy = 2`) instead of describing them in Lua, so every
+  aircraft of a mission stands in its `mission.ron` and a test can check that none starts inside a hill.
+- **D-412: AI pilots have three levels of skill.** The level changes the wander of the aim, the pauses between shots and
+  flares, and how hard they pull. The jet and its limits are the same for all. The values are estimates.
+- **D-413: A friend without a patrol point stays near the player.** Before, a wingman circled where it had started.
+- **D-414: Every mission is flown by the computer in the tests** (`sortie-script/tests/fights.rs`), with the AI pilot in
+  the player's seat. Won out of 8 flights with different gusts: all six training flights but the landing one, which has
+  its own test, 8; Pair 8; Ace 8; Depot 8; Convoy 5; Four against two 4; Hold the base 4; Vale sweep 3. This shows that they can be won,
+  not how hard they are for a person: **nobody has flown them by hand yet.** The test itself flies each four times.

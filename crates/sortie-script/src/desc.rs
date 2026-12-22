@@ -64,8 +64,12 @@ pub struct EnemySpawn {
     /// A target drone: flies its circle and never fights.
     #[serde(default)]
     pub drone: bool,
+    /// Rounds in its gun; a full drum if absent.
+    #[serde(default)]
+    pub rounds: Option<u16>,
     /// Middle of the circle it flies while it sees nobody, render-world
-    /// `(x, altitude, z)` metres; where it appears if absent.
+    /// `(x, altitude, z)` metres. Without one a friend stays near the player,
+    /// and an enemy near the place where it appeared.
     #[serde(default)]
     pub patrol_m: Option<(f64, f64, f64)>,
 }

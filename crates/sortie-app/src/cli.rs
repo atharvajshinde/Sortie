@@ -173,7 +173,7 @@ Options:
   --open-controls              Open the controls pages on launch
   --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
   --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
-  --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
+  --mission <ID>               Launch directly into a mission: a folder name in data/missions, e.g. 02_intercept
   --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
                                (the AIM-120Cs cannot be fired yet)
