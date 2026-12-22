@@ -783,4 +783,69 @@ mod tests {
         );
         assert!(st.gear.crashed);
     }
+
+    /// Seconds until the pilot's view is all dark, holding `nz_g`.
+    fn dark_after_s(nz_g: f64) -> f64 {
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5);
+        for i in 0..120 * 400 {
+            st.nz_g = nz_g;
+            crate::aircraft::step_pilot(&mut st, SIM_DT_S);
+            if st.pilot_g_effect > 0.98 {
+                return f64::from(i) * SIM_DT_S;
+            }
+        }
+        f64::INFINITY
+    }
+
+    #[test]
+    fn pilots_tire_as_nasa_says_and_recover() {
+        assert!(
+            (dark_after_s(9.0) - 10.0).abs() < 1.5,
+            "{:.1} s",
+            dark_after_s(9.0)
+        );
+        assert!((dark_after_s(5.0) - 300.0).abs() < 5.0);
+        assert!(
+            (30.0..50.0).contains(&dark_after_s(7.0)),
+            "{:.1} s",
+            dark_after_s(7.0)
+        );
+        assert!(dark_after_s(4.5).is_infinite());
+
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5);
+        (st.pilot_tired, st.pilot_g_effect) = (1.0, 1.0);
+        for _ in 0..120 * 3 {
+            crate::aircraft::step_pilot(&mut st, SIM_DT_S);
+        }
+        assert!(
+            st.pilot_g_effect < 0.01 && st.pilot_tired > 0.8,
+            "sees, but is spent"
+        );
+    }
+
+    #[test]
+    fn only_direct_law_breaks_the_wings() {
+        let spec = load_f16c();
+        let pull = |mode| {
+            let mut st =
+                AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1000.0), 0.0, 330.0, 0.5, 1.0);
+            for _ in 0..120 * 3 {
+                let inp = ControlInputs {
+                    pitch: 1.0,
+                    throttle: 1.0,
+                    fbw_mode: mode,
+                    ..ControlInputs::default()
+                };
+                step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+                crate::damage::step_over_g(&spec.limits, &mut st, SIM_DT_S);
+            }
+            st.health.wing_l
+        };
+        assert!(pull(FbwMode::Normal) > 0.999);
+        assert!(pull(FbwMode::Direct) < 0.12);
+    }
 }

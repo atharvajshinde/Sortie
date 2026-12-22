@@ -9,7 +9,9 @@ use sortie_core::rng::SplitMix64;
 
 use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
-use crate::damage::{DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage};
+use crate::damage::{
+    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage, step_over_g,
+};
 use crate::gear::Pavement;
 use crate::gun::{
     BodyPose, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit, f16c_hit_volumes,
@@ -586,7 +588,12 @@ impl CombatWorld {
                     let pilot = self.aircraft[idx].ai.as_mut();
                     pilot.map(|p| p.step(&state_copy, &sit, ground_height_m, dt_s))
                 };
-                if let Some(d) = dec {
+                if let Some(mut d) = dec {
+                    // AI pilots tire as the player does, and ease off as they grey out.
+                    let strain = self.aircraft[idx].state.pilot_g_effect.max(0.0);
+                    if d.controls.pitch > 0.0 {
+                        d.controls.pitch *= 1.0 - 0.6 * strain;
+                    }
                     self.aircraft[idx].last_inputs = d.controls;
                     step_aircraft(
                         &self.spec,
@@ -766,6 +773,7 @@ impl CombatWorld {
         for idx in 0..self.aircraft.len() {
             let exp = {
                 let ac = &mut self.aircraft[idx];
+                step_over_g(&self.spec.limits, &mut ac.state, dt_s);
                 step_damage(&mut ac.state, &mut ac.damage, dt_s)
             };
             if let Some(e) = exp {

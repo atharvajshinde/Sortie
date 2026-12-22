@@ -225,6 +225,8 @@ pub struct AircraftState {
     /// Pilot G-tolerance blackout/grey-out state `0.0` (clear) .. `1.0` (blackout),
     /// negative values indicate red-out (`-1.0` full red-out).
     pub pilot_g_effect: f64,
+    /// How much of the pilot's strength against G is spent, `0.0` to `1.0`.
+    pub pilot_tired: f64,
     /// Latest aerodynamic diagnostics.
     pub last_aero: AeroOutput,
     /// Previous alpha for wrapped `alpha_dot`.
@@ -267,6 +269,7 @@ impl AircraftState {
             tas_mps,
             agl_m: (-pos_ned_m.z).max(0.0),
             pilot_g_effect: 0.0,
+            pilot_tired: 0.0,
             last_aero: AeroOutput::default(),
             prev_alpha_rad: 0.0,
         }
@@ -318,6 +321,7 @@ impl AircraftState {
             tas_mps: 0.0,
             agl_m: static_cg_h,
             pilot_g_effect: 0.0,
+            pilot_tired: 0.0,
             last_aero: AeroOutput::default(),
             prev_alpha_rad: 0.0,
         }
@@ -595,16 +599,8 @@ pub fn step_aircraft<F>(
     let hook_target = if inputs.tailhook_down { 1.0 } else { 0.0 };
     state.tailhook_deploy = move_toward(state.tailhook_deploy, hook_target, dt_s / 2.5);
 
-    // 8. Pilot G-suit blackout / red-out model (onset > 5.5 G sustained, red-out < -2.0 G).
-    if state.nz_g > 5.5 {
-        let rate = ((state.nz_g - 5.5) / 3.5) * 0.16;
-        state.pilot_g_effect = (state.pilot_g_effect + rate * dt_s).min(1.0);
-    } else if state.nz_g < -2.0 {
-        let rate = ((-state.nz_g - 2.0) / 2.0) * 0.25;
-        state.pilot_g_effect = (state.pilot_g_effect - rate * dt_s).max(-1.0);
-    } else {
-        state.pilot_g_effect = move_toward(state.pilot_g_effect, 0.0, 0.35 * dt_s);
-    }
+    // 8. The pilot under G.
+    step_pilot(state, dt_s);
 
     // 9. Update published telemetry.
     state.alpha_rad = alpha;
@@ -613,6 +609,36 @@ pub fn step_aircraft<F>(
     state.mach = mach;
     state.cas_mps = atmo.cas_mps(tas);
     state.last_aero = aero_out;
+}
+
+/// Load factor that a pilot with G-suit and training bears without tiring.
+const EASY_G: f64 = 5.0;
+/// Seconds in which a spent pilot at 1 G is fresh again (estimated).
+const REST_S: f64 = 25.0;
+
+/// Tires the pilot under G. NASA TP-1538, appendix C: 300 s to blackout at 5 G
+/// and 10 s at 9 G, on a straight line between the logarithms.
+pub(crate) fn step_pilot(state: &mut AircraftState, dt_s: f64) {
+    let nz = state.nz_g;
+    if nz >= EASY_G {
+        let exponent = (300.0f64 / 10.0).ln() / (9.0f64 / EASY_G).ln();
+        let lasts_s = 300.0 * (nz / EASY_G).powf(-exponent);
+        state.pilot_tired = (state.pilot_tired + dt_s / lasts_s).min(1.0);
+    } else {
+        let rest = ((EASY_G - nz) / (EASY_G - 1.0)).clamp(0.0, 1.0);
+        state.pilot_tired = (state.pilot_tired - rest * dt_s / REST_S).max(0.0);
+    }
+
+    // The view narrows once half the strength is gone. Without G the blood is
+    // back in the head at once, though the strength is not.
+    let load = ((nz - 3.0) / 2.0).clamp(0.0, 1.0);
+    let dark = ((state.pilot_tired - 0.5) / 0.5).clamp(0.0, 1.0) * load;
+    if nz < -2.0 {
+        let rate = ((-nz - 2.0) / 2.0) * 0.25;
+        state.pilot_g_effect = (state.pilot_g_effect - rate * dt_s).max(-1.0);
+    } else {
+        state.pilot_g_effect = move_toward(state.pilot_g_effect, dark, 0.5 * dt_s);
+    }
 }
 
 fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {

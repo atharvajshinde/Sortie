@@ -715,6 +715,11 @@ Design in `docs/reference-notes/network.md`.
 - **D-354: On the wheels the flight computer holds the wings level** and keeps the rudder out of the wind. Without it a
   side wind of 9 m/s tipped the jet over, and a keyboard cannot feel that coming. Direct law leaves it to the pilot.
 - **D-355: A wingtip or the canopy on the ground is a crash.** A jet on its back used to count as flying.
+- **D-356: Pilots tire under G as in NASA TP-1538:** 300 s to blackout at 5 G, 10 s at 9 G. Sight comes back within
+  2 s of easing off, strength takes about 25 s at 1 G (estimated), so the second hard turn is shorter than the first.
+  AI pilots tire too and ease off as they grey out.
+- **D-357: Past 1.1 times the G limit the wings bend,** and at 1.5 times they last 2 s (estimated). The flight computer
+  never goes there; direct law at high speed does.
 
 ## Dependencies
 
