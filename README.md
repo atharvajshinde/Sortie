@@ -35,8 +35,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Cockpits of their own for the F-15C and F/A-18C: they share a simpler one. Their exhaust nozzles do not move |
-| **Cockpit** with HUD, radar, stores and radar-warning displays | Bombs, take-off and landing online |
+| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Moving exhaust nozzles on the F-15C and F/A-18C, and a pilot's body in their cockpits |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online |
 | **Combat** against AI in all three jets: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
 | **15 missions**: six training flights and nine fights over two maps, plus free flight | Spoken radio calls |
 | **Campaign**: the nine fights in a row with five jets | Films kept after you leave the flight |
@@ -93,6 +93,22 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
   <img src="docs/media/fa18c_light.jpg" width="400" alt="Four F/A-18Cs in formation, banked to show their undersides" />
 </picture>
 <br><sub>The F/A-18C, in the airshow.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f15c_cockpit_dark.jpg">
+  <img src="docs/media/f15c_cockpit_light.jpg" width="400" alt="View from the F-15C cockpit, with three mirrors and two columns of engine gauges" />
+</picture>
+<br><sub>The F-15C cockpit, with a gauge for each engine.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/fa18c_cockpit_dark.jpg">
+  <img src="docs/media/fa18c_cockpit_light.jpg" width="400" alt="View from the F/A-18C cockpit, with two displays, a keypad and a compass between them" />
+</picture>
+<br><sub>The F/A-18C cockpit, with more on screens and less on dials.</sub>
 </td>
 </tr>
 </table>
@@ -225,7 +241,7 @@ cargo run --release -p sortie-net --bin sortie-server
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
 
-You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
+In the F-16C you sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
 
 The jet flies to the circle you move with the mouse. While you look around, the keys fly it. **Settings > Pilot** has
@@ -343,7 +359,7 @@ changes.
 
 ## Credits
 
-The map uses public-domain data from the US Geological Survey. The F-16C airframe is based on a CC0 model by `mgg8`, and
+The map uses public-domain data from the US Geological Survey. The three airframes are based on CC0 models by `mgg8`, and
 the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
 licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
 
