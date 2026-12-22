@@ -233,15 +233,7 @@ impl TerrainGpu {
             message: e.to_string(),
         })?;
 
-        let macro_tex = gl.create_texture_2d(&TextureDesc {
-            width: macro_raster.width,
-            height: macro_raster.height,
-            format: TextureFormat::Srgba8,
-            filter: Filter::Trilinear,
-            wrap: Wrap::Clamp,
-            anisotropy,
-            data: Some(macro_raster.bytes()),
-        })?;
+        let macro_tex = upload_macro(gl, &macro_raster, anisotropy)?;
         let surface_tex = gl.create_texture_2d(&TextureDesc {
             width: surface_raster.width,
             height: surface_raster.height,
@@ -591,6 +583,56 @@ impl TerrainPass {
         let _ = CHUNK_CELLS;
         Ok(())
     }
+}
+
+/// Uploads the macro colour block-compressed when the context samples a
+/// suitable format natively (a quarter of the memory and bandwidth),
+/// otherwise as plain sRGB RGBA8.
+fn upload_macro(gl: &Gl, raster: &RgbaRaster, anisotropy: f32) -> Result<Texture2d, GlError> {
+    if let Some(format) = macro_block_format(gl) {
+        let t0 = std::time::Instant::now();
+        let levels = crate::texcomp::compress_srgba_mips(
+            raster.bytes(),
+            raster.width,
+            raster.height,
+            format,
+        );
+        tracing::info!(
+            "terrain macro colour {}² encoded as {format:?} in {:.0} ms",
+            raster.width,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return gl.create_compressed_texture_2d(&sortie_gl::CompressedTextureDesc {
+            width: raster.width,
+            height: raster.height,
+            format,
+            levels: &levels,
+            wrap: Wrap::Clamp,
+            anisotropy,
+        });
+    }
+    gl.create_texture_2d(&TextureDesc {
+        width: raster.width,
+        height: raster.height,
+        format: TextureFormat::Srgba8,
+        filter: Filter::Trilinear,
+        wrap: Wrap::Clamp,
+        anisotropy,
+        data: Some(raster.bytes()),
+    })
+}
+
+/// Software renderers (llvmpipe) decode S3TC on every texel fetch, which
+/// measured 15% (Potato) to 35% (High) slower frames, and they gain no
+/// bandwidth, so they get plain RGBA8. Hardware decodes for free.
+/// `SORTIE_TEXTURE_COMPRESSION=0|1` overrides the choice for testing.
+fn macro_block_format(gl: &Gl) -> Option<sortie_gl::CompressedFormat> {
+    let wanted = match std::env::var("SORTIE_TEXTURE_COMPRESSION").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => !gl.caps().software_renderer,
+    };
+    wanted.then(|| gl.caps().srgba_block_format()).flatten()
 }
 
 #[cfg(test)]

@@ -57,6 +57,7 @@ pub struct Profiler {
     cpu: FrameTimeHistory,
     interval: FrameTimeHistory,
     gpu: FrameTimeHistory,
+    last_gpu: Option<Duration>,
     gpu_timer: Option<GpuTimer>,
     software_renderer: bool,
     last_stats: DrawStats,
@@ -88,6 +89,7 @@ impl Profiler {
             cpu: FrameTimeHistory::new(HISTORY),
             interval: FrameTimeHistory::new(HISTORY),
             gpu: FrameTimeHistory::new(HISTORY),
+            last_gpu: None,
             // On CPU rasterisers "GPU time" is not a separate quantity (the
             // rasteriser threads overlap the frame on the same CPU), and Mesa
             // llvmpipe's timer queries return unusable values, so GPU timing
@@ -121,6 +123,7 @@ impl Profiler {
             t.collect();
             if let Some(d) = t.latest() {
                 self.gpu.push(d);
+                self.last_gpu = Some(d);
             }
         }
     }
@@ -134,6 +137,11 @@ impl Profiler {
         self.interval.push(interval);
         self.last_stats = gl.take_stats();
         self.texture_bytes = gl.texture_bytes();
+    }
+
+    /// GPU time of the most recent frame whose timer result has arrived.
+    pub fn last_gpu(&self) -> Option<Duration> {
+        self.last_gpu
     }
 
     /// True when GPU timer queries are available.

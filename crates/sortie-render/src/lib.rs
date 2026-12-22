@@ -23,6 +23,7 @@ pub mod hud;
 pub mod lit;
 pub mod mesh;
 pub mod overlay;
+pub mod post;
 pub mod profiler;
 mod renderer;
 pub mod scene;
@@ -31,6 +32,7 @@ mod shaders;
 pub mod sky;
 pub mod stroke_font;
 pub mod terrain;
+pub mod texcomp;
 pub mod ui;
 pub mod ui_overlay;
 

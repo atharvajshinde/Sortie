@@ -257,3 +257,32 @@ Rejected in task 7: the cloud-shadow lookup as a uniform branch in one terrain p
 
 Rejected in task 6: a third, large-scale detail texture fetch (+3 to +5 ms); the first airfield shader
 without region branches (+4.9 ms in the runway view).
+
+Task 9: final image pass, dynamic resolution, compressed terrain colour. Same setup; medians of 2 to 3
+alternating runs per line. Numbers in a line come from one session; lines from different sessions are
+not comparable.
+
+| Change | terrain | runway | chase | cockpit | combat | menu |
+|--------|---------|--------|-------|---------|--------|------|
+| Potato, render scale pinned at 1 against dynamic (240 frames, ms) | 35.1 -> 28.1 | 38.4 -> 31.9 | 38.3 -> 31.5 | 49.0 -> 38.3 | 38.8 -> 32.1 | 29.5 -> 25.9 |
+| Potato, render scale 1 against 0.6 (ms) | 35.2 -> 25.2 | 38.1 -> 29.2 | 38.2 -> 29.2 | 48.4 -> 35.7 | 38.5 -> 29.7 | 29.0 -> 23.5 |
+| High, FXAA off -> on (ms) | 182.9 -> 190.9 | | 177.7 -> 186.5 | | | |
+| Potato GL, terrain colour RGBA8 -> S3TC (ms) | 22.5 -> 26.7 | | 31.3 -> 35.9 | | | 29.0 -> 33.6 |
+| High GL, terrain colour RGBA8 -> S3TC (ms) | 142.2 -> 192.0 | | 138.2 -> 186.9 | | | 95.0 -> 120.6 |
+| Potato GLES, terrain colour RGBA8 -> ETC2 (ms) | 35.3 -> 35.3 | | 37.9 -> 37.9 | | | 29.1 -> 29.0 |
+| High GLES, terrain colour RGBA8 -> ETC2 (ms) | 142.9 -> 143.3 | | 137.8 -> 139.1 | | | 95.8 -> 95.9 |
+
+- Potato at scale 1 draws straight to the window, so the pass costs nothing until the frame time needs it.
+  On llvmpipe the controller settles near the 0.6 floor, because no scale reaches 16.7 ms there.
+- FXAA costs 8 to 9 ms on High under llvmpipe (4.5%). It is one full-screen pass of 9 fetches per pixel,
+  about 0.1 to 0.3 ms on an integrated GPU at 720p (estimate, not measured here).
+- llvmpipe decodes S3TC on every texel fetch, which makes it 15% (Potato) to 35% (High) slower. Mesa
+  unpacks ETC2 to RGBA8 at upload, so it costs nothing there. Compression is therefore off on software
+  renderers and on for hardware, where decoding is free and the macro colour shrinks 4x: Potato 2048²
+  21.3 -> 5.3 MB, High 4096² 85.3 -> 21.3 MB (with mips; computed from the block size). Encoding at load
+  on this 16-thread CPU: BC3 111 ms (2048²) and 435 ms (4096²); ETC2 565 ms and 1957 ms. A 4-core
+  board would take roughly 4x as long (estimate).
+- `examples/texcomp_check.rs` reads compressed and plain uploads back through the driver. For 1024² of
+  Sierra macro colour it measured BC3 at 40.0 dB PSNR and ETC2 at 40.0 dB (39.0 dB before the
+  ETC2 encoder tried both roundings of each base channel), with alpha (land-use class)
+  exact in both.

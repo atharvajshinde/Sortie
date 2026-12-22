@@ -418,6 +418,23 @@ Design in `docs/reference-notes/network.md`.
   morph-start ratio. The settings used diagonal / (1 - ratio), the same only at 0.5. Potato now starts
   morphing at 62% of each band (was 50%), which shortens its finest range by about 20% and removes about
   20k terrain triangles from every scene with no visible change; `LodRanges::validate` still passes.
+- **D-159: One final image pass: FXAA on Medium and High, dynamic resolution on Potato.** On Medium and
+  High the 3D scene is drawn offscreen and a luma-edge FXAA pass writes it to the window. On Potato the
+  scene goes straight to the window until frames run long. Then a controller lowers the 3D resolution
+  in 0.05 steps, down to 0.6. It goes down quickly over 18 ms and up slowly under 12.5 ms of GPU time.
+  Without timer queries it uses the frame interval, probing upward every 4 s while frames are on time.
+  The reduced image is upscaled with a 5-tap sharpen, clamped to the neighbourhood so it cannot add
+  halos. The HUD and menus are always drawn afterwards at full resolution. `--frames` runs pin the
+  scale to 1 so benchmarks and goldens repeat; `--render-scale` overrides it.
+- **D-160: Terrain macro colour block-compressed on hardware, plain on software renderers.** BC3 on desktop
+  GL (S3TC with sRGB) and ETC2 RGBA8 with EAC alpha on GLES. Both use 1 byte per texel, a quarter of
+  RGBA8. Our own encoders in `texcomp.rs` run at load with a CPU-built, linear-light mip chain. There
+  is no new dependency and no cache. Encoding takes 0.1 to 2 s on a 16-thread CPU, the slowest being ETC2 at
+  4096², which only GLES High would use. Only the macro colour is
+  compressed. The surface texture holds normals and horizon AO, and the detail texture holds four
+  masks; block artefacts in those would show as lighting faults. llvmpipe decodes S3TC per fetch, which
+  measured 15 to 35% slower, so software renderers keep RGBA8. `SORTIE_TEXTURE_COMPRESSION=0|1`
+  overrides the choice.
 
 ## Dependencies
 
@@ -425,7 +442,7 @@ Each crate added to the workspace, with its justification.
 
 | Crate | Used by | Why |
 |-------|---------|-----|
-| `sdl2` 0.39 (`bundled`, `static-link`) | gl, app | Locked decision. Bundled and statically linked SDL 2.32 so builds need no system SDL and every player runs the same SDL; SDL itself is zlib-licensed. |
+| `sdl2` 0.39 (`bundled`, `static-link`) | gl, app, render (dev: `texcomp_check` example) | Locked decision. Bundled and statically linked SDL 2.32 so builds need no system SDL and every player runs the same SDL; SDL itself is zlib-licensed. |
 | `glow` 0.18 | gl | Locked decision. Thin GL/GLES function loader with no abstraction layer of its own. |
 | `thiserror` 2 | all libs | Locked convention for library error types. |
 | `tracing` 0.1 | all | Locked convention for logs. |
