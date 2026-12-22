@@ -437,6 +437,13 @@ impl Game {
         }
     }
 
+    /// Dive at the bombing range, for screenshots.
+    pub fn setup_bomb_demo(&mut self) {
+        if let Some(f) = &mut self.flight {
+            f.session.setup_bomb_demo();
+        }
+    }
+
     /// Fight flown by the computer on both sides, for recordings.
     pub fn setup_dogfight_demo(&mut self) {
         if let Some(f) = &mut self.flight {
@@ -932,7 +939,7 @@ fn apply_switches(fl: &mut FlightSession, actions: &ActionFrame) {
         };
     }
     if pressed(ButtonAction::CycleWeapon) {
-        fl.hud_mode = fl.hud_mode.next();
+        fl.hud_mode = fl.hud_mode.next(fl.carries_bombs());
     }
     if pressed(ButtonAction::ToggleMasterArm) {
         fl.master_arm = !fl.master_arm;

@@ -508,13 +508,14 @@ impl Renderer {
             self.lit.draw(&self.gl, &self.test_mesh, instance)?;
         }
 
-        if !scene.aircraft.is_empty()
+        if !(scene.aircraft.is_empty() && scene.ordnance.bombs.is_empty())
             && let Some(ac) = &self.hero_aircraft
         {
             self.aircraft_pass.draw_external(
                 &self.gl,
                 ac,
                 &scene.aircraft,
+                &scene.ordnance.bombs,
                 self.tier,
                 &scene.view,
                 &scene.palette,

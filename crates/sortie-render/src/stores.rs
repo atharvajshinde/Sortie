@@ -34,7 +34,7 @@ struct Loadout {
 }
 
 /// Mesh, bone rows and material of the stores a jet still carries.
-type Visible<'a> = (&'a RigMesh, Vec<[f32; 4]>, Option<&'a MaterialData>);
+pub(crate) type Visible<'a> = (&'a RigMesh, Vec<[f32; 4]>, Option<&'a MaterialData>);
 
 /// Uploaded loadouts, shared by every jet of the type.
 #[derive(Debug)]
@@ -42,6 +42,8 @@ pub(crate) struct StoresGpu {
     pub(crate) images: Vec<Texture2d>,
     materials: Vec<MaterialData>,
     loadouts: Vec<Loadout>,
+    /// One bomb on its own, for those that fall.
+    bomb: [Option<RigMesh>; LODS],
 }
 
 impl StoresGpu {
@@ -62,11 +64,33 @@ impl StoresGpu {
                 lods,
             });
         }
+        let one = [StorePart {
+            model: "mk82".to_owned(),
+            position_m: Vec3::ZERO,
+            slot: None,
+        }];
+        let mut bomb = [const { None }; LODS];
+        for (lod, mesh) in bomb.iter_mut().enumerate() {
+            *mesh = upload_rig_mesh(gl, &assemble(model, &one, lod))?;
+        }
         Ok(Self {
+            bomb,
             images: upload_model_images(gl, model, anisotropy)?,
             materials: model.materials.clone(),
             loadouts: out,
         })
+    }
+
+    /// A falling bomb `distance_m` from the camera.
+    pub(crate) fn falling_bomb(&self, distance_m: f32) -> Option<Visible<'_>> {
+        let lod = match distance_m {
+            d if d < 25.0 => 0,
+            d if d < 90.0 => 1,
+            _ => 2,
+        };
+        let mesh = self.bomb[lod].as_ref()?;
+        let mat = mesh.material.and_then(|m| self.materials.get(m));
+        Some((mesh, bone_rows(&[None], 0), mat))
     }
 
     /// What `anim` carries at detail level `lod`, if anything.

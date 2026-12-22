@@ -43,6 +43,10 @@ pub struct AudioFrameInput {
     pub trigger_flare: bool,
     /// One-shot trigger: nearby explosion detonated.
     pub trigger_explosion: bool,
+    /// One-shot trigger: a bomb left its rack.
+    pub trigger_release: bool,
+    /// One-shot trigger: a round of the player's struck something.
+    pub trigger_hit: bool,
 }
 
 struct LoopVoice {
@@ -142,6 +146,9 @@ pub struct FighterMixer {
     missile_sfx: SoundBuffer,
     flare_sfx: SoundBuffer,
     explosion_sfx: SoundBuffer,
+    release_sfx: SoundBuffer,
+    hit_sfx: SoundBuffer,
+    hit_cooldown_s: f32,
     warning_sfx: SoundBuffer,
     one_shots: Vec<OneShotVoice>,
     warning_cooldown_s: f32,
@@ -172,6 +179,9 @@ impl FighterMixer {
             missile_sfx: synth::synth_missile_launch(),
             flare_sfx: synth::synth_flare_pop(),
             explosion_sfx: synth::synth_explosion(),
+            release_sfx: synth::synth_bomb_release(),
+            hit_sfx: synth::synth_gun_hit(),
+            hit_cooldown_s: 0.0,
             warning_sfx: synth::synth_warning_beep(),
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
             warning_cooldown_s: 0.0,
@@ -241,6 +251,16 @@ impl FighterMixer {
                 self.explosion_sfx.clone(),
                 0.85 * ext_scale * self.levels.weapons,
             );
+        }
+
+        if input.trigger_release {
+            self.spawn_one_shot(self.release_sfx.clone(), 0.75 * self.levels.weapons);
+        }
+        // Rounds land up to a hundred a second; a rattle says enough.
+        self.hit_cooldown_s = (self.hit_cooldown_s - dt_s).max(0.0);
+        if input.trigger_hit && self.hit_cooldown_s <= 0.0 {
+            self.spawn_one_shot(self.hit_sfx.clone(), 0.55 * self.levels.weapons);
+            self.hit_cooldown_s = 0.07;
         }
 
         // 4. Periodic cockpit warning beep.
@@ -445,6 +465,8 @@ mod tests {
                 trigger_missile: true,
                 trigger_flare: true,
                 trigger_explosion: true,
+                trigger_release: true,
+                trigger_hit: true,
             },
             1.0 / 60.0,
         );
@@ -470,6 +492,8 @@ mod tests {
                 trigger_missile: true,
                 trigger_flare: true,
                 trigger_explosion: true,
+                trigger_release: true,
+                trigger_hit: true,
             },
             1.0 / 60.0,
         );

@@ -5,7 +5,7 @@
 
 use glam::{DQuat, DVec3};
 
-use crate::GRAVITY_MPS2;
+use crate::gun::{BodyPose, GunSpec, Projectile, heun_step_projectile, nominal_round};
 
 /// Default APG-68-like air-to-air radar scan envelope for F-16C.
 pub const DEFAULT_RADAR_RANGE_M: f64 = 35_000.0;
@@ -132,39 +132,114 @@ where
     out
 }
 
-/// Computes an EEGS/LCOS ballistic gun intercept point in NED metres and
-/// estimated time-of-flight in seconds for a round with `muzzle_speed_mps`
-/// (with mild aerodynamic deceleration factor `drag_decel_per_s` ≈ 0.22 /s for 20 mm).
-pub fn compute_gun_lead_ned(
-    own_pos_ned: DVec3,
-    own_vel_ned: DVec3,
-    target_pos_ned: DVec3,
-    target_vel_ned: DVec3,
-    muzzle_speed_mps: f64,
-) -> Option<(DVec3, f64)> {
-    let rel_pos = target_pos_ned - own_pos_ned;
-    let range = rel_pos.length();
-    if !(15.0..=3000.0).contains(&range) {
+/// Farthest target the gunsight reckons with, metres.
+const GUN_SIGHT_RANGE_M: f64 = 3_000.0;
+/// Longest flight of a round it follows, seconds.
+const GUN_SIGHT_TOF_S: f64 = 3.5;
+
+/// A target as the gunsight sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GunTarget {
+    /// Position in NED metres.
+    pub pos_ned_m: DVec3,
+    /// Velocity in NED m/s.
+    pub vel_ned_mps: DVec3,
+    /// Acceleration in NED m/s^2; zero if unknown.
+    pub acc_ned_mps2: DVec3,
+}
+
+impl GunTarget {
+    fn at(&self, t: f64) -> DVec3 {
+        self.pos_ned_m + self.vel_ned_mps * t + self.acc_ned_mps2 * (0.5 * t * t)
+    }
+}
+
+/// What the gunsight shows for a round fired now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GunSight {
+    /// The spot beside the target, where it is now, that the round will pass
+    /// as far from the target as the spot is. On the target means a hit.
+    pub point_ned_m: DVec3,
+    /// Closest pass in metres.
+    pub miss_m: f64,
+    /// Time of flight in seconds.
+    pub tof_s: f64,
+}
+
+/// Flies `round` with real drag and gravity until it is closest to `target`.
+/// Gives the offset from target to round then, and the time.
+fn closest_pass(spec: &GunSpec, mut round: Projectile, target: &GunTarget) -> Option<(DVec3, f64)> {
+    const DT_S: f64 = 0.02;
+    let mut t = 0.0;
+    let mut offset = round.pos_ned_m - target.at(0.0);
+    while t < GUN_SIGHT_TOF_S {
+        heun_step_projectile(spec, &mut round, DVec3::ZERO, DT_S);
+        let next = round.pos_ned_m - target.at(t + DT_S);
+        let step = next - offset;
+        // Fraction of this step at which the round is nearest.
+        let f = -offset.dot(step) / step.length_squared().max(1e-9);
+        if f < 1.0 {
+            let f = f.max(0.0);
+            return Some((offset + step * f, t + f * DT_S));
+        }
+        offset = next;
+        t += DT_S;
+    }
+    None
+}
+
+fn in_gun_range(shooter: &BodyPose, target: &GunTarget) -> bool {
+    let range = (target.pos_ned_m - shooter.pos_ned_m).length();
+    (15.0..=GUN_SIGHT_RANGE_M).contains(&range)
+}
+
+/// Where a round fired now passes `target`: the pipper of the gunsight.
+pub fn gun_sight(spec: &GunSpec, shooter: &BodyPose, target: &GunTarget) -> Option<GunSight> {
+    if !in_gun_range(shooter, target) {
         return None;
     }
-    let rel_vel = target_vel_ned - own_vel_ned;
-    let mut tof = range / muzzle_speed_mps.max(100.0);
-    for _ in 0..4 {
-        // Approximate 20 mm M56 speed decay over tof: v_avg ≈ MV * (1 - 0.14 * tof).
-        let avg_speed = (muzzle_speed_mps * (1.0 - 0.14 * tof).clamp(0.45, 1.0)).max(200.0);
-        let future_rel = rel_pos + rel_vel * tof;
-        tof = (future_rel.length() / avg_speed).clamp(0.01, 4.0);
+    let (offset, tof_s) = closest_pass(spec, nominal_round(spec, shooter), target)?;
+    Some(GunSight {
+        point_ned_m: target.pos_ned_m + offset,
+        miss_m: offset.length(),
+        tof_s,
+    })
+}
+
+/// Point to aim the bore at so that a round fired now hits `target`, NED
+/// metres, and the time of flight in seconds.
+pub fn solve_gun_lead(
+    spec: &GunSpec,
+    shooter: &BodyPose,
+    target: &GunTarget,
+) -> Option<(DVec3, f64)> {
+    if !in_gun_range(shooter, target) {
+        return None;
     }
-    // Aim above future target position to compensate for gravity drop (-Z is up in NED).
-    let aim_ned =
-        target_pos_ned + rel_vel * tof + DVec3::new(0.0, 0.0, -0.5 * GRAVITY_MPS2 * tof * tof);
-    Some((aim_ned, tof))
+    let mut round = nominal_round(spec, shooter);
+    let bore = shooter.att * DVec3::X * spec.muzzle_velocity_mps;
+    let carried = round.vel_ned_mps - bore;
+    let mut aim = target.pos_ned_m;
+    let mut tof_s = 0.0;
+    for _ in 0..8 {
+        let dir = (aim - round.pos_ned_m).try_normalize()?;
+        round.vel_ned_mps = carried + dir * spec.muzzle_velocity_mps;
+        let (offset, t) = closest_pass(spec, round, target)?;
+        tof_s = t;
+        if offset.length() < 0.05 {
+            break;
+        }
+        aim -= offset;
+    }
+    Some((aim, tof_s))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SIM_DT_S;
     use crate::frames;
+    use crate::gun::GunTrace;
 
     #[test]
     fn empty_world_produces_no_contacts() {
@@ -272,21 +347,123 @@ mod tests {
         );
     }
 
+    /// Closest pass, metres, of a real round without dispersion that leaves
+    /// the muzzle towards `aim`, against a target with steady acceleration.
+    fn miss_m(own: &BodyPose, aim: DVec3, tgt: (DVec3, DVec3, DVec3)) -> f64 {
+        let mut spec = GunSpec::m61a1_f16c();
+        spec.dispersion_rad = 0.0;
+        spec.mv_jitter_frac = 0.0;
+        let muzzle = own.pos_ned_m + own.att * DVec3::from_array(spec.muzzle_body_m);
+        // Turn the jet so that its bore points at the aim point.
+        let mut p = nominal_round(&spec, own);
+        p.pos_ned_m = muzzle;
+        p.vel_ned_mps = own.vel_ned_mps + (aim - muzzle).normalize() * spec.muzzle_velocity_mps;
+        let mut best = f64::MAX;
+        let mut t = 0.0;
+        let dt = 0.001;
+        while t < 3.5 {
+            heun_step_projectile(&spec, &mut p, DVec3::ZERO, dt);
+            t += dt;
+            let at = tgt.0 + tgt.1 * t + 0.5 * tgt.2 * t * t;
+            best = best.min((p.pos_ned_m - at).length());
+        }
+        best
+    }
+
     #[test]
-    fn gun_lead_leads_crossing_target_and_compensates_gravity() {
-        let own_pos = DVec3::new(0.0, 0.0, -1000.0);
-        let own_vel = DVec3::new(200.0, 0.0, 0.0);
-        let tgt_pos = DVec3::new(1000.0, 0.0, -1000.0);
-        let tgt_vel = DVec3::new(200.0, 150.0, 0.0); // Crossing right at 150 m/s
-        let (aim, tof) =
-            compute_gun_lead_ned(own_pos, own_vel, tgt_pos, tgt_vel, 1050.0).expect("solution");
-        assert!(tof > 0.8 && tof < 1.3, "tof={tof}");
-        // Aim point should lead right (+Y) and slightly above (-Z) target.
-        assert!(aim.y > 100.0, "expected rightward lead, got {}", aim.y);
-        assert!(
-            aim.z < tgt_pos.z - 2.0,
-            "expected gravity compensation, got {}",
-            aim.z
-        );
+    fn rounds_fired_at_the_aim_point_hit_a_steady_target() {
+        let mut worst = 0.0_f64;
+        for alt in [500.0, 3_000.0, 8_000.0] {
+            for range in [400.0, 800.0, 1_200.0] {
+                for heading in [0.0_f64, 45.0, 90.0, 180.0] {
+                    let own = BodyPose {
+                        id: 1,
+                        pos_ned_m: DVec3::new(0.0, 0.0, -alt),
+                        vel_ned_mps: DVec3::new(230.0, 0.0, 0.0),
+                        att: DQuat::IDENTITY,
+                        omega_body_rad_s: DVec3::ZERO,
+                    };
+                    let pos = own.pos_ned_m + DVec3::new(range, 0.0, -20.0);
+                    let h = heading.to_radians();
+                    let vel = DVec3::new(230.0 * h.cos(), 230.0 * h.sin(), 0.0);
+                    let aim = lead(&own, pos, vel, DVec3::ZERO);
+                    let miss = miss_m(&own, aim, (pos, vel, DVec3::ZERO));
+                    worst = worst.max(miss);
+                }
+            }
+        }
+        assert!(worst < 1.0, "worst miss {worst:.2} m");
+    }
+
+    fn lead(own: &BodyPose, pos: DVec3, vel: DVec3, acc: DVec3) -> DVec3 {
+        let target = GunTarget {
+            pos_ned_m: pos,
+            vel_ned_mps: vel,
+            acc_ned_mps2: acc,
+        };
+        let spec = GunSpec::m61a1_f16c();
+        solve_gun_lead(&spec, own, &target).expect("in range").0
+    }
+
+    #[test]
+    fn the_lead_follows_a_turning_target_and_the_pipper_says_how_far_off_a_shot_is() {
+        let att = frames::quat_from_euler_ned(0.3, 0.05, 0.8);
+        let own = BodyPose {
+            id: 1,
+            pos_ned_m: DVec3::new(0.0, 0.0, -2_000.0),
+            vel_ned_mps: att * DVec3::new(220.0, 0.0, 10.0),
+            att,
+            omega_body_rad_s: DVec3::new(0.0, 0.25, 0.0),
+        };
+        let pos = own.pos_ned_m + att * DVec3::new(700.0, 8.0, -12.0);
+        // A 6 g turn.
+        let (vel, acc) = (DVec3::new(100.0, 190.0, 0.0), DVec3::new(-52.0, 27.0, 0.0));
+        let target = GunTarget {
+            pos_ned_m: pos,
+            vel_ned_mps: vel,
+            acc_ned_mps2: acc,
+        };
+        let spec = GunSpec::m61a1_f16c();
+        let aimed = lead(&own, pos, vel, acc);
+        // `miss_m` leaves out what the jet's own turn adds at the muzzle.
+        let still = BodyPose {
+            omega_body_rad_s: DVec3::ZERO,
+            ..own
+        };
+        assert!(miss_m(&still, lead(&still, pos, vel, acc), (pos, vel, acc)) < 1.0);
+        assert!((aimed - pos).length() > 50.0, "it leads");
+
+        let shown = gun_sight(&spec, &still, &target).expect("in range");
+        let muzzle = still.pos_ned_m + att * DVec3::from_array(spec.muzzle_body_m);
+        let real = miss_m(&still, muzzle + att * DVec3::X * 100.0, (pos, vel, acc));
+        assert!((shown.miss_m - real).abs() < 1.0, "{} {real}", shown.miss_m);
+    }
+
+    #[test]
+    fn the_funnel_is_where_real_rounds_are() {
+        let spec = GunSpec::m61a1_f16c();
+        let mut trace = GunTrace::default();
+        let mut own = BodyPose {
+            id: 1,
+            pos_ned_m: DVec3::new(0.0, 0.0, -3_000.0),
+            vel_ned_mps: DVec3::new(230.0, 0.0, 0.0),
+            att: DQuat::IDENTITY,
+            omega_body_rad_s: DVec3::new(0.0, 0.0, 0.3),
+        };
+        // A flat turn to the right at 0.3 rad/s.
+        for i in 0..240 {
+            let yaw = f64::from(i) * SIM_DT_S * 0.3;
+            own.att = DQuat::from_rotation_z(yaw);
+            own.vel_ned_mps = own.att * DVec3::X * 230.0;
+            own.pos_ned_m += own.vel_ned_mps * SIM_DT_S;
+            trace.step(&spec, &own, SIM_DT_S);
+        }
+        let side = |p: &Projectile| (own.att.conjugate() * (p.pos_ned_m - own.pos_ned_m)).y;
+        let far = trace.rounds().last().expect("rounds");
+        assert!(far.age_s > 1.5);
+        // They were fired before the nose came round, so they trail left.
+        assert!(side(far) < -100.0, "{}", side(far));
+        let sides: Vec<f64> = trace.rounds().map(side).collect();
+        assert!(sides.windows(2).all(|w| w[1] < w[0]), "a smooth bend");
     }
 }

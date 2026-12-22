@@ -33,6 +33,7 @@ pub mod overlay;
 pub mod pilot_body;
 pub mod post;
 pub mod profiler;
+pub mod range;
 mod renderer;
 pub mod rig;
 pub mod scene;

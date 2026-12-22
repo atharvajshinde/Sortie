@@ -24,6 +24,7 @@ use sortie_terrain::landuse::LandUse;
 use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::color::Srgb8;
+use crate::range::{RangeProp, build_range};
 use crate::scene::Scene;
 use crate::sun_map::low_sun_fade;
 
@@ -704,6 +705,11 @@ pub struct SceneryLayer {
     buildings: Batch,
     shadows: Batch,
     footprints: Vec<Footprint>,
+    /// The airbase's part of `buildings` and `footprints`; the rest is the
+    /// bombing range.
+    base_mesh: Vec<u8>,
+    base_footprints: usize,
+    range: Vec<RangeProp>,
     silhouettes: Vec<[DVec2; 3]>,
     shadow_sun: Option<[f32; 3]>,
     tree_center: Option<DVec3>,
@@ -739,12 +745,14 @@ impl SceneryLayer {
         let mut buildings = Batch::new(gl)?;
         let mut footprints = Vec::new();
         let mut silhouettes = Vec::new();
+        let mut base_mesh = Vec::new();
         if let Some(af) = terrain.desc.airfields.first() {
             let base = build_airbase(terrain, af);
             buildings.set(
                 &base.mesh,
                 DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
             )?;
+            base_mesh = base.mesh;
             footprints = base.footprints;
             silhouettes = base.silhouettes;
         }
@@ -770,6 +778,9 @@ impl SceneryLayer {
             trees: Batch::new(gl)?,
             buildings,
             shadows,
+            base_mesh,
+            base_footprints: footprints.len(),
+            range: Vec::new(),
             footprints,
             silhouettes,
             shadow_sun: None,
@@ -800,6 +811,16 @@ impl SceneryLayer {
             self.tree_count = trees.len();
         }
         self.clutter.prepare(&self.ground, cam)?;
+        if scene.ordnance.range != self.range {
+            self.range.clone_from(&scene.ordnance.range);
+            self.footprints.truncate(self.base_footprints);
+            let mut mesh = Mesh::new();
+            mesh.bytes.clone_from(&self.base_mesh);
+            let origin = self.buildings.origin;
+            build_range(&self.range, origin, &mut mesh, &mut self.footprints);
+            self.buildings.set(&mesh.bytes, origin)?;
+            self.shadow_sun = None;
+        }
         let sun = scene.view.sun_dir;
         let sun_moved = self.shadow_sun.is_none_or(|old| {
             (old[0] - sun[0]).abs() + (old[1] - sun[1]).abs() + (old[2] - sun[2]).abs() > 1e-3

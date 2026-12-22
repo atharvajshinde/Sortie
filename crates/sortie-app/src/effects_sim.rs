@@ -4,7 +4,8 @@
 use glam::{DVec3, Vec3};
 use sortie_render::color::Rgba8;
 use sortie_render::effects::{BillboardParticle, EffectScene, TracerStreak};
-use sortie_sim::combat::CombatWorld;
+use sortie_sim::aircraft::AircraftState;
+use sortie_sim::combat::{CombatTickEvents, CombatWorld, ExplosionKind};
 use sortie_sim::frames;
 
 use crate::drawn::Blend;
@@ -28,7 +29,33 @@ struct SmokePuff {
 pub struct CombatEffects {
     puffs: Vec<SmokePuff>,
     emit_accum_s: f32,
+    /// Time since wrecks on the ground last smoked.
+    wreck_accum_s: f32,
+    /// Aircraft whose guns fired since the last frame.
+    firing: Vec<u32>,
+    /// Counts frames, to make the muzzle flash flicker.
+    flicker: u32,
 }
+
+/// Shape of the puffs that one strike throws up.
+struct Burst {
+    count: u32,
+    /// Speed up and to the sides, m/s.
+    up_mps: f64,
+    out_mps: f64,
+    radius_m: f32,
+    grow_rate_mps: f32,
+    lifetime_s: f32,
+    rgb: [u8; 3],
+    alpha: u8,
+}
+
+/// Dry ground and water thrown up, and smoke of a wreck.
+const DUST: [u8; 3] = [168, 150, 124];
+const SPRAY: [u8; 3] = [226, 234, 238];
+const SOOT: [u8; 3] = [40, 38, 38];
+/// Wrecks farther than this do not smoke, metres.
+const WRECK_SMOKE_M: f64 = 15_000.0;
 
 impl Default for CombatEffects {
     fn default() -> Self {
@@ -42,18 +69,30 @@ impl CombatEffects {
         Self {
             puffs: Vec::with_capacity(512),
             emit_accum_s: 0.0,
+            wreck_accum_s: 0.0,
+            firing: Vec::new(),
+            flicker: 0,
         }
     }
 
     /// Clears all lingering trails (e.g. on mission restart).
     pub fn clear(&mut self) {
         self.puffs.clear();
+        self.firing.clear();
         self.emit_accum_s = 0.0;
     }
 
-    /// Advances existing puffs and emits fresh smoke/contrail/fire puffs from `world`,
-    /// where `blend` draws their sources.
-    pub fn update(&mut self, world: &CombatWorld, blend: Blend, dt_s: f32) {
+    /// Advances existing puffs and emits fresh ones from `world` and what
+    /// happened in it since the last frame. `blend` places their sources, and
+    /// `wet` tells water from land.
+    pub fn update(
+        &mut self,
+        world: &CombatWorld,
+        events: &CombatTickEvents,
+        wet: &impl Fn(DVec3) -> bool,
+        blend: Blend,
+        dt_s: f32,
+    ) {
         let dt = dt_s.clamp(0.0, 0.1);
         for p in &mut self.puffs {
             p.pos_render_m += p.vel_render_mps * f64::from(dt);
@@ -62,6 +101,19 @@ impl CombatEffects {
             p.age_s += dt;
         }
         self.puffs.retain(|p| p.age_s < p.lifetime_s);
+        self.strikes(events, wet);
+        self.firing.clear();
+        for p in &world.projectiles {
+            if p.age_s <= f64::from(dt) + 0.002 && !self.firing.contains(&p.shooter_id) {
+                self.firing.push(p.shooter_id);
+            }
+        }
+        self.flicker = self.flicker.wrapping_add(1);
+        self.wreck_accum_s += dt;
+        if self.wreck_accum_s >= 0.3 {
+            self.wreck_accum_s = 0.0;
+            self.wreck_smoke(world);
+        }
 
         // 2. Continuous Mach-2 AIM-9 rocket-motor smoke trails placed every ~7.5 m along path
         // (runs every frame independent of `emit_accum_s` so trails never look dotted).
@@ -114,6 +166,21 @@ impl CombatEffects {
                     lifetime_s: 3.2,
                     base_rgb: [36, 36, 38],
                     base_alpha: 190,
+                    additive: false,
+                });
+            }
+            if self.firing.contains(&ac.id) {
+                // Gun gas, left behind along the fuselage.
+                let (muzzle, _) = muzzle_render_m(world, &drawn);
+                self.push_puff(SmokePuff {
+                    pos_render_m: muzzle,
+                    vel_render_mps: frames::ned_to_render_vec(drawn.vel_ned_mps) * 0.35,
+                    radius_m: 0.35,
+                    grow_rate_mps: 2.2,
+                    age_s: 0.0,
+                    lifetime_s: 0.7,
+                    base_rgb: [206, 204, 200],
+                    base_alpha: 70,
                     additive: false,
                 });
             }
@@ -171,6 +238,141 @@ impl CombatEffects {
         }
     }
 
+    /// Sparks, dust, spray and the cloud of a bomb.
+    fn strikes(&mut self, events: &CombatTickEvents, wet: &impl Fn(DVec3) -> bool) {
+        let on_jets = events.gun_hits.iter().map(|h| h.pos_ned_m);
+        for at in on_jets.chain(events.target_hits.iter().copied()) {
+            let at = frames::ned_to_render_pos(at);
+            self.push_puff(SmokePuff {
+                pos_render_m: at,
+                vel_render_mps: DVec3::ZERO,
+                radius_m: 0.9,
+                grow_rate_mps: 9.0,
+                age_s: 0.0,
+                lifetime_s: 0.14,
+                base_rgb: [255, 224, 150],
+                base_alpha: 255,
+                additive: true,
+            });
+            self.push_puff(SmokePuff {
+                pos_render_m: at,
+                vel_render_mps: DVec3::Y,
+                radius_m: 0.6,
+                grow_rate_mps: 2.4,
+                age_s: 0.0,
+                lifetime_s: 0.7,
+                base_rgb: [96, 92, 88],
+                base_alpha: 150,
+                additive: false,
+            });
+        }
+        for hit in &events.ground_impacts {
+            let at = frames::ned_to_render_pos(hit.pos_ned_m);
+            let rgb = if wet(at) { SPRAY } else { DUST };
+            let burst = Burst {
+                count: 1,
+                up_mps: 7.0,
+                out_mps: 0.6,
+                radius_m: 0.7,
+                grow_rate_mps: 2.6,
+                lifetime_s: 1.5,
+                rgb,
+                alpha: 190,
+            };
+            self.throw_up(at, &burst);
+        }
+        for r in &events.bomb_results {
+            let at = frames::ned_to_render_pos(r.impact.pos_ned_m);
+            let rgb = if wet(at) { SPRAY } else { DUST };
+            let small = Burst {
+                count: 6,
+                up_mps: 14.0,
+                out_mps: 5.0,
+                radius_m: 2.0,
+                grow_rate_mps: 3.0,
+                lifetime_s: 2.5,
+                rgb,
+                alpha: 190,
+            };
+            if !r.impact.armed {
+                self.throw_up(at, &small);
+                continue;
+            }
+            // A skirt of dust along the ground, and a column over it.
+            let skirt = Burst {
+                count: 14,
+                up_mps: 6.0,
+                out_mps: 38.0,
+                radius_m: 7.0,
+                grow_rate_mps: 6.0,
+                lifetime_s: 6.0,
+                ..small
+            };
+            let column = Burst {
+                count: 12,
+                up_mps: 52.0,
+                out_mps: 7.0,
+                radius_m: 7.0,
+                grow_rate_mps: 4.5,
+                lifetime_s: 9.0,
+                rgb: SOOT,
+                alpha: 205,
+            };
+            self.throw_up(at, &skirt);
+            self.throw_up(at, &column);
+        }
+    }
+
+    /// Throws `burst` up from the ground at `at`. The directions are spread
+    /// evenly and turned by where it struck, so no two look alike.
+    fn throw_up(&mut self, at: DVec3, burst: &Burst) {
+        let turn = (at.x * 0.37 + at.z * 0.71).rem_euclid(std::f64::consts::TAU);
+        for k in 0..burst.count {
+            // Golden angle: an even spread for any count.
+            let a = turn + f64::from(k) * 2.399_963;
+            let level = f64::from(k + 1) / f64::from(burst.count);
+            let vel = DVec3::new(
+                a.cos() * burst.out_mps,
+                burst.up_mps * (0.35 + 0.65 * level),
+                a.sin() * burst.out_mps,
+            );
+            self.push_puff(SmokePuff {
+                pos_render_m: at + DVec3::Y * 0.5,
+                vel_render_mps: vel,
+                radius_m: burst.radius_m,
+                grow_rate_mps: burst.grow_rate_mps,
+                age_s: 0.0,
+                lifetime_s: burst.lifetime_s,
+                base_rgb: burst.rgb,
+                base_alpha: burst.alpha,
+                additive: false,
+            });
+        }
+    }
+
+    /// One puff from every wreck on the ground.
+    fn wreck_smoke(&mut self, world: &CombatWorld) {
+        let from = world.player().state.pos_ned_m;
+        for t in world.ground_targets.iter().filter(|t| t.destroyed()) {
+            if t.pos_ned_m.distance(from) > WRECK_SMOKE_M {
+                continue;
+            }
+            let at = frames::ned_to_render_pos(t.pos_ned_m);
+            self.push_puff(SmokePuff {
+                pos_render_m: at + DVec3::Y * 1.5,
+                // The puffs slow down, so they start fast.
+                vel_render_mps: DVec3::new(3.0, 13.0, 1.5),
+                radius_m: 1.8,
+                grow_rate_mps: 1.6,
+                age_s: 0.0,
+                lifetime_s: 5.0,
+                base_rgb: SOOT,
+                base_alpha: 170,
+                additive: false,
+            });
+        }
+    }
+
     fn push_puff(&mut self, puff: SmokePuff) {
         if self.puffs.len() >= 900 {
             self.puffs.remove(0);
@@ -200,8 +402,14 @@ impl CombatEffects {
             let r0 = exp.radius_m as f32;
             let grow = 0.35 + 1.15 * t.sqrt();
 
-            // Outer dark smoke cloud (lingers longest).
-            let smoke_a = ((1.0 - t).powf(0.8) * 215.0) as u8;
+            // Outer dark smoke cloud (lingers longest). A bomb's cloud is made
+            // of the dust it throws up instead.
+            let dense = if exp.kind == ExplosionKind::Bomb {
+                90.0
+            } else {
+                215.0
+            };
+            let smoke_a = ((1.0 - t).powf(0.8) * dense) as u8;
             particles.push(BillboardParticle {
                 pos_rel_m: rel + Vec3::new(0.0, t * r0 * 0.45, 0.0),
                 radius_m: r0 * grow * 1.25,
@@ -239,21 +447,52 @@ impl CombatEffects {
             }
             let head_r = frames::ned_to_render_pos(blend.projectile(p));
             let vel_r = frames::ned_to_render_vec(p.vel_ned_mps);
-            // Draw a ~22 ms streak tail so rounds read crisply at 60 fps.
-            let tail_r = head_r - vel_r * 0.022;
+            // The streak is what the round flies in 22 ms, but it grows out of
+            // the muzzle, which moves on with the jet.
+            let flown_s = blend.age_s(p.age_s).min(0.022);
+            let carried = world
+                .aircraft_by_id(p.shooter_id)
+                .filter(|_| p.age_s < 0.1)
+                .map_or(DVec3::ZERO, |a| {
+                    frames::ned_to_render_vec(a.state.vel_ned_mps)
+                });
+            let tail_r = head_r - (vel_r - carried) * flown_s;
             let rel_head = (head_r - camera_pos_m).as_vec3();
             let rel_tail = (tail_r - camera_pos_m).as_vec3();
             let dist = rel_head.length();
             if dist > 4_500.0 {
                 continue;
             }
-            let width = (0.14 + dist * 0.00055).clamp(0.14, 0.75);
+            // Thin beside the cockpit, wide enough to see far away.
+            let width = (0.035 + dist * 0.0007).clamp(0.035, 0.75);
             tracers.push(TracerStreak {
                 start_rel_m: rel_tail,
                 end_rel_m: rel_head,
                 half_width_m: width,
                 color: Rgba8([255, 224, 128, 255]),
             });
+        }
+
+        // Muzzle flash, a new shape every frame.
+        for ac in &world.aircraft {
+            if !self.firing.contains(&ac.id) {
+                continue;
+            }
+            let (muzzle, ahead) = muzzle_render_m(world, &blend.aircraft(ac));
+            let rel = (muzzle - camera_pos_m).as_vec3();
+            let jitter = 0.75 + 0.25 * f32::from((self.flicker * 7 % 5) as u8) / 4.0;
+            for (along_m, radius_m, color) in [
+                (0.25_f32, 0.42_f32, [255, 170, 70, 190]),
+                (0.7, 0.30, [255, 196, 110, 170]),
+                (0.15, 0.20, [255, 246, 214, 255]),
+            ] {
+                particles.push(BillboardParticle {
+                    pos_rel_m: rel + ahead * along_m * jitter,
+                    radius_m: radius_m * jitter,
+                    color: Rgba8(color),
+                    additive: true,
+                });
+            }
         }
 
         // 3. Active AIM-9 missile body streak + bright rocket motor plume.
@@ -321,5 +560,64 @@ impl CombatEffects {
         }
 
         EffectScene { tracers, particles }
+    }
+}
+
+/// Muzzle of `drawn`'s gun and the way it points, render world.
+fn muzzle_render_m(world: &CombatWorld, drawn: &AircraftState) -> (DVec3, Vec3) {
+    let at = drawn.att * DVec3::from_array(world.gun_spec.muzzle_body_m);
+    let ahead = frames::ned_to_render_vec(drawn.att * DVec3::X).as_vec3();
+    (frames::ned_to_render_pos(drawn.pos_ned_m + at), ahead)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sortie_sim::bombs::BombImpact;
+    use sortie_sim::combat::BombResult;
+    use sortie_sim::gun::GroundImpact;
+
+    fn bomb(armed: bool) -> CombatTickEvents {
+        let impact = BombImpact {
+            shooter_id: 1,
+            pos_ned_m: DVec3::new(100.0, 50.0, -10.0),
+            armed,
+        };
+        CombatTickEvents {
+            bomb_results: vec![BombResult {
+                impact,
+                miss_m: None,
+                destroyed: 0,
+            }],
+            ..CombatTickEvents::default()
+        }
+    }
+
+    #[test]
+    fn a_live_bomb_throws_up_more_than_a_dud() {
+        let puffs = |armed| {
+            let mut fx = CombatEffects::new();
+            fx.strikes(&bomb(armed), &|_| false);
+            fx.puffs.len()
+        };
+        assert!(puffs(true) > 3 * puffs(false) && puffs(false) > 0);
+    }
+
+    #[test]
+    fn rounds_raise_dust_on_land_and_spray_on_water() {
+        let hit = GroundImpact {
+            shooter_id: 1,
+            pos_ned_m: DVec3::ZERO,
+            vel_ned_mps: DVec3::X,
+        };
+        let events = CombatTickEvents {
+            ground_impacts: vec![hit],
+            ..CombatTickEvents::default()
+        };
+        for (wet, rgb) in [(false, DUST), (true, SPRAY)] {
+            let mut fx = CombatEffects::new();
+            fx.strikes(&events, &|_| wet);
+            assert_eq!(fx.puffs[0].base_rgb, rgb);
+        }
     }
 }

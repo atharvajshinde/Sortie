@@ -8,10 +8,10 @@ changing that model: no aircraft `.glb` and no aircraft build script is touched.
 Working: four loadouts bolt onto the jet at every quality level and cast shadows; the hangar's Loadout page and
 `--loadout` choose one; weight and drag follow what is carried; the four AIM-9Ms of `dogfight` fire and leave their own rails.
 
-Not connected: the AIM-120C and Mk 82 are carried, with their weight and drag, but cannot be released. There is no AIM-120C
-guidance, HUD mode or stores page for either. Bomb fall and impact prediction exist and are tested (`bombs.rs`) but nothing
-calls them. The default loadout is therefore `dogfight`, not `intercept`. A missile fired from a pylon still starts at the
-wingtip, and missiles in flight are drawn as before.
+The Mk 82s drop with `CCIP` on the HUD (D-353), and every map has a bombing range (D-354).
+
+Not connected: the AIM-120C is carried, with its weight and drag, but cannot be fired: it has no guidance or HUD mode yet.
+The default loadout is therefore `dogfight`, not `intercept`. A missile fired from a pylon still starts at the wingtip.
 
 ## Goal
 

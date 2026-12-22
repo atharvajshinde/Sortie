@@ -669,6 +669,20 @@ Design in `docs/reference-notes/network.md`.
   opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
+## Gun and bombs (2026-12-22)
+
+- **D-350: The gunsight flies the real round.** Lead and pipper use the round's own drag, gravity and muzzle
+  (`sensors.rs`), where a rough formula missed by up to 18 m at 800 m and 54 m at 1,200 m. In 36 steady cases at 400 to
+  1,200 m a perfectly aimed round now passes within 0.61 m. The mark shows where a round fired now goes: put it on the target.
+- **D-351: The funnel is made of imagined rounds** fired all the time, so it bends with the turn and needs no radar lock.
+  It is hidden while a turn reverses, when it folds back on itself.
+- **D-352: Enemies use the same lead, but not the target's turn, and fire short bursts.** In the test they hit with about
+  4% of rounds against a straight flyer, 2% in a gentle turn and 0.2% in a hard one. Wander and burst length are tuned by feel.
+- **D-353: `Enter` drops a Mk 82 when `CCIP` is selected with `M`.** No new key. Bombs need master arm and wheels off the
+  ground, and leave from their own rack positions with their weight and drag. This ends D-291 for the Mk 82.
+- **D-354: Every map has a bombing range 6 to 9 km from its airbase**, on the flattest dry ground found at load, so no map
+  file changes. Target strength and blast reach are estimates. It is drawn in the airbase's batch: no extra draw call.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

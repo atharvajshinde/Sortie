@@ -556,3 +556,13 @@ draws, 150,000 triangles, 128 MB of textures.
 |---|---|---|---|---|---|
 | runway cockpit | 85 | 86 | 132,740 | 137,988 | 81.5 |
 | Mission 02, on the runway | 89 | 90 | 134,028 | 139,276 | 81.5 |
+
+## Gun, bombs and the bombing range (2026-12-22)
+
+llvmpipe, Potato, 1280x720, free camera 260 m from the centre of the range with the whole range in view:
+
+| Draw calls | Triangles | Textures |
+|---|---|---|
+| 57 (limit 150) | 109,923 (limit 150,000) | 81.5 MB (limit 128 MB) |
+
+The range joins the airbase's batch. A falling bomb is one draw call. No timing on real hardware was taken.
