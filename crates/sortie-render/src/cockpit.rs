@@ -1,7 +1,8 @@
 //! First-person 3D cockpit (`PLAN.md` §6.1-6.3).
 //!
 //! * **Medium/High:** normal-mapped lite-PBR (`cockpit.frag`), a sun shadow map
-//!   that covers only the cockpit, self-lit displays and reflecting glass.
+//!   that covers only the cockpit, self-lit displays, and worn canopy glass
+//!   that reflects the sky and the cockpit (`cockpit_glass`).
 //! * **Potato:** vertex lighting on textures with the baked light already in
 //!   them; no shadow map and no canopy glass.
 //!
@@ -22,6 +23,7 @@ use crate::aircraft::{
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cockpit_dials::instrument_rotation;
 use crate::cockpit_displays::CockpitDisplays;
+use crate::cockpit_glass::{CockpitProbe, PROBE_EYE_M, PROBE_SPAN, probe_projection, wear_texture};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
 
@@ -37,6 +39,9 @@ const FAR_NDC: f32 = 0.70;
 /// relative to the eye (`+Z` forward, `+Y` up).
 const SHADOW_CENTRE_M: Vec3 = Vec3::new(0.0, -0.32, 0.28);
 const SHADOW_RADIUS_M: f32 = 1.30;
+
+/// Node of the canopy's clear bubble.
+const CANOPY_GLASS: &str = "canopy_glass";
 
 /// Emissive fill that keeps the older cockpits (F-15C, F/A-18C) readable.
 const POTATO_FILL: [f32; 3] = [0.03, 0.034, 0.04];
@@ -64,6 +69,8 @@ pub struct CockpitGpu {
     hud_combiner_corners_local: Option<[Vec3; 4]>,
     displays: CockpitDisplays,
     shadow: Option<DepthTarget>,
+    /// Reflected cockpit and wear of the canopy; models without glass have none.
+    canopy: Option<(CockpitProbe, Texture2d)>,
     /// The scripted F-16C cockpit has live instruments and a force-sensing
     /// side stick; the older ones need their display quads pulled forward.
     scripted: bool,
@@ -119,13 +126,19 @@ impl CockpitGpu {
             }
         }
         // Farthest pane first: canopy, then the HUD glass in front of it.
-        glass.sort_by_key(|p| p.node_name != "canopy_glass");
+        glass.sort_by_key(|p| p.node_name != CANOPY_GLASS);
 
         let shadow = match tier {
             QualityTier::Potato => None,
             QualityTier::Medium => Some(gl.create_depth_target(1024)?),
             QualityTier::High => Some(gl.create_depth_target(2048)?),
         };
+        let canopy =
+            if tier != QualityTier::Potato && glass.iter().any(|p| p.node_name == CANOPY_GLASS) {
+                Some((CockpitProbe::new(gl)?, wear_texture(gl)?))
+            } else {
+                None
+            };
         Ok(Self {
             id: id.to_owned(),
             images,
@@ -137,19 +150,27 @@ impl CockpitGpu {
             hud_combiner_corners_local: combiner_corners(model),
             displays: CockpitDisplays::new(gl)?,
             shadow,
+            canopy,
             scripted: model.find_node("indicators").is_some(),
         })
     }
 
     /// Texture memory used by the cockpit (bytes, including mips).
     pub fn texture_bytes(&self) -> usize {
-        self.images.iter().map(Texture2d::size_bytes).sum::<usize>() + self.displays.size_bytes()
+        self.images.iter().map(Texture2d::size_bytes).sum::<usize>()
+            + self.displays.size_bytes()
+            + self.canopy.as_ref().map_or(0, |(probe, wear)| {
+                probe.target.color().size_bytes() + wear.size_bytes()
+            })
     }
 
     /// Makes the next frame repaint every display at once instead of one per
     /// frame. Used for captures of a single frame.
     pub fn refresh_displays(&mut self) {
         self.displays.repaint_all_next();
+        if let Some((probe, _)) = &mut self.canopy {
+            probe.invalidate();
+        }
     }
 
     /// Projects the 3D `hud_combiner` quad onto pixel coordinates `[min_x, min_y, max_x, max_y]`
@@ -264,7 +285,7 @@ fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option
             Quat::from_rotation_x(forward * throttle_lever_rad(c.throttle))
         }
         "pedals" => Quat::from_rotation_y(-c.yaw.clamp(-1.0, 1.0) * 0.12),
-        "canopy" | "canopy_glass" => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.52),
+        "canopy" | CANOPY_GLASS => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.52),
         _ => return None,
     })
 }
@@ -315,6 +336,10 @@ struct CockpitProgram {
     u_shadow_matrix: Uniform,
     u_shadow_texel: Uniform,
     u_cockpit_up: Uniform,
+    u_canopy: Uniform,
+    u_pane: Uniform,
+    u_to_cockpit: Uniform,
+    u_head: Uniform,
 }
 
 impl std::fmt::Debug for CockpitProgram {
@@ -329,6 +354,8 @@ const UNIT_ORM: u32 = 1;
 const UNIT_SKY: u32 = 2;
 const UNIT_NORMAL: u32 = 3;
 const UNIT_SHADOW: u32 = 4;
+const UNIT_PROBE: u32 = 5;
+const UNIT_WEAR: u32 = 6;
 
 /// Per-frame lighting inputs shared by the cockpit draws.
 #[derive(Debug, Clone, Copy)]
@@ -345,7 +372,7 @@ pub struct CockpitLight<'a> {
     pub sky_cube: &'a CubeTarget,
 }
 
-/// Draws the cockpit: shadow map, opaque parts, displays, glass.
+/// Draws the cockpit: shadow map, reflected picture, opaque parts, displays, glass.
 #[derive(Debug)]
 pub struct CockpitPass {
     pbr: CockpitProgram,
@@ -372,9 +399,13 @@ impl CockpitPass {
             ("u_sky_cube", UNIT_SKY),
             ("u_normal_tex", UNIT_NORMAL),
             ("u_shadow_tex", UNIT_SHADOW),
+            ("u_probe_tex", UNIT_PROBE),
+            ("u_wear_tex", UNIT_WEAR),
         ] {
             program.set_i32(&program.uniform(name), unit as i32);
         }
+        program.set_vec3(&program.uniform("u_probe_eye"), PROBE_EYE_M.to_array());
+        program.set_vec2(&program.uniform("u_probe_span"), PROBE_SPAN);
         let pbr = CockpitProgram {
             atmo: AtmosphereUniforms::new(&program),
             u_model: program.uniform("u_model"),
@@ -390,6 +421,10 @@ impl CockpitPass {
             u_shadow_matrix: program.uniform("u_shadow_matrix"),
             u_shadow_texel: program.uniform("u_shadow_texel"),
             u_cockpit_up: program.uniform("u_cockpit_up"),
+            u_canopy: program.uniform("u_canopy"),
+            u_pane: program.uniform("u_pane"),
+            u_to_cockpit: program.uniform("u_to_cockpit"),
+            u_head: program.uniform("u_head"),
             program,
         };
         let shadow_prog = gl.create_program(&ProgramDesc {
@@ -408,9 +443,41 @@ impl CockpitPass {
         })
     }
 
-    /// Renders the sun shadow map. Leaves the default framebuffer bound, so
-    /// call it before binding the frame's own target. Does nothing on Potato.
-    pub fn draw_shadow(
+    /// Off-screen work of a frame: repaints a display, then draws the sun
+    /// shadow map and, when it is due, the cockpit as the canopy reflects it.
+    /// Leaves the default framebuffer bound, so call it before binding the
+    /// frame's own target.
+    pub fn prepare(
+        &self,
+        gl: &Gl,
+        cockpit: &mut CockpitGpu,
+        inst: &CockpitInstance,
+        light: &CockpitLight<'_>,
+    ) -> Result<(), GlError> {
+        cockpit.displays.update(&inst.hud, &inst.avionics)?;
+        self.draw_shadow(gl, cockpit, inst, light.view.sun_dir)?;
+        let sun = Vec3::from_array(light.view.sun_dir);
+        let due = cockpit
+            .canopy
+            .as_mut()
+            .is_some_and(|(probe, _)| probe.due(inst.rotation, sun, light.palette));
+        if due && let Some((probe, _)) = &cockpit.canopy {
+            let target = &probe.target;
+            gl.bind_render_target(Some(target));
+            gl.set_viewport(Viewport::full(target.width(), target.height()))?;
+            // Alpha 0 marks where there is no cockpit to reflect.
+            gl.clear_frame([0.0; 4]);
+            let view_proj = probe_projection(inst.rotation, inst.head_offset_m);
+            self.begin(gl, cockpit, inst, false, light, view_proj)?;
+            self.draw_solid(gl, cockpit, inst, false)?;
+            gl.bind_render_target(None);
+        }
+        Ok(())
+    }
+
+    /// Renders the sun shadow map. Leaves the default framebuffer bound.
+    /// Does nothing on Potato.
+    fn draw_shadow(
         &self,
         gl: &Gl,
         cockpit: &CockpitGpu,
@@ -447,14 +514,25 @@ impl CockpitPass {
     pub fn draw_opaque(
         &self,
         gl: &Gl,
-        cockpit: &mut CockpitGpu,
+        cockpit: &CockpitGpu,
         inst: &CockpitInstance,
         tier: QualityTier,
         light: &CockpitLight<'_>,
     ) -> Result<(), GlError> {
-        cockpit.displays.update(&inst.hud, &inst.avionics)?;
         let potato = tier == QualityTier::Potato;
-        self.begin(gl, cockpit, inst, potato, light)?;
+        let view_proj = cockpit_projection(light.view_proj);
+        self.begin(gl, cockpit, inst, potato, light, view_proj)?;
+        self.draw_solid(gl, cockpit, inst, potato)
+    }
+
+    /// Solid parts and displays, after [`Self::begin`].
+    fn draw_solid(
+        &self,
+        gl: &Gl,
+        cockpit: &CockpitGpu,
+        inst: &CockpitInstance,
+        potato: bool,
+    ) -> Result<(), GlError> {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         let root = cockpit.root(inst);
@@ -490,7 +568,17 @@ impl CockpitPass {
             return Ok(());
         }
         let potato = tier == QualityTier::Potato;
-        self.begin(gl, cockpit, inst, potato, light)?;
+        let view_proj = cockpit_projection(light.view_proj);
+        self.begin(gl, cockpit, inst, potato, light, view_proj)?;
+        if let Some((probe, wear)) = &cockpit.canopy {
+            probe.target.color().bind(UNIT_PROBE)?;
+            wear.bind(UNIT_WEAR)?;
+            let p = &self.pbr;
+            let to_cockpit = Mat3::from_quat(inst.rotation.inverse());
+            p.program
+                .set_mat3(&p.u_to_cockpit, &to_cockpit.to_cols_array());
+            p.program.set_vec3(&p.u_head, inst.head_offset_m.to_array());
+        }
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::TestOnly);
         let root = cockpit.root(inst);
@@ -508,8 +596,9 @@ impl CockpitPass {
         inst: &CockpitInstance,
         potato: bool,
         light: &CockpitLight<'_>,
+        view_proj: Mat4,
     ) -> Result<(), GlError> {
-        let view_proj = cockpit_projection(light.view_proj).to_cols_array();
+        let view_proj = view_proj.to_cols_array();
         if potato {
             let p = &self.potato;
             p.program.bind();
@@ -609,6 +698,12 @@ impl CockpitPass {
                 &p.u_roughness_factor,
                 mat.map_or(0.55, |m| m.roughness_factor),
             );
+            let canopy = mode == Mode::Glass && prim.node_name == CANOPY_GLASS;
+            p.program.set_f32(&p.u_canopy, flag(canopy));
+            if canopy {
+                p.program
+                    .set_mat4(&p.u_pane, &model.inverse().to_cols_array());
+            }
             p.program.set_f32(
                 &p.u_mode,
                 match mode {

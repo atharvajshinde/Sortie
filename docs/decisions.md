@@ -620,6 +620,19 @@ Design in `docs/reference-notes/network.md`.
 - **D-303: Free flight starts about 400 m above ground at 250 m/s**, heading 326 on Sierra: over the runway, with the
   ground below 1,182 m for 30 km. The start was 1,128 m above ground, heading 302 towards the mountains.
 
+## Canopy glass (2026-12-22)
+
+- **D-310: The canopy shows wear, an edge and the cockpit in it** (`cockpit_glass.rs`, `cockpit.frag`; Medium and High).
+  Before, clear glass reflected a smooth sky onto a smooth sky and could not be seen. Scratches glint where they run
+  across the direction to the sun, so together they ring it. Dust is soft because the eye is focused far away. Wear is a
+  1024x1024 texture made at load. Strengths, including the reflection raised by 1.7, are set by eye, not measured.
+- **D-311: The reflected cockpit is one picture taken from under the canopy, looking down**, 256x512, not a cube map.
+  Reflected rays that meet the cockpit all go down, so one pass is enough. They are met at one level, 0.32 m below the
+  eye, so the ghost is a little out of place for parts far above or below that. It is redrawn every 12 frames, or
+  every 3 while the light moves over the panels.
+- **Known:** Potato still has no canopy glass; its cockpit model has none. The F-15C and F/A-18C cockpit models have none
+  on any quality.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

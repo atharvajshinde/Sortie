@@ -320,7 +320,7 @@ impl Renderer {
 
     /// Off-screen work that must finish before the frame's own target is bound:
     /// bakes the 64² sky environment cubemap if the light, air or terrain
-    /// changed, and draws the cockpit's sun shadow map.
+    /// changed, and draws the cockpit's displays, sun shadow map and reflection.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
@@ -356,10 +356,16 @@ impl Renderer {
             self.sky_cube_key = Some((key, light));
         }
         if let Some(inst) = &scene.cockpit
-            && let Some(cp) = &self.hero_cockpit
+            && let Some(cp) = &mut self.hero_cockpit
         {
-            self.cockpit_pass
-                .draw_shadow(&self.gl, cp, inst, scene.view.sun_dir)?;
+            let light = CockpitLight {
+                view: &scene.view,
+                palette: &palette,
+                ground_linear: plain_albedo,
+                view_proj: view_projection(&scene.view),
+                sky_cube: &self.sky_cube,
+            };
+            self.cockpit_pass.prepare(&self.gl, cp, inst, &light)?;
         }
         if let Some(shadow) = &mut self.aircraft_shadow
             && let Some(ac) = &self.hero_aircraft
@@ -472,7 +478,7 @@ impl Renderer {
         }
 
         if let Some(cp_inst) = &scene.cockpit
-            && let Some(cp_gpu) = &mut self.hero_cockpit
+            && let Some(cp_gpu) = &self.hero_cockpit
         {
             self.cockpit_pass
                 .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;

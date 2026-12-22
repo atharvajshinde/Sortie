@@ -19,6 +19,7 @@ pub mod clouds;
 pub mod cockpit;
 pub mod cockpit_dials;
 pub mod cockpit_displays;
+mod cockpit_glass;
 pub mod color;
 pub mod effects;
 pub mod font;
