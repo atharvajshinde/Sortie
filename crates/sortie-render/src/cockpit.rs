@@ -43,6 +43,13 @@ const FAR_NDC: f32 = 0.70;
 const SHADOW_CENTRE_M: Vec3 = Vec3::new(0.0, -0.32, 0.28);
 const SHADOW_RADIUS_M: f32 = 1.30;
 
+/// Brightness of a white marking under its own light.
+const PANEL_LIGHT: f32 = 0.6;
+/// Daylight at which the instrument lights are fully on, and off.
+const PANEL_LIGHT_LEVELS: (f32, f32) = (0.18, 0.28);
+/// Sunlight reaches the panel less than the sky's light does.
+const PANEL_SUN_SHARE: f32 = 0.2;
+
 /// Gear lever throw either side of the middle.
 const GEAR_LEVER_DEG: f32 = 21.0;
 /// Knob of the gear lever from its hinge, in the lever's own axes.
@@ -389,6 +396,15 @@ fn light_projection(rotation: Quat, sun_dir: Vec3) -> Mat4 {
     .transpose()
 }
 
+/// Strength of the instrument lights: none by day, full once the sun is down.
+fn panel_light(palette: &SkyPalette) -> f32 {
+    let luma = |c: [f32; 3]| Vec3::from_array(c).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let day = luma(palette.light.sky_ambient) + PANEL_SUN_SHARE * luma(palette.light.sun);
+    let (dark, bright) = PANEL_LIGHT_LEVELS;
+    let t = ((day - dark) / (bright - dark)).clamp(0.0, 1.0);
+    PANEL_LIGHT * (1.0 - t * t * (3.0 - 2.0 * t))
+}
+
 struct CockpitProgram {
     program: Program,
     atmo: AtmosphereUniforms,
@@ -448,6 +464,8 @@ struct Programs {
     shadow: Program,
     shadow_u_model: Uniform,
     shadow_u_light: Uniform,
+    /// Instrument lights of the first two; the pilot's body has none.
+    u_panel_light: Option<[Uniform; 2]>,
     /// Joint matrices of the three, in the same order.
     u_bones: [Uniform; 3],
 }
@@ -529,7 +547,10 @@ impl Programs {
             fragment_output: "frag_color",
         })?;
         let potato = PotatoProgram::with_prelude(gl, prelude, attributes)?;
+        let lit_by_panel = prelude.is_empty();
         Ok(Self {
+            u_panel_light: lit_by_panel
+                .then(|| [&pbr.program, &potato.program].map(|p| p.uniform("u_panel_light"))),
             u_bones: [&pbr.program, &potato.program, &shadow].map(|p| p.uniform("u_bones")),
             shadow_u_model: shadow.uniform("u_model"),
             shadow_u_light: shadow.uniform("u_light_view_proj"),
@@ -749,6 +770,9 @@ impl Programs {
             p.program.bind();
             p.program.set_mat4(&p.u_view_proj, &view_proj);
             p.program.set_i32(&p.u_base_tex, UNIT_BASE as i32);
+            if let Some([_, u]) = &self.u_panel_light {
+                p.program.set_f32(u, panel_light(light.palette));
+            }
             p.atmo
                 .apply(&p.program, light.view, light.palette, light.ground_linear);
             return Ok(());
@@ -758,6 +782,9 @@ impl Programs {
         p.program.set_mat4(&p.u_view_proj, &view_proj);
         p.atmo
             .apply(&p.program, light.view, light.palette, light.ground_linear);
+        if let Some([u, _]) = &self.u_panel_light {
+            p.program.set_f32(u, panel_light(light.palette));
+        }
         light.sky_cube.bind(UNIT_SKY)?;
         if let Some(shadow) = &cockpit.shadow {
             shadow.bind_texture(UNIT_SHADOW)?;
@@ -878,6 +905,17 @@ mod tests {
         let p = dir * 0.8 + Vec3::new(0.2, -0.3, 0.1);
         let (a, b) = (world * p.extend(1.0), cockpit * p.extend(1.0));
         assert!((a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn instrument_lights_come_on_when_the_sun_goes_down() {
+        let mut palette = SkyPalette::sierra();
+        palette.light.sky_ambient = [0.17; 3];
+        palette.light.sun = [0.7; 3];
+        assert_eq!(panel_light(&palette), 0.0);
+        palette.light.sky_ambient = [0.15; 3];
+        palette.light.sun = [0.0; 3];
+        assert_eq!(panel_light(&palette), PANEL_LIGHT);
     }
 
     #[test]

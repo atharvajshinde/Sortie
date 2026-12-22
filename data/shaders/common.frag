@@ -22,6 +22,13 @@ vec3 linear_to_srgb(vec3 c) {
     return mix(lo, hi, step(vec3(0.0031308), c));
 }
 
+// Instrument lights: markings are the light, colourless part of a panel's paint.
+// `paint` is how light the panel and its markings are.
+vec3 panel_glow(vec3 base, vec2 paint, float strength) {
+    float mark = smoothstep(paint.x, paint.y, min(base.r, min(base.g, base.b)));
+    return base * vec3(0.62, 1.0, 0.70) * (mark * strength);
+}
+
 // Interleaved gradient noise (Jimenez 2014) in [0, 1).
 float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));

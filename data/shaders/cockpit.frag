@@ -27,6 +27,7 @@ uniform float u_mode;            // 0 = lit surface, 1 = self-lit display, 2 = g
 uniform mat4 u_shadow_matrix;    // camera-relative metres to shadow texture space
 uniform float u_shadow_texel;    // 1 / shadow map size
 uniform vec3 u_cockpit_up;       // aircraft up axis in world space
+uniform float u_panel_light;     // instrument lights, 0 by day
 
 // Canopy glass only (cockpit_glass.rs).
 uniform float u_canopy;          // 1 = canopy bubble, 0 = any other pane
@@ -235,12 +236,13 @@ void main() {
     float level = dot(u_sky_ambient, vec3(0.30, 0.55, 0.15));
     vec3 fill = mix(level * vec3(1.06, 1.0, 0.93), u_sky_ambient, 0.45 * ao);
     vec3 hemi = fill * mix(0.65, 1.35, up);
-    vec3 ambient = base * (1.0 - metallic * 0.6) * (hemi * ao + fill * 0.06);
+    vec3 ambient = base * (1.0 - metallic * 0.6) * (hemi * ao + fill * 0.16);
 
     vec3 r = reflect(view_dir, n);
     float gloss = (1.0 - roughness) * (1.0 - roughness);
     float open_sky = smoothstep(-0.15, 0.45, dot(r, u_cockpit_up)) * ao;
     vec3 env = texture(u_sky_cube, r).rgb * fresnel_schlick(n_dot_v, f0) * (0.20 + 0.90 * gloss) * open_sky;
 
-    frag_color = encode_output(diffuse + ambient + spec + env);
+    vec3 glow = panel_glow(base, vec2(0.18, 0.42), u_panel_light * (1.0 - smoothstep(0.1, 0.4, metallic)));
+    frag_color = encode_output(diffuse + ambient + spec + env + glow);
 }

@@ -896,3 +896,7 @@ ban and source checks (`deny.toml`); `just` for task running.
   cockpit's parts. The F-16C's comes out byte for byte the same. The arrangement follows public descriptions; sizes,
   positions and most side switches are estimates, and the tub, walls and seat are the F-16C's. The old shared cockpit, its
   script and the CC BY parts it used are gone, so every cockpit and store is now Sortie's own work.
+- **D-441: The instruments light up when the sun goes down.** White markings and needles glow pale green on every quality
+  level, chosen in the shader by how light and colourless the paint is, so the models needed no change. Before, only the
+  screens could be read at dusk. On Medium and High, light bounced around inside the cockpit went from 6% to 16% of the
+  sky's, so dials can be read in the shade. Both strengths are set by eye.
