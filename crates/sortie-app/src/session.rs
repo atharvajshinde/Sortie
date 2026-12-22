@@ -301,10 +301,20 @@ impl FlightSession {
     }
 
     fn snap_camera(&mut self) {
-        let render_pos = self.world.player().state.render_pos_m();
+        self.camera.snap_to_jet(self.player_forward());
+    }
+
+    fn player_forward(&self) -> DVec3 {
         let (_, _, fwd) = frames::sim_quat_to_render_basis(self.world.player().state.att);
-        let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
-        self.camera.snap_to_jet(render_pos, fwd_d);
+        DVec3::from(fwd.map(f64::from))
+    }
+
+    /// Starts the free camera just off the jet's rear quarter, looking at it.
+    pub fn place_free_camera(&self, free_cam: &mut FreeCamera) {
+        let jet = self.world.player().state.render_pos_m();
+        let fwd = self.player_forward();
+        let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+        free_cam.look_from(jet - fwd * 22.0 + right * 16.0 + DVec3::Y * 6.0, jet);
     }
 
     /// Applies an evaluated [`ActionFrame`] to continuous flight and combat inputs.
@@ -393,12 +403,22 @@ impl FlightSession {
         let jet_basis = frames::sim_quat_to_render_basis(p_state.att);
         let anim = to_render_anim(&p_state.animation_state(&self.world.spec));
 
-        // Padlock tracks locked target (or nearest live enemy if none locked).
+        // Padlock tracks the locked target, or the nearest live enemy within
+        // visual range if none is locked.
         let padlock_target = self
             .locked_target_id
             .and_then(|id| self.world.aircraft_by_id(id))
             .filter(|a| a.is_alive())
-            .map(|a| a.state.render_pos_m());
+            .map(|a| a.state.render_pos_m())
+            .or_else(|| {
+                self.world
+                    .aircraft
+                    .iter()
+                    .filter(|a| !a.friendly && a.is_alive())
+                    .map(|a| a.state.render_pos_m())
+                    .filter(|p| p.distance(jet_pos) < PADLOCK_VISUAL_RANGE_M)
+                    .min_by(|a, b| a.distance(jet_pos).total_cmp(&b.distance(jet_pos)))
+            });
 
         let ground = |x: f64, z: f64| terrain.heightfield.height_at(x, z);
         let pose = self.camera.evaluate(
@@ -604,6 +624,7 @@ impl FlightSession {
             crashed: p_state.gear.crashed || player.damage.destroyed,
             vertical_fov_rad: pose.vertical_fov_rad,
             camera_label: pose.label,
+            show_symbology: !matches!(self.camera.mode, CameraMode::Flyby | CameraMode::FreeFly),
             show_help: self.show_help,
             mode: self.hud_mode,
             master_arm: self.master_arm,
@@ -753,6 +774,9 @@ impl FlightSession {
         }
     }
 }
+
+/// Range at which padlock picks up an unlocked bandit by eye, metres.
+const PADLOCK_VISUAL_RANGE_M: f64 = 10_000.0;
 
 /// Converts simulation animation angles into renderer animation values.
 pub fn to_render_anim(a: &AircraftAnimationState) -> AircraftAnim {

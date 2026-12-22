@@ -14,6 +14,14 @@ const EXTERNAL_DEFAULT_FOV_DEG: f32 = 60.0;
 const MIN_FOV_DEG: f32 = 24.0;
 const MAX_FOV_DEG: f32 = 78.0;
 
+/// Chase boom length and height, metres. The F-16C is 15 m long.
+const CHASE_ARM_M: f64 = 19.0;
+const CHASE_HEIGHT_M: f64 = 3.6;
+/// Rate at which the chase boom swings round to follow the jet's attitude, 1/s.
+const CHASE_SWING_PER_S: f64 = 6.0;
+/// World height the flyby camera tries to fit in the frame around the jet, metres.
+const FLYBY_FRAMED_HEIGHT_M: f64 = 34.0;
+
 /// Active camera view during flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraMode {
@@ -102,8 +110,10 @@ pub struct CameraRig {
     pub chase_orbit_yaw: f32,
     /// Chase orbit pitch offset in radians.
     pub chase_orbit_pitch: f32,
-    /// Smoothed chase camera world position.
-    pub chase_pos_m: DVec3,
+    /// Smoothed chase camera position relative to the jet. Smoothing the
+    /// offset rather than the world position keeps the distance independent
+    /// of airspeed.
+    chase_offset_m: DVec3,
     /// Fixed world position for the current flyby pass.
     flyby_pos_m: DVec3,
     /// True once `flyby_pos_m` has been placed ahead of the jet.
@@ -115,7 +125,7 @@ pub struct CameraRig {
 impl CameraRig {
     /// Initialises the camera rig anchored behind the starting aircraft pose.
     pub fn new(initial_mode: CameraMode, jet_pos: DVec3, jet_fwd: DVec3) -> Self {
-        let chase_pos_m = jet_pos - jet_fwd * 24.0 + DVec3::Y * 5.0;
+        let chase_offset_m = chase_rest_offset(jet_fwd);
         Self {
             mode: initial_mode,
             head_yaw_rad: 0.0,
@@ -124,16 +134,16 @@ impl CameraRig {
             external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
             chase_orbit_yaw: 0.0,
             chase_orbit_pitch: 0.0,
-            chase_pos_m,
-            flyby_pos_m: chase_pos_m,
+            chase_offset_m,
+            flyby_pos_m: jet_pos + chase_offset_m,
             flyby_seeded: false,
             flyby_side: 1.0,
         }
     }
 
     /// Snaps chase/flyby state immediately after an aircraft teleport or reset.
-    pub fn snap_to_jet(&mut self, jet_pos: DVec3, jet_fwd: DVec3) {
-        self.chase_pos_m = jet_pos - jet_fwd * 24.0 + DVec3::Y * 5.0;
+    pub fn snap_to_jet(&mut self, jet_fwd: DVec3) {
+        self.chase_offset_m = chase_rest_offset(jet_fwd);
         self.flyby_seeded = false;
     }
 
@@ -305,25 +315,33 @@ impl CameraRig {
                 let (sy, cy) = (self.chase_orbit_yaw as f64).sin_cos();
                 let (sp, cp) = (self.chase_orbit_pitch as f64).sin_cos();
                 let arm_dir = (-fwd_d * cy + right_d * sy) * cp + up_d * sp;
-                let target_cam = jet_pos + arm_dir * 23.5 + up_d * 4.8;
+                let target_offset = arm_dir * CHASE_ARM_M + up_d * CHASE_HEIGHT_M;
 
-                let lag = 1.0 - (-dt_s * 9.0).exp();
-                self.chase_pos_m += (target_cam - self.chase_pos_m) * lag;
+                // Swing the boom, then restore its length: a straight blend
+                // between two directions would cut the corner through the jet.
+                let lag = 1.0 - (-dt_s * CHASE_SWING_PER_S).exp();
+                let swung = self.chase_offset_m.lerp(target_offset, lag);
+                self.chase_offset_m = swung
+                    .try_normalize()
+                    .map_or(target_offset, |d| d * target_offset.length());
+                let mut cam = jet_pos + self.chase_offset_m;
 
                 // Clamp both camera position and midpoint against terrain so hills never bury the camera.
-                let g_cam = ground_height_m(self.chase_pos_m.x, self.chase_pos_m.z);
-                self.chase_pos_m = clamp_above_terrain(self.chase_pos_m, g_cam, 3.5);
-                let mid = (self.chase_pos_m + jet_pos) * 0.5;
+                cam = clamp_above_terrain(cam, ground_height_m(cam.x, cam.z), 2.5);
+                let mid = (cam + jet_pos) * 0.5;
                 let g_mid = ground_height_m(mid.x, mid.z);
-                if mid.y < g_mid + 2.0 {
-                    self.chase_pos_m.y = self.chase_pos_m.y.max(g_mid + 4.0);
+                if mid.y < g_mid + 1.0 {
+                    cam.y = cam.y.max(g_mid + 4.0);
                 }
 
-                let look_target = jet_pos + fwd_d * 18.0 + up_d * 1.2;
+                // Look ahead of the jet from behind, and straight at it once
+                // the pilot orbits round to the side or front.
+                let look_ahead = 14.0 * (cy * cp).max(0.0);
+                let look_target = jet_pos + fwd_d * look_ahead + up_d * 1.2;
                 let blended_up = (DVec3::Y * 0.65 + up_d * 0.35).normalize();
-                let basis = CameraBasis::look_at(self.chase_pos_m, look_target, blended_up);
+                let basis = CameraBasis::look_at(cam, look_target, blended_up);
                 CameraPose {
-                    pos_m: self.chase_pos_m,
+                    pos_m: cam,
                     basis,
                     vertical_fov_rad: self.external_fov_deg.to_radians(),
                     draw_cockpit: false,
@@ -341,7 +359,7 @@ impl CameraRig {
                 let ahead = (self.flyby_pos_m - jet_pos).dot(travel_dir);
                 // Re-place camera ahead of the jet on entry or once the jet passes > 360 m beyond it.
                 if !self.flyby_seeded || dist > 900.0 || ahead < -360.0 {
-                    let lead_m = (speed * 2.2).clamp(140.0, 480.0);
+                    let lead_m = (speed * 1.8).clamp(32.0, 420.0);
                     let mut side = travel_dir.cross(DVec3::Y);
                     if side.length_squared() < 1e-6 {
                         side = DVec3::X;
@@ -350,17 +368,20 @@ impl CameraRig {
                     }
                     let raw = jet_pos
                         + travel_dir * lead_m
-                        + side * (38.0 * self.flyby_side)
-                        + DVec3::Y * 14.0;
-                    self.flyby_pos_m = clamp_above_terrain(raw, ground_height_m(raw.x, raw.z), 8.0);
+                        + side * ((18.0 + lead_m * 0.03) * self.flyby_side)
+                        + DVec3::Y * (2.0 + lead_m * 0.015);
+                    self.flyby_pos_m = clamp_above_terrain(raw, ground_height_m(raw.x, raw.z), 3.0);
                     self.flyby_side = -self.flyby_side;
                     self.flyby_seeded = true;
                 }
                 let g_fly = ground_height_m(self.flyby_pos_m.x, self.flyby_pos_m.z);
-                self.flyby_pos_m = clamp_above_terrain(self.flyby_pos_m, g_fly, 8.0);
+                self.flyby_pos_m = clamp_above_terrain(self.flyby_pos_m, g_fly, 3.0);
                 let d_now = (jet_pos - self.flyby_pos_m).length();
-                // Subtle telephoto zoom when far, wider when screaming past.
-                let dynamic_fov = (52.0 - ((d_now - 90.0) / 16.0) as f32).clamp(26.0, 56.0);
+                // Zoom like a tracking camera operator so the jet stays a readable
+                // size all the way through the pass; the zoom keys scale it.
+                let framed = 2.0 * (FLYBY_FRAMED_HEIGHT_M * 0.5).atan2(d_now);
+                let zoom = self.external_fov_deg / EXTERNAL_DEFAULT_FOV_DEG;
+                let dynamic_fov = (framed.to_degrees() as f32 * zoom).clamp(3.0, 60.0);
                 let basis = CameraBasis::look_at(self.flyby_pos_m, jet_pos, DVec3::Y);
                 CameraPose {
                     pos_m: self.flyby_pos_m,
@@ -383,6 +404,11 @@ impl CameraRig {
             },
         }
     }
+}
+
+/// Chase boom offset directly behind and above a jet pointing along `jet_fwd`.
+fn chase_rest_offset(jet_fwd: DVec3) -> DVec3 {
+    -jet_fwd * CHASE_ARM_M + DVec3::Y * CHASE_HEIGHT_M
 }
 
 /// Rotates the pilot's view inside the aircraft body frame by `(yaw_rad, pitch_rad)`.
@@ -424,6 +450,15 @@ impl FreeCamera {
             heading_rad: 302f32.to_radians(),
             pitch_rad: -5.5f32.to_radians(),
         }
+    }
+
+    /// Places the camera at `pos_m` looking at `target_m`.
+    pub fn look_from(&mut self, pos_m: DVec3, target_m: DVec3) {
+        let d = target_m - pos_m;
+        self.pos_m = pos_m;
+        self.heading_rad = (d.x.atan2(-d.z) as f32).rem_euclid(std::f32::consts::TAU);
+        self.pitch_rad =
+            (d.y.atan2(d.x.hypot(d.z)) as f32).clamp(-82f32.to_radians(), 82f32.to_radians());
     }
 
     /// Moves and turns the camera using WASD/Arrows/Space/C.
@@ -518,7 +553,7 @@ mod tests {
             0.1,
         );
         assert!(
-            chase.pos_m.y >= 2003.5,
+            chase.pos_m.y >= 2002.5,
             "chase below terrain: {}",
             chase.pos_m.y
         );
@@ -535,11 +570,52 @@ mod tests {
             0.1,
         );
         assert!(
-            flyby.pos_m.y >= 2008.0,
+            flyby.pos_m.y >= 2003.0,
             "flyby below terrain: {}",
             flyby.pos_m.y
         );
         assert!(flyby.pos_m.z < jet.z, "flyby should spawn ahead of jet");
+    }
+
+    #[test]
+    fn chase_distance_does_not_depend_on_airspeed() {
+        let ground = |_: f64, _: f64| 0.0;
+        let settled_distance = |speed_mps: f64| {
+            let mut jet = DVec3::new(0.0, 3000.0, 0.0);
+            let vel = DVec3::NEG_Z * speed_mps;
+            let mut rig = CameraRig::new(CameraMode::Chase, jet, DVec3::NEG_Z);
+            let dt = 1.0 / 60.0;
+            let mut distance = 0.0;
+            for _ in 0..180 {
+                jet += vel * dt;
+                let pose = rig.evaluate(
+                    jet,
+                    vel,
+                    Quat::IDENTITY,
+                    level_basis(),
+                    Vec3::Y,
+                    None,
+                    &ground,
+                    dt,
+                );
+                distance = (pose.pos_m - jet).length();
+            }
+            distance
+        };
+        let parked = settled_distance(0.0);
+        assert!((settled_distance(600.0) - parked).abs() < 0.01);
+        assert!((15.0..25.0).contains(&parked), "distance {parked}");
+    }
+
+    #[test]
+    fn free_camera_faces_the_jet_it_is_placed_near() {
+        let mut cam = FreeCamera::default_start();
+        let from = DVec3::new(10.0, 1020.0, 40.0);
+        let jet = DVec3::new(-30.0, 1000.0, -5.0);
+        cam.look_from(from, jet);
+        let basis = CameraBasis::from_heading_pitch(cam.heading_rad, cam.pitch_rad);
+        let expected = (jet - from).normalize().as_vec3();
+        assert!(Vec3::from(basis.forward).dot(expected) > 0.9999);
     }
 
     #[test]

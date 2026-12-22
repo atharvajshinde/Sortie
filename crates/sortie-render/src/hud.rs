@@ -138,6 +138,9 @@ pub struct HudState {
     pub vertical_fov_rad: f32,
     /// Active camera mode label (e.g. `"COCKPIT"`, `"CHASE"`, `"FLYBY"`).
     pub camera_label: &'static str,
+    /// Draw the flight symbology. Off for cameras that do not look along the
+    /// jet's nose, where the pitch ladder and boresight would be meaningless.
+    pub show_symbology: bool,
     /// Show compact flight-controls legend at bottom right.
     pub show_help: bool,
     /// Active F-16 HUD mode (`NAV`, `EEGS`, `SRM`).
@@ -181,6 +184,7 @@ impl Default for HudState {
             crashed: false,
             vertical_fov_rad: 60f32.to_radians(),
             camera_label: "CHASE",
+            show_symbology: true,
             show_help: false,
             mode: HudMode::Nav,
             master_arm: true,
@@ -236,6 +240,15 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let small = (12.0 * s).round();
     let lw = (2.0 * s).max(1.5);
     let bounds = [16.0, 16.0, w - 16.0, ht - 16.0];
+
+    if !h.show_symbology {
+        if h.crashed {
+            draw_crash_notice(overlay, w, ht, s);
+        }
+        draw_systems_panel(overlay, w, ht, h);
+        draw_help_box(overlay, width, height, h.show_help);
+        return;
+    }
 
     // 1. Boresight gun cross at screen centre.
     draw_gun_cross(overlay, cx, cy, 3.0 * s, 10.0 * s);
@@ -461,14 +474,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let warn = (22.0 * s).round();
     let wy = cy + 84.0 * s;
     if h.crashed {
-        draw_notice(
-            overlay,
-            w,
-            ht,
-            s,
-            "Crashed",
-            "Press R to restart airborne or T for the runway.",
-        );
+        draw_crash_notice(overlay, w, ht, s);
     } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
     } else if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
@@ -480,6 +486,17 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     // 9. External-view readouts in the neutral UI theme.
     draw_systems_panel(overlay, w, ht, h);
     draw_help_box(overlay, width, height, h.show_help);
+}
+
+fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, s: f32) {
+    draw_notice(
+        overlay,
+        w,
+        ht,
+        s,
+        "Crashed",
+        "Press R to restart airborne or T for the runway.",
+    );
 }
 
 /// Heading tape: ticks every 5 degrees across +-25 degrees, labels every 10

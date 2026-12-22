@@ -447,6 +447,11 @@ Design in `docs/reference-notes/network.md`.
   cloud tops, runway paint and snow as much as real light sources, and reads as haze. A float target
   needs `EXT_color_buffer_float`, which is outside the GLES 3.0 subset. The sun glow is already in the
   sky shader (D-153) and the afterburner is emissive, so bloom would add cost and mostly glow.
+- **D-163: External cameras hold the jet's framing.** The chase camera smooths its offset from the jet, not its
+  world position, so the distance no longer grows with airspeed (at 215 m/s the old lag doubled it). The
+  flyby camera zooms to keep the jet a constant size through the pass. The free camera starts beside the
+  jet, looking at it. Padlock falls back to the nearest live bandit within 10 km. Flyby and free views
+  hide the flight symbology, which only makes sense when looking along the nose.
 
 ## Dependencies
 

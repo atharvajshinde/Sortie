@@ -188,6 +188,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         None => FreeCamera::default_start(),
     };
     let mut free_cam = start_cam();
+    if opts.view.is_none()
+        && !opts.free_fly
+        && let Some(fl) = &flight
+    {
+        fl.place_free_camera(&mut free_cam);
+    }
     let mut free_cam_override = opts.free_fly;
     let mut frame: u64 = 0;
     let mut previous_start: Option<Instant> = None;
@@ -337,8 +343,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     fl.camera.apply_input(&actions, dt_s);
                     if fl.camera.mode == CameraMode::FreeFly && prev_cam_mode != CameraMode::FreeFly
                     {
-                        free_cam.pos_m =
-                            fl.world.player().state.render_pos_m() + DVec3::new(0.0, 25.0, 60.0);
+                        fl.place_free_camera(&mut free_cam);
                     }
                     if actions.just_pressed(ButtonAction::ToggleFbw) {
                         fl.inputs.fbw_mode = match fl.inputs.fbw_mode {
