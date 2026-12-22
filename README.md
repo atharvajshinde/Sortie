@@ -20,7 +20,7 @@
 
 <sub>The opening airshow, drawn by the game. Every picture here is a screenshot on High unless it says otherwise.</sub>
 
-[Install](#install) · [First flight](#first-flight) · [Controls](#controls) · [Proof](#proof) · [Roadmap](PLAN.md)
+[Install](#install) · [First flight](#first-flight) · [Online](#play-online) · [Controls](#controls) · [Proof](#proof) · [Roadmap](PLAN.md)
 
 </div>
 
@@ -34,11 +34,12 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but their gear does not move yet |
-| **Cockpit** with HUD, radar, stores and radar-warning displays | Multiplayer: not started |
+| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but the F-15C's gear does not move and the F/A-18C has none |
+| **Cockpit** with HUD, radar, stores and radar-warning displays | Online play in the other two jets, or with bombs |
 | **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
-| **Two missions** in Lua, a training flight and an intercept, plus free flight | A campaign, and more maps |
-| **Hangar** with four loadouts and moving parts | Ready-made downloads: you build it yourself for now |
+| **14 missions**: six training flights and eight fights over two maps, plus free flight | A campaign |
+| **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
+| **Hangar** with four loadouts and moving parts | A first release to download: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 
 ## Pictures
@@ -148,7 +149,18 @@ cargo run --release -p sortie-app
 SDL only includes the display and sound systems whose development packages are installed. If there is no window or no
 sound, check the list above and build again.
 
+To install it with a menu entry instead:
+
+| System | How |
+|---|---|
+| Arch | Copy [`packaging/PKGBUILD`](packaging/PKGBUILD) into an empty folder and run `makepkg -si` there |
+| Debian, Ubuntu, Raspberry Pi OS | `packaging/package.sh deb`, then `sudo apt install ./target/dist/sortie_*.deb` |
+| Any other | `packaging/package.sh` makes an archive in `target/dist/` that runs from any folder |
+
 ## First flight
+
+**First flight** starts in the air and teaches turning, climbing and pulling G. **Training sortie** adds the take-off and
+the landing:
 
 1. Choose **Fly**, then **Training sortie**. You start on runway 34.
 2. Hold `Shift` for full throttle. Above 75% the afterburner lights.
@@ -157,6 +169,25 @@ sound, check the list above and build again.
 5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
 
 Press `H` in flight for key hints. `R` starts again in the air and `T` on the runway.
+
+The other training flights cover the cannon, missiles, defence and bombs. The fights run from a pair of bandits to an
+ace, a convoy and a depot at dawn. Nobody has yet tried by hand how hard they are.
+
+## Play online
+
+Choose **Online** in the main menu.
+
+- **Host a game** sets the map, time of day, rules and number of computer pilots. You fly in it yourself.
+- Games on your own network appear in the list. For any other, choose to join by address.
+- Over the internet the host's router must let UDP port 47600 through to the host's computer.
+- Everybody flies the F-16C with the cannon and two AIM-9Ms, and starts in the air.
+- Everybody needs the same version of Sortie.
+
+A computer without a screen can host too. `sortie-server --help` lists the rules it takes:
+
+```sh
+cargo run --release -p sortie-net --bin sortie-server
+```
 
 ## Controls
 
@@ -170,6 +201,7 @@ Press `H` in flight for key hints. `R` starts again in the air and `T` on the ru
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
 | Mouse | Fly to the white circle | Click | Fire the cannon |
 | `L` | Auto look on, off | `Esc` | Pause |
+| `U` | Online: scores, while held | `Y` | Online: write to the others |
 
 You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
@@ -195,23 +227,34 @@ repeat. Music gets quieter while a warning or missile tone sounds. A track can b
 
 ## Proof
 
-### Does it fly like an F-16?
+### Do they fly like the real jets?
 
-An automated test flies the simulated jet and compares it with published figures. Results from 22 December 2026, clean
-jet at sea level unless noted:
+An automated test flies each simulated jet at combat weight and compares it with a target. Results from 22 December 2026,
+at sea level unless noted. The target is in brackets:
 
-| | Sortie | Target | Difference |
+| | F-16C | F-15C | F/A-18C |
 |---|---|---|---|
-| Top speed | 408.8 m/s (Mach 1.20) | 408 m/s | +0.2% |
-| Top speed at 12 km | 593.2 m/s (Mach 2.01) | 590 m/s | +0.5% |
-| Climb rate | 260.9 m/s | 255 m/s | +2.3% |
-| Stall speed | 66.8 m/s (130 knots) | 66 m/s | +1.2% |
-| Take-off roll | 443 m | 520 m | -15% |
-| Sustained turn | 13.4 degrees/s | 21 to 22 degrees/s | **about -38%** |
+| Top speed | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) |
+| Top speed at 12 km | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) |
+| Climb rate | 267 m/s (255) | 255 m/s (254) | 223 m/s (228) |
+| Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) |
+| Take-off roll | 457 m (520) | 296 m (275) | 381 m (430*) |
+| Sustained turn at Mach 0.85 | 16.7 degrees/s | 17.0 degrees/s | 13.1 degrees/s |
 
-- The test allows 5% on speed, climb and stall, and 15% on take-off. The turn rate only has to be plausible, and it is
-  clearly too low today.
-- Sources and estimates are listed in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md).
+- Targets with a * are estimates or come from our own lift curve. The others are published figures.
+- The test allows 5% on speed, climb and stall, and 15% on the take-off roll.
+- Sources are in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md).
+
+### Online play on a bad connection
+
+Ten simulated players and 22 computer pilots fought for ten minutes with 40 ms of delay each way and 2% of the traffic
+lost, on a simulated network:
+
+| Measure | Result |
+|---|---|
+| Error in where you see another jet within 10 km, 99% of the time | under 0.05 m |
+| Updates that had to correct your own jet | 0.6% |
+| Traffic for each player | 229 kbit/s down, 55 kbit/s up |
 
 ### Frame cost
 
@@ -228,7 +271,7 @@ Time to draw one frame at 1280 x 720. 60 fps allows 16.7 ms.
 - Measured on 22 December 2026, before the larger map and the detailed airbase were merged. On llvmpipe the map added
   about 5%, and the airbase about 17% in the runway view. Neither has been measured on a graphics chip.
 
-> **Not measured yet:** Raspberry Pi, Steam Deck and older Intel graphics. Every measurement so far is in
+> **Not measured yet:** Raspberry Pi, Steam Deck and older Intel graphics, and online play between two real computers. Every measurement so far is in
 > [`docs/perf-log.md`](docs/perf-log.md).
 
 ## Development
@@ -260,9 +303,11 @@ changes.
 | `crates/sortie-input` | Devices, bindings and calibration |
 | `crates/sortie-audio` | Synthesised sound and the music player |
 | `crates/sortie-script` | Lua missions |
+| `crates/sortie-net` | Online play and the server without a window |
 | `crates/sortie-tools` | Baking, validation, screenshots and golden images |
 | `crates/sortie-app` | The game binary |
 | `data/` | Shaders, aircraft, terrain, fonts and missions |
+| `packaging/` | Archive, `.deb`, AppImage, Flatpak and Arch package |
 | `docs/` | Decisions, art bible, performance log, reference notes |
 
 </details>

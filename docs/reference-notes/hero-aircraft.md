@@ -104,7 +104,7 @@ roll 15%). Entries marked * are estimates or come from our own lift curve, not f
 | Top speed at 12 km, m/s | 580 of 590 | 737 of 737 | 531 of 531 |
 | Climb at sea level, m/s | 267 of 255 | 255 of 254 | 223 of 228 |
 | Clean stall, m/s | 59.9 of 62.2 | 57.5 of 59.4* | 65.4 of 67.6* |
-| Take-off roll, m | 457 of 520 | 301 of 275 | 381 of 430* |
+| Take-off roll, m | 457 of 520 | 296 of 275 | 381 of 430* |
 | Sustained turn at Mach 0.85, deg/s | 16.7 | 17.0 | 13.1 |
 
 Sources for the new jets: F/A-18 aerodynamic fits, Chakraborty, Seiler and Balas (AIAA 2009),
