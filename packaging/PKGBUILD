@@ -29,7 +29,9 @@ prepare() {
 
 build() {
     cd sortie
-    export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$srcdir=/build"
+    export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$srcdir=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    export CFLAGS="$CFLAGS -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    export CXXFLAGS="$CXXFLAGS -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
     cargo build --release --frozen -p sortie-app -p sortie-net
 }
 

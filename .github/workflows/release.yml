@@ -43,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake desktop-file-utils file flatpak flatpak-builder zstd \
+            cmake desktop-file-utils file flatpak zstd \
             libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxfixes-dev libxss-dev libwayland-dev wayland-protocols \

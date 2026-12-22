@@ -6,12 +6,14 @@
 # release workflow therefore builds on an old Ubuntu. The same commit and tools
 # give the same archive: dates come from the commit, paths are left out.
 #
-# appimage needs `appimagetool` in PATH, flatpak needs `flatpak-builder`.
+# appimage needs `appimagetool` in PATH, flatpak needs the freedesktop
+# runtime and SDK, version 25.08.
 set -euo pipefail
 cd "$(dirname "$(dirname "$(readlink -f "$0")")")"
 [[ $# -gt 0 ]] || set -- archive
 
 id=io.github.atharvajshinde.Sortie
+flatpak_runtime=25.08
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 name=sortie-$version-linux-$arch
@@ -99,8 +101,16 @@ make_appimage() {
 }
 
 make_flatpak() {
-    flatpak-builder --force-clean --disable-rofiles-fuse --repo="$work/repo" "$work/flatpak" "packaging/$id.yml"
-    flatpak build-bundle "$work/repo" "$dist/$name.flatpak" "$id"
+    local dir=$work/flatpak
+    rm -rf "$dir" "$work/repo"
+    flatpak build-init "$dir" "$id" org.freedesktop.Sdk org.freedesktop.Platform "$flatpak_runtime"
+    cp -r "$stage"/usr/* "$dir/files/"
+    # All devices, because joysticks and throttles are more than the graphics chip.
+    flatpak build-finish "$dir" --command=sortie --socket=wayland --socket=fallback-x11 --share=ipc \
+        --socket=pulseaudio --share=network --device=all
+    flatpak build-export "$work/repo" "$dir"
+    flatpak build-bundle "$work/repo" "$dist/$name.flatpak" "$id" \
+        --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 }
 
 for kind in "$@"; do
