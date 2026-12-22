@@ -288,7 +288,8 @@ class Texels:
         return self._cache[key]
 
 
-def paint(m, src, uniq, scale, size, others, preview, log, font):
+def sample(uniq, scale, size):
+    """Finds the place on the airframe of every texel in the atlas."""
     p = np.concatenate([q.p for q in uniq])
     n = np.concatenate([q.n for q in uniq])
     uv = np.concatenate([q.uv for q in uniq])
@@ -307,16 +308,127 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     tx.n = np.einsum("ij,ijk->ik", cw, n[own])
     tx.n /= np.maximum(np.linalg.norm(tx.n, axis=1, keepdims=True), 1e-9)
     px = 1.0 / (dens[own] * scale * size)  # metres per texel
-    tpm = scale * size
-    log(f"{len(own)} texels painted at {tpm:.0f} per metre")
-    N = len(own)
+    return tx, own, w, px, mask, names, (p, n, uv, edge)
 
-    col = np.zeros((N, 3), np.float32)
-    rough, metal, wear = np.zeros(N, np.float32), np.zeros(N, np.float32), np.zeros(N, np.float32)
+
+def base_colours(tx, names):
+    col = np.zeros((len(tx.mat), 3), np.float32)
+    rough, metal, wear = np.zeros(len(tx.mat), np.float32), np.zeros(len(tx.mat), np.float32), np.zeros(len(tx.mat), np.float32)
     for i, nm in enumerate(names):
         s = tx.mat == i
         c, r, k, e = SURF.get(nm, (MID, 0.58, 0.0, 0.25))
         col[s], rough[s], metal[s], wear[s] = lin(c), r, k, e
+    return col, rough, metal, wear
+
+
+def panel_lines(tx, plan, px):
+    """How much of each texel is panel line, and how much rivet."""
+    P, Nn = tx.p, tx.n
+    line, rivet = np.zeros(len(tx.p), np.float32), np.zeros(len(tx.p), np.float32)
+    views = {"side": (2, 1, lambda: np.abs(Nn[:, 0]) > 0.42), "top": (0, 2, lambda: Nn[:, 1] > 0.55), "bottom": (0, 2, lambda: Nn[:, 1] < -0.55), "both": (0, 2, lambda: np.abs(Nn[:, 1]) > 0.5)}
+    for view, classes, segs, half, riv in plan:
+        a, b, ok = views[view]
+        sel = np.nonzero(tx.any(*classes) & ok())[0]
+        q = P[sel][:, [a, b]]
+        # Stretch of the projection where the surface turns away.
+        third = 3 - a - b
+        lean = np.maximum(np.abs(Nn[sel, third]), 0.35)
+        for (a0, b0), (a1, b1) in segs:
+            d = np.array([a1 - a0, b1 - b0])
+            L = np.linalg.norm(d)
+            d = d / L
+            r = q - (a0, b0)
+            al = r @ d
+            near = (al > -0.03) & (al < L + 0.03)
+            ac = np.abs(r @ np.array([-d[1], d[0]]))
+            near &= ac < 0.05
+            i = np.nonzero(near)[0]
+            if not len(i):
+                continue
+            g = sel[i]
+            over = np.maximum(np.maximum(-al[i], al[i] - L), 0)
+            # Distance along the surface, not the projection.
+            grad = Nn[g][:, [a, b]] @ np.array([-d[1], d[0]])
+            dist = np.hypot(ac[i] * np.sqrt(1 + (grad / lean[i]) ** 2), over)
+            t = px[g]
+            cov = np.clip((half + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 3.2 * half / t)
+            line[g] = np.maximum(line[g], cov)
+            if riv:
+                pitch = 0.045
+                e = np.hypot(dist - 0.020, (al[i] / pitch - np.round(al[i] / pitch)) * pitch)
+                rv = np.clip((0.0028 + t * 0.5 - e) / t, 0, 1) * np.minimum(1, (0.0056 / t) ** 1.0) * (over <= 0)
+                rivet[g] = np.maximum(rivet[g], rv)
+    return line, rivet
+
+
+def edge_lines(line, p, edge, own, w, px):
+    """Adds the edges of moving panels and doors to `line`."""
+    tri = p[own]
+    for k in range(3):
+        i = np.nonzero(edge[own, k])[0]
+        a, b, c = tri[i, k], tri[i, (k + 1) % 3], tri[i, (k + 2) % 3]
+        ab = b - a
+        hgt = np.linalg.norm(np.cross(ab, c - a), axis=1) / np.maximum(np.linalg.norm(ab, axis=1), 1e-9)
+        dist = np.maximum(w[i, (k + 2) % 3], 0) * hgt
+        t = px[i]
+        line[i] = np.maximum(line[i], np.clip((0.0030 + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 0.0070 / t))
+
+
+def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, flush):
+    """Normals and occlusion, then the four pictures of the atlas."""
+    # --- Normal map -------------------------------------------------------
+    dn = detail_normals(m, tx, own, p, uv, n, skin)
+    hm = np.zeros((size, size), np.float32)
+    hm[mask] = H
+    hf = ak.bleed(hm[..., None], mask, 3)[..., 0]
+    gx = (np.roll(hf, -1, 1) - np.roll(hf, 1, 1))[mask] / (2 * px)
+    gy = (np.roll(hf, -1, 0) - np.roll(hf, 1, 0))[mask] / (2 * px)
+    ts = dn + np.stack([-gx, gy, np.zeros(len(own))], 1) * 1.5
+    ts /= np.linalg.norm(ts, axis=1, keepdims=True)
+    log("normals written")
+
+    # --- Occlusion --------------------------------------------------------
+    import f16c_external as fx
+
+    ao_size = 512 if preview else 1024
+    rest = np.concatenate([fx.rest_points(m, q) for q in uniq])
+    glassless = [o for o, q in zip(others, [q for q in m.pieces if q.source is not None]) if not q.glass]
+    ao = ak.bake_ao(rest, uv, np.concatenate(glassless), ao_size, 24 if preview else 96, 1.6)
+    ao_full = np.asarray(Image.fromarray(ao).resize((size, size), Image.BILINEAR))
+    occ = np.clip(ao_full[mask], 0, 1)
+    # Moving parts must not carry shadows from one pose into another.
+    free = np.concatenate([np.full(len(q.p), q.node.startswith(("flaperon", "lef", "stab", "rudder", "gear_door"))) for q in uniq])[own]
+    occ = np.where(free & skin, 0.75 + 0.25 * occ, occ)
+    occ = np.where(flush, np.maximum(occ, 0.82), occ)
+    log("occlusion baked")
+
+    def full(v, default=None):
+        img = np.zeros((size, size, v.shape[1]), np.float32)
+        img[mask] = v
+        return ak.bleed(img, mask, 12)
+
+    def half(img, k):
+        h = img.shape[0] // k
+        return img.reshape(h, k, h, k, -1).mean((1, 3))
+
+    k = size // (size // 2)
+    alb = full(np.clip(col, 0, 1))
+    orm = half(full(np.stack([occ, np.clip(rough, 0, 1), np.clip(metal, 0, 1)], 1)), k)
+    nm = half(full(ts.astype(np.float32)), k)
+    nm /= np.linalg.norm(nm, axis=2, keepdims=True)
+    # Potato has no occlusion or metal response, so both go into the colour.
+    pot = half(full(np.clip(col * (0.30 + 0.70 * occ)[:, None] * (1 - 0.25 * metal)[:, None], 0, 1)), k)
+    u8 = lambda a: np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)  # noqa: E731
+    return {"albedo": u8(linear_to_srgb(alb)), "orm": u8(orm), "normal": u8(nm * 0.5 + 0.5), "potato": u8(linear_to_srgb(pot))}
+
+
+def paint(m, src, uniq, scale, size, others, preview, log, font):
+    tx, own, w, px, mask, names, (p, n, uv, edge) = sample(uniq, scale, size)
+    tpm = scale * size
+    log(f"{len(own)} texels painted at {tpm:.0f} per metre")
+    N = len(own)
+
+    col, rough, metal, wear = base_colours(tx, names)
     H = np.zeros(N, np.float32)  # height in metres
     P, Nn = tx.p, tx.n
     noise = lambda f, seed=0: ak.value_noise(P * f, seed).astype(np.float32)  # noqa: E731
@@ -351,50 +463,8 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     del under
 
     # --- Panel lines and rivets ------------------------------------------
-    line, rivet = np.zeros(N, np.float32), np.zeros(N, np.float32)
-    views = {"side": (2, 1, lambda: np.abs(Nn[:, 0]) > 0.42), "top": (0, 2, lambda: Nn[:, 1] > 0.55), "bottom": (0, 2, lambda: Nn[:, 1] < -0.55), "both": (0, 2, lambda: np.abs(Nn[:, 1]) > 0.5)}
-    for view, classes, segs, half, riv in panel_plan():
-        a, b, ok = views[view]
-        sel = np.nonzero(tx.any(*classes) & ok())[0]
-        q = P[sel][:, [a, b]]
-        # Stretch of the projection where the surface turns away.
-        third = 3 - a - b
-        lean = np.maximum(np.abs(Nn[sel, third]), 0.35)
-        for (a0, b0), (a1, b1) in segs:
-            d = np.array([a1 - a0, b1 - b0])
-            L = np.linalg.norm(d)
-            d = d / L
-            r = q - (a0, b0)
-            al = r @ d
-            near = (al > -0.03) & (al < L + 0.03)
-            ac = np.abs(r @ np.array([-d[1], d[0]]))
-            near &= ac < 0.05
-            i = np.nonzero(near)[0]
-            if not len(i):
-                continue
-            g = sel[i]
-            over = np.maximum(np.maximum(-al[i], al[i] - L), 0)
-            # Distance along the surface, not the projection.
-            grad = Nn[g][:, [a, b]] @ np.array([-d[1], d[0]])
-            dist = np.hypot(ac[i] * np.sqrt(1 + (grad / lean[i]) ** 2), over)
-            t = px[g]
-            cov = np.clip((half + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 3.2 * half / t)
-            line[g] = np.maximum(line[g], cov)
-            if riv:
-                pitch = 0.045
-                e = np.hypot(dist - 0.020, (al[i] / pitch - np.round(al[i] / pitch)) * pitch)
-                rv = np.clip((0.0028 + t * 0.5 - e) / t, 0, 1) * np.minimum(1, (0.0056 / t) ** 1.0) * (over <= 0)
-                rivet[g] = np.maximum(rivet[g], rv)
-    # Edges of moving panels and doors.
-    tri = p[own]
-    for k in range(3):
-        i = np.nonzero(edge[own, k])[0]
-        a, b, c = tri[i, k], tri[i, (k + 1) % 3], tri[i, (k + 2) % 3]
-        ab = b - a
-        hgt = np.linalg.norm(np.cross(ab, c - a), axis=1) / np.maximum(np.linalg.norm(ab, axis=1), 1e-9)
-        dist = np.maximum(w[i, (k + 2) % 3], 0) * hgt
-        t = px[i]
-        line[i] = np.maximum(line[i], np.clip((0.0030 + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 0.0070 / t))
+    line, rivet = panel_lines(tx, panel_plan(), px)
+    edge_lines(line, p, edge, own, w, px)
     # Radome joint and lightning diverter strips.
     s = np.nonzero(fus)[0]
     d = np.abs(z[s] - 6.62)
@@ -474,52 +544,9 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     rough = np.clip(rough + 0.2 * seam, 0.06, 1)
     log("colour painted")
 
-    # --- Normal map -------------------------------------------------------
-    dn = detail_normals(m, tx, own, p, uv, n, skin)
-    hm = np.zeros((size, size), np.float32)
-    hm[mask] = H
-    hf = ak.bleed(hm[..., None], mask, 3)[..., 0]
-    gx = (np.roll(hf, -1, 1) - np.roll(hf, 1, 1))[mask] / (2 * px)
-    gy = (np.roll(hf, -1, 0) - np.roll(hf, 1, 0))[mask] / (2 * px)
-    ts = dn + np.stack([-gx, gy, np.zeros(N)], 1) * 1.5
-    ts /= np.linalg.norm(ts, axis=1, keepdims=True)
-    log("normals written")
-
-    # --- Occlusion --------------------------------------------------------
-    import f16c_external as fx
-
-    ao_size = 512 if preview else 1024
-    rest = np.concatenate([fx.rest_points(m, q) for q in uniq])
-    glassless = [o for o, q in zip(others, [q for q in m.pieces if q.source is not None]) if not q.glass]
-    ao = ak.bake_ao(rest, uv, np.concatenate(glassless), ao_size, 24 if preview else 96, 1.6)
-    ao_full = np.asarray(Image.fromarray(ao).resize((size, size), Image.BILINEAR))
-    occ = np.clip(ao_full[mask], 0, 1)
-    # Moving parts must not carry shadows from one pose into another.
-    free = np.concatenate([np.full(len(q.p), q.node.startswith(("flaperon", "lef", "stab", "rudder", "gear_door"))) for q in uniq])[own]
-    occ = np.where(free & skin, 0.75 + 0.25 * occ, occ)
-    # The rear shells cross at a grazing angle; no crevice shadow along that line.
     flush = tx.any("fus", "aft") & (z < -3.2) & (Nn[:, 1] > -0.2)
-    occ = np.where(flush, np.maximum(occ, 0.82), occ)
-    log("occlusion baked")
-
-    def full(v, default=None):
-        img = np.zeros((size, size, v.shape[1]), np.float32)
-        img[mask] = v
-        return ak.bleed(img, mask, 12)
-
-    def half(img, k):
-        h = img.shape[0] // k
-        return img.reshape(h, k, h, k, -1).mean((1, 3))
-
-    k = size // (size // 2)
-    alb = full(np.clip(col, 0, 1))
-    orm = half(full(np.stack([occ, np.clip(rough, 0, 1), np.clip(metal, 0, 1)], 1)), k)
-    nm = half(full(ts.astype(np.float32)), k)
-    nm /= np.linalg.norm(nm, axis=2, keepdims=True)
-    # Potato has no occlusion or metal response, so both go into the colour.
-    pot = half(full(np.clip(col * (0.30 + 0.70 * occ)[:, None] * (1 - 0.25 * metal)[:, None], 0, 1)), k)
-    u8 = lambda a: np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)  # noqa: E731
-    return {"albedo": u8(linear_to_srgb(alb)), "orm": u8(orm), "normal": u8(nm * 0.5 + 0.5), "potato": u8(linear_to_srgb(pot))}
+    # The rear shells cross at a grazing angle; no crevice shadow along that line.
+    return finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, flush)
 
 
 def polar(P, c, axis):

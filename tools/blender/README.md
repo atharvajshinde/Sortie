@@ -18,6 +18,14 @@ and validating sourced **CC0 / CC-BY** aircraft and cockpit models
     `pedals`, `canopy`), clean `[0, 1]²` UV-mapped display quads (`hud_combiner`,
     `mfd_L`, `mfd_R`, `rwr`, `ded`), and `eye_point_cockpit` empty.
 
+## The jets' exteriors
+
+`f16c_external.py` and `twin_jets_external.py` build the three exteriors that ship, from the CC0 models by mgg8 listed in
+`assets/CREDITS.md`. Those files are downloaded by hand into `assets/raw/<id>/mgg8/source/`. Textures are painted by
+`f16c_paint.py` and `twin_jets_paint.py`. `build_all.sh` runs everything and bakes the result into `data/aircraft/`.
+
+`preprocess_aircraft.py` is the older way, for finished models from elsewhere. No shipped jet uses it now.
+
 ## Scripts
 
 ```bash

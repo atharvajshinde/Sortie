@@ -643,8 +643,18 @@ flying itself or straight on:
 | Mission 14 | Chase | 71 | 142,902 | 57.5 MB |
 | Dogfight demo over the airbase | Padlock | 84 | **156,057** | 49.5 MB |
 
-The dogfight demo goes 4% over the limit of 150,000 triangles for some frames. That is terrain and cockpit, not jets. The cockpits of
-the F-15C and F/A-18C have about 7,000 triangles more than the F-16C's with its pilot, so they go further over; not measured.
+The dogfight demo goes 4% over the limit of 150,000 triangles for some frames. That is terrain and cockpit, not jets.
+
+After the new F-15C and F/A-18C models, the 80 m rule for the full model (D-439) and the lighter shared cockpit:
+
+| Flight | View | F-16C | F-15C | F/A-18C |
+|---|---|---|---|---|
+| Mission 08 | Cockpit; chase for the last two | 146,094 | 135,084 | 134,198 |
+| Mission 11 | Cockpit | 149,876 | 148,898 | 148,955 |
+| Mission 14 | Chase | 133,126 | not measured | not measured |
+| Dogfight demo over the airbase | Padlock | **156,057** | **156,450** | **156,524** |
+
+Draws stayed at 85 or fewer. Before the last two changes the demo reached 166,466 with the F/A-18C.
 
 ## Memory over ten minutes (2026-12-22)
 

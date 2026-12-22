@@ -1,64 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end offline Blender 5.x asset build for Sortie's three hero fighters
-# (F-16C, F-15C, F/A-18C): external LOD0-LOD3 + 3D cockpits + budget check + gallery.
+# Builds the exteriors and cockpits of the three jets in Blender 5 and bakes them into data/aircraft/.
+#
+# First download the three CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
+#   cargo build --release -p sortie-tools
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+RAW=assets/raw
+PARTS="$RAW/shared"
+script() { blender --background --python-exit-code 3 --python "tools/blender/$1" -- "${@:2}"; }
 
 python3 tools/blender/fetch_assets.py
 
-declare -A SOURCES=(
-  [f16c]="assets/raw/f16c/source_manilov_f16.glb"
-  [f15c]="assets/raw/f15c/source_manilov_f15.glb"
-  [fa18c]="assets/raw/fa18c/source_manilov_f18.glb"
-)
-
 for id in f16c f15c fa18c; do
-  echo "=== Building $id external + cockpit ==="
-  blender --background --python tools/blender/preprocess_aircraft.py -- \
-    --input "${SOURCES[$id]}" \
-    --spec tools/blender/aircraft_specs.json \
-    --aircraft "$id" \
-    --out-dir "assets/prepared/$id" \
-    --tier both --split-surfaces --generate-preview-lods
-
+  echo "=== $id ==="
+  out="assets/prepared/$id"
+  source="$RAW/$id/mgg8/source"
+  mkdir -p "$out"
   if [[ "$id" == f16c ]]; then
-    # The F-16C cockpit is modelled by script and uses no downloaded parts.
-    blender --background --python-exit-code 3 --python tools/blender/cockpit_f16c.py -- \
-      --out-dir "assets/prepared/$id" --tier both
-    blender --background --python-exit-code 3 --python tools/blender/pilot_f16c.py -- \
-      --out-dir "assets/prepared/$id" --tier both
+    script cockpit_f16c.py --out-dir "$out" --tier both
+    script pilot_f16c.py --out-dir "$out" --tier both
+    cp "$out"/f16c_pilot_{high,potato}.glb data/aircraft/f16c/
   else
-    blender --background --python tools/blender/preprocess_cockpit.py -- \
-      --aircraft "$id" \
-      --seat assets/raw/shared/ejection_seat_lm.glb \
-      --stick assets/raw/shared/stick_pquijano.glb \
-      --throttle assets/raw/shared/throttle_fa18.glb \
-      --avionics assets/raw/shared/avionics_tonywony.glb \
-      --out-dir "assets/prepared/$id" \
-      --tier both
+    script preprocess_cockpit.py --aircraft "$id" --out-dir "$out" --tier both \
+      --seat "$PARTS/ejection_seat_lm.glb" --stick "$PARTS/stick_pquijano.glb" \
+      --throttle "$PARTS/throttle_fa18.glb" --avionics "$PARTS/avionics_tonywony.glb"
   fi
+  for tier in high potato; do
+    target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit
+  done
 
-  python3 tools/blender/verify_glb_budget.py \
-    --spec tools/blender/aircraft_specs.json \
-    --aircraft "$id" \
-    --dir "assets/prepared/$id"
-
-  blender --background --python tools/blender/render_turntable.py -- \
-    --input "assets/prepared/$id/${id}_high_lod0.glb" \
-    --out "docs/aircraft-gallery/${id}_high_lod0.png" \
-    --label "${id^^} High LOD0 (manilov.ap, CC-BY 4.0)"
-
-  blender --background --python tools/blender/render_turntable.py -- \
-    --input "assets/prepared/$id/${id}_potato_lod1.glb" \
-    --out "docs/aircraft-gallery/${id}_potato_lod1.png" \
-    --label "${id^^} Potato LOD1 (manilov.ap, CC-BY 4.0)"
-
-  blender --background --python tools/blender/render_turntable.py -- \
-    --mode cockpit \
-    --input "assets/prepared/$id/${id}_cockpit_high.glb" \
-    --out "docs/aircraft-gallery/${id}_cockpit_high.png" \
-    --label "${id^^} 3D Cockpit High (CC-BY 4.0)"
+  # The exteriors borrow the F-16C's baked cockpit, so it comes first.
+  if [[ "$id" == f16c ]]; then
+    script f16c_external.py --input "$source/general-dynamics-f-16-fighting-falcon.glb" \
+      --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
+  else
+    # Blender cannot read the compression of these two downloads.
+    download=("$source"/mcdonnell-douglas-*.glb)
+    python3 tools/blender/unpack_glb.py "${download[0]}" "$source/unpacked.glb"
+    script twin_jets_external.py --jet "$id" --input "$source/unpacked.glb" \
+      --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
+  fi
+  for tier in high potato; do
+    target/release/sortie-tools bake "$out/${id}_${tier}_master.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier"
+    target/release/sortie-tools jet-views --check-lods --aircraft "$id" --tier "$tier"
+  done
 done

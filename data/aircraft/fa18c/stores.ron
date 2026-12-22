@@ -1,15 +1,15 @@
 // External stores of the F/A-18C (docs/weapons-plan.md). Positions are in the
-// model's axes, metres: +X port, +Y up, +Z nose, measured on the skin of the model: its
-// own `hardpoint_*` empties are rough and lie inside it.
+// model's axes, metres: +X port, +Y up, +Z nose. `hardpoints` must equal the
+// `hardpoint_*` empties of the aircraft model; a test compares them.
 StoresSpec(
-    pair_pos_m: (5.85, -0.2, -1.4),
+    pair_pos_m: (5.86, -0.085, -0.98),
     pair_in_model: true,
     hardpoints: [
-        (id: 1, pos_m: (5.85, -0.2, -1.4)),
-        (id: 2, pos_m: (3.886, -0.36, -1.024)),
-        (id: 5, pos_m: (0.0, -1.25, -0.7)),
-        (id: 8, pos_m: (-3.886, -0.36, -1.024)),
-        (id: 9, pos_m: (-5.85, -0.2, -1.4)),
+        (id: 1, pos_m: (5.86, -0.085, -0.98)),
+        (id: 2, pos_m: (3.42, -0.36, -1.06)),
+        (id: 5, pos_m: (0.0, -0.87, -0.7)),
+        (id: 8, pos_m: (-3.42, -0.36, -1.06)),
+        (id: 9, pos_m: (-5.86, -0.085, -0.98)),
     ],
     // `drag_area_m2` is drag coefficient times area, carried, below Mach 0.85.
     // The first pair of AIM-9Ms adds none: the airframe's own drag table has it.

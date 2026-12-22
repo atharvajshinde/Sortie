@@ -5,12 +5,20 @@ use sortie_assets::{ModelAsset, load_glb_without_images};
 use super::*;
 
 fn jet() -> (ModelAsset, Rig) {
+    jet_of("f16c")
+}
+
+fn jet_of(id: &str) -> (ModelAsset, Rig) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/aircraft/f16c/f16c_high_lod0.glb");
-    let model = load_glb_without_images(&path).expect("baked F-16C");
-    let rig = Rig::from_model(&model).expect("F-16C is a hinged model");
+        .join(format!("../../data/aircraft/{id}/{id}_high_lod0.glb"));
+    let model = load_glb_without_images(&path).expect("baked model");
+    let rig = Rig::from_model(&model).expect("hinged model");
     (model, rig)
 }
+
+/// The jets with two engines, and how far their wheels hang below the centre
+/// of gravity.
+const TWINS: [(&str, f32); 2] = [("f15c", 2.30), ("fa18c", 2.05)];
 
 fn gear_down() -> AircraftAnim {
     AircraftAnim {
@@ -372,5 +380,106 @@ fn pilots_head_turns_on_the_neck_and_nothing_else_moves() {
     assert!(at(&look, head.neck).distance(head.neck) < 1e-4);
     for (i, (a, b)) in still.bones.iter().zip(&look.bones).enumerate() {
         assert!(i == usize::from(head.bone) || a == b, "bone {i} moved");
+    }
+}
+
+#[test]
+fn twins_rest_as_modelled_and_fit_the_palette() {
+    for (id, _) in TWINS {
+        let (model, rig) = jet_of(id);
+        assert!(rig.bones <= MAX_BONES, "{id}: {} bones", rig.bones);
+        assert!(rig.head.is_some(), "{id} has a pilot's head");
+        for (i, m) in rig.worlds(&gear_down()).iter().enumerate() {
+            let want = model.rest_world_matrix(i);
+            assert!(
+                m.abs_diff_eq(want, 2e-3),
+                "{id}: {} is {m} not {want}",
+                model.nodes[i].name
+            );
+        }
+    }
+}
+
+#[test]
+fn twins_surfaces_move_the_way_the_simulation_means() {
+    for (id, _) in TWINS {
+        let (model, rig) = jet_of(id);
+        let rest = gear_down();
+        let shift = |a: AircraftAnim, name: &str| {
+            tail_end(&points(&model, &rig, &a, name)) - tail_end(&points(&model, &rig, &rest, name))
+        };
+        let both = AircraftAnim {
+            flaperon_l_rad: 0.2,
+            flaperon_r_rad: 0.2,
+            stabilator_l_rad: 0.2,
+            stabilator_r_rad: 0.2,
+            rudder_rad: 0.2,
+            airbrake_l_rad: 0.5,
+            airbrake_r_rad: 0.5,
+            ..rest
+        };
+        for side in ["L", "R"] {
+            for name in ["flaperon", "flap", "stabilator"] {
+                let d = shift(both, &format!("{name}_{side}"));
+                assert!(d.y < -0.05, "{id}: {name}_{side} moves {d}");
+            }
+            let d = shift(both, &format!("rudder_{side}"));
+            assert!(d.x > 0.05, "{id}: rudder_{side} moves {d}");
+        }
+        assert!(shift(both, "airbrake").y > 0.3, "{id}: airbrake opens up");
+        // Rolling moves the ailerons and leaves the flaps alone.
+        let roll = AircraftAnim {
+            flaperon_l_rad: 0.2,
+            flaperon_r_rad: -0.2,
+            ..rest
+        };
+        assert!(shift(roll, "flap_L").length() < 1e-4);
+        assert!(shift(roll, "flaperon_L").y < -0.05 && shift(roll, "flaperon_R").y > 0.05);
+        let hook = AircraftAnim {
+            tailhook_deploy: 1.0,
+            ..rest
+        };
+        assert!(shift(hook, "tailhook").y < -0.3, "{id}: hook drops");
+    }
+}
+
+#[test]
+fn twins_stand_on_their_wheels_and_fold_them_away() {
+    for (id, ground) in TWINS {
+        let (model, rig) = jet_of(id);
+        let low = |a: &AircraftAnim, name: &str| {
+            points(&model, &rig, a, name)
+                .iter()
+                .map(|q| q.y)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let pressed = AircraftAnim {
+            gear_nose_compress_m: 0.1,
+            gear_main_l_compress_m: 0.1,
+            gear_main_r_compress_m: 0.1,
+            ..gear_down()
+        };
+        // Just above the point where stowed parts are no longer drawn.
+        let up = AircraftAnim {
+            gear_nose_deploy: 0.002,
+            gear_main_l_deploy: 0.002,
+            gear_main_r_deploy: 0.002,
+            ..AircraftAnim::default()
+        };
+        for name in ["gear_nose_wheel", "gear_main_L_wheel", "gear_main_R_wheel"] {
+            let (a, b) = (low(&gear_down(), name), low(&pressed, name));
+            assert!((a + ground).abs() < 0.015, "{id}: {name} at {a}");
+            assert!((b - a - 0.1).abs() < 0.015, "{id}: {name} rises {}", b - a);
+            let belly = points(&model, &rig, &up, "fuselage")
+                .iter()
+                .map(|q| q.y)
+                .fold(f32::INFINITY, f32::min);
+            let stowed = low(&up, name);
+            assert!(stowed > belly, "{id}: {name} hangs out at {stowed}");
+        }
+        // Main wheels lie flat, the nose wheel stays upright.
+        let axle = |name: &str| node(&model, &rig, &up, name).x_axis.y.abs();
+        assert!(axle("gear_main_L_wheel") > 0.8 && axle("gear_main_R_wheel") > 0.8);
+        assert!(axle("gear_nose_wheel") < 0.2);
     }
 }

@@ -79,6 +79,8 @@ enum Motion {
     Fixed,
     FlaperonL,
     FlaperonR,
+    /// Flap of a jet with separate ailerons: takes what both sides share.
+    Flap,
     LefL,
     LefR,
     StabilatorL,
@@ -86,6 +88,8 @@ enum Motion {
     Rudder,
     AirbrakeL,
     AirbrakeR,
+    /// One panel on the back that opens by the whole angle.
+    AirbrakeTop,
     Canopy,
     Petal,
     Tailhook,
@@ -99,7 +103,10 @@ enum Motion {
         leg: Leg,
         lift: f32,
     },
-    Steer,
+    /// Nose wheel. On some jets it also turns flat as the leg folds.
+    Steer {
+        flat: bool,
+    },
     Wheel {
         leg: Leg,
         radius_m: f32,
@@ -203,7 +210,9 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
         "lef_R" => return Motion::LefR,
         "stabilator_L" => return Motion::StabilatorL,
         "stabilator_R" => return Motion::StabilatorR,
-        "rudder" => return Motion::Rudder,
+        "flap_L" | "flap_R" => return Motion::Flap,
+        "rudder" | "rudder_L" | "rudder_R" => return Motion::Rudder,
+        "airbrake" => return Motion::AirbrakeTop,
         "airbrake_upper_L" | "airbrake_lower_L" => return Motion::AirbrakeL,
         "airbrake_upper_R" | "airbrake_lower_R" => return Motion::AirbrakeR,
         "canopy" => return Motion::Canopy,
@@ -211,7 +220,8 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
         // The simulation fires the starboard rail first.
         "missile_tip_R" => return Motion::Missile(1),
         "missile_tip_L" => return Motion::Missile(2),
-        "gear_nose_steer" => return Motion::Steer,
+        "gear_nose_steer" => return Motion::Steer { flat: true },
+        "gear_nose_fork" => return Motion::Steer { flat: false },
         _ => {}
     }
     if name.starts_with("nozzle_petal_") {
@@ -464,7 +474,7 @@ fn hidden(motion: Motion, a: &AircraftAnim) -> bool {
         | Motion::Wheel { leg, .. }
         | Motion::Brace { leg, .. }
         | Motion::Link(leg) => leg.deploy(a) <= 0.001,
-        Motion::Steer => a.gear_nose_deploy <= 0.001,
+        Motion::Steer { .. } => a.gear_nose_deploy <= 0.001,
         _ => false,
     }
 }
@@ -482,6 +492,7 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
         Motion::Fixed | Motion::Brace { .. } | Motion::Link(_) | Motion::Missile(_) => turned(0.0),
         Motion::FlaperonL => turned(-a.flaperon_l_rad),
         Motion::FlaperonR => turned(-a.flaperon_r_rad),
+        Motion::Flap => turned(-0.5 * (a.flaperon_l_rad + a.flaperon_r_rad)),
         Motion::LefL => turned(a.lef_l_rad),
         Motion::LefR => turned(a.lef_r_rad),
         Motion::StabilatorL => turned(-a.stabilator_l_rad),
@@ -491,6 +502,7 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
         // The quoted opening is the angle between the two petals.
         Motion::AirbrakeL => turned(0.5 * a.airbrake_l_rad),
         Motion::AirbrakeR => turned(0.5 * a.airbrake_r_rad),
+        Motion::AirbrakeTop => turned(a.airbrake_l_rad),
         Motion::Canopy => between(a.canopy_open.clamp(0.0, 1.0)),
         Motion::Petal => between(a.nozzle_open.clamp(0.0, 1.0)),
         Motion::Tailhook => between(a.tailhook_deploy.clamp(0.0, 1.0)),
@@ -500,10 +512,10 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
             let up = r * Vec3::Y * (leg.compress_m(a).max(0.0) * lift);
             Mat4::from_rotation_translation(r, t + up)
         }
-        Motion::Steer => {
-            // The wheel turns flat as the leg swings aft.
+        Motion::Steer { flat } => {
             let down = smoothstep(LEG_PHASE, a.gear_nose_deploy);
-            let yaw = -a.gear_nose_steer_rad * down + (1.0 - down) * FRAC_PI_2;
+            let stowed = if flat { FRAC_PI_2 } else { 0.0 };
+            let yaw = -a.gear_nose_steer_rad * down + (1.0 - down) * stowed;
             Mat4::from_rotation_translation(r * Quat::from_rotation_y(yaw), t)
         }
         Motion::Wheel { radius_m, .. } => turned(a.wheel_travel_m / radius_m),

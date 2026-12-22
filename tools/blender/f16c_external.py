@@ -1601,12 +1601,12 @@ def whole_shells(m):
 SHELL_MATS = ("fus", "aft", "nac", "wing", "fin", "stab", "tank", "petal", "shelf")
 
 
-def export(m, path, images, pieces=None):
+def export(m, path, images, pieces=None, script="f16c_external.py"):
     from collections import OrderedDict
 
     pieces = pieces or m.pieces
 
-    w = ak.GlbWriter("sortie tools/blender/f16c_external.py")
+    w = ak.GlbWriter(f"sortie tools/blender/{script}")
     tex = {k: w.image(k, v) for k, v in images.items()}
     # Two-sided, so a hairline crack shows the far skin and not the sky.
     body = {"name": "mat_airframe", "doubleSided": True, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.6}}

@@ -727,7 +727,7 @@ Design in `docs/reference-notes/network.md`.
   Measured properly, the F-16C climbed at 296 m/s against a published 255, so its thrust near Mach 0.8 came down.
 - **D-361: One jet per flight.** *(Replaced by D-433.)* The jet chosen in the Hangar is also the one every AI pilot flies, because the renderer
   holds one aircraft model at a time. Loadouts are the same for all three.
-- **D-362: The F-15C and F/A-18C models are not finished.** The F-15C's gear is fixed down and the F/A-18C has none.
+- **D-362: The F-15C and F/A-18C models are not finished.** *(Replaced by D-437.)* The F-15C's gear is fixed down and the F/A-18C has none.
   Their wheels, pylons and nozzles are placed from the model's skin or published sizes, not from its rough markers.
   Until the models are replaced, the F-15C's wheels sink about 0.3 m into the ground.
 - **D-363: The F-15C and F/A-18C do not spin like the F-16C.** They are stable, so full back stick in direct law departs
@@ -882,3 +882,13 @@ ban and source checks (`deny.toml`); `just` for task running.
   Convoy 9, and the Ace in the player's kind 11. `FLIGHTS=16` sets the number.
 - **D-436: From the cockpit, Potato draws other jets with simpler models**, because the cockpit takes most of its
   triangles. A close jet costs 8,000 triangles instead of 22,000.
+- **D-437: New F-15C and F/A-18C exteriors, from the CC0 models by mgg8.** `tools/blender/twin_jets_external.py` takes only
+  their skin, nozzles and glass, and builds gear, bays, doors, movable surfaces, airbrake, pilot, pylons, far models and
+  textures with the F-16C's tools. The F-16C comes out byte for byte the same after sharing them. Markings are invented.
+  Wheels, belly and pylons in the flight and store data now come from these models. Where the centre of gravity lies is
+  an estimate. The nozzles do not move yet.
+- **D-438: The spin test ends before the ground.** The F-15C recovers within 10 s, but dives into the ground 30 s after
+  the stick is let go, and the test was judging the bounce. It now lasts 28 s and fails if a jet comes below 100 m.
+- **D-439: Potato's outside views use the full jet model up to 80 m**, not 200 m: a jet is about 140 pixels wide there.
+  The shared cockpit of the F-15C and F/A-18C also came down from 34,615 to 26,533 triangles on Potato, with no visible
+  change.

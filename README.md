@@ -24,8 +24,9 @@
 
 </div>
 
-Fly an F-16C over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
-pictures. The jet has a full flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking missiles.
+Fly an F-16C, F-15C or F/A-18C over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
+pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
+missiles.
 
 Sortie is written from scratch in Rust. It targets 60 fps on old Intel graphics, a Raspberry Pi 5 or a Steam Deck. That
 is the goal, and those machines have [not been measured yet](#frame-cost).
@@ -34,7 +35,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but the F-15C's gear does not move and the F/A-18C has none |
+| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Cockpits of their own for the F-15C and F/A-18C: they share a simpler one. Their exhaust nozzles do not move |
 | **Cockpit** with HUD, radar, stores and radar-warning displays | Bombs, take-off and landing online |
 | **Combat** against AI in all three jets: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
 | **15 missions**: six training flights and nine fights over two maps, plus free flight | Spoken radio calls |
@@ -76,6 +77,22 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
   <img src="docs/media/hangar_light.jpg" width="400" alt="The hangar loadout page, with the F-16C carrying missiles and drop tanks" />
 </picture>
 <br><sub>The hangar, where you choose what hangs under the wings.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f15c_dark.jpg">
+  <img src="docs/media/f15c_light.jpg" width="400" alt="Three F-15Cs with lit afterburners in a low sun" />
+</picture>
+<br><sub>The F-15C, in the airshow.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/fa18c_dark.jpg">
+  <img src="docs/media/fa18c_light.jpg" width="400" alt="Four F/A-18Cs in formation, banked to show their undersides" />
+</picture>
+<br><sub>The F/A-18C, in the airshow.</sub>
 </td>
 </tr>
 </table>

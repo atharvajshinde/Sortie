@@ -1,15 +1,15 @@
 // External stores of the F-15C (docs/weapons-plan.md). Positions are in the
-// model's axes, metres: +X port, +Y up, +Z nose, measured on the skin of the model: its
-// own `hardpoint_*` empties are rough and lie inside it.
+// model's axes, metres: +X port, +Y up, +Z nose. `hardpoints` must equal the
+// `hardpoint_*` empties of the aircraft model; a test compares them.
 StoresSpec(
-    pair_pos_m: (3.4, -0.33, -0.78),
+    pair_pos_m: (3.23, -0.10, -0.88),
     pair_in_model: false,
     hardpoints: [
-        (id: 1, pos_m: (3.4, -0.33, -0.78)),
-        (id: 2, pos_m: (2.6, -0.22, -0.6)),
-        (id: 3, pos_m: (0.0, -1.02, -0.7)),
-        (id: 4, pos_m: (-2.6, -0.22, -0.6)),
-        (id: 5, pos_m: (-3.4, -0.33, -0.78)),
+        (id: 1, pos_m: (3.23, -0.1, -0.88)),
+        (id: 2, pos_m: (2.73, -0.1, -0.88)),
+        (id: 3, pos_m: (0.0, -0.815, -0.7)),
+        (id: 4, pos_m: (-2.73, -0.1, -0.88)),
+        (id: 5, pos_m: (-3.23, -0.1, -0.88)),
     ],
     // `drag_area_m2` is drag coefficient times area, carried, below Mach 0.85.
     // The first pair of AIM-9Ms adds none: the airframe's own drag table has it.
@@ -47,8 +47,8 @@ StoresSpec(
             id: "dogfight",
             name: "4 × AIM-9M",
             mounts: [
-                (kind: Aim9m, hardpoint: 4, offset_m: (0.0, -0.140, 0.13)),
-                (kind: Aim9m, hardpoint: 2, offset_m: (0.0, -0.140, 0.13)),
+                (kind: Aim9m, hardpoint: 4, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim9m, hardpoint: 2, offset_m: (0.0, 0.0, 0.0)),
             ],
             racks: [],
         ),
@@ -56,8 +56,8 @@ StoresSpec(
             id: "intercept",
             name: "2 × AIM-9M, 2 × AIM-120C. The AIM-120Cs cannot be fired yet.",
             mounts: [
-                (kind: Aim120c, hardpoint: 4, offset_m: (0.0, -0.155, 0.30)),
-                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.155, 0.30)),
+                (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),
             ],
             racks: [],
         ),
@@ -65,8 +65,8 @@ StoresSpec(
             id: "strike",
             name: "2 × AIM-9M, 2 × AIM-120C, 2 × Mk 82. Only the AIM-9Ms can be fired yet.",
             mounts: [
-                (kind: Aim120c, hardpoint: 4, offset_m: (0.0, -0.155, 0.30)),
-                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.155, 0.30)),
+                (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),
                 (kind: Mk82, hardpoint: 3, offset_m: (-0.150, -0.307, -0.10)),
                 (kind: Mk82, hardpoint: 3, offset_m: (0.150, -0.307, -0.10)),
             ],

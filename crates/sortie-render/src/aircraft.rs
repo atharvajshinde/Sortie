@@ -58,6 +58,10 @@ pub const LOD_DIST_3_TO_2_IN_M: f32 = 1350.0;
 /// How much farther away others count as from Potato's cockpit.
 const THRIFTY_LOD_SCALE: f32 = 3.0;
 
+/// How much farther away jets count as in Potato's outside views: the full
+/// model ends at 80 m, where a jet is about 140 pixels wide.
+const POTATO_LOD_SCALE: f32 = 2.5;
+
 /// Selects external LOD index `0..=3` from camera distance with hysteresis.
 pub fn select_lod(distance_m: f32, prev_lod: Option<usize>) -> usize {
     match prev_lod {
@@ -1147,7 +1151,8 @@ impl AircraftPass {
                 let chosen = if thrifty {
                     select_lod(dist * THRIFTY_LOD_SCALE, Some(self.lod_memory[i])).max(1)
                 } else {
-                    select_lod(dist, Some(self.lod_memory[i]))
+                    let scale = if use_potato { POTATO_LOD_SCALE } else { 1.0 };
+                    select_lod(dist * scale, Some(self.lod_memory[i]))
                 };
                 self.lod_memory[i] = chosen;
                 chosen

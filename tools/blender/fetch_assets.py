@@ -22,24 +22,6 @@ MAKEHUMAN = (
 
 ASSETS = [
     (
-        "assets/raw/f16c/source_manilov_f16.glb",
-        BASE + "glbs/000-122/4eecf423b8454c2ba2a371a7bfe9f157.glb",
-        "5c80d3f9e7088c217c3606965c33fb19b774e099fa1e4792c0462be6123f8868",
-        "F16 by manilov.ap (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/f15c/source_manilov_f15.glb",
-        BASE + "glbs/000-099/41f899ab2bef4cc3a1a40929569d5f96.glb",
-        "61e4337b227dd00f5ef8083f5238d7be379d58fea3f8c6dd660f0c740b5e7638",
-        "F15 by manilov.ap (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/fa18c/source_manilov_f18.glb",
-        BASE + "glbs/000-133/1078f49726f34447ba5ec116b6ee50d0.glb",
-        "afd682ce3a01f945bcdbbb29db9e900d597ffd0287ef4e884540cdd0497e06f4",
-        "F18 by manilov.ap (CC-BY 4.0)",
-    ),
-    (
         "assets/raw/shared/ejection_seat_lm.glb",
         BASE + "glbs/000-073/4073d1a99a264958943948318f5d79f3.glb",
         "aa9729a316bd96fe0a55f28ae3b5f4f9dd6c3fa356f8363dc2a65badc80953a9",

@@ -232,17 +232,19 @@ mod tests {
     #[test]
     fn store_stations_are_the_hardpoints_of_the_model() {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let dir = data.join("aircraft/f16c");
-        let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");
-        for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
-            let model = load_external_bundle(&dir, "f16c", tier).expect("model");
-            for h in &spec.hardpoints {
-                let name = format!("hardpoint_{}", h.id);
-                let points = &model.lods[0].empties.hardpoints;
-                let at = points.iter().find(|(n, _)| *n == name).map(|(_, p)| *p);
-                let at = at.unwrap_or_else(|| panic!("model has no {name}"));
-                let off = (at.as_dvec3() - DVec3::from_array(h.pos_m)).length();
-                assert!(off < 0.01, "{name} is {off:.3} m from the model's");
+        for id in ["f16c", "f15c", "fa18c"] {
+            let dir = data.join("aircraft").join(id);
+            let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");
+            for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
+                let model = load_external_bundle(&dir, id, tier).expect("model");
+                for h in &spec.hardpoints {
+                    let name = format!("hardpoint_{}", h.id);
+                    let points = &model.lods[0].empties.hardpoints;
+                    let at = points.iter().find(|(n, _)| *n == name).map(|(_, p)| *p);
+                    let at = at.unwrap_or_else(|| panic!("{id} has no {name}"));
+                    let off = (at.as_dvec3() - DVec3::from_array(h.pos_m)).length();
+                    assert!(off < 0.01, "{id}: {name} is {off:.3} m from the model's");
+                }
             }
         }
     }
