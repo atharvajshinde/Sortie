@@ -21,7 +21,7 @@ use sortie_terrain::Terrain;
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
-use crate::hangar::{Hangar, ModelSize, dance_roll_rad, ease_roll};
+use crate::hangar::{Hangar, ModelSize};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
@@ -117,7 +117,6 @@ pub struct Game {
     /// needs is missing.
     song_wait_s: Option<f64>,
     free_cam: FreeCamera,
-    dance_roll: f64,
     /// Seconds since launch, for the jet preview.
     time_s: f64,
 }
@@ -178,7 +177,6 @@ impl Game {
             airshow: None,
             song_wait_s: None,
             free_cam: FreeCamera::default_start(),
-            dance_roll: 0.0,
             time_s: 0.0,
         })
     }
@@ -819,12 +817,6 @@ impl Game {
         self.look_for_song(io.music, dt_s);
         let night = self.settings.night_cards;
         io.audio.set_levels(self.settings.audio_levels());
-        let dance = io
-            .music
-            .find(DANCE_TRACK)
-            .filter(|m| io.music.current() == Some(*m) && io.music.state() == PlayState::Playing);
-        let roll = dance.map_or(0.0, |_| dance_roll_rad(io.music.status().position_s));
-        self.dance_roll = ease_roll(self.dance_roll, roll, dt_s);
         if let Some(scene) = self.show_frame(io, width, height, dt_s) {
             return scene;
         }
@@ -878,8 +870,7 @@ impl Game {
             self.hangar
                 .set_loadout(self.stores.find(&self.settings.loadout));
             self.hangar.beside_card(menu::card_share(page), dimensions);
-            self.hangar
-                .update(dt_s as f32, self.persist, self.dance_roll as f32);
+            self.hangar.update(dt_s as f32, self.persist);
             if !self.persist {
                 self.hangar.settle();
             }

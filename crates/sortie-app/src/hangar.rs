@@ -13,7 +13,6 @@ use sortie_render::ui::{UiMetrics, sheet_edge};
 use sortie_render::ui_overlay::SheetMark;
 
 use crate::session::project_world_to_uv;
-use crate::show::SONG_BPM;
 
 /// Parts of the jet that the model can move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -181,7 +180,6 @@ pub struct Hangar {
     idle_s: f32,
     moved: [bool; Part::ALL.len()],
     travel: [f32; Part::ALL.len()],
-    roll: f32,
     /// Loadout hung on the jet, as the renderer numbers them; 0 is none.
     loadout: u8,
     /// Card width, eased when a page of another width opens.
@@ -206,7 +204,6 @@ impl Hangar {
             idle_s: IDLE_BEFORE_TURN_S,
             moved: PARKED,
             travel: PARKED.map(|m| if m { 1.0 } else { 0.0 }),
-            roll: 0.0,
             loadout: 0,
             share: 0.3,
             target_share: 0.3,
@@ -272,8 +269,8 @@ impl Hangar {
         self.loadout = index.and_then(|i| u8::try_from(i + 1).ok()).unwrap_or(0);
     }
 
-    /// Moves everything on by `dt_s`. `roll` is the dancing jet's bank.
-    pub fn update(&mut self, dt_s: f32, turning: bool, roll: f32) {
+    /// Moves everything on by `dt_s`.
+    pub fn update(&mut self, dt_s: f32, turning: bool) {
         self.idle_s += dt_s;
         if turning && self.idle_s > IDLE_BEFORE_TURN_S {
             self.target_yaw += TURN_RATE * dt_s;
@@ -292,7 +289,6 @@ impl Hangar {
                 (*t - step).max(0.0)
             };
         }
-        self.roll = roll;
     }
 
     /// Finishes every movement at once, for repeatable screenshots.
@@ -354,7 +350,7 @@ impl Hangar {
             / self.zoom;
 
         // The jet turns under a fixed light, as on a turntable.
-        let rotation = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(self.roll);
+        let rotation = Quat::from_rotation_y(self.yaw);
         let centre = Vec3::new(0.0, 0.25, 0.5 * (self.size.min.z + self.size.max.z));
         let to_scene = |p: Vec3| rotation * (p - centre);
 
@@ -535,30 +531,6 @@ fn studio_light() -> SkyPalette {
     }
 }
 
-/// How far the jet rocks to each side.
-const DANCE_SWAY_RAD: f64 = 0.4;
-
-/// Roll of the dancing jet at `song_s` into the song: twelve beats rocking
-/// side to side, then a full roll over four.
-pub fn dance_roll_rad(song_s: f64) -> f64 {
-    let beat = (song_s * SONG_BPM / 60.0).rem_euclid(16.0);
-    if beat < 12.0 {
-        let ease = beat.min(12.0 - beat).min(1.0);
-        (beat * std::f64::consts::PI).sin() * DANCE_SWAY_RAD * ease
-    } else {
-        let t = (beat - 12.0) / 4.0;
-        t * t * (3.0 - 2.0 * t) * std::f64::consts::TAU
-    }
-}
-
-/// Moves `roll` towards `target` the short way round, so the dance starts
-/// and stops smoothly.
-pub fn ease_roll(roll: f64, target: f64, dt_s: f64) -> f64 {
-    use std::f64::consts::{PI, TAU};
-    let diff = (target - roll + PI).rem_euclid(TAU) - PI;
-    roll + diff * (1.0 - (-10.0 * dt_s).exp())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,22 +596,5 @@ mod tests {
         h.settle();
         assert_eq!(h.anim().nozzle_open, 0.0);
         assert_eq!(h.anim().gear_nose_deploy, 1.0, "it stands on its wheels");
-    }
-
-    #[test]
-    fn dance_is_continuous_and_settles_level() {
-        use std::f64::consts::TAU;
-        let level = |r: f64| (r / TAU - (r / TAU).round()).abs() * TAU;
-        let mut roll = dance_roll_rad(0.0);
-        for i in 1..6000 {
-            let next = dance_roll_rad(f64::from(i) * 0.005);
-            assert!(level(next - roll) < 0.05, "jump at step {i}");
-            roll = next;
-        }
-        roll = 4.0;
-        for _ in 0..120 {
-            roll = ease_roll(roll, 0.0, 1.0 / 60.0);
-        }
-        assert!(level(roll) < 1e-3);
     }
 }
