@@ -9,13 +9,21 @@ software renderer.
 
 ## Status
 
-**Early development. There is nothing to fly yet.**
+**Early development, but you can fly it.** What works today:
 
-The foundations milestone (M0) provides the Cargo workspace, a window with an
-OpenGL 3.1 / GLES 3.0 context, an analytic sky, a profiler overlay, headless
-screenshot and benchmark modes, and the design notes. The renderer core (M1) is
-next. The full roadmap and acceptance criteria are in [`PLAN.md`](PLAN.md), and
-measured performance is in [`docs/perf-log.md`](docs/perf-log.md).
+- An F-16C Block 50 with a 6-DOF flight model, fly-by-wire laws and an
+  afterburning engine, checked against published performance by automated tests.
+- The Sierra Range map with an airbase, trees, clouds and haze.
+- A 3D cockpit with HUD, radar, stores and RWR displays, plus chase, flyby,
+  padlock and free cameras.
+- The cannon, AIM-9 missiles, flares, battle damage and AI opponents.
+- Two Lua missions, a training flight and an intercept, plus free flight.
+- Keyboard, mouse, gamepad and joystick input, all rebindable in the game.
+
+The F-15C and F/A-18C have models but no flight data yet, so they cannot be flown.
+Multiplayer has not been started. The roadmap and acceptance criteria are in
+[`PLAN.md`](PLAN.md), and measured performance is in
+[`docs/perf-log.md`](docs/perf-log.md).
 
 ## Building
 
@@ -48,8 +56,9 @@ Then:
 cargo run --release -p sortie-app
 ```
 
-`Esc` quits and `F3` toggles the profiler. `cargo run --release -p sortie-app --
---help` lists all options.
+`Esc` opens the pause menu, `F2` the controls screen, `H` shows key hints and `F3`
+toggles the profiler. `cargo run --release -p sortie-app -- --help` lists every
+option and the default keys.
 
 ## Development
 
@@ -70,11 +79,18 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) before sending changes.
 
 | Path | Contents |
 |------|----------|
-| `crates/sortie-core` | Shared basics: logging, frame statistics |
+| `crates/sortie-core` | Shared basics: logging, frame statistics, random numbers |
+| `crates/sortie-sim` | Flight model, weapons, damage, sensors and AI, with no graphics |
 | `crates/sortie-gl` | The only crate that calls OpenGL |
-| `crates/sortie-render` | Renderer |
+| `crates/sortie-render` | Renderer, HUD, cockpit displays and menus |
+| `crates/sortie-terrain` | Terrain generation, baking and level of detail |
+| `crates/sortie-assets` | Aircraft model loading |
+| `crates/sortie-input` | Devices, bindings and calibration |
+| `crates/sortie-audio` | Synthesised sound |
+| `crates/sortie-script` | Lua missions |
+| `crates/sortie-tools` | Baking, validation, screenshots and golden images |
 | `crates/sortie-app` | The game binary |
-| `data/` | Shaders and, later, game data |
+| `data/` | Shaders, aircraft, terrain, fonts and missions |
 | `docs/` | Decisions, art bible, performance log, reference notes |
 
 ## Independence

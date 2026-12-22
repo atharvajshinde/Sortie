@@ -98,7 +98,7 @@ pub const DEFAULT_SCREENSHOT_FRAMES: u64 = 60;
 pub const USAGE: &str = "\
 Usage: sortie [OPTIONS]
 
-By default, launches directly into playable F-16C Block 50 flight over Sierra Range!
+With no options, opens the start menu. Missions and free flight are chosen there.
 
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
@@ -126,13 +126,19 @@ Options:
   -h, --help                   Show this help
   -V, --version                Show the version
 
-Flight Keys:
+Default flight keys (F2 in the game changes them):
   W/S or Up/Down   Pitch nose down / up       A/D or Left/Right   Roll left / right
   Q / E            Rudder / nosewheel steer   Shift / Ctrl (=/-)  Throttle up / down (AB > 75%)
-  G                Toggle Landing Gear        B                   Toggle Airbrake
-  Space            Wheel Brakes               F                   Toggle FLCS Normal / Direct Law
-  V                Cycle View (Chase/HUD/Free) R / T              Reset Airborne / Runway 34 Takeoff
-  H                Toggle HUD Controls Help   F3                  Toggle Profiler    Esc   Quit";
+  G                Landing gear               B                   Airbrake
+  K                Wheel brakes               F                   FLCS normal / direct law
+  Space            Fire gun                   Enter               Launch missile
+  M                Weapon / HUD mode          N                   Master arm
+  X                Drop flare                 Tab                 Next target
+  V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
+  C                Cockpit free look          [ / ]               Zoom out / in
+  R / T            Restart airborne / runway  H                   Key hints
+  F2               Controls screen            F3                  Profiler
+  Esc              Pause menu";
 
 /// Parses arguments (without the program name).
 pub fn parse<I>(args: I) -> Result<Command, String>
