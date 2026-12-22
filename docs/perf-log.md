@@ -299,3 +299,19 @@ The shadow only exists below 600 m AGL. In the runway view it adds 6 draw calls 
 8,017 triangles, 0.5 MB (mask and depth) and +3.0 ms (2.4%) on llvmpipe. Elsewhere it costs nothing.
 The terrain scene has no aircraft, so its +7 ms is run-to-run spread; its first runs were 84.6 and
 90.9 ms.
+
+Graphics session total: base (merge a6b8757, before any graphics task) against final (task 10), Potato,
+llvmpipe, desktop GL, render scale 1, medians of 3 alternating runs in one session.
+
+| Scene | Base ms | Final ms | Change |
+|-------|---------|----------|--------|
+| terrain | 49.8 | 38.7 | -22% |
+| runway | 43.7 | 39.0 | -11% |
+| chase | 48.3 | 37.9 | -22% |
+| cockpit | 57.8 | 48.6 | -16% |
+| combat | 48.9 | 38.5 | -21% |
+| menu | 51.8 | 28.9 | -44% |
+
+Final Potato budget: 27 to 70 draw calls, 67,880 to 127,921 triangles, at most 46.6 MB of textures in
+every scene (limits 150 / 150,000 / 128 MB). Dynamic resolution then takes a further 18 to 22% off on
+llvmpipe. Not measured: any hardware GPU, including the effect of texture compression.
