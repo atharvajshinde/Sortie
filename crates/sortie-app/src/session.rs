@@ -658,7 +658,7 @@ impl FlightSession {
                 flcs_fault,
                 stall,
             },
-            elapsed_s: self.time_s,
+            elapsed_s: self.world.sim_time_s as f32,
         };
 
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
