@@ -96,16 +96,18 @@ fn storage_bytes(width: u32, height: u32, format: TextureFormat, mipmapped: bool
 /// A 2D texture.
 #[derive(Debug)]
 pub struct Texture2d {
-    gl: Gl,
-    raw: glow::Texture,
-    width: u32,
-    height: u32,
-    format: TextureFormat,
-    mipmapped: bool,
+    pub(crate) gl: Gl,
+    pub(crate) raw: glow::Texture,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) format: TextureFormat,
+    pub(crate) mipmapped: bool,
+    /// Exact GPU bytes of a block-compressed texture (see `compressed.rs`).
+    pub(crate) compressed_bytes: Option<usize>,
 }
 
 impl Gl {
-    fn check_size(&self, width: u32, height: u32) -> Result<(), GlError> {
+    pub(crate) fn check_size(&self, width: u32, height: u32) -> Result<(), GlError> {
         let max = self.caps().max_texture_size;
         if width == 0 || height == 0 || width > max || height > max {
             return Err(GlError::OutOfRange {
@@ -121,7 +123,13 @@ impl Gl {
     ///
     /// # Safety
     /// (current) and a live texture is bound to `target` on the active unit.
-    unsafe fn set_sampling(&self, target: u32, filter: Filter, wrap: Wrap, anisotropy: f32) {
+    pub(crate) unsafe fn set_sampling(
+        &self,
+        target: u32,
+        filter: Filter,
+        wrap: Wrap,
+        anisotropy: f32,
+    ) {
         let gl = self.raw();
         let (min, mag) = match filter {
             Filter::Nearest => (glow::NEAREST, glow::NEAREST),
@@ -191,6 +199,7 @@ impl Gl {
             height: desc.height,
             format: desc.format,
             mipmapped,
+            compressed_bytes: None,
         };
         self.bind_texture_raw(0, glow::TEXTURE_2D, raw)?;
         // SAFETY: (current) (owned) `raw` is live and bound to unit 0 above.
@@ -235,6 +244,9 @@ impl Texture2d {
 
     /// GPU memory used, including the mip chain, in bytes.
     pub fn size_bytes(&self) -> usize {
+        if let Some(bytes) = self.compressed_bytes {
+            return bytes;
+        }
         storage_bytes(self.width, self.height, self.format, self.mipmapped)
     }
 
@@ -248,6 +260,12 @@ impl Texture2d {
         height: u32,
         data: &[u8],
     ) -> Result<(), GlError> {
+        if self.compressed_bytes.is_some() {
+            return Err(GlError::OutOfRange {
+                what: "sub-image update of a compressed texture",
+                value: 0,
+            });
+        }
         let right = x.checked_add(width).filter(|&r| r <= self.width);
         let bottom = y.checked_add(height).filter(|&b| b <= self.height);
         if right.is_none() || bottom.is_none() {
