@@ -15,6 +15,7 @@ use sortie_render::ui_overlay::{Place, UiItem, UiPage};
 use sortie_script::desc::MissionEntry;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
+use sortie_sim::wind::WindLevel;
 
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
@@ -136,6 +137,11 @@ enum Field {
     AtInstruments,
     HeadMovement,
     HorizonTilt,
+    MouseSteering,
+    MouseSteer,
+    MouseSteerInverted,
+    MouseSelfCentre,
+    Wind,
     MouseLook,
     MouseLookInverted,
     GVision,
@@ -719,6 +725,7 @@ fn step_percent(v: &mut u8, step: i16, lo: u8, hi: u8, wrap: bool) {
 fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
     use crate::pilot::AutoLook;
     use crate::settings::{MotionBlur, PilotSettings, Quality, Units};
+    use crate::steering::MouseSteering;
     if let Some((v, lo)) = percent_field(s, f) {
         step_percent(v, step, lo, 100, wrap);
         return;
@@ -751,6 +758,26 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::AtInstruments => p.at_instruments = !p.at_instruments,
         Field::GVision => p.g_vision = !p.g_vision,
         Field::ShowBody => p.show_body = !p.show_body,
+        Field::MouseSteering => {
+            let n = MouseSteering::ALL.len() as i16;
+            let i = MouseSteering::ALL
+                .iter()
+                .position(|m| *m == p.mouse_steering);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            p.mouse_steering = MouseSteering::ALL[next as usize];
+        }
+        Field::MouseSteer => {
+            let (lo, hi) = PilotSettings::MOUSE_LOOK;
+            step_percent(&mut p.mouse_steer_percent, 2 * step, lo, hi, wrap);
+        }
+        Field::Wind => {
+            let n = WindLevel::ALL.len() as i16;
+            let i = WindLevel::ALL.iter().position(|w| *w == p.wind);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            p.wind = WindLevel::ALL[next as usize];
+        }
+        Field::MouseSelfCentre => p.mouse_self_centre = !p.mouse_self_centre,
+        Field::MouseSteerInverted => p.mouse_steer_inverted = !p.mouse_steer_inverted,
         Field::MouseLookInverted => p.mouse_look_inverted = !p.mouse_look_inverted,
         Field::MouseLook => {
             let (lo, hi) = PilotSettings::MOUSE_LOOK;

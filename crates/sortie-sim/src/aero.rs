@@ -28,8 +28,14 @@ pub struct AeroSpec {
     pub k_induced_mach: Table1D,
     /// Subsonic-to-supersonic lift-curve multiplier `f_CL(mach)`.
     pub cl_mach_scale: Table1D,
-    /// Pitching-moment coefficient `Cm(alpha_deg)` at reference CG.
+    /// Drag beyond `CD0 + K CL^2` once the flow separates, over alpha in degrees.
+    pub cd_separation_deg: Table1D,
+    /// Pitching-moment coefficient `Cm(alpha_deg)` at reference CG, tail level.
     pub cm_alpha_deg: Table1D,
+    /// Pitching moment added by the tail at its nose-up stop, over alpha in degrees.
+    pub cm_tail_up_deg: Table1D,
+    /// The same at the nose-down stop (negative).
+    pub cm_tail_down_deg: Table1D,
     /// Supersonic aerodynamic-centre nose-down trim shift `dCm(mach)`.
     pub cm_mach_shift: Table1D,
 
@@ -39,10 +45,8 @@ pub struct AeroSpec {
     pub cl_flap: f64,
     /// Stabilator lift derivative `CL_de` (per radian).
     pub cl_de: f64,
-    /// Stabilator pitching-moment effectiveness `Cm_de` (per radian, negative = nose down for +de).
-    pub cm_de: f64,
-    /// Pitch damping derivative `Cm_q` (per rad/s, normalised by `c_bar / (2V)`).
-    pub cm_q: f64,
+    /// Pitch damping `Cm_q` over alpha in degrees (normalised by `c_bar / (2V)`).
+    pub cm_q_deg: Table1D,
     /// Alpha-dot pitch damping derivative `Cm_adot`.
     pub cm_adot: f64,
 
@@ -50,23 +54,23 @@ pub struct AeroSpec {
     pub cy_beta: f64,
     /// Side-force due to rudder `CY_dr` (per rad).
     pub cy_dr: f64,
-    /// Dihedral / roll-due-to-sideslip `Cl_beta` (per rad, negative = stable).
-    pub cl_beta: f64,
+    /// Roll due to sideslip `Cl_beta` (per rad, negative = stable), over alpha in degrees, as the next five.
+    pub cl_beta_deg: Table1D,
     /// Roll damping `Cl_p` (per rad, negative).
-    pub cl_p: f64,
+    pub cl_p_deg: Table1D,
     /// Roll due to yaw rate `Cl_r` (per rad, positive).
-    pub cl_r: f64,
+    pub cl_r_deg: Table1D,
     /// Roll control power `Cl_da` (per rad of differential flaperon/stabilator).
     pub cl_da: f64,
     /// Roll due to rudder `Cl_dr` (per rad).
     pub cl_dr: f64,
 
     /// Directional weathercock stability `Cn_beta` (per rad, positive = stable).
-    pub cn_beta: f64,
+    pub cn_beta_deg: Table1D,
     /// Yaw due to roll rate `Cn_p` (per rad).
-    pub cn_p: f64,
+    pub cn_p_deg: Table1D,
     /// Yaw damping `Cn_r` (per rad, negative).
-    pub cn_r: f64,
+    pub cn_r_deg: Table1D,
     /// Adverse yaw due to aileron `Cn_da` (per rad).
     pub cn_da: f64,
     /// Rudder yaw control power `Cn_dr` (per rad, negative = nose left for +rudder).
@@ -104,6 +108,20 @@ impl AeroSpec {
         self.cl_mach_scale.validate("cl_mach_scale")?;
         self.cm_alpha_deg.validate("cm_alpha_deg")?;
         self.cm_mach_shift.validate("cm_mach_shift")?;
+        for (table, name) in [
+            (&self.cd_separation_deg, "cd_separation_deg"),
+            (&self.cm_tail_up_deg, "cm_tail_up_deg"),
+            (&self.cm_tail_down_deg, "cm_tail_down_deg"),
+            (&self.cm_q_deg, "cm_q_deg"),
+            (&self.cl_beta_deg, "cl_beta_deg"),
+            (&self.cl_p_deg, "cl_p_deg"),
+            (&self.cl_r_deg, "cl_r_deg"),
+            (&self.cn_beta_deg, "cn_beta_deg"),
+            (&self.cn_p_deg, "cn_p_deg"),
+            (&self.cn_r_deg, "cn_r_deg"),
+        ] {
+            table.validate(name)?;
+        }
         Ok(())
     }
 }
@@ -194,6 +212,10 @@ pub fn evaluate(
     let alpha_deg = alpha.to_degrees();
     let beta = (vel_air_body_mps.y / speed).clamp(-1.0, 1.0).asin();
 
+    // The slopes were measured to 10 deg of sideslip; the moments level off
+    // beyond 25 deg.
+    let beta_met = beta.clamp(-0.45, 0.45);
+
     let s = spec.wing_area_m2;
     let b = spec.wingspan_m;
     let cbar = spec.mac_m;
@@ -235,8 +257,7 @@ pub fn evaluate(
     // + post-stall crossflow separation + speedbrake/gear/flap/sideslip.
     let cd0 = spec.cd0_mach.eval(mach);
     let k_ind = spec.k_induced_mach.eval(mach) * ge_phi;
-    let sin_a = alpha.sin();
-    let cd_sep = 1.35 * sin_a * sin_a * stall_blend;
+    let cd_sep = spec.cd_separation_deg.eval(alpha_deg.abs());
     let cd_ctrl = spec.cd_airbrake * surfaces.airbrake_frac
         + spec.cd_gear * surfaces.gear_frac
         + spec.cd_flap * surfaces.flap_frac
@@ -257,29 +278,42 @@ pub fn evaluate(
 
     // Pitching moment (FRD +Y = nose up):
     // Includes Cm(alpha), supersonic AC aft shift, pitch damping, and stabilator authority.
+    let throw = surfaces.stabilator_rad / spec.max_stabilator_rad;
+    let tail = throw.abs()
+        * if throw > 0.0 {
+            spec.cm_tail_down_deg.eval(alpha_deg)
+        } else {
+            spec.cm_tail_up_deg.eval(alpha_deg)
+        };
     let cm = spec.cm_alpha_deg.eval(alpha_deg)
         + spec.cm_mach_shift.eval(mach) * cl_wing
-        + (spec.cm_q * q_hat + spec.cm_adot * adot_hat) * health.stabilator
-        + spec.cm_de * surfaces.stabilator_rad * health.stabilator * ctrl_mach;
+        + (spec.cm_q_deg.eval(alpha_deg) * q_hat + spec.cm_adot * adot_hat) * health.stabilator
+        + tail * health.stabilator * ctrl_mach;
 
     // Roll moment (FRD +X = right wing down):
-    // Includes dihedral, roll damping (weakening in deep stall -> spin autorotation),
+    // Includes dihedral, roll damping,
     // yaw-roll coupling, differential flaperon/stabilator control, and wing damage asymmetry.
-    let roll_damp_scale = (1.0 - 0.80 * stall_blend).max(0.15);
     let cl_roll_asym = 0.18 * cl_wing * wing_asym;
-    let cl_mom = spec.cl_beta * beta
-        + spec.cl_p * roll_damp_scale * p_hat
-        + spec.cl_r * r_hat * (1.0 + 1.2 * stall_blend)
+    let cl_mom = spec.cl_beta_deg.eval(alpha_deg) * beta_met
+        + spec.cl_p_deg.eval(alpha_deg) * p_hat
+        + spec.cl_r_deg.eval(alpha_deg) * r_hat
         + spec.cl_da * surfaces.aileron_rad * wing_avg * ctrl_mach * (1.0 - 0.55 * stall_blend)
         + spec.cl_dr * surfaces.rudder_rad * health.fin * ctrl_mach
         + cl_roll_asym;
 
     // Yaw moment (FRD +Z = nose right):
-    // Directional stability reduces at very high AoA (> 30 deg) as fuselage blanks vertical fin.
+    // Past 30 deg the fuselage blankets the fin: the jet then turns its side to
+    // the wind by itself, which starts a spin. A lost fin never helps.
     let fin_blank = (1.0 - 0.65 * stall_blend) * health.fin;
-    let cn_mom = spec.cn_beta * fin_blank * beta
-        + spec.cn_p * p_hat
-        + spec.cn_r * fin_blank * r_hat
+    let cn_beta = spec.cn_beta_deg.eval(alpha_deg);
+    let cn_beta = if cn_beta > 0.0 {
+        cn_beta * health.fin
+    } else {
+        cn_beta
+    };
+    let cn_mom = cn_beta * beta_met
+        + spec.cn_p_deg.eval(alpha_deg) * p_hat
+        + spec.cn_r_deg.eval(alpha_deg) * health.fin * r_hat
         + spec.cn_da * surfaces.aileron_rad * wing_avg * ctrl_mach
         + spec.cn_dr * surfaces.rudder_rad * fin_blank * ctrl_mach;
 

@@ -190,6 +190,9 @@ fn open_game(
         if opts.combat_demo {
             game.setup_combat_demo();
         }
+        if let Some([right, up]) = opts.aim {
+            game.point_aim(right.to_radians(), up.to_radians());
+        }
         if opts.dogfight_demo {
             game.setup_dogfight_demo();
         }

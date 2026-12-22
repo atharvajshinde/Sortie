@@ -254,7 +254,7 @@ pub struct OwnerRecord {
     flags: u8,
 }
 
-const OWNER_VALUES: usize = 34;
+const OWNER_VALUES: usize = 35;
 
 impl OwnerRecord {
     /// Bits of one record.
@@ -300,6 +300,7 @@ impl OwnerRecord {
             s.stores_mass_kg,
             ac.damage.airframe_hp,
             ac.damage.fuel_leak_kg_s,
+            s.pilot_tired,
         ]
         .map(|v| v as f32);
         let d = &ac.damage;
@@ -409,6 +410,7 @@ impl OwnerRecord {
         s.nz_g = v(29);
         s.pilot_g_effect = v(30);
         s.stores_mass_kg = v(31);
+        s.pilot_tired = v(34);
     }
 
     /// Damage, ammunition and stores, which the client never works out.

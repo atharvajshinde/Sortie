@@ -9,6 +9,9 @@ use crate::config::{
     MouseAxisKind,
 };
 
+/// Deflection of a stick that counts as the player using it.
+const STICK_MOVED: f32 = 0.05;
+
 /// State of one connected raw joystick / HOTAS device for one frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JoySnapshot {
@@ -136,6 +139,8 @@ pub struct ActionFrame {
     /// Mouse movement bound to the look axes, right and up, in pixels. Kept out
     /// of `axes`: the hand gives a distance, not a speed.
     pub mouse_look_px: [f32; 2],
+    /// Pitch or roll comes from a stick or gamepad now, not from keys.
+    pub stick_moved: bool,
     /// Updated throttle command (`0.0..=1.0`), combining HOTAS absolute slider + digital keys.
     pub throttle: f64,
     /// Whether each discrete button is currently held down.
@@ -194,6 +199,7 @@ impl InputMapper {
     ) -> ActionFrame {
         let mut axes = [0.0_f32; AxisAction::COUNT];
         let mut mouse_look_px = [0.0_f32; 2];
+        let mut stick_moved = false;
         let mut held = [false; ButtonAction::COUNT];
         let mut pressed = [false; ButtonAction::COUNT];
 
@@ -311,6 +317,9 @@ impl InputMapper {
                     }
                 }
             }
+            if matches!(action, AxisAction::Pitch | AxisAction::Roll) {
+                stick_moved |= best_analog.abs() > STICK_MOVED;
+            }
             axes[idx] = if best_analog.abs() > 1e-4 || has_mouse {
                 best_analog.clamp(-1.0, 1.0)
             } else {
@@ -321,6 +330,7 @@ impl InputMapper {
         ActionFrame {
             axes,
             mouse_look_px,
+            stick_moved,
             throttle,
             held,
             pressed,

@@ -16,6 +16,7 @@
 
 pub mod aero;
 pub mod ai;
+pub mod aim;
 pub mod aircraft;
 pub mod animation;
 pub mod atmosphere;
@@ -33,6 +34,7 @@ pub mod remote;
 pub mod sensors;
 pub mod stores;
 pub mod table;
+pub mod wind;
 
 use std::path::PathBuf;
 

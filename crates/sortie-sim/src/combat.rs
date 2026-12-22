@@ -9,7 +9,10 @@ use sortie_core::rng::SplitMix64;
 
 use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
-use crate::damage::{DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage};
+use crate::damage::{
+    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage, step_over_g,
+};
+use crate::gear::Pavement;
 use crate::gun::{
     BodyPose, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit, f16c_hit_volumes,
     step_gun_fire, step_projectiles,
@@ -22,6 +25,7 @@ use crate::remote::{PoseHistory, Remote};
 use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
 };
+use crate::wind::Wind;
 
 /// AIM-9M missiles aboard at the start of a flight.
 pub const START_AIM9: u8 = 2;
@@ -181,6 +185,13 @@ pub struct CombatWorld {
     pub flares: Vec<Flare>,
     /// Active visual explosions.
     pub explosions: Vec<ActiveExplosion>,
+    /// Hard ground; without any, all ground is hard.
+    pub pavements: Vec<Pavement>,
+    /// The moving air.
+    pub wind: Wind,
+    /// How far the clock of the wind is ahead of `sim_time_s`, for a client
+    /// that joins a game under way.
+    pub wind_ahead_s: f64,
     /// Simulation clock in seconds.
     pub sim_time_s: f64,
     /// Another machine decides about damage, missiles and flares; this world
@@ -242,6 +253,9 @@ impl CombatWorld {
             missiles: Vec::with_capacity(8),
             flares: Vec::with_capacity(32),
             explosions: Vec::with_capacity(16),
+            pavements: Vec::new(),
+            wind: Wind::default(),
+            wind_ahead_s: 0.0,
             sim_time_s: 0.0,
             follower: false,
             player_kills: 0,
@@ -437,6 +451,34 @@ impl CombatWorld {
         out
     }
 
+    /// Whether the wheels of an aircraft would meet grass or sand.
+    fn is_soft(&self, state: &AircraftState) -> bool {
+        let at = state.pos_ned_m;
+        !self.pavements.is_empty()
+            && state.agl_m < 10.0
+            && !self.pavements.iter().any(|p| p.covers(at.y, -at.x))
+    }
+
+    /// Flies one aircraft for one tick through the air and over the ground of
+    /// this world, `time_s` on the clock of the wind. [`Self::step_tick`]
+    /// does the same to the player's; a client uses this to fly again what
+    /// the server has corrected.
+    pub fn fly_alone<F>(
+        &self,
+        state: &mut AircraftState,
+        inputs: &ControlInputs,
+        time_s: f64,
+        ground_height_m: &F,
+        dt_s: f64,
+    ) where
+        F: Fn(f64, f64) -> f64,
+    {
+        let p = state.pos_ned_m;
+        let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
+        state.gear.soft_ground = self.is_soft(state);
+        step_aircraft(&self.spec, state, inputs, blowing, ground_height_m, dt_s);
+    }
+
     /// Advances the entire combat world by one fixed simulation tick (`dt_s`).
     pub fn step_tick<F>(
         &mut self,
@@ -450,6 +492,8 @@ impl CombatWorld {
     {
         self.sim_time_s += dt_s;
         let mut events = CombatTickEvents::default();
+        let (wind, time_s) = (self.wind, self.sim_time_s + self.wind_ahead_s);
+        let air = |p: DVec3| wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
 
         // Snapshot IR sources before stepping so AI seekers see consistent frame state.
         let ir_pre: Vec<IrAircraftSource> = self
@@ -471,6 +515,8 @@ impl CombatWorld {
             let ac_id = self.aircraft[idx].id;
             let is_player = self.aircraft[idx].is_player;
             let alive = self.aircraft[idx].is_alive();
+            let blowing = air(self.aircraft[idx].state.pos_ned_m);
+            self.aircraft[idx].state.gear.soft_ground = self.is_soft(&self.aircraft[idx].state);
 
             if let Remote::Puppet(p) = self.aircraft[idx].remote {
                 self.aircraft[idx].state = p.next;
@@ -494,7 +540,7 @@ impl CombatWorld {
                         &self.spec,
                         &mut self.aircraft[idx].state,
                         &dead_inputs,
-                        DVec3::ZERO,
+                        blowing,
                         ground_height_m,
                         dt_s,
                     );
@@ -512,7 +558,7 @@ impl CombatWorld {
                     &self.spec,
                     &mut self.aircraft[idx].state,
                     &inputs,
-                    DVec3::ZERO,
+                    blowing,
                     ground_height_m,
                     dt_s,
                 );
@@ -626,13 +672,18 @@ impl CombatWorld {
                     let pilot = self.aircraft[idx].ai.as_mut();
                     pilot.map(|p| p.step(&state_copy, &sit, ground_height_m, dt_s))
                 };
-                if let Some(d) = dec {
+                if let Some(mut d) = dec {
+                    // AI pilots tire as the player does, and ease off as they grey out.
+                    let strain = self.aircraft[idx].state.pilot_g_effect.max(0.0);
+                    if d.controls.pitch > 0.0 {
+                        d.controls.pitch *= 1.0 - 0.6 * strain;
+                    }
                     self.aircraft[idx].last_inputs = d.controls;
                     step_aircraft(
                         &self.spec,
                         &mut self.aircraft[idx].state,
                         &d.controls,
-                        DVec3::ZERO,
+                        blowing,
                         ground_height_m,
                         dt_s,
                     );
@@ -718,10 +769,10 @@ impl CombatWorld {
                 ac.history.push(pose);
             }
         }
-        let gun_hits = self.step_shells(ground_height_m, dt_s);
+        let gun_hits = self.step_shells(&air, ground_height_m, dt_s);
         if self.follower {
             events.gun_hits = gun_hits;
-            step_flares(&mut self.flares, ground_height_m, dt_s);
+            step_flares(&mut self.flares, &air, ground_height_m, dt_s);
             self.age_explosions(dt_s);
             return events;
         }
@@ -743,7 +794,7 @@ impl CombatWorld {
         events.gun_hits = gun_hits;
 
         // Step flares & AIM-9 missiles.
-        step_flares(&mut self.flares, ground_height_m, dt_s);
+        step_flares(&mut self.flares, &air, ground_height_m, dt_s);
         let ir_post: Vec<IrAircraftSource> = self
             .aircraft
             .iter()
@@ -754,6 +805,7 @@ impl CombatWorld {
             &mut self.missiles,
             &ir_post,
             &self.flares,
+            &air,
             ground_height_m,
             dt_s,
         );
@@ -802,6 +854,7 @@ impl CombatWorld {
         for idx in 0..self.aircraft.len() {
             let exp = {
                 let ac = &mut self.aircraft[idx];
+                step_over_g(&self.spec.limits, &mut ac.state, dt_s);
                 step_damage(&mut ac.state, &mut ac.damage, dt_s)
             };
             if let Some(e) = exp {
@@ -823,9 +876,10 @@ impl CombatWorld {
 
     /// Moves every shell and finds what it hits. Shells of a pilot on another
     /// machine meet the other aircraft where that pilot sees them.
-    fn step_shells<F>(&mut self, ground_height_m: &F, dt_s: f64) -> Vec<ProjectileHit>
+    fn step_shells<F, W>(&mut self, air: &W, ground_height_m: &F, dt_s: f64) -> Vec<ProjectileHit>
     where
         F: Fn(f64, f64) -> f64,
+        W: Fn(DVec3) -> DVec3,
     {
         let lags: Vec<(u32, f64)> = self
             .aircraft
@@ -849,7 +903,7 @@ impl CombatWorld {
                 &self.gun_spec,
                 &mut own,
                 &targets,
-                DVec3::ZERO,
+                air,
                 ground_height_m,
                 dt_s,
             ));
@@ -860,7 +914,7 @@ impl CombatWorld {
             &self.gun_spec,
             &mut rest,
             &targets,
-            DVec3::ZERO,
+            air,
             ground_height_m,
             dt_s,
         ));

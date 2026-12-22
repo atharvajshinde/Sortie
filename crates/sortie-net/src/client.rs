@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use glam::{DQuat, DVec3};
 use sortie_core::rng::SplitMix64;
 use sortie_sim::SIM_DT_S;
-use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION, step_aircraft};
+use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::combat::{ActiveExplosion, CombatTickEvents, CombatWorld, PLAYER_ID};
 use sortie_sim::combat::{CombatAircraft, PlayerCombatCommands};
 use sortie_sim::damage::{DamageState, ExplosionEvent};
@@ -348,8 +348,12 @@ impl<T: Transport> Client<T> {
         self.deaf_until = self.local_ticks + round.ceil() as u64 + 12;
     }
 
-    /// The map is loaded; ask for an aircraft.
-    pub fn loaded(&mut self) {
+    /// The map is loaded; ask for an aircraft. `world` gets the wind of the
+    /// game; its pavements are the caller's to set.
+    pub fn loaded(&mut self, world: &mut CombatWorld) {
+        if let Some(m) = &self.map {
+            world.wind = m.air();
+        }
         if matches!(self.phase, Phase::Loading(_)) {
             self.phase = Phase::Playing;
             self.channel.send(ClientMessage::Ready.encode());
@@ -646,6 +650,9 @@ impl<T: Transport> Client<T> {
             lag.clamp(0.0, MAX_VIEW_LAG_TICKS),
         );
 
+        // Gusts come from the server's clock, so both sides fly through the
+        // same ones.
+        world.wind_ahead_s = (f64::from(self.tick) - 1.0) * SIM_DT_S - world.sim_time_s;
         self.settle_own(world, ground);
         self.pose_others(world, view);
 
@@ -661,14 +668,8 @@ impl<T: Transport> Client<T> {
         if let Some(mut plain) = before
             && world.player().is_alive()
         {
-            step_aircraft(
-                &world.spec,
-                &mut plain,
-                &command.inputs(),
-                DVec3::ZERO,
-                &ground,
-                SIM_DT_S,
-            );
+            let time_s = f64::from(self.tick) * SIM_DT_S;
+            world.fly_alone(&mut plain, &command.inputs(), time_s, &ground, SIM_DT_S);
             kick = world.player().state.vel_ned_mps - plain.vel_ned_mps;
         }
         self.past.push_back(Past {
@@ -790,7 +791,8 @@ impl<T: Transport> Client<T> {
                 continue;
             }
             let inputs = if wreck { dead } else { p.command.inputs() };
-            step_aircraft(&world.spec, &mut s, &inputs, DVec3::ZERO, &ground, SIM_DT_S);
+            let time_s = f64::from(p.tick) * SIM_DT_S;
+            world.fly_alone(&mut s, &inputs, time_s, &ground, SIM_DT_S);
             s.vel_ned_mps += p.kick;
         }
         Some(s)

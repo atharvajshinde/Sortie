@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use sortie_net::host::{self, HostOptions};
 use sortie_net::protocol::{DEFAULT_PORT, MAX_PLAYERS, MapInfo, Mode};
 use sortie_net::random_u64;
+use sortie_sim::wind::WindLevel;
 
 const USAGE: &str = "\
 Sortie dedicated server
@@ -22,6 +23,7 @@ Usage: sortie-server [options]
   --players <n>      places for people, 1 to 16 (default: 10)
   --ai <n>           AI pilots, 0 to 24 (default: 4)
   --score <n>        kills that end a round, 0 for no end (default: 10)
+  --wind <level>     calm, light or strong (default: light)
   --help             this text
 
 The data folder is found beside the program, or set SORTIE_DATA.
@@ -36,6 +38,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
             mode: Mode::FreeForAll,
             score_limit: 10,
             seed: random_u64(),
+            wind: WindLevel::Light,
         },
         port: DEFAULT_PORT,
         places: 10,
@@ -66,6 +69,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
                     "teams" => Mode::Teams,
                     "duel" => Mode::Duel,
                     _ => return Err(format!("unknown mode `{value}`: ffa, teams or duel")),
+                }
+            }
+            "--wind" => {
+                o.map.wind = match value.as_str() {
+                    "calm" => WindLevel::Calm,
+                    "light" => WindLevel::Light,
+                    "strong" => WindLevel::Strong,
+                    _ => return Err(format!("unknown wind `{value}`: calm, light or strong")),
                 }
             }
             _ => return Err(format!("unknown option `{flag}`")),

@@ -27,6 +27,8 @@ pub struct MassSpec {
     pub default_stores_mass_kg: f64,
     /// Principal moments of inertia `[Ixx, Iyy, Izz]` at reference combat weight, in kg·m^2.
     pub inertia_kg_m2: [f64; 3],
+    /// Product of inertia `Ixz`, kg·m^2: rolling also yaws the jet.
+    pub inertia_xz_kg_m2: f64,
     /// Reference mass in kg corresponding to `inertia_kg_m2` (inertia scales linearly with mass).
     pub inertia_ref_mass_kg: f64,
     /// Data source citation.
@@ -223,6 +225,8 @@ pub struct AircraftState {
     /// Pilot G-tolerance blackout/grey-out state `0.0` (clear) .. `1.0` (blackout),
     /// negative values indicate red-out (`-1.0` full red-out).
     pub pilot_g_effect: f64,
+    /// How much of the pilot's strength against G is spent, `0.0` to `1.0`.
+    pub pilot_tired: f64,
     /// Latest aerodynamic diagnostics.
     pub last_aero: AeroOutput,
     /// Previous alpha for wrapped `alpha_dot`.
@@ -265,6 +269,7 @@ impl AircraftState {
             tas_mps,
             agl_m: (-pos_ned_m.z).max(0.0),
             pilot_g_effect: 0.0,
+            pilot_tired: 0.0,
             last_aero: AeroOutput::default(),
             prev_alpha_rad: 0.0,
         }
@@ -316,6 +321,7 @@ impl AircraftState {
             tas_mps: 0.0,
             agl_m: static_cg_h,
             pilot_g_effect: 0.0,
+            pilot_tired: 0.0,
             last_aero: AeroOutput::default(),
             prev_alpha_rad: 0.0,
         }
@@ -462,6 +468,7 @@ pub fn step_aircraft<F>(
         q_rad_s: state.omega_body_rad_s.y,
         r_rad_s: state.omega_body_rad_s.z,
         gravity_body_z_g: gravity_body_z,
+        bank_rad: state.euler_rad().2,
     };
     let surfaces = state
         .fbw
@@ -507,6 +514,22 @@ pub fn step_aircraft<F>(
         dt_s,
     );
 
+    // A wingtip or the canopy on the ground ends the flight: the jet has rolled over.
+    if state.agl_m < 0.6 * spec.aero.wingspan_m {
+        let half_span = 0.5 * spec.aero.wingspan_m;
+        state.gear.crashed |= [
+            (-1.5, -half_span, 0.0),
+            (-1.5, half_span, 0.0),
+            (1.0, 0.0, -1.4),
+        ]
+        .iter()
+        .any(|&(x, y, z)| {
+            let p = state.pos_ned_m + state.att * DVec3::new(x, y, z);
+            let r = frames::ned_to_render_pos(p);
+            r.y < ground_height_m(r.x, r.z) - 0.1
+        });
+    }
+
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);
     let thrust_body = DVec3::new(state.engine.thrust_n, 0.0, 0.0);
@@ -528,15 +551,27 @@ pub fn step_aircraft<F>(
     state.vel_ned_mps += acc_ned * dt_s;
     state.pos_ned_m += state.vel_ned_mps * dt_s;
 
-    // 6. Rotational dynamics (Euler rigid-body equation with mass-scaled diagonal inertia):
+    // 6. Rotational dynamics (Euler rigid-body equation with mass-scaled inertia):
     //    I * omega_dot = M - omega x (I * omega)
     let mass_scale = mass / spec.mass.inertia_ref_mass_kg;
     let i_diag = DVec3::from_array(spec.mass.inertia_kg_m2) * mass_scale;
     let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm;
     let w = state.omega_body_rad_s;
-    let iw = i_diag * w;
-    let gyro = w.cross(iw);
-    let omega_dot = (total_moment - gyro) / i_diag;
+    let ixz = spec.mass.inertia_xz_kg_m2 * mass_scale;
+    // The turning engine is a gyroscope along the nose.
+    let rotor = spec.engine.angular_momentum_kg_m2_s * state.engine.n2;
+    let iw = DVec3::new(
+        i_diag.x * w.x - ixz * w.z + rotor,
+        i_diag.y * w.y,
+        i_diag.z * w.z - ixz * w.x,
+    );
+    let m = total_moment - w.cross(iw);
+    let det = i_diag.x * i_diag.z - ixz * ixz;
+    let omega_dot = DVec3::new(
+        (i_diag.z * m.x + ixz * m.z) / det,
+        m.y / i_diag.y,
+        (i_diag.x * m.z + ixz * m.x) / det,
+    );
     state.omega_body_rad_s += omega_dot * dt_s;
     // Guard against numerical runaway only on catastrophic crash impact.
     let max_rate = 12.0;
@@ -564,16 +599,8 @@ pub fn step_aircraft<F>(
     let hook_target = if inputs.tailhook_down { 1.0 } else { 0.0 };
     state.tailhook_deploy = move_toward(state.tailhook_deploy, hook_target, dt_s / 2.5);
 
-    // 8. Pilot G-suit blackout / red-out model (onset > 5.5 G sustained, red-out < -2.0 G).
-    if state.nz_g > 5.5 {
-        let rate = ((state.nz_g - 5.5) / 3.5) * 0.16;
-        state.pilot_g_effect = (state.pilot_g_effect + rate * dt_s).min(1.0);
-    } else if state.nz_g < -2.0 {
-        let rate = ((-state.nz_g - 2.0) / 2.0) * 0.25;
-        state.pilot_g_effect = (state.pilot_g_effect - rate * dt_s).max(-1.0);
-    } else {
-        state.pilot_g_effect = move_toward(state.pilot_g_effect, 0.0, 0.35 * dt_s);
-    }
+    // 8. The pilot under G.
+    step_pilot(state, dt_s);
 
     // 9. Update published telemetry.
     state.alpha_rad = alpha;
@@ -582,6 +609,36 @@ pub fn step_aircraft<F>(
     state.mach = mach;
     state.cas_mps = atmo.cas_mps(tas);
     state.last_aero = aero_out;
+}
+
+/// Load factor that a pilot with G-suit and training bears without tiring.
+const EASY_G: f64 = 5.0;
+/// Seconds in which a spent pilot at 1 G is fresh again (estimated).
+const REST_S: f64 = 25.0;
+
+/// Tires the pilot under G. NASA TP-1538, appendix C: 300 s to blackout at 5 G
+/// and 10 s at 9 G, on a straight line between the logarithms.
+pub(crate) fn step_pilot(state: &mut AircraftState, dt_s: f64) {
+    let nz = state.nz_g;
+    if nz >= EASY_G {
+        let exponent = (300.0f64 / 10.0).ln() / (9.0f64 / EASY_G).ln();
+        let lasts_s = 300.0 * (nz / EASY_G).powf(-exponent);
+        state.pilot_tired = (state.pilot_tired + dt_s / lasts_s).min(1.0);
+    } else {
+        let rest = ((EASY_G - nz) / (EASY_G - 1.0)).clamp(0.0, 1.0);
+        state.pilot_tired = (state.pilot_tired - rest * dt_s / REST_S).max(0.0);
+    }
+
+    // The view narrows once half the strength is gone. Without G the blood is
+    // back in the head at once, though the strength is not.
+    let load = ((nz - 3.0) / 2.0).clamp(0.0, 1.0);
+    let dark = ((state.pilot_tired - 0.5) / 0.5).clamp(0.0, 1.0) * load;
+    if nz < -2.0 {
+        let rate = ((-nz - 2.0) / 2.0) * 0.25;
+        state.pilot_g_effect = (state.pilot_g_effect - rate * dt_s).max(-1.0);
+    } else {
+        state.pilot_g_effect = move_toward(state.pilot_g_effect, dark, 0.5 * dt_s);
+    }
 }
 
 fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {

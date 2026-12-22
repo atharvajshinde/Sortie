@@ -25,6 +25,7 @@ mod pilot;
 mod session;
 mod settings;
 mod show;
+mod steering;
 mod store;
 mod studio;
 

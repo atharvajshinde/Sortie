@@ -2,56 +2,7 @@
 //! covering 0 to 32 km for modern supersonic fighter operations, plus Mach,
 //! dynamic pressure, EAS and subsonic/supersonic CAS (Rayleigh-Pitot).
 
-use glam::DVec3;
-use sortie_core::rng::SplitMix64;
-
 use crate::GRAVITY_MPS2;
-
-/// Deterministic wind + low-frequency gust generator backed by `SplitMix64`.
-#[derive(Debug, Clone)]
-pub struct WindField {
-    /// Steady ambient wind vector in NED m/s.
-    pub steady_ned_mps: DVec3,
-    /// RMS gust intensity in m/s (`0.0` = calm air).
-    pub gust_rms_mps: f64,
-    gust_state: DVec3,
-    rng: SplitMix64,
-}
-
-impl WindField {
-    /// Calm air with zero wind and zero turbulence.
-    pub fn calm() -> Self {
-        Self::new(DVec3::ZERO, 0.0, 0)
-    }
-
-    /// Creates a deterministic wind and Dryden-like first-order gust field.
-    pub fn new(steady_ned_mps: DVec3, gust_rms_mps: f64, seed: u64) -> Self {
-        Self {
-            steady_ned_mps,
-            gust_rms_mps: gust_rms_mps.max(0.0),
-            gust_state: DVec3::ZERO,
-            rng: SplitMix64::new(seed),
-        }
-    }
-
-    /// Advances the gust filter by `dt_s` and returns total wind in NED m/s.
-    pub fn step(&mut self, dt_s: f64) -> DVec3 {
-        if self.gust_rms_mps <= 0.0 {
-            return self.steady_ned_mps;
-        }
-        let tau = 2.5_f64;
-        let a = (-dt_s / tau).exp();
-        let gain = self.gust_rms_mps * (1.0 - a * a).sqrt();
-        let sample_unit = |r: &mut SplitMix64| (r.next_f64() + r.next_f64() - 1.0) * 1.732_05;
-        let noise = DVec3::new(
-            sample_unit(&mut self.rng),
-            sample_unit(&mut self.rng),
-            sample_unit(&mut self.rng) * 0.6,
-        );
-        self.gust_state = self.gust_state * a + noise * gain;
-        self.steady_ned_mps + self.gust_state
-    }
-}
 
 /// Sea-level standard temperature in Kelvin (15 °C).
 pub const T0_K: f64 = 288.15;

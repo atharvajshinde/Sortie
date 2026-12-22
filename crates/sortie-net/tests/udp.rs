@@ -13,6 +13,7 @@ use sortie_net::transport::Udp;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::wind::WindLevel;
 use sortie_terrain::Terrain;
 
 #[test]
@@ -35,6 +36,7 @@ fn two_players_meet_on_a_hosted_server() {
             mode: Mode::FreeForAll,
             score_limit: 0,
             seed: 1,
+            wind: WindLevel::Light,
         },
         port,
         places: 4,
@@ -71,7 +73,7 @@ fn two_players_meet_on_a_hosted_server() {
         for (client, world, owed) in &mut seats {
             client.poll(t);
             if matches!(client.phase(), Phase::Loading(_)) {
-                client.loaded();
+                client.loaded(world);
             }
             if *client.phase() != Phase::Playing {
                 continue;

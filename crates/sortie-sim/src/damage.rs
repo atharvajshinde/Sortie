@@ -7,7 +7,7 @@
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 
-use crate::aircraft::AircraftState;
+use crate::aircraft::{AircraftState, LimitsSpec};
 use crate::gun::{HitPart, ProjectileHit};
 
 /// Battle-damage state attached to one aircraft.
@@ -168,6 +168,25 @@ pub fn apply_missile_blast(
     }
 
     evaluate_destruction(state, damage)
+}
+
+/// Bends the wings when the jet is flown past its limit load, which only
+/// direct law allows. Jets are built to hold 1.5 times the limit: up to 1.1
+/// times nothing happens, at 1.5 the wings last 2 s, at twice it 0.4 s
+/// (estimated).
+pub fn step_over_g(limits: &LimitsSpec, state: &mut AircraftState, dt_s: f64) {
+    if state.gear.weight_on_wheels {
+        return;
+    }
+    let limit = if state.nz_g >= 0.0 {
+        limits.max_g_pos
+    } else {
+        limits.max_g_neg
+    };
+    let past = (state.nz_g / limit - 1.1).max(0.0) / 0.4;
+    let bend = 0.45 * past * past * dt_s;
+    state.health.wing_l = (state.health.wing_l - bend).max(0.0);
+    state.health.wing_r = (state.health.wing_r - bend).max(0.0);
 }
 
 /// Advances ongoing fires, fuel leaks and crash destruction for one tick.

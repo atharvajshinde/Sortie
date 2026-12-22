@@ -20,6 +20,16 @@ const CHASE_ARM_M: f64 = 19.0;
 const CHASE_HEIGHT_M: f64 = 3.6;
 /// Rate at which the chase boom swings round to follow the jet's attitude, 1/s.
 const CHASE_SWING_PER_S: f64 = 6.0;
+/// The same while it follows the aim circle, which the hand moves.
+const CHASE_SWING_AIM_PER_S: f64 = 14.0;
+/// Rate at which the chase view goes over to the aim circle and back, 1/s.
+const CHASE_AIM_BLEND_PER_S: f64 = 5.0;
+/// The head turns a third of the way to the aim circle, or more to keep the circle this
+/// near the middle of the view.
+const AIM_FOLLOW: f32 = 0.35;
+const AIM_IN_VIEW_RAD: f32 = 22.0 * std::f32::consts::PI / 180.0;
+/// With the circle farther from the nose than this, auto look waits.
+const AIM_BUSY_RAD: f32 = 12.0 * std::f32::consts::PI / 180.0;
 /// Most the view widens with speed, degrees.
 const SPEED_FOV_DEG: f64 = 8.0;
 /// True airspeeds at which it starts to widen and is widest, m/s.
@@ -155,6 +165,11 @@ pub struct CameraRig {
     free_look: FreeLook,
     /// Speed of the mouse in free look, 1 is normal; negative pitch inverts.
     pub mouse_look: [f32; 2],
+    /// Direction of the aim circle in the world, while the mouse steers by it.
+    pub steer_to: Option<Vec3>,
+    /// How far the chase view has gone over to the circle, `0..=1`, and where
+    /// the circle was last.
+    chase_aim: (f64, DVec3),
     /// What the pilot looks at now.
     pub focus: Option<Focus>,
     /// Cockpit FOV in degrees.
@@ -196,6 +211,8 @@ impl CameraRig {
             own_look: None,
             free_look: FreeLook::default(),
             mouse_look: [1.0; 2],
+            steer_to: None,
+            chase_aim: (0.0, jet_fwd),
             focus: None,
             cockpit_fov_deg: COCKPIT_DEFAULT_FOV_DEG,
             external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
@@ -223,6 +240,8 @@ impl CameraRig {
         self.attention.reset();
         self.own_look = None;
         self.focus = None;
+        self.steer_to = None;
+        self.chase_aim = (0.0, jet_fwd);
     }
 
     /// Follows the jet's speed, which widens the view and lets the chase
@@ -255,7 +274,15 @@ impl CameraRig {
             }
             _ => self.attention.update(sight, gaze, dt),
         };
+        let circle = self
+            .steer_to
+            .filter(|_| self.mode == CameraMode::Cockpit && !self.attention.is_steered())
+            .map(|to| towards_circle(sight, to));
+        if circle.is_some_and(|(off_nose, _)| off_nose > AIM_BUSY_RAD) {
+            self.focus = None;
+        }
         let taken_over = self.focus.is_some()
+            || circle.is_some()
             || (!self.attention.is_steered()
                 && (self.mode == CameraMode::Padlock
                     || self.attention.settings.mode == AutoLook::Always));
@@ -266,6 +293,7 @@ impl CameraRig {
             .focus
             .map(|f| f.aim)
             .or(self.own_look)
+            .or(circle.map(|(_, aim)| aim))
             .unwrap_or(Aim::REST);
         let motion = Motion {
             accel_mps2: self.accel_mps2 as f32,
@@ -288,6 +316,22 @@ impl CameraRig {
         self.external_fov_deg = EXTERNAL_DEFAULT_FOV_DEG;
         self.chase_orbit_yaw = 0.0;
         self.chase_orbit_pitch = 0.0;
+    }
+
+    /// The mouse belongs to free look, so it cannot steer.
+    pub fn free_look_on(&self) -> bool {
+        self.free_look.on()
+    }
+
+    /// How far a pixel of mouse movement turns the view at the present zoom.
+    pub fn rad_per_px(&self) -> f32 {
+        let (zoom, normal) = if self.mode.is_cockpit() {
+            (self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG)
+        } else {
+            (self.external_fov_deg, EXTERNAL_DEFAULT_FOV_DEG)
+        };
+        // A zoomed view turns less, so the picture moves as fast.
+        MOUSE_LOOK_RAD_PER_PX * zoom / normal
     }
 
     /// The mouse turns the view now, so the pointer belongs to the game.
@@ -370,13 +414,7 @@ impl CameraRig {
             self.end_free_look();
         }
         let mouse = if self.uses_mouse() {
-            let (zoom, normal) = if self.mode.is_cockpit() {
-                (self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG)
-            } else {
-                (self.external_fov_deg, EXTERNAL_DEFAULT_FOV_DEG)
-            };
-            // A zoomed view turns less, so the picture moves as fast.
-            let per_px = MOUSE_LOOK_RAD_PER_PX * zoom / normal;
+            let per_px = self.rad_per_px();
             [0, 1].map(|k| frame.mouse_look_px[k] * self.mouse_look[k] * per_px)
         } else {
             [0.0; 2]
@@ -415,6 +453,31 @@ impl CameraRig {
             }
             CameraMode::Flyby | CameraMode::FreeFly => {}
         }
+    }
+
+    /// Forward, up and right for the chase camera, and how far they are the
+    /// aim circle's: the jet's own axes, or a level view towards the circle.
+    fn chase_axes(&mut self, fwd: DVec3, up: DVec3, dt_s: f64) -> (DVec3, DVec3, DVec3, f64) {
+        let (blend, last) = &mut self.chase_aim;
+        let goal = if let Some(to) = self.steer_to {
+            *last = to.as_dvec3();
+            // A look round from before must not stay as an offset.
+            let ease = 1.0 - (-dt_s * CHASE_AIM_BLEND_PER_S).exp();
+            self.chase_orbit_yaw -= self.chase_orbit_yaw * ease as f32;
+            self.chase_orbit_pitch -= self.chase_orbit_pitch * ease as f32;
+            1.0
+        } else {
+            0.0
+        };
+        *blend += (goal - *blend) * (1.0 - (-dt_s * CHASE_AIM_BLEND_PER_S).exp());
+        if *blend < 1e-3 {
+            return (fwd, up, fwd.cross(up).normalize(), 0.0);
+        }
+        let aimed_up = last.cross(DVec3::Y).cross(*last).normalize_or(up);
+        let forward = fwd.lerp(*last, *blend).normalize_or(fwd);
+        let up = up.lerp(aimed_up, *blend);
+        let right = forward.cross(up).normalize_or(fwd.cross(DVec3::Y));
+        (forward, right.cross(forward), right, *blend)
     }
 
     /// Evaluates the world-space camera pose for the current frame, strictly
@@ -466,9 +529,8 @@ impl CameraRig {
                 }
             }
             CameraMode::Chase => {
-                let fwd_d = fwd_v.as_dvec3();
-                let up_d = up_v.as_dvec3();
-                let right_d = right_v.as_dvec3();
+                let (fwd_d, up_d, right_d, aimed) =
+                    self.chase_axes(fwd_v.as_dvec3(), up_v.as_dvec3(), dt_s);
 
                 let (sy, cy) = (self.chase_orbit_yaw as f64).sin_cos();
                 let (sp, cp) = (self.chase_orbit_pitch as f64).sin_cos();
@@ -480,7 +542,8 @@ impl CameraRig {
 
                 // Swing the boom, then restore its length: a straight blend
                 // between two directions would cut the corner through the jet.
-                let lag = 1.0 - (-dt_s * CHASE_SWING_PER_S).exp();
+                let swing = CHASE_SWING_PER_S + (CHASE_SWING_AIM_PER_S - CHASE_SWING_PER_S) * aimed;
+                let lag = 1.0 - (-dt_s * swing).exp();
                 let swung = self.chase_offset_m.lerp(target_offset, lag);
                 self.chase_offset_m = swung
                     .try_normalize()
@@ -574,6 +637,29 @@ impl CameraRig {
 /// Chase boom offset directly behind and above a jet pointing along `jet_fwd`.
 fn chase_rest_offset(jet_fwd: DVec3) -> DVec3 {
     -jet_fwd * CHASE_ARM_M + DVec3::Y * CHASE_HEIGHT_M
+}
+
+/// Angle between the nose and the aim circle, and where the head turns for it.
+fn towards_circle(sight: &Sight, to: Vec3) -> (f32, Aim) {
+    let off_nose = sight.forward.angle_between(to);
+    let turn = (off_nose * AIM_FOLLOW).max(off_nose - AIM_IN_VIEW_RAD);
+    let gaze = match sight.forward.cross(to).try_normalize() {
+        Some(axis) => Quat::from_axis_angle(axis, turn) * sight.forward,
+        None => sight.forward,
+    };
+    let (x, y, z) = (
+        gaze.dot(sight.right),
+        gaze.dot(sight.up),
+        gaze.dot(sight.forward),
+    );
+    // The resting view looks a little down; that fades as the head turns.
+    let rest = Aim::REST.pitch_rad * (1.0 - turn / AIM_IN_VIEW_RAD).max(0.0);
+    let aim = Aim {
+        yaw_rad: x.atan2(z),
+        pitch_rad: y.atan2(x.hypot(z)) + rest,
+        steered: false,
+    };
+    (off_nose, aim.clamped())
 }
 
 /// Turns the pilot's view inside the aircraft body frame by `yaw_rad` and
@@ -862,6 +948,7 @@ mod tests {
         let mut frame = ActionFrame {
             axes: [0.0; AxisAction::COUNT],
             mouse_look_px: [0.0; 2],
+            stick_moved: false,
             throttle: 0.5,
             held: [false; ButtonAction::COUNT],
             pressed: [false; ButtonAction::COUNT],
@@ -869,6 +956,43 @@ mod tests {
         frame.axes[AxisAction::LookYaw.index()] = yaw;
         frame.axes[AxisAction::Zoom.index()] = zoom;
         frame
+    }
+
+    #[test]
+    fn the_head_goes_part_of_the_way_to_the_aim_circle() {
+        let quiet = sight(DVec3::ZERO, None);
+        let looks = |deg: f32, mode| {
+            let mut rig = CameraRig::new(mode, DVec3::ZERO, DVec3::NEG_Z);
+            let a = deg.to_radians();
+            rig.steer_to = Some(Vec3::new(a.sin(), 0.0, -a.cos()));
+            for _ in 0..180 {
+                rig.look(&quiet, &Motion::default(), 1.0 / 60.0);
+            }
+            rig.head.yaw_rad().to_degrees()
+        };
+        assert!((looks(20.0, CameraMode::Cockpit) - 7.0).abs() < 0.5);
+        assert!((looks(-80.0, CameraMode::Cockpit) + 58.0).abs() < 0.5);
+        assert!(looks(40.0, CameraMode::Padlock).abs() < 0.5);
+    }
+
+    #[test]
+    fn the_chase_view_follows_the_aim_circle_and_goes_back() {
+        let mut rig = CameraRig::new(CameraMode::Chase, DVec3::Y * 2000.0, DVec3::NEG_Z);
+        let jet = DVec3::Y * 2000.0;
+        rig.chase_orbit_yaw = 1.0;
+        rig.steer_to = Some(Vec3::X);
+        let mut last = Vec3::from(cockpit_pose(&mut rig, jet).basis.forward);
+        let mut fly = |rig: &mut CameraRig| {
+            for _ in 0..240 {
+                let f = Vec3::from(cockpit_pose(rig, jet).basis.forward);
+                assert!(f.angle_between(last).to_degrees() < 9.0, "a jump");
+                last = f;
+            }
+            last
+        };
+        assert!(fly(&mut rig).dot(Vec3::X) > 0.98);
+        rig.steer_to = None;
+        assert!(fly(&mut rig).dot(Vec3::NEG_Z) > 0.98);
     }
 
     #[test]

@@ -661,6 +661,7 @@ dependencies = [
  "sortie-core",
  "sortie-gl",
  "sortie-input",
+ "sortie-net",
  "sortie-render",
  "sortie-script",
  "sortie-sim",

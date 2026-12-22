@@ -13,7 +13,9 @@ use sortie_render::avionics::{
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
-use sortie_render::hud::{HudAim9Cue, HudGaze, HudMode, HudState, HudSteerpoint, HudTargetCue};
+use sortie_render::hud::{
+    HudAim9Cue, HudGaze, HudMode, HudState, HudSteering, HudSteerpoint, HudTargetCue,
+};
 use sortie_render::scene::Scene;
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_script::{
@@ -26,26 +28,32 @@ use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
+use sortie_sim::gear::Pavement;
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::sensors::compute_gun_lead_ned;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_terrain::{SkyPreset, Terrain};
 
-use crate::cameras::{CameraMode, CameraRig, FreeCamera};
+use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::drawn::Blend;
 use crate::effects_sim::CombatEffects;
 use crate::input::apply_flight_axes;
 use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
+use crate::steering::Steering;
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
+    /// Hard ground of the map's airfields.
+    pavements: Vec<Pavement>,
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
     /// Player stick/throttle/gear/airbrake control inputs.
     pub inputs: ControlInputs,
     /// Active camera rig (cockpit, chase, flyby, padlock, free-fly).
     pub camera: CameraRig,
+    /// Mouse steering.
+    pub steering: Steering,
     /// Active HUD weapon mode (`NAV`, `EEGS`, `SRM`).
     pub hud_mode: HudMode,
     /// Master Arm switch.
@@ -133,6 +141,7 @@ impl FlightSession {
         let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
         let airfield = terrain.desc.airfields.first();
         let mut session = Self {
+            pavements: sortie_net::host::pavements(terrain),
             parked: airfield.map_or(Vec::new(), |af| parked_jets(af).to_vec()),
             parked_detail_m: 110.0,
             parked_range_m: 4_000.0,
@@ -142,6 +151,7 @@ impl FlightSession {
             world,
             inputs,
             camera: CameraRig::new(initial_camera, render_pos, fwd_d),
+            steering: Steering::default(),
             hud_mode: HudMode::Nav,
             master_arm: true,
             locked_target_id: None,
@@ -178,6 +188,7 @@ impl FlightSession {
 
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
+        self.world.pavements.clone_from(&self.pavements);
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
         let spec = self.world.spec.clone();
@@ -456,6 +467,7 @@ impl FlightSession {
     fn snap_camera(&mut self) {
         self.body = Body::new(self.inputs.gear_down);
         self.camera.snap_to_jet(self.player_forward());
+        self.steering.reset();
     }
 
     fn player_forward(&self) -> DVec3 {
@@ -486,6 +498,23 @@ impl FlightSession {
         }
     }
 
+    /// Gives the mouse to steering, unless free look or the view has it.
+    pub fn take_mouse(&mut self, frame: &ActionFrame, dt_s: f64) {
+        let own = self.world.player();
+        let flies = matches!(
+            self.camera.mode,
+            CameraMode::Cockpit | CameraMode::Chase | CameraMode::Padlock
+        );
+        let may_steer = flies
+            && !self.camera.free_look_on()
+            && self.demo_pilot.is_none()
+            && own.is_alive()
+            && !own.state.gear.crashed;
+        let nose = own.state.att * DVec3::X;
+        self.steering
+            .take(frame, may_steer, nose, self.camera.rad_per_px(), dt_s);
+    }
+
     /// Advances the fixed-timestep 120 Hz combat simulation and particle effects.
     pub fn step_sim(&mut self, terrain: &Terrain, frame_dt_s: f64) {
         let clamped_dt = frame_dt_s.min(0.1);
@@ -512,6 +541,11 @@ impl FlightSession {
                 deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
                 locked_target_id: self.locked_target_id,
             };
+            self.steering.fly(
+                &self.world.spec,
+                &self.world.player().state,
+                &mut self.inputs,
+            );
             let ev = self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S);
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
@@ -559,6 +593,35 @@ impl FlightSession {
                 }
             }
         }
+    }
+
+    /// Marks of mouse steering on the screen; `circle` and `nose` are
+    /// directions in the world.
+    fn hud_steering(
+        &self,
+        pose: &CameraPose,
+        aspect: f32,
+        circle: Option<DVec3>,
+        nose: DVec3,
+    ) -> Option<HudSteering> {
+        let uv = |dir: DVec3| {
+            project_world_to_uv(
+                &pose.basis,
+                pose.pos_m,
+                pose.vertical_fov_rad,
+                aspect,
+                pose.pos_m + dir * 1000.0,
+            )
+        };
+        if let Some([right, pull]) = self.steering.stick() {
+            return Some(HudSteering::Stick { right, pull });
+        }
+        let (u, v, in_front) = uv(circle?)?;
+        Some(HudSteering::Circle {
+            uv: [u, v],
+            in_front,
+            nose_uv: uv(nose).filter(|n| n.2).map(|n| [n.0, n.1]),
+        })
     }
 
     /// The jets on the apron, on their wheels, near enough to matter.
@@ -665,6 +728,11 @@ impl FlightSession {
             self.last_climb_mps = Some(p_state.climb_rate_mps());
             0.0
         };
+        let circle = self.steering.circle().map(frames::ned_to_render_vec);
+        self.camera.steer_to = self
+            .steering
+            .view_to()
+            .map(|v| frames::ned_to_render_vec(v).as_vec3());
         self.camera
             .look(&sight, &scan::motion(&p_state, touchdown_mps), dt_s);
         let pose = self.camera.evaluate(
@@ -835,6 +903,7 @@ impl FlightSession {
                 }
             });
 
+        let nose = DVec3::from(jet_basis.2.map(f64::from));
         let aim9_cue = HudAim9Cue {
             seeker_az_rad: seeker.seeker_az_rad as f32,
             seeker_el_rad: seeker.seeker_el_rad as f32,
@@ -882,6 +951,7 @@ impl FlightSession {
                 label: self.camera.focus.map_or("", |f| f.kind.label()),
                 note: self.note.map_or("", |n| n.0),
             }),
+            steering: self.hud_steering(&pose, aspect, circle, nose),
             ..HudState::default()
         };
 
@@ -1200,7 +1270,7 @@ pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
 }
 
 /// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.
-pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
+fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
     if let Some(af) = terrain.desc.airfields.first() {
         let hdg = af.heading_deg.to_radians();
         let fx = hdg.sin();

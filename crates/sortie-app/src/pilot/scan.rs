@@ -139,9 +139,10 @@ fn touchdown_point(terrain: &Terrain, eye_m: DVec3) -> Option<DVec3> {
 /// What the jet does to the pilot's head. `touchdown_mps` is the descent rate
 /// if the wheels touched since the last frame.
 pub fn motion(st: &AircraftState, touchdown_mps: f64) -> Motion {
-    // The F-16's wing begins to shake well before its 25 degree limit; more
-    // air makes the shaking stronger (onset estimated).
-    let deep = ((st.alpha_rad.to_degrees() - 13.0) / 10.0).clamp(0.0, 1.0);
+    // Buffet starts near 15 degrees and grows evenly with the angle (NASA
+    // TP-1538, appendix C); more air makes it stronger. Full strength at the
+    // 25 degree limit is estimated.
+    let deep = ((st.alpha_rad.to_degrees() - 15.0) / 10.0).clamp(0.0, 1.0);
     let air = (st.cas_mps / 130.0).clamp(0.0, 1.0);
     let flying = if st.gear.weight_on_wheels { 0.0 } else { 1.0 };
     Motion {

@@ -557,6 +557,11 @@ draws, 150,000 triangles, 128 MB of textures.
 | runway cockpit | 85 | 86 | 132,740 | 137,988 | 81.5 |
 | Mission 02, on the runway | 89 | 90 | 134,028 | 139,276 | 81.5 |
 
+## Flight model on NASA tables, 2026-12-22
+
+Release build, one jet, best of 20 runs of 60,000 steps: 731 ns per step before, 1,542 ns after. Sixteen jets at 120
+steps per second need about 3 ms of processor time per second.
+
 ## Multiplayer, 2026-12-22
 
 Simulated networks with a simulated clock (`crates/sortie-net/tests/game.rs`), so results repeat. "Off" is the 99th

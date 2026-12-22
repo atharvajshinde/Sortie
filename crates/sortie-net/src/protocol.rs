@@ -2,6 +2,7 @@
 //! [`crate::command`] and [`crate::snapshot`].
 
 use glam::DVec3;
+use sortie_sim::wind::{Wind, WindLevel};
 
 use crate::packet::MAX_NAME;
 use crate::wire::WireError;
@@ -10,7 +11,7 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.
@@ -95,15 +96,24 @@ pub struct MapInfo {
     pub score_limit: u16,
     /// Seed of the session.
     pub seed: u64,
+    /// How much the air moves.
+    pub wind: WindLevel,
 }
 
 impl MapInfo {
+    /// The moving air, the same for the server and every client.
+    pub fn air(&self) -> Wind {
+        Wind::new(self.wind, self.seed)
+    }
+
     pub(crate) fn write(&self, w: &mut BitWriter) {
         w.text(&self.theatre, MAX_ID);
         w.text(&self.sky, MAX_ID);
         self.mode.write(w);
         w.uint(u64::from(self.score_limit), 16);
         w.uint(self.seed, 64);
+        let i = WindLevel::ALL.iter().position(|l| *l == self.wind);
+        w.uint(i.unwrap_or(0) as u64, 2);
     }
 
     pub(crate) fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -122,6 +132,9 @@ impl MapInfo {
             mode: Mode::read(r)?,
             score_limit: r.u16(16)?,
             seed: r.uint(64)?,
+            wind: *WindLevel::ALL
+                .get(usize::from(r.u8(2)?))
+                .ok_or(WireError::Invalid("wind"))?,
         })
     }
 }

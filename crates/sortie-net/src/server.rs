@@ -8,6 +8,7 @@ use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
 use sortie_sim::{SIM_DT_S, frames};
 
@@ -43,6 +44,8 @@ pub struct ServerConfig {
     pub arena: (f64, f64),
     /// Most bytes a second to one client.
     pub bytes_per_s: f64,
+    /// Hard ground of the airfields.
+    pub pavements: Vec<Pavement>,
 }
 
 /// Ticks a command may arrive early.
@@ -186,8 +189,11 @@ impl<T: Transport> Server<T> {
             config.places = config.places.min(2);
         }
         config.bots = config.bots.min((MAX_ROSTER - MAX_PLAYERS) as u8);
+        let mut world = CombatWorld::without_player(spec, config.map.seed);
+        world.wind = config.map.air();
+        world.pavements = std::mem::take(&mut config.pavements);
         let mut server = Self {
-            world: CombatWorld::without_player(spec, config.map.seed),
+            world,
             rng: SplitMix64::new(config.map.seed ^ 0x5E4E4),
             net,
             ground,

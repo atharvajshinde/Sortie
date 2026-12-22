@@ -45,8 +45,8 @@ All internal simulation units are SI (metres, kilograms, seconds, radians, newto
 | Max level speed at 12 000 m (AB) | `~590 m/s` (Mach 2.00) | ±5% |
 | Sea-level initial climb rate (AB) | `~255 m/s` (50 000 ft/min) | ±5% |
 | Service ceiling | `> 15 240 m` (50 000+ ft) | Hard floor |
-| Clean 1 G approach/stall speed (at 25° FLCS AoA limit) | `~65–72 m/s` (~126–140 kt) | ±5% |
-| Sea-level sustained turn rate (combat wt, M 0.85, AB) | `~21–22 deg/s` (9 G limited) | Reported / plausibility |
+| Clean 1 G minimum speed at the 25° AoA limit, sea level, 10,497 kg | `62.2 m/s` (121 kt) | From NASA TP-1538: CL 1.557; ±5% |
+| Sea-level sustained turn rate (combat wt, M 0.85, AB) | at most `17.5 deg/s` | Kinematics: 9 G at 289 m/s. An earlier note said 21–22, which 9 G only allows below about 240 m/s |
 | Takeoff ground roll (dry/AB, clean) | `~450–650 m` | ±10% |
 
 ### Armament

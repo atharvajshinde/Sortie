@@ -17,6 +17,7 @@ sortie-core = { path = "crates/sortie-core" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-input = { path = "crates/sortie-input" }
 sortie-render = { path = "crates/sortie-render" }
+sortie-net = { path = "crates/sortie-net" }
 sortie-script = { path = "crates/sortie-script" }
 sortie-sim = { path = "crates/sortie-sim" }
 sortie-terrain = { path = "crates/sortie-terrain" }

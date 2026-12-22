@@ -15,6 +15,7 @@ use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::wind::WindLevel;
 
 const GROUND_M: f64 = 1_000.0;
 
@@ -36,12 +37,14 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
             mode,
             score_limit: 0,
             seed: 9,
+            wind: WindLevel::Strong,
         },
         places: 12,
         bots,
         content: 77,
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
+        pavements: Vec::new(),
     }
 }
 
@@ -131,7 +134,7 @@ impl Game {
             for (i, seat) in self.seats.iter_mut().enumerate() {
                 seat.client.poll(self.now_s);
                 if matches!(seat.client.phase(), Phase::Loading(_)) {
-                    seat.client.loaded();
+                    seat.client.loaded(&mut seat.world);
                 }
                 if *seat.client.phase() != Phase::Playing {
                     continue;

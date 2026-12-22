@@ -494,16 +494,17 @@ pub fn heun_step_projectile_with_mode(
 /// Advances all live projectiles by `dt_s`, tests swept segment hits against
 /// `targets` and `ground_height_m`, removes expired/impacted rounds, and returns
 /// all confirmed [`ProjectileHit`]s in deterministic order.
-pub fn step_projectiles<F>(
+pub fn step_projectiles<F, W>(
     spec: &GunSpec,
     projectiles: &mut Vec<Projectile>,
     targets: &[HitTarget<'_>],
-    wind_ned_mps: DVec3,
+    wind_ned_mps: &W,
     ground_height_m: &F,
     dt_s: f64,
 ) -> Vec<ProjectileHit>
 where
     F: Fn(f64, f64) -> f64,
+    W: Fn(DVec3) -> DVec3,
 {
     let mut hits = Vec::new();
     let mut keep_idx = 0usize;
@@ -513,7 +514,8 @@ where
         if proj.freshly_emitted {
             proj.freshly_emitted = false;
         } else {
-            heun_step_projectile(spec, &mut proj, wind_ned_mps, dt_s);
+            let wind = wind_ned_mps(proj.pos_ned_m);
+            heun_step_projectile(spec, &mut proj, wind, dt_s);
         }
 
         // Swept test against every candidate target in deterministic target order.

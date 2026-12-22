@@ -18,6 +18,7 @@ use sortie_net::wire::bits::BitReader;
 use sortie_net::wire::seq::Seq;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::wind::WindLevel;
 
 fn map() -> MapInfo {
     MapInfo {
@@ -26,6 +27,7 @@ fn map() -> MapInfo {
         mode: Mode::Teams,
         score_limit: 10,
         seed: u64::MAX,
+        wind: WindLevel::Strong,
     }
 }
 
@@ -220,6 +222,7 @@ fn a_game_survives_damaged_packets() {
         content: 0,
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
+        pavements: Vec::new(),
     };
     let end = |i| net.endpoint(at(i), LinkProfile::LAN);
     let mut server = Server::new(config, spec.clone(), Box::new(|_, _| 0.0), end(1));
@@ -247,7 +250,7 @@ fn a_game_survives_damaged_packets() {
         server.step(now);
         client.poll(now);
         if matches!(client.phase(), Phase::Loading(_)) {
-            client.loaded();
+            client.loaded(&mut world);
         }
         if *client.phase() == Phase::Playing {
             let hands_off = ControlInputs::default();

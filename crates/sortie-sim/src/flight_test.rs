@@ -15,6 +15,7 @@ use glam::DVec3;
 
 use crate::SIM_DT_S;
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
+use crate::atmosphere::AtmosphereSample;
 use crate::fbw::FbwMode;
 
 /// Measured performance metrics from one automated flight-test battery.
@@ -195,11 +196,13 @@ fn measure_clean_stall_speed(spec: &AircraftSpec) -> f64 {
     let mut st = AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, 115.0, 0.5, 0.0);
     let combat_fuel = st.fuel_kg;
     let mut min_level_tas = st.tas_mps;
+    let mut held = 0.0;
     let steps = (60.0 / SIM_DT_S) as usize;
     for step in 0..steps {
         st.fuel_kg = combat_fuel;
         // Gently hold 0 m/s vertical speed (never yank >1.4 G) while decelerating to AoA floor.
-        let pitch_cmd = ((-st.climb_rate_mps()) * 0.08).clamp(-0.15, 0.35);
+        held = (held - st.climb_rate_mps() * 0.03 * SIM_DT_S).clamp(-0.1, 0.5);
+        let pitch_cmd = (held - st.climb_rate_mps() * 0.03).clamp(-0.1, 1.0);
         let (_, _, roll) = st.euler_rad();
         let inp = ControlInputs {
             pitch: pitch_cmd,
@@ -210,7 +213,8 @@ fn measure_clean_stall_speed(spec: &AircraftSpec) -> f64 {
         };
         step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
         if step > (4.0 / SIM_DT_S) as usize {
-            if st.climb_rate_mps() > -2.0 {
+            // Only while it still holds its height.
+            if st.climb_rate_mps() > -0.5 {
                 min_level_tas = min_level_tas.min(st.tas_mps);
             }
             if st.climb_rate_mps() < -5.5 {
@@ -218,7 +222,8 @@ fn measure_clean_stall_speed(spec: &AircraftSpec) -> f64 {
             }
         }
     }
-    min_level_tas
+    // The same air pressure on the wing at sea level.
+    min_level_tas * AtmosphereSample::at_altitude(alt_m).density_ratio().sqrt()
 }
 
 /// Measures sea-level full-AB takeoff ground roll to wheels-off liftoff (rotating at 155 kt / 80 m/s).
@@ -247,45 +252,45 @@ fn measure_takeoff_roll(spec: &AircraftSpec) -> f64 {
 /// Measures sustained level turn rate at sea level corner speed (~235 m/s, M 0.70) in full AB.
 fn measure_sustained_turn_rate(spec: &AircraftSpec) -> f64 {
     let flat = |_: f64, _: f64| 0.0;
-    let alt_m = 600.0;
-    let mut st = AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, 240.0, 0.5, 1.0);
+    let alt_m = 100.0;
+    let target_mps = 0.85 * AtmosphereSample::at_altitude(alt_m).speed_of_sound_mps;
+    let mut st = AircraftState::airborne(
+        spec,
+        DVec3::new(0.0, 0.0, -alt_m),
+        0.0,
+        target_mps,
+        0.5,
+        1.0,
+    );
     let combat_fuel = st.fuel_kg;
-    let mut sum_yaw_rate = 0.0;
-    let mut count = 0usize;
+    let mut pull = 0.4;
+    let mut turned_rad = 0.0;
     let mut prev_hdg = st.euler_rad().0;
-    let steps = (14.0 / SIM_DT_S) as usize;
+    let steps = (60.0 / SIM_DT_S) as usize;
+    let last = (15.0 / SIM_DT_S) as usize;
     for step in 0..steps {
         st.fuel_kg = combat_fuel;
         let (hdg, _, roll) = st.euler_rad();
-        // Hold ~82.8 deg bank (cos^-1(1/8.0)) and command high-G pull to maintain level altitude.
-        let target_roll = 82.8f64.to_radians();
-        let roll_cmd = ((target_roll - roll) * 1.6).clamp(-0.9, 0.9);
-        let vz_err = -st.climb_rate_mps();
-        let pitch_cmd = (0.85 + vz_err * 0.03).clamp(0.0, 1.0);
+        // The bank keeps the height; the pull uses up exactly the spare thrust.
+        let level = (1.0 / st.nz_g.max(1.2)).clamp(0.0, 1.0).acos();
+        let high = (st.altitude_m() - alt_m) * 0.002 + st.climb_rate_mps() * 0.01;
+        let bank = level + high.clamp(-0.4, 0.4);
+        pull = (pull + (st.tas_mps - target_mps) * 0.02 * SIM_DT_S).clamp(0.0, 1.0);
         let inp = ControlInputs {
-            pitch: pitch_cmd,
-            roll: roll_cmd,
+            pitch: pull,
+            roll: ((bank - roll) * 1.6).clamp(-0.9, 0.9),
             throttle: 1.0,
             ..ControlInputs::default()
         };
         step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
-        let mut dhdg = hdg - prev_hdg;
-        if dhdg > std::f64::consts::PI {
-            dhdg -= std::f64::consts::TAU;
-        } else if dhdg < -std::f64::consts::PI {
-            dhdg += std::f64::consts::TAU;
-        }
+        let dhdg = (hdg - prev_hdg + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
         prev_hdg = hdg;
-        if step >= (3.0 / SIM_DT_S) as usize && step <= (10.0 / SIM_DT_S) as usize {
-            sum_yaw_rate += (dhdg / SIM_DT_S).abs().to_degrees();
-            count += 1;
+        if step >= steps - last {
+            turned_rad += dhdg;
         }
     }
-    if count > 0 {
-        sum_yaw_rate / count as f64
-    } else {
-        0.0
-    }
+    turned_rad.abs().to_degrees() / (last as f64 * SIM_DT_S)
 }
 
 /// Runs a fixed manoeuvre sequence twice and returns true iff every bit of
@@ -327,6 +332,8 @@ pub fn check_determinism(spec: &AircraftSpec) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frames;
+    use crate::wind::{Wind, WindLevel};
     use std::path::Path;
 
     fn load_f16c() -> AircraftSpec {
@@ -367,7 +374,7 @@ mod tests {
             panic!("F-16C failed performance gates:\n{}", errs.join("\n"));
         }
         assert!(
-            report.sustained_turn_sl_deg_s > 12.0 && report.sustained_turn_sl_deg_s < 26.0,
+            report.sustained_turn_sl_deg_s > 13.0 && report.sustained_turn_sl_deg_s < 17.6,
             "implausible sustained turn rate {:.1} deg/s",
             report.sustained_turn_sl_deg_s
         );
@@ -451,7 +458,7 @@ mod tests {
             peak_stall > 26.0,
             "Direct law did not reach stall: {peak_stall:.1} deg"
         );
-        for _ in 0..(120 * 6) {
+        for _ in 0..(120 * 8) {
             let inp = ControlInputs {
                 pitch: -0.4,
                 throttle: 0.9,
@@ -466,5 +473,379 @@ mod tests {
             st_d.alpha_rad.to_degrees(),
             st_d.tas_mps
         );
+    }
+
+    fn fly(
+        spec: &AircraftSpec,
+        st: &mut AircraftState,
+        seconds: f64,
+        inp: ControlInputs,
+        mut each: impl FnMut(&AircraftState),
+    ) {
+        for _ in 0..(seconds / SIM_DT_S) as usize {
+            step_aircraft(spec, st, &inp, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            each(st);
+        }
+    }
+
+    #[test]
+    fn full_stick_never_leaves_controlled_flight_in_normal_law() {
+        let spec = load_f16c();
+        for (speed_mps, roll) in [
+            (90.0, 0.0),
+            (90.0, 1.0),
+            (140.0, 0.0),
+            (140.0, 1.0),
+            (250.0, 0.0),
+            (250.0, -1.0),
+        ] {
+            let mut st = AircraftState::airborne(
+                &spec,
+                DVec3::new(0.0, 0.0, -4000.0),
+                0.0,
+                speed_mps,
+                0.5,
+                0.6,
+            );
+            let mut most = 0.0_f64;
+            let pull = ControlInputs {
+                pitch: 1.0,
+                roll,
+                throttle: 0.6,
+                ..ControlInputs::default()
+            };
+            fly(&spec, &mut st, 8.0, pull, |s| most = most.max(s.alpha_rad));
+            let most = most.to_degrees();
+            assert!(
+                most < 30.0,
+                "{most:.1} deg from {speed_mps} m/s, roll {roll}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_law_spins_and_the_flight_computer_recovers() {
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -9000.0), 0.0, 90.0, 0.5, 0.0);
+        let spin = ControlInputs {
+            pitch: 1.0,
+            yaw: 1.0,
+            fbw_mode: FbwMode::Direct,
+            ..ControlInputs::default()
+        };
+        fly(&spec, &mut st, 20.0, spin, |_| {});
+        assert!(
+            st.alpha_rad.to_degrees() > 45.0,
+            "alpha {:.1}",
+            st.alpha_rad.to_degrees()
+        );
+        assert!(st.omega_body_rad_s.z.to_degrees() > 40.0, "does not turn");
+        let free = ControlInputs {
+            throttle: 0.8,
+            ..ControlInputs::default()
+        };
+        fly(&spec, &mut st, 35.0, free, |_| {});
+        assert!(
+            st.alpha_rad.to_degrees().abs() < 20.0 && st.omega_body_rad_s.length() < 0.3,
+            "still out of control: alpha {:.1}",
+            st.alpha_rad.to_degrees()
+        );
+    }
+
+    #[test]
+    fn full_nose_down_does_not_break_a_deep_stall() {
+        let spec = load_f16c();
+        // Falling flat, with the nose level: 60 deg between nose and wind.
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -6000.0), 0.0, 80.0, 0.5, 0.0);
+        st.vel_ned_mps = DVec3::new(38.0, 0.0, 70.0);
+        let push = ControlInputs {
+            pitch: -1.0,
+            fbw_mode: FbwMode::Direct,
+            ..ControlInputs::default()
+        };
+        fly(&spec, &mut st, 15.0, push, |_| {});
+        let stuck = st.alpha_rad.to_degrees();
+        assert!(stuck > 45.0, "came out by itself: {stuck:.1} deg");
+        fly(&spec, &mut st, 15.0, ControlInputs::default(), |_| {});
+        let free = st.alpha_rad.to_degrees();
+        assert!(
+            free < 27.0,
+            "the flight computer did not rock it out: {free:.1} deg"
+        );
+    }
+
+    #[test]
+    fn a_parked_jet_stays_put_in_strong_wind() {
+        let spec = load_f16c();
+        let wind = Wind::new(WindLevel::Strong, 5);
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.5);
+        let from = st.pos_ned_m;
+        let brakes = ControlInputs {
+            throttle: 0.0,
+            gear_down: true,
+            brake_l: 1.0,
+            brake_r: 1.0,
+            ..ControlInputs::default()
+        };
+        for i in 0..120 * 60 {
+            let air = wind.at(st.pos_ned_m, 2.0, f64::from(i) * SIM_DT_S);
+            step_aircraft(&spec, &mut st, &brakes, air, &|_, _| 0.0, SIM_DT_S);
+        }
+        let moved = (st.pos_ned_m - from).length();
+        assert!(moved < 0.5, "moved {moved:.2} m in a minute");
+    }
+
+    /// Lands from 2.5 km out with only the stick, pedals and throttle, in strong
+    /// gusty wind from the side.
+    #[test]
+    fn crosswind_landing() {
+        let spec = load_f16c();
+        for (toward_deg, seed) in [(90.0_f64, 1), (270.0, 2), (60.0, 3)] {
+            let mut wind = Wind::new(WindLevel::Strong, seed);
+            wind.toward_rad = toward_deg.to_radians();
+            let mut st = AircraftState::airborne(
+                &spec,
+                DVec3::new(-2500.0, 0.0, -130.0),
+                0.0,
+                82.0,
+                0.3,
+                0.3,
+            );
+            st.gear.deploy = 1.0;
+            let mut worst_sink = 0.0_f64;
+            let mut down_at = None;
+            for i in 0..120 * 90 {
+                let t = f64::from(i) * SIM_DT_S;
+                let agl = st.agl_m;
+                let (_, _, roll) = st.euler_rad();
+                let wheels = st.gear.weight_on_wheels;
+                let track_err = -(st.pos_ned_m.y * 0.012 + st.vel_ned_mps.y * 0.06);
+                let bank = (track_err * 0.9).clamp(-0.35, 0.35);
+                let sink = if agl < 14.0 { 1.2 } else { 4.2 };
+                let vs_err = -sink - st.climb_rate_mps();
+                let inp = ControlInputs {
+                    pitch: if wheels {
+                        0.0
+                    } else {
+                        (vs_err * 0.12).clamp(-0.4, 0.6)
+                    },
+                    roll: if wheels {
+                        0.0
+                    } else {
+                        ((bank - roll) * 1.2).clamp(-0.5, 0.5)
+                    },
+                    yaw: if wheels {
+                        let (hdg, _, _) = st.euler_rad();
+                        let hdg = hdg.sin();
+                        (-hdg * 5.0 - st.omega_body_rad_s.z * 2.0 - st.pos_ned_m.y * 0.01)
+                            .clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    },
+                    throttle: if wheels || agl < 5.0 {
+                        0.0
+                    } else {
+                        (0.45 + (80.0 - st.tas_mps) * 0.04).clamp(0.0, 1.0)
+                    },
+                    gear_down: true,
+                    airbrake: if wheels { 1.0 } else { 0.0 },
+                    brake_l: if wheels { 0.7 } else { 0.0 },
+                    brake_r: if wheels { 0.7 } else { 0.0 },
+                    ..ControlInputs::default()
+                };
+                let air = wind.at(st.pos_ned_m, agl, t);
+                if !wheels {
+                    worst_sink = -st.climb_rate_mps();
+                } else if down_at.is_none() {
+                    down_at = Some((st.pos_ned_m, worst_sink));
+                }
+                step_aircraft(&spec, &mut st, &inp, air, &|_, _| 0.0, SIM_DT_S);
+                assert!(
+                    !st.gear.crashed,
+                    "crashed at {:.0} s, sink {worst_sink:.1}",
+                    t
+                );
+            }
+            let (at, sink) = down_at.expect("never landed");
+            assert!(sink < 3.5, "sank {sink:.1} m/s at touchdown");
+            assert!(
+                at.y.abs() < 15.0,
+                "touched {:.1} m beside the centre line",
+                at.y
+            );
+            assert!(
+                st.pos_ned_m.y.abs() < 23.0,
+                "left the runway: {:.1} m",
+                st.pos_ned_m.y
+            );
+            assert!(st.vel_ned_mps.length() < 3.0, "still rolling");
+        }
+    }
+
+    #[test]
+    fn gusts_do_not_break_the_limiter_or_the_replay() {
+        let spec = load_f16c();
+        let run = || {
+            let wind = Wind::new(WindLevel::Strong, 11);
+            let mut st =
+                AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -600.0), 0.0, 150.0, 0.5, 1.0);
+            let mut most = 0.0_f64;
+            for i in 0..120 * 20 {
+                let inp = ControlInputs {
+                    pitch: 1.0,
+                    roll: if i % 600 < 200 { 1.0 } else { 0.0 },
+                    throttle: 1.0,
+                    ..ControlInputs::default()
+                };
+                let air = wind.at(st.pos_ned_m, st.agl_m, f64::from(i) * SIM_DT_S);
+                step_aircraft(&spec, &mut st, &inp, air, &|_, _| -5000.0, SIM_DT_S);
+                most = most.max(st.alpha_rad.to_degrees());
+            }
+            (st.pos_ned_m, most)
+        };
+        let (at, most) = run();
+        assert!(most < 32.0, "{most:.1} deg");
+        assert_eq!((at, most), run());
+    }
+
+    /// Seconds from 75 to 40 m/s after touchdown, and the least and greatest pitch.
+    fn roll_out(grass: bool, nose_up: bool, brake: f64) -> (f64, f64) {
+        let spec = load_f16c();
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
+        st.vel_ned_mps.x = 75.0;
+        let mut most_pitch = 0.0_f64;
+        for i in 0..120 * 120 {
+            let (_, pitch, _) = st.euler_rad();
+            most_pitch = most_pitch.max(pitch.to_degrees());
+            if st.vel_ned_mps.x < 40.0 {
+                return (f64::from(i) * SIM_DT_S, most_pitch);
+            }
+            st.gear.soft_ground = grass;
+            let inp = ControlInputs {
+                pitch: if nose_up {
+                    ((12f64.to_radians() - pitch) * 4.0 - st.omega_body_rad_s.y).clamp(-0.3, 1.0)
+                } else {
+                    0.0
+                },
+                throttle: 0.0,
+                gear_down: true,
+                brake_l: brake,
+                brake_r: brake,
+                ..ControlInputs::default()
+            };
+            step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            assert!(!st.gear.crashed);
+        }
+        panic!("never slowed down");
+    }
+
+    #[test]
+    fn holding_the_nose_up_slows_the_landing_roll() {
+        let (flat_s, _) = roll_out(false, false, 0.0);
+        let (nose_up_s, pitch_deg) = roll_out(false, true, 0.0);
+        assert!((9.0..15.0).contains(&pitch_deg), "{pitch_deg:.1} deg");
+        assert!(nose_up_s < 0.7 * flat_s);
+    }
+
+    #[test]
+    fn grass_drags_the_wheels_and_brakes_badly() {
+        let (hard_s, _) = roll_out(false, false, 1.0);
+        let (grass_s, _) = roll_out(true, false, 1.0);
+        let (hard_free_s, _) = roll_out(false, false, 0.0);
+        let (grass_free_s, _) = roll_out(true, false, 0.0);
+        assert!(grass_s > 1.2 * hard_s);
+        assert!(grass_free_s < 0.6 * hard_free_s);
+    }
+
+    #[test]
+    fn a_jet_on_its_back_has_crashed() {
+        let spec = load_f16c();
+        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
+        step_aircraft(
+            &spec,
+            &mut st,
+            &ControlInputs::default(),
+            DVec3::ZERO,
+            &|_, _| 0.0,
+            SIM_DT_S,
+        );
+        assert!(!st.gear.crashed);
+        st.att = frames::quat_from_euler_ned(0.0, 0.0, 2.6);
+        step_aircraft(
+            &spec,
+            &mut st,
+            &ControlInputs::default(),
+            DVec3::ZERO,
+            &|_, _| 0.0,
+            SIM_DT_S,
+        );
+        assert!(st.gear.crashed);
+    }
+
+    /// Seconds until the pilot's view is all dark, holding `nz_g`.
+    fn dark_after_s(nz_g: f64) -> f64 {
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5);
+        for i in 0..120 * 400 {
+            st.nz_g = nz_g;
+            crate::aircraft::step_pilot(&mut st, SIM_DT_S);
+            if st.pilot_g_effect > 0.98 {
+                return f64::from(i) * SIM_DT_S;
+            }
+        }
+        f64::INFINITY
+    }
+
+    #[test]
+    fn pilots_tire_as_nasa_says_and_recover() {
+        assert!(
+            (dark_after_s(9.0) - 10.0).abs() < 1.5,
+            "{:.1} s",
+            dark_after_s(9.0)
+        );
+        assert!((dark_after_s(5.0) - 300.0).abs() < 5.0);
+        assert!(
+            (30.0..50.0).contains(&dark_after_s(7.0)),
+            "{:.1} s",
+            dark_after_s(7.0)
+        );
+        assert!(dark_after_s(4.5).is_infinite());
+
+        let spec = load_f16c();
+        let mut st =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5);
+        (st.pilot_tired, st.pilot_g_effect) = (1.0, 1.0);
+        for _ in 0..120 * 3 {
+            crate::aircraft::step_pilot(&mut st, SIM_DT_S);
+        }
+        assert!(
+            st.pilot_g_effect < 0.01 && st.pilot_tired > 0.8,
+            "sees, but is spent"
+        );
+    }
+
+    #[test]
+    fn only_direct_law_breaks_the_wings() {
+        let spec = load_f16c();
+        let pull = |mode| {
+            let mut st =
+                AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1000.0), 0.0, 330.0, 0.5, 1.0);
+            for _ in 0..120 * 3 {
+                let inp = ControlInputs {
+                    pitch: 1.0,
+                    throttle: 1.0,
+                    fbw_mode: mode,
+                    ..ControlInputs::default()
+                };
+                step_aircraft(&spec, &mut st, &inp, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+                crate::damage::step_over_g(&spec.limits, &mut st, SIM_DT_S);
+            }
+            st.health.wing_l
+        };
+        assert!(pull(FbwMode::Normal) > 0.999);
+        assert!(pull(FbwMode::Direct) < 0.12);
     }
 }

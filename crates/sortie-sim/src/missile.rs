@@ -216,18 +216,20 @@ impl Flare {
 }
 
 /// Advances all active flares by `dt_s` (high aerodynamic drag + gravity) and removes burnt-out ones.
-pub fn step_flares<F>(flares: &mut Vec<Flare>, ground_height_m: &F, dt_s: f64)
+pub fn step_flares<F, W>(flares: &mut Vec<Flare>, wind_ned_mps: &W, ground_height_m: &F, dt_s: f64)
 where
     F: Fn(f64, f64) -> f64,
+    W: Fn(DVec3) -> DVec3,
 {
     let mut keep = 0usize;
     for i in 0..flares.len() {
         let mut fl = flares[i];
         let atmo = AtmosphereSample::at_altitude(-fl.pos_ned_m.z);
-        let speed = fl.vel_ned_mps.length();
+        let through_air = fl.vel_ned_mps - wind_ned_mps(fl.pos_ned_m);
+        let speed = through_air.length();
         // Compact flare cartridge decelerates rapidly in the airstream (ballistic coeff ~22 kg/m^2, est.).
         let drag_acc = if speed > 0.1 {
-            -fl.vel_ned_mps * (0.5 * atmo.density_kg_m3 * speed / 22.0)
+            -through_air * (0.5 * atmo.density_kg_m3 * speed / 22.0)
         } else {
             DVec3::ZERO
         };
@@ -466,16 +468,18 @@ pub struct MissileDetonation {
 /// Advances all active AIM-9 missiles by `dt_s`, applying rocket thrust, Mach +
 /// induced drag, flare decoy checks, 3D proportional navigation, and swept CPA
 /// proximity-fuze detonation.
-pub fn step_missiles<F>(
+pub fn step_missiles<F, W>(
     spec: &Aim9Spec,
     missiles: &mut Vec<ActiveMissile>,
     targets: &[IrAircraftSource],
     flares: &[Flare],
+    wind_ned_mps: &W,
     ground_height_m: &F,
     dt_s: f64,
 ) -> Vec<MissileDetonation>
 where
     F: Fn(f64, f64) -> f64,
+    W: Fn(DVec3) -> DVec3,
 {
     let mut detonations = Vec::new();
     let area = spec.ref_area_m2();
@@ -494,8 +498,10 @@ where
         let speed = m.vel_ned_mps.length().max(1.0);
         let fwd = m.vel_ned_mps / speed;
         let atmo = AtmosphereSample::at_altitude(-m.pos_ned_m.z);
-        let mach = atmo.mach(speed);
-        let qbar = atmo.dynamic_pressure_pa(speed);
+        let through_air = m.vel_ned_mps - wind_ned_mps(m.pos_ned_m);
+        let airspeed = through_air.length().max(1.0);
+        let mach = atmo.mach(airspeed);
+        let qbar = atmo.dynamic_pressure_pa(airspeed);
 
         // 1. Check flare seduction periodically (10 Hz) when tracking an aircraft.
         m.decoy_check_accum_s += dt_s;
@@ -598,7 +604,7 @@ where
         let cd0 = spec.cd0_mach.eval(mach);
         let lat_g = lat_accel.length() / GRAVITY_MPS2;
         let cd_ind = 0.0018 * lat_g * lat_g;
-        let drag_acc = -fwd * (qbar * area * (cd0 + cd_ind) / mass);
+        let drag_acc = -through_air / airspeed * (qbar * area * (cd0 + cd_ind) / mass);
         let total_acc = thrust_acc + drag_acc + lat_accel + DVec3::new(0.0, 0.0, GRAVITY_MPS2);
 
         m.vel_ned_mps += total_acc * dt_s;
@@ -675,6 +681,11 @@ fn segment_closest_to_origin(a: DVec3, b: DVec3) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn still(_: DVec3) -> DVec3 {
+        DVec3::ZERO
+    }
+
     use crate::SIM_DT_S;
 
     #[test]
@@ -794,7 +805,7 @@ mod tests {
             if let Some(m) = missiles.first() {
                 peak_speed = peak_speed.max(m.vel_ned_mps.length());
             }
-            let dets = step_missiles(&spec, &mut missiles, &[tgt], &[], &ground, SIM_DT_S);
+            let dets = step_missiles(&spec, &mut missiles, &[tgt], &[], &still, &ground, SIM_DT_S);
             if let Some(d) = dets.into_iter().next() {
                 hit = d.hit_target;
                 break;
@@ -836,7 +847,15 @@ mod tests {
         )];
         let mut hit = None;
         for _ in 0..(30 * 120) {
-            let dets = step_missiles(&spec, &mut missiles, &[tgt_gimbal], &[], &ground, SIM_DT_S);
+            let dets = step_missiles(
+                &spec,
+                &mut missiles,
+                &[tgt_gimbal],
+                &[],
+                &still,
+                &ground,
+                SIM_DT_S,
+            );
             for d in dets {
                 if d.hit_target.is_some() {
                     hit = d.hit_target;
@@ -896,8 +915,16 @@ mod tests {
             tgt.pos_ned_m += tgt.vel_ned_mps * SIM_DT_S;
             tgt.forward_ned = tgt.vel_ned_mps.normalize();
 
-            step_flares(&mut flares, &ground, SIM_DT_S);
-            let dets = step_missiles(&spec, &mut missiles, &[tgt], &flares, &ground, SIM_DT_S);
+            step_flares(&mut flares, &still, &ground, SIM_DT_S);
+            let dets = step_missiles(
+                &spec,
+                &mut missiles,
+                &[tgt],
+                &flares,
+                &still,
+                &ground,
+                SIM_DT_S,
+            );
             if let Some(m) = missiles.first()
                 && matches!(m.track, MissileTrack::Flare(_))
             {

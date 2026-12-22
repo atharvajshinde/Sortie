@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::SimError;
 use sortie_sim::aircraft::AircraftSpec;
-use sortie_terrain::{Terrain, TerrainError};
+use sortie_sim::gear::Pavement;
+use sortie_terrain::{AirfieldDesc, Terrain, TerrainError};
 
 use crate::protocol::{MapInfo, content_hash};
 use crate::server::{Server, ServerConfig};
@@ -74,6 +75,17 @@ pub fn game_content(data: &Path, theatre: &str) -> Result<u64, HostError> {
     })
 }
 
+/// The hard ground of a map's airfields.
+pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
+    let hard = |af: &AirfieldDesc| Pavement {
+        centre_m: [af.center_x_m, af.center_z_m],
+        heading_rad: af.heading_deg.to_radians(),
+        half_length_m: 0.5 * af.length_m,
+        half_width_m: 0.5 * af.width_m,
+    };
+    terrain.desc.airfields.iter().map(hard).collect()
+}
+
 /// Loads the world and opens the port.
 pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError> {
     let content = game_content(data, &options.map.theatre)?;
@@ -93,6 +105,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         content,
         arena: (middle.x_m, middle.z_m),
         bytes_per_s: BYTES_PER_S,
+        pavements: pavements(&terrain),
     };
     let ground = Box::new(move |x, z| terrain.height_at(x, z));
     Ok(Server::new(config, spec, ground, socket))

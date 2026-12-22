@@ -672,6 +672,55 @@ Design in `docs/reference-notes/network.md`.
   opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
+## Mouse steering (2026-12-22)
+
+- **D-340: The mouse flies the jet to a circle in the sky** (`sim/aim.rs`, `app/steering.rs`), on by default. A virtual
+  stick, or no steering, can be chosen under Settings, Pilot. Output is ordinary stick and pedal, so the flight computer
+  keeps its limits. Turn rate is 1.1 per second times the error, roll rate 2.0 per second times the bank error, chosen
+  by a sweep over 320 sets of gains: faster rolling rocked the wings by about 20 degrees at 140 m/s, now under 3.
+- **D-341: Free look takes the mouse and the keys fly.** Asked for by the project owner. On release the circle starts
+  at the nose, so nothing jumps. A held key takes its own axis; a stick or gamepad keeps the jet until the mouse moves.
+- **D-342: The circle and the stick go back to the middle when the mouse rests** for 0.2 s, after the first version felt
+  twitchy. It can be switched off. The jet and view follow the circle 0.14 s late. Speeds and delays are set by feel.
+- **D-343: The chase view follows the circle and stays level;** its pitch ladder goes to where the nose is. In the
+  cockpit the head turns a third of the way, or more if the circle would leave the view.
+- **D-344: The F-16C flies on NASA TP-1538's own tables** (wind tunnel, low speed): lift, drag, pitch, roll and yaw
+  over angle of attack from -20 to 90 degrees, the tail's strength at each angle, inertia, rates of the surfaces and
+  the engine's spin. `tools/aero/f16c_tables.py` holds the copied numbers and writes the data file. The page numbers
+  were read by eye from scans. Backwards flight, and all effects of Mach number, stay estimates.
+- **D-345: The limiter looks ahead.** The airframe is neutral, and above 25 degrees the tail is too weak to bring the
+  nose back. So the flight computer brakes on how fast the angle of attack grows. Full stick in any direction stays
+  below 30 degrees in the tests, from 90, 140 and 250 m/s.
+- **D-346: Normal law gets the jet out of a spin or deep stall by itself,** by rocking the tail in time with the nose.
+  In the real F-16 the pilot does that with an override switch. A deep stall ends in seconds. A 15 to 25 second spin
+  takes about 20 seconds and 2 km of height. In Direct law nothing helps the pilot.
+- **D-347: The rudder pushed the nose away from the wind** when the jet slipped: the sign was wrong since M3, hidden by
+  a fin twice as strong as the real one. Fixed, and the nose now follows the flight path in a roll.
+- **D-348: Two published targets were wrong.** The stall target was 66 m/s without a source; NASA's lift gives 62.2 m/s
+  at sea level and our test weight. The sustained turn of 21 to 22 deg/s at Mach 0.85 would need over 11 G; 9 G gives
+  17.5. The model holds 15.7 deg/s, 8.1 G.
+- **D-349: Full stick asks for less G in slow flight:** no more than about 1.3 times what the wing can give there. It
+  used to mean 9 G at any speed, so on approach the jet swung between -6 and 26 degrees. The gains now fade with air
+  pressure, and G settles in 1 to 2 seconds from 80 to 400 m/s.
+- **D-350: The scripted test pilot looks ten seconds ahead for ridges,** because it now meets the Inyo Mountains on
+  another path home.
+- **D-351: Wind is a fixed function of place and time,** not a running filter: all jets, shells, flares and missiles
+  meet the same gusts, and a replay repeats them. Light (4 m/s at the windsock) is the default; calm and strong
+  (12 m/s) are on the Pilot page. Gust strength near the ground follows MIL-F-8785C; higher up it is estimated. Smooth
+  noise in three sizes (600, 200, 60 m) stands in for its spectra. The AI and missions have the same wind.
+- **D-352: Tyres bend before they slip.** Friction used to fade out at a standstill, so a jet with full brakes crept
+  5 cm/s. Grip follows the load on each wheel. Stiffness is estimated.
+- **D-353: Off the pavement** the wheels roll 4 times harder and keep 55 percent of their grip (estimated). Hard ground
+  is the runway, taxiway, connectors and apron that the map draws, and the base behind the apron as a whole.
+- **D-354: On the wheels the flight computer holds the wings level** and keeps the rudder out of the wind. Without it a
+  side wind of 9 m/s tipped the jet over, and a keyboard cannot feel that coming. Direct law leaves it to the pilot.
+- **D-355: A wingtip or the canopy on the ground is a crash.** A jet on its back used to count as flying.
+- **D-356: Pilots tire under G as in NASA TP-1538:** 300 s to blackout at 5 G, 10 s at 9 G. Sight comes back within
+  2 s of easing off, strength takes about 25 s at 1 G (estimated), so the second hard turn is shorter than the first.
+  AI pilots tire too and ease off as they grey out.
+- **D-357: Past 1.1 times the G limit the wings bend,** and at 1.5 times they last 2 s (estimated). The flight computer
+  never goes there; direct law at high speed does.
+
 ## Multiplayer (2026-12-22)
 
 Design in `docs/reference-notes/network.md`. These are the places where the code differs from it, and why.

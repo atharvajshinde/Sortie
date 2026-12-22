@@ -175,7 +175,17 @@ fn fly_landing(st: &AircraftState, terrain: &Terrain, leg: &mut LandingLeg) -> C
             if d < 1_800.0 {
                 *leg = LandingLeg::Faf;
             }
-            let alt = (af.elevation_m + 520.0).max(local_ground + 380.0);
+            // The way home may lead over a ridge: look ten seconds ahead.
+            let going = frames::ned_to_render_pos(st.vel_ned_mps);
+            let ahead = (0..=10)
+                .map(|t| {
+                    terrain.height_at(
+                        p_ren.x + going.x * f64::from(t),
+                        p_ren.z + going.z * f64::from(t),
+                    )
+                })
+                .fold(local_ground, f64::max);
+            let alt = (af.elevation_m + 520.0).max(ahead + 380.0);
             fly_autopilot(st, (base_xz.x, base_xz.z), alt, 175.0, 8.0, false)
         }
         LandingLeg::Faf => {

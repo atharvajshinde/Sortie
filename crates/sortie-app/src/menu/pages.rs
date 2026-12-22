@@ -7,6 +7,7 @@ use sortie_script::{PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
 use sortie_sim::combat::START_FLARES;
 use sortie_sim::stores::{StoreKind, StoresState};
+use sortie_sim::wind::WindLevel;
 
 use super::{
     Act, BindTarget, CURVE, Calibrate, Command, Field, MAX_DEADZONE, Menu, MenuData, MusicRow,
@@ -1292,6 +1293,44 @@ fn pilot(d: &MenuData<'_>) -> Vec<Row> {
         row(item, Act::Set(f), help)
     };
     vec![
+        heading("Mouse steering"),
+        choice(
+            "The mouse moves",
+            p.mouse_steering.label(),
+            Act::Set(Field::MouseSteering),
+            "A circle the jet flies to, or the stick. Keys fly the jet in free look.",
+        ),
+        slider(
+            "Steering speed",
+            format!("{}%", p.mouse_steer_percent),
+            p.mouse_steer_percent,
+            PilotSettings::MOUSE_LOOK,
+            Field::MouseSteer,
+            "How far the circle or stick goes when you move the mouse.",
+        ),
+        choice(
+            "Self-centring",
+            on_off(p.mouse_self_centre),
+            Act::Set(Field::MouseSelfCentre),
+            "The circle or stick goes back to the middle when the mouse rests.",
+        ),
+        choice(
+            "Invert steering",
+            on_off(p.mouse_steer_inverted),
+            Act::Set(Field::MouseSteerInverted),
+            "Swap up and down when the mouse steers.",
+        ),
+        heading("Weather"),
+        choice(
+            "Wind",
+            match p.wind {
+                WindLevel::Calm => "Calm",
+                WindLevel::Light => "Light, 8 knots",
+                WindLevel::Strong => "Strong, 23 knots",
+            },
+            Act::Set(Field::Wind),
+            "Moves jets, shells and missiles. Gusts are roughest near the ground.",
+        ),
         heading("Auto look"),
         choice(
             "Look round by itself",
