@@ -447,3 +447,15 @@ Potato, 1280x720, llvmpipe, desktop GL, 30 frames. Counts only: several scenes r
 | `aircraft-cockpit` | 72 | 124,012 | 73.4 |
 | Mission 02 | 52 | 117,588 | 73.4 |
 | Main menu | 5 | 22,684 | 18.3 |
+
+## Bolt-on stores, 2026-12-22
+
+llvmpipe, `jet-views clean:low-quarter`, 640x360, F-16C without stores -> with the heaviest loadout (`strike`), LOD0.
+
+| Tier | Draws | Triangles |
+|------|-------|-----------|
+| High | 19 -> 20 | 81,840 -> 87,176 |
+| Potato | 13 -> 14 | 44,526 -> 46,822 |
+
+Only the player's jet carries stores. Their textures are always loaded: about 2.7 MB on Potato and 24 MB on High. Frame
+time was not measured: this machine has no GPU.

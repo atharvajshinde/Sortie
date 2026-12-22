@@ -181,6 +181,8 @@ pub struct Hangar {
     moved: [bool; Part::ALL.len()],
     travel: [f32; Part::ALL.len()],
     roll: f32,
+    /// Loadout hung on the jet, as the renderer numbers them; 0 is none.
+    loadout: u8,
     /// Card width, eased when a page of another width opens.
     share: f32,
     target_share: f32,
@@ -204,6 +206,7 @@ impl Hangar {
             moved: PARKED,
             travel: PARKED.map(|m| if m { 1.0 } else { 0.0 }),
             roll: 0.0,
+            loadout: 0,
             share: 0.3,
             target_share: 0.3,
             room: 1.0,
@@ -263,6 +266,11 @@ impl Hangar {
         self.target_room = if dimensions { 1.3 } else { 1.0 };
     }
 
+    /// Hangs loadout `index` of the aircraft's list on the jet.
+    pub fn set_loadout(&mut self, index: Option<usize>) {
+        self.loadout = index.and_then(|i| u8::try_from(i + 1).ok()).unwrap_or(0);
+    }
+
     /// Moves everything on by `dt_s`. `roll` is the dancing jet's bank.
     pub fn update(&mut self, dt_s: f32, turning: bool, roll: f32) {
         self.idle_s += dt_s;
@@ -319,6 +327,7 @@ impl Hangar {
             tailhook_deploy: at(Part::Tailhook),
             nozzle_open: at(Part::Nozzle),
             afterburner_plume: at(Part::Afterburner),
+            loadout: self.loadout,
             ..AircraftAnim::default()
         }
     }

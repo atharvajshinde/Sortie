@@ -794,6 +794,7 @@ dependencies = [
  "sortie-core",
  "sortie-gl",
  "sortie-render",
+ "sortie-sim",
  "sortie-terrain",
  "thiserror",
  "tracing",

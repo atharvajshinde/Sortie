@@ -229,6 +229,7 @@ impl MissionRuntime {
             if let Some(ac) = world.aircraft.iter_mut().find(|a| a.id == id) {
                 ac.flares_left = enemy.flares;
                 ac.aim9_count = enemy.aim9_count;
+                ac.aim9_carried = enemy.aim9_count;
             }
         }
         world

@@ -49,6 +49,8 @@ pub struct CombatAircraft {
     pub gun: GunState,
     /// Remaining AIM-9 missiles.
     pub aim9_count: u8,
+    /// AIM-9 missiles at the start of the sortie.
+    pub aim9_carried: u8,
     /// Remaining IR flares.
     pub flares_left: u16,
     /// Remaining chaff bundles.
@@ -209,6 +211,7 @@ impl CombatWorld {
             prev_pose: player_pose,
             gun: GunState::new(&gun_spec, seed ^ 0xA11CE),
             aim9_count: START_AIM9,
+            aim9_carried: START_AIM9,
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -265,6 +268,7 @@ impl CombatWorld {
             prev_pose: pose,
             gun: GunState::new(&self.gun_spec, seed),
             aim9_count: START_AIM9,
+            aim9_carried: START_AIM9,
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -370,7 +374,7 @@ impl CombatWorld {
             }
             let rel_ned = a.state.pos_ned_m - p.state.pos_ned_m;
             let dist = rel_ned.length();
-            if dist < 1.0 || dist > 35_000.0 {
+            if !(1.0..=35_000.0).contains(&dist) {
                 continue;
             }
             if !has_terrain_los(p.state.pos_ned_m, a.state.pos_ned_m, ground_height_m) {

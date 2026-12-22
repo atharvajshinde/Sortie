@@ -192,6 +192,8 @@ pub struct AircraftState {
     pub fuel_kg: f64,
     /// Carried stores + ammo mass in kg.
     pub stores_mass_kg: f64,
+    /// Subsonic drag area of bolt-on stores, m^2.
+    pub stores_drag_area_m2: f64,
     /// Engine dynamic state.
     pub engine: EngineState,
     /// Fly-by-wire controller and actuator state.
@@ -248,6 +250,7 @@ impl AircraftState {
             omega_body_rad_s: DVec3::ZERO,
             fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
             stores_mass_kg: spec.mass.default_stores_mass_kg,
+            stores_drag_area_m2: 0.0,
             engine: EngineState::at_throttle(&spec.engine, throttle),
             fbw: FbwState::default(),
             gear: GearState::retracted(),
@@ -292,6 +295,7 @@ impl AircraftState {
             omega_body_rad_s: DVec3::ZERO,
             fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
             stores_mass_kg: spec.mass.default_stores_mass_kg,
+            stores_drag_area_m2: 0.0,
             engine: EngineState::at_throttle(&spec.engine, 0.0),
             fbw: FbwState {
                 pitch_integrator_rad: 0.0,
@@ -506,7 +510,16 @@ pub fn step_aircraft<F>(
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);
     let thrust_body = DVec3::new(state.engine.thrust_n, 0.0, 0.0);
-    let force_nongrav_body = aero_out.force_body_n + thrust_body + gear_out.force_body_n;
+    // Bolt-on stores drag against the airflow; the airframe's own table has
+    // the wingtip missiles.
+    let stores_drag_n_per_mps = 0.5
+        * atmo.density_kg_m3
+        * vel_air_body.length()
+        * state.stores_drag_area_m2
+        * crate::stores::mach_drag_factor(mach);
+    let stores_drag_body = -vel_air_body * stores_drag_n_per_mps;
+    let force_nongrav_body =
+        aero_out.force_body_n + thrust_body + gear_out.force_body_n + stores_drag_body;
     // Normal load factor nz: upward specific force along body -Z, in multiples of g.
     state.nz_g = -force_nongrav_body.z / (mass * GRAVITY_MPS2);
 

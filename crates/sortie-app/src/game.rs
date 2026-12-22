@@ -14,6 +14,7 @@ use sortie_script::desc::MissionEntry;
 use sortie_script::{MissionOutcome, MissionUpdate, discover_missions};
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
+use sortie_sim::stores::StoresSpec;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
@@ -73,6 +74,7 @@ pub struct Game {
     saved: Settings,
     tier: QualityTier,
     spec: AircraftSpec,
+    stores: StoresSpec,
     eye_point_local: Vec3,
     camera: CameraMode,
     missions: Vec<MissionEntry>,
@@ -92,7 +94,7 @@ pub struct Game {
 impl Game {
     pub fn new(
         opts: &Options,
-        settings: Settings,
+        mut settings: Settings,
         config_dir: PathBuf,
         data_dir: &std::path::Path,
         tier: QualityTier,
@@ -101,6 +103,14 @@ impl Game {
     ) -> Result<Self, AppError> {
         let spec = AircraftSpec::load(&data_dir.join("aircraft/f16c/aircraft.ron"))?;
         tracing::info!("loaded aircraft `{}`", spec.name);
+        let stores = StoresSpec::load(&data_dir.join("aircraft/f16c/stores.ron"))?;
+        if let Some(id) = &opts.loadout {
+            settings.loadout.clone_from(id);
+        }
+        if stores.find(&settings.loadout).is_none() {
+            tracing::warn!("unknown loadout `{}`; using the default", settings.loadout);
+            settings.loadout = Settings::default().loadout;
+        }
         let maps = maps::discover(data_dir);
         let logbook = Logbook::load(&config_dir);
         let mut menu = Menu::default();
@@ -114,6 +124,7 @@ impl Game {
             tier,
             hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
             spec,
+            stores,
             eye_point_local,
             camera: opts
                 .camera
@@ -167,16 +178,20 @@ impl Game {
         let map_id = &self.maps[map].id;
         let map_name = &self.maps[map].name;
         let runway = matches!(launch, Launch::Free { runway: true, .. });
+        let loadout = self.stores.find(&self.settings.loadout).unwrap_or(0);
         let mut session = match self.flight.take() {
             Some(f) => f.session,
             None => FlightSession::new(
                 self.spec.clone(),
+                self.stores.clone(),
+                loadout,
                 terrain,
                 self.eye_point_local,
                 runway,
                 self.camera,
             ),
         };
+        session.set_loadout(loadout);
         let recorder = match launch {
             Launch::Mission(i) => {
                 let entry = self.missions.get(i).ok_or(AppError::MissingDataDir)?;
@@ -324,6 +339,7 @@ impl Game {
             maps: &self.maps,
             logbook: &self.logbook,
             spec: &self.spec,
+            stores: &self.stores,
             devices: io.devices,
             snap: io.snap,
             tier: self.tier,
@@ -581,6 +597,8 @@ impl Game {
         } else {
             let page = self.menu.page().unwrap_or(Page::Main);
             let dimensions = menu::shows_dimensions(page);
+            self.hangar
+                .set_loadout(self.stores.find(&self.settings.loadout));
             self.hangar.beside_card(menu::card_share(page), dimensions);
             self.hangar
                 .update(dt_s as f32, self.persist, self.dance_roll as f32);

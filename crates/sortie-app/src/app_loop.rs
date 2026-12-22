@@ -6,7 +6,7 @@ use std::time::Instant;
 use glam::DVec3;
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb};
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::{InputConfig, InputMapper, SdlInputHub};
@@ -14,6 +14,8 @@ use sortie_render::QualityTier;
 use sortie_render::Renderer;
 use sortie_render::capture;
 use sortie_render::scene::{Scene, TestScene};
+use sortie_render::stores::StorePart;
+use sortie_sim::stores::StoresSpec;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
@@ -24,6 +26,18 @@ use crate::game::{Game, Io};
 use crate::hangar::ModelSize;
 use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::settings::Settings;
+
+/// Every loadout's parts as the renderer takes them.
+fn store_parts(spec: &StoresSpec) -> Vec<Vec<StorePart>> {
+    let part = |(model, at, slot): (String, DVec3, Option<u8>)| StorePart {
+        model,
+        position_m: at.as_vec3(),
+        slot,
+    };
+    (0..spec.loadouts.len())
+        .map(|i| spec.parts(i).into_iter().map(part).collect())
+        .collect()
+}
 
 fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
     match tier {
@@ -119,6 +133,12 @@ fn load_jet(
         None
     };
     renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
+    let stores = StoresSpec::load(&dir.join("stores.ron"))?;
+    let file = match assets {
+        AircraftAssetTier::High => "stores/stores_high.glb",
+        AircraftAssetTier::Potato => "stores/stores_potato.glb",
+    };
+    renderer.load_stores(&load_glb(&data_dir.join(file))?, &store_parts(&stores))?;
     let eye = bundle.lods[0].empties.eye_point_cockpit;
     Ok((ModelSize::measure(&bundle), eye))
 }
@@ -195,6 +215,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut settings = Settings::load(&user_config_dir());
     if !interactive {
         settings.reset_graphics();
+        settings.loadout = Settings::default().loadout;
     }
     let mut window = GlWindow::create(
         &video,

@@ -87,6 +87,8 @@ pub struct StoresReadout {
     pub gun_rounds: u16,
     /// AIM-9 missiles left.
     pub aim9_count: u8,
+    /// AIM-9s at the start of the sortie.
+    pub aim9_carried: u8,
     /// True when the selected missile's seeker sees a target.
     pub seeker_lock: bool,
     /// Flares left.

@@ -194,7 +194,16 @@ impl AircraftShadow {
             p.set_mat4(&self.rig_light, &light.to_cols_array());
             p.set_mat4(&self.rig_model, &root.to_cols_array());
             p.set_vec4_array(&self.rig_bones, &pose.rows());
-            return aircraft.draw_rig_opaque(gl, lod);
+            aircraft.draw_rig_opaque(gl, lod)?;
+            if let Some((mesh, rows, _)) = aircraft
+                .stores
+                .as_ref()
+                .and_then(|s| s.visible(&inst.anim, lod))
+            {
+                p.set_vec4_array(&self.rig_bones, &rows);
+                gl.draw_indexed_triangles(&mesh.vao, 0, mesh.index_count)?;
+            }
+            return Ok(());
         }
         self.program.bind();
         self.program.set_mat4(&self.u_light, &light.to_cols_array());

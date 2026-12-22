@@ -14,6 +14,7 @@ use sortie_render::QualityTier;
 use sortie_render::ui_overlay::{Place, UiItem, UiPage};
 use sortie_script::desc::MissionEntry;
 use sortie_sim::aircraft::AircraftSpec;
+use sortie_sim::stores::StoresSpec;
 
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
@@ -86,6 +87,8 @@ enum Act {
     Do(Command),
     /// Change the map shown on the Fly pages.
     Map,
+    /// Change what hangs on the jet.
+    Loadout,
     Set(Field),
     Bind(BindTarget),
     Calibrate(usize, Calibrate),
@@ -169,6 +172,7 @@ pub struct MenuData<'a> {
     pub maps: &'a [MapInfo],
     pub logbook: &'a Logbook,
     pub spec: &'a AircraftSpec,
+    pub stores: &'a StoresSpec,
     pub devices: &'a [String],
     pub snap: &'a InputSnapshot,
     pub tier: QualityTier,
@@ -545,6 +549,14 @@ impl Menu {
             Act::Map if !d.maps.is_empty() => {
                 let n = d.maps.len() as i16;
                 self.map = (self.map as i16 + step).rem_euclid(n) as usize;
+            }
+            Act::Loadout => {
+                let all = &d.stores.loadouts;
+                let i = d.stores.find(&d.settings.loadout).unwrap_or(0) as i16;
+                let next = (i + step).rem_euclid(all.len().max(1) as i16) as usize;
+                if let Some(l) = all.get(next) {
+                    d.settings.loadout.clone_from(&l.id);
+                }
             }
             Act::Set(f) => step_field(d.settings, *f, step, wrap),
             Act::Calibrate(axis, what) => {

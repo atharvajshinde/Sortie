@@ -178,6 +178,20 @@ impl Renderer {
         Ok(())
     }
 
+    /// Uploads the bolt-on stores of the loaded aircraft, one list of parts
+    /// per loadout. Call after [`Renderer::load_aircraft`].
+    pub fn load_stores(
+        &mut self,
+        model: &ModelAsset,
+        loadouts: &[Vec<crate::stores::StorePart>],
+    ) -> Result<(), RenderError> {
+        if let Some(ac) = &mut self.hero_aircraft {
+            ac.load_stores(&self.gl, model, loadouts)?;
+            self.gl.check_errors("stores upload")?;
+        }
+        Ok(())
+    }
+
     /// Sets the active rendering quality tier.
     pub fn set_tier(&mut self, tier: QualityTier) {
         self.tier = tier;

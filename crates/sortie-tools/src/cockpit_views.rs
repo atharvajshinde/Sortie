@@ -91,6 +91,7 @@ fn test_picture(real: AvionicsState) -> AvionicsState {
         selected: SelectedWeapon::Aim9,
         gun_rounds: 511,
         aim9_count: 2,
+        aim9_carried: 2,
         seeker_lock: true,
         flares: 30,
         chaff: 60,

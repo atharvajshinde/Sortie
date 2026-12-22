@@ -1,10 +1,12 @@
 //! Headless rendering of verification scenes into an offscreen target.
 
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle};
+use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb};
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
 use sortie_render::scene::{Scene, TestScene};
+use sortie_render::stores::StorePart;
 use sortie_render::{QualityTier, RenderError, Renderer};
+use sortie_sim::stores::StoresSpec;
 use sortie_terrain::Terrain;
 
 /// Errors from the harness.
@@ -31,6 +33,12 @@ pub enum HarnessError {
     /// Aircraft / cockpit `.glb` loading failure.
     #[error(transparent)]
     Asset(#[from] sortie_assets::AssetError),
+    /// Stores data failure.
+    #[error(transparent)]
+    Stores(#[from] sortie_sim::SimError),
+    /// No loadout has this id.
+    #[error("unknown loadout `{0}`")]
+    UnknownLoadout(String),
     /// Data directory could not be located.
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
@@ -158,6 +166,27 @@ impl Harness {
                 None
             };
             self.renderer.load_aircraft(&bundle, cp.as_ref(), tier)?;
+            let stores = ac_dir.join("stores.ron");
+            if stores.is_file() {
+                let spec = StoresSpec::load(&stores)?;
+                let parts: Vec<Vec<StorePart>> = (0..spec.loadouts.len())
+                    .map(|i| {
+                        let of = spec.parts(i).into_iter();
+                        of.map(|(model, at, slot)| StorePart {
+                            model,
+                            position_m: at.as_vec3(),
+                            slot,
+                        })
+                        .collect()
+                    })
+                    .collect();
+                let file = match asset_tier {
+                    AircraftAssetTier::High => "stores/stores_high.glb",
+                    AircraftAssetTier::Potato => "stores/stores_potato.glb",
+                };
+                let model = load_glb(&data_dir.join(file))?;
+                self.renderer.load_stores(&model, &parts)?;
+            }
             self.loaded_cockpit = need_cp;
         }
         self.loaded_tier = Some(tier);

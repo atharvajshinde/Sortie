@@ -176,7 +176,7 @@ impl EffectsPass {
         let mut add_count = 0usize;
         for (idx, p) in effects.particles.iter().enumerate() {
             let depth = p.pos_rel_m.dot(cam_fwd);
-            if depth < 0.25 || depth > 45_000.0 || p.radius_m <= 0.01 {
+            if !(0.25..=45_000.0).contains(&depth) || p.radius_m <= 0.01 {
                 continue;
             }
             if p.additive {

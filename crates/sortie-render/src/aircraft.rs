@@ -32,6 +32,7 @@ use crate::jet_lights::JetLights;
 use crate::rig::{Pose, Rig, Skinned};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
+use crate::stores::{StorePart, StoresGpu};
 
 /// Attribute bindings shared by `aircraft.vert` and `aircraft_potato.vert`.
 pub const AIRCRAFT_ATTRIBUTES: &[(u32, &str)] = &[(0, "a_position"), (1, "a_normal"), (2, "a_uv")];
@@ -140,6 +141,11 @@ pub struct AircraftAnim {
     pub wheel_travel_m: f32,
     /// Wingtip missiles gone from their rails (0 to 2).
     pub missiles_fired: u8,
+    /// Bolt-on loadout: 0 for none, else one more than its index in the list
+    /// given to `Renderer::load_stores`.
+    pub loadout: u8,
+    /// Bit per store slot, set once that store has left.
+    pub stores_gone: u32,
 }
 
 /// One external aircraft placed in camera-relative render space.
@@ -213,12 +219,12 @@ struct LodGpu {
 }
 
 #[derive(Debug)]
-struct RigMesh {
-    vao: VertexArray,
+pub(crate) struct RigMesh {
+    pub(crate) vao: VertexArray,
     _vbo: Buffer,
     _ibo: Buffer,
-    index_count: usize,
-    material: Option<usize>,
+    pub(crate) index_count: usize,
+    pub(crate) material: Option<usize>,
 }
 
 /// Hinged model: skeleton and an opaque and a glass mesh per LOD.
@@ -243,6 +249,7 @@ pub struct AircraftGpu {
     materials: Vec<MaterialData>,
     lods: [LodGpu; 4],
     rig: Option<RigGpu>,
+    pub(crate) stores: Option<StoresGpu>,
     afterburner_anchors: Vec<Vec3>,
     /// Lamps read from the model's empties.
     pub(crate) lights: JetLights,
@@ -338,14 +345,29 @@ impl AircraftGpu {
             materials,
             lods,
             rig,
+            stores: None,
             afterburner_anchors,
             lights: JetLights::from_model(&bundle.lods[0]),
         })
     }
 
+    /// Uploads the bolt-on loadouts of a hinged model.
+    pub(crate) fn load_stores(
+        &mut self,
+        gl: &Gl,
+        model: &ModelAsset,
+        loadouts: &[Vec<StorePart>],
+    ) -> Result<(), GlError> {
+        let aniso = self.tier.terrain_anisotropy();
+        self.stores = Some(StoresGpu::upload(gl, model, loadouts, aniso)?);
+        Ok(())
+    }
+
     /// Texture VRAM used by this shared aircraft type (bytes, including mips).
     pub fn texture_bytes(&self) -> usize {
-        self.images.iter().map(Texture2d::size_bytes).sum()
+        let stores = self.stores.iter().flat_map(|s| &s.images);
+        let all = self.images.iter().chain(stores);
+        all.map(Texture2d::size_bytes).sum()
     }
 }
 
@@ -394,7 +416,7 @@ fn upload_rig(gl: &Gl, rig: Rig, bundle: &AircraftExternalBundle) -> Result<RigG
     Ok(RigGpu { rig, lods })
 }
 
-fn upload_rig_mesh(gl: &Gl, mesh: &Skinned) -> Result<Option<RigMesh>, GlError> {
+pub(crate) fn upload_rig_mesh(gl: &Gl, mesh: &Skinned) -> Result<Option<RigMesh>, GlError> {
     if mesh.indices.is_empty() {
         return Ok(None);
     }
@@ -1126,6 +1148,32 @@ impl AircraftPass {
                     mat,
                     &aircraft.images,
                 )?;
+                if let Some(stores) = &aircraft.stores
+                    && let Some((mesh, rows, mat)) = stores.visible(&inst.anim, lod_idx)
+                {
+                    if use_potato {
+                        potato.program.set_vec4_array(&potato.u_bones, &rows);
+                    } else {
+                        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+                    }
+                    if tier == QualityTier::High
+                        && let Some(tex) = mat
+                            .and_then(|m| m.normal_tex)
+                            .and_then(|i| stores.images.get(i))
+                    {
+                        tex.bind(4)?;
+                    }
+                    draw_with_material(
+                        gl,
+                        use_potato,
+                        pbr,
+                        potato,
+                        (&mesh.vao, mesh.index_count),
+                        inst_mat,
+                        mat,
+                        &stores.images,
+                    )?;
+                }
                 continue;
             }
 

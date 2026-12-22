@@ -6,6 +6,7 @@ use sortie_render::aircraft::AircraftAnim;
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
 use sortie_render::scene::{Scene, TestScene};
+use sortie_sim::stores::StoresSpec;
 
 use crate::args::JetViewsArgs;
 use crate::harness::{Harness, HarnessError};
@@ -27,7 +28,10 @@ const fn view(name: &'static str, eye: [f32; 3], look_at: [f32; 3], fov_deg: f32
     }
 }
 
-pub(crate) const VIEWS: [View; 14] = [
+pub(crate) const VIEWS: [View; 17] = [
+    view("pylon", [5.9, -1.3, 3.2], [3.0, -0.4, -0.7], 34.0),
+    view("belly", [2.6, -2.2, 3.4], [0.0, -1.15, -0.3], 34.0),
+    view("low-quarter", [9.0, -3.0, 13.0], [0.0, -0.2, 0.0], 34.0),
     view("quarter", [11.0, 4.0, 15.0], [0.0, 0.0, 1.0], 34.0),
     view("rear-quarter", [9.0, 4.0, -16.0], [0.0, 0.2, -1.0], 34.0),
     view("front", [0.0, -0.2, 22.0], [0.0, 0.3, 0.0], 30.0),
@@ -118,6 +122,10 @@ fn pose(name: &str) -> Option<AircraftAnim> {
 /// Renders the chosen poses and views into `<out>/<pose>-<view>.png`.
 pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
+    let loadout = match &a.loadout {
+        Some(id) => loadout_number(&a.aircraft, id)?,
+        None => 0,
+    };
     let mut harness = Harness::new(r.api, r.width, r.height)?;
     harness.set_aircraft(&a.aircraft);
     let scene = TestScene::AircraftChase;
@@ -138,6 +146,11 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
         place_camera(&mut frame, view);
         if let Some(jet) = frame.aircraft.first_mut() {
             jet.anim = anim;
+            if loadout != 0 {
+                jet.anim.loadout = loadout;
+                jet.anim.missiles_fired = a.gone.min(2);
+                jet.anim.stores_gone = (1 << a.gone) - 1;
+            }
             jet.forced_lod = Some(a.lod);
         }
         let image = harness.render_frame(scene, a.tier, &frame)?;
@@ -146,6 +159,15 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
         tracing::info!("{} -> {}", view.name, path.display());
     }
     Ok(())
+}
+
+/// The renderer's number for loadout `id`: one more than its index.
+fn loadout_number(aircraft: &str, id: &str) -> Result<u8, HarnessError> {
+    let data = sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
+    let spec = StoresSpec::load(&data.join("aircraft").join(aircraft).join("stores.ron"))?;
+    spec.find(id)
+        .and_then(|i| u8::try_from(i + 1).ok())
+        .ok_or_else(|| HarnessError::UnknownLoadout(id.to_owned()))
 }
 
 /// Moves the frame's camera to `view` about its first aircraft.
@@ -178,6 +200,7 @@ pub(crate) fn place_camera(frame: &mut Scene, view: &View) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sortie_assets::{AircraftAssetTier, load_external_bundle};
 
     #[test]
     fn every_listed_pose_exists() {
@@ -197,6 +220,24 @@ mod tests {
             let f = Vec3::from(frame.view.camera.forward);
             assert!(target.normalize().dot(f) > 0.999, "{}", v.name);
             assert!(Vec3::from(frame.view.camera.up).is_normalized());
+        }
+    }
+
+    #[test]
+    fn store_stations_are_the_hardpoints_of_the_model() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dir = data.join("aircraft/f16c");
+        let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");
+        for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
+            let model = load_external_bundle(&dir, "f16c", tier).expect("model");
+            for h in &spec.hardpoints {
+                let name = format!("hardpoint_{}", h.id);
+                let points = &model.lods[0].empties.hardpoints;
+                let at = points.iter().find(|(n, _)| *n == name).map(|(_, p)| *p);
+                let at = at.unwrap_or_else(|| panic!("model has no {name}"));
+                let off = (at.as_dvec3() - DVec3::from_array(h.pos_m)).length();
+                assert!(off < 0.01, "{name} is {off:.3} m from the model's");
+            }
         }
     }
 }

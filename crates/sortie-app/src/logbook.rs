@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sortie_sim::combat::{CombatWorld, START_AIM9};
+use sortie_sim::combat::CombatWorld;
 
 use crate::store;
 
@@ -149,7 +149,7 @@ impl Recorder {
                 .capacity_rounds
                 .saturating_sub(p.gun.rounds_left),
         );
-        e.missiles_fired = u32::from(START_AIM9.saturating_sub(p.aim9_count));
+        e.missiles_fired = u32::from(p.aim9_carried.saturating_sub(p.aim9_count));
         e.fuel_left_kg = p.state.fuel_kg;
         e.aircraft_lost = p.damage.destroyed || p.state.gear.crashed;
         // The simulation settles in the first second; its spikes are not flying.

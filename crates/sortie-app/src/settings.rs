@@ -116,6 +116,8 @@ pub struct Settings {
     pub night_cards: bool,
     pub flight_hints: bool,
     pub last_flight: Option<LastFlight>,
+    /// Loadout id from the aircraft's `stores.ron`.
+    pub loadout: String,
 }
 
 impl Default for Settings {
@@ -135,6 +137,7 @@ impl Default for Settings {
             night_cards: false,
             flight_hints: true,
             last_flight: None,
+            loadout: "dogfight".to_owned(),
         }
     }
 }

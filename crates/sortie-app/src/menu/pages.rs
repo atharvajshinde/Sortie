@@ -5,7 +5,8 @@ use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
-use sortie_sim::combat::{START_AIM9, START_FLARES};
+use sortie_sim::combat::START_FLARES;
+use sortie_sim::stores::{StoreKind, StoresState};
 
 use super::{
     Act, BindTarget, CURVE, Calibrate, Command, Field, MAX_DEADZONE, Menu, MenuData, MusicRow,
@@ -505,15 +506,32 @@ fn load_rows(d: &MenuData<'_>) -> Vec<Row> {
     let u = d.settings.units;
     let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
     let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
-    vec![
+    let hung = StoresState::new(d.stores, d.stores.find(&d.settings.loadout).unwrap_or(0));
+    let mut rows = vec![
         fact("Gun", format!("M61A1, {} rounds", gun.capacity_rounds)),
-        fact("Missiles", format!("{START_AIM9} × AIM-9M")),
+        fact(
+            "Missiles",
+            format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),
+        ),
+    ];
+    // These have weight and drag, but the jet has no way to release them yet.
+    let inert: Vec<String> = [(StoreKind::Aim120c, "AIM-120C"), (StoreKind::Mk82, "Mk 82")]
+        .into_iter()
+        .map(|(kind, name)| (hung.count(kind), name))
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, name)| format!("{n} × {name}"))
+        .collect();
+    if !inert.is_empty() {
+        rows.push(warning("Cannot be fired yet", inert.join(", ")));
+    }
+    rows.extend([
         fact("Flares", format!("{}", START_FLARES)),
         fact(
             "Fuel",
             format!("{}, {:.0}%", u.mass(fuel), START_FUEL_FRACTION * 100.0),
         ),
-    ]
+    ]);
+    rows
 }
 
 fn hangar(d: &MenuData<'_>) -> Vec<Row> {
@@ -526,7 +544,7 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
         link(
             "Loadout",
             Page::HangarLoadout,
-            "The weapons and fuel each flight starts with.",
+            "Choose the weapons each flight starts with.",
         ),
         link(
             "Moving parts",
@@ -578,9 +596,15 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
 }
 
 fn loadout(d: &MenuData<'_>) -> Vec<Row> {
-    let mut rows = vec![text(
-        "Every flight starts with the same load. The drop tanks are only part of the model: they hold no fuel.",
-    )];
+    let mut rows = vec![
+        choice(
+            "Stores",
+            sentence_case(&d.settings.loadout),
+            Act::Loadout,
+            "What hangs under the wings and belly. More stores mean more weight and drag.",
+        ),
+        text("The drop tanks are only part of the model: they hold no fuel."),
+    ];
     rows.push(heading("Aboard at start"));
     rows.extend(load_rows(d));
     rows

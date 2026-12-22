@@ -24,6 +24,7 @@ use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_sim::missile::SeekerTone;
 use sortie_sim::sensors::compute_gun_lead_ned;
+use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraRig, FreeCamera};
@@ -56,6 +57,11 @@ pub struct FlightSession {
     pub mission: Option<MissionRuntime>,
     /// Index of the active mission in the discovered list (for restart).
     pub active_mission_idx: Option<usize>,
+    stores_spec: StoresSpec,
+    /// Index of the chosen loadout.
+    loadout: usize,
+    /// What hangs on the player's jet.
+    stores: StoresState,
     mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
@@ -71,6 +77,8 @@ impl FlightSession {
     /// Creates a new flight session in the air or on the runway.
     pub fn new(
         spec: AircraftSpec,
+        stores_spec: StoresSpec,
+        loadout: usize,
         terrain: &Terrain,
         eye_point_local: Vec3,
         start_on_runway: bool,
@@ -90,7 +98,10 @@ impl FlightSession {
         let (_, _, fwd) = frames::sim_quat_to_render_basis(player_state.att);
         let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
         let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
-        Self {
+        let mut session = Self {
+            stores_spec,
+            loadout,
+            stores: StoresState::default(),
             world,
             inputs,
             camera: CameraRig::new(initial_camera, render_pos, fwd_d),
@@ -112,7 +123,35 @@ impl FlightSession {
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
+        };
+        session.equip();
+        session
+    }
+
+    /// Hangs the chosen loadout on the player's jet, full.
+    fn equip(&mut self) {
+        self.stores = StoresState::new(&self.stores_spec, self.loadout);
+        let aim9s = self.stores.count(StoreKind::Aim9m);
+        let spec = self.world.spec.clone();
+        let player = self.world.player_mut();
+        player.aim9_count = aim9s;
+        player.aim9_carried = aim9s;
+        self.stores.apply(&spec, &mut player.state);
+    }
+
+    /// Takes fired missiles off their stations, with their weight and drag.
+    fn sync_stores(&mut self) {
+        let left = self.world.player().aim9_count;
+        if self.stores.count(StoreKind::Aim9m) > left {
+            self.stores.limit(StoreKind::Aim9m, left);
+            let spec = self.world.spec.clone();
+            self.stores.apply(&spec, &mut self.world.player_mut().state);
         }
+    }
+
+    /// Chooses a loadout; the next start or reset hangs it on the jet.
+    pub fn set_loadout(&mut self, index: usize) {
+        self.loadout = index;
     }
 
     /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
@@ -174,6 +213,7 @@ impl FlightSession {
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
         let spec = self.world.spec.clone();
         self.world = rt.build_world(spec, terrain);
+        self.equip();
         let on_runway = matches!(entry.desc.player_start, sortie_script::PlayerStart::Runway);
         self.inputs = ControlInputs {
             throttle: if on_runway { 0.0 } else { 0.78 },
@@ -253,6 +293,7 @@ impl FlightSession {
         let spec = self.world.spec.clone();
         let st = spawn_airborne(&spec, terrain);
         self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        self.equip();
         self.inputs = ControlInputs {
             throttle: 0.78,
             gear_down: false,
@@ -269,6 +310,7 @@ impl FlightSession {
         let spec = self.world.spec.clone();
         let st = spawn_on_airfield(&spec, terrain);
         self.world = CombatWorld::new(spec, st, 0x5047_16C0);
+        self.equip();
         self.inputs = ControlInputs {
             throttle: 0.0,
             gear_down: true,
@@ -368,6 +410,7 @@ impl FlightSession {
             steps += 1;
         }
         self.frame_events = merged;
+        self.sync_stores();
         self.effects.update(&self.world, clamped_dt as f32);
         for ac in &self.world.aircraft {
             let st = &ac.state;
@@ -672,6 +715,7 @@ impl FlightSession {
                 },
                 gun_rounds: player.gun.rounds_left,
                 aim9_count: player.aim9_count,
+                aim9_carried: player.aim9_carried,
                 seeker_lock: seeker.locked_target_id.is_some(),
                 flares: player.flares_left,
                 chaff: player.chaff_left,
@@ -702,14 +746,24 @@ impl FlightSession {
                 if rel.length() > 35_000.0 {
                     continue;
                 }
+                let tips_empty = if ac.is_player {
+                    self.stores.wingtips_empty()
+                } else {
+                    AIM9_PER_JET.saturating_sub(ac.aim9_count)
+                };
+                let mut anim = to_render_anim(
+                    &ac.state.animation_state(&self.world.spec),
+                    self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
+                    tips_empty,
+                );
+                if ac.is_player {
+                    anim.loadout = self.loadout as u8 + 1;
+                    anim.stores_gone = self.stores.gone_mask();
+                }
                 list.push(AircraftInstance {
                     position_rel_m: rel,
                     rotation: frames::sim_quat_to_render_gltf(ac.state.att),
-                    anim: to_render_anim(
-                        &ac.state.animation_state(&self.world.spec),
-                        self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
-                        AIM9_PER_JET.saturating_sub(ac.aim9_count),
-                    ),
+                    anim,
                     forced_lod: None,
                     agl_m: Some(ac.state.agl_m as f32),
                 });
@@ -847,6 +901,7 @@ pub fn to_render_anim(
         nozzle_open: a.nozzle_open,
         afterburner_plume: a.afterburner_plume,
         tailhook_deploy: a.tailhook_deploy,
+        ..AircraftAnim::default()
     }
 }
 

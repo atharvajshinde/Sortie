@@ -12,6 +12,7 @@ struct Fixture {
     maps: Vec<MapInfo>,
     logbook: Logbook,
     spec: AircraftSpec,
+    stores: StoresSpec,
     snap: InputSnapshot,
     flight: Option<FlightInfo>,
 }
@@ -36,6 +37,7 @@ impl Fixture {
             maps: crate::maps::discover(&data),
             logbook: Logbook::default(),
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
+            stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
             snap: InputSnapshot::default(),
             flight: None,
         }
@@ -52,6 +54,7 @@ impl Fixture {
             maps: &self.maps,
             logbook: &self.logbook,
             spec: &self.spec,
+            stores: &self.stores,
             devices: &[],
             snap: &self.snap,
             tier: QualityTier::Medium,
@@ -391,4 +394,25 @@ fn screenshot_paths_open_their_page() {
         assert!(!page.items.is_empty(), "{path}");
     }
     assert!(!Menu::default().open_path("shop"));
+}
+
+#[test]
+fn every_loadout_can_be_chosen_in_the_hangar() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open_path("hangar/loadout");
+    go_to(&mut menu, &mut f, "Stores");
+    let first = f.settings.loadout.clone();
+    let mut seen = vec![first.clone()];
+    loop {
+        press(&mut menu, &mut f, Keycode::Right);
+        if f.settings.loadout == first {
+            break;
+        }
+        assert!(!seen.contains(&f.settings.loadout));
+        seen.push(f.settings.loadout.clone());
+    }
+    assert_eq!(seen.len(), f.stores.loadouts.len());
+    press(&mut menu, &mut f, Keycode::Left);
+    assert_eq!(Some(&f.settings.loadout), seen.last());
 }

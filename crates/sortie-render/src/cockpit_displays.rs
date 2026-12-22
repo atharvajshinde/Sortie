@@ -256,11 +256,13 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
             c.line(p.0, p.1, q.0, q.1, 1.4, DIM);
         }
     }
-    // AIM-9s hang on the outer stations first, left and right in turn.
-    let xs = [52.0, 204.0, 72.0, 184.0, 92.0, 164.0];
+    // In the order they are fired: wingtips first, right before left.
+    let xs = [204.0, 52.0, 184.0, 72.0, 164.0, 92.0];
+    let carried = s.aim9_carried.max(s.aim9_count);
+    let on = usize::from(carried - s.aim9_count)..usize::from(carried);
     let aim9 = s.selected == SelectedWeapon::Aim9;
     for (i, x) in xs.iter().enumerate() {
-        let loaded = i < usize::from(s.aim9_count);
+        let loaded = on.contains(&i);
         let col = match (loaded, aim9) {
             (true, true) => WHITE,
             (true, false) => GREEN,
@@ -756,6 +758,7 @@ pub(crate) mod tests {
         a.stores = StoresReadout {
             selected: SelectedWeapon::Aim9,
             aim9_count: 2,
+            aim9_carried: 2,
             ..StoresReadout::default()
         };
         let stores = painted(1, &h, &a);

@@ -36,6 +36,10 @@ pub struct JetViewsArgs {
     pub lod: usize,
     /// Compare the far models with the full one instead of saving pictures.
     pub check_lods: bool,
+    /// Bolt-on loadout id.
+    pub loadout: Option<String>,
+    /// How many of its stores have left, in release order.
+    pub gone: u8,
     /// Pose and view names.
     pub shots: Vec<(String, String)>,
 }
@@ -149,7 +153,7 @@ Usage:
                              [--test-picture]      Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
-                             [--lod 0-3] <POSE:VIEW>...
+                             [--lod 0-3] [--loadout <id>] [--gone <n>] <POSE:VIEW>...
                                                    Render an aircraft in named poses, for example
                                                    gear-half:nose-gear (a wrong name lists them all)
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
@@ -239,11 +243,24 @@ where
                 aircraft: "f16c".to_owned(),
                 lod: 0,
                 check_lods: false,
+                loadout: None,
+                gone: 0,
                 shots: Vec::new(),
             };
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
+                    "--loadout" => {
+                        out.loadout = Some(it.next().ok_or("--loadout needs a value")?);
+                    }
+                    "--gone" => {
+                        let v = it.next().ok_or("--gone needs a value")?;
+                        out.gone = v
+                            .parse()
+                            .ok()
+                            .filter(|n| *n <= 16)
+                            .ok_or_else(|| format!("--gone expects 0-16, got `{v}`"))?;
+                    }
                     "--tier" => {
                         let v = it.next().ok_or("--tier needs a value")?;
                         out.tier = QualityTier::from_name(&v)

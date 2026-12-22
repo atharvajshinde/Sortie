@@ -48,6 +48,8 @@ pub struct Options {
     pub keys: Vec<Keycode>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
+    /// Bolt-on loadout id from `data/aircraft/f16c/stores.ron`.
+    pub loadout: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
     /// Potato render scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
@@ -79,6 +81,7 @@ impl Default for Options {
             open_screen: None,
             keys: Vec::new(),
             mission: None,
+            loadout: None,
             combat_demo: false,
             render_scale: None,
         }
@@ -123,6 +126,8 @@ Options:
   --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
   --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
+  --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
+                               (only the AIM-9Ms can be fired so far)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
@@ -253,6 +258,7 @@ where
                 opts.open_screen = Some(v);
             }
             "--mission" => opts.mission = Some(value("--mission")?),
+            "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,
             "--scene" => {
                 let v = value("--scene")?;
