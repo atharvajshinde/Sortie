@@ -684,6 +684,26 @@ Design in `docs/reference-notes/network.md`.
   twitchy. It can be switched off. The jet and view follow the circle 0.14 s late. Speeds and delays are set by feel.
 - **D-343: The chase view follows the circle and stays level;** its pitch ladder goes to where the nose is. In the
   cockpit the head turns a third of the way, or more if the circle would leave the view.
+- **D-344: The F-16C flies on NASA TP-1538's own tables** (wind tunnel, low speed): lift, drag, pitch, roll and yaw
+  over angle of attack from -20 to 90 degrees, the tail's strength at each angle, inertia, rates of the surfaces and
+  the engine's spin. `tools/aero/f16c_tables.py` holds the copied numbers and writes the data file. The page numbers
+  were read by eye from scans. Backwards flight, and all effects of Mach number, stay estimates.
+- **D-345: The limiter looks ahead.** The airframe is neutral, and above 25 degrees the tail is too weak to bring the
+  nose back. So the flight computer brakes on how fast the angle of attack grows. Full stick in any direction stays
+  below 30 degrees in the tests, from 90, 140 and 250 m/s.
+- **D-346: Normal law gets the jet out of a spin or deep stall by itself,** by rocking the tail in time with the nose.
+  In the real F-16 the pilot does that with an override switch. A deep stall ends in seconds. A 15 to 25 second spin
+  takes about 20 seconds and 2 km of height. In Direct law nothing helps the pilot.
+- **D-347: The rudder pushed the nose away from the wind** when the jet slipped: the sign was wrong since M3, hidden by
+  a fin twice as strong as the real one. Fixed, and the nose now follows the flight path in a roll.
+- **D-348: Two published targets were wrong.** The stall target was 66 m/s without a source; NASA's lift gives 62.2 m/s
+  at sea level and our test weight. The sustained turn of 21 to 22 deg/s at Mach 0.85 would need over 11 G; 9 G gives
+  17.5. The model holds 15.7 deg/s, 8.1 G.
+- **D-349: Full stick asks for less G in slow flight:** no more than about 1.3 times what the wing can give there. It
+  used to mean 9 G at any speed, so on approach the jet swung between -6 and 26 degrees. The gains now fade with air
+  pressure, and G settles in 1 to 2 seconds from 80 to 400 m/s.
+- **D-350: The scripted test pilot looks ten seconds ahead for ridges,** because it now meets the Inyo Mountains on
+  another path home.
 
 ## Dependencies
 

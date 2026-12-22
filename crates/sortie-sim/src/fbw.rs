@@ -51,6 +51,23 @@ pub struct FbwSpec {
     pub kp_beta: f64,
     /// Actuator servo time constant in seconds (~0.05 s for modern hydraulic servos).
     pub actuator_tau_s: f64,
+    /// Fastest movement of the whole tail, deg/s.
+    pub stabilator_rate_deg_s: f64,
+    /// Fastest movement of the flaperons or ailerons, deg/s.
+    pub flaperon_rate_deg_s: f64,
+    /// Fastest movement of the rudder, deg/s.
+    pub rudder_rate_deg_s: f64,
+    /// Fastest movement of the leading-edge flaps, deg/s.
+    pub lef_rate_deg_s: f64,
+    /// Dynamic pressure from which the wing can give the full `max_g_pos`, Pa.
+    pub full_g_qbar_pa: f64,
+    /// Nose-down tail per radian of angle of attack: the stability that the
+    /// airframe itself has not.
+    pub k_alpha: f64,
+    /// Limiter: tail per radian of angle of attack away from the limit.
+    pub k_alpha_limit: f64,
+    /// Limiter: tail per rad/s at which the angle of attack grows.
+    pub k_alpha_rate: f64,
 }
 
 /// Persistent internal state of the FLCS integrators and servo actuators.
@@ -106,6 +123,19 @@ pub struct FbwSensors {
     pub gravity_body_z_g: f64,
 }
 
+impl FbwSpec {
+    /// The load factors that full stick back and full stick forward ask for.
+    /// Slow flight allows only little G. If full stick still meant 9 G there, the
+    /// smallest movement on approach would ask for more than the wing can give.
+    pub fn stick_g(&self, qbar_pa: f64) -> (f64, f64) {
+        let share = (1.3 * qbar_pa / self.full_g_qbar_pa).min(1.0);
+        (
+            (self.max_g_pos * share).max(1.6),
+            (self.max_g_neg * share).min(-0.3),
+        )
+    }
+}
+
 impl FbwState {
     /// Updates FLCS control laws and servo actuators for one simulation step.
     pub fn step(
@@ -143,6 +173,10 @@ impl FbwState {
         let q_ref = 16_000.0; // ~160 m/s sea level
         let q_gain = (q_ref / s.qbar_pa.max(2_500.0)).sqrt().clamp(0.28, 2.2);
 
+        // Lift and tail force both grow with the air pressure, so what answers to
+        // G must fade twice as fast.
+        let g_gain = q_gain * q_gain;
+
         let (target_stab, target_ail, target_rud) = match cmd.mode {
             FbwMode::Direct => {
                 // Direct Law: stick maps linearly to control surfaces (plus small bleed of integrator).
@@ -155,7 +189,7 @@ impl FbwState {
             }
             FbwMode::Normal => {
                 // --- Pitch axis ---
-                let stab = if cmd.weight_on_wheels || s.tas_mps < 45.0 {
+                let stab = if cmd.weight_on_wheels {
                     // On ground / takeoff roll: direct nose rotation authority with smooth damping.
                     self.pitch_integrator_rad *= (-dt_s * 4.0).exp();
                     (-pitch_in * aero.max_stabilator_rad * 0.85 + fbw.kd_q * s.q_rad_s)
@@ -164,56 +198,52 @@ impl FbwState {
                     // Commanded load factor: 0 stick holds 1 G (projected along body Z),
                     // full aft stick commands +max_g_pos, full forward commands max_g_neg.
                     let g_base = s.gravity_body_z_g.clamp(-1.0, 1.0);
+                    let (most_g, least_g) = fbw.stick_g(s.qbar_pa);
                     let g_cmd = if pitch_in >= 0.0 {
-                        g_base + pitch_in * (fbw.max_g_pos - g_base).max(1.0)
+                        g_base + pitch_in * (most_g - g_base)
                     } else {
-                        g_base + pitch_in * (g_base - fbw.max_g_neg).max(1.0)
+                        g_base + pitch_in * (g_base - least_g)
                     };
 
-                    // F-16C FLCS AoA limiter: above 15 deg, progressively reduces allowed
-                    // aft-stick G command and pushes nose down above 25 deg so the jet rides
-                    // the 25 deg alpha floor cleanly without departing even at full aft stick.
                     let alpha_deg = s.alpha_rad.to_degrees();
-                    let aoa_onset = fbw.max_aoa_deg * 0.70;
-                    let aoa_excess = (alpha_deg - aoa_onset).max(0.0);
-                    let aoa_span = (fbw.max_aoa_deg - aoa_onset).max(1.0);
-                    let aoa_frac = aoa_excess / aoa_span;
-                    let g_aoa_cap = if aoa_frac > 0.0 {
-                        fbw.max_g_pos * (1.0 - aoa_frac).max(0.0) + 1.05 * aoa_frac.min(1.0)
-                            - 5.0 * (aoa_frac - 1.0).max(0.0)
-                    } else {
-                        fbw.max_g_pos
-                    };
                     let neg_aoa_excess = (-alpha_deg - 10.0).max(0.0);
-                    let g_eff_cmd = (g_cmd.min(g_aoa_cap) + neg_aoa_excess * 0.5)
-                        .clamp(fbw.max_g_neg, fbw.max_g_pos);
-
+                    let g_eff_cmd =
+                        (g_cmd + neg_aoa_excess * 0.5).clamp(fbw.max_g_neg, fbw.max_g_pos);
                     let g_err = g_eff_cmd - s.nz_g;
-                    // Anti-windup: freeze nose-up integration only once past the 25 deg AoA floor.
-                    if aoa_frac > 1.02 {
-                        self.pitch_integrator_rad *= (-dt_s * 3.0).exp();
-                    } else if self.pitch_integrator_rad.abs() < aero.max_stabilator_rad * 0.7
-                        || g_err * self.pitch_integrator_rad > 0.0
-                    {
-                        self.pitch_integrator_rad =
-                            (self.pitch_integrator_rad - fbw.ki_g * g_err * q_gain * dt_s).clamp(
+                    // Positive stabilator = trailing edge down = nose down -> negative sign on g_err.
+                    let for_g = self.pitch_integrator_rad - fbw.kp_g * g_err * g_gain
+                        + fbw.kd_q * s.q_rad_s * q_gain
+                        + fbw.k_alpha * s.alpha_rad * q_gain;
+
+                    // The angle-of-attack limiter. The airframe is neutral and the
+                    // tail is weak up there, so it must brake the nose early: it
+                    // looks at how fast the angle grows, not only at the angle.
+                    let path_rate =
+                        (s.nz_g - s.gravity_body_z_g) * crate::GRAVITY_MPS2 / s.tas_mps.max(30.0);
+                    let alpha_rate = s.q_rad_s - path_rate;
+                    let over = s.alpha_rad - fbw.max_aoa_deg.to_radians();
+                    let for_alpha =
+                        (fbw.k_alpha_limit * over + fbw.k_alpha_rate * alpha_rate) * q_gain;
+
+                    // While the limiter holds the nose, the G error must not wind up.
+                    if for_alpha > for_g && g_err > 0.0 {
+                        self.pitch_integrator_rad *= (-dt_s * 0.5).exp();
+                    } else {
+                        self.pitch_integrator_rad = (self.pitch_integrator_rad
+                            - fbw.ki_g * g_err * g_gain.max(q_gain) * dt_s)
+                            .clamp(
                                 -aero.max_stabilator_rad * 0.65,
                                 aero.max_stabilator_rad * 0.65,
                             );
                     }
-                    // Direct nose-down AoA floor restoring bias above 84% of max_aoa_deg.
-                    let aoa_push = ((alpha_deg - fbw.max_aoa_deg * 0.84).max(0.0) * 0.085)
-                        .min(aero.max_stabilator_rad * 0.85);
-                    // Positive stabilator = trailing edge down = nose down -> negative sign on g_err.
-                    let u_stab = self.pitch_integrator_rad - fbw.kp_g * g_err * q_gain
-                        + fbw.kd_q * s.q_rad_s * q_gain
-                        + aoa_push;
-                    u_stab.clamp(-aero.max_stabilator_rad, aero.max_stabilator_rad)
+                    for_g
+                        .max(for_alpha)
+                        .clamp(-aero.max_stabilator_rad, aero.max_stabilator_rad)
                 };
 
                 // --- Roll axis: roll-rate command with high-AoA rolloff ---
                 let aoa_roll_scale = (1.0
-                    - (s.alpha_rad.to_degrees().abs() - 15.0).max(0.0) / 20.0)
+                    - (s.alpha_rad.to_degrees().abs() - 15.0).max(0.0) / 13.0)
                     .clamp(0.25, 1.0);
                 let p_cmd = roll_in * fbw.max_roll_rate_deg_s.to_radians() * aoa_roll_scale;
                 let ail = (fbw.kp_roll * (p_cmd - s.p_rad_s) * q_gain)
@@ -221,13 +251,36 @@ impl FbwState {
 
                 // --- Yaw axis: rudder command + yaw damper + sideslip suppression + ARI ---
                 let ari = -0.18 * ail * (s.alpha_rad.max(0.0) / 0.35).clamp(0.0, 1.0);
-                let rud = (-yaw_in * aero.max_rudder_rad
-                    + fbw.kd_yaw * s.r_rad_s * q_gain
-                    + fbw.kp_beta * s.beta_rad * q_gain
+                // Rolling round the flight path, not round the nose, keeps the
+                // air straight on: the nose must then swing with the roll.
+                let yaw_rate = s.r_rad_s - s.p_rad_s * s.alpha_rad.clamp(-0.5, 0.5).tan();
+                let rud = (-yaw_in * aero.max_rudder_rad + fbw.kd_yaw * yaw_rate * q_gain
+                    - fbw.kp_beta * s.beta_rad * q_gain
                     + ari)
                     .clamp(-aero.max_rudder_rad, aero.max_rudder_rad);
 
-                (stab, ail, rud)
+                // Past 29 deg the pilot loses roll and yaw: the surfaces only
+                // stop the nose from swinging (NASA TP-1538, appendix A).
+                // Past 40 deg full nose down is too weak to break a deep stall, so
+                // the tail rocks the nose with its own swing until it falls
+                // through. In the real jet the pilot does this by hand.
+                let stab = if s.alpha_rad.to_degrees() > fbw.max_aoa_deg + 15.0
+                    && !cmd.weight_on_wheels
+                    && s.q_rad_s > 0.0
+                {
+                    -aero.max_stabilator_rad
+                } else {
+                    stab
+                };
+                if s.alpha_rad.to_degrees() > fbw.max_aoa_deg + 4.0 {
+                    (
+                        stab,
+                        (-s.r_rad_s * 1.0).clamp(-aero.max_flaperon_rad, aero.max_flaperon_rad),
+                        (0.75 * s.r_rad_s).clamp(-aero.max_rudder_rad, aero.max_rudder_rad),
+                    )
+                } else {
+                    (stab, ail, rud)
+                }
             }
         };
 
@@ -235,10 +288,30 @@ impl FbwState {
         let a_fast = 1.0 - (-dt_s / fbw.actuator_tau_s.max(0.01)).exp();
         let a_slow = 1.0 - (-dt_s / 0.45).exp();
         let surf = &mut self.surfaces;
-        surf.stabilator_rad += (target_stab - surf.stabilator_rad) * a_fast;
-        surf.aileron_rad += (target_ail - surf.aileron_rad) * a_fast;
-        surf.rudder_rad += (target_rud - surf.rudder_rad) * a_fast;
-        surf.lef_rad += (target_lef - surf.lef_rad) * a_slow;
+        let toward = |now: &mut f64, target: f64, share: f64, rate_deg_s: f64| {
+            let most = rate_deg_s.to_radians() * dt_s;
+            *now += ((target - *now) * share).clamp(-most, most);
+        };
+        let lef_share = 1.0 - (-dt_s / 0.136).exp();
+        toward(
+            &mut surf.stabilator_rad,
+            target_stab,
+            a_fast,
+            fbw.stabilator_rate_deg_s,
+        );
+        toward(
+            &mut surf.aileron_rad,
+            target_ail,
+            a_fast,
+            fbw.flaperon_rate_deg_s,
+        );
+        toward(
+            &mut surf.rudder_rad,
+            target_rud,
+            a_fast,
+            fbw.rudder_rate_deg_s,
+        );
+        toward(&mut surf.lef_rad, target_lef, lef_share, fbw.lef_rate_deg_s);
         surf.flap_frac += (target_flap - surf.flap_frac) * a_slow;
         surf.airbrake_frac += (cmd.airbrake.clamp(0.0, 1.0) - surf.airbrake_frac) * a_slow;
         surf.gear_frac = cmd.gear_frac.clamp(0.0, 1.0);

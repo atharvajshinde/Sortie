@@ -40,6 +40,9 @@ pub struct EngineSpec {
     pub tsfc_ab_kg_per_ns: f64,
     /// Minimum idle fuel flow in `kg/s`.
     pub idle_fuel_flow_kg_s: f64,
+    /// Angular momentum of the rotors at full speed, kg·m²/s; zero for a pair
+    /// that turns opposite ways.
+    pub angular_momentum_kg_m2_s: f64,
     /// Mach ram-effect thrust multiplier in dry military power.
     pub mach_dry_table: Table1D,
     /// Mach ram-effect thrust multiplier for afterburner augmentation.
@@ -237,6 +240,7 @@ mod tests {
             tsfc_mil_kg_per_ns: 2.15e-5,
             tsfc_ab_kg_per_ns: 5.55e-5,
             idle_fuel_flow_kg_s: 0.14,
+            angular_momentum_kg_m2_s: 216.9,
             mach_dry_table: Table1D::new(vec![
                 (0.0, 1.0),
                 (0.3, 0.94),

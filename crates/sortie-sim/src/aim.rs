@@ -12,6 +12,7 @@ use glam::{DQuat, DVec3};
 
 use crate::GRAVITY_MPS2;
 use crate::aircraft::AircraftState;
+use crate::atmosphere::AtmosphereSample;
 use crate::fbw::{FbwMode, FbwSpec};
 
 /// Turn rate asked for per radian of error, 1/s.
@@ -77,13 +78,14 @@ pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) 
 
     // The part of the wanted lift that the wings can give at this bank. In a
     // big turn the jet waits for the bank rather than pushing.
-    let least_g = fbw.max_g_neg * (1.0 - coarse);
-    let g = (-lift.z / GRAVITY_MPS2).clamp(least_g, fbw.max_g_pos);
+    let air = AtmosphereSample::at_altitude(own.altitude_m());
+    let (stick_back_g, stick_forward_g) = fbw.stick_g(air.dynamic_pressure_pa(own.tas_mps));
+    let g = (-lift.z / GRAVITY_MPS2).clamp(stick_forward_g * (1.0 - coarse), stick_back_g);
     let hands_off = (-up.z).clamp(-1.0, 1.0);
     let pitch = if g >= hands_off {
-        (g - hands_off) / (fbw.max_g_pos - hands_off).max(1.0)
+        (g - hands_off) / (stick_back_g - hands_off).max(0.1)
     } else {
-        (g - hands_off) / (hands_off - fbw.max_g_neg).max(1.0)
+        (g - hands_off) / (hands_off - stick_forward_g).max(0.1)
     };
     let yaw = (aim.y * 2.0 * (1.0 - coarse)).clamp(-0.25, 0.25);
 

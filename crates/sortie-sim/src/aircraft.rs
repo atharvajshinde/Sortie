@@ -27,6 +27,8 @@ pub struct MassSpec {
     pub default_stores_mass_kg: f64,
     /// Principal moments of inertia `[Ixx, Iyy, Izz]` at reference combat weight, in kg·m^2.
     pub inertia_kg_m2: [f64; 3],
+    /// Product of inertia `Ixz`, kg·m^2: rolling also yaws the jet.
+    pub inertia_xz_kg_m2: f64,
     /// Reference mass in kg corresponding to `inertia_kg_m2` (inertia scales linearly with mass).
     pub inertia_ref_mass_kg: f64,
     /// Data source citation.
@@ -528,15 +530,27 @@ pub fn step_aircraft<F>(
     state.vel_ned_mps += acc_ned * dt_s;
     state.pos_ned_m += state.vel_ned_mps * dt_s;
 
-    // 6. Rotational dynamics (Euler rigid-body equation with mass-scaled diagonal inertia):
+    // 6. Rotational dynamics (Euler rigid-body equation with mass-scaled inertia):
     //    I * omega_dot = M - omega x (I * omega)
     let mass_scale = mass / spec.mass.inertia_ref_mass_kg;
     let i_diag = DVec3::from_array(spec.mass.inertia_kg_m2) * mass_scale;
     let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm;
     let w = state.omega_body_rad_s;
-    let iw = i_diag * w;
-    let gyro = w.cross(iw);
-    let omega_dot = (total_moment - gyro) / i_diag;
+    let ixz = spec.mass.inertia_xz_kg_m2 * mass_scale;
+    // The turning engine is a gyroscope along the nose.
+    let rotor = spec.engine.angular_momentum_kg_m2_s * state.engine.n2;
+    let iw = DVec3::new(
+        i_diag.x * w.x - ixz * w.z + rotor,
+        i_diag.y * w.y,
+        i_diag.z * w.z - ixz * w.x,
+    );
+    let m = total_moment - w.cross(iw);
+    let det = i_diag.x * i_diag.z - ixz * ixz;
+    let omega_dot = DVec3::new(
+        (i_diag.z * m.x + ixz * m.z) / det,
+        m.y / i_diag.y,
+        (i_diag.x * m.z + ixz * m.x) / det,
+    );
     state.omega_body_rad_s += omega_dot * dt_s;
     // Guard against numerical runaway only on catastrophic crash impact.
     let max_rate = 12.0;
