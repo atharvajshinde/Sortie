@@ -28,6 +28,16 @@ uniform mat4 u_shadow_matrix;    // camera-relative metres to shadow texture spa
 uniform float u_shadow_texel;    // 1 / shadow map size
 uniform vec3 u_cockpit_up;       // aircraft up axis in world space
 
+// Canopy glass only (cockpit_glass.rs).
+uniform float u_canopy;          // 1 = canopy bubble, 0 = any other pane
+uniform mat4 u_pane;             // camera-relative metres to the canopy's own space
+uniform mat3 u_to_cockpit;       // world axes to cockpit axes (+X left, +Y up, +Z forward)
+uniform vec3 u_head;             // the eye's offset from the design eye point
+uniform vec3 u_probe_eye;        // where u_probe_tex was taken from, relative to that point
+uniform vec2 u_probe_span;       // its half extents one metre below
+uniform sampler2D u_probe_tex;   // the cockpit from above; alpha 0 = no cockpit there
+uniform sampler2D u_wear_tex;    // rg scratch direction, b scratch strength, a dust
+
 const float PI = 3.14159265;
 
 // Tangent frame from screen-space derivatives, so the vertex format needs no
@@ -77,6 +87,74 @@ vec3 fresnel_schlick(float cos_theta, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
+// Reflected light from inside the cockpit along `r`: rgb, and how much of the
+// ray meets the cockpit. Everything down there counts as lying on one level,
+// halfway between the glare shield and the consoles.
+vec4 cockpit_seen(vec3 r) {
+    vec3 rl = u_to_cockpit * r;
+    float down = max(-rl.y, 0.02);
+    vec3 from = u_to_cockpit * v_rel_pos + u_head;
+    vec3 hit = from + rl * (max(from.y + 0.32, 0.0) / down);
+    vec3 q = hit - u_probe_eye;
+    vec2 ndc = vec2(-q.x, q.z) / (max(-q.y, 0.05) * u_probe_span);
+    // Four samples a few texels apart: a curved pane reflects softly.
+    vec2 uv = ndc * 0.5 + 0.5;
+    vec2 texel = 1.0 / vec2(textureSize(u_probe_tex, 0));
+    vec2 o = vec2(2.6, 1.0) * texel;
+    vec2 p = vec2(-1.0, 2.6) * texel;
+    vec4 c = 0.25 * (textureLod(u_probe_tex, uv + o, 0.0) + textureLod(u_probe_tex, uv - o, 0.0)
+                     + textureLod(u_probe_tex, uv + p, 0.0) + textureLod(u_probe_tex, uv - p, 0.0));
+    vec2 inside = smoothstep(vec2(1.0), vec2(0.9), abs(ndc));
+    // Squaring is close enough to decoding sRGB for a faint reflection.
+    return vec4(c.rgb * c.rgb, c.a * inside.x * inside.y * smoothstep(0.02, 0.15, -rl.y));
+}
+
+const float WEAR_TILE_M = 0.55;
+
+// Wear and edge of the canopy: light it adds (rgb) and how much of the view it
+// covers (a). `sun_off` is the angle between the view and the sun.
+vec4 canopy_wear(vec3 n, vec3 view_dir, float sun_off) {
+    // The canopy's own space: +X across, +Y up from the sill, -Z forward.
+    vec3 p = (u_pane * vec4(v_rel_pos, 1.0)).xyz;
+    vec3 ln = normalize(mat3(u_pane) * n);
+    ln = dot(ln.xy, p.xy) < 0.0 ? -ln : ln;
+    vec2 uv = vec2(atan(p.x, p.y + 0.05) * 0.42, p.z) / WEAR_TILE_M;
+    vec4 wear = texture(u_wear_tex, uv);
+    // The same dust spots eight times larger make uneven smears.
+    float smear = textureLod(u_wear_tex, uv * 0.13 + 0.37, 4.0).a;
+
+    // A scratch throws light sideways, so it shows where it runs across the
+    // direction to the sun. All together they draw rings around it.
+    vec3 along = normalize(vec3(0.0, 0.0, 1.0) - ln * ln.z);
+    vec3 across = cross(ln, along);
+    vec3 to_sun = mat3(u_pane) * (u_sun_dir - view_dir);
+    vec2 o = normalize(vec2(dot(to_sun, across), dot(to_sun, along)) + 1e-5);
+    vec2 o2 = vec2(o.x * o.x - o.y * o.y, 2.0 * o.x * o.y);
+    vec2 dir = (wear.rg * 255.0 - 128.0) / 127.0;  // 128 is exactly "no scratch"
+    float lit = max(-dot(dir, o2) - 0.8 * wear.b, 0.0) * 5.0;
+    float sun_level = min(max(u_sun_color.r, u_sun_color.b), 1.5);
+    float scratch = lit * (0.75 * exp(-sun_off * 6.0) + 0.11) * sun_level;
+
+    // Dust glows towards the sun and is a faint grey speck elsewhere.
+    float near_sun = exp(-sun_off * 4.0);
+    float dust = wear.a * (0.17 + 0.35 * near_sun);
+    float veil = (0.04 + 0.30 * smear) * exp(-sun_off * 3.0) * sun_level;
+    vec3 soft = u_sky_ambient * 0.35 + u_sun_color * (0.10 + 0.8 * near_sun);
+
+    vec4 sum = vec4(u_sun_color * (scratch + veil) + soft * dust, scratch + veil + dust);
+
+    // Sealant where the bubble meets the frame, and the bright line of light
+    // caught by the cut edge above it. The sill drops towards the nose.
+    float above = p.y - 0.024 + 0.022 * clamp(-p.z - 0.82, 0.0, 1.0);
+    float bright = exp(-abs(above - 0.0205) * 450.0) * 0.40;
+    sum += vec4(u_sky_ambient * 1.3 + u_sun_color * 0.15, 1.0) * bright;
+    // The bubble thickens towards its frame and takes on its smoke tint.
+    float thick = 0.16 * exp(-max(above, 0.0) * 14.0);
+    sum += vec4(vec3(0.30, 0.27, 0.20) * u_sky_ambient, 1.0) * thick;
+    float seal = 1.0 - smoothstep(0.015, 0.018, above);
+    return mix(sum, vec4(vec3(0.02) * u_sky_ambient, 1.0), seal);
+}
+
 // Thin coated pane: a faint tint plus a Fresnel reflection, doubled because the
 // inner and outer faces both reflect. Rays that bounce down into the tub meet
 // the sunlit glare shield and panels instead of sky.
@@ -88,12 +166,23 @@ vec4 shade_glass(vec3 n, vec3 view_dir) {
     vec3 inside = u_sky_ambient * 0.10 + u_sun_color * 0.05 * max(dot(u_cockpit_up, u_sun_dir), 0.0);
     vec3 seen = mix(inside, texture(u_sky_cube, r).rgb, open_sky);
     float glint = pow(max(dot(r, u_sun_dir), 0.0), 500.0) * open_sky;
-    // Light scattered by fine scratches when looking towards the sun.
-    float veil = 0.05 * pow(max(dot(view_dir, u_sun_dir), 0.0), 24.0);
     float tint = u_base_color_factor.a;
     float reflect_a = clamp(2.0 * f / (1.0 + f), 0.0, 0.7);
-    float a = clamp(tint + reflect_a + veil, 0.0, 0.85);
-    vec3 c = (u_base_color_factor.rgb * u_sky_ambient * tint + seen * reflect_a + u_sun_color * (veil + glint)) / max(a, 1e-3);
+    vec4 wear;
+    if (u_canopy > 0.5) {
+        vec4 cockpit = cockpit_seen(r);
+        seen = mix(seen, cockpit.rgb, cockpit.a);
+        // The metal film in the F-16 bubble reflects more than bare acrylic
+        // (by eye, not from a measurement).
+        reflect_a = min(reflect_a * 1.7, 0.7);
+        wear = canopy_wear(n, view_dir, length(u_sun_dir - view_dir));
+    } else {
+        // Light scattered by fine scratches when looking towards the sun.
+        float veil = 0.05 * pow(max(dot(view_dir, u_sun_dir), 0.0), 24.0);
+        wear = vec4(u_sun_color * veil, veil);
+    }
+    float a = clamp(tint + reflect_a + wear.a, 0.0, 0.95);
+    vec3 c = (u_base_color_factor.rgb * u_sky_ambient * tint + seen * reflect_a + wear.rgb + u_sun_color * glint) / max(a, 1e-3);
     return vec4(encode_output(c).rgb, a);
 }
 
