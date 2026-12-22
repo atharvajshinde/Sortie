@@ -13,6 +13,7 @@
 /assets/raw/
 /assets/prepared/
 /assets/baked/
+/.cache/
 __pycache__/
 *.pyc
 

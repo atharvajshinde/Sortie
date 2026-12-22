@@ -10,8 +10,9 @@ use crate::sky::{SkyPalette, SkyView};
 
 /// Near clip plane in metres. Close enough for a cockpit canopy frame.
 pub const NEAR_PLANE_M: f32 = 0.25;
-/// Far clip plane in metres for terrain and long-range jet flight.
-pub const FAR_PLANE_M: f32 = 65_000.0;
+/// Far clip plane in metres for terrain and long-range jet flight (covers the
+/// 232 km diagonal of the 163.84 km Sierra map without clipping distant ridges).
+pub const FAR_PLANE_M: f32 = 240_000.0;
 
 /// One mesh placed in the world.
 #[derive(Debug, Clone, Copy, PartialEq)]

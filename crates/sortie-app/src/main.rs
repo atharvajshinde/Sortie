@@ -15,6 +15,7 @@ mod game;
 mod hangar;
 mod input;
 mod logbook;
+mod map_edge;
 mod maps;
 mod menu;
 mod menu_pointer;

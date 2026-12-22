@@ -17,7 +17,14 @@ uniform float u_surface_texels; // surface texels per side (one per height sampl
 uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
-uniform sampler2D u_cloud_shadow; // 1 = full sun; same mapping as u_macro
+uniform sampler2D u_cloud_shadow; // 1 = full sun
+uniform vec4 u_cloud_shadow_rect; // origin_x, origin_z, 1 / extent_m, unused
+#endif
+#ifdef DUAL_MAPS
+uniform sampler2D u_core_macro;      // core sRGB satellite albedo + material alpha
+uniform sampler2D u_core_surface;    // core normal x, normal z, horizon AO
+uniform float u_core_surface_texels; // core surface texels per side
+uniform vec4 u_core_uv_rect;         // core origin_x, origin_z, 1 / core_extent_m, unused
 #endif
 #ifdef AIRCRAFT_SHADOW
 uniform sampler2D u_ac_shadow; // aircraft silhouette seen from the sun
@@ -247,19 +254,49 @@ void main() {
     float dist = length(v_rel_pos);
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
 
+#ifdef DUAL_MAPS
+    vec2 outer_suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
+    vec2 core_uv = (v_world_xz - u_core_uv_rect.xy) * u_core_uv_rect.z;
+    vec2 core_suv = (core_uv * (u_core_surface_texels - 1.0) + 0.5) / u_core_surface_texels;
+    // Gradients must be taken outside any per-pixel branch.
+    vec2 o_dx = dFdx(v_uv);
+    vec2 o_dy = dFdy(v_uv);
+    vec2 os_dx = dFdx(outer_suv);
+    vec2 os_dy = dFdy(outer_suv);
+    vec2 c_dx = dFdx(core_uv);
+    vec2 c_dy = dFdy(core_uv);
+    vec2 cs_dx = dFdx(core_suv);
+    vec2 cs_dy = dFdy(core_suv);
+    vec4 mac;
+    vec4 surf;
+    bool in_core = core_uv.x >= 0.0 && core_uv.x <= 1.0 && core_uv.y >= 0.0 && core_uv.y <= 1.0;
+    if (in_core) {
+        mac = textureGrad(u_core_macro, core_uv, c_dx, c_dy);
+        surf = textureGrad(u_core_surface, core_suv, cs_dx, cs_dy);
+    } else {
+        mac = textureGrad(u_macro, v_uv, o_dx, o_dy);
+        surf = textureGrad(u_surface, outer_suv, os_dx, os_dy);
+    }
+#else
     vec4 mac = texture(u_macro, v_uv);
     // Surface texels sit on the height samples.
     vec2 suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
     vec4 surf = texture(u_surface, suv);
+#endif
     vec2 nxz = surf.rg * 2.0 - 1.0;
     vec3 n = vec3(nxz.x, sqrt(max(1.0 - dot(nxz, nxz), 0.0)), nxz.y);
     float ao = surf.b;
 
     // Material weights from baked alpha (0=water, 0.25=rock, 0.5=valley/sand,
     // 0.78=snow, 1.0=forest) combined with real geometric slope for cliffs.
+    // Gate snow by alpine altitude so bilinear blending between forest (1.0)
+    // and scrub (0.5) never triggers snow rings around low-elevation trees.
+    float h_m = v_rel_pos.y + u_camera_alt_m;
     float water = 1.0 - smoothstep(0.02, 0.14, mac.a);
     float forest = smoothstep(0.84, 0.97, mac.a);
-    float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784))) * smoothstep(0.55, 0.92, n.y);
+    float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784)))
+        * smoothstep(0.55, 0.92, n.y)
+        * smoothstep(2550.0, 2850.0, h_m);
     float slope = clamp(1.0 - n.y, 0.0, 1.0);
     float rock_mat = 1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25));
     float rock = clamp(max(rock_mat, smoothstep(0.045, 0.18, slope)) * (1.0 - water) * (1.0 - snow), 0.0, 1.0);
@@ -296,7 +333,6 @@ void main() {
 
     // Height and slope tint: thin, grey-blue lichen rock above the tree
     // line, a warmer dry valley floor, and darker scree and cliff faces.
-    float h_m = v_rel_pos.y + u_camera_alt_m;
     float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     float alpine = smoothstep(2700.0, 3700.0, h_m) * (1.0 - snow) * (1.0 - water);
     albedo = mix(albedo, luma * vec3(0.95, 1.0, 1.08), 0.25 * alpine);
@@ -348,7 +384,11 @@ void main() {
     }
     // Up close the 10 m colour texels blur into pastel patches; take the
     // hue from a wide average there and keep only the brightness.
+#ifdef DUAL_MAPS
+    vec3 broad = in_core ? textureLod(u_core_macro, core_uv, 6.0).rgb : textureLod(u_macro, v_uv, 6.0).rgb;
+#else
     vec3 broad = textureLod(u_macro, v_uv, 6.0).rgb;
+#endif
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
     vec3 even = broad * dot(albedo, LUM) / max(dot(broad, LUM), 1e-3);
     albedo = mix(albedo, even, 0.75 * close * sand);
@@ -363,11 +403,11 @@ void main() {
     // the shared matte model, so slopes facing away from the sun fall into
     // blue shade the way they do in clear mountain air.
 #ifdef CLOUD_SHADOWS
-#ifdef RICH
-    key_occ *= texture(u_cloud_shadow, suv).r;
-#else
-    key_occ *= texture(u_cloud_shadow, v_uv).r;
-#endif
+    vec2 cs_uv = (v_world_xz - u_cloud_shadow_rect.xy) * u_cloud_shadow_rect.z;
+    vec2 cs_d = abs(cs_uv - vec2(0.5));
+    float cs_edge = 1.0 - smoothstep(0.40, 0.50, max(cs_d.x, cs_d.y));
+    float cs_val = texture(u_cloud_shadow, clamp(cs_uv, vec2(0.0), vec2(1.0))).r;
+    key_occ *= mix(1.0, cs_val, cs_edge);
 #endif
 #ifdef AIRCRAFT_SHADOW
     key_occ *= aircraft_sun(v_rel_pos);
@@ -384,7 +424,8 @@ void main() {
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {
         vec3 half_vec = normalize(u_sun_dir - view_dir);
-        float snow_spec = pow(max(dot(n_lit, half_vec), 0.0), 36.0) * 0.12 * snow;
+        float snow_spec = pow(max(dot(n_lit, half_vec), 0.0), 36.0) * 0.12 * snow
+            * key_occ * smoothstep(0.0, 0.1, dot(n_lit, u_sun_dir));
         land += u_sun_color * snow_spec;
     }
 

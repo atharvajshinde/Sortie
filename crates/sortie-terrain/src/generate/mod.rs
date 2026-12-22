@@ -247,6 +247,7 @@ pub fn generate_vale(p: &ValeParams) -> Result<Generated, TerrainError> {
         albedo_file: None,
         surface_file: None,
         detail_file: None,
+        outer: None,
         base_level_m: p.base_level_m,
         edge_blend_m: p.edge_falloff_m,
         airfields: Vec::new(),

@@ -82,7 +82,7 @@ impl TestRun {
             self.flying |= moving.iter().any(|k| keys.is_scancode_pressed(*k));
             if self.flying {
                 let p = self.free_cam.pos_m;
-                let ground = t.heightfield.height_at(p.x, p.z);
+                let ground = t.height_at(p.x, p.z);
                 self.free_cam.update(keys, dt_s, ground);
             }
         }

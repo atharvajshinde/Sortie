@@ -23,8 +23,8 @@ const FRAG: &str = concat!(
     include_str!("../../../data/shaders/cloud_volume.frag"),
 );
 
-/// Side of the cloud-top map in texels (about 67 m each over Sierra).
-const TOPS_SIZE: usize = 1024;
+/// Side of the cloud-top map in texels (about 94 m each over Sierra).
+const TOPS_SIZE: usize = 2048;
 /// Side of the noise volume in texels.
 const NOISE_SIZE: usize = 96;
 /// Distance the skip channel stores as 1; the shader has the same constant.
@@ -150,16 +150,20 @@ impl CloudTops {
             .collect()
     }
 
+    /// The top at `p`, blended between texels as the shader does; 0 outside.
     fn at(&self, p: DVec2) -> f32 {
-        let g = (p - self.origin_m) / self.extent_m * self.size as f64;
-        if g.x < 0.0 || g.y < 0.0 {
+        let g = (p - self.origin_m) / self.extent_m * self.size as f64 - 0.5;
+        let last = (self.size - 1) as f64;
+        if g.x < 0.0 || g.y < 0.0 || g.x >= last || g.y >= last {
             return 0.0;
         }
         let (i, j) = (g.x as usize, g.y as usize);
-        if i >= self.size || j >= self.size {
-            return 0.0;
-        }
-        self.values[j * self.size + i]
+        let (fx, fy) = (g.x.fract() as f32, g.y.fract() as f32);
+        let row = |j: usize| {
+            let k = j * self.size + i;
+            self.values[k] * (1.0 - fx) + self.values[k + 1] * fx
+        };
+        row(j) * (1.0 - fy) + row(j + 1) * fy
     }
 }
 
@@ -410,16 +414,16 @@ mod tests {
     use glam::DVec3;
 
     fn one_puff() -> CloudField {
-        CloudField {
-            puffs: vec![Puff {
+        CloudField::ungridded(
+            vec![Puff {
                 center_m: DVec3::new(0.0, 5200.0, 0.0),
                 radius_m: 800.0,
                 tile: 0,
                 rank: 0,
             }],
-            base_m: 4800.0,
-            top_m: 5900.0,
-        }
+            4800.0,
+            5900.0,
+        )
     }
 
     #[test]
@@ -462,10 +466,7 @@ mod tests {
         }
         let hf = Heightfield::from_heights(n, spacing, DVec2::ZERO, 0.0, 500.0, &heights)
             .expect("height field");
-        let empty = CloudField {
-            puffs: Vec::new(),
-            ..one_puff()
-        };
+        let empty = CloudField::ungridded(Vec::new(), 4800.0, 5900.0);
         let tops = CloudTops::new(&empty, hf.origin_m(), hf.extent_m(), 64);
         let at = |map: &[u8], ix: u32| map[(64 * n + ix) as usize];
         let east = bake_sun_map(&hf, Vec3::new(1.0, 1.0, 0.0).normalize(), &tops, 4800.0);

@@ -125,51 +125,96 @@ impl Rng {
 }
 
 /// What tree placement needs from a map: its heights and a one-bit
-/// woodland mask at land-use resolution (2 MB for Sierra), kept so the
-/// layer can re-place trees as the camera moves.
+/// woodland mask at land-use resolution (core + optional outer), kept so
+/// the layer can re-place trees as the camera moves.
 #[derive(Debug, Clone)]
 pub struct TreeGround {
     hf: Heightfield,
     mask: Vec<u64>,
     size: u32,
+    outer_hf: Option<Heightfield>,
+    outer_mask: Vec<u64>,
+    outer_size: u32,
     base_level_m: f64,
+}
+
+fn build_woodland_mask(lu: &sortie_terrain::LandUseMap) -> Vec<u64> {
+    let size = lu.size();
+    let n = size as usize * size as usize;
+    let mut mask = vec![0u64; n.div_ceil(64)];
+    for (k, cover) in lu.texels().iter().enumerate() {
+        if matches!(
+            cover.class(),
+            LandUse::Conifer | LandUse::Deciduous | LandUse::Orchard | LandUse::Hedgerow
+        ) {
+            mask[k / 64] |= 1 << (k % 64);
+        }
+    }
+    mask
+}
+
+fn mask_wooded(hf: &Heightfield, mask: &[u64], size: u32, x: f64, z: f64) -> bool {
+    let texel = hf.extent_m() / f64::from(size);
+    let i = ((x - hf.origin_m().x) / texel).floor() as i64;
+    let j = ((z - hf.origin_m().y) / texel).floor() as i64;
+    let n = i64::from(size);
+    if i < 0 || j < 0 || i >= n || j >= n {
+        return false;
+    }
+    let k = (j * n + i) as usize;
+    mask[k / 64] & (1 << (k % 64)) != 0
 }
 
 impl TreeGround {
     /// Copies heights and woodland (conifer, broadleaf, orchard and
-    /// hedgerow classes) from `terrain`.
+    /// hedgerow classes) from `terrain` (core and optional outer).
     pub fn new(terrain: &Terrain) -> Self {
-        let lu = &terrain.land_use;
-        let size = lu.size();
-        let n = size as usize * size as usize;
-        let mut mask = vec![0u64; n.div_ceil(64)];
-        for (k, cover) in lu.texels().iter().enumerate() {
-            if matches!(
-                cover.class(),
-                LandUse::Conifer | LandUse::Deciduous | LandUse::Orchard | LandUse::Hedgerow
-            ) {
-                mask[k / 64] |= 1 << (k % 64);
-            }
-        }
+        let mask = build_woodland_mask(&terrain.land_use);
+        let size = terrain.land_use.size();
+        let (outer_hf, outer_mask, outer_size) = match &terrain.outer {
+            Some(o) => (
+                Some(o.heightfield.clone()),
+                build_woodland_mask(&o.land_use),
+                o.land_use.size(),
+            ),
+            None => (None, Vec::new(), 0),
+        };
         Self {
             hf: terrain.heightfield.clone(),
             mask,
             size,
+            outer_hf,
+            outer_mask,
+            outer_size,
             base_level_m: terrain.desc.base_level_m,
+        }
+    }
+
+    /// True if world `(x, z)` lies within the map.
+    pub fn contains(&self, x: f64, z: f64) -> bool {
+        self.outer_hf.as_ref().unwrap_or(&self.hf).contains(x, z)
+    }
+
+    /// Ground height at world `(x, z)` (core inside its square, outer elsewhere).
+    pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if self.hf.contains(x, z) {
+            self.hf.height_at(x, z)
+        } else if let Some(outer) = &self.outer_hf {
+            outer.height_at(x, z)
+        } else {
+            self.hf.height_at(x, z)
         }
     }
 
     /// Whether land use at world `(x, z)` grows trees.
     pub fn wooded(&self, x: f64, z: f64) -> bool {
-        let texel = self.hf.extent_m() / f64::from(self.size);
-        let i = ((x - self.hf.origin_m().x) / texel).floor() as i64;
-        let j = ((z - self.hf.origin_m().y) / texel).floor() as i64;
-        let n = i64::from(self.size);
-        if i < 0 || j < 0 || i >= n || j >= n {
-            return false;
+        if self.hf.contains(x, z) {
+            mask_wooded(&self.hf, &self.mask, self.size, x, z)
+        } else if let Some(outer) = &self.outer_hf {
+            mask_wooded(outer, &self.outer_mask, self.outer_size, x, z)
+        } else {
+            false
         }
-        let k = (j * n + i) as usize;
-        self.mask[k / 64] & (1 << (k % 64)) != 0
     }
 }
 
@@ -177,7 +222,6 @@ impl TreeGround {
 /// placed on a jittered grid that does not depend on the camera, so the
 /// same tree stands in the same place in every batch.
 pub fn place_trees(ground: &TreeGround, center: DVec3, budget: &TreeBudget) -> Vec<Tree> {
-    let hf = &ground.hf;
     let r = budget.range_m;
     let mut out: Vec<(f64, Tree)> = Vec::new();
     let b0 = ((center.x - r) / BLOCK_M).floor() as i64;
@@ -220,12 +264,12 @@ pub fn place_trees(ground: &TreeGround, center: DVec3, budget: &TreeBudget) -> V
                     let x = (gx as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
                     let z = (gz as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
                     let d = (x - center.x).hypot(z - center.z);
-                    if d > r || !hf.contains(x, z) || !ground.wooded(x, z) {
+                    if d > r || !ground.contains(x, z) || !ground.wooded(x, z) {
                         continue;
                     }
-                    let h = hf.height_at(x, z);
-                    let sx = hf.height_at(x + 6.0, z) - hf.height_at(x - 6.0, z);
-                    let sz = hf.height_at(x, z + 6.0) - hf.height_at(x, z - 6.0);
+                    let h = ground.height_at(x, z);
+                    let sx = ground.height_at(x + 6.0, z) - ground.height_at(x - 6.0, z);
+                    let sz = ground.height_at(x, z + 6.0) - ground.height_at(x, z - 6.0);
                     if (sx.hypot(sz) / 12.0) > MAX_TREE_SLOPE {
                         continue;
                     }
@@ -417,8 +461,8 @@ impl Base<'_> {
     fn ground(&self, across: f64, along: f64) -> f64 {
         let p = self.frame.xz(across, along);
         let (x, z) = (self.center.x + p.x, self.center.z + p.y);
-        if self.terrain.heightfield.contains(x, z) {
-            self.terrain.heightfield.height_at(x, z) - self.center.y
+        if self.terrain.contains(x, z) {
+            self.terrain.height_at(x, z) - self.center.y
         } else {
             0.0
         }
@@ -991,7 +1035,7 @@ mod tests {
         assert!(trees.len() <= budget.max_trees);
         for tr in &trees {
             assert!(g.wooded(tr.base_m.x, tr.base_m.z));
-            let ground = t.heightfield.height_at(tr.base_m.x, tr.base_m.z);
+            let ground = t.height_at(tr.base_m.x, tr.base_m.z);
             assert!((tr.base_m.y - ground).abs() < 1.0);
             assert!((9.0..=33.0).contains(&tr.height_m));
             let d = (tr.base_m.x - center.x).hypot(tr.base_m.z - center.z);

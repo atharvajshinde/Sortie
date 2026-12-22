@@ -21,6 +21,7 @@ use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
 use crate::hangar::{Hangar, ModelSize, dance_roll_rad, ease_roll};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
+use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
 use crate::menu::{self, Command, FlightInfo, MACARENA, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
@@ -507,7 +508,7 @@ impl Game {
                 fl.place_free_camera(&mut self.free_cam);
             }
             let p = self.free_cam.pos_m;
-            let ground = terrain.heightfield.height_at(p.x, p.z);
+            let ground = terrain.height_at(p.x, p.z);
             self.free_cam.update(keys, dt_s, ground);
         } else {
             fl.apply_action_frame(actions, terrain);
@@ -563,10 +564,13 @@ impl Game {
                     hud.night_cards = night;
                     hud.show_hints = self.settings.flight_hints;
                 }
-                ui.banner = f
+                let objective = f
                     .session
                     .mission_update()
                     .map(|u| objective_card(u, self.settings.flight_hints));
+                let p = f.session.world.player().state.render_pos_m();
+                let home = leaving_area_return_heading_deg(p.x, p.z, t.extent_m());
+                ui.banner = with_leaving_area_banner(objective, home);
                 // The music page shows the player itself; in flight a
                 // notice is enough.
                 ui.toast = io.music.notice().map(str::to_owned);

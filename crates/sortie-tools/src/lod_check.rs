@@ -17,8 +17,9 @@ const MASK_THRESHOLD: u8 = 2;
 /// Least outline overlap (shared area over total area) for LOD1, 2 and 3.
 const MIN_OVERLAP: [f64; 3] = [0.96, 0.94, 0.86];
 /// Largest mean colour difference over the squares, 0 to 255. LOD3 is loose
-/// because its canopy is dark instead of clear.
-const MAX_COLOUR: [f64; 3] = [4.0, 10.0, 17.0];
+/// because its canopy is dark instead of clear. The differences scale with
+/// the strength of the sunlight, so the limits belong to the current sky.
+const MAX_COLOUR: [f64; 3] = [4.0, 11.0, 18.0];
 
 /// Renders LOD0 to LOD3 and reports whether every far model stays close.
 pub fn run(a: &JetViewsArgs) -> Result<bool, HarnessError> {

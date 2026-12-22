@@ -67,6 +67,27 @@ pub enum SkyPreset {
     HighDesert,
 }
 
+/// Optional coarser outer terrain surrounding the high-resolution core.
+/// Both share world (0, 0) as their centre and use the same height range
+/// (`min_m..=max_m`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OuterTerrainDesc {
+    /// Elevation raster (same `min_m` and `max_m` as the core heightfield).
+    pub heightfield: HeightfieldDesc,
+    /// Land-use raster file (8-bit greyscale PNG, see [`crate::landuse`]),
+    /// relative to the terrain directory.
+    pub land_use_file: String,
+    /// Optional pre-baked satellite macro albedo + material-alpha PNG (8-bit RGBA).
+    /// When absent, [`crate::bake::load_or_bake_outer_macro_color`] synthesises
+    /// one from `land_use`.
+    #[serde(default)]
+    pub albedo_file: Option<String>,
+    /// Optional pre-baked surface normals (RG) + horizon AO (B) PNG (8-bit RGBA).
+    /// When absent, [`crate::bake::load_or_bake_outer_surface`] bakes one on CPU.
+    #[serde(default)]
+    pub surface_file: Option<String>,
+}
+
 /// Description of one terrain, read from `<dir>/terrain.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainDesc {
@@ -91,6 +112,9 @@ pub struct TerrainDesc {
     /// When absent, [`crate::bake::detail`] synthesises a procedural detail map.
     #[serde(default)]
     pub detail_file: Option<String>,
+    /// Optional coarser outer terrain covering a larger area around the core.
+    #[serde(default)]
+    pub outer: Option<OuterTerrainDesc>,
     /// Elevation of the plain beyond the map edge, in metres. The edge of the
     /// heightfield blends down to it, and the sky pass draws flat ground at
     /// this level out to the horizon.
@@ -168,6 +192,15 @@ impl LandPalette {
     }
 }
 
+/// Loaded outer terrain rasters (coarser area surrounding the core).
+#[derive(Debug, Clone)]
+pub struct OuterTerrain {
+    /// Outer elevations, centred on the world origin.
+    pub heightfield: Heightfield,
+    /// Outer land use.
+    pub land_use: LandUseMap,
+}
+
 /// A loaded terrain: description, elevations and land use.
 #[derive(Debug, Clone)]
 pub struct Terrain {
@@ -175,10 +208,12 @@ pub struct Terrain {
     pub desc: TerrainDesc,
     /// Directory it was loaded from.
     pub dir: PathBuf,
-    /// Elevations.
+    /// Core elevations.
     pub heightfield: Heightfield,
-    /// Land use.
+    /// Core land use.
     pub land_use: LandUseMap,
+    /// Optional coarser outer terrain covering a larger area around the core.
+    pub outer: Option<OuterTerrain>,
 }
 
 /// File name of the description inside a terrain directory.
@@ -234,7 +269,30 @@ impl Terrain {
         let half = heightfield.extent_m() * 0.5;
         let heightfield = heightfield.with_origin(DVec2::splat(-half));
         let land_use = LandUseMap::load_png(&dir.join(&desc.land_use_file))?;
-        Self::from_parts(desc, dir.to_path_buf(), heightfield, land_use)
+        let outer = if let Some(od) = &desc.outer {
+            let oh = &od.heightfield;
+            let outer_hf = Heightfield::load_png(
+                &dir.join(&oh.file),
+                oh.spacing_m,
+                DVec2::ZERO,
+                oh.min_m,
+                oh.max_m,
+            )?;
+            let outer_half = outer_hf.extent_m() * 0.5;
+            let outer_hf = outer_hf.with_origin(DVec2::splat(-outer_half));
+            let outer_lu = LandUseMap::load_png(&dir.join(&od.land_use_file))?;
+            Some(OuterTerrain {
+                heightfield: outer_hf,
+                land_use: outer_lu,
+            })
+        } else {
+            None
+        };
+        let terrain = Self::from_parts(desc, dir.to_path_buf(), heightfield, land_use)?;
+        match outer {
+            Some(o) => terrain.with_outer(o),
+            None => Ok(terrain),
+        }
     }
 
     /// Assembles a terrain from already-loaded parts, checking that the
@@ -263,6 +321,114 @@ impl Terrain {
             dir,
             heightfield,
             land_use,
+            outer: None,
+        })
+    }
+
+    /// Attaches a coarser outer terrain after verifying that it shares the
+    /// core's quantisation range and aligns on a power-of-two spacing multiple.
+    pub fn with_outer(mut self, outer: OuterTerrain) -> Result<Self, TerrainError> {
+        let core = &self.heightfield;
+        let ohf = &outer.heightfield;
+        if !(ohf.size() - 1).is_power_of_two() {
+            return Err(TerrainError::Invalid(format!(
+                "outer heightfield size {} is not 2^n + 1",
+                ohf.size()
+            )));
+        }
+        if !outer.land_use.size().is_multiple_of(ohf.size() - 1) {
+            return Err(TerrainError::Invalid(format!(
+                "outer land-use size {} is not a multiple of the {} outer heightfield cells",
+                outer.land_use.size(),
+                ohf.size() - 1
+            )));
+        }
+        if (ohf.min_m() - core.min_m()).abs() > 1e-9 || (ohf.max_m() - core.max_m()).abs() > 1e-9 {
+            return Err(TerrainError::Invalid(format!(
+                "outer height range {}..{} m does not match core {}..{} m",
+                ohf.min_m(),
+                ohf.max_m(),
+                core.min_m(),
+                core.max_m()
+            )));
+        }
+        let ratio_f = ohf.spacing_m() / core.spacing_m();
+        let ratio = ratio_f.round() as u32;
+        if ratio < 2 || !ratio.is_power_of_two() || (ratio_f - f64::from(ratio)).abs() > 1e-6 {
+            return Err(TerrainError::Invalid(format!(
+                "outer spacing {} m must be a power-of-two multiple (>= 2) of core spacing {} m",
+                ohf.spacing_m(),
+                core.spacing_m()
+            )));
+        }
+        if ohf.extent_m() <= core.extent_m() {
+            return Err(TerrainError::Invalid(format!(
+                "outer extent {} m must exceed core extent {} m",
+                ohf.extent_m(),
+                core.extent_m()
+            )));
+        }
+        let offset = (core.origin_m() - ohf.origin_m()) / ohf.spacing_m();
+        if (offset.x - offset.x.round()).abs() > 1e-6 || (offset.y - offset.y.round()).abs() > 1e-6
+        {
+            return Err(TerrainError::Invalid(format!(
+                "core origin {:?} is not aligned to outer samples (offset {:?})",
+                core.origin_m(),
+                offset
+            )));
+        }
+        self.outer = Some(outer);
+        Ok(self)
+    }
+
+    /// Ground elevation in metres at world `(x, z)`: uses the high-resolution
+    /// core inside its square and the outer heightfield elsewhere (falling back
+    /// to clamped core edge when no outer map exists).
+    pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if self.heightfield.contains(x, z) {
+            self.heightfield.height_at(x, z)
+        } else if let Some(outer) = &self.outer {
+            outer.heightfield.height_at(x, z)
+        } else {
+            self.heightfield.height_at(x, z)
+        }
+    }
+
+    /// True if world `(x, z)` lies within the full map (outer if present, else core).
+    pub fn contains(&self, x: f64, z: f64) -> bool {
+        self.outer
+            .as_ref()
+            .map_or(&self.heightfield, |o| &o.heightfield)
+            .contains(x, z)
+    }
+
+    /// North-west corner of the full map in world metres.
+    pub fn origin_m(&self) -> DVec2 {
+        self.outer
+            .as_ref()
+            .map_or(&self.heightfield, |o| &o.heightfield)
+            .origin_m()
+    }
+
+    /// Side length of the full map in metres.
+    pub fn extent_m(&self) -> f64 {
+        self.outer
+            .as_ref()
+            .map_or(&self.heightfield, |o| &o.heightfield)
+            .extent_m()
+    }
+
+    /// Highest representable elevation across the map, in metres.
+    pub fn max_m(&self) -> f64 {
+        self.outer.as_ref().map_or(self.heightfield.max_m(), |o| {
+            self.heightfield.max_m().max(o.heightfield.max_m())
+        })
+    }
+
+    /// Lowest representable elevation across the map, in metres.
+    pub fn min_m(&self) -> f64 {
+        self.outer.as_ref().map_or(self.heightfield.min_m(), |o| {
+            self.heightfield.min_m().min(o.heightfield.min_m())
         })
     }
 }

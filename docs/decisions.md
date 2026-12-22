@@ -528,6 +528,59 @@ Design in `docs/reference-notes/network.md`.
 - **D-245: The sky table owns texture unit 15.** Passes bind their own textures from unit 0 up.
 - **D-246: Aircraft on Potato keep per-vertex haze with one density**, so `aircraft_potato.vert` is unchanged.
 
+## Sierra 164 km map expansion (`sierra-164km`)
+
+- **D-230: 163.84 km Sierra Range via optional `outer` terrain section and one nested quadtree.**
+  The 40.96 km core (2049² heights @ 20 m, 4096² albedo @ 10 m, UTM 11N `376000..416960 E`, `4044000..4084960 N`)
+  stays untouched at centre detail, surrounded by a 163.84 km outer map (2049² heights @ 80 m, 4096² albedo @ 40 m,
+  `314560..478400 E`, `3982560..4146400 N`) configured under `TerrainDesc::outer: Option<OuterTerrainDesc>`
+  (`#[serde(default)]`). Maps without `outer` (such as Vale) load and render identically. `LodTree` builds one
+  9-level quadtree (levels 0..1 core only, levels 2..8 full map); lower tiers skip building and uploading finer
+  levels (Potato starts at level 2: 5,461 nodes / 28.1 MB height VBO, matching the 41 km map).
+- **D-231: Crack-free core/outer join via shared quantisation, surface easing, and `div_ceil(2)` border halving.**
+  Core and outer height PNGs share `min_m = -10 m` and `max_m = 4440 m` (6.79 cm quantum) so every 4th core
+  sample matches its outer sample bit-for-bit. Over the outer 640 m of the core, heights ease into the outer
+  NW-SE triangulated surface, and all four core border lines are built from the 80 m outer samples by the same
+  `div_ceil(2)` halving used in `node_heights`. Level 0 and Level 1 border vertices therefore have `h == morph_target`
+  and agree with Level 2 outer triangles to `< 0.1 m` across all cameras, corners, and tiers.
+- **D-232: Decoupled distant-plain `base_level_m`, unblended landuse classification, and CA/NV border colour match.**
+  The outer 12 km rim blends to `base_level_m = 10 m` (strictly below the lowest interior basin at 20.4 m so
+  `sky.frag` never renders sky below the horizon). Landuse classification keeps a separate `CLASSIFY_BASE_M = 1160 m`
+  and uses the unblended raw DEM so outer-rim flattening never creates false lakes. Across the oblique CA/NV
+  boundary in the NE outer quadrant, Nevada imagery is linear-light mean/std matched to California with a ±4 px
+  feather. The core's outer 1 km of albedo, material alpha, and normals/AO blends smoothly to the outer maps.
+- **D-233: Core/outer texture routing by node and quadrant, with dual-map fallback for levels 7–8.**
+  With 32-cell chunks, the core aligns with node borders up to level 5 and quadrant borders at level 6, so draws
+  split cleanly into core-only and outer-only batches (two texture binds per frame) for every node within 96 km
+  (Potato) / 121 km (High). Only levels 7–8 straddle within a quadrant; a `#define DUAL_MAPS 1` shader variant
+  (sampling gradients outside the branch) handles them at zero cost during normal in-map flight.
+- **D-234: Far clip plane raised from 65 km to 240 km.** Covers the 231.7 km diagonal of the 163.84 km map so
+  clear-air ridges at altitude are never clipped; depth precision near the camera is set by `NEAR_PLANE_M = 0.25 m`.
+- **D-235: Cloud spatial grid and camera-centred 40.96 km cloud-shadow window.**
+  `CloudField` indexes clusters by its 6.5 km generation grid so `CloudLayer::draw` and `bake_shadow` visit only
+  nearby cells, keeping per-frame CPU cost flat despite ~8× more clusters over 163.84 km. Cloud shadows stay
+  256² over a 40.96 km window snapped to a 4,096 m grid around the camera (preserving 160 m texel sharpness) and
+  fade smoothly to full sun over the outer 10% of the window via `v_world_xz`.
+- **D-236: Leaving-area HUD warning without invisible walls or objective hiding.**
+  Within 8 km of (or beyond) the outer map edge, `with_leaving_area_banner` displays the true return heading to
+  `(0, 0)` using the existing `UiBanner`, appending to active mission objectives rather than replacing them.
+  Flying past the edge remains stable over the distant plain.
+- **D-237: Alpine altitude gate on terrain snow weight and Potato `morph_start_ratio = 0.72`.**
+  Gating `snow` in `terrain.frag` by `smoothstep(2550, 2850, h_m)` removes pale snow-specular rings where
+  bilinear macro-alpha interpolation between forest (`1.0`) and scrub (`0.5`) crosses `0.784` at low elevation.
+  Raising Potato `morph_start_ratio` from `0.62` to `0.72` keeps every scene (including 16-jet `aircraft-formation`)
+  under the 150,000-triangle Potato limit while `LodRanges::validate` passes with 1.03× margin.
+- **D-280: On High the sun map stays on the terrain core.** It holds mountain and cloud shadows at one texel per
+  20 m height sample, so it is baked only when the sun moves. Medium keeps the camera-centred window of D-235.
+  Outside the 41 km core, High therefore draws no cloud or mountain shadows on the ground.
+- **D-281: The game prefers the data beside its own executable to `./data`.** A build started from another checkout
+  used to read that checkout's files, which it may not understand.
+- **D-282: Far-model colour limits raised from 10 to 11 (LOD2) and 17 to 18 (LOD3).** The physical sky lights the jet
+  more strongly, which scales the differences: the quarter view went from 9.1 to 10.3 and from 15.9 to 17.2 with
+  the same models.
+- **Known:** above 2,550 m the snow rings of D-237 remain as thin pale lines around some trees, because single
+  10 m texels between forest and rock carry the alpha that means snow.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

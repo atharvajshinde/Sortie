@@ -12,6 +12,7 @@ use sortie_terrain::Terrain;
 use sortie_terrain::bake::{self, RgbaRaster};
 use sortie_terrain::lod::{
     Aabb, CHUNK_CELLS, ChunkDraw, ChunkGrid, LodRanges, LodSettings, LodTree, NODE_VERTS,
+    NodeRegion,
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -103,7 +104,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
     // diagonal / ratio. Potato starts later (a 38% morph zone) for a ~20%
     // shorter range and fewer terrain triangles; the others keep 50%.
     let morph_start_ratio = match tier {
-        QualityTier::Potato => 0.62,
+        QualityTier::Potato => 0.72,
         QualityTier::Medium | QualityTier::High => 0.50,
     };
     let (finest_level, target_cells) = match tier {
@@ -112,11 +113,12 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
         QualityTier::High => (0, 64.0),
     };
     let mut max_diag = 0.0_f64;
-    for level in finest_level..tree.root_level() {
-        let n = tree.nodes_per_side(level);
+    let start_level = finest_level.max(tree.built_min_level());
+    for level in start_level..tree.root_level() {
+        let (xs, zs) = tree.level_node_range(level);
         let scale = f64::from(1u32 << (level - finest_level));
-        for iz in 0..n {
-            for ix in 0..n {
+        for iz in zs {
+            for ix in xs.clone() {
                 let d = tree.node_bounds(level, ix, iz).diagonal() / scale;
                 max_diag = max_diag.max(d);
             }
@@ -131,6 +133,15 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
     }
 }
 
+/// Outer map textures and world mapping for a nested terrain.
+#[derive(Debug)]
+struct OuterTextures {
+    macro_tex: Texture2d,
+    surface_tex: Texture2d,
+    origin_m: DVec2,
+    extent_m: f64,
+}
+
 /// GPU-resident terrain data for one loaded map.
 #[derive(Debug)]
 pub struct TerrainGpu {
@@ -143,14 +154,18 @@ pub struct TerrainGpu {
     heights_vbo: Buffer,
     macro_tex: Texture2d,
     surface_tex: Texture2d,
+    outer_tex: Option<OuterTextures>,
     detail_tex: Texture2d,
     origin_m: DVec2,
     extent_m: f64,
     base_level_m: f32,
     distant_plain_linear: [f32; 3],
     runway: Option<RunwaySurface>,
-    /// Reusable draw list so rendering performs zero per-frame allocations.
+    /// Reusable draw lists so rendering performs zero per-frame allocations.
     draws: Vec<ChunkDraw>,
+    core_draws: Vec<ChunkDraw>,
+    outer_draws: Vec<ChunkDraw>,
+    straddle_draws: Vec<ChunkDraw>,
 }
 
 impl TerrainGpu {
@@ -158,13 +173,21 @@ impl TerrainGpu {
     /// under `tier`.
     pub fn upload(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
         let t0 = std::time::Instant::now();
-        let tree = LodTree::build(&terrain.heightfield).ok_or_else(|| GlError::Create {
-            kind: "terrain LOD tree",
-            message: format!(
-                "heightfield size {} is not 32*2^k + 1",
-                terrain.heightfield.size()
-            ),
-        })?;
+        // Potato's finest level is 2 (80 m) and Medium's is 1 (40 m), so skip
+        // building and uploading unused finer levels to save RAM and load time.
+        let min_level = match tier {
+            QualityTier::Potato => 2,
+            QualityTier::Medium => 1,
+            QualityTier::High => 0,
+        };
+        let tree =
+            LodTree::build_for_terrain(terrain, min_level).ok_or_else(|| GlError::Create {
+                kind: "terrain LOD tree",
+                message: format!(
+                    "heightfield size {} is not 32*2^k + 1 (or outer misaligned)",
+                    terrain.heightfield.size()
+                ),
+            })?;
         let settings = lod_settings_for_tier(tier, &tree);
         let ranges = LodRanges::new(tree.levels(), &settings);
         if let Err(msg) = ranges.validate(&tree) {
@@ -189,7 +212,9 @@ impl TerrainGpu {
                 [a[0], a[1], b[0], b[1]]
             })
             .collect();
+        let height_vbo_bytes = height_bytes.len();
         heights_vbo.upload(&height_bytes)?;
+        drop(height_bytes);
 
         let grid_attrs = [VertexAttribute {
             location: ATTR_GRID,
@@ -212,59 +237,115 @@ impl TerrainGpu {
         let max_surface = tier.max_terrain_surface_size().min(max_tex);
         let anisotropy = tier.terrain_anisotropy();
 
-        let macro_raster = downsample_to_limit(
-            bake::load_or_bake_macro_color(terrain).map_err(|e| GlError::Create {
-                kind: "terrain macro texture",
+        // Decode, downsample and upload one texture at a time to keep peak RAM low.
+        let macro_tex = {
+            let r = downsample_to_limit(
+                bake::load_or_bake_macro_color(terrain).map_err(|e| GlError::Create {
+                    kind: "terrain macro texture",
+                    message: e.to_string(),
+                })?,
+                max_macro,
+                true,
+            );
+            upload_macro(gl, &r, anisotropy)?
+        };
+        let surface_tex = {
+            let r = downsample_to_limit(
+                bake::load_or_bake_surface(terrain).map_err(|e| GlError::Create {
+                    kind: "terrain surface texture",
+                    message: e.to_string(),
+                })?,
+                max_surface,
+                false,
+            );
+            gl.create_texture_2d(&TextureDesc {
+                width: r.width,
+                height: r.height,
+                format: TextureFormat::Rgba8,
+                filter: Filter::Trilinear,
+                wrap: Wrap::Clamp,
+                anisotropy,
+                data: Some(r.bytes()),
+            })?
+        };
+        let outer_tex = if let Some(outer) = &terrain.outer {
+            let outer_macro_tex = {
+                let r = bake::load_or_bake_outer_macro_color(terrain)
+                    .map_err(|e| GlError::Create {
+                        kind: "terrain outer macro texture",
+                        message: e.to_string(),
+                    })?
+                    .ok_or_else(|| GlError::Create {
+                        kind: "terrain outer macro texture",
+                        message: "missing outer terrain".to_owned(),
+                    })?;
+                let r = downsample_to_limit(r, max_macro, true);
+                upload_macro(gl, &r, anisotropy)?
+            };
+            let outer_surface_tex = {
+                let r = bake::load_or_bake_outer_surface(terrain)
+                    .map_err(|e| GlError::Create {
+                        kind: "terrain outer surface texture",
+                        message: e.to_string(),
+                    })?
+                    .ok_or_else(|| GlError::Create {
+                        kind: "terrain outer surface texture",
+                        message: "missing outer terrain".to_owned(),
+                    })?;
+                let r = downsample_to_limit(r, max_surface, false);
+                gl.create_texture_2d(&TextureDesc {
+                    width: r.width,
+                    height: r.height,
+                    format: TextureFormat::Rgba8,
+                    filter: Filter::Trilinear,
+                    wrap: Wrap::Clamp,
+                    anisotropy,
+                    data: Some(r.bytes()),
+                })?
+            };
+            Some(OuterTextures {
+                macro_tex: outer_macro_tex,
+                surface_tex: outer_surface_tex,
+                origin_m: outer.heightfield.origin_m(),
+                extent_m: outer.heightfield.extent_m(),
+            })
+        } else {
+            None
+        };
+        let detail_tex = {
+            let r = bake::load_or_bake_detail(terrain).map_err(|e| GlError::Create {
+                kind: "terrain detail texture",
                 message: e.to_string(),
-            })?,
-            max_macro,
-            true,
-        );
-        let surface_raster = downsample_to_limit(
-            bake::load_or_bake_surface(terrain).map_err(|e| GlError::Create {
-                kind: "terrain surface texture",
-                message: e.to_string(),
-            })?,
-            max_surface,
-            false,
-        );
-        let detail_raster = bake::load_or_bake_detail(terrain).map_err(|e| GlError::Create {
-            kind: "terrain detail texture",
-            message: e.to_string(),
-        })?;
+            })?;
+            gl.create_texture_2d(&TextureDesc {
+                width: r.width,
+                height: r.height,
+                format: TextureFormat::Rgba8,
+                filter: Filter::Trilinear,
+                wrap: Wrap::Repeat,
+                anisotropy,
+                data: Some(r.bytes()),
+            })?
+        };
 
-        let macro_tex = upload_macro(gl, &macro_raster, anisotropy)?;
-        let surface_tex = gl.create_texture_2d(&TextureDesc {
-            width: surface_raster.width,
-            height: surface_raster.height,
-            format: TextureFormat::Rgba8,
-            filter: Filter::Trilinear,
-            wrap: Wrap::Clamp,
-            anisotropy,
-            data: Some(surface_raster.bytes()),
-        })?;
-        let detail_tex = gl.create_texture_2d(&TextureDesc {
-            width: detail_raster.width,
-            height: detail_raster.height,
-            format: TextureFormat::Rgba8,
-            filter: Filter::Trilinear,
-            wrap: Wrap::Repeat,
-            anisotropy,
-            data: Some(detail_raster.bytes()),
-        })?;
-
+        let tex_bytes = macro_tex.size_bytes()
+            + surface_tex.size_bytes()
+            + detail_tex.size_bytes()
+            + outer_tex
+                .as_ref()
+                .map_or(0, |o| o.macro_tex.size_bytes() + o.surface_tex.size_bytes());
         let dp = terrain.desc.palette.distant_plain;
         let distant_plain_linear = Srgb8::new(dp[0], dp[1], dp[2]).to_linear();
         tracing::info!(
-            "terrain `{}` uploaded in {:.0} ms (tier {}, macro {}², surface {}², {} LOD nodes, {:.1} MB textures)",
+            "terrain `{}` uploaded in {:.0} ms (tier {}, macro {}², surface {}², {} LOD nodes, {:.1} MB heights, {:.1} MB textures)",
             terrain.desc.name,
             t0.elapsed().as_secs_f64() * 1000.0,
             tier.name(),
             macro_tex.width(),
             surface_tex.width(),
             tree.node_count(),
-            (macro_tex.size_bytes() + surface_tex.size_bytes() + detail_tex.size_bytes()) as f64
-                / (1024.0 * 1024.0),
+            height_vbo_bytes as f64 / (1024.0 * 1024.0),
+            tex_bytes as f64 / (1024.0 * 1024.0),
         );
 
         Ok(Self {
@@ -277,6 +358,7 @@ impl TerrainGpu {
             heights_vbo,
             macro_tex,
             surface_tex,
+            outer_tex,
             detail_tex,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
@@ -284,6 +366,9 @@ impl TerrainGpu {
             distant_plain_linear,
             runway: terrain.desc.airfields.first().map(RunwaySurface::from_desc),
             draws: Vec::with_capacity(256),
+            core_draws: Vec::with_capacity(128),
+            outer_draws: Vec::with_capacity(128),
+            straddle_draws: Vec::with_capacity(16),
         })
     }
 
@@ -344,17 +429,59 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
     raster
 }
 
-/// Terrain render pass: the terrain program with and without cloud
-/// shadows. Two compiled variants rather than a uniform switch, because
-/// llvmpipe pays for the shadow fetch even when a uniform turns it off.
+/// Terrain render pass: one set of programs for nodes on a single map, one
+/// for coarse nodes that straddle the core/outer texture boundary.
 #[derive(Debug)]
 pub struct TerrainPass {
+    single: ProgramSet,
+    dual: ProgramSet,
+}
+
+/// The lighting variants of the terrain program.
+#[derive(Debug)]
+struct ProgramSet {
     plain: TerrainProgram,
     shadowed: TerrainProgram,
     /// High: richer near ground and the combined sun map, without and with
     /// the aircraft shadow.
     rich: TerrainProgram,
     rich_aircraft: TerrainProgram,
+}
+
+impl ProgramSet {
+    fn new(gl: &Gl, labels: [&'static str; 4], defines: &str) -> Result<Self, GlError> {
+        let [plain, shadowed, rich, rich_aircraft] = labels;
+        let program = |label, extra: &str| {
+            let fragment = format!("{defines}{extra}{}", shaders::TERRAIN_FRAG);
+            TerrainProgram::new(gl, label, &fragment)
+        };
+        Ok(Self {
+            plain: program(plain, "")?,
+            shadowed: program(shadowed, "#define CLOUD_SHADOWS 1\n")?,
+            rich: program(rich, "#define CLOUD_SHADOWS 1\n#define RICH 1\n")?,
+            rich_aircraft: program(
+                rich_aircraft,
+                "#define CLOUD_SHADOWS 1\n#define RICH 1\n#define AIRCRAFT_SHADOW 1\n",
+            )?,
+        })
+    }
+
+    fn pick(
+        &self,
+        tier: QualityTier,
+        cloud_shadow: bool,
+        aircraft_shadow: bool,
+    ) -> &TerrainProgram {
+        if aircraft_shadow {
+            &self.rich_aircraft
+        } else if cloud_shadow && tier == QualityTier::High {
+            &self.rich
+        } else if cloud_shadow {
+            &self.shadowed
+        } else {
+            &self.plain
+        }
+    }
 }
 
 /// One compiled terrain program and its uniforms.
@@ -380,6 +507,11 @@ struct TerrainProgram {
     u_detail_strength: Uniform,
     u_camera_alt_m: Uniform,
     u_cloud_shadow: Uniform,
+    u_cloud_shadow_rect: Uniform,
+    u_core_macro: Uniform,
+    u_core_surface: Uniform,
+    u_core_surface_texels: Uniform,
+    u_core_uv_rect: Uniform,
     u_ac_shadow: Uniform,
     u_ac_light: Uniform,
     u_ac_center: Uniform,
@@ -392,20 +524,27 @@ struct TerrainProgram {
 impl TerrainPass {
     /// Compiles the terrain program variants.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
-        let shadowed_frag = format!("#define CLOUD_SHADOWS 1\n{}", shaders::TERRAIN_FRAG);
-        let aircraft_frag = format!(
-            "#define CLOUD_SHADOWS 1\n#define RICH 1\n#define AIRCRAFT_SHADOW 1\n{}",
-            shaders::TERRAIN_FRAG
-        );
-        let rich_frag = format!(
-            "#define CLOUD_SHADOWS 1\n#define RICH 1\n{}",
-            shaders::TERRAIN_FRAG
-        );
         Ok(Self {
-            plain: TerrainProgram::new(gl, "terrain", shaders::TERRAIN_FRAG)?,
-            shadowed: TerrainProgram::new(gl, "terrain-cloud-shadows", &shadowed_frag)?,
-            rich: TerrainProgram::new(gl, "terrain-rich", &rich_frag)?,
-            rich_aircraft: TerrainProgram::new(gl, "terrain-rich-aircraft", &aircraft_frag)?,
+            single: ProgramSet::new(
+                gl,
+                [
+                    "terrain",
+                    "terrain-cloud-shadows",
+                    "terrain-rich",
+                    "terrain-rich-aircraft",
+                ],
+                "",
+            )?,
+            dual: ProgramSet::new(
+                gl,
+                [
+                    "terrain-dual",
+                    "terrain-cloud-shadows-dual",
+                    "terrain-rich-dual",
+                    "terrain-rich-aircraft-dual",
+                ],
+                "#define DUAL_MAPS 1\n",
+            )?,
         })
     }
 }
@@ -440,6 +579,11 @@ impl TerrainProgram {
             u_detail_strength: program.uniform("u_detail_strength"),
             u_camera_alt_m: program.uniform("u_camera_alt_m"),
             u_cloud_shadow: program.uniform("u_cloud_shadow"),
+            u_cloud_shadow_rect: program.uniform("u_cloud_shadow_rect"),
+            u_core_macro: program.uniform("u_core_macro"),
+            u_core_surface: program.uniform("u_core_surface"),
+            u_core_surface_texels: program.uniform("u_core_surface_texels"),
+            u_core_uv_rect: program.uniform("u_core_uv_rect"),
             u_ac_shadow: program.uniform("u_ac_shadow"),
             u_ac_light: program.uniform("u_ac_light"),
             u_ac_center: program.uniform("u_ac_center"),
@@ -468,7 +612,8 @@ impl TerrainPass {
     }
 
     /// As [`Self::draw`], darkening sunlight with `cloud_shadow` (a map
-    /// over the terrain, 1 = full sun) when given.
+    /// over a world rectangle `[origin_x, origin_z, 1/extent_m, 0]`, 1 = full sun)
+    /// when given.
     pub fn draw_with_cloud_shadow(
         &self,
         gl: &Gl,
@@ -476,7 +621,7 @@ impl TerrainPass {
         scene: &Scene,
         view_proj: Mat4,
         sky_cube: &CubeTarget,
-        cloud_shadow: Option<&Texture2d>,
+        cloud_shadow: Option<(&Texture2d, [f32; 4])>,
     ) -> Result<(), GlError> {
         self.draw_with_shadows(gl, terrain, scene, view_proj, sky_cube, cloud_shadow, None)
     }
@@ -491,19 +636,10 @@ impl TerrainPass {
         scene: &Scene,
         view_proj: Mat4,
         sky_cube: &CubeTarget,
-        cloud_shadow: Option<&Texture2d>,
+        cloud_shadow: Option<(&Texture2d, [f32; 4])>,
         aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
     ) -> Result<(), GlError> {
         let aircraft_shadow = aircraft_shadow.filter(|_| cloud_shadow.is_some());
-        let tp = if aircraft_shadow.is_some() {
-            &self.rich_aircraft
-        } else if cloud_shadow.is_some() && terrain.tier == QualityTier::High {
-            &self.rich
-        } else if cloud_shadow.is_some() {
-            &self.shadowed
-        } else {
-            &self.plain
-        };
         let camera_pos_m = scene.camera_pos_m;
         let frustum = Frustum::from_view_proj(view_proj);
         let mut visible = |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m);
@@ -518,119 +654,295 @@ impl TerrainPass {
             return Ok(());
         }
 
-        let p = &tp.program;
-        p.bind();
-        tp.atmo
-            .apply(p, &scene.view, &scene.palette, terrain.distant_plain_linear);
-        p.set_mat4(&tp.u_view_proj, &view_proj.to_cols_array());
-        p.set_f32(
-            &tp.u_height_base_rel_m,
-            (terrain.tree.height_offset_m() - camera_pos_m.y) as f32,
-        );
-        p.set_f32(
-            &tp.u_height_quantum_m,
-            terrain.tree.height_quantum_m() as f32,
-        );
-        p.set_f32(&tp.u_surface_texels, terrain.surface_tex.width() as f32);
-        p.set_f32(
-            &tp.u_detail_strength,
-            terrain.tier.terrain_detail_strength(),
-        );
-        p.set_f32(&tp.u_camera_alt_m, camera_pos_m.y as f32);
-        match terrain.runway {
-            Some(rw) => {
-                p.set_vec2(&tp.u_rwy_center, rw.center_xz_m);
-                p.set_vec2(&tp.u_rwy_dir, rw.dir_xz);
-                p.set_vec2(&tp.u_rwy_size, rw.size_m);
-                p.set_vec4(&tp.u_rwy_digits, rw.digits);
+        // Partition draws into core-only, outer-only, and straddling (split by
+        // quadrant first so Level 6 splits cleanly into core/outer draws and
+        // only Levels 7-8 need the dual-map shader).
+        terrain.core_draws.clear();
+        terrain.outer_draws.clear();
+        terrain.straddle_draws.clear();
+        if terrain.outer_tex.is_some() {
+            for &draw in &terrain.draws {
+                match terrain.tree.node_region(draw.level, draw.ix, draw.iz) {
+                    NodeRegion::Core => terrain.core_draws.push(draw),
+                    NodeRegion::Outer => terrain.outer_draws.push(draw),
+                    NodeRegion::Straddles => {
+                        let (mut core_m, mut outer_m, mut strad_m) = (0u8, 0u8, 0u8);
+                        for q in 0..4 {
+                            if draw.quadrants & (1 << q) == 0 {
+                                continue;
+                            }
+                            match terrain
+                                .tree
+                                .quadrant_region(draw.level, draw.ix, draw.iz, q)
+                            {
+                                NodeRegion::Core => core_m |= 1 << q,
+                                NodeRegion::Outer => outer_m |= 1 << q,
+                                NodeRegion::Straddles => strad_m |= 1 << q,
+                            }
+                        }
+                        if core_m != 0 {
+                            terrain.core_draws.push(ChunkDraw {
+                                quadrants: core_m,
+                                ..draw
+                            });
+                        }
+                        if outer_m != 0 {
+                            terrain.outer_draws.push(ChunkDraw {
+                                quadrants: outer_m,
+                                ..draw
+                            });
+                        }
+                        if strad_m != 0 {
+                            terrain.straddle_draws.push(ChunkDraw {
+                                quadrants: strad_m,
+                                ..draw
+                            });
+                        }
+                    }
+                }
             }
-            None => p.set_vec2(&tp.u_rwy_size, [0.0, 0.0]),
-        }
-
-        terrain.macro_tex.bind(0)?;
-        terrain.surface_tex.bind(1)?;
-        terrain.detail_tex.bind(2)?;
-        sky_cube.bind(3)?;
-        p.set_i32(&tp.u_macro, 0);
-        p.set_i32(&tp.u_surface, 1);
-        p.set_i32(&tp.u_detail, 2);
-        p.set_i32(&tp.u_sky_cube, 3);
-        if let Some(tex) = cloud_shadow {
-            tex.bind(4)?;
-            p.set_i32(&tp.u_cloud_shadow, 4);
-        }
-        if let Some((tex, f)) = aircraft_shadow {
-            tex.bind(5)?;
-            p.set_i32(&tp.u_ac_shadow, 5);
-            p.set_mat4(&tp.u_ac_light, &f.light.to_cols_array());
-            let c = f.center_rel_m;
-            p.set_vec4(&tp.u_ac_center, [c.x, c.y, c.z, f.radius_m]);
+        } else {
+            terrain.core_draws.extend_from_slice(&terrain.draws);
         }
 
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::Back);
 
-        let inv_extent = 1.0 / terrain.extent_m;
-        let node_bytes = NODE_VERTS as usize * HEIGHT_STRIDE_BYTES;
+        let tp = self.single.pick(
+            terrain.tier,
+            cloud_shadow.is_some(),
+            aircraft_shadow.is_some(),
+        );
 
-        for draw in &terrain.draws {
-            let level = draw.level;
-            let node_origin = terrain.tree.node_origin(level, draw.ix, draw.iz);
-            let cell_m = terrain.tree.cell_size_m(level);
-            let info = terrain.tree.node(level, draw.ix, draw.iz);
-            let (m_start, m_end) = terrain.ranges.morph_zone_m(level);
-            let morph_uniform = if m_end.is_finite() {
-                [m_start as f32, m_end as f32]
-            } else {
-                // Root level never morphs.
-                [1.0e12, 2.0e12]
-            };
-            let skirt_m = ((cell_m * 0.35) as f32).max(info.max_morph_m + 1.5);
-
-            p.set_vec2(
-                &tp.u_node_origin_rel_m,
-                [
-                    (node_origin.x - camera_pos_m.x) as f32,
-                    (node_origin.y - camera_pos_m.z) as f32,
-                ],
-            );
-            p.set_vec2(
-                &tp.u_node_origin_uv,
-                [
-                    ((node_origin.x - terrain.origin_m.x) * inv_extent) as f32,
-                    ((node_origin.y - terrain.origin_m.y) * inv_extent) as f32,
-                ],
-            );
-            p.set_vec2(
-                &tp.u_node_origin_world_m,
-                [node_origin.x as f32, node_origin.y as f32],
-            );
-            p.set_f32(&tp.u_cell_m, cell_m as f32);
-            p.set_f32(&tp.u_cell_uv, (cell_m * inv_extent) as f32);
-            p.set_vec2(&tp.u_morph_m, morph_uniform);
-            p.set_f32(&tp.u_skirt_m, skirt_m);
-
-            let node_idx = terrain.tree.node_index(level, draw.ix, draw.iz);
-            gl.set_vertex_attribute_source(
-                &terrain.vao,
-                &terrain.heights_vbo,
-                &HEIGHT_ATTRIBUTE,
-                HEIGHT_STRIDE_BYTES,
-                node_idx * node_bytes,
+        if !terrain.core_draws.is_empty() || !terrain.outer_draws.is_empty() {
+            bind_common_uniforms(
+                tp,
+                terrain,
+                scene,
+                view_proj,
+                sky_cube,
+                cloud_shadow,
+                aircraft_shadow,
             )?;
 
-            for (first_block, block_count) in draw.runs() {
-                gl.draw_indexed_triangles(
-                    &terrain.vao,
-                    first_block * ChunkGrid::QUADRANT_INDICES,
-                    block_count * ChunkGrid::QUADRANT_INDICES,
+            if !terrain.core_draws.is_empty() {
+                terrain.macro_tex.bind(0)?;
+                terrain.surface_tex.bind(1)?;
+                tp.program
+                    .set_f32(&tp.u_surface_texels, terrain.surface_tex.width() as f32);
+                draw_batch(
+                    gl,
+                    tp,
+                    terrain,
+                    &terrain.core_draws,
+                    terrain.origin_m,
+                    terrain.extent_m,
+                    camera_pos_m,
+                )?;
+            }
+
+            if !terrain.outer_draws.is_empty()
+                && let Some(outer) = &terrain.outer_tex
+            {
+                outer.macro_tex.bind(0)?;
+                outer.surface_tex.bind(1)?;
+                tp.program
+                    .set_f32(&tp.u_surface_texels, outer.surface_tex.width() as f32);
+                draw_batch(
+                    gl,
+                    tp,
+                    terrain,
+                    &terrain.outer_draws,
+                    outer.origin_m,
+                    outer.extent_m,
+                    camera_pos_m,
                 )?;
             }
         }
+
+        if !terrain.straddle_draws.is_empty()
+            && let Some(outer) = &terrain.outer_tex
+        {
+            let tp_dual = self.dual.pick(
+                terrain.tier,
+                cloud_shadow.is_some(),
+                aircraft_shadow.is_some(),
+            );
+            bind_common_uniforms(
+                tp_dual,
+                terrain,
+                scene,
+                view_proj,
+                sky_cube,
+                cloud_shadow,
+                aircraft_shadow,
+            )?;
+            outer.macro_tex.bind(0)?;
+            outer.surface_tex.bind(1)?;
+            terrain.macro_tex.bind(6)?;
+            terrain.surface_tex.bind(7)?;
+            tp_dual
+                .program
+                .set_f32(&tp_dual.u_surface_texels, outer.surface_tex.width() as f32);
+            tp_dual.program.set_i32(&tp_dual.u_core_macro, 6);
+            tp_dual.program.set_i32(&tp_dual.u_core_surface, 7);
+            tp_dual.program.set_f32(
+                &tp_dual.u_core_surface_texels,
+                terrain.surface_tex.width() as f32,
+            );
+            tp_dual.program.set_vec4(
+                &tp_dual.u_core_uv_rect,
+                [
+                    terrain.origin_m.x as f32,
+                    terrain.origin_m.y as f32,
+                    (1.0 / terrain.extent_m) as f32,
+                    0.0,
+                ],
+            );
+            draw_batch(
+                gl,
+                tp_dual,
+                terrain,
+                &terrain.straddle_draws,
+                outer.origin_m,
+                outer.extent_m,
+                camera_pos_m,
+            )?;
+        }
+
         let _ = CHUNK_CELLS;
         Ok(())
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bind_common_uniforms(
+    tp: &TerrainProgram,
+    terrain: &TerrainGpu,
+    scene: &Scene,
+    view_proj: Mat4,
+    sky_cube: &CubeTarget,
+    cloud_shadow: Option<(&Texture2d, [f32; 4])>,
+    aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
+) -> Result<(), GlError> {
+    let camera_pos_m = scene.camera_pos_m;
+    let p = &tp.program;
+    p.bind();
+    tp.atmo
+        .apply(p, &scene.view, &scene.palette, terrain.distant_plain_linear);
+    p.set_mat4(&tp.u_view_proj, &view_proj.to_cols_array());
+    p.set_f32(
+        &tp.u_height_base_rel_m,
+        (terrain.tree.height_offset_m() - camera_pos_m.y) as f32,
+    );
+    p.set_f32(
+        &tp.u_height_quantum_m,
+        terrain.tree.height_quantum_m() as f32,
+    );
+    p.set_f32(
+        &tp.u_detail_strength,
+        terrain.tier.terrain_detail_strength(),
+    );
+    p.set_f32(&tp.u_camera_alt_m, camera_pos_m.y as f32);
+    match terrain.runway {
+        Some(rw) => {
+            p.set_vec2(&tp.u_rwy_center, rw.center_xz_m);
+            p.set_vec2(&tp.u_rwy_dir, rw.dir_xz);
+            p.set_vec2(&tp.u_rwy_size, rw.size_m);
+            p.set_vec4(&tp.u_rwy_digits, rw.digits);
+        }
+        None => p.set_vec2(&tp.u_rwy_size, [0.0, 0.0]),
+    }
+
+    terrain.detail_tex.bind(2)?;
+    sky_cube.bind(3)?;
+    p.set_i32(&tp.u_macro, 0);
+    p.set_i32(&tp.u_surface, 1);
+    p.set_i32(&tp.u_detail, 2);
+    p.set_i32(&tp.u_sky_cube, 3);
+    if let Some((tex, rect)) = cloud_shadow {
+        tex.bind(4)?;
+        p.set_i32(&tp.u_cloud_shadow, 4);
+        p.set_vec4(&tp.u_cloud_shadow_rect, rect);
+    }
+    if let Some((tex, f)) = aircraft_shadow {
+        tex.bind(5)?;
+        p.set_i32(&tp.u_ac_shadow, 5);
+        p.set_mat4(&tp.u_ac_light, &f.light.to_cols_array());
+        let c = f.center_rel_m;
+        p.set_vec4(&tp.u_ac_center, [c.x, c.y, c.z, f.radius_m]);
+    }
+    Ok(())
+}
+
+fn draw_batch(
+    gl: &Gl,
+    tp: &TerrainProgram,
+    terrain: &TerrainGpu,
+    draws: &[ChunkDraw],
+    map_origin_m: DVec2,
+    map_extent_m: f64,
+    camera_pos_m: DVec3,
+) -> Result<(), GlError> {
+    let p = &tp.program;
+    let inv_extent = 1.0 / map_extent_m;
+    let node_bytes = NODE_VERTS as usize * HEIGHT_STRIDE_BYTES;
+
+    for draw in draws {
+        let level = draw.level;
+        let node_origin = terrain.tree.node_origin(level, draw.ix, draw.iz);
+        let cell_m = terrain.tree.cell_size_m(level);
+        let info = terrain.tree.node(level, draw.ix, draw.iz);
+        let (m_start, m_end) = terrain.ranges.morph_zone_m(level);
+        let morph_uniform = if m_end.is_finite() {
+            [m_start as f32, m_end as f32]
+        } else {
+            [1.0e12, 2.0e12]
+        };
+        let skirt_m = ((cell_m * 0.35) as f32).max(info.max_morph_m + 1.5);
+
+        p.set_vec2(
+            &tp.u_node_origin_rel_m,
+            [
+                (node_origin.x - camera_pos_m.x) as f32,
+                (node_origin.y - camera_pos_m.z) as f32,
+            ],
+        );
+        p.set_vec2(
+            &tp.u_node_origin_uv,
+            [
+                ((node_origin.x - map_origin_m.x) * inv_extent) as f32,
+                ((node_origin.y - map_origin_m.y) * inv_extent) as f32,
+            ],
+        );
+        p.set_vec2(
+            &tp.u_node_origin_world_m,
+            [node_origin.x as f32, node_origin.y as f32],
+        );
+        p.set_f32(&tp.u_cell_m, cell_m as f32);
+        p.set_f32(&tp.u_cell_uv, (cell_m * inv_extent) as f32);
+        p.set_vec2(&tp.u_morph_m, morph_uniform);
+        p.set_f32(&tp.u_skirt_m, skirt_m);
+
+        let node_idx = terrain.tree.node_index(level, draw.ix, draw.iz);
+        gl.set_vertex_attribute_source(
+            &terrain.vao,
+            &terrain.heights_vbo,
+            &HEIGHT_ATTRIBUTE,
+            HEIGHT_STRIDE_BYTES,
+            node_idx * node_bytes,
+        )?;
+
+        for (first_block, block_count) in draw.runs() {
+            gl.draw_indexed_triangles(
+                &terrain.vao,
+                first_block * ChunkGrid::QUADRANT_INDICES,
+                block_count * ChunkGrid::QUADRANT_INDICES,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Uploads the macro colour block-compressed when the context samples a
@@ -747,14 +1059,40 @@ mod tests {
             return;
         }
         let terrain = Terrain::load(&dir).expect("loads sierra");
-        let tree = LodTree::build(&terrain.heightfield).expect("tree");
         let scene = crate::scene::TestScene::Terrain.frame(2.0, 1280, 720);
         let vp = view_projection(&scene.view);
         let frustum = Frustum::from_view_proj(vp);
-        for tier in [QualityTier::Potato, QualityTier::Medium] {
+        let full_half = terrain.extent_m() * 0.5;
+        for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
+            let min_level = match tier {
+                QualityTier::Potato => 2,
+                QualityTier::Medium => 1,
+                QualityTier::High => 0,
+            };
+            let tree = LodTree::build_for_terrain(&terrain, min_level).expect("tree");
             let settings = lod_settings_for_tier(tier, &tree);
             let ranges = LodRanges::new(tree.levels(), &settings);
             let valid = ranges.validate(&tree);
+            assert!(valid.is_ok(), "tier {tier:?} failed validate: {valid:?}");
+
+            // Unculled selection must cover the full map exactly once (no gaps, no overlaps).
+            let mut all_draws = Vec::new();
+            tree.select(scene.camera_pos_m, &ranges, &mut |_| true, &mut all_draws);
+            let probe_n = 80;
+            for j in 0..probe_n {
+                for i in 0..probe_n {
+                    let x = -full_half
+                        + (f64::from(i) + 0.37) / f64::from(probe_n) * terrain.extent_m();
+                    let z = -full_half
+                        + (f64::from(j) + 0.61) / f64::from(probe_n) * terrain.extent_m();
+                    let count = all_draws.iter().filter(|d| d.covers(&tree, x, z)).count();
+                    assert_eq!(
+                        count, 1,
+                        "full-map point ({x:.0},{z:.0}) covered {count} times on {tier:?}"
+                    );
+                }
+            }
+
             let mut draws = Vec::new();
             let mut vis = |b: &Aabb| frustum.intersects_world_aabb(b, scene.camera_pos_m);
             tree.select(scene.camera_pos_m, &ranges, &mut vis, &mut draws);
@@ -766,12 +1104,13 @@ mod tests {
                     tris += blocks * ChunkGrid::QUADRANT_INDICES / 3;
                 }
             }
-            // Check coverage around the Sierra peak at (-12900, 5350)
             let mut uncovered = 0usize;
-            for gz in (-18000..=18000).step_by(500) {
-                for gx in (-18000..=18000).step_by(500) {
+            let step = (terrain.extent_m() / 64.0) as i32;
+            let lim = (full_half - 1000.0) as i32;
+            for gz in (-lim..=lim).step_by(step as usize) {
+                for gx in (-lim..=lim).step_by(step as usize) {
                     let (x, z) = (f64::from(gx), f64::from(gz));
-                    let h = terrain.heightfield.height_at(x, z);
+                    let h = terrain.height_at(x, z);
                     let pt = Aabb {
                         min: DVec3::new(x - 10.0, h - 10.0, z - 10.0),
                         max: DVec3::new(x + 10.0, h + 10.0, z + 10.0),
@@ -784,7 +1123,6 @@ mod tests {
                     }
                 }
             }
-            // Check watertightness across every border between drawn chunks!
             let mut max_step = 0.0_f64;
             let mut worst = (0.0, 0.0, 0u32, 0u32);
             for d in &draws {
@@ -845,5 +1183,151 @@ mod tests {
                 QualityTier::High => {}
             }
         }
+    }
+
+    #[test]
+    fn sierra_core_outer_agreement_and_border_watertightness() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/sierra");
+        if !dir.join("terrain.ron").is_file() {
+            return;
+        }
+        let terrain = Terrain::load(&dir).expect("loads sierra");
+        // Runway must remain fixed at Sierra Range AFB RWY 16/34.
+        let af = terrain.desc.airfields.first().expect("airfield");
+        assert!((af.center_x_m - 9840.0).abs() < 1e-6);
+        assert!((af.center_z_m - 7680.0).abs() < 1e-6);
+        assert!((af.elevation_m - 1123.4).abs() < 1e-6);
+        assert!(
+            (terrain.height_at(af.center_x_m, af.center_z_m) - af.elevation_m).abs() < 0.2,
+            "runway center height mismatch"
+        );
+
+        let Some(outer) = &terrain.outer else {
+            return;
+        };
+        let core = &terrain.heightfield;
+        let ohf = &outer.heightfield;
+        assert_eq!(core.min_m(), ohf.min_m());
+        assert_eq!(core.max_m(), ohf.max_m());
+
+        // 1. Every shared sample agrees bit-for-bit.
+        let off = 768i64;
+        for oj in 0..=512i64 {
+            for oi in 0..=512i64 {
+                assert_eq!(
+                    core.sample(oi * 4, oj * 4),
+                    ohf.sample(off + oi, off + oj),
+                    "shared sample mismatch at ({oi}, {oj})"
+                );
+            }
+        }
+
+        // 2. Whole border line agrees at every 20 m step (within 1 quantum < 0.08 m).
+        let core_half = core.extent_m() * 0.5;
+        let max_border_diff = core.quantum_m() + 1e-4;
+        for k in 0..=2048 {
+            let p = -core_half + f64::from(k) * 20.0;
+            for (x, z) in [
+                (p, -core_half),
+                (p, core_half),
+                (-core_half, p),
+                (core_half, p),
+            ] {
+                let d = (core.height_at(x, z) - ohf.height_at(x, z)).abs();
+                assert!(
+                    d <= max_border_diff,
+                    "border height diff {d:.4} m at ({x}, {z})"
+                );
+            }
+        }
+
+        // 3. `Terrain::height_at` is continuous along lines crossing all 4 core borders.
+        for &offset in &[-15_000.0, -4_000.0, 0.0, 9_840.0, 18_500.0] {
+            for (ax, az, bx, bz) in [
+                (offset, -core_half + 0.01, offset, -core_half - 0.01),
+                (offset, core_half - 0.01, offset, core_half + 0.01),
+                (-core_half + 0.01, offset, -core_half - 0.01, offset),
+                (core_half - 0.01, offset, core_half + 0.01, offset),
+            ] {
+                let step = (terrain.height_at(ax, az) - terrain.height_at(bx, bz)).abs();
+                assert!(
+                    step < 0.1,
+                    "height_at discontinuity {step:.4} m across border near ({ax}, {az})"
+                );
+            }
+        }
+
+        // 4. `rendered_height` agrees across the core border within 0.1 m on every tier
+        //    for cameras near, above, far from the border, and close to all 4 corners.
+        let cameras = [
+            DVec3::new(9840.0, 1400.0, 20480.0),    // low on south edge
+            DVec3::new(9840.0, 5500.0, 20480.0),    // above south edge
+            DVec3::new(0.0, 4000.0, -20480.0),      // north edge
+            DVec3::new(-20480.0, 4200.0, 0.0),      // west crest edge
+            DVec3::new(20480.0, 3000.0, 0.0),       // east edge
+            DVec3::new(20480.0, 2500.0, 20480.0),   // SE corner
+            DVec3::new(-20480.0, 3800.0, 20480.0),  // SW corner
+            DVec3::new(-20480.0, 4200.0, -20480.0), // NW corner
+            DVec3::new(20480.0, 3200.0, -20480.0),  // NE corner
+            DVec3::new(9840.0, 6000.0, 50000.0),    // far outside core
+        ];
+        for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
+            let min_level = match tier {
+                QualityTier::Potato => 2,
+                QualityTier::Medium => 1,
+                QualityTier::High => 0,
+            };
+            let tree = LodTree::build_for_terrain(&terrain, min_level).expect("tree");
+            let settings = lod_settings_for_tier(tier, &tree);
+            let ranges = LodRanges::new(tree.levels(), &settings);
+            let mut draws = Vec::new();
+            for cam in cameras {
+                tree.select(cam, &ranges, &mut |_| true, &mut draws);
+                let eps = 0.02;
+                let mut worst = 0.0_f64;
+                for k in 0..=256 {
+                    let p = -core_half + f64::from(k) * (core.extent_m() / 256.0);
+                    for (ax, az, bx, bz) in [
+                        (p, -core_half + eps, p, -core_half - eps),
+                        (p, core_half - eps, p, core_half + eps),
+                        (-core_half + eps, p, -core_half - eps, p),
+                        (core_half - eps, p, core_half + eps, p),
+                    ] {
+                        let da = draws
+                            .iter()
+                            .find(|d| d.covers(&tree, ax, az))
+                            .expect("core");
+                        let db = draws
+                            .iter()
+                            .find(|d| d.covers(&tree, bx, bz))
+                            .expect("outer");
+                        let ha = tree.rendered_height(da, &ranges, cam, ax, az);
+                        let hb = tree.rendered_height(db, &ranges, cam, bx, bz);
+                        worst = worst.max((ha - hb).abs());
+                    }
+                }
+                assert!(
+                    worst < 0.1,
+                    "border rendered_height crack {worst:.4} m on {tier:?} for cam {cam}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vale_loads_without_outer() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/vale");
+        if !dir.join("terrain.ron").is_file() {
+            return;
+        }
+        let terrain = Terrain::load(&dir).expect("loads vale");
+        assert!(terrain.outer.is_none());
+        let tree = LodTree::build_for_terrain(&terrain, 2).expect("vale tree");
+        let ranges = LodRanges::new(
+            tree.levels(),
+            &lod_settings_for_tier(QualityTier::Potato, &tree),
+        );
+        assert!(ranges.validate(&tree).is_ok());
     }
 }

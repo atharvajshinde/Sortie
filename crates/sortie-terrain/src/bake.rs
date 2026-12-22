@@ -20,10 +20,11 @@
 use glam::DVec2;
 use sortie_core::rng::hash2_unit;
 
-use crate::desc::Terrain;
+use crate::desc::{LandPalette, Terrain};
 use crate::error::TerrainError;
+use crate::heightfield::Heightfield;
 use crate::image_io;
-use crate::landuse::LandUse;
+use crate::landuse::{LandUse, LandUseMap};
 use crate::noise::Fractal;
 use crate::par;
 
@@ -152,14 +153,57 @@ pub fn load_or_bake_detail(t: &Terrain) -> Result<RgbaRaster, TerrainError> {
     Ok(detail())
 }
 
+/// Loads the outer pre-baked `albedo_file` if named in `terrain.ron`,
+/// otherwise bakes outer macro colour on CPU from outer `land_use`.
+/// Returns `Ok(None)` when `t` has no outer terrain.
+pub fn load_or_bake_outer_macro_color(t: &Terrain) -> Result<Option<RgbaRaster>, TerrainError> {
+    let Some(outer) = &t.outer else {
+        return Ok(None);
+    };
+    if let Some(rel) = t.desc.outer.as_ref().and_then(|o| o.albedo_file.as_ref()) {
+        return Ok(Some(image_io::read_rgba8(&t.dir.join(rel))?));
+    }
+    Ok(Some(macro_color_for(
+        &outer.heightfield,
+        &outer.land_use,
+        &t.desc.palette,
+        t.desc.edge_blend_m,
+    )))
+}
+
+/// Loads the outer pre-baked `surface_file` if named in `terrain.ron`,
+/// otherwise bakes outer normals + AO on CPU from outer `heightfield`.
+/// Returns `Ok(None)` when `t` has no outer terrain.
+pub fn load_or_bake_outer_surface(t: &Terrain) -> Result<Option<RgbaRaster>, TerrainError> {
+    let Some(outer) = &t.outer else {
+        return Ok(None);
+    };
+    if let Some(rel) = t.desc.outer.as_ref().and_then(|o| o.surface_file.as_ref()) {
+        return Ok(Some(image_io::read_rgba8(&t.dir.join(rel))?));
+    }
+    Ok(Some(surface_for(&outer.heightfield)))
+}
+
 /// Bakes the macro colour at land-use resolution.
 pub fn macro_color(t: &Terrain) -> RgbaRaster {
-    let lu = &t.land_use;
+    let blend_m = if t.outer.is_some() {
+        0.0
+    } else {
+        t.desc.edge_blend_m
+    };
+    macro_color_for(&t.heightfield, &t.land_use, &t.desc.palette, blend_m)
+}
+
+fn macro_color_for(
+    hf: &Heightfield,
+    lu: &LandUseMap,
+    palette: &LandPalette,
+    blend_m: f64,
+) -> RgbaRaster {
     let size = lu.size() as usize;
-    let extent = t.heightfield.extent_m();
+    let extent = hf.extent_m();
     let texel_m = extent / size as f64;
-    let origin = t.heightfield.origin_m();
-    let palette = &t.desc.palette;
+    let origin = hf.origin_m();
     let lin = |c: [u8; 3]| c.map(|v| srgb_to_linear(f32::from(v) / 255.0));
     let styles: Vec<([f32; 3], f32, f32)> = LandUse::ALL
         .iter()
@@ -170,7 +214,6 @@ pub fn macro_color(t: &Terrain) -> RgbaRaster {
         })
         .collect();
     let plain = lin(palette.distant_plain);
-    let blend_m = t.desc.edge_blend_m;
     let coarse = Fractal::fbm(3);
     let fine = Fractal::fbm(2);
     let texels = par::map_raster(size, size, |i, j| {
@@ -227,7 +270,10 @@ const AO_STEPS: [f64; 12] = [
 
 /// Bakes normals and ambient occlusion at heightfield resolution.
 pub fn surface(t: &Terrain) -> RgbaRaster {
-    let hf = &t.heightfield;
+    surface_for(&t.heightfield)
+}
+
+fn surface_for(hf: &Heightfield) -> RgbaRaster {
     let size = hf.size() as usize;
     let s = hf.spacing_m();
     let dirs: Vec<DVec2> = (0..AO_DIRECTIONS)
