@@ -504,3 +504,33 @@ in use by other jobs and the runs disagree widely, so read these as rough.
 | High | 3D resolution 50% | 2.4, 2.5 |
 
 No extra texture memory: depth moved from a renderbuffer to a texture of the same size.
+
+## Sense of speed, first batch, 2026-12-22
+
+Free camera above the free-flight start (11800, 10600), heading 326, 960x540, llvmpipe, 12 frames. Counts only: the
+machine was shared, so software-rendered times were not kept. The jet and cockpit are not in these views.
+
+| Tier, height | Draws before | Draws after | Triangles before | Triangles after |
+|---|---|---|---|---|
+| Potato, 60 m | 39 | 52 | 85,087 | 92,701 |
+| Potato, 300 m | 40 | 41 | 87,647 | 87,707 |
+| High, 60 m | 100 | 137 | 247,535 | 325,139 |
+| High, 300 m | 102 | 130 | 252,655 | 274,579 |
+
+- Worst clutter found on Potato (3 places, 12 headings, widest view): 13,470 triangles and 19 draws (limit 15,000).
+- Intel Iris Xe, High, 1920x1080, 300 frames, two runs: 27.1 to 30.0 ms of GPU time at 60 m. At 300 m the runs disagree
+  (27.3 to 28.9 ms, then 33.6 to 26.8 ms), so there is no clear cost there. Other programs were running.
+- Largest error of the jet's drawn movement per frame against speed x time, with frame times wandering by 5%: 50% at
+  60 fps and 100% at 120 and 144 fps before, under 0.03% after (D-300).
+
+## Sense of speed merged with stores and airbase, 2026-12-22
+
+Potato, 1280x720, llvmpipe. Counts only. Limits: 150 draws, 150,000 triangles, 128 MB of textures.
+
+| View | Draws | Triangles | Textures MB |
+|---|---|---|---|
+| free flight, `strike` loadout | 51 | 132,648 | 76.1 |
+| runway cockpit | 85 | 132,384 | 76.1 |
+| Mission 02 | 64 | 129,296 | 76.1 |
+| runway chase | 63 | 128,690 | 76.1 |
+| `aircraft-formation` (16 jets) | 70 | 128,167 | 63.9 |

@@ -1,0 +1,39 @@
+// Sagebrush (alpha-tested cards, wrapped foliage light, dark at the foot)
+// and boulders (flat-shaded, matte), lit like the terrain they stand on.
+
+in vec3 v_rel_pos;
+in vec3 v_normal;
+in vec4 v_color;
+in vec2 v_uv;
+out vec4 frag_color;
+
+uniform sampler2D u_bushes;
+
+void main() {
+    float dist = length(v_rel_pos);
+    vec3 view_dir = v_rel_pos / max(dist, 1e-4);
+    vec3 albedo = srgb_to_linear(v_color.rgb);
+    vec3 n = normalize(v_normal);
+    vec4 leaf = texture(u_bushes, v_uv);
+    vec3 key;
+    float ao;
+    if (v_color.a > 0.5) {
+        if (leaf.a < 0.4) {
+            discard;
+        }
+        albedo *= leaf.rgb * 2.0;
+        if (!gl_FrontFacing) {
+            n = -n;
+        }
+        key = u_sun_color * clamp((dot(n, u_sun_dir) + 0.7) / 1.7, 0.0, 1.0);
+        // The right half of the atlas holds crowns seen from above.
+        ao = v_uv.x > 0.5 ? 1.0 : mix(0.55, 1.0, smoothstep(0.0, 0.6, v_uv.y));
+    } else {
+        key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);
+        ao = 1.0;
+    }
+    vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
+    vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y);
+    vec3 c = albedo * (key + fill) * ao;
+    frag_color = encode_output(apply_aerial(c, view_dir, dist));
+}

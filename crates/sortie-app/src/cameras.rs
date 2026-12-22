@@ -19,6 +19,20 @@ const CHASE_ARM_M: f64 = 19.0;
 const CHASE_HEIGHT_M: f64 = 3.6;
 /// Rate at which the chase boom swings round to follow the jet's attitude, 1/s.
 const CHASE_SWING_PER_S: f64 = 6.0;
+/// Most the view widens with speed, degrees.
+const SPEED_FOV_DEG: f64 = 8.0;
+/// True airspeeds at which it starts to widen and is widest, m/s.
+const SPEED_FOV_RANGE_MPS: (f64, f64) = (120.0, 420.0);
+/// Farthest the chase camera drops back under acceleration, metres, and the
+/// acceleration that takes it there, m/s².
+const CHASE_DROP_BACK_M: f64 = 4.0;
+const CHASE_DROP_BACK_AT_MPS2: f64 = 10.0;
+/// Pilot's head sinks this far per G above one, up to a limit, metres.
+const HEAD_SINK_M_PER_G: f64 = 0.006;
+const HEAD_SINK_RANGE_M: (f64, f64) = (-0.02, 0.045);
+/// Pilot's head moves back this far at [`CHASE_DROP_BACK_AT_MPS2`], metres.
+const HEAD_BACK_M: f64 = 0.02;
+
 /// World height the flyby camera tries to fit in the frame around the jet, metres.
 const FLYBY_FRAMED_HEIGHT_M: f64 = 34.0;
 
@@ -89,6 +103,8 @@ pub struct CameraPose {
     pub vertical_fov_rad: f32,
     /// True when the 3D cockpit should be drawn instead of the player's external mesh.
     pub draw_cockpit: bool,
+    /// Pilot's head away from the design eye point, metres in cockpit space.
+    pub head_offset_m: Vec3,
     /// HUD label (may reflect `"PADLOCK (NO TGT)"` when padlock has no target).
     pub label: &'static str,
 }
@@ -110,6 +126,16 @@ pub struct CameraRig {
     pub chase_orbit_yaw: f32,
     /// Chase orbit pitch offset in radians.
     pub chase_orbit_pitch: f32,
+    /// Strength of the view's reaction to speed and G, `0` (rigid) to `1`.
+    pub reaction: f32,
+    /// Airspeed at the last frame, for the acceleration along the path.
+    last_speed_mps: Option<f64>,
+    /// Smoothed acceleration along the path, m/s².
+    accel_mps2: f64,
+    /// Extra view angle from speed, degrees at the default zoom.
+    speed_fov_deg: f64,
+    /// Smoothed head movement in cockpit space, metres.
+    head_offset_m: Vec3,
     /// Smoothed chase camera position relative to the jet. Smoothing the
     /// offset rather than the world position keeps the distance independent
     /// of airspeed.
@@ -134,6 +160,11 @@ impl CameraRig {
             external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
             chase_orbit_yaw: 0.0,
             chase_orbit_pitch: 0.0,
+            reaction: 1.0,
+            last_speed_mps: None,
+            accel_mps2: 0.0,
+            speed_fov_deg: 0.0,
+            head_offset_m: Vec3::ZERO,
             chase_offset_m,
             flyby_pos_m: jet_pos + chase_offset_m,
             flyby_seeded: false,
@@ -145,6 +176,40 @@ impl CameraRig {
     pub fn snap_to_jet(&mut self, jet_fwd: DVec3) {
         self.chase_offset_m = chase_rest_offset(jet_fwd);
         self.flyby_seeded = false;
+        self.last_speed_mps = None;
+        self.accel_mps2 = 0.0;
+        self.head_offset_m = Vec3::ZERO;
+    }
+
+    /// Follows the jet's speed and load factor, which widen the view, let
+    /// the chase camera fall back and push the pilot's head. Call once per
+    /// frame before [`Self::evaluate`].
+    pub fn react(&mut self, speed_mps: f64, nz_g: f64, dt_s: f64) {
+        if dt_s <= 0.0 {
+            return;
+        }
+        let accel = self
+            .last_speed_mps
+            .map_or(0.0, |last| (speed_mps - last) / dt_s);
+        self.last_speed_mps = Some(speed_mps);
+        self.accel_mps2 += (accel - self.accel_mps2) * (1.0 - (-dt_s / 0.5).exp());
+
+        let (lo, hi) = SPEED_FOV_RANGE_MPS;
+        let t = ((speed_mps - lo) / (hi - lo)).clamp(0.0, 1.0);
+        self.speed_fov_deg = SPEED_FOV_DEG * t * t * (3.0 - 2.0 * t);
+
+        let sink =
+            ((nz_g - 1.0) * HEAD_SINK_M_PER_G).clamp(HEAD_SINK_RANGE_M.0, HEAD_SINK_RANGE_M.1);
+        let back = HEAD_BACK_M * (self.accel_mps2 / CHASE_DROP_BACK_AT_MPS2).clamp(-1.0, 1.0);
+        let target = Vec3::new(0.0, -sink as f32, -back as f32);
+        self.head_offset_m += (target - self.head_offset_m) * (1.0 - (-dt_s / 0.12).exp()) as f32;
+    }
+
+    /// `zoom_deg` widened by speed, in radians. The widening shrinks with
+    /// the zoom, so a zoomed view stays zoomed.
+    fn view_angle_rad(&self, zoom_deg: f32, default_deg: f32) -> f32 {
+        let extra = self.speed_fov_deg as f32 * self.reaction * (zoom_deg / default_deg);
+        (zoom_deg + extra).to_radians()
     }
 
     /// Resets cockpit head look, chase orbit and FOV zoom to their defaults.
@@ -248,10 +313,11 @@ impl CameraRig {
         let right_v = Vec3::from(right_a);
         let up_v = Vec3::from(up_a);
         let fwd_v = Vec3::from(fwd_a);
+        let head_offset_m = self.head_offset_m * self.reaction;
 
         match self.mode {
             CameraMode::Cockpit => {
-                let raw_eye = jet_pos + (jet_rot * eye_point_local).as_dvec3();
+                let raw_eye = jet_pos + (jet_rot * (eye_point_local + head_offset_m)).as_dvec3();
                 let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
                 let basis = cockpit_head_basis(
                     right_v,
@@ -263,13 +329,15 @@ impl CameraRig {
                 CameraPose {
                     pos_m: eye,
                     basis,
-                    vertical_fov_rad: self.cockpit_fov_deg.to_radians(),
+                    vertical_fov_rad: self
+                        .view_angle_rad(self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG),
                     draw_cockpit: true,
+                    head_offset_m,
                     label: self.mode.label(),
                 }
             }
             CameraMode::Padlock => {
-                let raw_eye = jet_pos + (jet_rot * eye_point_local).as_dvec3();
+                let raw_eye = jet_pos + (jet_rot * (eye_point_local + head_offset_m)).as_dvec3();
                 let eye = clamp_above_terrain(raw_eye, ground_height_m(raw_eye.x, raw_eye.z), 1.0);
                 let (yaw, pitch, label) = if let Some(tgt) = padlock_target {
                     let to_tgt = (tgt - eye).as_vec3();
@@ -302,8 +370,10 @@ impl CameraRig {
                 CameraPose {
                     pos_m: eye,
                     basis,
-                    vertical_fov_rad: self.cockpit_fov_deg.to_radians(),
+                    vertical_fov_rad: self
+                        .view_angle_rad(self.cockpit_fov_deg, COCKPIT_DEFAULT_FOV_DEG),
                     draw_cockpit: true,
+                    head_offset_m,
                     label,
                 }
             }
@@ -315,7 +385,10 @@ impl CameraRig {
                 let (sy, cy) = (self.chase_orbit_yaw as f64).sin_cos();
                 let (sp, cp) = (self.chase_orbit_pitch as f64).sin_cos();
                 let arm_dir = (-fwd_d * cy + right_d * sy) * cp + up_d * sp;
-                let target_offset = arm_dir * CHASE_ARM_M + up_d * CHASE_HEIGHT_M;
+                let drop_back = CHASE_DROP_BACK_M
+                    * f64::from(self.reaction)
+                    * (self.accel_mps2 / CHASE_DROP_BACK_AT_MPS2).clamp(0.0, 1.0);
+                let target_offset = arm_dir * (CHASE_ARM_M + drop_back) + up_d * CHASE_HEIGHT_M;
 
                 // Swing the boom, then restore its length: a straight blend
                 // between two directions would cut the corner through the jet.
@@ -343,8 +416,10 @@ impl CameraRig {
                 CameraPose {
                     pos_m: cam,
                     basis,
-                    vertical_fov_rad: self.external_fov_deg.to_radians(),
+                    vertical_fov_rad: self
+                        .view_angle_rad(self.external_fov_deg, EXTERNAL_DEFAULT_FOV_DEG),
                     draw_cockpit: false,
+                    head_offset_m: Vec3::ZERO,
                     label: self.mode.label(),
                 }
             }
@@ -388,6 +463,7 @@ impl CameraRig {
                     basis,
                     vertical_fov_rad: dynamic_fov.to_radians(),
                     draw_cockpit: false,
+                    head_offset_m: Vec3::ZERO,
                     label: self.mode.label(),
                 }
             }
@@ -400,6 +476,7 @@ impl CameraRig {
                 },
                 vertical_fov_rad: 55f32.to_radians(),
                 draw_cockpit: false,
+                head_offset_m: Vec3::ZERO,
                 label: self.mode.label(),
             },
         }
@@ -692,5 +769,51 @@ mod tests {
         rig.center_view();
         assert_eq!(rig.head_yaw_rad, 0.0);
         assert!((rig.cockpit_fov_deg - COCKPIT_DEFAULT_FOV_DEG).abs() < 1e-4);
+    }
+
+    #[test]
+    fn view_reacts_to_speed_and_g_and_not_at_zero_strength() {
+        let settle = |reaction: f32, speed0: f64, accel: f64, nz: f64, mode: CameraMode| {
+            let mut rig = CameraRig::new(mode, DVec3::new(0.0, 3000.0, 0.0), DVec3::NEG_Z);
+            rig.reaction = reaction;
+            let dt = 1.0 / 60.0;
+            for k in 0..240 {
+                rig.react(speed0 + accel * dt * f64::from(k), nz, dt);
+                rig.evaluate(
+                    DVec3::new(0.0, 3000.0, 0.0),
+                    DVec3::NEG_Z * speed0,
+                    Quat::IDENTITY,
+                    level_basis(),
+                    Vec3::Y,
+                    None,
+                    &|_, _| 0.0,
+                    dt,
+                );
+            }
+            rig.evaluate(
+                DVec3::new(0.0, 3000.0, 0.0),
+                DVec3::NEG_Z * speed0,
+                Quat::IDENTITY,
+                level_basis(),
+                Vec3::Y,
+                None,
+                &|_, _| 0.0,
+                dt,
+            )
+        };
+        let distance = |p: CameraPose| (p.pos_m - DVec3::new(0.0, 3000.0, 0.0)).length();
+        let slow = settle(1.0, 60.0, 0.0, 1.0, CameraMode::Chase);
+        let fast = settle(1.0, 450.0, 0.0, 1.0, CameraMode::Chase);
+        let widened = (fast.vertical_fov_rad - slow.vertical_fov_rad).to_degrees();
+        assert!((widened - 8.0).abs() < 0.01, "{widened}");
+        let pushed = settle(1.0, 200.0, 10.0, 1.0, CameraMode::Chase);
+        let back = distance(pushed) - distance(slow);
+        assert!((3.5..=4.1).contains(&back), "{back}");
+
+        let pulling = settle(1.0, 200.0, 0.0, 7.0, CameraMode::Cockpit);
+        assert!((-0.046..-0.03).contains(&pulling.head_offset_m.y));
+        let rigid = settle(0.0, 450.0, 10.0, 7.0, CameraMode::Cockpit);
+        assert_eq!(rigid.head_offset_m, Vec3::ZERO);
+        assert_eq!(rigid.vertical_fov_rad, COCKPIT_DEFAULT_FOV_DEG.to_radians());
     }
 }

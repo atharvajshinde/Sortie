@@ -185,6 +185,9 @@ pub struct CockpitControls {
 pub struct CockpitInstance {
     /// Aircraft render-space rotation (maps cockpit `+Z` forward to world nose direction).
     pub rotation: Quat,
+    /// Pilot's head away from the design eye point, metres in cockpit space
+    /// (`+Y` up, `+Z` forward). The camera must be moved by the same amount.
+    pub head_offset_m: Vec3,
     /// Live control deflection for stick/throttle/pedals/canopy.
     pub controls: CockpitControls,
     /// Telemetry rendered onto `mfd_L`, `mfd_R`, `rwr`, and `ded`.

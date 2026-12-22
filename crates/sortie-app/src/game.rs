@@ -571,6 +571,7 @@ impl Game {
             ..UiOverlay::default()
         };
         let mut scene = if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
+            f.session.camera.reaction = f32::from(self.settings.camera_shake_percent) / 100.0;
             let mut scene = f
                 .session
                 .build_scene(t, &self.free_cam, width, height, dt_s);

@@ -149,6 +149,8 @@ pub struct Settings {
     pub hud_brightness_percent: u8,
     pub night_cards: bool,
     pub flight_hints: bool,
+    /// How strongly the view reacts to speed and G, percent; 0 is rigid.
+    pub camera_shake_percent: u8,
     pub last_flight: Option<LastFlight>,
     /// Loadout id from the aircraft's `stores.ron`.
     pub loadout: String,
@@ -172,6 +174,7 @@ impl Default for Settings {
             hud_brightness_percent: 100,
             night_cards: false,
             flight_hints: true,
+            camera_shake_percent: 100,
             last_flight: None,
             loadout: "dogfight".to_owned(),
         }
@@ -211,6 +214,7 @@ impl Settings {
             &mut self.engine_percent,
             &mut self.weapons_percent,
             &mut self.warnings_percent,
+            &mut self.camera_shake_percent,
         ] {
             *v = (*v).min(100);
         }

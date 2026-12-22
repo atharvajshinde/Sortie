@@ -64,13 +64,13 @@ pub fn parked_jets(af: &AirfieldDesc) -> [ParkedJet; 4] {
 
 /// Runway frame: across (right of the heading) and along the heading.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
-    right: DVec2,
-    along: DVec2,
+pub(crate) struct Frame {
+    pub(crate) right: DVec2,
+    pub(crate) along: DVec2,
 }
 
 impl Frame {
-    fn new(af: &AirfieldDesc) -> Self {
+    pub(crate) fn new(af: &AirfieldDesc) -> Self {
         let h = af.heading_deg.to_radians();
         Self {
             right: DVec2::new(h.cos(), h.sin()),

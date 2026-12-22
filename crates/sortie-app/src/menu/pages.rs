@@ -1234,6 +1234,14 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             Act::Set(Field::FlightHints),
             "Which key to press, under the objective and in the corner.",
         ),
+        percent_slider(
+            "Camera shake",
+            s.camera_shake_percent,
+            0,
+            100,
+            Act::Set(Field::CameraShake),
+            "How much the view reacts to speed and G. At 0% it is rigid.",
+        ),
         defaults(Field::DefaultInterface),
     ]
 }

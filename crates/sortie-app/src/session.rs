@@ -29,6 +29,7 @@ use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraRig, FreeCamera};
+use crate::drawn::Blend;
 use crate::effects_sim::CombatEffects;
 use crate::input::apply_flight_axes;
 
@@ -422,7 +423,8 @@ impl FlightSession {
         }
         self.frame_events = merged;
         self.sync_stores();
-        self.effects.update(&self.world, clamped_dt as f32);
+        self.effects
+            .update(&self.world, self.blend(), clamped_dt as f32);
         for ac in &self.world.aircraft {
             let st = &ac.state;
             self.wheels.entry(ac.id).or_default().step(
@@ -488,6 +490,11 @@ impl FlightSession {
         out
     }
 
+    /// Where between the last two ticks this frame falls.
+    fn blend(&self) -> Blend {
+        Blend::from_remainder(self.accumulator_s)
+    }
+
     /// Extracts a render-ready [`Scene`] snapshot for the active camera mode.
     pub fn build_scene(
         &mut self,
@@ -500,8 +507,9 @@ impl FlightSession {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = crate::cameras::morning_sun();
 
+        let blend = self.blend();
         let player = self.world.player();
-        let p_state = player.state;
+        let p_state = blend.aircraft(player);
         let (hdg_rad, pitch_rad, roll_rad) = p_state.euler_rad();
 
         let jet_pos = p_state.render_pos_m();
@@ -516,18 +524,19 @@ impl FlightSession {
             .locked_target_id
             .and_then(|id| self.world.aircraft_by_id(id))
             .filter(|a| a.is_alive())
-            .map(|a| a.state.render_pos_m())
+            .map(|a| blend.aircraft(a).render_pos_m())
             .or_else(|| {
                 self.world
                     .aircraft
                     .iter()
                     .filter(|a| !a.friendly && a.is_alive())
-                    .map(|a| a.state.render_pos_m())
+                    .map(|a| blend.aircraft(a).render_pos_m())
                     .filter(|p| p.distance(jet_pos) < PADLOCK_VISUAL_RANGE_M)
                     .min_by(|a, b| a.distance(jet_pos).total_cmp(&b.distance(jet_pos)))
             });
 
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        self.camera.react(p_state.tas_mps, p_state.nz_g, dt_s);
         let pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,
@@ -646,7 +655,8 @@ impl FlightSession {
             .and_then(|id| self.world.aircraft_by_id(id))
             .filter(|a| a.is_alive())
             .map(|tgt| {
-                let tgt_render = tgt.state.render_pos_m();
+                let tgt_state = blend.aircraft(tgt);
+                let tgt_render = tgt_state.render_pos_m();
                 let (u, v, in_front) = project_world_to_uv(
                     &pose.basis,
                     pose.pos_m,
@@ -655,10 +665,10 @@ impl FlightSession {
                     tgt_render,
                 )
                 .unwrap_or((0.5, 0.5, false));
-                let rel_ned = tgt.state.pos_ned_m - p_state.pos_ned_m;
+                let rel_ned = tgt_state.pos_ned_m - p_state.pos_ned_m;
                 let range_m = rel_ned.length().max(1.0);
                 let closure_mps =
-                    -(tgt.state.vel_ned_mps - p_state.vel_ned_mps).dot(rel_ned / range_m);
+                    -(tgt_state.vel_ned_mps - p_state.vel_ned_mps).dot(rel_ned / range_m);
                 let nose_ned = (p_state.att * DVec3::X).normalize();
                 let off_bore_deg = nose_ned
                     .dot(rel_ned / range_m)
@@ -668,8 +678,8 @@ impl FlightSession {
                 let gun_pipper_uv = compute_gun_lead_ned(
                     p_state.pos_ned_m,
                     p_state.vel_ned_mps,
-                    tgt.state.pos_ned_m,
-                    tgt.state.vel_ned_mps,
+                    tgt_state.pos_ned_m,
+                    tgt_state.vel_ned_mps,
                     self.world.gun_spec.muzzle_velocity_mps,
                 )
                 .and_then(|(aim_ned, _)| {
@@ -797,7 +807,8 @@ impl FlightSession {
                 if ac.damage.destroyed && ac.destroyed_age_s > 6.0 {
                     continue;
                 }
-                let pos = ac.state.render_pos_m();
+                let drawn = blend.aircraft(ac);
+                let pos = drawn.render_pos_m();
                 let rel = (pos - cam_pos).as_vec3();
                 if rel.length() > 35_000.0 {
                     continue;
@@ -818,7 +829,7 @@ impl FlightSession {
                 }
                 list.push(AircraftInstance {
                     position_rel_m: rel,
-                    rotation: frames::sim_quat_to_render_gltf(ac.state.att),
+                    rotation: frames::sim_quat_to_render_gltf(drawn.att),
                     anim,
                     forced_lod: None,
                     agl_m: Some(ac.state.agl_m as f32),
@@ -834,13 +845,15 @@ impl FlightSession {
             sc.aircraft = collect_aircraft(sc.camera_pos_m, true);
             sc.effects = self
                 .effects
-                .build_effect_scene(&self.world, sc.camera_pos_m);
+                .build_effect_scene(&self.world, blend, sc.camera_pos_m);
             sc.hud = Some(hud);
             sc.time_s = self.time_s;
             return sc;
         }
 
-        let effects = self.effects.build_effect_scene(&self.world, pose.pos_m);
+        let effects = self
+            .effects
+            .build_effect_scene(&self.world, blend, pose.pos_m);
         if pose.draw_cockpit {
             Scene {
                 view: SkyView {
@@ -857,6 +870,7 @@ impl FlightSession {
                 aircraft: collect_aircraft(pose.pos_m, false),
                 cockpit: Some(CockpitInstance {
                     rotation: jet_rot,
+                    head_offset_m: pose.head_offset_m,
                     controls: CockpitControls {
                         stick_pitch: self.inputs.pitch as f32,
                         stick_roll: self.inputs.roll as f32,
@@ -1026,5 +1040,65 @@ pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftStat
         )
     } else {
         spawn_airborne(spec, terrain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Largest difference between how far the jet moves in a frame and
+    /// speed x time, as a fraction: (latest tick, as drawn).
+    fn worst_step_error(refresh_hz: f64) -> (f64, f64) {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let spec = AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("f16c");
+        let stores = StoresSpec::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c/stores.ron"),
+        )
+        .expect("stores");
+        let mut s = FlightSession::new(
+            spec,
+            stores,
+            0,
+            &terrain,
+            Vec3::ZERO,
+            false,
+            CameraMode::Chase,
+        );
+        let positions = |s: &FlightSession| {
+            let p = s.world.player();
+            [p.state.render_pos_m(), s.blend().aircraft(p).render_pos_m()]
+        };
+        s.step_sim(&terrain, 0.05);
+        let mut last = positions(&s);
+        let mut worst = [0.0_f64; 2];
+        for k in 0..600 {
+            // Frame times wander by 5%, as under a real vertical sync.
+            let dt = (1.0 + 0.05 * (f64::from(k) * 2.399).sin()) / refresh_hz;
+            s.step_sim(&terrain, dt);
+            let now = positions(&s);
+            let expected = s.world.player().state.vel_ned_mps.length() * dt;
+            for i in 0..2 {
+                let error = (now[i].distance(last[i]) / expected - 1.0).abs();
+                worst[i] = worst[i].max(error);
+            }
+            last = now;
+        }
+        (worst[0], worst[1])
+    }
+
+    #[test]
+    fn the_jet_moves_evenly_at_any_refresh_rate() {
+        for hz in [60.0, 120.0, 144.0] {
+            let (tick, drawn) = worst_step_error(hz);
+            eprintln!(
+                "{hz} fps: worst step error {:.1}% on ticks, {:.3}% as drawn",
+                tick * 100.0,
+                drawn * 100.0
+            );
+            assert!(drawn < 0.01, "{hz} fps: {drawn}");
+        }
     }
 }

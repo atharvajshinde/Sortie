@@ -606,6 +606,20 @@ Design in `docs/reference-notes/network.md`.
 - **Known:** above 2,550 m the snow rings of D-237 remain as thin pale lines around some trees, because single
   10 m texels between forest and rock carry the alpha that means snow.
 
+## Sense of speed (2026-12-22)
+
+- **D-300: Moving things are drawn between the last two physics ticks** (`sortie-app/src/drawn.rs`), up to 8.3 ms in
+  the past. Drawing the latest 120 Hz tick made some frames move 0 ticks and others 2. The simulation is unchanged.
+- **D-301: Sagebrush and boulders on scrub and rock, in 160 m tiles.** Each tile has its own vertex buffer, stored in
+  the order its objects appear with approach, so distant tiles draw a prefix. At most 3 tiles are built per frame.
+  Range 450 m on Potato, 700 m on Medium, 900 m on High. They stand on the terrain mesh as drawn on that tier, are kept off the
+  airfield, and like the trees cannot be hit. The Vale is only 0.05% scrub, so it gets almost none.
+- **D-302: The view reacts to speed and G.** It widens by up to 8 degrees between 120 and 420 m/s, the chase camera
+  falls back up to 4 m at 10 m/s² and the pilot's head sinks up to 4.5 cm. "Camera shake" (Settings, Interface) scales
+  all of it; 0% is rigid. The cockpit moves with the head, so the HUD stays on the world.
+- **D-303: Free flight starts about 400 m above ground at 250 m/s**, heading 326 on Sierra: over the runway, with the
+  ground below 1,182 m for 30 km. The start was 1,128 m above ground, heading 302 towards the mountains.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

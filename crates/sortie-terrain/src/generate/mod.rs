@@ -253,10 +253,10 @@ pub fn generate_vale(p: &ValeParams) -> Result<Generated, TerrainError> {
         airfields: Vec::new(),
         free_flight: FreeFlightStart {
             x_m: 0.0,
-            altitude_m: 1200.0,
+            altitude_m: 500.0,
             z_m: 8000.0,
             heading_deg: 0.0,
-            speed_mps: 200.0,
+            speed_mps: 250.0,
         },
         sky: SkyPreset::Temperate,
         palette: temperate_summer_palette(),

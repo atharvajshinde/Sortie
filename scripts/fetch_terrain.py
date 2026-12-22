@@ -831,10 +831,10 @@ def write_terrain_ron(
     edge_blend_m: {OUTER_EDGE_BLEND_M:.1f},
     free_flight: FreeFlightStart(
         x_m: 11800.0,
-        altitude_m: 2250.0,
+        altitude_m: 1520.0,
         z_m: 10600.0,
-        heading_deg: 302.0,
-        speed_mps: 230.0,
+        heading_deg: 326.0,
+        speed_mps: 250.0,
     ),
     sky: HighDesert,
     airfields: [
