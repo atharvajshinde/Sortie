@@ -491,6 +491,20 @@ Design in `docs/reference-notes/network.md`.
 - **D-175: `bake` reads per-part LOD targets** from the mesh extra `lod_tris`; zero drops the part at that LOD.
 - **D-176: The canopy (`O`) and tailhook (`J`) have keys.** The simulation had both but no way to use them.
 
+## Physical sky (sky plan S0 and S1, 2026-12-22)
+
+- **D-240: The sky table is one 2D slice.** The CPU blends two of 16 altitude slices and uploads 128 x 128 RGBA16F
+  texels (128 KB) when the camera has climbed 5 m. The plan had a 3D table; this needs one fetch and no 3D texture.
+- **D-241: The table also stores a haze colour**, radiance / (1 - transmittance). It has no step at the horizon, so one
+  fetch gives the right haze at any distance, for ground and for mountains above the horizon.
+- **D-242: Wavelengths are 640, 550 and 450 nm**, not the papers' 680, 550 and 440, which made dusk magenta.
+- **D-243: One kind of air for every tier.** High no longer has clearer air than Potato (`clear_air` is gone).
+- **D-244: The plain stays flat for 85 km around the camera**, then curves with the Earth. It suits the
+  41 km map. On the planned 164 km map the plain lies about 490 m low at the opposite edge and 1,700 m low at the opposite
+  corner (calculated), about 0.4 degrees: a possible gap to check when that map is merged.
+- **D-245: The sky table owns texture unit 15.** Passes bind their own textures from unit 0 up.
+- **D-246: Aircraft on Potato keep per-vertex haze with one density**, so `aircraft_potato.vert` is unchanged.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.

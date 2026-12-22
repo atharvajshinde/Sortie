@@ -347,3 +347,19 @@ RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, no vsync, 400 frames, one r
 
 LOD triangles: High 39,689 / 21,511 / 1,676 / 487, Potato 25,803 / 20,768 / 1,418 / 487. LOD1 misses its 8k target:
 texture seams stop the simplifier. Not measured: llvmpipe (no Mesa found on this machine).
+
+## Sky plan S0 and S1 (2026-12-22)
+
+llvmpipe (LLVM 23.1.7), Potato, 1280x720, desktop GL, 100 frames. Fastest of three alternating runs, `ed755a7` -> S1.
+
+| Scene | Frame cost ms |
+|-------|---------------|
+| terrain | 40.7 -> 41.7 |
+| aircraft chase | 46.2 -> 43.1 |
+| sky | 12.3 -> 12.0 |
+
+**Not reliable yet:** other jobs kept the load near 8 on 12 threads, and one binary varied from 46 to 81 ms. Repeat on a
+quiet machine. No GPU was measured.
+
+Solving the air takes 0.4 to 0.5 s and filling a table 0.4 to 0.6 s (4 threads, same loaded machine), once per map and
+sun height. The sky texture is 0.125 MB; no draw call was added.

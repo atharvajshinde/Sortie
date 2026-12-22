@@ -1,84 +1,56 @@
-//! Analytic sky, distant-plain background pass and sky environment cubemap.
+//! Sky, distant-plain background pass and sky environment cubemap.
 
 use sortie_gl::{
     BlendMode, CUBE_FACES, CubeTarget, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc,
     Uniform, VertexArray, Viewport,
 };
 
+use crate::air::{AirLight, PLAIN_FLAT_M};
 use crate::atmosphere::AtmosphereUniforms;
 use crate::camera::CameraBasis;
 use crate::color::Srgb8;
 use crate::shaders;
+use crate::sky_model::EARTH_RADIUS_M;
 
 /// Resolution of each face of the baked sky environment cubemap (PLAN.md §5.3.5).
 pub const SKY_CUBE_SIZE: u32 = 64;
 
-/// Colours and haze parameters for one sky preset (one theatre and time of
-/// day). Values are authored in sRGB and documented in `docs/art-bible.md`.
+/// What is authored about the air of one theatre. Its colours follow from
+/// the physics in [`crate::sky_model`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyPalette {
-    /// Sky colour straight up.
-    pub zenith: Srgb8,
-    /// Sky colour at the horizon, away from the sun's glow.
-    pub horizon: Srgb8,
-    /// Sunlight colour (disc and glow tint).
-    pub sun: Srgb8,
     /// Albedo of distant ground before lighting and haze.
     pub ground: Srgb8,
-    /// Sea-level haze extinction coefficient in 1/m. Visibility (Koschmieder,
-    /// 2% contrast) is about `3.912 / density`.
+    /// Extinction by haze alone at sea level in 1/m. Clean air adds about
+    /// 1.4e-5; visibility (Koschmieder, 2% contrast) is 3.912 / the sum.
     pub haze_density_per_m: f32,
     /// Exponential scale height of the haze layer in metres.
     pub haze_scale_height_m: f32,
-    /// How far distant haze meets the sky colour at the horizon: 0 leaves
-    /// the ground haze a little darker, 1 blends the horizon away.
-    pub horizon_blend: f32,
+    /// This frame's light, filled in by the renderer.
+    pub light: AirLight,
 }
 
 impl SkyPalette {
-    /// The High tier's air: clearer, with a deeper blue overhead, so far
-    /// ridges keep their colour, and no visible seam at the horizon.
-    pub fn clear_air(self) -> Self {
-        let deepen = |c: Srgb8, k: [f32; 3]| {
-            Srgb8(std::array::from_fn(|i| {
-                (f32::from(c.0[i]) * k[i]).round().clamp(0.0, 255.0) as u8
-            }))
-        };
+    fn new(ground: Srgb8, haze_density_per_m: f32, haze_scale_height_m: f32) -> Self {
         Self {
-            zenith: deepen(self.zenith, [0.72, 0.88, 1.0]),
-            horizon: deepen(self.horizon, [0.93, 0.98, 1.02]),
-            haze_density_per_m: self.haze_density_per_m * 0.62,
-            horizon_blend: 1.0,
-            ..self
+            ground,
+            haze_density_per_m,
+            haze_scale_height_m,
+            light: AirLight::default(),
         }
     }
 
-    /// Temperate Europe, late-morning summer light: deep clear sky blue
-    /// overhead, luminous haze band at the horizon and natural green-olive
-    /// farmland. See `docs/art-bible.md`.
-    pub const TEMPERATE_MORNING: Self = Self {
-        zenith: Srgb8::new(52, 92, 150),
-        horizon: Srgb8::new(190, 205, 212),
-        sun: Srgb8::new(255, 240, 214),
-        ground: Srgb8::new(84, 98, 64),
-        // About 45 km visibility at sea level: a clear summer day with light haze.
-        haze_density_per_m: 3.912 / 45_000.0,
-        haze_scale_height_m: 2200.0,
-        horizon_blend: 0.0,
-    };
+    /// Temperate Europe in summer: green-olive farmland, light haze and
+    /// about 60 km visibility at sea level.
+    pub fn temperate() -> Self {
+        Self::new(Srgb8::new(84, 98, 64), 5.0e-5, 1_500.0)
+    }
 
-    /// High-altitude Eastern Sierra / Owens Valley crisp morning air: deep
-    /// mountain cobalt overhead, luminous warm-clean high-desert horizon haze,
-    /// long 70 km visibility suited to supersonic jet ops over 4,400 m peaks.
-    pub const SIERRA_MORNING: Self = Self {
-        zenith: Srgb8::new(38, 78, 146),
-        horizon: Srgb8::new(192, 208, 220),
-        sun: Srgb8::new(255, 242, 218),
-        ground: Srgb8::new(136, 130, 116),
-        haze_density_per_m: 3.912 / 70_000.0,
-        haze_scale_height_m: 2800.0,
-        horizon_blend: 0.0,
-    };
+    /// Eastern Sierra and Owens Valley: clear desert air, about 110 km
+    /// visibility at sea level.
+    pub fn sierra() -> Self {
+        Self::new(Srgb8::new(136, 130, 116), 2.2e-5, 2_000.0)
+    }
 }
 
 /// Where the sky is viewed from.
@@ -151,6 +123,8 @@ pub struct SkyPass {
     u_plain_albedo: Uniform,
     u_plain_y_m: Uniform,
     u_sun_disc: Uniform,
+    u_disc_color: Uniform,
+    u_plain_km: Uniform,
 }
 
 impl SkyPass {
@@ -174,6 +148,8 @@ impl SkyPass {
             u_plain_albedo: program.uniform("u_plain_albedo"),
             u_plain_y_m: program.uniform("u_plain_y_m"),
             u_sun_disc: program.uniform("u_sun_disc"),
+            u_disc_color: program.uniform("u_disc_color"),
+            u_plain_km: program.uniform("u_plain_km"),
             program,
         })
     }
@@ -199,6 +175,11 @@ impl SkyPass {
         p.set_vec3(&self.u_cam_forward, view.camera.forward);
         p.set_vec3(&self.u_plain_albedo, plain_albedo_linear);
         p.set_f32(&self.u_plain_y_m, plain_y_m);
+        p.set_vec2(
+            &self.u_plain_km,
+            [PLAIN_FLAT_M / 1_000.0, EARTH_RADIUS_M / 1_000.0],
+        );
+        p.set_vec3(&self.u_disc_color, palette.light.disc);
         p.set_f32(&self.u_sun_disc, 1.0);
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestOnly);
@@ -233,6 +214,11 @@ impl SkyPass {
         p.set_vec2(&self.u_tan_half_fov, [1.0, 1.0]);
         p.set_vec3(&self.u_plain_albedo, plain_albedo_linear);
         p.set_f32(&self.u_plain_y_m, plain_y_m);
+        p.set_vec2(
+            &self.u_plain_km,
+            [PLAIN_FLAT_M / 1_000.0, EARTH_RADIUS_M / 1_000.0],
+        );
+        p.set_vec3(&self.u_disc_color, palette.light.disc);
         p.set_f32(&self.u_sun_disc, 0.0);
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::Disabled);

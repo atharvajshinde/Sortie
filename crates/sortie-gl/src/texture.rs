@@ -6,8 +6,8 @@ use crate::context::Gl;
 use crate::error::{GlError, to_gl_i32};
 
 /// Pixel format of a texture. Only formats valid in both GL 3.1 and GLES 3.0
-/// (with identical enums) are offered. Every format here is colour-renderable
-/// and filterable in both, so mipmaps can be generated for all of them.
+/// (with identical enums) are offered. All can be filtered in both; all but
+/// [`Self::Rgba16f`] can be rendered to, and so have mipmaps generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextureFormat {
     /// One 8-bit unsigned-normalised channel, sampled as `.r`.
@@ -17,6 +17,9 @@ pub enum TextureFormat {
     /// sRGB-encoded colour with linear alpha: sampling returns linear light,
     /// and filtering and mipmapping happen in linear light.
     Srgba8,
+    /// Four half-precision floats, for tables computed on the CPU. GLES 3.0
+    /// filters it but cannot render to it or generate its mipmaps.
+    Rgba16f,
 }
 
 impl TextureFormat {
@@ -25,6 +28,7 @@ impl TextureFormat {
         match self {
             Self::R8 => 1,
             Self::Rgba8 | Self::Srgba8 => 4,
+            Self::Rgba16f => 8,
         }
     }
 
@@ -33,6 +37,14 @@ impl TextureFormat {
             Self::R8 => (glow::R8 as i32, glow::RED),
             Self::Rgba8 => (glow::RGBA8 as i32, glow::RGBA),
             Self::Srgba8 => (glow::SRGB8_ALPHA8 as i32, glow::RGBA),
+            Self::Rgba16f => (glow::RGBA16F as i32, glow::RGBA),
+        }
+    }
+
+    fn gl_type(self) -> u32 {
+        match self {
+            Self::R8 | Self::Rgba8 | Self::Srgba8 => glow::UNSIGNED_BYTE,
+            Self::Rgba16f => glow::HALF_FLOAT,
         }
     }
 }
@@ -171,6 +183,12 @@ impl Gl {
     /// mip chain from level 0.
     pub fn create_texture_2d(&self, desc: &TextureDesc<'_>) -> Result<Texture2d, GlError> {
         self.check_size(desc.width, desc.height)?;
+        if desc.format == TextureFormat::Rgba16f && desc.filter == Filter::Trilinear {
+            return Err(GlError::Create {
+                kind: "texture",
+                message: "RGBA16F textures cannot have mipmaps".to_owned(),
+            });
+        }
         let expected = desc.width as usize * desc.height as usize * desc.format.bytes_per_texel();
         if let Some(data) = desc.data
             && data.len() != expected
@@ -218,7 +236,7 @@ impl Gl {
                 h,
                 0,
                 format,
-                glow::UNSIGNED_BYTE,
+                desc.format.gl_type(),
                 glow::PixelUnpackData::Slice(desc.data),
             );
             self.set_sampling(glow::TEXTURE_2D, desc.filter, desc.wrap, desc.anisotropy);
@@ -302,7 +320,7 @@ impl Texture2d {
                 w_gl,
                 h_gl,
                 format,
-                glow::UNSIGNED_BYTE,
+                self.format.gl_type(),
                 glow::PixelUnpackData::Slice(Some(data)),
             );
             if self.mipmapped {
@@ -357,10 +375,10 @@ impl Gl {
         format: TextureFormat,
     ) -> Result<CubeTarget, GlError> {
         self.check_size(size, size)?;
-        if format == TextureFormat::R8 {
+        if matches!(format, TextureFormat::R8 | TextureFormat::Rgba16f) {
             return Err(GlError::Create {
                 kind: "cube target",
-                message: "R8 cube targets are not supported".to_owned(),
+                message: format!("{format:?} cube targets are not supported"),
             });
         }
         let s = to_gl_i32("cube size", size as usize)?;

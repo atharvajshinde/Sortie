@@ -522,7 +522,7 @@ impl FreeCamera {
                 sun_dir: morning_sun(),
             },
             camera_pos_m: self.pos_m,
-            palette: SkyPalette::SIERRA_MORNING,
+            palette: SkyPalette::sierra(),
             show_terrain: true,
             test_mesh: None,
             aircraft: Vec::new(),

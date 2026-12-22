@@ -4,7 +4,7 @@ The plan for the best sky Sortie can draw within its hardware rules: OpenGL 3.1 
 targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets the limits, `docs/art-bible.md`
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
-Status: planned on 2026-12-22. No stage has started.
+Status on 2026-12-22: S0 and S1 are built on `sky-overhaul`. Still open: timings on a quiet machine and on an integrated GPU.
 
 ## 1. The target
 

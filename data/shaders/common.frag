@@ -6,9 +6,14 @@
 // colours below the knee (every palette colour) are untouched.
 vec3 soft_clip(vec3 c) {
     const float knee = 0.8;
-    vec3 over = max(c - knee, 0.0);
-    vec3 rolled = knee + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
-    return mix(c, rolled, step(knee, c));
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak <= knee) {
+        return c;
+    }
+    float rolled = knee + (1.0 - knee) * (1.0 - exp((knee - peak) / (1.0 - knee)));
+    // Scale all channels together, so a bright orange stays orange, and let
+    // only what is far brighter than the display bleach towards white.
+    return mix(c * (rolled / peak), vec3(rolled), 1.0 - exp((knee - peak) * 0.25));
 }
 
 vec3 linear_to_srgb(vec3 c) {
