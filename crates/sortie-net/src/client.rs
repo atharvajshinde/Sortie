@@ -8,7 +8,9 @@ use glam::{DQuat, DVec3};
 use sortie_core::rng::SplitMix64;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
-use sortie_sim::combat::{ActiveExplosion, CombatTickEvents, CombatWorld, PLAYER_ID};
+use sortie_sim::combat::{
+    ActiveExplosion, CombatTickEvents, CombatWorld, ExplosionKind, PLAYER_ID,
+};
 use sortie_sim::combat::{CombatAircraft, PlayerCombatCommands};
 use sortie_sim::damage::{DamageState, ExplosionEvent};
 use sortie_sim::missile::{ActiveMissile, Flare};
@@ -661,6 +663,8 @@ impl<T: Transport> Client<T> {
         let local = PlayerCombatCommands {
             master_arm: command.master_arm(),
             fire_gun: command.gun(),
+            // The server knows no bombs.
+            drop_bomb: None,
             ..*cmds
         };
         let mut events = world.step_tick(&command.inputs(), &local, &ground, SIM_DT_S);
@@ -947,11 +951,17 @@ impl<T: Transport> Client<T> {
             }
         }
         for (pos_ned_m, radius_m, is_aircraft_kill) in std::mem::take(&mut self.bursts) {
+            let kind = if is_aircraft_kill {
+                ExplosionKind::Aircraft
+            } else {
+                ExplosionKind::Missile
+            };
             world.explosions.push(ActiveExplosion {
+                kind,
                 pos_ned_m,
                 radius_m,
                 age_s: 0.0,
-                duration_s: if is_aircraft_kill { 3.2 } else { 1.4 },
+                duration_s: kind.duration_s(),
             });
             events.explosions.push(ExplosionEvent {
                 pos_ned_m,

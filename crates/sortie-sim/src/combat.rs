@@ -9,13 +9,15 @@ use sortie_core::rng::SplitMix64;
 
 use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
+use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::damage::{
     DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, step_damage, step_over_g,
 };
 use crate::gear::Pavement;
+use crate::ground::GroundTarget;
 use crate::gun::{
-    BodyPose, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit, f16c_hit_volumes,
-    step_gun_fire, step_projectiles,
+    BodyPose, GroundImpact, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit,
+    f16c_hit_volumes, step_gun_fire, step_projectiles,
 };
 use crate::missile::{
     ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
@@ -23,7 +25,8 @@ use crate::missile::{
 };
 use crate::remote::{PoseHistory, Remote};
 use crate::sensors::{
-    DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
+    DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
+    solve_gun_lead,
 };
 use crate::wind::Wind;
 
@@ -94,6 +97,15 @@ impl CombatAircraft {
         }
     }
 
+    /// Position, velocity and acceleration for a gunsight.
+    pub fn gun_target(&self) -> GunTarget {
+        GunTarget {
+            pos_ned_m: self.state.pos_ned_m,
+            vel_ned_mps: self.state.vel_ned_mps,
+            acc_ned_mps2: (self.state.vel_ned_mps - self.prev_pose.vel_ned_mps) / crate::SIM_DT_S,
+        }
+    }
+
     /// IR heat source representation for AIM-9 seekers.
     pub fn ir_source(&self) -> IrAircraftSource {
         IrAircraftSource {
@@ -119,13 +131,56 @@ pub struct PlayerCombatCommands {
     pub fire_missile: bool,
     /// Dispense one IR flare this tick.
     pub deploy_flare: bool,
+    /// Drop one bomb this tick from this place on the jet, body FRD metres.
+    pub drop_bomb: Option<DVec3>,
     /// Currently radar-designated target id.
     pub locked_target_id: Option<u32>,
 }
 
+/// What went off, which decides how it looks and how long it lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplosionKind {
+    /// Missile warhead.
+    Missile,
+    /// Aircraft destroyed or crashed.
+    Aircraft,
+    /// Bomb on the ground.
+    Bomb,
+    /// Vehicle or container destroyed on the ground.
+    Vehicle,
+}
+
+impl ExplosionKind {
+    /// How long it can be seen, seconds.
+    pub fn duration_s(self) -> f64 {
+        match self {
+            Self::Missile => 1.4,
+            Self::Aircraft => 3.2,
+            Self::Bomb => 2.6,
+            Self::Vehicle => 1.8,
+        }
+    }
+}
+
+/// How one bomb did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BombResult {
+    /// The impact.
+    pub impact: BombImpact,
+    /// Distance to the nearest target that was still whole, metres.
+    pub miss_m: Option<f64>,
+    /// Ground targets it destroyed.
+    pub destroyed: u32,
+}
+
+/// A target farther from the impact than this was not aimed at, metres.
+const BOMB_SCORE_RANGE_M: f64 = 1_000.0;
+
 /// Timed explosion record kept for 3D fireball/smoke rendering.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ActiveExplosion {
+    /// What went off.
+    pub kind: ExplosionKind,
     /// World NED position in metres.
     pub pos_ned_m: DVec3,
     /// Base radius in metres.
@@ -158,6 +213,14 @@ pub struct CombatTickEvents {
     pub player_flare_deployed: bool,
     /// Confirmed projectile impacts.
     pub gun_hits: Vec<ProjectileHit>,
+    /// Rounds that struck the ground.
+    pub ground_impacts: Vec<GroundImpact>,
+    /// Rounds that struck a ground target, NED metres.
+    pub target_hits: Vec<DVec3>,
+    /// True if the player dropped a bomb this tick.
+    pub player_bomb_dropped: bool,
+    /// Bombs that landed.
+    pub bomb_results: Vec<BombResult>,
     /// Missile detonations / expiries.
     pub missile_detonations: Vec<MissileDetonation>,
     /// Aircraft/ordnance explosions spawned this tick.
@@ -173,6 +236,12 @@ pub struct CombatWorld {
     pub gun_spec: GunSpec,
     /// AIM-9 specification.
     pub aim9_spec: Aim9Spec,
+    /// Bomb specification.
+    pub bomb_spec: BombSpec,
+    /// Falling bombs.
+    pub bombs: Vec<Bomb>,
+    /// Targets on the ground.
+    pub ground_targets: Vec<GroundTarget>,
     /// Shared per-part hit volumes.
     pub hit_volumes: Vec<HitVolume>,
     /// Every aircraft in the scenario (player is id `PLAYER_ID`).
@@ -247,6 +316,9 @@ impl CombatWorld {
             spec,
             gun_spec,
             aim9_spec,
+            bomb_spec: BombSpec::mk82(),
+            bombs: Vec::new(),
+            ground_targets: Vec::new(),
             hit_volumes: f16c_hit_volumes(),
             aircraft: vec![player],
             projectiles: Vec::with_capacity(256),
@@ -449,6 +521,17 @@ impl CombatWorld {
             });
         }
         out
+    }
+
+    /// The wind at a place without its gusts, as the sights of a jet know it,
+    /// NED m/s.
+    pub fn known_wind<F>(&self, pos_ned_m: DVec3, ground_height_m: &F) -> DVec3
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let altitude_m = -pos_ned_m.z;
+        let agl_m = altitude_m - ground_height_m(pos_ned_m.y, -pos_ned_m.x);
+        self.wind.steady_ned_mps(altitude_m, agl_m)
     }
 
     /// Whether the wheels of an aircraft would meet grass or sand.
@@ -662,6 +745,23 @@ impl CombatWorld {
                     target_vel_ned: nearest_enemy.map(|(_, _, v)| v),
                     incoming_missile_pos_ned: incoming_missile,
                     seeker,
+                    // It does not see the target's turn coming, so turning is a defence.
+                    gun_aim_ned: nearest_enemy
+                        .filter(|(_, p, _)| (*p - own_pos).length() < 1_800.0)
+                        .and_then(|(_, p, v)| {
+                            let target = GunTarget {
+                                pos_ned_m: p,
+                                vel_ned_mps: v,
+                                acc_ned_mps2: DVec3::ZERO,
+                            };
+                            solve_gun_lead(
+                                &self.gun_spec,
+                                &self.aircraft[idx].pose(),
+                                &target,
+                                blowing,
+                            )
+                        })
+                        .map(|(aim, _)| aim),
                     gun_rounds: self.aircraft[idx].gun.rounds_left,
                     aim9_count: self.aircraft[idx].aim9_count,
                     flares: self.aircraft[idx].flares_left,
@@ -714,8 +814,7 @@ impl CombatWorld {
                 dt_s,
             );
             if emitted > 0 && recoil_n.abs() > 0.0 {
-                let mass_kg = (self.spec.mass.empty_mass_kg + ac.state.fuel_kg).max(1_000.0);
-                let dv_body_x = (recoil_n / mass_kg) * dt_s;
+                let dv_body_x = recoil_n / ac.state.total_mass_kg(&self.spec) * dt_s;
                 ac.state.vel_ned_mps += ac.state.att * DVec3::new(dv_body_x, 0.0, 0.0);
             }
             if ac.is_player && emitted > 0 {
@@ -758,6 +857,17 @@ impl CombatWorld {
             }
         }
 
+        if let Some(at) = player_cmds.drop_bomb
+            && player_cmds.master_arm
+            && self.player().is_alive()
+        {
+            let st = &self.player().state;
+            let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
+            let bomb = Bomb::release(&self.bomb_spec, PLAYER_ID, at, pos, vel, att);
+            self.bombs.push(bomb);
+            events.player_bomb_dropped = true;
+        }
+
         // Step projectiles and resolve swept hits against all live aircraft.
         self.keeps_history |= self
             .aircraft
@@ -769,13 +879,15 @@ impl CombatWorld {
                 ac.history.push(pose);
             }
         }
-        let gun_hits = self.step_shells(&air, ground_height_m, dt_s);
+        let gun_hits = self.step_shells(&air, ground_height_m, &mut events.ground_impacts, dt_s);
         if self.follower {
             events.gun_hits = gun_hits;
             step_flares(&mut self.flares, &air, ground_height_m, dt_s);
             self.age_explosions(dt_s);
             return events;
         }
+        self.strike_ground_targets(&mut events);
+        self.step_bombs(&air, ground_height_m, &mut events, dt_s);
         for hit in &gun_hits {
             if hit.shooter_id == PLAYER_ID {
                 self.player_hits += 1;
@@ -876,7 +988,13 @@ impl CombatWorld {
 
     /// Moves every shell and finds what it hits. Shells of a pilot on another
     /// machine meet the other aircraft where that pilot sees them.
-    fn step_shells<F, W>(&mut self, air: &W, ground_height_m: &F, dt_s: f64) -> Vec<ProjectileHit>
+    fn step_shells<F, W>(
+        &mut self,
+        air: &W,
+        ground_height_m: &F,
+        ground_impacts: &mut Vec<GroundImpact>,
+        dt_s: f64,
+    ) -> Vec<ProjectileHit>
     where
         F: Fn(f64, f64) -> f64,
         W: Fn(DVec3) -> DVec3,
@@ -905,6 +1023,7 @@ impl CombatWorld {
                 &targets,
                 air,
                 ground_height_m,
+                ground_impacts,
                 dt_s,
             ));
             self.projectiles.append(&mut own);
@@ -916,6 +1035,7 @@ impl CombatWorld {
             &targets,
             air,
             ground_height_m,
+            ground_impacts,
             dt_s,
         ));
         self.projectiles.append(&mut rest);
@@ -947,12 +1067,127 @@ impl CombatWorld {
             .collect()
     }
 
+    /// Turns rounds that went through a target on their way into the ground
+    /// into hits on that target.
+    fn strike_ground_targets(&mut self, events: &mut CombatTickEvents) {
+        // A round that enters a target leaves it into the ground close by.
+        const BACK_S: f64 = 0.04;
+        let mut wrecked = Vec::new();
+        let targets = &mut self.ground_targets;
+        events.ground_impacts.retain(|hit| {
+            let from = hit.pos_ned_m - hit.vel_ned_mps * BACK_S;
+            for t in targets.iter_mut() {
+                if (t.pos_ned_m - hit.pos_ned_m).length_squared() > 80.0 * 80.0 {
+                    continue;
+                }
+                if let Some(f) = t.crossed_by(from, hit.pos_ned_m) {
+                    events.target_hits.push(from.lerp(hit.pos_ned_m, f));
+                    if t.hit_by_round() {
+                        wrecked.push(t.pos_ned_m);
+                    }
+                    if hit.shooter_id == PLAYER_ID {
+                        self.player_hits += 1;
+                    }
+                    return false;
+                }
+            }
+            true
+        });
+        for at in wrecked {
+            self.explode_vehicle(at, events);
+        }
+    }
+
+    fn explode_vehicle(&mut self, at: DVec3, events: &mut CombatTickEvents) {
+        let exp = ExplosionEvent {
+            pos_ned_m: at - DVec3::Z * 1.5,
+            radius_m: 9.0,
+            is_aircraft_kill: false,
+        };
+        self.record(exp, ExplosionKind::Vehicle, events);
+    }
+
+    /// Lets the bombs fall, and applies the blast of those that land.
+    fn step_bombs<F, W>(
+        &mut self,
+        air: &W,
+        ground_height_m: &F,
+        events: &mut CombatTickEvents,
+        dt_s: f64,
+    ) where
+        W: Fn(DVec3) -> DVec3,
+        F: Fn(f64, f64) -> f64,
+    {
+        let landed = step_bombs(&self.bomb_spec, &mut self.bombs, air, ground_height_m, dt_s);
+        for impact in landed {
+            let to = |t: &GroundTarget| (t.pos_ned_m - impact.pos_ned_m).length();
+            let whole = self.ground_targets.iter().filter(|t| !t.destroyed());
+            let miss_m = whole
+                .map(to)
+                .min_by(f64::total_cmp)
+                .filter(|d| *d < BOMB_SCORE_RANGE_M);
+            let mut destroyed = 0;
+            if impact.armed {
+                let exp = ExplosionEvent {
+                    pos_ned_m: impact.pos_ned_m,
+                    radius_m: self.bomb_spec.fireball_radius_m,
+                    is_aircraft_kill: false,
+                };
+                self.record(exp, ExplosionKind::Bomb, events);
+                let radius = self.bomb_spec.blast_radius_m;
+                let mut wrecked = Vec::new();
+                for t in &mut self.ground_targets {
+                    let d = (t.pos_ned_m - impact.pos_ned_m).length();
+                    if t.hit_by_blast(d, radius) {
+                        wrecked.push(t.pos_ned_m);
+                    }
+                }
+                destroyed = wrecked.len() as u32;
+                for at in wrecked {
+                    self.explode_vehicle(at, events);
+                }
+                for i in 0..self.aircraft.len() {
+                    let ac = &mut self.aircraft[i];
+                    let d = (ac.state.pos_ned_m - impact.pos_ned_m).length();
+                    let blown = apply_missile_blast(
+                        d,
+                        radius,
+                        &mut ac.state,
+                        &mut ac.damage,
+                        &mut self.rng,
+                    );
+                    if let Some(exp) = blown {
+                        if impact.shooter_id == PLAYER_ID && !ac.friendly {
+                            self.player_kills += 1;
+                        }
+                        self.record_explosion(exp, events);
+                    }
+                }
+            }
+            events.bomb_results.push(BombResult {
+                impact,
+                miss_m,
+                destroyed,
+            });
+        }
+    }
+
     fn record_explosion(&mut self, exp: ExplosionEvent, events: &mut CombatTickEvents) {
+        let kind = if exp.is_aircraft_kill {
+            ExplosionKind::Aircraft
+        } else {
+            ExplosionKind::Missile
+        };
+        self.record(exp, kind, events);
+    }
+
+    fn record(&mut self, exp: ExplosionEvent, kind: ExplosionKind, events: &mut CombatTickEvents) {
         self.explosions.push(ActiveExplosion {
+            kind,
             pos_ned_m: exp.pos_ned_m,
             radius_m: exp.radius_m,
             age_s: 0.0,
-            duration_s: if exp.is_aircraft_kill { 3.2 } else { 1.4 },
+            duration_s: kind.duration_s(),
         });
         events.explosions.push(exp);
     }
@@ -1011,6 +1246,7 @@ mod tests {
                     fire_gun: step < 40,
                     fire_missile: step == 5,
                     deploy_flare: false,
+                    drop_bomb: None,
                     locked_target_id: Some(bandit_id),
                 };
                 world.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
@@ -1029,6 +1265,195 @@ mod tests {
         assert_eq!(kills_a, kills_b);
         assert_eq!(dead_a, dead_b);
         assert_eq!(pos_a, pos_b, "CombatWorld must be bit-exact deterministic");
+    }
+
+    fn flying(spec: &AircraftSpec, pos: DVec3, heading_deg: f64, mps: f64) -> AircraftState {
+        AircraftState::airborne(spec, pos, heading_deg.to_radians(), mps, 0.65, 0.85)
+    }
+
+    #[test]
+    fn a_bomb_lands_on_the_predicted_point_and_wrecks_the_truck_there() {
+        use crate::bombs::predict_impact;
+        use crate::ground::GroundTargetKind;
+        let spec = load_f16c();
+        let ground = |_: f64, _: f64| 100.0;
+        let start = flying(&spec, DVec3::new(0.0, 0.0, -1_600.0), 0.0, 240.0);
+        let mut world = CombatWorld::new(spec, start, 5);
+        let inputs = ControlInputs {
+            throttle: 0.85,
+            ..ControlInputs::default()
+        };
+        let rack = DVec3::new(-0.3, 0.15, 1.257);
+        for _ in 0..120 {
+            world.step_tick(&inputs, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
+        }
+        let st = &world.player().state;
+        let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
+        let cross = predict_impact(
+            &world.bomb_spec,
+            rack,
+            pos,
+            vel,
+            att,
+            &|_| DVec3::ZERO,
+            &ground,
+        )
+        .expect("lands");
+        let truck = cross.pos_ned_m + DVec3::new(9.0, 0.0, 0.0);
+        let far = cross.pos_ned_m + DVec3::new(400.0, 0.0, 0.0);
+        for at in [truck, far] {
+            let t = GroundTarget::new(GroundTargetKind::Truck, at, 0.4);
+            world.ground_targets.push(t);
+        }
+        let mut result = None;
+        for tick in 0..(40 * 120) {
+            let cmds = PlayerCombatCommands {
+                master_arm: true,
+                drop_bomb: (tick == 0).then_some(rack),
+                ..PlayerCombatCommands::default()
+            };
+            let ev = world.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
+            assert_eq!(ev.player_bomb_dropped, tick == 0);
+            result = result.or(ev.bomb_results.first().copied());
+        }
+        let r = result.expect("landed");
+        let off = r.impact.pos_ned_m.distance(cross.pos_ned_m);
+        assert!(off < 5.0, "{off:.1} m from the cross");
+        assert!(r.impact.armed);
+        assert!((r.miss_m.expect("scored") - 9.0).abs() < 5.0);
+        assert_eq!(r.destroyed, 1);
+        assert!(world.ground_targets[0].destroyed());
+        assert!(!world.ground_targets[1].destroyed());
+        assert!(world.player().is_alive(), "dropped from high enough");
+    }
+
+    #[test]
+    fn a_bomb_needs_master_arm_and_its_blast_does_not_spare_a_low_jet() {
+        let spec = load_f16c();
+        let mut world = CombatWorld::new(
+            spec.clone(),
+            flying(&spec, DVec3::new(0.0, 0.0, -900.0), 0.0, 230.0),
+            5,
+        );
+        let ground = |_: f64, _: f64| 0.0;
+        let safe = PlayerCombatCommands {
+            drop_bomb: Some(DVec3::ZERO),
+            ..PlayerCombatCommands::default()
+        };
+        world.step_tick(&ControlInputs::default(), &safe, &ground, SIM_DT_S);
+        assert!(world.bombs.is_empty());
+        // One about to land, armed, 25 m under the jet.
+        let mut low = CombatWorld::new(
+            spec.clone(),
+            flying(&spec, DVec3::new(0.0, 0.0, -26.0), 0.0, 230.0),
+            5,
+        );
+        let mut bomb = Bomb::release(
+            &low.bomb_spec,
+            PLAYER_ID,
+            DVec3::new(0.0, 0.0, 25.5),
+            low.player().state.pos_ned_m,
+            low.player().state.vel_ned_mps + DVec3::new(0.0, 0.0, 80.0),
+            DQuat::IDENTITY,
+        );
+        bomb.age_s = 5.0;
+        low.bombs.push(bomb);
+        for _ in 0..4 {
+            low.step_tick(&ControlInputs::default(), &safe, &ground, SIM_DT_S);
+        }
+        assert!(low.player().damage.hits_taken > 0);
+    }
+
+    #[test]
+    fn strafing_wrecks_a_truck() {
+        use crate::ground::GroundTargetKind;
+        let spec = load_f16c();
+        let ground = |_: f64, _: f64| 0.0;
+        let mut st = flying(&spec, DVec3::new(0.0, 0.0, -300.0), 0.0, 200.0);
+        // Pointing down at a truck 900 m ahead.
+        st.att = crate::frames::quat_from_euler_ned(0.0, -(298.0f64 / 900.0).atan(), 0.0);
+        st.vel_ned_mps = st.att * DVec3::X * 200.0;
+        let mut world = CombatWorld::new(spec, st, 8);
+        let at = DVec3::new(900.0, 0.0, 0.0);
+        let truck = GroundTarget::new(GroundTargetKind::Truck, at, 1.2);
+        world.ground_targets.push(truck);
+        let cmds = PlayerCombatCommands {
+            master_arm: true,
+            fire_gun: true,
+            ..PlayerCombatCommands::default()
+        };
+        let (mut dust, mut hits) = (0, 0);
+        for _ in 0..240 {
+            // The bore is held on the truck; flying has its own tests.
+            let still = GunTarget {
+                pos_ned_m: at,
+                vel_ned_mps: DVec3::ZERO,
+                acc_ned_mps2: DVec3::ZERO,
+            };
+            let pose = world.player().pose();
+            if let Some((aim, _)) = solve_gun_lead(&world.gun_spec, &pose, &still, DVec3::ZERO) {
+                let to = aim - pose.pos_ned_m;
+                world.player_mut().state.att =
+                    crate::frames::quat_from_euler_ned(0.0, (-to.z / to.x).atan(), 0.0);
+            }
+            let ev = world.step_tick(&ControlInputs::default(), &cmds, &ground, SIM_DT_S);
+            dust += ev.ground_impacts.len();
+            hits += ev.target_hits.len();
+        }
+        assert!(dust > 5, "misses throw up dust");
+        assert!(hits >= 6, "{hits} hits");
+        assert!(world.ground_targets[0].destroyed());
+    }
+
+    /// Gun rounds and hits of an enemy behind the player over 25 s.
+    fn chased(pull: f64) -> (u32, u32) {
+        let spec = load_f16c();
+        let ground = |_: f64, _: f64| 0.0;
+        let (mut fired, mut hits) = (0, 0);
+        for seed in 0..6 {
+            let side = f64::from(seed as u32) * 60.0 - 150.0;
+            let start = flying(&spec, DVec3::new(0.0, 0.0, -4_000.0), 0.0, 230.0);
+            let mut world = CombatWorld::new(spec.clone(), start, seed);
+            let from = DVec3::new(-900.0, side, -4_050.0);
+            world.spawn_ai("BANDIT 1", false, flying(&spec, from, 0.0, 250.0), from);
+            world.aircraft[1].aim9_count = 0;
+            let inputs = ControlInputs {
+                throttle: 0.9,
+                pitch: pull,
+                ..ControlInputs::default()
+            };
+            if pull > 0.0 {
+                let p = &mut world.player_mut().state;
+                p.att =
+                    crate::frames::quat_from_euler_ned(0.0, 0.0, (1.0 + 8.0 * pull).recip().acos());
+            }
+            for _ in 0..(25 * 120) {
+                let ev =
+                    world.step_tick(&inputs, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
+                hits += ev.gun_hits.len() as u32;
+                // Only the shooting is measured.
+                let p = world.player_mut();
+                p.damage = DamageState::default();
+                p.state.health = Default::default();
+                p.state.engine.health = 1.0;
+            }
+            fired += world.aircraft[1].gun.rounds_fired;
+        }
+        (fired, hits)
+    }
+
+    #[test]
+    fn enemies_hit_a_straight_flyer_but_turning_is_a_defence() {
+        let (fired_straight, straight) = chased(0.0);
+        let (fired_gentle, gentle) = chased(0.12);
+        let (fired_turning, turning) = chased(0.55);
+        assert!(straight > 0, "{straight} of {fired_straight}");
+        assert!(
+            gentle > 0,
+            "{gentle} of {fired_gentle}: gives up too easily"
+        );
+        let rate = |hits: u32, fired: u32| f64::from(hits) / f64::from(fired.max(1));
+        assert!(rate(turning, fired_turning) < 0.5 * rate(straight, fired_straight));
     }
 
     #[test]
@@ -1064,6 +1489,7 @@ mod tests {
             fire_gun: false,
             fire_missile: true,
             deploy_flare: false,
+            drop_bomb: None,
             locked_target_id: Some(bandit_id),
         };
         world.step_tick(&inputs, &cmds, &flat, SIM_DT_S);

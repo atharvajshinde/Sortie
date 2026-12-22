@@ -14,9 +14,10 @@ use sortie_render::avionics::{
 };
 use sortie_render::camera::direction;
 use sortie_render::hud::{
-    HudAim9Cue, HudGaze, HudMode, HudState, HudSteering, HudSteerpoint, HudTargetCue,
+    FUNNEL_POINTS, HudAim9Cue, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMode, HudState,
+    HudSteering, HudSteerpoint, HudTargetCue,
 };
-use sortie_render::scene::Scene;
+use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_script::{
     MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
@@ -25,13 +26,16 @@ use sortie_sim::SIM_DT_S;
 use sortie_sim::ai::{AiPilot, AiSituation};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::animation::AircraftAnimationState;
+use sortie_sim::bombs::predict_impact;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_sim::gear::Pavement;
+use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
-use sortie_sim::sensors::compute_gun_lead_ned;
+use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
@@ -40,6 +44,7 @@ use crate::effects_sim::CombatEffects;
 use crate::input::apply_flight_axes;
 use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
+use crate::range::{Range, cover_at};
 use crate::steering::Steering;
 
 /// Live playable F-16C flight and combat session.
@@ -54,7 +59,7 @@ pub struct FlightSession {
     pub camera: CameraRig,
     /// Mouse steering.
     pub steering: Steering,
-    /// Active HUD weapon mode (`NAV`, `EEGS`, `SRM`).
+    /// Active HUD weapon mode (`NAV`, `EEGS`, `SRM`, `CCIP`).
     pub hud_mode: HudMode,
     /// Master Arm switch.
     pub master_arm: bool,
@@ -109,9 +114,17 @@ pub struct FlightSession {
     last_climb_mps: Option<f64>,
     /// Flies the player's jet in the dogfight demo.
     demo_pilot: Option<AiPilot>,
+    /// Bombs that the bombing demo has dropped, while it flies.
+    bomb_demo: Option<u8>,
     pending_fire_gun: bool,
     pending_fire_missile: bool,
     pending_deploy_flare: bool,
+    pending_drop_bomb: bool,
+    /// Rounds the gunsight imagines, for its funnel.
+    gun_trace: GunTrace,
+    range: Range,
+    /// Result of the last bomb and the seconds it stays on the HUD.
+    bomb_result: Option<(HudBombResult, f64)>,
 }
 
 impl FlightSession {
@@ -178,9 +191,14 @@ impl FlightSession {
             note: None,
             last_climb_mps: None,
             demo_pilot: None,
+            bomb_demo: None,
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
+            pending_drop_bomb: false,
+            gun_trace: GunTrace::default(),
+            range: Range::new(terrain),
+            bomb_result: None,
         };
         session.equip();
         session
@@ -196,6 +214,33 @@ impl FlightSession {
         player.aim9_count = aim9s;
         player.aim9_carried = aim9s;
         self.stores.apply(&spec, &mut player.state);
+        self.world.ground_targets = self.range.targets();
+        self.gun_trace.clear();
+        self.bomb_result = None;
+        self.pending_drop_bomb = false;
+        self.bomb_demo = None;
+        if !self.carries_bombs() && self.hud_mode == HudMode::Bomb {
+            self.hud_mode = HudMode::Nav;
+        }
+    }
+
+    /// Whether the jet took off with bombs.
+    pub fn carries_bombs(&self) -> bool {
+        self.stores.count(StoreKind::Mk82) + self.stores.used(StoreKind::Mk82) > 0
+    }
+
+    /// Lets the next bomb go, if one was asked for and can be: returns where
+    /// it hung. Its weight and drag go with it.
+    fn release_bomb(&mut self) -> Option<DVec3> {
+        let wanted = std::mem::take(&mut self.pending_drop_bomb);
+        let player = self.world.player();
+        if !wanted || !self.master_arm || !player.is_alive() || player.state.gear.weight_on_wheels {
+            return None;
+        }
+        let slot = self.stores.release(StoreKind::Mk82)?;
+        let spec = self.world.spec.clone();
+        self.stores.apply(&spec, &mut self.world.player_mut().state);
+        Some(slot.pos_body_m)
     }
 
     /// Takes fired missiles off their stations, with their weight and drag.
@@ -275,6 +320,70 @@ impl FlightSession {
         }
         self.locked_target_id = Some(id);
         self.demo_pilot = Some(AiPilot::new(p.pos_ned_m));
+        self.hud_mode = HudMode::Gun;
+    }
+
+    /// Puts the jet in a dive at the bombing range, for `--bomb-demo`.
+    pub fn setup_bomb_demo(&mut self) {
+        let Some(center) = self.range.center_m else {
+            return;
+        };
+        let target = frames::render_to_ned_pos(center);
+        let p = &mut self.world.player_mut().state;
+        let speed = 230.0;
+        let dive = 25f64.to_radians();
+        let heading = 340f64.to_radians();
+        let away = DVec3::new(heading.cos(), heading.sin(), 0.0) * -2_900.0;
+        p.pos_ned_m = target + away - DVec3::Z * 1_700.0;
+        p.att = frames::quat_from_euler_ned(heading, -dive, 0.0);
+        p.vel_ned_mps = p.att * DVec3::X * speed;
+        self.hud_mode = HudMode::Bomb;
+        self.bomb_demo = Some(0);
+        self.snap_camera();
+    }
+
+    /// Drops both bombs of the demo as the aiming mark reaches the centre.
+    fn fly_bomb_demo(&mut self, ground: &impl Fn(f64, f64) -> f64) {
+        let (Some(dropped), Some(center)) = (self.bomb_demo, self.range.center_m) else {
+            return;
+        };
+        self.inputs.throttle = 0.6;
+        // Hold the dive until the last bomb is gone, then climb away.
+        self.inputs.pitch = if dropped < 2 { -0.02 } else { 0.55 };
+        let target = frames::render_to_ned_pos(center);
+        let st = &self.world.player().state;
+        if let Some(hit) = self.bomb_impact(st, ground) {
+            let ahead = (target - hit)
+                .dot(st.vel_ned_mps.normalize_or(DVec3::X) * DVec3::new(1.0, 1.0, 0.0));
+            // The second falls a little farther on.
+            if dropped < 2 && ahead < -35.0 * f64::from(dropped) {
+                self.pending_drop_bomb = true;
+                self.bomb_demo = Some(dropped + 1);
+            }
+        }
+    }
+
+    /// Where the next bomb would land if `st` dropped it now, NED metres.
+    fn bomb_impact(&self, st: &AircraftState, ground: &impl Fn(f64, f64) -> f64) -> Option<DVec3> {
+        self.predict_bomb(st, ground).map(|p| p.pos_ned_m)
+    }
+
+    fn predict_bomb(
+        &self,
+        st: &AircraftState,
+        ground: &impl Fn(f64, f64) -> f64,
+    ) -> Option<sortie_sim::bombs::ImpactPoint> {
+        let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Mk82;
+        let slot = self.stores.slots().iter().find(hung)?;
+        predict_impact(
+            &self.world.bomb_spec,
+            slot.pos_body_m,
+            st.pos_ned_m,
+            st.vel_ned_mps,
+            st.att,
+            &|p| self.world.known_wind(p, ground),
+            ground,
+        )
     }
 
     /// Stick, throttle and flares of the demo's pilot for this frame.
@@ -293,6 +402,19 @@ impl FlightSession {
             target_vel_ned: enemy.map(|a| a.state.vel_ned_mps),
             incoming_missile_pos_ned: None,
             seeker: SeekerStatus::default(),
+            gun_aim_ned: enemy.and_then(|a| {
+                let target = GunTarget {
+                    acc_ned_mps2: DVec3::ZERO,
+                    ..a.gun_target()
+                };
+                solve_gun_lead(
+                    &self.world.gun_spec,
+                    &me.pose(),
+                    &target,
+                    self.world.known_wind(me.state.pos_ned_m, ground),
+                )
+                .map(|(aim, _)| aim)
+            }),
             gun_rounds: me.gun.rounds_left,
             aim9_count: 0,
             flares: 0,
@@ -407,7 +529,16 @@ impl FlightSession {
             trigger_missile: self.frame_events.player_missile_launched,
             trigger_flare: self.frame_events.player_flare_deployed,
             trigger_explosion: !self.frame_events.explosions.is_empty(),
+            trigger_release: self.frame_events.player_bomb_dropped,
+            trigger_hit: self.player_hit_something(),
         }
+    }
+
+    /// True if a round of the player's struck a jet or a target this frame.
+    fn player_hit_something(&self) -> bool {
+        let me = self.world.player().id;
+        let ev = &self.frame_events;
+        !ev.target_hits.is_empty() || ev.gun_hits.iter().any(|h| h.shooter_id == me)
     }
 
     /// Resets the session to the map's airborne start.
@@ -488,7 +619,11 @@ impl FlightSession {
         apply_flight_axes(frame, &mut self.inputs);
         self.pending_fire_gun = frame.is_held(ButtonAction::FireGun);
         if frame.just_pressed(ButtonAction::FireMissile) {
-            self.pending_fire_missile = true;
+            if self.hud_mode == HudMode::Bomb {
+                self.pending_drop_bomb = true;
+            } else {
+                self.pending_fire_missile = true;
+            }
         }
         if frame.just_pressed(ButtonAction::DeployFlare) {
             self.pending_deploy_flare = true;
@@ -523,6 +658,11 @@ impl FlightSession {
         self.accumulator_s = (self.accumulator_s + clamped_dt).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
+        self.fly_bomb_demo(&ground);
+        if let Some((_, left_s)) = &mut self.bomb_result {
+            *left_s -= clamped_dt;
+        }
+        self.bomb_result = self.bomb_result.filter(|r| r.1 > 0.0);
 
         // Clear dead locked target automatically.
         if let Some(tid) = self.locked_target_id
@@ -539,6 +679,7 @@ impl FlightSession {
                 fire_gun: self.pending_fire_gun,
                 fire_missile: std::mem::take(&mut self.pending_fire_missile),
                 deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
+                drop_bomb: self.release_bomb(),
                 locked_target_id: self.locked_target_id,
             };
             self.steering.fly(
@@ -550,7 +691,15 @@ impl FlightSession {
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
             merged.player_flare_deployed |= ev.player_flare_deployed;
+            merged.player_bomb_dropped |= ev.player_bomb_dropped;
             merged.gun_hits.extend(ev.gun_hits);
+            merged.ground_impacts.extend(ev.ground_impacts);
+            merged.target_hits.extend(ev.target_hits);
+            merged.bomb_results.extend(ev.bomb_results);
+            let pose = self.world.player().pose();
+            let wind = self.world.known_wind(pose.pos_ned_m, &ground);
+            self.gun_trace
+                .step(&self.world.gun_spec, &pose, wind, SIM_DT_S);
             merged.missile_detonations.extend(ev.missile_detonations);
             merged.explosions.extend(ev.explosions);
 
@@ -558,9 +707,23 @@ impl FlightSession {
             steps += 1;
         }
         self.frame_events = merged;
+        if let Some(r) = self.frame_events.bomb_results.last() {
+            let shown = HudBombResult {
+                miss_m: r.miss_m.map(|m| m as f32),
+                destroyed: r.destroyed.min(99) as u8,
+                exploded: r.impact.armed,
+            };
+            self.bomb_result = Some((shown, BOMB_RESULT_S));
+        }
         self.sync_stores();
-        self.effects
-            .update(&self.world, self.blend(), clamped_dt as f32);
+        let wet = |p: DVec3| cover_at(terrain, p.x, p.z) == Some(LandUse::Water);
+        self.effects.update(
+            &self.world,
+            &self.frame_events,
+            &wet,
+            self.blend(),
+            clamped_dt as f32,
+        );
         for ac in &self.world.aircraft {
             let st = &ac.state;
             self.wheels.entry(ac.id).or_default().step(
@@ -776,7 +939,27 @@ impl FlightSession {
             })
         });
 
-        let steerpoint = mission_wp.or_else(|| {
+        let project = |at: DVec3| {
+            project_world_to_uv(&pose.basis, pose.pos_m, pose.vertical_fov_rad, aspect, at)
+                .filter(|&(_, _, in_front)| in_front)
+                .map(|(u, v, _)| [u, v])
+        };
+        // With bombs selected the way to the range matters, not home.
+        let to_range = (self.hud_mode == HudMode::Bomb)
+            .then_some(self.range.center_m)
+            .flatten()
+            .map(|at| {
+                let rel = at - pose.pos_m;
+                HudSteerpoint {
+                    screen_uv: project(at),
+                    bearing_deg: (rel.x.atan2(-rel.z))
+                        .rem_euclid(std::f64::consts::TAU)
+                        .to_degrees() as f32,
+                    distance_m: rel.length() as f32,
+                    label: "RANGE",
+                }
+            });
+        let steerpoint = to_range.or(mission_wp).or_else(|| {
             terrain.desc.airfields.first().map(|af| {
                 let af_pos = DVec3::new(af.center_x_m, af.elevation_m + 5.0, af.center_z_m);
                 let rel = af_pos - pose.pos_m;
@@ -846,6 +1029,32 @@ impl FlightSession {
             SeekerTone::Silent
         };
 
+        let own_pose = BodyPose {
+            pos_ned_m: p_state.pos_ned_m,
+            vel_ned_mps: p_state.vel_ned_mps,
+            att: p_state.att,
+            ..player.pose()
+        };
+        // Both rails of the funnel pass where rounds of these ages are now.
+        let mut funnel = [None; FUNNEL_POINTS];
+        if self.hud_mode == HudMode::Gun && self.master_arm {
+            for (k, point) in funnel.iter_mut().enumerate() {
+                let f = k as f64 / (FUNNEL_POINTS - 1) as f64;
+                let age = FUNNEL_AGES_S[0] + (FUNNEL_AGES_S[1] - FUNNEL_AGES_S[0]) * f;
+                *point = funnel_round(&self.gun_trace, blend, age).and_then(|ned| {
+                    let at = frames::ned_to_render_pos(ned);
+                    Some(HudFunnelPoint {
+                        uv: project(at)?,
+                        half_span_rad: FUNNEL_HALF_SPAN_M / (at - pose.pos_m).length() as f32,
+                    })
+                });
+            }
+        }
+        let bomb_fall = (self.hud_mode == HudMode::Bomb)
+            .then(|| self.predict_bomb(&p_state, &ground))
+            .flatten();
+        let bombs_left = self.stores.count(StoreKind::Mk82);
+
         // Locked target HUD TD box + ballistic gun lead pipper.
         let hud_target = self
             .locked_target_id
@@ -872,24 +1081,16 @@ impl FlightSession {
                     .clamp(-1.0, 1.0)
                     .acos()
                     .to_degrees();
-                let gun_pipper_uv = compute_gun_lead_ned(
-                    p_state.pos_ned_m,
-                    p_state.vel_ned_mps,
-                    tgt_state.pos_ned_m,
-                    tgt_state.vel_ned_mps,
-                    self.world.gun_spec.muzzle_velocity_mps,
-                )
-                .and_then(|(aim_ned, _)| {
-                    project_world_to_uv(
-                        &pose.basis,
-                        pose.pos_m,
-                        pose.vertical_fov_rad,
-                        aspect,
-                        frames::ned_to_render_pos(aim_ned),
-                    )
-                })
-                .filter(|&(_, _, front)| front)
-                .map(|(pu, pv, _)| [pu, pv]);
+                let sight = gun_sight(
+                    &self.world.gun_spec,
+                    &own_pose,
+                    &GunTarget {
+                        pos_ned_m: tgt_state.pos_ned_m,
+                        vel_ned_mps: tgt_state.vel_ned_mps,
+                        ..tgt.gun_target()
+                    },
+                    self.world.known_wind(own_pose.pos_ned_m, &ground),
+                );
 
                 HudTargetCue {
                     screen_u: u,
@@ -898,7 +1099,9 @@ impl FlightSession {
                     range_m: range_m as f32,
                     closure_mps: closure_mps as f32,
                     off_boresight_deg: off_bore_deg as f32,
-                    gun_pipper_uv,
+                    gun_pipper_uv: sight
+                        .and_then(|g| project(frames::ned_to_render_pos(g.point_ned_m))),
+                    gun_hits: sight.is_some_and(|g| g.miss_m < GUN_HIT_M) && range_m < GUN_RANGE_M,
                     friendly: tgt.friendly,
                 }
             });
@@ -945,6 +1148,21 @@ impl FlightSession {
             target: hud_target,
             steerpoint,
             aim9: aim9_cue,
+            gun_cross_uv: (!self.camera.mode.is_cockpit())
+                .then(|| {
+                    let muzzle = DVec3::from_array(self.world.gun_spec.muzzle_body_m);
+                    let far = p_state.att * (muzzle + DVec3::X * GUN_RANGE_M);
+                    project(frames::ned_to_render_pos(p_state.pos_ned_m + far))
+                })
+                .flatten(),
+            funnel,
+            bomb: HudBomb {
+                count: bombs_left,
+                impact_uv: bomb_fall.and_then(|b| project(frames::ned_to_render_pos(b.pos_ned_m))),
+                fall_s: bomb_fall.map_or(0.0, |b| b.fall_s as f32),
+                arms: bomb_fall.is_some_and(|b| b.arms),
+                result: self.bomb_result.map(|r| r.0),
+            },
             gaze: self.camera.mode.is_cockpit().then(|| HudGaze {
                 off_nose_rad: self.camera.head.off_nose_rad(),
                 yaw_rad: self.camera.head.yaw_rad(),
@@ -983,10 +1201,12 @@ impl FlightSession {
                     HudMode::Nav => SelectedWeapon::None,
                     HudMode::Gun => SelectedWeapon::Gun,
                     HudMode::Aim9 => SelectedWeapon::Aim9,
+                    HudMode::Bomb => SelectedWeapon::Bomb,
                 },
                 gun_rounds: player.gun.rounds_left,
                 aim9_count: player.aim9_count,
                 aim9_carried: player.aim9_carried,
+                bombs: bombs_left,
                 seeker_lock: seeker.locked_target_id.is_some(),
                 flares: player.flares_left,
                 chaff: player.chaff_left,
@@ -1048,6 +1268,19 @@ impl FlightSession {
             list
         };
 
+        let ordnance = |cam_pos: DVec3| Ordnance {
+            bombs: self
+                .world
+                .bombs
+                .iter()
+                .map(|b| FallingStore {
+                    position_rel_m: (frames::ned_to_render_pos(blend.bomb(b)) - cam_pos).as_vec3(),
+                    rotation: frames::sim_quat_to_render_gltf(b.att),
+                })
+                .collect(),
+            range: self.range.props(&self.world.ground_targets),
+        };
+
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
             sc.view.sun_dir = sun_dir;
@@ -1056,6 +1289,7 @@ impl FlightSession {
             sc.effects = self
                 .effects
                 .build_effect_scene(&self.world, blend, sc.camera_pos_m);
+            sc.ordnance = ordnance(sc.camera_pos_m);
             sc.hud = Some(hud);
             sc.time_s = self.time_s;
             return sc;
@@ -1104,6 +1338,7 @@ impl FlightSession {
                 hud: None,
                 effects,
                 ui_overlay: None,
+                ordnance: ordnance(pose.pos_m),
                 studio: None,
                 time_s: self.time_s,
             }
@@ -1125,6 +1360,7 @@ impl FlightSession {
                 hud: Some(hud),
                 effects,
                 ui_overlay: None,
+                ordnance: ordnance(pose.pos_m),
                 studio: None,
                 time_s: self.time_s,
             }
@@ -1132,8 +1368,37 @@ impl FlightSession {
     }
 }
 
+/// Seconds the result of a bomb stays on the HUD.
+const BOMB_RESULT_S: f64 = 7.0;
+/// A round this close to a jet's centre hits it, metres, and the farthest a
+/// shot is worth taking.
+const GUN_HIT_M: f64 = 4.5;
+const GUN_RANGE_M: f64 = 1_000.0;
+/// Ages of the rounds that the funnel is drawn through, seconds.
+const FUNNEL_AGES_S: [f64; 2] = [0.2, 1.4];
+/// Half the wingspan the funnel is drawn for, metres.
+const FUNNEL_HALF_SPAN_M: f32 = 4.73;
+
 /// AIM-9 missiles a jet starts with, one per wingtip rail.
 const AIM9_PER_JET: u8 = 2;
+
+/// Where the funnel's imagined round of `age_s` is, between the two rounds
+/// nearest to that age, NED metres.
+fn funnel_round(trace: &GunTrace, blend: Blend, age_s: f64) -> Option<DVec3> {
+    let mut newer = None;
+    for r in trace.rounds() {
+        let at = blend.projectile(r);
+        if r.age_s >= age_s {
+            let Some((age, from)) = newer else {
+                return Some(at);
+            };
+            let f: f64 = (age_s - age) / (r.age_s - age);
+            return Some(DVec3::lerp(from, at, f));
+        }
+        newer = Some((r.age_s, at));
+    }
+    None
+}
 
 /// Where the pilot of another jet looks, for drawing only.
 #[derive(Debug, Clone, Copy, Default)]

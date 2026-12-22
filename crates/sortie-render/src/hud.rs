@@ -1,6 +1,7 @@
 //! Modern tactical fighter Head-Up Display (HUD), drawn via [`Overlay`].
 //!
-//! Supports F-16C Block 50 style HUD modes (`NAV`, `EEGS` gunnery, `SRM` AIM-9)
+//! Supports F-16C Block 50 style HUD modes (`NAV`, `EEGS` gunnery, `SRM` AIM-9,
+//! `CCIP` bombs)
 //! with pitch ladder, artificial horizon, flight-path marker, airspeed/Mach,
 //! altitude/AGL, heading compass, AoA, G-load, throttle/afterburner bar,
 //! target designator box, EEGS funnel + lead pipper, AIM-9 seeker & DLZ,
@@ -20,15 +21,19 @@ pub enum HudMode {
     Gun,
     /// Air-to-air short-range IR missile mode (AIM-9 seeker + DLZ).
     Aim9,
+    /// Bombing mode (continuously computed impact point).
+    Bomb,
 }
 
 impl HudMode {
-    /// Cycles `Nav -> Gun -> Aim9 -> Nav`.
-    pub fn next(self) -> Self {
+    /// Cycles `Nav -> Gun -> Aim9 -> Bomb -> Nav`, without bombs if the jet
+    /// has none.
+    pub fn next(self, bombs: bool) -> Self {
         match self {
             Self::Nav => Self::Gun,
             Self::Gun => Self::Aim9,
-            Self::Aim9 => Self::Nav,
+            Self::Aim9 if bombs => Self::Bomb,
+            Self::Aim9 | Self::Bomb => Self::Nav,
         }
     }
 
@@ -38,6 +43,7 @@ impl HudMode {
             Self::Nav => "NAV",
             Self::Gun => "EEGS",
             Self::Aim9 => "SRM",
+            Self::Bomb => "CCIP",
         }
     }
 }
@@ -57,10 +63,63 @@ pub struct HudTargetCue {
     pub closure_mps: f32,
     /// Off-boresight angle in degrees.
     pub off_boresight_deg: f32,
-    /// Optional ballistic gun lead pipper normalized screen `(u, v)`.
+    /// Where a round fired now passes the target, normalized screen `(u, v)`:
+    /// it hits when this mark covers the target.
     pub gun_pipper_uv: Option<[f32; 2]>,
+    /// A round fired now hits, and the target is in range.
+    pub gun_hits: bool,
     /// True if this target is friendly.
     pub friendly: bool,
+}
+
+/// Points along each rail of the gunsight funnel.
+pub const FUNNEL_POINTS: usize = 16;
+
+/// One pair of points of the gunsight funnel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudFunnelPoint {
+    /// Where rounds fired a moment ago are now, normalized screen `(u, v)`.
+    pub uv: [f32; 2],
+    /// Half the angle that a fighter's wings span at that distance, radians.
+    pub half_span_rad: f32,
+}
+
+/// How the last bomb did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudBombResult {
+    /// Distance to the nearest target in metres, if any was near.
+    pub miss_m: Option<f32>,
+    /// Targets destroyed.
+    pub destroyed: u8,
+    /// False if it was dropped too low to arm.
+    pub exploded: bool,
+}
+
+/// Bombing cue (CCIP mode).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HudBomb {
+    /// Bombs left.
+    pub count: u8,
+    /// Where a bomb dropped now lands, normalized screen `(u, v)`.
+    pub impact_uv: Option<[f32; 2]>,
+    /// Its time of fall in seconds.
+    pub fall_s: f32,
+    /// False when it would land before its fuze arms.
+    pub arms: bool,
+    /// Result of the last bomb, for a few seconds.
+    pub result: Option<HudBombResult>,
+}
+
+impl HudBombResult {
+    fn text(self) -> String {
+        match (self.exploded, self.destroyed, self.miss_m) {
+            (false, ..) => "TOO LOW: DUD".to_owned(),
+            (true, 0, Some(m)) => format!("MISS {m:.0} M"),
+            (true, 0, None) => "NO TARGET NEAR".to_owned(),
+            (true, n, Some(m)) => format!("HIT ×{n}  {m:.0} M"),
+            (true, n, None) => format!("HIT ×{n}"),
+        }
+    }
 }
 
 /// Optional navigation steerpoint cue (NAV mode).
@@ -193,6 +252,12 @@ pub struct HudState {
     pub steerpoint: Option<HudSteerpoint>,
     /// AIM-9 seeker and DLZ cue.
     pub aim9: HudAim9Cue,
+    /// Where the gun points in views from outside, normalized screen `(u, v)`.
+    pub gun_cross_uv: Option<[f32; 2]>,
+    /// Gunsight funnel, near end first.
+    pub funnel: [Option<HudFunnelPoint>; FUNNEL_POINTS],
+    /// Bombing cue.
+    pub bomb: HudBomb,
     /// Where the pilot looks, in views from the cockpit.
     pub gaze: Option<HudGaze>,
     /// Marks of mouse steering, while the mouse flies.
@@ -284,6 +349,9 @@ impl Default for HudState {
             target: None,
             steerpoint: None,
             aim9: HudAim9Cue::default(),
+            gun_cross_uv: None,
+            funnel: [None; FUNNEL_POINTS],
+            bomb: HudBomb::default(),
             units: HudUnits::Metric,
             gaze: None,
             steering: None,
@@ -365,8 +433,10 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         _ => (cx, cy, h.roll_rad, 0.0),
     };
 
-    // 1. Boresight gun cross at screen centre.
-    draw_gun_cross(overlay, nx, ny, 3.0 * s, 10.0 * s);
+    // 1. Gun cross. The camera sits beside the gun line, so it is not at the
+    // nose mark.
+    let [gx, gy] = h.gun_cross_uv.map_or([nx, ny], |[u, v]| [u * w, v * ht]);
+    draw_gun_cross(overlay, gx, gy, 3.0 * s, 10.0 * s);
 
     // 2. Flight path marker (velocity vector) shifted by +alpha down, +beta right.
     let (sj, cj) = tilt.sin_cos();
@@ -495,6 +565,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         HudMode::Nav => "NAV".to_owned(),
         HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
         HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
+        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
     };
     hud_text(
         overlay,
@@ -601,16 +672,34 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         overlay.set_opacity(h.brightness);
     } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
-    } else if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
-        hud_text_centre(overlay, cx, wy, warn, HUD_AB, "SHOOT");
+    } else if let Some(cue) = weapon_cue(h) {
+        hud_text_centre(overlay, cx, wy, warn, HUD_AB, cue);
     } else if aoa_deg > 22.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_AB, "AOA LIMIT");
+    }
+
+    if let Some(r) = h.bomb.result {
+        hud_text_centre(overlay, cx, ht * 0.16, body, HUD_GREEN, &r.text());
     }
 
     // 9. External-view cards, which are not part of the HUD.
     overlay.set_opacity(1.0);
     draw_systems_panel(overlay, w, ht, h);
     draw_help_box(overlay, width, height, h);
+}
+
+/// What the HUD tells the pilot about firing now.
+fn weapon_cue(h: &HudState) -> Option<&'static str> {
+    let shoot = match h.mode {
+        HudMode::Nav => false,
+        HudMode::Gun => h.gun_rounds > 0 && h.target.is_some_and(|t| t.gun_hits),
+        HudMode::Aim9 => h.aim9.in_shoot_zone && h.aim9_count > 0,
+        HudMode::Bomb => {
+            let low = h.bomb.count > 0 && h.bomb.fall_s > 0.0 && !h.bomb.arms;
+            return low.then_some("TOO LOW");
+        }
+    };
+    shoot.then_some("SHOOT")
 }
 
 fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool) {
@@ -944,6 +1033,7 @@ pub fn draw_cockpit_hud(
         HudMode::Nav => "NAV".to_owned(),
         HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
         HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
+        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
     };
     let bottom = (ly1 - lh).max(ly0 + 2.0);
     hud_text(
@@ -970,8 +1060,11 @@ pub fn draw_cockpit_hud(
         if h.nz_g > 7.5 { HUD_WARN } else { HUD_GREEN },
         &format!("{:+.1}G", h.nz_g),
     );
-    if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
-        hud_text_centre(overlay, mid_x, bottom - lh, t, HUD_AB, "SHOOT");
+    if let Some(cue) = weapon_cue(h) {
+        hud_text_centre(overlay, mid_x, bottom - lh, t, HUD_AB, cue);
+    }
+    if let Some(r) = h.bomb.result {
+        hud_text_centre(overlay, mid_x, ly0 + 2.0 + lh, t, HUD_GREEN, &r.text());
     }
 
     draw_help_box(overlay, width, height, h);
@@ -1201,28 +1294,7 @@ fn draw_mode_symbology(
             }
         }
         HudMode::Gun => {
-            // F-16 EEGS funnel: two rails tracing a 9.45 m fighter wingspan from 300 m to 1,200 m.
-            let wingspan_m = 9.45_f32;
-            let samples = 14;
-            let mut prev: [Option<[f32; 2]>; 2] = [None, None];
-            for i in 0..samples {
-                let frac = i as f32 / (samples - 1) as f32;
-                let range_m = 300.0 + frac * 900.0;
-                let tof = range_m / 980.0;
-                let drop_rad = (0.5 * 9.81 * tof * tof) / range_m;
-                let half_ang = (wingspan_m * 0.5) / range_m;
-                let dy = (drop_rad + 0.012) * px_per_rad;
-                let dx = half_ang * px_per_rad;
-                for (k, side) in [-1.0_f32, 1.0_f32].into_iter().enumerate() {
-                    let p = [cx + side * dx, cy + dy];
-                    if let Some(q) = prev[k]
-                        && let Some((a, b)) = clip_segment(q, p, bounds)
-                    {
-                        overlay.line(a[0], a[1], b[0], b[1], 2.0, HUD_DIM);
-                    }
-                    prev[k] = Some(p);
-                }
-            }
+            draw_funnel(overlay, w, ht, px_per_rad, bounds, h);
             // LCOS / EEGS ballistic lead pipper on locked target.
             if let Some(tgt) = &h.target
                 && let Some([pu, pv]) = tgt.gun_pipper_uv
@@ -1230,11 +1302,7 @@ fn draw_mode_symbology(
                 let px = pu * w;
                 let py = pv * ht;
                 if inside(px, py) {
-                    let col = if tgt.range_m < 1400.0 {
-                        HUD_AB
-                    } else {
-                        HUD_GREEN
-                    };
+                    let col = if tgt.gun_hits { HUD_AB } else { HUD_GREEN };
                     draw_reticle_ring(overlay, px, py, 11.0, col);
                     overlay.rect(px - 1.5, py - 1.5, 3.0, 3.0, col);
                 }
@@ -1285,6 +1353,94 @@ fn draw_mode_symbology(
                 overlay.rect(dlz_x - 14.0, y_tgt - 2.0, 10.0, 4.0, caret_col);
             }
         }
+        HudMode::Bomb => {
+            let Some([u, v]) = h.bomb.impact_uv.filter(|_| h.bomb.count > 0) else {
+                return;
+            };
+            // Bomb fall line from the flight path marker down to the mark.
+            let from = [cx + h.beta_rad * px_per_rad, cy + h.alpha_rad * px_per_rad];
+            let to = [u * w, v * ht];
+            let col = if h.bomb.arms { HUD_GREEN } else { HUD_AB };
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let len = dx.hypot(dy).max(1.0);
+            let ring = 11.0;
+            if len > 16.0 + ring {
+                let at = |d: f32| [from[0] + dx / len * d, from[1] + dy / len * d];
+                if let Some((a, b)) = clip_segment(at(16.0), at(len - ring), bounds) {
+                    overlay.line(a[0], a[1], b[0], b[1], 2.0, col);
+                    if !inside(to[0], to[1]) {
+                        // The mark is below the glass: a bar across the end.
+                        let (px, py) = (-dy / len * 8.0, dx / len * 8.0);
+                        overlay.line(b[0] - px, b[1] - py, b[0] + px, b[1] + py, 2.0, col);
+                    }
+                }
+            }
+            if inside(to[0], to[1]) {
+                draw_reticle_ring(overlay, to[0], to[1], ring, col);
+                overlay.rect(to[0] - 1.5, to[1] - 1.5, 3.0, 3.0, col);
+                if inside(to[0] + 60.0, to[1] + text_px) {
+                    let fall = format!("{:.0} S", h.bomb.fall_s);
+                    hud_text(
+                        overlay,
+                        to[0] + 18.0,
+                        to[1] - text_px * 0.6,
+                        text_px,
+                        col,
+                        &fall,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The gunsight funnel: two rails a fighter's wingspan apart, along the rounds
+/// that a steady burst would have in the air. Wings that fill it are at the
+/// distance where those rounds are.
+fn draw_funnel(
+    overlay: &mut Overlay,
+    w: f32,
+    ht: f32,
+    px_per_rad: f32,
+    bounds: [f32; 4],
+    h: &HudState,
+) {
+    let mut points = [([0.0_f32; 2], 0.0_f32); FUNNEL_POINTS];
+    let mut n = 0;
+    for p in h.funnel.iter().flatten() {
+        points[n] = ([p.uv[0] * w, p.uv[1] * ht], p.half_span_rad * px_per_rad);
+        n += 1;
+    }
+    if n < 2 {
+        return;
+    }
+    // One direction for the whole funnel, across the line from its near to its
+    // far end, so the rails never cross when a turn reverses. In straight
+    // flight, where the rounds bunch up, it hangs down.
+    const HANG_PX: f32 = 20.0;
+    let (near, far) = (points[0].0, points[n - 1].0);
+    let (dx, dy) = (far[0] - near[0], far[1] - near[1]);
+    // Just after a turn reverses the line folds back on itself and shows
+    // nothing a pilot could use.
+    let step = |w: &[([f32; 2], f32)]| (w[1].0[0] - w[0].0[0]).hypot(w[1].0[1] - w[0].0[1]);
+    let path: f32 = points[..n].windows(2).map(step).sum();
+    if path > 1.4 * dx.hypot(dy) + 12.0 {
+        return;
+    }
+    let dy = dy + if dy < 0.0 { -HANG_PX } else { HANG_PX };
+    let len = dx.hypot(dy);
+    let side = [dy / len, -dx / len];
+    let mut last: Option<[[f32; 2]; 2]> = None;
+    for &(at, half) in &points[..n] {
+        let rails = [-half, half].map(|d| [at[0] + side[0] * d, at[1] + side[1] * d]);
+        if let Some(prev) = last {
+            for (from, to) in prev.into_iter().zip(rails) {
+                if let Some((a, b)) = clip_segment(from, to, bounds) {
+                    overlay.line(a[0], a[1], b[0], b[1], 2.0, HUD_GREEN);
+                }
+            }
+        }
+        last = Some(rails);
     }
 }
 
@@ -1349,7 +1505,7 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         ("B", "Airbrake"),
         ("O/J", "Canopy / tailhook"),
         ("Space", "Gun"),
-        ("Enter", "AIM-9"),
+        ("Enter", "AIM-9 / bomb"),
         ("M", "Weapon"),
         ("X", "Flare"),
         ("Tab", "Target"),
@@ -1376,7 +1532,24 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 
 #[cfg(test)]
 mod tests {
-    use super::HudUnits;
+    use super::*;
+
+    #[test]
+    fn the_weapon_key_skips_bombs_a_jet_does_not_have() {
+        let run = |bombs| {
+            let mut mode = HudMode::Nav;
+            let mut seen = vec![mode];
+            loop {
+                mode = mode.next(bombs);
+                if mode == HudMode::Nav {
+                    return seen;
+                }
+                seen.push(mode);
+            }
+        };
+        assert_eq!(run(false), [HudMode::Nav, HudMode::Gun, HudMode::Aim9]);
+        assert_eq!(run(true).last(), Some(&HudMode::Bomb));
+    }
 
     #[test]
     fn aviation_units_convert() {

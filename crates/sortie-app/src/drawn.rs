@@ -9,6 +9,7 @@
 use glam::DVec3;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::AircraftState;
+use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::CombatAircraft;
 use sortie_sim::gun::Projectile;
 use sortie_sim::missile::{ActiveMissile, Flare};
@@ -42,6 +43,17 @@ impl Blend {
     /// Cannon round position, NED metres.
     pub fn projectile(self, p: &Projectile) -> DVec3 {
         p.prev_pos_ned_m.lerp(p.pos_ned_m, self.0)
+    }
+
+    /// Age at the drawn moment of something `age_s` old at the latest tick.
+    pub fn age_s(self, age_s: f64) -> f64 {
+        (age_s - (1.0 - self.0) * SIM_DT_S).max(0.0)
+    }
+
+    /// Falling bomb's position, NED metres. Like flares, it barely turns
+    /// within a tick.
+    pub fn bomb(self, b: &Bomb) -> DVec3 {
+        b.pos_ned_m - b.vel_ned_mps * ((1.0 - self.0) * SIM_DT_S)
     }
 
     /// Flare position, NED metres. Flares keep no previous position, but

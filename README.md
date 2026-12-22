@@ -36,7 +36,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 |---|---|
 | **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | F-15C and F/A-18C: they have models but no flight data |
 | **Cockpit** with HUD, radar, stores and radar-warning displays | Multiplayer: not started |
-| **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage | AIM-120C and Mk 82: they add weight and drag, but cannot be fired |
+| **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
 | **Two missions** in Lua, a training flight and an intercept, plus free flight | A campaign, and more maps |
 | **Hangar** with four loadouts and moving parts | Ready-made downloads: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -163,7 +163,7 @@ Press `H` in flight for key hints. `R` starts again in the air and `T` on the ru
 | Key | Action | Key | Action |
 |---|---|---|---|
 | `W` `S` | Nose down, nose up | `Space` | Fire the cannon |
-| `A` `D` | Roll left, right | `Enter` | Launch a missile |
+| `A` `D` | Roll left, right | `Enter` | Launch a missile, or drop a bomb in `CCIP` (`M`) |
 | `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |

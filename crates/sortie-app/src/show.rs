@@ -625,6 +625,7 @@ impl Show {
             hud: None,
             effects: self.effects(beat, eye, stage.tier),
             ui_overlay: None,
+            ordnance: sortie_render::scene::Ordnance::default(),
             studio: None,
             time_s: (beat * BEAT_S) as f32,
         }

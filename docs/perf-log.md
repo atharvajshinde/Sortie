@@ -581,3 +581,13 @@ IPv4 and UDP headers.
   is behind, so that is not reached.
 - `sortie-server` with 24 AI pilots and no players: 0.9% of one core, longest tick 0.1 ms, on the development PC. **Not
   measured:** a Raspberry Pi, and real links outside this machine.
+
+## Gun, bombs and the bombing range (2026-12-22)
+
+llvmpipe, Potato, 1280x720, free camera 260 m from the centre of the range with the whole range in view:
+
+| Draw calls | Triangles | Textures |
+|---|---|---|
+| 57 (limit 150) | 109,923 (limit 150,000) | 81.5 MB (limit 128 MB) |
+
+The range joins the airbase's batch. A falling bomb is one draw call. No timing on real hardware was taken.

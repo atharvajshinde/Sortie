@@ -111,13 +111,14 @@ pub struct BombImpact {
 
 /// Fraction of the segment `a -> b` at which it meets the ground, if `b` is
 /// below it.
-fn ground_crossing<F>(a: DVec3, b: DVec3, ground_height_m: &F) -> Option<f64>
+pub(crate) fn ground_crossing<F>(a: DVec3, b: DVec3, ground_height_m: &F) -> Option<f64>
 where
     F: Fn(f64, f64) -> f64,
 {
     let above = |p: DVec3| -p.z - ground_height_m(p.y, -p.x);
-    let (ha, hb) = (above(a), above(b));
+    let hb = above(b);
     (hb <= 0.0).then(|| {
+        let ha = above(a);
         if ha > hb {
             (ha / (ha - hb)).clamp(0.0, 1.0)
         } else {

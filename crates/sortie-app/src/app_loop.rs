@@ -196,6 +196,9 @@ fn open_game(
         if opts.dogfight_demo {
             game.setup_dogfight_demo();
         }
+        if opts.bomb_demo {
+            game.setup_bomb_demo();
+        }
         game.place_free_camera(opts.view.is_some().then(|| start_camera(opts)));
     }
     if let Some(p) = page {

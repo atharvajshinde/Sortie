@@ -833,6 +833,7 @@ impl<T: Transport> Server<T> {
                     fire_gun: gun,
                     fire_missile: missile,
                     deploy_flare: flare,
+                    drop_bomb: None,
                     locked_target_id: Some(u32::from(cmd.lock)).filter(|id| *id != 0),
                 },
                 view_lag_ticks: cmd.view_lag_ticks(),

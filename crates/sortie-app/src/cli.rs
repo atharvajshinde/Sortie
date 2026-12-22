@@ -61,6 +61,8 @@ pub struct Options {
     pub dogfight_demo: bool,
     /// Where the aim circle starts, degrees right of and above the nose.
     pub aim: Option<[f64; 2]>,
+    /// The jet dives at the bombing range and drops its bombs.
+    pub bomb_demo: bool,
     /// Folder for a picture of every frame.
     pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
@@ -104,6 +106,7 @@ impl Default for Options {
             combat_demo: false,
             dogfight_demo: false,
             aim: None,
+            bomb_demo: false,
             record: None,
             show_beat: None,
             render_scale: None,
@@ -120,6 +123,7 @@ impl Options {
             || self.free_fly
             || self.combat_demo
             || self.dogfight_demo
+            || self.bomb_demo
             || self.mission.is_some()
             || self.camera.is_some()
             || self.frames.is_some()
@@ -168,10 +172,11 @@ Options:
   --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
-                               (only the AIM-9Ms can be fired so far)
+                               (the AIM-120Cs cannot be fired yet)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
+  --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -190,7 +195,7 @@ Default flight keys (F2 in the game changes them):
   G                Landing gear               B                   Airbrake
   O                Canopy (on the ground)     J                   Tailhook
   K                Wheel brakes               F                   FLCS normal / direct law
-  Space            Fire gun                   Enter               Launch missile
+  Space            Fire gun                   Enter               Launch missile / drop bomb
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare                 Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
@@ -348,6 +353,7 @@ where
             "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,
+            "--bomb-demo" => opts.bomb_demo = true,
             "--record" => opts.record = Some(PathBuf::from(value("--record")?)),
             "--show-beat" => {
                 let v = value("--show-beat")?;

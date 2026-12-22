@@ -468,9 +468,6 @@ Design in `docs/reference-notes/network.md`.
   with a 20 minute limit. Speed is plain resampling, so pitch follows it. Ogg Vorbis is left out because
   `lewton` needs the BSD-3-Clause `ogg` crate, which `deny.toml` does not allow. WAV samples are converted
   in Rust: `sdl2` 0.39 declares `SDL_AudioCVT` as packed, which is wrong for MSVC and crashes there.
-- **D-170: A Macarena item on the main menu.** Requested by the project owner. It appears only when the user's
-  music folder has a track with that name, so the repository holds nothing of the song. While it plays, the
-  jet behind the start menu rocks and rolls with the song position; only the drawing moves, not the simulation.
 - **D-173: The afterburner is a ray-marched volume drawn after the sky.** It writes no depth, so drawn before the
   sky it was painted over wherever sky lay behind it. One bounding cylinder per engine, 6, 14 or 28 steps on
   Potato, Medium and High. Shock-cell spacing, length and colours are artistic, not measured.
@@ -623,7 +620,7 @@ Design in `docs/reference-notes/network.md`.
 - **D-304: The game opens with an airshow set to a song the player supplies.** Requested by the project owner. Four
   jets fly 64 beats (51 s at 75.2 BPM) over the home airfield at dusk. Poses, camera, smoke and flares are functions
   of the song position, so it follows pauses and speed changes; it is choreography, not simulation. The bank
-  comes from the lift each path needs, so turns, barrel rolls and crossings look flown. "Airshow" in the hangar plays it again, which replaces the menu item of D-170. `--show-beat` draws one beat for screenshots.
+  comes from the lift each path needs, so turns, barrel rolls and crossings look flown. "Airshow" in the hangar plays it again. The jet behind the menus no longer dances to the song (D-170, withdrawn at the owner's request). `--show-beat` draws one beat for screenshots.
 - **D-305: Sortie does not start without that song.** Requested by the project owner. The recording cannot be shipped
   (D-169), so a page names it and its folder, and the game goes on once the file is there. Runs with `--frames`,
   `--bench` or `--show-beat` do not need it, so tests and CI work without it. Without a sound device the show runs
@@ -744,6 +741,20 @@ Design in `docs/reference-notes/network.md`. These are the places where the code
 - **D-406: One reliable channel each way, no fragmentation.** The longest message, a full score board, fits a packet.
 - **D-407: Everybody starts in the air**, 1,800 m above the ground, away from enemies and facing the fight. Bombs,
   loadouts and runway starts are not part of online games yet.
+
+## Gun and bombs (2026-12-22)
+
+- **D-450: The gunsight flies the real round.** Lead and pipper use the round's own drag, gravity and muzzle
+  (`sensors.rs`), where a rough formula missed by up to 18 m at 800 m and 54 m at 1,200 m. In 36 steady cases at 400 to
+  1,200 m a perfectly aimed round now passes within 0.61 m. The mark shows where a round fired now goes: put it on the target.
+- **D-451: The funnel is made of imagined rounds** fired all the time, so it bends with the turn and needs no radar lock.
+  It is hidden while a turn reverses, when it folds back on itself.
+- **D-452: Enemies use the same lead, but not the target's turn, and fire short bursts.** In the test they hit with about
+  4% of rounds against a straight flyer, 2% in a gentle turn and 0.2% in a hard one. Wander and burst length are tuned by feel.
+- **D-453: `Enter` drops a Mk 82 when `CCIP` is selected with `M`.** No new key. Bombs need master arm and wheels off the
+  ground, and leave from their own rack positions with their weight and drag. This ends D-291 for the Mk 82.
+- **D-454: Every map has a bombing range 6 to 9 km from its airbase**, on the flattest dry ground found at load, so no map
+  file changes. Target strength and blast reach are estimates. It is drawn in the airbase's batch: no extra draw call.
 
 ## Dependencies
 

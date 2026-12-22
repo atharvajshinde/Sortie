@@ -526,15 +526,17 @@ fn load_rows(d: &MenuData<'_>) -> Vec<Row> {
             format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),
         ),
     ];
-    // These have weight and drag, but the jet has no way to release them yet.
-    let inert: Vec<String> = [(StoreKind::Aim120c, "AIM-120C"), (StoreKind::Mk82, "Mk 82")]
-        .into_iter()
-        .map(|(kind, name)| (hung.count(kind), name))
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, name)| format!("{n} × {name}"))
-        .collect();
-    if !inert.is_empty() {
-        rows.push(warning("Cannot be fired yet", inert.join(", ")));
+    let bombs = hung.count(StoreKind::Mk82);
+    if bombs > 0 {
+        rows.push(fact("Bombs", format!("{bombs} × Mk 82")));
+    }
+    // These have weight and drag, but the jet has no way to fire them yet.
+    let inert = hung.count(StoreKind::Aim120c);
+    if inert > 0 {
+        rows.push(warning(
+            "Cannot be fired yet",
+            format!("{inert} × AIM-120C"),
+        ));
     }
     rows.extend([
         fact("Flares", format!("{}", START_FLARES)),

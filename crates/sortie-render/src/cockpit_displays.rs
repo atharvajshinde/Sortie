@@ -239,7 +239,9 @@ fn radar_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
 /// Stores page: what is loaded, what is selected, armed or safe.
 fn stores_page(c: &mut Canvas, a: &AvionicsState) {
     let s = &a.stores;
-    button_labels(c, ["A-A", "", "", "", "INV"], ["", "", "", "SMS", ""], 3);
+    let bomb = s.selected == SelectedWeapon::Bomb;
+    let mode = if bomb { "A-G" } else { "A-A" };
+    button_labels(c, [mode, "", "", "", "INV"], ["", "", "", "SMS", ""], 3);
     // Planform with the nine stations.
     let wing = [
         (128.0, 44.0),
@@ -287,6 +289,13 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
         s.selected == SelectedWeapon::Gun,
         &format!("GUN {}", s.gun_rounds),
     );
+    if bomb || s.bombs > 0 {
+        row(c, 228.0, bomb, &format!("{} MK82", s.bombs));
+        for i in 0..s.bombs.min(2) {
+            let x = 124.0 + 8.0 * f32::from(i);
+            c.line(x, 132.0, x, 146.0, 3.0, if bomb { WHITE } else { GREEN });
+        }
+    }
     c.text(148.0, 176.0, 11.0, GREEN, &format!("FLR {:3}", s.flares));
     c.text(148.0, 202.0, 11.0, GREEN, &format!("CHF {:3}", s.chaff));
     let (text, col) = match (s.master_arm, aim9 && s.seeker_lock) {
