@@ -630,7 +630,7 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
         fact("Without afterburner", kn(s.engine.mil_thrust_sl_n)),
         fact("With afterburner", kn(s.engine.ab_thrust_sl_n)),
         heading("Limits"),
-        fact("Load", format!("{:.0} g", s.limits.max_g_pos)),
+        fact("Load", format!("{} g", s.limits.max_g_pos)),
         fact("Top speed", format!("Mach {:.2}", s.limits.mach_limit)),
     ]
 }
