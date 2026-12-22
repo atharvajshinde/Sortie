@@ -581,7 +581,12 @@ mod tests {
                 throttle: 0.8,
                 ..ControlInputs::default()
             };
-            fly(&spec, &mut st, 35.0, free, |_| {});
+            // Hands off, they come out in a dive: look before the ground does.
+            let mut lowest = f64::INFINITY;
+            fly(&spec, &mut st, 28.0, free, |s| {
+                lowest = lowest.min(-s.pos_ned_m.z);
+            });
+            assert!(lowest > 100.0, "{} hit the ground", spec.id);
             assert!(
                 st.alpha_rad.to_degrees().abs() < 20.0 && st.omega_body_rad_s.length() < 0.3,
                 "{} still out of control: alpha {:.1}",
