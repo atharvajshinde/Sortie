@@ -18,6 +18,7 @@ use crate::missile::{
     ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
     evaluate_seeker, step_flares, step_missiles,
 };
+use crate::remote::{PoseHistory, Remote};
 use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
 };
@@ -65,6 +66,10 @@ pub struct CombatAircraft {
     next_rail_side: f64,
     /// Time elapsed since destruction (for visual falling wreckage before removal).
     pub destroyed_age_s: f64,
+    /// Control from another machine.
+    pub remote: Remote,
+    /// Recent poses, kept while other machines take part.
+    pub history: PoseHistory,
 }
 
 impl CombatAircraft {
@@ -178,6 +183,9 @@ pub struct CombatWorld {
     pub explosions: Vec<ActiveExplosion>,
     /// Simulation clock in seconds.
     pub sim_time_s: f64,
+    /// Another machine decides about damage, missiles and flares; this world
+    /// only flies the player's aircraft and shows the rest.
+    pub follower: bool,
     /// Total enemy kills scored by the player.
     pub player_kills: u32,
     /// Total hits landed by the player.
@@ -187,6 +195,8 @@ pub struct CombatWorld {
     next_proj_id: u64,
     next_missile_id: u64,
     next_flare_id: u64,
+    /// Set once another machine takes part.
+    keeps_history: bool,
     rng: SplitMix64,
 }
 
@@ -219,6 +229,8 @@ impl CombatWorld {
             last_inputs: ControlInputs::default(),
             next_rail_side: 1.0,
             destroyed_age_s: 0.0,
+            remote: Remote::None,
+            history: PoseHistory::default(),
         };
         Self {
             spec,
@@ -231,12 +243,14 @@ impl CombatWorld {
             flares: Vec::with_capacity(32),
             explosions: Vec::with_capacity(16),
             sim_time_s: 0.0,
+            follower: false,
             player_kills: 0,
             player_hits: 0,
             next_aircraft_id: 2,
             next_proj_id: 1,
             next_missile_id: 1,
             next_flare_id: 1,
+            keeps_history: false,
             rng: SplitMix64::new(seed),
         }
     }
@@ -276,7 +290,34 @@ impl CombatWorld {
             last_inputs: ControlInputs::default(),
             next_rail_side: 1.0,
             destroyed_age_s: 0.0,
+            remote: Remote::None,
+            history: PoseHistory::default(),
         });
+        id
+    }
+
+    /// A world for a server: it starts empty and has no local player, so
+    /// [`CombatWorld::player`] and what builds on it must not be used.
+    pub fn without_player(spec: AircraftSpec, seed: u64) -> Self {
+        let start = AircraftState::airborne(&spec, DVec3::ZERO, 0.0, 200.0, 0.5, 0.75);
+        let mut world = Self::new(spec, start, seed);
+        world.aircraft.clear();
+        world
+    }
+
+    /// Adds an aircraft that follows its [`Remote`], and returns its id.
+    pub fn spawn_remote(
+        &mut self,
+        callsign: impl Into<String>,
+        friendly: bool,
+        state: AircraftState,
+        remote: Remote,
+    ) -> u32 {
+        let id = self.spawn_ai(callsign, friendly, state, state.pos_ned_m);
+        if let Some(ac) = self.aircraft.last_mut() {
+            ac.ai = None;
+            ac.remote = remote;
+        }
         id
     }
 
@@ -431,6 +472,16 @@ impl CombatWorld {
             let is_player = self.aircraft[idx].is_player;
             let alive = self.aircraft[idx].is_alive();
 
+            if let Remote::Puppet(p) = self.aircraft[idx].remote {
+                self.aircraft[idx].state = p.next;
+                if alive {
+                    fire_orders.push((idx, p.firing, false, false, None));
+                } else {
+                    self.aircraft[idx].destroyed_age_s += dt_s;
+                }
+                continue;
+            }
+
             if !alive {
                 self.aircraft[idx].destroyed_age_s += dt_s;
                 // Wreckage continues tumbling ballistically until ground impact.
@@ -451,34 +502,38 @@ impl CombatWorld {
                 continue;
             }
 
-            if is_player {
-                self.aircraft[idx].last_inputs = *player_inputs;
+            let human = match self.aircraft[idx].remote {
+                Remote::Pilot(p) => Some((p.inputs, p.cmds)),
+                _ => is_player.then_some((*player_inputs, *player_cmds)),
+            };
+            if let Some((inputs, cmds)) = human {
+                self.aircraft[idx].last_inputs = inputs;
                 step_aircraft(
                     &self.spec,
                     &mut self.aircraft[idx].state,
-                    player_inputs,
+                    &inputs,
                     DVec3::ZERO,
                     ground_height_m,
                     dt_s,
                 );
                 let seeker = evaluate_seeker(
                     &self.aim9_spec,
-                    PLAYER_ID,
+                    ac_id,
                     self.aircraft[idx].state.pos_ned_m,
                     self.aircraft[idx].state.vel_ned_mps,
                     self.aircraft[idx].state.att,
-                    player_cmds.locked_target_id,
+                    cmds.locked_target_id,
                     &ir_pre,
-                    player_cmds.master_arm,
+                    cmds.master_arm,
                     self.aircraft[idx].aim9_count,
                     ground_height_m,
                 );
                 // Honest IR guidance: AIM-9 only tracks a target actually locked by its IR seeker.
                 fire_orders.push((
                     idx,
-                    player_cmds.master_arm && player_cmds.fire_gun,
-                    player_cmds.master_arm && player_cmds.fire_missile,
-                    player_cmds.deploy_flare,
+                    cmds.master_arm && cmds.fire_gun,
+                    cmds.master_arm && cmds.fire_missile,
+                    cmds.deploy_flare,
                     seeker.locked_target_id,
                 ));
             } else {
@@ -615,7 +670,7 @@ impl CombatWorld {
             if ac.is_player && emitted > 0 {
                 events.player_gun_fired = true;
             }
-            if fire_missile && ac.aim9_count > 0 {
+            if fire_missile && !self.follower && ac.aim9_count > 0 {
                 ac.aim9_count -= 1;
                 let rail_side = ac.next_rail_side;
                 ac.next_rail_side = -ac.next_rail_side;
@@ -635,7 +690,7 @@ impl CombatWorld {
                     events.player_missile_launched = true;
                 }
             }
-            if deploy_flare && ac.flares_left > 0 {
+            if deploy_flare && !self.follower && ac.flares_left > 0 {
                 ac.flares_left -= 1;
                 self.flares.push(Flare::dispense(
                     self.next_flare_id,
@@ -653,26 +708,23 @@ impl CombatWorld {
         }
 
         // Step projectiles and resolve swept hits against all live aircraft.
-        let hit_targets: Vec<HitTarget<'_>> = self
+        self.keeps_history |= self
             .aircraft
             .iter()
-            .filter(|a| a.is_alive())
-            .map(|a| HitTarget {
-                id: a.id,
-                pose_start: a.prev_pose,
-                pose_end: a.pose(),
-                bounding_radius_m: 11.0,
-                volumes: &self.hit_volumes,
-            })
-            .collect();
-        let gun_hits = step_projectiles(
-            &self.gun_spec,
-            &mut self.projectiles,
-            &hit_targets,
-            DVec3::ZERO,
-            ground_height_m,
-            dt_s,
-        );
+            .any(|a| !matches!(a.remote, Remote::None));
+        if self.keeps_history {
+            for ac in &mut self.aircraft {
+                let pose = ac.pose();
+                ac.history.push(pose);
+            }
+        }
+        let gun_hits = self.step_shells(ground_height_m, dt_s);
+        if self.follower {
+            events.gun_hits = gun_hits;
+            step_flares(&mut self.flares, ground_height_m, dt_s);
+            self.age_explosions(dt_s);
+            return events;
+        }
         for hit in &gun_hits {
             if hit.shooter_id == PLAYER_ID {
                 self.player_hits += 1;
@@ -757,13 +809,88 @@ impl CombatWorld {
             }
         }
 
-        // Age visual explosion records.
+        self.age_explosions(dt_s);
+        events
+    }
+
+    /// Ages visual explosion records.
+    fn age_explosions(&mut self, dt_s: f64) {
         for e in &mut self.explosions {
             e.age_s += dt_s;
         }
         self.explosions.retain(|e| e.age_s < e.duration_s);
+    }
 
-        events
+    /// Moves every shell and finds what it hits. Shells of a pilot on another
+    /// machine meet the other aircraft where that pilot sees them.
+    fn step_shells<F>(&mut self, ground_height_m: &F, dt_s: f64) -> Vec<ProjectileHit>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let lags: Vec<(u32, f64)> = self
+            .aircraft
+            .iter()
+            .filter_map(|a| match a.remote {
+                Remote::Pilot(p) if p.view_lag_ticks > 0.0 => Some((a.id, p.view_lag_ticks)),
+                _ => None,
+            })
+            .collect();
+        let mut rest = std::mem::take(&mut self.projectiles);
+        let mut hits = Vec::new();
+        for (shooter, lag) in lags {
+            if !rest.iter().any(|p| p.shooter_id == shooter) {
+                continue;
+            }
+            let (mut own, others): (Vec<_>, Vec<_>) =
+                rest.into_iter().partition(|p| p.shooter_id == shooter);
+            rest = others;
+            let targets = self.hit_targets(lag);
+            hits.extend(step_projectiles(
+                &self.gun_spec,
+                &mut own,
+                &targets,
+                DVec3::ZERO,
+                ground_height_m,
+                dt_s,
+            ));
+            self.projectiles.append(&mut own);
+        }
+        let targets = self.hit_targets(0.0);
+        hits.extend(step_projectiles(
+            &self.gun_spec,
+            &mut rest,
+            &targets,
+            DVec3::ZERO,
+            ground_height_m,
+            dt_s,
+        ));
+        self.projectiles.append(&mut rest);
+        hits
+    }
+
+    /// Live aircraft as shells meet them, `lag_ticks` in the past.
+    fn hit_targets(&self, lag_ticks: f64) -> Vec<HitTarget<'_>> {
+        self.aircraft
+            .iter()
+            .filter(|a| a.is_alive())
+            .filter_map(|a| {
+                let (pose_start, pose_end) = if lag_ticks > 0.0 {
+                    (
+                        a.history.before(lag_ticks + 1.0)?,
+                        a.history.before(lag_ticks)?,
+                    )
+                } else {
+                    (a.prev_pose, a.pose())
+                };
+                Some(HitTarget {
+                    id: a.id,
+                    pose_start,
+                    pose_end,
+                    bounding_radius_m: 11.0,
+                    volumes: &self.hit_volumes,
+                })
+            })
+            .collect()
     }
 
     fn record_explosion(&mut self, exp: ExplosionEvent, events: &mut CombatTickEvents) {

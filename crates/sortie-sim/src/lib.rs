@@ -29,6 +29,7 @@ pub mod gear;
 pub mod gun;
 pub mod missile;
 pub mod propulsion;
+pub mod remote;
 pub mod sensors;
 pub mod stores;
 pub mod table;
