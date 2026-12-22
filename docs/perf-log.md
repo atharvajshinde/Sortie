@@ -546,3 +546,13 @@ textures. With the full jet model the third part drew 186,679 triangles, so Pota
 | 35.75, crossing | 55 | 124,481 | 76.1 |
 | 40.3, opposite rolls | 50 | 122,419 | 76.1 |
 | 45, third turn | 49 | 120,343 | 76.1 |
+
+## The pilot's body, 2026-12-22
+
+Potato, 1280x720, llvmpipe. Counts only: frame times were not compared, because the processor was shared. Limits: 150
+draws, 150,000 triangles, 128 MB of textures.
+
+| View | Draws without | Draws with | Triangles without | Triangles with | Textures MB |
+|---|---|---|---|---|---|
+| runway cockpit | 85 | 86 | 132,740 | 137,988 | 81.5 |
+| Mission 02, on the runway | 89 | 90 | 134,028 | 139,276 | 81.5 |

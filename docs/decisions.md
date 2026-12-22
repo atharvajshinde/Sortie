@@ -644,6 +644,28 @@ Design in `docs/reference-notes/network.md`.
 - **Known:** Potato still has no canopy glass; its cockpit model has none. The F-15C and F/A-18C cockpit models have none
   on any quality.
 
+## The pilot (2026-12-22)
+
+- **D-320: The player has a body in the F-16C cockpit**, made by `tools/blender/pilot_f16c.py`: torso, legs, arms and
+  gloved hands. The hands start from the MakeHuman base mesh (CC0). High has 34,930 triangles, Low 5,248. Eleven joints
+  move it in the vertex shader (`pilot.vert`), at two joints for each vertex, in one draw. Hands follow the stick and
+  throttle, and the left hand works the gear lever. Body sizes and colours are estimates.
+- **D-321: The body has no head or helmet.** The helmet's shadow covered the airspeed, altitude and attitude dials when
+  the sun was behind. Readable dials matter more.
+- **D-322: The head looks by itself** (`pilot/attention.rs`): at missiles, bandits, warnings, turns, the runway and the
+  instruments, each with its own switch. The player's own look always comes first. Default: in fights only.
+- **D-323: The mouse moves the head by a distance, not a speed.** It used to go through the look axes as a rate, about
+  0.8 degrees for 100 pixels at 60 fps and different at other frame rates. Now 100 pixels are 12 degrees at any frame
+  rate, in free look only, with the pointer held in the window. A tap of `C` keeps free look on.
+- **D-324: A steered head has weight.** It follows the mouse within 0.2 s without swinging past, gets stiff beyond 95
+  degrees and leans up to 2.5 degrees into a turn. All amounts are set by eye, not measured.
+- **D-325: Free look also works in padlock**, and letting go returns to the target. Padlock without a target looks like
+  the cockpit, so a mouse that did nothing there looked like a fault.
+- **D-326: Flights start in the cockpit**, no longer in the chase view.
+- **D-327: The pilot's head seen from outside is cut from the jet's mesh when it loads**, by distance from the helmet's
+  centre, and turns with the player's head. The baked jets stay as they are.
+- **Known:** the F-15C and F/A-18C cockpits have no body.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
