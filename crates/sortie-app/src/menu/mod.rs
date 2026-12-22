@@ -94,6 +94,8 @@ enum Act {
     Do(Command),
     /// Change the map shown on the Fly pages.
     Map,
+    /// Change the jet.
+    Aircraft,
     /// Change what hangs on the jet.
     Loadout,
     Set(Field),
@@ -581,6 +583,13 @@ impl Menu {
             Act::Map if !d.maps.is_empty() => {
                 let n = d.maps.len() as i16;
                 self.map = (self.map as i16 + step).rem_euclid(n) as usize;
+            }
+            Act::Aircraft => {
+                let all = crate::jets::JETS;
+                let now = &d.settings.aircraft;
+                let i = all.iter().position(|j| j == now).unwrap_or(0) as i16;
+                let next = (i + step).rem_euclid(all.len() as i16) as usize;
+                d.settings.aircraft = all[next].to_owned();
             }
             Act::Loadout => {
                 let all = &d.stores.loadouts;

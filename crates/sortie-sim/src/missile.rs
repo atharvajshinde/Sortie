@@ -421,7 +421,8 @@ pub struct ActiveMissile {
 }
 
 impl ActiveMissile {
-    /// Launches a new AIM-9 from a wingtip rail (`side = -1` left, `+1` right).
+    /// Launches a new AIM-9 from a rail `rail_right_m` to the right of the
+    /// middle of the jet; to the left if negative.
     #[allow(clippy::too_many_arguments)]
     pub fn launch(
         id: u64,
@@ -430,10 +431,10 @@ impl ActiveMissile {
         shooter_pos_ned: DVec3,
         shooter_vel_ned: DVec3,
         shooter_att: DQuat,
-        wing_side: f64,
+        rail_right_m: f64,
         seed: u64,
     ) -> Self {
-        let rail_body = DVec3::new(-0.5, 4.7 * wing_side, 0.25);
+        let rail_body = DVec3::new(-0.5, rail_right_m, 0.25);
         let pos = shooter_pos_ned + shooter_att * rail_body;
         let rail_kick = shooter_att * DVec3::new(18.0, 0.0, 1.5);
         Self {

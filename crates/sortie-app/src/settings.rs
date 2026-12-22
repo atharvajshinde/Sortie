@@ -289,6 +289,8 @@ pub struct Settings {
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
     pub last_flight: Option<LastFlight>,
+    /// Folder name of the jet, one of [`crate::jets::JETS`].
+    pub aircraft: String,
     /// Loadout id from the aircraft's `stores.ron`.
     pub loadout: String,
 }
@@ -314,6 +316,7 @@ impl Default for Settings {
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
             last_flight: None,
+            aircraft: crate::jets::DEFAULT_JET.to_owned(),
             loadout: "dogfight".to_owned(),
         }
     }

@@ -618,6 +618,10 @@ pub(crate) fn upload_primitive(
     })
 }
 
+/// Half the width searched for a nozzle, metres: any wider and the tail booms
+/// of the F-15C, which reach further back, pull the flame off its nozzle.
+const NOZZLE_HALF_WIDTH_M: f32 = 0.65;
+
 /// Computes actual nozzle exit coordinates from aft `fuselage` mesh vertices
 /// around each `nozzle_center_*` X axis, tucked 0.12 m inside the nozzle throat.
 fn resolve_nozzle_exit_anchors(model: &ModelAsset, raw_anchors: &[Vec3]) -> Vec<Vec3> {
@@ -643,7 +647,7 @@ fn resolve_nozzle_exit_anchors(model: &ModelAsset, raw_anchors: &[Vec3]) -> Vec<
         .map(|&anchor| {
             let mut min_z = f32::INFINITY;
             for &p in &all_aft {
-                if (p.x - anchor.x).abs() <= 0.75 {
+                if (p.x - anchor.x).abs() <= NOZZLE_HALF_WIDTH_M {
                     min_z = min_z.min(p.z);
                 }
             }
@@ -655,7 +659,7 @@ fn resolve_nozzle_exit_anchors(model: &ModelAsset, raw_anchors: &[Vec3]) -> Vec<
             let mut min_y = f32::INFINITY;
             let mut max_y = f32::NEG_INFINITY;
             for &p in &all_aft {
-                if (p.x - anchor.x).abs() <= 0.75 && p.z <= min_z + 0.15 {
+                if (p.x - anchor.x).abs() <= NOZZLE_HALF_WIDTH_M && p.z <= min_z + 0.15 {
                     min_x = min_x.min(p.x);
                     max_x = max_x.max(p.x);
                     min_y = min_y.min(p.y);
@@ -1086,42 +1090,46 @@ impl AircraftPass {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
 
-        if use_potato {
-            let p = potato;
-            p.program.bind();
-            p.program
-                .set_mat4(&p.u_view_proj, &view_proj.to_cols_array());
-            p.program.set_i32(&p.u_base_tex, 0);
-            p.program.set_f32(&p.u_emissive_mode, 0.0);
-            p.program.set_vec3(&p.u_emissive_tint, [0.0, 0.0, 0.0]);
-            p.atmo.apply(&p.program, view, palette, ground_linear);
-        } else {
-            pbr.program.bind();
-            pbr.program
-                .set_mat4(&pbr.u_view_proj, &view_proj.to_cols_array());
-            pbr.program.set_i32(&pbr.u_base_tex, 0);
-            pbr.program.set_i32(&pbr.u_orm_tex, 1);
-            pbr.program.set_i32(&pbr.u_sky_cube, 2);
-            pbr.program.set_f32(&pbr.u_env_strength, env_strength);
-            pbr.program.set_f32(&pbr.u_emissive_mode, 0.0);
-            pbr.program.set_vec3(&pbr.u_emissive_tint, [0.0, 0.0, 0.0]);
-            pbr.atmo.apply(&pbr.program, view, palette, ground_linear);
-            sky_cube.bind(2)?;
-            if tier == QualityTier::High {
-                pbr.program.set_vec4(&pbr.u_glass_uv, NO_RECT);
-                pbr.program.set_vec4(&pbr.u_nozzle_uv, NO_RECT);
-                pbr.program.set_i32(&pbr.u_normal_tex, 4);
-                pbr.program.set_i32(&pbr.u_shadow_tex, 3);
-                if let Some((target, frame)) = self_shadow {
-                    target.bind_texture(3)?;
-                    // Clip space to texture space.
-                    let to_uv = Mat4::from_translation(Vec3::splat(0.5))
-                        * Mat4::from_scale(Vec3::splat(0.5));
-                    pbr.program
-                        .set_mat4(&pbr.u_shadow_matrix, &(to_uv * frame.light).to_cols_array());
+        let prepare = |pbr: &PbrProgram, potato: &PotatoProgram| -> Result<(), GlError> {
+            if use_potato {
+                let p = potato;
+                p.program.bind();
+                p.program
+                    .set_mat4(&p.u_view_proj, &view_proj.to_cols_array());
+                p.program.set_i32(&p.u_base_tex, 0);
+                p.program.set_f32(&p.u_emissive_mode, 0.0);
+                p.program.set_vec3(&p.u_emissive_tint, [0.0, 0.0, 0.0]);
+                p.atmo.apply(&p.program, view, palette, ground_linear);
+            } else {
+                pbr.program.bind();
+                pbr.program
+                    .set_mat4(&pbr.u_view_proj, &view_proj.to_cols_array());
+                pbr.program.set_i32(&pbr.u_base_tex, 0);
+                pbr.program.set_i32(&pbr.u_orm_tex, 1);
+                pbr.program.set_i32(&pbr.u_sky_cube, 2);
+                pbr.program.set_f32(&pbr.u_env_strength, env_strength);
+                pbr.program.set_f32(&pbr.u_emissive_mode, 0.0);
+                pbr.program.set_vec3(&pbr.u_emissive_tint, [0.0, 0.0, 0.0]);
+                pbr.atmo.apply(&pbr.program, view, palette, ground_linear);
+                sky_cube.bind(2)?;
+                if tier == QualityTier::High {
+                    pbr.program.set_vec4(&pbr.u_glass_uv, NO_RECT);
+                    pbr.program.set_vec4(&pbr.u_nozzle_uv, NO_RECT);
+                    pbr.program.set_i32(&pbr.u_normal_tex, 4);
+                    pbr.program.set_i32(&pbr.u_shadow_tex, 3);
+                    if let Some((target, frame)) = self_shadow {
+                        target.bind_texture(3)?;
+                        // Clip space to texture space.
+                        let to_uv = Mat4::from_translation(Vec3::splat(0.5))
+                            * Mat4::from_scale(Vec3::splat(0.5));
+                        pbr.program
+                            .set_mat4(&pbr.u_shadow_matrix, &(to_uv * frame.light).to_cols_array());
+                    }
                 }
             }
-        }
+            Ok(())
+        };
+        prepare(pbr, potato)?;
 
         for (i, inst) in instances.iter().enumerate() {
             let dist = inst.position_rel_m.length();
@@ -1168,32 +1176,7 @@ impl AircraftPass {
                     mat,
                     &aircraft.images,
                 )?;
-                if let Some(stores) = &aircraft.stores
-                    && let Some((mesh, rows, mat)) = stores.visible(&inst.anim, lod_idx)
-                {
-                    if use_potato {
-                        potato.program.set_vec4_array(&potato.u_bones, &rows);
-                    } else {
-                        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
-                    }
-                    if tier == QualityTier::High
-                        && let Some(tex) = mat
-                            .and_then(|m| m.normal_tex)
-                            .and_then(|i| stores.images.get(i))
-                    {
-                        tex.bind(4)?;
-                    }
-                    draw_with_material(
-                        gl,
-                        use_potato,
-                        pbr,
-                        potato,
-                        (&mesh.vao, mesh.index_count),
-                        inst_mat,
-                        mat,
-                        &stores.images,
-                    )?;
-                }
+                draw_stores(gl, aircraft, inst, lod_idx, tier, pbr, potato, inst_mat)?;
                 continue;
             }
 
@@ -1221,6 +1204,38 @@ impl AircraftPass {
                     mat,
                     &aircraft.images,
                 )?;
+            }
+        }
+
+        // Stores are always jointed, so on a plain model they need the other
+        // program, in a pass of their own.
+        let hung = |inst: &AircraftInstance, lod: usize| {
+            let stores = aircraft.stores.as_ref();
+            stores.is_some_and(|s| s.visible(&inst.anim, lod).is_some())
+        };
+        let lod_of = |i: usize, inst: &AircraftInstance| {
+            let kept = self.lod_memory.get(i).copied().unwrap_or(0);
+            inst.forced_lod.unwrap_or(kept)
+        };
+        if !hinged
+            && instances
+                .iter()
+                .enumerate()
+                .any(|(i, inst)| hung(inst, lod_of(i, inst)))
+        {
+            let pbr = if tier == QualityTier::High {
+                &self.rig_high
+            } else {
+                &self.rig_pbr
+            };
+            let potato = &self.rig_potato;
+            prepare(pbr, potato)?;
+            if !use_potato {
+                pbr.program.set_f32(&pbr.u_shadow_on, 0.0);
+            }
+            for (i, inst) in instances.iter().enumerate() {
+                let at = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
+                draw_stores(gl, aircraft, inst, lod_of(i, inst), tier, pbr, potato, at)?;
             }
         }
 
@@ -1400,6 +1415,49 @@ impl AircraftPass {
         }
         Ok(())
     }
+}
+
+/// Draws what hangs on one jet, with the bound jointed program.
+#[allow(clippy::too_many_arguments)]
+fn draw_stores(
+    gl: &Gl,
+    aircraft: &AircraftGpu,
+    inst: &AircraftInstance,
+    lod_idx: usize,
+    tier: QualityTier,
+    pbr: &PbrProgram,
+    potato: &PotatoProgram,
+    inst_mat: Mat4,
+) -> Result<(), GlError> {
+    let Some(stores) = &aircraft.stores else {
+        return Ok(());
+    };
+    let Some((mesh, rows, mat)) = stores.visible(&inst.anim, lod_idx) else {
+        return Ok(());
+    };
+    let use_potato = tier == QualityTier::Potato;
+    if use_potato {
+        potato.program.set_vec4_array(&potato.u_bones, &rows);
+    } else {
+        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+    }
+    if tier == QualityTier::High
+        && let Some(tex) = mat
+            .and_then(|m| m.normal_tex)
+            .and_then(|i| stores.images.get(i))
+    {
+        tex.bind(4)?;
+    }
+    draw_with_material(
+        gl,
+        use_potato,
+        pbr,
+        potato,
+        (&mesh.vao, mesh.index_count),
+        inst_mat,
+        mat,
+        &stores.images,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -15,6 +15,7 @@ mod effects_sim;
 mod game;
 mod hangar;
 mod input;
+mod jets;
 mod logbook;
 mod map_edge;
 mod maps;

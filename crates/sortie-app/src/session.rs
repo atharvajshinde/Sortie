@@ -190,6 +190,7 @@ impl FlightSession {
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
         self.world.pavements.clone_from(&self.pavements);
+        self.world.rail_half_span_m = self.stores_spec.pair_pos_m.0;
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
         let spec = self.world.spec.clone();
@@ -919,7 +920,12 @@ impl FlightSession {
             heading_deg: hdg_rad.to_degrees() as f32,
             pitch_rad: pitch_rad as f32,
             roll_rad: roll_rad as f32,
-            alpha_rad: p_state.alpha_rad as f32,
+            // Standing still, only the wind has a direction.
+            alpha_rad: if p_state.gear.weight_on_wheels && p_state.tas_mps < 20.0 {
+                0.0
+            } else {
+                p_state.alpha_rad as f32
+            },
             beta_rad: p_state.beta_rad as f32,
             cas_kt: (p_state.cas_mps * 1.943844) as f32,
             mach: p_state.mach as f32,
@@ -1036,6 +1042,10 @@ impl FlightSession {
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
                     anim.stores_gone = self.stores.gone_mask();
+                } else if !self.stores_spec.pair_in_model {
+                    // The first loadout is the bare pair of AIM-9Ms.
+                    anim.loadout = 1;
+                    anim.stores_gone = (1 << tips_empty) - 1;
                 }
                 list.push(AircraftInstance {
                     position_rel_m: rel,

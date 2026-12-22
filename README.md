@@ -34,7 +34,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | F-15C and F/A-18C: they have models but no flight data |
+| **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but their gear does not move yet |
 | **Cockpit** with HUD, radar, stores and radar-warning displays | Multiplayer: not started |
 | **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage | AIM-120C and Mk 82: they add weight and drag, but cannot be fired |
 | **Two missions** in Lua, a training flight and an intercept, plus free flight | A campaign, and more maps |

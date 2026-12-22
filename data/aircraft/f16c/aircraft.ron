@@ -372,8 +372,8 @@ AircraftSpec(
         mach_dry_table: Table1D(knots: [
             (0.0, 1.00),
             (0.3, 0.94),
-            (0.7, 1.01),
-            (0.9, 1.06),
+            (0.7, 0.91),
+            (0.9, 0.98),
             (1.2, 1.12),
             (1.6, 1.08),
             (2.0, 1.05),
@@ -382,8 +382,8 @@ AircraftSpec(
         mach_ab_table: Table1D(knots: [
             (0.0, 1.00),
             (0.3, 0.96),
-            (0.7, 1.14),
-            (0.9, 1.26),
+            (0.7, 1.01),
+            (0.9, 1.15),
             (1.2, 1.44),
             (1.6, 1.72),
             (2.0, 1.88),
@@ -411,6 +411,7 @@ AircraftSpec(
         k_alpha: 0.35,
         k_alpha_limit: 1.5,
         k_alpha_rate: 0.6,
+        tail_at_limit_deg: 0.0,
     ),
     gear: GearSpec(
         nose: StrutSpec(
@@ -471,6 +472,7 @@ AircraftSpec(
         // test weight of 10,497 kg.
         stall_speed_clean_sl_mps: 62.2,
         takeoff_roll_sl_m: 520.0,     // Clean AB takeoff roll
+        rotate_speed_mps: 80.0,       // 155 kt
         source: "USAF Fact Sheet & TO 1F-16CM-1-1 Block 50",
     ),
 )

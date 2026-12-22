@@ -357,7 +357,7 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
         link(
             "Hangar",
             Page::Hangar,
-            "Look over the F-16C, its weapons and its moving parts.",
+            "Choose your jet and look over its weapons and moving parts.",
         ),
         link("Logbook", Page::Logbook, "Your flights, hours and results."),
         link(
@@ -584,6 +584,19 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
             "Close everything and turn the jet back.",
         ),
     ];
+    // Not over a flight, which goes on with the jet it began with.
+    if d.flight.is_none() {
+        let name = d.spec.name.split(" (").next().unwrap_or(&d.spec.name);
+        rows.insert(
+            0,
+            choice(
+                "Jet",
+                name.to_owned(),
+                Act::Aircraft,
+                "The jet you fly, and every other jet in the air with you.",
+            ),
+        );
+    }
     // Not over a flight, whose map it could unload.
     if let Some(track) = d.music.find(DANCE_TRACK)
         && d.flight.is_none()
@@ -602,9 +615,7 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
     let s = d.spec;
     let kn = |n: f64| format!("{:.0} kN", n / 1000.0);
     vec![
-        text(
-            "Single-engine multirole fighter. Computers fly the control surfaces; the stick only asks for a turn.",
-        ),
+        text("Computers fly the control surfaces; the stick only asks for a turn."),
         heading("Size"),
         fact(
             "Length, as modelled",
@@ -625,15 +636,17 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
 }
 
 fn loadout(d: &MenuData<'_>) -> Vec<Row> {
-    let mut rows = vec![
-        choice(
-            "Stores",
-            sentence_case(&d.settings.loadout),
-            Act::Loadout,
-            "What hangs under the wings and belly. More stores mean more weight and drag.",
-        ),
-        text("The drop tanks are only part of the model: they hold no fuel."),
-    ];
+    let mut rows = vec![choice(
+        "Stores",
+        sentence_case(&d.settings.loadout),
+        Act::Loadout,
+        "What hangs under the wings and belly. More stores mean more weight and drag.",
+    )];
+    if d.spec.id == "f16c" {
+        rows.push(text(
+            "The drop tanks are only part of the model: they hold no fuel.",
+        ));
+    }
     rows.push(heading("Aboard at start"));
     rows.extend(load_rows(d));
     rows

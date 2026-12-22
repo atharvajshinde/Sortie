@@ -6,7 +6,6 @@ use std::time::Instant;
 use glam::DVec3;
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb, load_pilot};
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::{InputConfig, InputMapper, SdlInputHub};
@@ -14,8 +13,6 @@ use sortie_render::QualityTier;
 use sortie_render::Renderer;
 use sortie_render::capture;
 use sortie_render::scene::{Scene, TestScene};
-use sortie_render::stores::StorePart;
-use sortie_sim::stores::StoresSpec;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
@@ -23,30 +20,11 @@ use crate::bench::{log_summary, print_bench};
 use crate::cameras::FreeCamera;
 use crate::cli::Options;
 use crate::game::{Game, Io};
-use crate::hangar::ModelSize;
+use crate::jets::{DEFAULT_JET, JETS, load_jet};
 use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::pacer::Pacer;
 use crate::settings::{MotionBlur, Settings};
 use crate::studio::{self, Ending, StudioCard};
-
-/// Every loadout's parts as the renderer takes them.
-fn store_parts(spec: &StoresSpec) -> Vec<Vec<StorePart>> {
-    let part = |(model, at, slot): (String, DVec3, Option<u8>)| StorePart {
-        model,
-        position_m: at.as_vec3(),
-        slot,
-    };
-    (0..spec.loadouts.len())
-        .map(|i| spec.parts(i).into_iter().map(part).collect())
-        .collect()
-}
-
-fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
-    match tier {
-        QualityTier::Potato => AircraftAssetTier::Potato,
-        QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
-    }
-}
 
 /// A renderer check without the game around it.
 struct TestRun {
@@ -72,7 +50,13 @@ impl TestRun {
             None
         };
         if scene.needs_aircraft() || scene.needs_cockpit() {
-            load_jet(&data_dir()?, renderer, tier, scene.needs_cockpit())?;
+            load_jet(
+                &data_dir()?,
+                DEFAULT_JET,
+                renderer,
+                tier,
+                scene.needs_cockpit(),
+            )?;
         }
         Ok(Self {
             scene,
@@ -119,35 +103,6 @@ enum Mode {
     Game(Game),
 }
 
-/// Loads the F-16C onto the GPU; gives its size and cockpit eye point.
-fn load_jet(
-    data_dir: &Path,
-    renderer: &mut Renderer,
-    tier: QualityTier,
-    with_cockpit: bool,
-) -> Result<(ModelSize, glam::Vec3), AppError> {
-    let dir = data_dir.join("aircraft/f16c");
-    let assets = aircraft_asset_tier(tier);
-    let bundle = load_external_bundle(&dir, "f16c", assets)?;
-    let cockpit = if with_cockpit {
-        Some(load_cockpit(&dir, "f16c", assets)?)
-    } else {
-        None
-    };
-    renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
-    if with_cockpit && let Some(body) = load_pilot(&dir, "f16c", assets)? {
-        renderer.load_pilot(&body)?;
-    }
-    let stores = StoresSpec::load(&dir.join("stores.ron"))?;
-    let file = match assets {
-        AircraftAssetTier::High => "stores/stores_high.glb",
-        AircraftAssetTier::Potato => "stores/stores_potato.glb",
-    };
-    renderer.load_stores(&load_glb(&data_dir.join(file))?, &store_parts(&stores))?;
-    let eye = bundle.lods[0].empties.eye_point_cockpit;
-    Ok((ModelSize::measure(&bundle), eye))
-}
-
 fn start_camera(opts: &Options) -> FreeCamera {
     match opts.view {
         Some([x, y, z, hdg, pitch]) => FreeCamera {
@@ -167,7 +122,7 @@ fn open_game(
     tier: QualityTier,
 ) -> Result<Game, AppError> {
     let data_dir = sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir)?;
-    let (size, eye) = load_jet(&data_dir, renderer, tier, true)?;
+    let (size, eye) = load_jet(&data_dir, &settings.aircraft, renderer, tier, true)?;
     let mut game = Game::new(
         opts,
         settings,
@@ -228,6 +183,17 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if !interactive {
         settings.reset_graphics();
         settings.loadout = Settings::default().loadout;
+        settings.aircraft = Settings::default().aircraft;
+    }
+    if let Some(id) = &opts.aircraft {
+        settings.aircraft.clone_from(id);
+    }
+    if !JETS.contains(&settings.aircraft.as_str()) {
+        tracing::warn!(
+            "unknown aircraft `{}`; using the default",
+            settings.aircraft
+        );
+        settings.aircraft = DEFAULT_JET.to_owned();
     }
     let mut window = GlWindow::create(
         &video,
