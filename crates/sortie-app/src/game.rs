@@ -24,6 +24,7 @@ use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::cli::Options;
 use crate::hangar::{Hangar, ModelSize};
+use crate::jets::load_jet;
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
@@ -133,9 +134,10 @@ impl Game {
         size: ModelSize,
         eye_point_local: Vec3,
     ) -> Result<Self, AppError> {
-        let spec = AircraftSpec::load(&data_dir.join("aircraft/f16c/aircraft.ron"))?;
+        let jet = data_dir.join("aircraft").join(&settings.aircraft);
+        let spec = AircraftSpec::load(&jet.join("aircraft.ron"))?;
         tracing::info!("loaded aircraft `{}`", spec.name);
-        let stores = StoresSpec::load(&data_dir.join("aircraft/f16c/stores.ron"))?;
+        let stores = StoresSpec::load(&jet.join("stores.ron"))?;
         if let Some(id) = &opts.loadout {
             settings.loadout.clone_from(id);
         }
@@ -181,6 +183,22 @@ impl Game {
             free_cam: FreeCamera::default_start(),
             time_s: 0.0,
         })
+    }
+
+    /// Loads the jet chosen in the Hangar, if it is another one. The Hangar
+    /// offers the choice only between flights.
+    fn change_jet(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
+        if self.settings.aircraft == self.spec.id || self.flight.is_some() {
+            return Ok(());
+        }
+        let jet = self.data_dir.join("aircraft").join(&self.settings.aircraft);
+        self.spec = AircraftSpec::load(&jet.join("aircraft.ron"))?;
+        self.stores = StoresSpec::load(&jet.join("stores.ron"))?;
+        let (size, eye) = load_jet(&self.data_dir, &self.spec.id, renderer, self.tier, true)?;
+        self.eye_point_local = eye;
+        self.hangar = Hangar::new(size, self.spec.aero.wingspan_m as f32);
+        tracing::info!("changed to `{}`", self.spec.name);
+        Ok(())
     }
 
     /// The flight asked for on the command line, or free flight.
@@ -656,6 +674,7 @@ impl Game {
             {
                 return Ok(true);
             }
+            self.change_jet(renderer)?;
             if self.menu.page() != before {
                 self.save_settings();
             }
@@ -905,8 +924,11 @@ impl Game {
             ui.sheet = Some(Sheet {
                 marks,
                 title_block: vec![
-                    ("Aircraft".to_owned(), "F-16C Fighting Falcon".to_owned()),
-                    ("Version".to_owned(), "Block 50".to_owned()),
+                    ("Aircraft".to_owned(), self.spec.name.clone()),
+                    (
+                        "Wing span".to_owned(),
+                        format!("{:.2} m", self.spec.aero.wingspan_m),
+                    ),
                     ("Grid".to_owned(), "2 m".to_owned()),
                 ],
             });

@@ -90,3 +90,24 @@ All internal simulation units are SI (metres, kilograms, seconds, radians, newto
 | Sea-level climb rate | `~228 m/s` (45 000 ft/min) |
 | Service ceiling | `15 240 m` (50 000 ft) |
 | Gun | Internal M61A1 20 mm Vulcan (578 rounds) |
+
+---
+
+## 4. What the three flight models reach
+
+Measured by the headless flight test at combat weight, against the targets in each `aircraft.ron` (limit 5%, take-off
+roll 15%). Entries marked * are estimates or come from our own lift curve, not from a published figure.
+
+| Metric | F-16C | F-15C | F/A-18C |
+|---|---|---|---|
+| Top speed at sea level, m/s | 404 of 408 | 405 of 408 | 365 of 367* |
+| Top speed at 12 km, m/s | 580 of 590 | 737 of 737 | 531 of 531 |
+| Climb at sea level, m/s | 267 of 255 | 255 of 254 | 223 of 228 |
+| Clean stall, m/s | 59.9 of 62.2 | 57.5 of 59.4* | 65.4 of 67.6* |
+| Take-off roll, m | 457 of 520 | 301 of 275 | 381 of 430* |
+| Sustained turn at Mach 0.85, deg/s | 16.7 | 17.0 | 13.1 |
+
+Sources for the new jets: F/A-18 aerodynamic fits, Chakraborty, Seiler and Balas (AIAA 2009),
+https://dept.aem.umn.edu/~AerospaceControl/V&VWebpage/Papers/AIAA09Conf.pdf; F/A-18 mass and actuators, NASA TM-107601,
+https://ntrs.nasa.gov/citations/19920024293; F-15-like size, mass and actuators, NASA CR-186019,
+https://ntrs.nasa.gov/citations/19920003846.

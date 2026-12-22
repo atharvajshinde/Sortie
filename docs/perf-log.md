@@ -562,6 +562,14 @@ draws, 150,000 triangles, 128 MB of textures.
 Release build, one jet, best of 20 runs of 60,000 steps: 731 ns per step before, 1,542 ns after. Sixteen jets at 120
 steps per second need about 3 ms of processor time per second.
 
+Measured again with all three jets and the wind (same method, gentle turn, so not comparable with the line above):
+
+| Jet | Calm | Strong wind |
+|---|---|---|
+| F-16C | 700 ns | 1,085 ns |
+| F-15C | 663 ns | 1,046 ns |
+| F/A-18C | 691 ns | not measured: that run ended early |
+
 ## Multiplayer, 2026-12-22
 
 Simulated networks with a simulated clock (`crates/sortie-net/tests/game.rs`), so results repeat. "Off" is the 99th

@@ -65,6 +65,17 @@ pub struct HitVolume {
     pub estimated: bool,
 }
 
+/// Hit volumes of a jet with this wing span: the F-16C's, scaled (estimate).
+pub fn hit_volumes(wingspan_m: f64) -> Vec<HitVolume> {
+    let k = wingspan_m / 9.45;
+    let mut all = f16c_hit_volumes();
+    for v in &mut all {
+        v.center_body_m = v.center_body_m.map(|x| x * k);
+        v.half_extents_m = v.half_extents_m.map(|x| x * k);
+    }
+    all
+}
+
 /// Default F-16C Block 50 per-part hit volumes (15.06 m length, 9.45 m span, 4.88 m height;
 /// dimensions estimated from USAF F-16C general-arrangement three-view).
 pub fn f16c_hit_volumes() -> Vec<HitVolume> {

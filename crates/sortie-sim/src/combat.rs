@@ -17,7 +17,7 @@ use crate::gear::Pavement;
 use crate::ground::GroundTarget;
 use crate::gun::{
     BodyPose, GroundImpact, GunSpec, GunState, HitTarget, HitVolume, Projectile, ProjectileHit,
-    f16c_hit_volumes, step_gun_fire, step_projectiles,
+    hit_volumes, step_gun_fire, step_projectiles,
 };
 use crate::missile::{
     ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
@@ -232,6 +232,8 @@ pub struct CombatTickEvents {
 pub struct CombatWorld {
     /// Shared aircraft flight specification (F-16C Block 50).
     pub spec: AircraftSpec,
+    /// How far out from the middle the first two AIM-9Ms hang, metres.
+    pub rail_half_span_m: f64,
     /// Cannon specification.
     pub gun_spec: GunSpec,
     /// AIM-9 specification.
@@ -313,13 +315,14 @@ impl CombatWorld {
             history: PoseHistory::default(),
         };
         Self {
+            hit_volumes: hit_volumes(spec.aero.wingspan_m),
+            rail_half_span_m: 4.7,
             spec,
             gun_spec,
             aim9_spec,
             bomb_spec: BombSpec::mk82(),
             bombs: Vec::new(),
             ground_targets: Vec::new(),
-            hit_volumes: f16c_hit_volumes(),
             aircraft: vec![player],
             projectiles: Vec::with_capacity(256),
             missiles: Vec::with_capacity(8),
@@ -835,7 +838,7 @@ impl CombatWorld {
                     ac.state.pos_ned_m,
                     ac.state.vel_ned_mps,
                     ac.state.att,
-                    rail_side,
+                    rail_side * self.rail_half_span_m,
                     seed,
                 ));
                 self.next_missile_id += 1;

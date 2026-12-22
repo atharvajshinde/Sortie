@@ -53,7 +53,9 @@ pub struct Options {
     pub keys: Vec<Keycode>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
-    /// Bolt-on loadout id from `data/aircraft/f16c/stores.ron`.
+    /// Jet to fly, a folder name under `data/aircraft`.
+    pub aircraft: Option<String>,
+    /// Bolt-on loadout id from the jet's `stores.ron`.
     pub loadout: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
@@ -102,6 +104,7 @@ impl Default for Options {
             open_screen: None,
             keys: Vec::new(),
             mission: None,
+            aircraft: None,
             loadout: None,
             combat_demo: false,
             dogfight_demo: false,
@@ -171,6 +174,7 @@ Options:
   --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
   --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
+  --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
                                (the AIM-120Cs cannot be fired yet)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
@@ -350,6 +354,7 @@ where
                 opts.open_screen = Some(v);
             }
             "--mission" => opts.mission = Some(value("--mission")?),
+            "--aircraft" => opts.aircraft = Some(value("--aircraft")?),
             "--loadout" => opts.loadout = Some(value("--loadout")?),
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,

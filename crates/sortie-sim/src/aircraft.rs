@@ -63,6 +63,8 @@ pub struct PerformanceTargets {
     pub stall_speed_clean_sl_mps: f64,
     /// Sea-level takeoff ground roll (full AB, combat weight) in metres.
     pub takeoff_roll_sl_m: f64,
+    /// Speed at which the pilot lifts the nose in that roll.
+    pub rotate_speed_mps: f64,
     /// Published data source citation.
     pub source: String,
 }
@@ -647,4 +649,14 @@ fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {
     } else {
         curr + (target - curr).signum() * max_delta
     }
+}
+
+/// Every jet one can fly, for tests that must hold for all of them.
+#[cfg(test)]
+pub(crate) fn test_jets() -> Vec<AircraftSpec> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+    ["f16c", "f15c", "fa18c"]
+        .iter()
+        .map(|id| AircraftSpec::load(&dir.join(id).join("aircraft.ron")).expect("spec"))
+        .collect()
 }

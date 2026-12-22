@@ -68,6 +68,9 @@ pub struct FbwSpec {
     pub k_alpha_limit: f64,
     /// Limiter: tail per rad/s at which the angle of attack grows.
     pub k_alpha_rate: f64,
+    /// Tail angle in degrees that holds the jet at `max_aoa_deg`: about zero for
+    /// a neutral airframe, well nose up (negative) for a stable one.
+    pub tail_at_limit_deg: f64,
 }
 
 /// Persistent internal state of the FLCS integrators and servo actuators.
@@ -224,19 +227,19 @@ impl FbwState {
                         (s.nz_g - s.gravity_body_z_g) * crate::GRAVITY_MPS2 / s.tas_mps.max(30.0);
                     let alpha_rate = s.q_rad_s - path_rate;
                     let over = s.alpha_rad - fbw.max_aoa_deg.to_radians();
-                    let for_alpha =
-                        (fbw.k_alpha_limit * over + fbw.k_alpha_rate * alpha_rate) * q_gain;
+                    let for_alpha = fbw.tail_at_limit_deg.to_radians()
+                        + (fbw.k_alpha_limit * over + fbw.k_alpha_rate * alpha_rate) * q_gain;
 
+                    // A stable jet needs more than the usual share to trim near the limit.
+                    let most_trim = (aero.max_stabilator_rad * 0.65)
+                        .max(fbw.tail_at_limit_deg.abs().to_radians());
                     // While the limiter holds the nose, the G error must not wind up.
                     if for_alpha > for_g && g_err > 0.0 {
                         self.pitch_integrator_rad *= (-dt_s * 0.5).exp();
                     } else {
                         self.pitch_integrator_rad = (self.pitch_integrator_rad
                             - fbw.ki_g * g_err * g_gain.max(q_gain) * dt_s)
-                            .clamp(
-                                -aero.max_stabilator_rad * 0.65,
-                                aero.max_stabilator_rad * 0.65,
-                            );
+                            .clamp(-most_trim, most_trim);
                     }
                     for_g
                         .max(for_alpha)

@@ -100,6 +100,10 @@ pub struct Loadout {
 /// Every station, store and loadout of one aircraft type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoresSpec {
+    /// Where the two AIM-9Ms of every flight hang: the port one, model axes.
+    pub pair_pos_m: (f64, f64, f64),
+    /// Whether the aircraft model has that pair already.
+    pub pair_in_model: bool,
     /// Stations.
     pub hardpoints: Vec<Hardpoint>,
     /// Store data.
@@ -196,13 +200,22 @@ impl StoresSpec {
                 let p = self.hardpoint(m.hardpoint)? + DVec3::from_array(m.offset_m);
                 Some((m.kind.part().to_owned(), p, Some(slot)))
             });
-        racks.chain(mounts).collect()
+        // The first slot is the starboard one, on the model's -X side.
+        let (x, y, z) = self.pair_pos_m;
+        let pair = [(-x, 0), (x, 1)]
+            .into_iter()
+            .filter(|_| !self.pair_in_model)
+            .map(|(x, slot)| {
+                let part = StoreKind::Aim9m.part().to_owned();
+                (part, DVec3::new(x, y, z), Some(slot))
+            });
+        pair.chain(racks).chain(mounts).collect()
     }
 }
 
 /// Wingtip AIM-9Ms, which are part of the aircraft model: slots 0 and 1.
 const WINGTIP_SLOTS: u8 = 2;
-/// Their centre, body FRD metres, starboard. Same as hardpoints 1 and 9.
+/// Their centre on the F-16C, body FRD metres, starboard.
 const WINGTIP_BODY_M: DVec3 = DVec3::new(-1.3, 4.815, 0.11);
 /// Mass of an AIM-9M, kg (USAF fact sheet).
 const AIM9M_MASS_KG: f64 = 85.3;
@@ -254,6 +267,10 @@ impl StoresState {
     /// Full stores of loadout `index`; the wingtip pair if there is none such.
     pub fn new(spec: &StoresSpec, index: usize) -> Self {
         let mut s = Self::default();
+        let (x, y, z) = spec.pair_pos_m;
+        for (slot, side) in s.slots.iter_mut().zip([1.0, -1.0]) {
+            slot.pos_body_m = DVec3::new(z, side * x, -y);
+        }
         let Some(l) = spec.loadouts.get(index) else {
             return s;
         };

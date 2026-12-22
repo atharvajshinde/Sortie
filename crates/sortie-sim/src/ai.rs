@@ -449,41 +449,116 @@ fn compute_flight_controls(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use super::*;
     use crate::SIM_DT_S;
-    use crate::aircraft::{AircraftSpec, step_aircraft};
-
-    fn load_f16c() -> AircraftSpec {
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
-            .expect("load f16c spec")
-    }
+    use crate::aircraft::{step_aircraft, test_jets as jets};
 
     #[test]
     fn ai_pursues_target_using_real_flight_model_without_cheating() {
-        let spec = load_f16c();
-        let mut ai_state = AircraftState::airborne(
-            &spec,
-            DVec3::new(0.0, 0.0, -3000.0),
-            0.0, // facing north
-            230.0,
-            0.65,
-            0.75,
-        );
-        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
-        // Target starts 3.5 km to the east and flies gently north-east.
-        let mut tgt_pos = DVec3::new(1500.0, 3500.0, -3000.0);
-        let tgt_vel = DVec3::new(160.0, 40.0, 0.0);
-        let start_dist = (tgt_pos - ai_state.pos_ned_m).length();
-        let ground = |_: f64, _: f64| 0.0;
+        for spec in jets() {
+            let mut ai_state = AircraftState::airborne(
+                &spec,
+                DVec3::new(0.0, 0.0, -3000.0),
+                0.0, // facing north
+                230.0,
+                0.65,
+                0.75,
+            );
+            let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
+            // Target starts 3.5 km to the east and flies gently north-east.
+            let mut tgt_pos = DVec3::new(1500.0, 3500.0, -3000.0);
+            let tgt_vel = DVec3::new(160.0, 40.0, 0.0);
+            let start_dist = (tgt_pos - ai_state.pos_ned_m).length();
+            let ground = |_: f64, _: f64| 0.0;
 
-        for _ in 0..(18 * 120) {
-            tgt_pos += tgt_vel * SIM_DT_S;
+            for _ in 0..(18 * 120) {
+                tgt_pos += tgt_vel * SIM_DT_S;
+                let sit = AiSituation {
+                    target_pos_ned: Some(tgt_pos),
+                    target_vel_ned: Some(tgt_vel),
+                    incoming_missile_pos_ned: None,
+                    seeker: SeekerStatus::default(),
+                    gun_aim_ned: None,
+                    gun_rounds: 511,
+                    aim9_count: 2,
+                    flares: 30,
+                };
+                let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+                step_aircraft(
+                    &spec,
+                    &mut ai_state,
+                    &dec.controls,
+                    DVec3::ZERO,
+                    &ground,
+                    SIM_DT_S,
+                );
+                assert!(ai_state.altitude_m() > 500.0, "AI crashed while pursuing");
+                assert!(
+                    ai_state.nz_g < 10.5 && ai_state.nz_g > -4.0,
+                    "G limit violated: {}",
+                    ai_state.nz_g
+                );
+            }
+            let end_dist = (tgt_pos - ai_state.pos_ned_m).length();
+            assert!(
+                end_dist < start_dist * 0.65,
+                "AI failed to close range: start={start_dist:.0}, end={end_dist:.0}"
+            );
+        }
+    }
+
+    #[test]
+    fn ai_evades_incoming_missile_cuts_ab_and_deploys_flares() {
+        for spec in jets() {
+            let ai_state = AircraftState::airborne(
+                &spec,
+                DVec3::new(0.0, 0.0, -3000.0),
+                0.0,
+                230.0,
+                0.65,
+                1.0,
+            );
+            let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
             let sit = AiSituation {
-                target_pos_ned: Some(tgt_pos),
-                target_vel_ned: Some(tgt_vel),
+                target_pos_ned: Some(DVec3::new(-3000.0, 0.0, -3000.0)),
+                target_vel_ned: Some(DVec3::new(230.0, 0.0, 0.0)),
+                incoming_missile_pos_ned: Some(DVec3::new(-1800.0, 100.0, -3000.0)),
+                seeker: SeekerStatus::default(),
+                gun_aim_ned: None,
+                gun_rounds: 511,
+                aim9_count: 2,
+                flares: 30,
+            };
+            let ground = |_: f64, _: f64| 0.0;
+            let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+            assert_eq!(dec.tactic, AiTactic::Evade);
+            assert!(dec.weapons.deploy_flare);
+            assert!(
+                dec.controls.throttle < 0.75,
+                "AI should cut AB when evading IR missile"
+            );
+        }
+    }
+
+    #[test]
+    fn ai_recovers_from_steep_dive_before_terrain() {
+        for spec in jets() {
+            let mut ai_state = AircraftState::airborne(
+                &spec,
+                DVec3::new(0.0, 0.0, -1800.0),
+                0.0,
+                240.0,
+                0.65,
+                0.75,
+            );
+            ai_state.att = crate::frames::quat_from_euler_ned(0.0, -30f64.to_radians(), 0.0);
+            ai_state.vel_ned_mps = ai_state.att * DVec3::new(240.0, 0.0, 0.0);
+            let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
+            let ground = |_: f64, _: f64| 1200.0;
+            let sit = AiSituation {
+                target_pos_ned: None,
+                target_vel_ned: None,
                 incoming_missile_pos_ned: None,
                 seeker: SeekerStatus::default(),
                 gun_aim_ned: None,
@@ -491,91 +566,24 @@ mod tests {
                 aim9_count: 2,
                 flares: 30,
             };
-            let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
-            step_aircraft(
-                &spec,
-                &mut ai_state,
-                &dec.controls,
-                DVec3::ZERO,
-                &ground,
-                SIM_DT_S,
-            );
-            assert!(ai_state.altitude_m() > 500.0, "AI crashed while pursuing");
-            assert!(
-                ai_state.nz_g < 10.5 && ai_state.nz_g > -4.0,
-                "G limit violated: {}",
-                ai_state.nz_g
-            );
+            for _ in 0..(8 * 120) {
+                let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
+                step_aircraft(
+                    &spec,
+                    &mut ai_state,
+                    &dec.controls,
+                    DVec3::ZERO,
+                    &ground,
+                    SIM_DT_S,
+                );
+                assert!(!ai_state.gear.crashed, "AI crashed into terrain!");
+                assert!(
+                    ai_state.altitude_m() > 1210.0,
+                    "alt={}",
+                    ai_state.altitude_m()
+                );
+            }
+            assert!(ai_state.climb_rate_mps() > 0.0);
         }
-        let end_dist = (tgt_pos - ai_state.pos_ned_m).length();
-        assert!(
-            end_dist < start_dist * 0.65,
-            "AI failed to close range: start={start_dist:.0}, end={end_dist:.0}"
-        );
-    }
-
-    #[test]
-    fn ai_evades_incoming_missile_cuts_ab_and_deploys_flares() {
-        let spec = load_f16c();
-        let ai_state =
-            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 230.0, 0.65, 1.0);
-        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
-        let sit = AiSituation {
-            target_pos_ned: Some(DVec3::new(-3000.0, 0.0, -3000.0)),
-            target_vel_ned: Some(DVec3::new(230.0, 0.0, 0.0)),
-            incoming_missile_pos_ned: Some(DVec3::new(-1800.0, 100.0, -3000.0)),
-            seeker: SeekerStatus::default(),
-            gun_aim_ned: None,
-            gun_rounds: 511,
-            aim9_count: 2,
-            flares: 30,
-        };
-        let ground = |_: f64, _: f64| 0.0;
-        let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
-        assert_eq!(dec.tactic, AiTactic::Evade);
-        assert!(dec.weapons.deploy_flare);
-        assert!(
-            dec.controls.throttle < 0.75,
-            "AI should cut AB when evading IR missile"
-        );
-    }
-
-    #[test]
-    fn ai_recovers_from_steep_dive_before_terrain() {
-        let spec = load_f16c();
-        let mut ai_state =
-            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1800.0), 0.0, 240.0, 0.65, 0.75);
-        ai_state.att = crate::frames::quat_from_euler_ned(0.0, -30f64.to_radians(), 0.0);
-        ai_state.vel_ned_mps = ai_state.att * DVec3::new(240.0, 0.0, 0.0);
-        let mut pilot = AiPilot::new(DVec3::new(0.0, 0.0, -3000.0));
-        let ground = |_: f64, _: f64| 1200.0;
-        let sit = AiSituation {
-            target_pos_ned: None,
-            target_vel_ned: None,
-            incoming_missile_pos_ned: None,
-            seeker: SeekerStatus::default(),
-            gun_aim_ned: None,
-            gun_rounds: 511,
-            aim9_count: 2,
-            flares: 30,
-        };
-        for _ in 0..(8 * 120) {
-            let dec = pilot.step(&ai_state, &sit, &ground, SIM_DT_S);
-            step_aircraft(
-                &spec,
-                &mut ai_state,
-                &dec.controls,
-                DVec3::ZERO,
-                &ground,
-                SIM_DT_S,
-            );
-            assert!(!ai_state.gear.crashed, "AI crashed into terrain!");
-            assert!(
-                ai_state.altitude_m() > 1210.0,
-                "alt={}",
-                ai_state.altitude_m()
-            );
-        }
-        assert!(ai_state.climb_rate_mps() > 0.0);
     }
 }

@@ -717,6 +717,21 @@ Design in `docs/reference-notes/network.md`.
   AI pilots tire too and ease off as they grey out.
 - **D-357: Past 1.1 times the G limit the wings bend,** and at 1.5 times they last 2 s (estimated). The flight computer
   never goes there; direct law at high speed does.
+- **D-358: The F/A-18C flies on published fits to NASA's HARV data** (Chakraborty, Seiler and Balas, AIAA 2009, tables
+  7 and 8), with mass, inertia and actuators from NASA TM-107601. Below 10 degrees its pitching moment is an estimate:
+  the fit asks for 7 degrees of tail to fly level, which does not suit a fast, clean jet.
+- **D-359: The F-15C's aerodynamic curves are estimates.** Size, inertia and actuators follow the F-15-like aircraft of
+  NASA CR-186019, but no coefficient tables were found that could be read. Thrust and drag against Mach number are
+  estimates for both jets, set to meet their published speeds and climb. `tools/aero/twin_jets.py` writes both files.
+- **D-360: Climb is now measured as energy gained.** The old test started at 62 degrees and mostly read that angle back.
+  Measured properly, the F-16C climbed at 296 m/s against a published 255, so its thrust near Mach 0.8 came down.
+- **D-361: One jet per flight.** The jet chosen in the Hangar is also the one every AI pilot flies, because the renderer
+  holds one aircraft model at a time. Loadouts are the same for all three.
+- **D-362: The F-15C and F/A-18C models are not finished.** The F-15C's gear is fixed down and the F/A-18C has none.
+  Their wheels, pylons and nozzles are placed from the model's skin or published sizes, not from its rough markers.
+  Until the models are replaced, the F-15C's wheels sink about 0.3 m into the ground.
+- **D-363: The F-15C and F/A-18C do not spin like the F-16C.** They are stable, so full back stick in direct law departs
+  past 28 degrees but does not lock into a flat spin. All three recover with hands off.
 
 ## Multiplayer (2026-12-22)
 

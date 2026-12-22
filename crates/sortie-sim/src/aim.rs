@@ -5,7 +5,7 @@
 //! to the angle between nose and aim, add the lift that carries the weight, and
 //! bank so that the wings point along the sum.
 //!
-//! ESTIMATED: the gains are tuned on the F-16C model by the tests below, not
+//! ESTIMATED: the gains are tuned on all three jets by the tests below, not
 //! taken from a real autopilot.
 
 use glam::{DQuat, DVec3};
@@ -154,14 +154,7 @@ fn smoothstep((lo, hi): (f64, f64), x: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::SIM_DT_S;
-    use crate::aircraft::{AircraftSpec, ControlInputs, step_aircraft};
-    use std::path::Path;
-
-    fn f16c() -> AircraftSpec {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c/aircraft.ron");
-        AircraftSpec::load(&path).expect("f16c")
-    }
+    use crate::aircraft::{AircraftSpec, ControlInputs, step_aircraft, test_jets as jets};
 
     fn direction(heading_deg: f64, pitch_deg: f64) -> DVec3 {
         let (sh, ch) = heading_deg.to_radians().sin_cos();
@@ -179,10 +172,9 @@ mod tests {
     }
 
     /// Flies north at 3,000 m towards a fixed aim.
-    fn fly(aim: DVec3, tas_mps: f64, seconds: f64, mode: FbwMode) -> Flown {
-        let spec = f16c();
+    fn fly(spec: &AircraftSpec, aim: DVec3, tas_mps: f64, seconds: f64, mode: FbwMode) -> Flown {
         let start = DVec3::new(0.0, 0.0, -3000.0);
-        let mut s = AircraftState::airborne(&spec, start, 0.0, tas_mps, 0.5, 0.8);
+        let mut s = AircraftState::airborne(spec, start, 0.0, tas_mps, 0.5, 0.8);
         let mut out = Flown {
             error_deg: vec![],
             bank_deg: vec![],
@@ -199,7 +191,7 @@ mod tests {
                 fbw_mode: mode,
                 ..ControlInputs::default()
             };
-            step_aircraft(&spec, &mut s, &inputs, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            step_aircraft(spec, &mut s, &inputs, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
             let nose = s.att * DVec3::X;
             out.error_deg.push(nose.angle_between(aim).to_degrees());
             out.bank_deg.push(s.euler_rad().2.to_degrees());
@@ -211,70 +203,84 @@ mod tests {
 
     #[test]
     fn the_nose_settles_on_the_aim() {
-        for (heading, pitch, tas, within_s) in [
-            (5.0, 0.0, 250.0, 4.0),
-            (0.0, 8.0, 250.0, 4.0),
-            (0.0, -8.0, 250.0, 4.0),
-            (45.0, 0.0, 250.0, 7.0),
-            (-90.0, 10.0, 250.0, 11.0),
-            (120.0, 0.0, 250.0, 14.0),
-            (30.0, -30.0, 250.0, 8.0),
-            (0.0, 60.0, 280.0, 8.0),
-            (30.0, 0.0, 140.0, 10.0),
-            (45.0, 0.0, 330.0, 8.0),
-        ] {
-            let f = fly(direction(heading, pitch), tas, 20.0, FbwMode::Normal);
-            let from = (within_s / SIM_DT_S) as usize;
-            let settled = f.error_deg.iter().rposition(|e| *e > 1.0).unwrap_or(0);
-            let late = f.error_deg[from..].iter().fold(0.0_f64, |a, b| a.max(*b));
-            eprintln!(
-                "{heading:+.0}/{pitch:+.0} at {tas} m/s: within 1 deg from {:.1} s, later {late:.2} deg, \
+        for spec in jets() {
+            for (heading, pitch, tas, within_s) in [
+                (5.0, 0.0, 250.0, 4.0),
+                (0.0, 8.0, 250.0, 4.0),
+                (0.0, -8.0, 250.0, 4.0),
+                (45.0, 0.0, 250.0, 7.0),
+                (-90.0, 10.0, 250.0, 11.0),
+                (120.0, 0.0, 250.0, 14.0),
+                (30.0, -30.0, 250.0, 8.0),
+                (0.0, 60.0, 280.0, 8.0),
+                (30.0, 0.0, 140.0, 10.0),
+                (45.0, 0.0, 330.0, 8.0),
+            ] {
+                let f = fly(&spec, direction(heading, pitch), tas, 20.0, FbwMode::Normal);
+                let from = (within_s / SIM_DT_S) as usize;
+                let settled = f.error_deg.iter().rposition(|e| *e > 1.0).unwrap_or(0);
+                let late = f.error_deg[from..].iter().fold(0.0_f64, |a, b| a.max(*b));
+                eprintln!(
+                    "{} {heading:+.0}/{pitch:+.0} at {tas} m/s: within 1 deg from {:.1} s, later {late:.2} deg, \
                  {:.1} G, end bank {:.1} deg, {:.0} m/s",
-                settled as f64 * SIM_DT_S,
-                f.max_g,
-                f.end.euler_rad().2.to_degrees(),
-                f.end.tas_mps,
-            );
-            assert!(late < 1.0, "{heading}/{pitch} at {tas}: {late:.2} deg");
-            assert!(f.max_g < 9.6, "{:.1} G", f.max_g);
+                    spec.id,
+                    settled as f64 * SIM_DT_S,
+                    f.max_g,
+                    f.end.euler_rad().2.to_degrees(),
+                    f.end.tas_mps,
+                );
+                assert!(late < 1.0, "{heading}/{pitch} at {tas}: {late:.2} deg");
+                assert!(f.max_g < 9.6, "{:.1} G", f.max_g);
+            }
         }
     }
 
     #[test]
     fn a_small_error_needs_little_bank_and_never_a_roll_over() {
-        let down = fly(direction(0.0, -5.0), 250.0, 5.0, FbwMode::Normal);
-        assert!(down.bank_deg.iter().all(|b| b.abs() < 5.0));
-        let aside = fly(direction(1.0, 0.0), 250.0, 5.0, FbwMode::Normal);
-        let most = aside.bank_deg.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
-        eprintln!("1 deg aside: bank up to {most:.1} deg");
-        assert!(most < 35.0, "{most:.1}");
+        for spec in jets() {
+            let down = fly(&spec, direction(0.0, -5.0), 250.0, 5.0, FbwMode::Normal);
+            assert!(down.bank_deg.iter().all(|b| b.abs() < 5.0));
+            let aside = fly(&spec, direction(1.0, 0.0), 250.0, 5.0, FbwMode::Normal);
+            let most = aside.bank_deg.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
+            eprintln!("{} 1 deg aside: bank up to {most:.1} deg", spec.id);
+            assert!(most < 35.0, "{most:.1}");
+        }
     }
 
     #[test]
     fn the_wings_do_not_rock_in_slow_flight() {
-        let f = fly(direction(30.0, 0.0), 140.0, 20.0, FbwMode::Normal);
-        let late = &f.bank_deg[(10.0 / SIM_DT_S) as usize..];
-        let most = late.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
-        eprintln!("bank after 10 s at 140 m/s: up to {most:.1} deg");
-        assert!(most < 4.0, "{most:.1}");
+        for spec in jets() {
+            let f = fly(&spec, direction(30.0, 0.0), 140.0, 20.0, FbwMode::Normal);
+            let late = &f.bank_deg[(10.0 / SIM_DT_S) as usize..];
+            let most = late.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
+            eprintln!(
+                "{} bank after 10 s at 140 m/s: up to {most:.1} deg",
+                spec.id
+            );
+            assert!(most < 4.0, "{}: {most:.1}", spec.id);
+        }
     }
 
     #[test]
     fn an_aim_behind_the_jet_is_reached() {
-        for heading in [179.0, 180.0, -170.0] {
-            let f = fly(direction(heading, 0.0), 260.0, 30.0, FbwMode::Normal);
-            assert!(f.error_deg[f.error_deg.len() - 1] < 1.0, "{heading}");
+        for spec in jets() {
+            for heading in [179.0, 180.0, -170.0] {
+                let f = fly(&spec, direction(heading, 0.0), 260.0, 30.0, FbwMode::Normal);
+                assert!(f.error_deg[f.error_deg.len() - 1] < 1.0, "{heading}");
+            }
         }
     }
 
     #[test]
     fn direct_law_stays_flyable() {
-        let f = fly(direction(20.0, 5.0), 230.0, 20.0, FbwMode::Direct);
-        let late = f.error_deg[f.error_deg.len() - 600..]
-            .iter()
-            .fold(0.0_f64, |a, b| a.max(*b));
-        eprintln!("direct law: {late:.2} deg off in the last 5 s");
-        assert!(late < 5.0, "{late:.2}");
+        for spec in jets() {
+            let f = fly(&spec, direction(20.0, 5.0), 230.0, 20.0, FbwMode::Direct);
+            let late = f.error_deg[f.error_deg.len() - 600..]
+                .iter()
+                .fold(0.0_f64, |a, b| a.max(*b));
+            eprintln!("{} direct law: {late:.2} deg off in the last 5 s", spec.id);
+            assert!(late < 5.0, "{late:.2}");
+        }
     }
 
     #[test]
@@ -295,7 +301,7 @@ mod tests {
 
     #[test]
     fn on_the_runway_it_steers_the_nosewheel() {
-        let spec = f16c();
+        let spec = jets().remove(0);
         let mut s = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.5);
         s.gear.weight_on_wheels = true;
         let c = steer(&s, &spec.fbw, FbwMode::Normal, direction(20.0, 30.0));
