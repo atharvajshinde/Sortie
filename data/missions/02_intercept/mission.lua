@@ -12,8 +12,8 @@ function step(ctx)
     if p.crashed or p.destroyed then
         return {
             status = "lost",
-            objective = "VIPER 1 DOWN",
-            message = "YOUR AIRCRAFT WAS LOST IN COMBAT - PRESS RESTART TO RETRY.",
+            objective = "Viper 1 down",
+            message = "Your aircraft was lost in combat. Choose Fly again to retry.",
             waypoint_idx = 2,
             completed_stages = stage,
         }
@@ -25,8 +25,8 @@ function step(ctx)
         else
             return {
                 status = "active",
-                objective = "1/3 SCRAMBLE TAKEOFF FROM SIERRA AFB RWY 34",
-                message = "FULL AFTERBURNER (SHIFT), GEAR UP (G), MASTER ARM ON (N).",
+                objective = "1/3  Scramble from runway 34",
+                message = "Full afterburner (Shift), gear up (G), master arm on (N).",
                 waypoint_idx = 1,
                 completed_stages = 0,
             }
@@ -40,8 +40,8 @@ function step(ctx)
             local km = (ctx.bandit_dist_m >= 0) and (ctx.bandit_dist_m / 1000.0) or 0.0
             return {
                 status = "active",
-                objective = string.format("2/3 INTERCEPT & DESTROY BANDIT 1 (%.1f KM)", km),
-                message = "TAB LOCK | M MODE (EEGS/AIM-9) | SPACE GUN | ENTER AIM-9 | X FLARE.",
+                objective = string.format("2/3  Intercept and destroy Bandit 1, %.1f km", km),
+                message = "Tab lock, M weapon mode, Space gun, Enter AIM-9, X flare.",
                 waypoint_idx = 1,
                 completed_stages = 1,
             }
@@ -55,8 +55,8 @@ function step(ctx)
             local km = ctx.runway.dist_m / 1000.0
             return {
                 status = "active",
-                objective = string.format("3/3 BANDIT SPLASHED! RTB & LAND ON RWY 34 (%.1f KM)", km),
-                message = "GOOD KILL! FOLLOW RWY34 STEERPOINT HOME AND LAND SAFELY.",
+                objective = string.format("3/3  Bandit down. Return and land on runway 34, %.1f km", km),
+                message = "Good kill. Follow the runway steerpoint home and land.",
                 waypoint_idx = 2,
                 completed_stages = 2,
             }
@@ -65,9 +65,9 @@ function step(ctx)
 
     return {
         status = "won",
-        objective = "INTERCEPT SORTIE ACCOMPLISHED",
+        objective = "Intercept complete",
         message = string.format(
-            "BANDIT DESTROYED (%d KILL, %d HITS) AND SAFE RECOVERY IN %.0f S.",
+            "Bandit destroyed (%d kill, %d hits) and safe recovery in %.0f s.",
             p.kills,
             p.hits,
             ctx.time_s

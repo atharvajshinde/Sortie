@@ -28,20 +28,27 @@ pub struct Options {
     pub tier: QualityTier,
     /// Start with the profiler panel hidden.
     pub no_profiler: bool,
+    pub profiler: bool,
     /// Freeze scene time at this many seconds (reproducible frames).
     pub time_s: Option<f32>,
     /// Start in free-fly camera mode over the terrain.
     pub free_fly: bool,
+    /// Free-fly camera start: x, altitude, z (m), heading, pitch (deg).
+    pub view: Option<[f64; 5]>,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
     pub camera: Option<String>,
     /// Open the Controls & Calibration overlay immediately on launch.
     pub open_controls: bool,
     /// Open the Start Menu overlay immediately on launch (for interactive or screenshot use).
     pub open_menu: bool,
+    pub open_screen: Option<String>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
+    /// Potato render scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
+    /// `None` is dynamic in play and 1 for reproducible runs.
+    pub render_scale: Option<Option<f32>>,
 }
 
 impl Default for Options {
@@ -59,13 +66,17 @@ impl Default for Options {
             runway: false,
             tier: QualityTier::Medium,
             no_profiler: false,
+            profiler: false,
             time_s: None,
             free_fly: false,
+            view: None,
             camera: None,
             open_controls: false,
             open_menu: false,
+            open_screen: None,
             mission: None,
             combat_demo: false,
+            render_scale: None,
         }
     }
 }
@@ -98,13 +109,17 @@ Options:
   --frames <N>                 Exit after N frames
   --screenshot <PATH>          Save the last frame as PNG (implies --frames 60 unless given)
   --free-fly                   Start with free-fly camera controls enabled
+  --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-controls              Open the controls rebinding screen on launch
   --open-menu                  Open the mission start menu on launch
+  --open-screen <pause|debrief>  Open the pause or debrief screen (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
-  --no-profiler                Start with the profiler panel hidden
+  --profiler                   Start with the profiler panel shown (F3 toggles it)
+  --no-profiler                Keep the profiler hidden (the default)
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
+  --render-scale <0.6-1|auto>  Potato 3D resolution scale (default: auto; 1 with --frames)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
   -V, --version                Show the version
@@ -160,8 +175,32 @@ where
             }
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
+            "--render-scale" => {
+                let v = value("--render-scale")?;
+                opts.render_scale = Some(match v.as_str() {
+                    "auto" => None,
+                    _ => Some(
+                        v.parse::<f32>()
+                            .ok()
+                            .filter(|s| (0.6..=1.0).contains(s))
+                            .ok_or_else(|| {
+                                format!("--render-scale expects 0.6-1 or auto, got `{v}`")
+                            })?,
+                    ),
+                });
+            }
             "--no-profiler" => opts.no_profiler = true,
+            "--profiler" => opts.profiler = true,
             "--free-fly" => opts.free_fly = true,
+            "--view" => {
+                let v = value("--view")?;
+                let parts: Vec<f64> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                let pose: [f64; 5] = parts
+                    .try_into()
+                    .map_err(|_| format!("--view expects x,alt,z,hdg,pitch, got `{v}`"))?;
+                opts.view = Some(pose);
+                opts.free_fly = true;
+            }
             "--camera" => {
                 let v = value("--camera")?;
                 match v.as_str() {
@@ -171,6 +210,13 @@ where
             }
             "--open-controls" => opts.open_controls = true,
             "--open-menu" => opts.open_menu = true,
+            "--open-screen" => {
+                let v = value("--open-screen")?;
+                if !matches!(v.as_str(), "pause" | "debrief") {
+                    return Err(format!("--open-screen expects pause or debrief, got `{v}`"));
+                }
+                opts.open_screen = Some(v);
+            }
             "--mission" => opts.mission = Some(value("--mission")?),
             "--combat-demo" => opts.combat_demo = true,
             "--scene" => {

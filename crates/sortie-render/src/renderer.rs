@@ -24,6 +24,9 @@ pub enum RenderError {
     /// A GL-level failure.
     #[error(transparent)]
     Gl(#[from] GlError),
+    /// The overlay's embedded font atlas did not decode.
+    #[error(transparent)]
+    Overlay(#[from] crate::overlay::OverlayError),
 }
 
 /// Tessellation of the test torus: 2 304 triangles, smooth at 720p.
@@ -48,6 +51,8 @@ pub struct Renderer {
     sky_cube_key: Option<SkyCubeKey>,
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
+    clouds: Option<crate::clouds::CloudLayer>,
+    scenery: Option<crate::scenery::SceneryLayer>,
     aircraft_pass: AircraftPass,
     cockpit_pass: CockpitPass,
     hero_aircraft: Option<AircraftGpu>,
@@ -57,6 +62,8 @@ pub struct Renderer {
     test_mesh: GpuMesh,
     effects: EffectsPass,
     overlay: Overlay,
+    post: crate::post::PostPass,
+    aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -77,6 +84,7 @@ impl Renderer {
         )?;
         let effects = EffectsPass::new(&gl)?;
         let overlay = Overlay::new(&gl)?;
+        let post = crate::post::PostPass::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
         Ok(Self {
@@ -86,6 +94,8 @@ impl Renderer {
             sky_cube_key: None,
             terrain_pass,
             terrain_gpu: None,
+            clouds: None,
+            scenery: None,
             aircraft_pass,
             cockpit_pass,
             hero_aircraft: None,
@@ -95,6 +105,8 @@ impl Renderer {
             test_mesh,
             effects,
             overlay,
+            post,
+            aircraft_shadow: None,
             profiler,
         })
     }
@@ -107,6 +119,8 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
+        self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
+        self.scenery = Some(crate::scenery::SceneryLayer::new(&self.gl, terrain, tier)?);
         self.tier = tier;
         self.sky_cube_key = None;
         self.gl.check_errors("terrain upload")?;
@@ -128,6 +142,10 @@ impl Renderer {
             gpu.texture_bytes() as f64 / (1024.0 * 1024.0)
         );
         self.hero_aircraft = Some(gpu);
+        self.aircraft_shadow = match tier {
+            QualityTier::High => Some(crate::sun_shadow::AircraftShadow::new(&self.gl)?),
+            _ => None,
+        };
         if let Some(cp) = cockpit {
             let cp_gpu = CockpitGpu::upload(&self.gl, cp, &bundle.id, tier)?;
             tracing::info!(
@@ -177,6 +195,11 @@ impl Renderer {
             .map_or(0, AircraftGpu::texture_bytes)
     }
 
+    /// The UI font metrics, for laying out and hit-testing menus.
+    pub fn ui_font(&self) -> &crate::font::FontAtlas {
+        self.overlay.font()
+    }
+
     /// The GL handle.
     pub fn gl(&self) -> &Gl {
         &self.gl
@@ -185,6 +208,13 @@ impl Renderer {
     /// Records timing for a presented frame and closes its statistics.
     pub fn record_frame(&mut self, cpu: std::time::Duration, interval: std::time::Duration) {
         self.profiler.record_frame(cpu, interval, &self.gl);
+        self.post.observe(self.profiler.last_gpu(), interval);
+    }
+
+    /// Pins the Potato render scale (for benchmarks and screenshots), or
+    /// leaves it to the dynamic resolution controller with `None`.
+    pub fn set_render_scale(&mut self, scale: Option<f32>) {
+        self.post.set_fixed_scale(scale);
     }
 
     /// Repaints every cockpit display on the next frame instead of one per
@@ -226,6 +256,11 @@ impl Renderer {
             self.cockpit_pass
                 .draw_shadow(&self.gl, cp, inst, scene.view.sun_dir)?;
         }
+        if let Some(shadow) = &mut self.aircraft_shadow
+            && let Some(ac) = &self.hero_aircraft
+        {
+            shadow.prepare(&self.gl, ac, scene, self.tier)?;
+        }
         Ok(())
     }
 
@@ -238,7 +273,8 @@ impl Renderer {
         };
 
         self.profiler.begin_gpu_frame();
-        self.gl.set_viewport(Viewport::full(width, height))?;
+        let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
+        self.gl.set_viewport(Viewport::full(rw, rh))?;
         self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
 
         let view_proj = view_projection(&scene.view);
@@ -255,8 +291,23 @@ impl Renderer {
         if scene.show_terrain
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
-            self.terrain_pass
-                .draw(&self.gl, terrain_gpu, scene, view_proj, &self.sky_cube)?;
+            if let Some(clouds) = &mut self.clouds {
+                clouds.prepare(&self.gl, scene)?;
+            }
+            let cloud_shadow = self.clouds.as_ref().and_then(|c| c.shadow());
+            self.terrain_pass.draw_with_shadows(
+                &self.gl,
+                terrain_gpu,
+                scene,
+                view_proj,
+                &self.sky_cube,
+                cloud_shadow,
+                self.aircraft_shadow.as_ref().and_then(|s| s.frame()),
+            )?;
+            if let Some(scenery) = &mut self.scenery {
+                scenery.prepare(scene)?;
+                scenery.draw(&self.gl, scene, view_proj)?;
+            }
         }
 
         if let Some(instance) = &scene.test_mesh {
@@ -301,6 +352,11 @@ impl Renderer {
             plain_albedo,
             plain_y_m,
         )?;
+        if scene.show_terrain
+            && let Some(clouds) = &mut self.clouds
+        {
+            clouds.draw(&self.gl, scene, view_proj, self.tier)?;
+        }
         self.effects.draw(
             &self.gl,
             &scene.effects,
@@ -327,6 +383,8 @@ impl Renderer {
                 combiner_proj = Some((rect, [bx, by]));
             }
         }
+
+        self.post.end(&self.gl, width, height)?;
 
         self.overlay.clear();
         if let Some((rect, boresight)) = combiner_proj

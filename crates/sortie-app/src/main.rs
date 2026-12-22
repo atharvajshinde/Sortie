@@ -13,6 +13,8 @@ mod cameras;
 mod cli;
 mod effects_sim;
 mod input;
+mod menu_backdrop;
+mod menu_pointer;
 mod menu_ui;
 mod rebind_ui;
 mod session;

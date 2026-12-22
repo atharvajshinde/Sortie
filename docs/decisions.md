@@ -344,13 +344,117 @@ Design in `docs/reference-notes/network.md`.
 - **D-126: Procedural fighter audio in `sortie-audio` backed by `sdl2::audio` instead of `kira`.**
   Evaluated `kira 0.12` (pulls in `triple_buffer` under MPL-2.0, violating D-002 / `deny.toml`) and `kira 0.8` (pulls in `ringbuf 0.3.3` with RUSTSEC-2026-0293). Built a deterministic 44.1 kHz procedural DSP synthesiser (turbofan, afterburner, wind, 100 Hz M61A1 Vulcan, AIM-9 growl/lock tones, missile launch, flare pop, explosion, cockpit warning beep) with a smooth-interpolated stereo `FighterMixer` on `sdl2::audio` — zero new crates, zero `deny.toml` exceptions, and silent no-op fallback when no audio device exists. (M6)
 
+## Graphics and UI (M5, graphics session)
+
+- **D-150: Roboto, Roboto Medium and Roboto Mono Medium in one signed-distance-field atlas.**
+  The 5 x 8 bitmap font looked like debug output and only scaled in whole steps. Roboto (SIL OFL 1.1) is
+  plain and very legible on small screens; Roboto Mono keeps HUD digits from shifting. `sortie-tools bake-font`
+  rasterises each glyph at 160 px per em, runs an exact Euclidean distance transform and samples it to 40 px
+  per em with a 5 px range: 306 glyphs in a 1024 x 512 R8 texture (0.5 MB). The overlay shader spreads the
+  edge over one screen pixel with `fwidth`, so text is sharp from 720p to 4K, and draws halos by lowering
+  the threshold. The atlas and metrics are embedded like the engine shaders. No kerning (Roboto 3 keeps it
+  in GPOS, which `ab_glyph` does not read); spacing is good enough for UI text without it.
+- **D-151: Anti-aliased overlay lines in the same draw call.** Each overlay vertex carries a pixel distance
+  across its stroke, so lines, circles and the HUD ladder get a one-pixel soft edge with no extra pass or
+  MSAA. Rectangles and text share the batch, so the whole 2D layer stays one draw call.
+- **D-152: One calm UI theme in `ui.rs`.** Near-black flat panels with 1 px borders, Roboto text, spacing in
+  4 px units scaled by `min(w/1280, h/720)`, so 720p and the Steam Deck (1280 x 800) get the same layout and
+  4K gets three times the size. One blue accent marks focus and the main action; amber means waiting or
+  caution, red means failure. No glow, gradients, rounded pills or animation. Layout is a pure function
+  (`layout_panel`), shared by drawing and mouse hit-testing, and unit-tested to fit 720p to 4K. Panels
+  come in three kinds: a left menu column that leaves the game visible, a tabbed settings table, and a
+  centred report.
+- **D-153: Sun glare in the sky shader only; a cheap grade in the shared output.** Glare (a bright core a few
+  degrees wide and six faint spikes) is added to sky pixels within 20 degrees of the sun, so terrain,
+  aircraft and the canopy frame occlude it with no depth read, query or extra pass. The grade is +8%
+  saturation in linear light and a polynomial S-curve (10% towards smoothstep) in display space; a first
+  version with `pow()` per pixel cost 6 to 8% on llvmpipe and was replaced. Terrain gets a 1.18x key and a
+  lower, bluer sky fill than the shared matte model (warm key, cool fill); aircraft and cockpit shaders are
+  untouched. Measured cost on Potato llvmpipe: +0.1 to +1.0 ms (0.2 to 2%).
+- **D-154: Airfield pavement drawn in the terrain shader, in runway space.** The macro albedo has 10 m
+  texels, so up close the runway was a dark smear. The terrain shader now draws the first airfield's
+  runway, shoulders, blast pads, taxiway, connectors and apron analytically from `AirfieldDesc` (centre,
+  heading, length, width) with FAA-style markings: threshold bars, two-digit designators from the heading,
+  aiming point, touchdown zone bars, dashed centreline, side stripes, yellow chevrons and taxi lines.
+  Markings use an exact box filter over the pixel footprint, so they stay sharp up close and fade to
+  their true average instead of shimmering. It fades out between 3 and 5 km, where the macro texture takes
+  over. Taxiway and apron offsets are constants that must match `scripts/fetch_terrain.py`. Only one
+  airfield is drawn (the only one that exists); designators use true heading, not magnetic heading.
+- **D-155: Cheaper terrain shading pays for the new terrain detail.** The sky-cube water reflection was
+  sampled for every terrain pixel; it now runs only where there is water, and the near detail layer is
+  fetched only within 2.8 km (`textureGrad`, with gradients taken outside the branch). That saved more
+  than the airfield, the anti-repetition (near layer rotated 36 degrees against the far one, its weight
+  and the brightness varied by the far layer's spare channels) and the height and slope tint (grey-blue
+  rock above 2,700 m, a warmer valley floor below 1,700 m, darker scree on steep slopes) cost. A third
+  large-scale detail fetch was tried and dropped: +3 to +5 ms on llvmpipe. Net on Potato llvmpipe:
+  terrain -4.2 ms, runway -4.3 ms, chase -7.9 ms (medians of three alternating runs against task 5).
+- **D-156: Cumulus as lit puff billboards above the peaks; shadows from a baked map.** Clusters of 12 puffs
+  are placed on a jittered 6.5 km grid (half the cells filled) over the map and 14 km beyond it. The base is
+  350 m above the highest terrain (4,790 m MSL on Sierra), so no puff can cut into a mountain; a
+  world-height fade gives flat bases. Each puff samples a 2 x 2 RGBA atlas (density plus its gradient,
+  generated at load from value noise) and is lit as a sphere tilted by the gradient, so billows have their
+  own sun and shade sides; undersides are darker and haze is the shared aerial perspective. All puffs go
+  in one alpha-blended draw call, sorted back to front on the CPU, fading near the camera and at the draw
+  distance. Potato draws 5 puffs per cluster to 32 km, Medium 8 to 45 km, High 12 to 60 km. Medium and
+  High bake a 256² cloud-shadow map over the terrain (puffs projected along the sun, splatted, blurred;
+  rebaked only when the sun moves) and the terrain shader multiplies its sunlight by it. The shadow
+  lookup is a separate compiled terrain variant: as a uniform branch it cost about 4 ms on Potato
+  llvmpipe, which apparently ran the fetch anyway. Clouds are static. Measured on Potato llvmpipe:
+  +0.5 to +1.0 ms in flight scenes, 1 extra draw call, about 200 triangles, 0.3 MB texture.
+- **D-157: Trees as batched crossed cards, only on wooded land use; a small modelled airbase.** GL 3.1
+  has no vertex attribute divisor, so trees are batched rather than instanced: every tree within range is
+  written into one static vertex buffer around a batch origin and rebuilt when the camera has moved 300 m.
+  Trees stand on a fixed jittered 14 m grid (70% filled) wherever land use is conifer, broadleaf, orchard
+  or hedgerow and the ground is gentler than 0.9 rise over run, so a tree never moves between batches.
+  Each is two crossed alpha-tested cards (three within 350 m on Medium and High) from a generated 128 x 128
+  silhouette atlas; beyond range the forest is the macro texture. Potato: 1.5 km, at most 2,500 trees
+  (10k triangles); Medium 2.5 km and 9,000; High 3.5 km and 22,000. The airbase east of the apron (four
+  hardened shelters, two hangars, a tower, six support buildings, three fuel tanks, about 1k triangles)
+  is generated in runway space from `AirfieldDesc` and casts sun-projected ground shadows (convex hull of
+  each footprint and its copy moved along the sunlight). Scenery costs 3 draw calls. The layer keeps a
+  copy of the heightfield (8 MB) and a one-bit woodland mask (2 MB) to re-place trees.
+- **D-158: Shorter Potato terrain range from a corrected crack-safety rule.** A node can reach one
+  diagonal past its range, which must stay before the next level starts morphing: range >= diagonal /
+  morph-start ratio. The settings used diagonal / (1 - ratio), the same only at 0.5. Potato now starts
+  morphing at 62% of each band (was 50%), which shortens its finest range by about 20% and removes about
+  20k terrain triangles from every scene with no visible change; `LodRanges::validate` still passes.
+- **D-159: One final image pass: FXAA on Medium and High, dynamic resolution on Potato.** On Medium and
+  High the 3D scene is drawn offscreen and a luma-edge FXAA pass writes it to the window. On Potato the
+  scene goes straight to the window until frames run long. Then a controller lowers the 3D resolution
+  in 0.05 steps, down to 0.6. It goes down quickly over 18 ms and up slowly under 12.5 ms of GPU time.
+  Without timer queries it uses the frame interval, probing upward every 4 s while frames are on time.
+  The reduced image is upscaled with a 5-tap sharpen, clamped to the neighbourhood so it cannot add
+  halos. The HUD and menus are always drawn afterwards at full resolution. `--frames` runs pin the
+  scale to 1 so benchmarks and goldens repeat; `--render-scale` overrides it.
+- **D-160: Terrain macro colour block-compressed on hardware, plain on software renderers.** BC3 on desktop
+  GL (S3TC with sRGB) and ETC2 RGBA8 with EAC alpha on GLES. Both use 1 byte per texel, a quarter of
+  RGBA8. Our own encoders in `texcomp.rs` run at load with a CPU-built, linear-light mip chain. There
+  is no new dependency and no cache. Encoding takes 0.1 to 2 s on a 16-thread CPU, the slowest being ETC2 at
+  4096², which only GLES High would use. Only the macro colour is
+  compressed. The surface texture holds normals and horizon AO, and the detail texture holds four
+  masks; block artefacts in those would show as lighting faults. llvmpipe decodes S3TC per fetch, which
+  measured 15 to 35% slower, so software renderers keep RGBA8. `SORTIE_TEXTURE_COMPRESSION=0|1`
+  overrides the choice.
+- **D-161: High-tier aircraft sun shadow from a silhouette mask.** The nearest aircraft below 600 m AGL
+  is drawn from the sun into a 256² mask, using LOD 1 so the gear and control surfaces match. A third
+  terrain program variant projects each ground point along the sun into the mask. The blur widens by
+  the sun's angular radius (0.00465 rad) times the distance behind the aircraft, and the shadow fades
+  out between 150 and 700 m, where a fighter's umbra ends. It costs one extra draw of the aircraft and
+  five mask fetches per terrain pixel near the aircraft. Points on the sunward side are skipped, so
+  ridges above the jet stay lit. Only one aircraft casts; Potato keeps its blob decal, and Medium has
+  none.
+- **D-162: No bloom.** The scene target is display-encoded RGBA8. A bright pass therefore catches white
+  cloud tops, runway paint and snow as much as real light sources, and reads as haze. A float target
+  needs `EXT_color_buffer_float`, which is outside the GLES 3.0 subset. The sun glow is already in the
+  sky shader (D-153) and the afterburner is emissive, so bloom would add cost and mostly glow.
+
 ## Dependencies
 
 Each crate added to the workspace, with its justification.
 
 | Crate | Used by | Why |
 |-------|---------|-----|
-| `sdl2` 0.39 (`bundled`, `static-link`) | gl, app | Locked decision. Bundled and statically linked SDL 2.32 so builds need no system SDL and every player runs the same SDL; SDL itself is zlib-licensed. |
+| `sdl2` 0.39 (`bundled`, `static-link`) | gl, app, render (dev: `texcomp_check` example) | Locked decision. Bundled and statically linked SDL 2.32 so builds need no system SDL and every player runs the same SDL; SDL itself is zlib-licensed. |
 | `glow` 0.18 | gl | Locked decision. Thin GL/GLES function loader with no abstraction layer of its own. |
 | `thiserror` 2 | all libs | Locked convention for library error types. |
 | `tracing` 0.1 | all | Locked convention for logs. |
@@ -362,6 +466,7 @@ Each crate added to the workspace, with its justification.
 | `gltf` 1.4 (`utils`, `names`, `extras`) | assets, tools | Locked decision (PLAN §2). Parses glTF 2.0 `.glb` meshes, nodes, materials and embedded buffers without pulling in unused image decoders. |
 | `meshopt` 0.7 | tools | Locked decision (PLAN §2, D-052). Vertex-cache, overdraw, vertex-fetch optimisation and seam-preserving LOD simplification (`meshoptimizer` bindings). |
 | `mlua` 0.12 (`lua54`, `vendored`) | script | Locked decision (PLAN §2, D-125). Sandboxed Lua 5.4 mission runtime statically vendored with zero system Lua requirement. |
+| `ab_glyph` 0.2 | tools | Reads TrueType outlines and rasterises them for `bake-font` (D-150). Pure Rust, Apache-2.0, two small dependencies (`ab_glyph_rasterizer`, `ttf-parser`); not linked into the game. |
 | `serde_json` 1 | tools | Emits and rewrites glTF 2.0 JSON chunks cleanly during `.glb` baking (`sortie-tools bake`). |
 
 Tools (not linked into the game): `cargo-deny` 0.22 for licence, advisory,

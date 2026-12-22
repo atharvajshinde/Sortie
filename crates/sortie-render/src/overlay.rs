@@ -1,5 +1,11 @@
-//! Screen-space overlay batch: coloured rectangles and bitmap text drawn in
-//! one draw call over the finished frame.
+//! Screen-space overlay batch: rectangles, anti-aliased lines and circles,
+//! and distance-field text, all drawn in one draw call over the finished
+//! frame.
+//!
+//! Every vertex carries a coverage term so one shader serves all shapes:
+//! text reads its edge from the distance-field atlas, lines compute theirs
+//! from a pixel distance interpolated across the stroke, and rectangles
+//! sample the atlas's solid cell.
 
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
@@ -8,21 +14,27 @@ use sortie_gl::{
 };
 
 use crate::color::Rgba8;
-use crate::font::{self, FontAtlas, UvRect};
+use crate::font::{Face, FontAtlas, UvRect};
 use crate::shaders;
 
 const ATTR_POSITION: u32 = 0;
 const ATTR_UV: u32 = 1;
 const ATTR_COLOR: u32 = 2;
-/// position (2 x f32) + uv (2 x f32) + colour (4 x u8).
-const STRIDE: usize = 20;
+const ATTR_EDGE: u32 = 3;
+/// position (2 x f32) + uv (2 x f32) + colour (4 x u8) + edge (3 x f32).
+const STRIDE: usize = 32;
+/// Half-width given to shapes that need no stroke edge: wide enough that the
+/// stroke term is always 1.
+const NO_STROKE: f32 = 1.0e4;
+/// Distance-field threshold of a glyph's own outline.
+const GLYPH_EDGE: f32 = 0.5;
 
 /// CPU-side vertex list plus the GPU resources to draw it.
 ///
-/// Usage per frame: [`Overlay::clear`], push shapes with [`Overlay::rect`]
-/// and [`Overlay::text`], then [`Overlay::draw`]. Coordinates are framebuffer
-/// pixels with the origin at the top-left. The vertex storage is reused
-/// between frames, so steady-state frames do not allocate.
+/// Usage per frame: [`Overlay::clear`], push shapes, then [`Overlay::draw`].
+/// Coordinates are framebuffer pixels with the origin at the top-left. The
+/// vertex storage is reused between frames, so steady-state frames do not
+/// allocate.
 #[derive(Debug)]
 pub struct Overlay {
     program: Program,
@@ -36,9 +48,20 @@ pub struct Overlay {
     vertex_count: usize,
 }
 
+/// Errors creating the overlay.
+#[derive(Debug, thiserror::Error)]
+pub enum OverlayError {
+    /// GPU resource creation failed.
+    #[error(transparent)]
+    Gl(#[from] GlError),
+    /// The embedded font atlas did not decode.
+    #[error(transparent)]
+    Font(#[from] crate::font::FontError),
+}
+
 impl Overlay {
-    /// Builds the font atlas and overlay program.
-    pub fn new(gl: &Gl) -> Result<Self, GlError> {
+    /// Decodes the font atlas and builds the overlay program.
+    pub fn new(gl: &Gl) -> Result<Self, OverlayError> {
         let program = gl.create_program(&ProgramDesc {
             label: "overlay",
             vertex: shaders::OVERLAY_VERT,
@@ -47,15 +70,18 @@ impl Overlay {
                 (ATTR_POSITION, "a_position"),
                 (ATTR_UV, "a_uv"),
                 (ATTR_COLOR, "a_color"),
+                (ATTR_EDGE, "a_edge"),
             ],
             fragment_output: "frag_color",
         })?;
-        let font = FontAtlas::build();
+        let font = FontAtlas::load()?;
         let atlas_texture = gl.create_texture_2d(&TextureDesc {
             width: font.width,
             height: font.height,
             format: TextureFormat::R8,
-            filter: Filter::Nearest,
+            // Bilinear is what a distance field needs; no mipmaps, so small
+            // text is not blurred by averaging distances across glyphs.
+            filter: Filter::Linear,
             wrap: Wrap::Clamp,
             anisotropy: 1.0,
             data: Some(&font.pixels),
@@ -84,6 +110,12 @@ impl Overlay {
                     kind: AttribKind::U8Norm,
                     offset: 16,
                 },
+                VertexAttribute {
+                    location: ATTR_EDGE,
+                    components: 3,
+                    kind: AttribKind::F32,
+                    offset: 20,
+                },
             ],
         )?;
         Ok(Self {
@@ -94,9 +126,19 @@ impl Overlay {
             font,
             vertex_buffer,
             vao,
-            vertices: Vec::with_capacity(STRIDE * 6 * 1024),
+            vertices: Vec::with_capacity(STRIDE * 6 * 2048),
             vertex_count: 0,
         })
+    }
+
+    /// The font metrics, for layout.
+    pub fn font(&self) -> &FontAtlas {
+        &self.font
+    }
+
+    /// Width of `text` at `size_px` pixels per em.
+    pub fn text_width(&self, face: Face, size_px: f32, text: &str) -> f32 {
+        self.font.text_width(face, size_px, text)
     }
 
     /// Discards all queued shapes.
@@ -107,44 +149,113 @@ impl Overlay {
 
     /// Queues a solid rectangle.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba8) {
-        let uv = self.font.white_uv();
-        self.quad(x, y, w, h, uv, color);
+        let uv = self.font.solid_uv();
+        self.quad(x, y, w, h, uv, color, GLYPH_EDGE);
     }
 
-    /// Queues one line of text at integer `scale` (font pixels per screen
-    /// pixel). Returns the x coordinate just past the last glyph.
-    pub fn text(&mut self, x: f32, y: f32, scale: u32, color: Rgba8, text: &str) -> f32 {
-        let s = scale.max(1) as f32;
-        let gw = font::GLYPH_WIDTH as f32 * s;
-        let gh = font::GLYPH_HEIGHT as f32 * s;
-        let advance = font::ADVANCE as f32 * s;
-        // Snap to whole pixels so nearest-filtered glyphs stay crisp.
-        let mut pen = x.round();
-        let y = y.round();
-        for ch in text.chars() {
-            if ch != ' ' {
-                let uv = self.font.glyph_uv(ch);
-                self.quad(pen, y, gw, gh, uv, color);
-            }
-            pen += advance;
+    /// Queues a rectangle outline of thickness `t` drawn inside the bounds.
+    pub fn rect_outline(&mut self, x: f32, y: f32, w: f32, h: f32, t: f32, color: Rgba8) {
+        self.rect(x, y, w, t, color);
+        self.rect(x, y + h - t, w, t, color);
+        self.rect(x, y + t, t, h - 2.0 * t, color);
+        self.rect(x + w - t, y + t, t, h - 2.0 * t, color);
+    }
+
+    /// Queues an anti-aliased line segment `width` pixels wide with square
+    /// ends extended by half a pixel, so joined segments leave no gap.
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Rgba8) {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = dx.hypot(dy);
+        if len < 1.0e-3 {
+            return;
         }
-        pen
+        let (ux, uy) = (dx / len, dy / len);
+        let (nx, ny) = (-uy, ux);
+        let half = width * 0.5;
+        // One pixel of fringe each side for the coverage ramp.
+        let e = half + 1.0;
+        let ext = 0.5;
+        let (ax, ay) = (x0 - ux * ext, y0 - uy * ext);
+        let (bx, by) = (x1 + ux * ext, y1 + uy * ext);
+        let uv = self.font.solid_uv();
+        let a_pos = (ax + nx * e, ay + ny * e, e);
+        let a_neg = (ax - nx * e, ay - ny * e, -e);
+        let b_pos = (bx + nx * e, by + ny * e, e);
+        let b_neg = (bx - nx * e, by - ny * e, -e);
+        for (px, py, d) in [a_pos, b_pos, b_neg, a_pos, b_neg, a_neg] {
+            self.vertex(px, py, uv.u0, uv.v0, color, [d, half, GLYPH_EDGE]);
+        }
+        self.vertex_count += 6;
     }
 
-    /// Queues text with a one-pixel drop shadow, for legibility over any
-    /// background.
-    pub fn shadowed_text(
+    /// Queues a polyline through `points`.
+    pub fn polyline(&mut self, points: &[[f32; 2]], width: f32, color: Rgba8) {
+        for pair in points.windows(2) {
+            self.line(pair[0][0], pair[0][1], pair[1][0], pair[1][1], width, color);
+        }
+    }
+
+    /// Queues an anti-aliased circle outline.
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32, width: f32, color: Rgba8) {
+        // About 4 px per segment keeps the outline round at any radius.
+        let segments = ((std::f32::consts::TAU * r / 4.0).ceil() as usize).clamp(12, 96);
+        let mut prev = [cx + r, cy];
+        for i in 1..=segments {
+            let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+            let p = [cx + r * a.cos(), cy + r * a.sin()];
+            self.line(prev[0], prev[1], p[0], p[1], width, color);
+            prev = p;
+        }
+    }
+
+    /// Queues one line of text. `y` is the top of the line box (the baseline
+    /// sits `ascent * size_px` below it). Returns the x just past the text.
+    pub fn text(
         &mut self,
         x: f32,
         y: f32,
-        scale: u32,
+        face: Face,
+        size_px: f32,
         color: Rgba8,
-        shadow: Rgba8,
         text: &str,
     ) -> f32 {
-        let off = scale.max(1) as f32;
-        self.text(x + off, y + off, scale, shadow, text);
-        self.text(x, y, scale, color, text)
+        let threshold = self.text_threshold(size_px);
+        self.glyph_run(x, y, face, size_px, color, threshold, text)
+    }
+
+    /// Queues text over a soft halo `halo_px` wide, readable on any
+    /// background. The halo is drawn first, from the same glyph quads with a
+    /// lower distance threshold.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_halo(
+        &mut self,
+        x: f32,
+        y: f32,
+        face: Face,
+        size_px: f32,
+        color: Rgba8,
+        halo: Rgba8,
+        halo_px: f32,
+        text: &str,
+    ) -> f32 {
+        let field_per_px = self.font.em_px / size_px.max(1.0) / (2.0 * self.font.spread_px);
+        let halo_threshold = (GLYPH_EDGE - halo_px * field_per_px).max(0.02);
+        self.glyph_run(x, y, face, size_px, halo, halo_threshold, text);
+        self.text(x, y, face, size_px, color, text)
+    }
+
+    /// Text right-aligned so it ends at `right`.
+    pub fn text_right(
+        &mut self,
+        right: f32,
+        y: f32,
+        face: Face,
+        size_px: f32,
+        color: Rgba8,
+        text: &str,
+    ) -> f32 {
+        let w = self.text_width(face, size_px, text);
+        self.text(right - w, y, face, size_px, color, text)
     }
 
     /// Uploads and draws everything queued since [`Overlay::clear`].
@@ -172,7 +283,44 @@ impl Overlay {
         gl.draw_triangles(&self.vao, 0, self.vertex_count)
     }
 
-    fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, uv: UvRect, color: Rgba8) {
+    /// Small text gets a slightly lower threshold: thin Roboto stems lose
+    /// contrast below about 16 px once they are only one or two pixels wide.
+    fn text_threshold(&self, size_px: f32) -> f32 {
+        let field_per_px = self.font.em_px / size_px.max(1.0) / (2.0 * self.font.spread_px);
+        let embolden_px = ((18.0 - size_px) / 18.0).clamp(0.0, 0.12);
+        GLYPH_EDGE - embolden_px * field_per_px
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn glyph_run(
+        &mut self,
+        x: f32,
+        y: f32,
+        face: Face,
+        size_px: f32,
+        color: Rgba8,
+        threshold: f32,
+        text: &str,
+    ) -> f32 {
+        // Whole-pixel baseline keeps horizontal stems crisp at small sizes.
+        let baseline = (y + self.font.ascent(face) * size_px).round();
+        let mut pen = x.round();
+        for ch in text.chars() {
+            let g = *self.font.glyph(face, ch);
+            if g.inked {
+                let gx = pen + g.x0 * size_px;
+                let gy = baseline + g.y0 * size_px;
+                let gw = (g.x1 - g.x0) * size_px;
+                let gh = (g.y1 - g.y0) * size_px;
+                self.quad(gx, gy, gw, gh, g.uv, color, threshold);
+            }
+            pen += g.advance * size_px;
+        }
+        pen
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, uv: UvRect, color: Rgba8, threshold: f32) {
         let (x0, y0, x1, y1) = (x, y, x + w, y + h);
         let corners = [
             (x0, y0, uv.u0, uv.v0),
@@ -183,11 +331,18 @@ impl Overlay {
             (x0, y1, uv.u0, uv.v1),
         ];
         for (px, py, u, v) in corners {
-            for f in [px, py, u, v] {
-                self.vertices.extend_from_slice(&f.to_ne_bytes());
-            }
-            self.vertices.extend_from_slice(&color.0);
+            self.vertex(px, py, u, v, color, [0.0, NO_STROKE, threshold]);
         }
         self.vertex_count += 6;
+    }
+
+    fn vertex(&mut self, x: f32, y: f32, u: f32, v: f32, color: Rgba8, edge: [f32; 3]) {
+        for f in [x, y, u, v] {
+            self.vertices.extend_from_slice(&f.to_ne_bytes());
+        }
+        self.vertices.extend_from_slice(&color.0);
+        for f in edge {
+            self.vertices.extend_from_slice(&f.to_ne_bytes());
+        }
     }
 }

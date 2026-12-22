@@ -97,9 +97,15 @@ impl Frustum {
 /// `LodRanges::validate` holds (no cracks, no pops) on any heightfield spacing
 /// while keeping Potato comfortably inside its draw-call and triangle budgets.
 pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
-    // Use a generous 50% morph zone so even 3,400 m alpine cliffs stay
-    // watertight without inflating draw counts or triangle budgets.
-    let morph_start_ratio = 0.50;
+    // Morphing starts this far through each level's band. A node may reach
+    // one diagonal beyond its range, and that must still be before the next
+    // level starts morphing, so the finest range must be at least
+    // diagonal / ratio. Potato starts later (a 38% morph zone) for a ~20%
+    // shorter range and fewer terrain triangles; the others keep 50%.
+    let morph_start_ratio = match tier {
+        QualityTier::Potato => 0.62,
+        QualityTier::Medium | QualityTier::High => 0.50,
+    };
     let (finest_level, target_cells) = match tier {
         QualityTier::Potato => (2u32.min(tree.root_level()), 52.0),
         QualityTier::Medium => (1u32.min(tree.root_level()), 56.0),
@@ -116,7 +122,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
             }
         }
     }
-    let min_safe_range = max_diag / (1.0 - morph_start_ratio) * 1.03;
+    let min_safe_range = max_diag / morph_start_ratio * 1.03;
     let finest_range_m = (target_cells * tree.cell_size_m(finest_level)).max(min_safe_range);
     LodSettings {
         finest_level,
@@ -142,6 +148,7 @@ pub struct TerrainGpu {
     extent_m: f64,
     base_level_m: f32,
     distant_plain_linear: [f32; 3],
+    runway: Option<RunwaySurface>,
     /// Reusable draw list so rendering performs zero per-frame allocations.
     draws: Vec<ChunkDraw>,
 }
@@ -226,15 +233,7 @@ impl TerrainGpu {
             message: e.to_string(),
         })?;
 
-        let macro_tex = gl.create_texture_2d(&TextureDesc {
-            width: macro_raster.width,
-            height: macro_raster.height,
-            format: TextureFormat::Srgba8,
-            filter: Filter::Trilinear,
-            wrap: Wrap::Clamp,
-            anisotropy,
-            data: Some(macro_raster.bytes()),
-        })?;
+        let macro_tex = upload_macro(gl, &macro_raster, anisotropy)?;
         let surface_tex = gl.create_texture_2d(&TextureDesc {
             width: surface_raster.width,
             height: surface_raster.height,
@@ -283,6 +282,7 @@ impl TerrainGpu {
             extent_m: terrain.heightfield.extent_m(),
             base_level_m: terrain.desc.base_level_m as f32,
             distant_plain_linear,
+            runway: terrain.desc.airfields.first().map(RunwaySurface::from_desc),
             draws: Vec::with_capacity(256),
         })
     }
@@ -303,6 +303,40 @@ impl TerrainGpu {
     }
 }
 
+/// Shader parameters for the procedural pavement of a map's first airfield.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RunwaySurface {
+    center_xz_m: [f32; 2],
+    dir_xz: [f32; 2],
+    size_m: [f32; 2],
+    digits: [f32; 4],
+}
+
+impl RunwaySurface {
+    fn from_desc(af: &sortie_terrain::desc::AirfieldDesc) -> Self {
+        let hdg = af.heading_deg.to_radians();
+        let along = runway_designator(af.heading_deg);
+        let reciprocal = runway_designator(af.heading_deg + 180.0);
+        Self {
+            center_xz_m: [af.center_x_m as f32, af.center_z_m as f32],
+            dir_xz: [hdg.sin() as f32, -hdg.cos() as f32],
+            size_m: [af.length_m as f32, af.width_m as f32],
+            digits: [along.0, along.1, reciprocal.0, reciprocal.1],
+        }
+    }
+}
+
+/// Painted designator for a runway heading in degrees, as (tens, units);
+/// tens is -1 for single-digit numbers, which carry no leading zero.
+fn runway_designator(heading_deg: f64) -> (f32, f32) {
+    let mut n = (heading_deg.rem_euclid(360.0) / 10.0).round() as i32 % 36;
+    if n == 0 {
+        n = 36;
+    }
+    let tens = if n >= 10 { (n / 10) as f32 } else { -1.0 };
+    (tens, (n % 10) as f32)
+}
+
 fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRaster {
     while raster.width > limit || raster.height > limit {
         raster = raster.downsample(srgb);
@@ -310,9 +344,20 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
     raster
 }
 
-/// Terrain render pass.
+/// Terrain render pass: the terrain program with and without cloud
+/// shadows. Two compiled variants rather than a uniform switch, because
+/// llvmpipe pays for the shadow fetch even when a uniform turns it off.
 #[derive(Debug)]
 pub struct TerrainPass {
+    plain: TerrainProgram,
+    shadowed: TerrainProgram,
+    /// Cloud shadows plus the High-tier aircraft shadow.
+    aircraft_shadowed: TerrainProgram,
+}
+
+/// One compiled terrain program and its uniforms.
+#[derive(Debug)]
+struct TerrainProgram {
     program: Program,
     atmo: AtmosphereUniforms,
     u_view_proj: Uniform,
@@ -331,15 +376,39 @@ pub struct TerrainPass {
     u_sky_cube: Uniform,
     u_surface_texels: Uniform,
     u_detail_strength: Uniform,
+    u_camera_alt_m: Uniform,
+    u_cloud_shadow: Uniform,
+    u_ac_shadow: Uniform,
+    u_ac_light: Uniform,
+    u_ac_center: Uniform,
+    u_rwy_center: Uniform,
+    u_rwy_dir: Uniform,
+    u_rwy_size: Uniform,
+    u_rwy_digits: Uniform,
 }
 
 impl TerrainPass {
-    /// Compiles the terrain program.
+    /// Compiles both terrain program variants.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
+        let shadowed_frag = format!("#define CLOUD_SHADOWS 1\n{}", shaders::TERRAIN_FRAG);
+        let aircraft_frag = format!(
+            "#define CLOUD_SHADOWS 1\n#define AIRCRAFT_SHADOW 1\n{}",
+            shaders::TERRAIN_FRAG
+        );
+        Ok(Self {
+            plain: TerrainProgram::new(gl, "terrain", shaders::TERRAIN_FRAG)?,
+            shadowed: TerrainProgram::new(gl, "terrain-cloud-shadows", &shadowed_frag)?,
+            aircraft_shadowed: TerrainProgram::new(gl, "terrain-aircraft-shadow", &aircraft_frag)?,
+        })
+    }
+}
+
+impl TerrainProgram {
+    fn new(gl: &Gl, label: &'static str, fragment: &str) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
-            label: "terrain",
+            label,
             vertex: shaders::TERRAIN_VERT,
-            fragment: shaders::TERRAIN_FRAG,
+            fragment,
             attributes: TERRAIN_ATTRIBUTES,
             fragment_output: "frag_color",
         })?;
@@ -362,10 +431,21 @@ impl TerrainPass {
             u_sky_cube: program.uniform("u_sky_cube"),
             u_surface_texels: program.uniform("u_surface_texels"),
             u_detail_strength: program.uniform("u_detail_strength"),
+            u_camera_alt_m: program.uniform("u_camera_alt_m"),
+            u_cloud_shadow: program.uniform("u_cloud_shadow"),
+            u_ac_shadow: program.uniform("u_ac_shadow"),
+            u_ac_light: program.uniform("u_ac_light"),
+            u_ac_center: program.uniform("u_ac_center"),
+            u_rwy_center: program.uniform("u_rwy_center"),
+            u_rwy_dir: program.uniform("u_rwy_dir"),
+            u_rwy_size: program.uniform("u_rwy_size"),
+            u_rwy_digits: program.uniform("u_rwy_digits"),
             program,
         })
     }
+}
 
+impl TerrainPass {
     /// Selects visible LOD chunks and draws the terrain front-to-back-ish
     /// (finer levels naturally first during quadtree traversal, which helps
     /// early-Z rejection on steep ridges).
@@ -377,6 +457,44 @@ impl TerrainPass {
         view_proj: Mat4,
         sky_cube: &CubeTarget,
     ) -> Result<(), GlError> {
+        self.draw_with_cloud_shadow(gl, terrain, scene, view_proj, sky_cube, None)
+    }
+
+    /// As [`Self::draw`], darkening sunlight with `cloud_shadow` (a map
+    /// over the terrain, 1 = full sun) when given.
+    pub fn draw_with_cloud_shadow(
+        &self,
+        gl: &Gl,
+        terrain: &mut TerrainGpu,
+        scene: &Scene,
+        view_proj: Mat4,
+        sky_cube: &CubeTarget,
+        cloud_shadow: Option<&Texture2d>,
+    ) -> Result<(), GlError> {
+        self.draw_with_shadows(gl, terrain, scene, view_proj, sky_cube, cloud_shadow, None)
+    }
+
+    /// As [`Self::draw_with_cloud_shadow`], also darkening sunlight under
+    /// the aircraft whose mask is given (only together with cloud shadows).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_shadows(
+        &self,
+        gl: &Gl,
+        terrain: &mut TerrainGpu,
+        scene: &Scene,
+        view_proj: Mat4,
+        sky_cube: &CubeTarget,
+        cloud_shadow: Option<&Texture2d>,
+        aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
+    ) -> Result<(), GlError> {
+        let aircraft_shadow = aircraft_shadow.filter(|_| cloud_shadow.is_some());
+        let tp = if aircraft_shadow.is_some() {
+            &self.aircraft_shadowed
+        } else if cloud_shadow.is_some() {
+            &self.shadowed
+        } else {
+            &self.plain
+        };
         let camera_pos_m = scene.camera_pos_m;
         let frustum = Frustum::from_view_proj(view_proj);
         let mut visible = |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m);
@@ -391,33 +509,54 @@ impl TerrainPass {
             return Ok(());
         }
 
-        let p = &self.program;
+        let p = &tp.program;
         p.bind();
-        self.atmo
+        tp.atmo
             .apply(p, &scene.view, &scene.palette, terrain.distant_plain_linear);
-        p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        p.set_mat4(&tp.u_view_proj, &view_proj.to_cols_array());
         p.set_f32(
-            &self.u_height_base_rel_m,
+            &tp.u_height_base_rel_m,
             (terrain.tree.height_offset_m() - camera_pos_m.y) as f32,
         );
         p.set_f32(
-            &self.u_height_quantum_m,
+            &tp.u_height_quantum_m,
             terrain.tree.height_quantum_m() as f32,
         );
-        p.set_f32(&self.u_surface_texels, terrain.surface_tex.width() as f32);
+        p.set_f32(&tp.u_surface_texels, terrain.surface_tex.width() as f32);
         p.set_f32(
-            &self.u_detail_strength,
+            &tp.u_detail_strength,
             terrain.tier.terrain_detail_strength(),
         );
+        p.set_f32(&tp.u_camera_alt_m, camera_pos_m.y as f32);
+        match terrain.runway {
+            Some(rw) => {
+                p.set_vec2(&tp.u_rwy_center, rw.center_xz_m);
+                p.set_vec2(&tp.u_rwy_dir, rw.dir_xz);
+                p.set_vec2(&tp.u_rwy_size, rw.size_m);
+                p.set_vec4(&tp.u_rwy_digits, rw.digits);
+            }
+            None => p.set_vec2(&tp.u_rwy_size, [0.0, 0.0]),
+        }
 
         terrain.macro_tex.bind(0)?;
         terrain.surface_tex.bind(1)?;
         terrain.detail_tex.bind(2)?;
         sky_cube.bind(3)?;
-        p.set_i32(&self.u_macro, 0);
-        p.set_i32(&self.u_surface, 1);
-        p.set_i32(&self.u_detail, 2);
-        p.set_i32(&self.u_sky_cube, 3);
+        p.set_i32(&tp.u_macro, 0);
+        p.set_i32(&tp.u_surface, 1);
+        p.set_i32(&tp.u_detail, 2);
+        p.set_i32(&tp.u_sky_cube, 3);
+        if let Some(tex) = cloud_shadow {
+            tex.bind(4)?;
+            p.set_i32(&tp.u_cloud_shadow, 4);
+        }
+        if let Some((tex, f)) = aircraft_shadow {
+            tex.bind(5)?;
+            p.set_i32(&tp.u_ac_shadow, 5);
+            p.set_mat4(&tp.u_ac_light, &f.light.to_cols_array());
+            let c = f.center_rel_m;
+            p.set_vec4(&tp.u_ac_center, [c.x, c.y, c.z, f.radius_m]);
+        }
 
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
@@ -441,27 +580,27 @@ impl TerrainPass {
             let skirt_m = ((cell_m * 0.35) as f32).max(info.max_morph_m + 1.5);
 
             p.set_vec2(
-                &self.u_node_origin_rel_m,
+                &tp.u_node_origin_rel_m,
                 [
                     (node_origin.x - camera_pos_m.x) as f32,
                     (node_origin.y - camera_pos_m.z) as f32,
                 ],
             );
             p.set_vec2(
-                &self.u_node_origin_uv,
+                &tp.u_node_origin_uv,
                 [
                     ((node_origin.x - terrain.origin_m.x) * inv_extent) as f32,
                     ((node_origin.y - terrain.origin_m.y) * inv_extent) as f32,
                 ],
             );
             p.set_vec2(
-                &self.u_node_origin_world_m,
+                &tp.u_node_origin_world_m,
                 [node_origin.x as f32, node_origin.y as f32],
             );
-            p.set_f32(&self.u_cell_m, cell_m as f32);
-            p.set_f32(&self.u_cell_uv, (cell_m * inv_extent) as f32);
-            p.set_vec2(&self.u_morph_m, morph_uniform);
-            p.set_f32(&self.u_skirt_m, skirt_m);
+            p.set_f32(&tp.u_cell_m, cell_m as f32);
+            p.set_f32(&tp.u_cell_uv, (cell_m * inv_extent) as f32);
+            p.set_vec2(&tp.u_morph_m, morph_uniform);
+            p.set_f32(&tp.u_skirt_m, skirt_m);
 
             let node_idx = terrain.tree.node_index(level, draw.ix, draw.iz);
             gl.set_vertex_attribute_source(
@@ -485,12 +624,72 @@ impl TerrainPass {
     }
 }
 
+/// Uploads the macro colour block-compressed when the context samples a
+/// suitable format natively (a quarter of the memory and bandwidth),
+/// otherwise as plain sRGB RGBA8.
+fn upload_macro(gl: &Gl, raster: &RgbaRaster, anisotropy: f32) -> Result<Texture2d, GlError> {
+    if let Some(format) = macro_block_format(gl) {
+        let t0 = std::time::Instant::now();
+        let levels = crate::texcomp::compress_srgba_mips(
+            raster.bytes(),
+            raster.width,
+            raster.height,
+            format,
+        );
+        tracing::info!(
+            "terrain macro colour {}² encoded as {format:?} in {:.0} ms",
+            raster.width,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return gl.create_compressed_texture_2d(&sortie_gl::CompressedTextureDesc {
+            width: raster.width,
+            height: raster.height,
+            format,
+            levels: &levels,
+            wrap: Wrap::Clamp,
+            anisotropy,
+        });
+    }
+    gl.create_texture_2d(&TextureDesc {
+        width: raster.width,
+        height: raster.height,
+        format: TextureFormat::Srgba8,
+        filter: Filter::Trilinear,
+        wrap: Wrap::Clamp,
+        anisotropy,
+        data: Some(raster.bytes()),
+    })
+}
+
+/// Software renderers (llvmpipe) decode S3TC on every texel fetch, which
+/// measured 15% (Potato) to 35% (High) slower frames, and they gain no
+/// bandwidth, so they get plain RGBA8. Hardware decodes for free.
+/// `SORTIE_TEXTURE_COMPRESSION=0|1` overrides the choice for testing.
+fn macro_block_format(gl: &Gl) -> Option<sortie_gl::CompressedFormat> {
+    let wanted = match std::env::var("SORTIE_TEXTURE_COMPRESSION").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => !gl.caps().software_renderer,
+    };
+    wanted.then(|| gl.caps().srgba_block_format()).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::camera::{CameraBasis, direction};
     use crate::lit::view_projection;
     use crate::sky::SkyView;
+
+    #[test]
+    fn runway_designators_follow_heading() {
+        assert_eq!(runway_designator(340.0), (3.0, 4.0));
+        assert_eq!(runway_designator(160.0), (1.0, 6.0));
+        assert_eq!(runway_designator(4.0), (3.0, 6.0));
+        assert_eq!(runway_designator(184.0), (1.0, 8.0));
+        assert_eq!(runway_designator(92.0), (-1.0, 9.0));
+        assert_eq!(runway_designator(-20.0), (3.0, 4.0));
+    }
 
     #[test]
     fn frustum_culls_boxes_behind_and_outside() {

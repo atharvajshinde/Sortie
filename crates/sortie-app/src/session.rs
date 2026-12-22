@@ -55,6 +55,9 @@ pub struct FlightSession {
     pub mission: Option<MissionRuntime>,
     /// Index of the active mission in the discovered list (for restart).
     pub active_mission_idx: Option<usize>,
+    /// When set, the camera orbits the jet for the start-menu backdrop and
+    /// the HUD is hidden; the value is the orbit time in seconds.
+    pub menu_orbit_s: Option<f64>,
     mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
@@ -94,7 +97,8 @@ impl FlightSession {
             hud_mode: HudMode::Nav,
             master_arm: true,
             locked_target_id: None,
-            show_help: true,
+            // Hidden at start: a small hint in the corner says H shows it.
+            show_help: false,
             effects: CombatEffects::new(),
             seeker_tone: SeekerTone::Silent,
             frame_events: CombatTickEvents::default(),
@@ -104,6 +108,7 @@ impl FlightSession {
             accumulator_s: 0.0,
             eye_point_local,
             time_s: 0.0,
+            menu_orbit_s: None,
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
@@ -406,6 +411,10 @@ impl FlightSession {
             &ground,
             dt_s,
         );
+        let pose = match self.menu_orbit_s {
+            Some(t) => crate::menu_backdrop::orbit_pose(jet_pos, jet_basis, t, &ground),
+            None => pose,
+        };
 
         let mission_wp = self.mission.as_ref().and_then(|rt| {
             let idx = rt.latest.active_waypoint?;
@@ -736,7 +745,7 @@ impl FlightSession {
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, true),
                 cockpit: None,
-                hud: Some(hud),
+                hud: self.menu_orbit_s.is_none().then_some(hud),
                 effects,
                 ui_overlay: None,
                 time_s: self.time_s,

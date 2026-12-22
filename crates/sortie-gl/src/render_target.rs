@@ -100,7 +100,22 @@ impl Gl {
     pub fn bind_render_target(&self, target: Option<&RenderTarget>) {
         self.bind_framebuffer_raw(target.map(|t| t.fbo));
     }
+
+    /// The framebuffer rendering currently goes to, so an offscreen pass
+    /// can hand back to whatever its caller had bound.
+    pub fn current_target(&self) -> TargetBinding {
+        TargetBinding(self.inner.cache.framebuffer.get().flatten())
+    }
+
+    /// Directs rendering back to a binding saved by [`Gl::current_target`].
+    pub fn restore_target(&self, binding: TargetBinding) {
+        self.bind_framebuffer_raw(binding.0);
+    }
 }
+
+/// A saved framebuffer binding (the window or a render target).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetBinding(Option<glow::Framebuffer>);
 
 impl RenderTarget {
     /// Width in pixels.

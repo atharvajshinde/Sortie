@@ -36,6 +36,7 @@
 
 mod buffer;
 mod caps;
+mod compressed;
 mod context;
 mod depth_target;
 mod error;
@@ -51,11 +52,12 @@ mod window;
 
 pub use buffer::{Buffer, BufferKind, BufferUsage};
 pub use caps::{Api, Capabilities, TimerQuerySupport};
+pub use compressed::{CompressedFormat, CompressedTextureDesc};
 pub use context::Gl;
 pub use depth_target::DepthTarget;
 pub use error::GlError;
 pub use readback::RgbaImage;
-pub use render_target::RenderTarget;
+pub use render_target::{RenderTarget, TargetBinding};
 pub use shader::{Program, ProgramDesc, ShaderDialect, Uniform};
 pub use state::{BlendMode, CullMode, DepthMode, MAX_TEXTURE_UNITS, Viewport};
 pub use stats::DrawStats;

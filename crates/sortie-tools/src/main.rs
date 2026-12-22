@@ -6,6 +6,7 @@
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `compare` compares two PNG files.
+//! * `bake-font` bakes the Roboto UI fonts into a distance-field atlas.
 //! * `terrain` runs the offline Vale terrain generator and can write a
 //!   shaded top-down preview of the result.
 //!
@@ -18,6 +19,7 @@
 mod args;
 mod bake;
 mod cockpit_views;
+mod font_bake;
 mod harness;
 mod terrain;
 mod validate;
@@ -52,6 +54,13 @@ fn main() -> ExitCode {
         Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {
             Ok(_) => Ok(true),
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::from(2);
+            }
+        },
+        Command::BakeFont(a) => match font_bake::run(&a) {
+            Ok(()) => Ok(true),
             Err(e) => {
                 tracing::error!("{e}");
                 return ExitCode::from(2);

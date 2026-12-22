@@ -210,3 +210,108 @@ Looked at in rounds, with the faults found and fixed:
    overlapped their numbers; lamp text sizes were uneven.
 4. Lit lamps bled into their neighbours on Potato; canopy reflections were too
    weak to see.
+
+---
+
+## M5: graphics and UI (graphics session, `m5-graphics`) (2026-12-22)
+
+Potato, 1280x720, Mesa llvmpipe, desktop GL, `--bench --frames 90 --no-vsync`. Frame cost is CPU time per
+frame including software rasterisation. The machine was shared with other jobs, so absolute numbers drift
+by up to 10 ms between sessions; each line compares two binaries run alternately in one session and gives
+the median of three runs.
+
+| Change | terrain | runway | chase | cockpit | combat | menu |
+|--------|---------|--------|-------|---------|--------|------|
+| Task 5: glare, grade, terrain light (t4 -> t5, ms) | 43.8 -> 44.6 | | 47.7 -> 48.2 | 57.4 -> 58.4 | 48.4 -> 48.5 | 34.4 -> 34.7 |
+| Task 6: airfield, tint, anti-repetition, cheaper water and detail (t5 -> t6, ms) | 35.3 -> 31.1 | 43.4 -> 39.1 | 48.2 -> 40.2 | | | |
+| Task 7: clouds, cloud shadow on Medium/High (t6 -> t7, ms) | 24.1 -> 26.6 | 39.2 -> 39.7 | 40.1 -> 41.1 | 50.4 -> 51.1 | 41.1 -> 41.6 | 28.8 -> 29.5 |
+| Task 8: trees, airbase, Potato terrain range (t7 -> t8, ms) | 26.7 -> 30.9 | 39.5 -> 39.6 | 41.1 -> 41.4 | 51.1 -> 51.8 | 41.5 -> 41.8 | 29.6 -> 29.7 |
+
+Draw calls, triangles and texture memory did not change in task 6 (terrain scene 41 to 42 draws,
+101k triangles, 28.6 MB; runway 54 draws, 137k triangles, 46.2 MB).
+
+Task 7 adds 1 draw call, about 200 triangles and 0.3 MB of texture in every scene with terrain. The
+terrain scene's +2.5 ms is within that scene's run-to-run spread (a cloud-only toggle measured +0 to
++0.7 ms).
+
+Task 8 timings were taken before the Potato terrain range change; that change only removes work. Draw
+calls and triangles on Potato after task 8 (`.scratch/bin/budget.sh`), against the 150 / 150k limits:
+
+| Scene | Draw calls | Triangles | Texture MB |
+|-------|------------|-----------|------------|
+| terrain | 40 | 83,995 | 29.0 |
+| aircraft-chase | 45 | 106,466 | 34.4 |
+| aircraft-cockpit | 69 | 113,312 | 46.6 |
+| aircraft-formation (16 jets) | 70 | 127,921 | 34.4 |
+| flight, chase | 48 | 114,694 | 46.6 |
+| flight, cockpit | 68 | 111,148 | 46.6 |
+| runway | 48 | 118,428 | 46.6 |
+| mission 02 | 50 | 119,050 | 46.6 |
+| combat demo | 51 | 116,904 | 46.6 |
+| menu | 27 | 67,880 | 46.6 |
+| forest, low (free camera) | 33 to 50 | 73k to 116k | 46.6 |
+
+Before task 8 the formation scene was at 146,141 triangles and the cockpit scene at 137,036.
+
+Rejected in task 7: the cloud-shadow lookup as a uniform branch in one terrain program (+4 to +6 ms).
+
+Rejected in task 6: a third, large-scale detail texture fetch (+3 to +5 ms); the first airfield shader
+without region branches (+4.9 ms in the runway view).
+
+Task 9: final image pass, dynamic resolution, compressed terrain colour. Same setup; medians of 2 to 3
+alternating runs per line. Numbers in a line come from one session; lines from different sessions are
+not comparable.
+
+| Change | terrain | runway | chase | cockpit | combat | menu |
+|--------|---------|--------|-------|---------|--------|------|
+| Potato, render scale pinned at 1 against dynamic (240 frames, ms) | 35.1 -> 28.1 | 38.4 -> 31.9 | 38.3 -> 31.5 | 49.0 -> 38.3 | 38.8 -> 32.1 | 29.5 -> 25.9 |
+| Potato, render scale 1 against 0.6 (ms) | 35.2 -> 25.2 | 38.1 -> 29.2 | 38.2 -> 29.2 | 48.4 -> 35.7 | 38.5 -> 29.7 | 29.0 -> 23.5 |
+| High, FXAA off -> on (ms) | 182.9 -> 190.9 | | 177.7 -> 186.5 | | | |
+| Potato GL, terrain colour RGBA8 -> S3TC (ms) | 22.5 -> 26.7 | | 31.3 -> 35.9 | | | 29.0 -> 33.6 |
+| High GL, terrain colour RGBA8 -> S3TC (ms) | 142.2 -> 192.0 | | 138.2 -> 186.9 | | | 95.0 -> 120.6 |
+| Potato GLES, terrain colour RGBA8 -> ETC2 (ms) | 35.3 -> 35.3 | | 37.9 -> 37.9 | | | 29.1 -> 29.0 |
+| High GLES, terrain colour RGBA8 -> ETC2 (ms) | 142.9 -> 143.3 | | 137.8 -> 139.1 | | | 95.8 -> 95.9 |
+
+- Potato at scale 1 draws straight to the window, so the pass costs nothing until the frame time needs it.
+  On llvmpipe the controller settles near the 0.6 floor, because no scale reaches 16.7 ms there.
+- FXAA costs 8 to 9 ms on High under llvmpipe (4.5%). It is one full-screen pass of 9 fetches per pixel,
+  about 0.1 to 0.3 ms on an integrated GPU at 720p (estimate, not measured here).
+- llvmpipe decodes S3TC on every texel fetch, which makes it 15% (Potato) to 35% (High) slower. Mesa
+  unpacks ETC2 to RGBA8 at upload, so it costs nothing there. Compression is therefore off on software
+  renderers and on for hardware, where decoding is free and the macro colour shrinks 4x: Potato 2048²
+  21.3 -> 5.3 MB, High 4096² 85.3 -> 21.3 MB (with mips; computed from the block size). Encoding at load
+  on this 16-thread CPU: BC3 111 ms (2048²) and 435 ms (4096²); ETC2 565 ms and 1957 ms. A 4-core
+  board would take roughly 4x as long (estimate).
+- `examples/texcomp_check.rs` reads compressed and plain uploads back through the driver. For 1024² of
+  Sierra macro colour it measured BC3 at 40.0 dB PSNR and ETC2 at 40.0 dB (39.0 dB before the
+  ETC2 encoder tried both roundings of each base channel), with alpha (land-use class)
+  exact in both.
+
+Task 10: High-tier aircraft sun shadow (D-161); bloom not added (D-162). t9c -> t10a, medians of 3 (High)
+and 2 (Potato) alternating runs.
+
+| Tier | terrain | runway | chase | cockpit | combat | menu |
+|------|---------|--------|-------|---------|--------|------|
+| High (ms) | 112.0 -> 119.2 (no jet; noise) | 124.7 -> 127.7 | 138.0 -> 138.0 | 209.3 -> 209.2 | 138.9 -> 139.2 | 94.7 -> 94.7 |
+| Potato (ms) | 35.0 -> 34.7 | 38.1 -> 38.0 | 37.6 -> 37.8 | 48.1 -> 48.5 | 38.5 -> 38.4 | 28.7 -> 28.7 |
+
+The shadow only exists below 600 m AGL. In the runway view it adds 6 draw calls (the LOD 1 parts),
+8,017 triangles, 0.5 MB (mask and depth) and +3.0 ms (2.4%) on llvmpipe. Elsewhere it costs nothing.
+The terrain scene has no aircraft, so its +7 ms is run-to-run spread; its first runs were 84.6 and
+90.9 ms.
+
+Graphics session total: base (merge a6b8757, before any graphics task) against final (task 10), Potato,
+llvmpipe, desktop GL, render scale 1, medians of 3 alternating runs in one session.
+
+| Scene | Base ms | Final ms | Change |
+|-------|---------|----------|--------|
+| terrain | 49.8 | 38.7 | -22% |
+| runway | 43.7 | 39.0 | -11% |
+| chase | 48.3 | 37.9 | -22% |
+| cockpit | 57.8 | 48.6 | -16% |
+| combat | 48.9 | 38.5 | -21% |
+| menu | 51.8 | 28.9 | -44% |
+
+Final Potato budget: 27 to 70 draw calls, 67,880 to 127,921 triangles, at most 46.6 MB of textures in
+every scene (limits 150 / 150,000 / 128 MB). Dynamic resolution then takes a further 18 to 22% off on
+llvmpipe. Not measured: any hardware GPU, including the effect of texture compression.

@@ -1,7 +1,7 @@
 MissionDesc(
     id: "01_training",
-    title: "01: SIERRA TRAINING SORTIE",
-    briefing: "TAKE OFF RWY 34, FLY THROUGH OWENS NORTH GATE, RETURN AND LAND SAFELY.",
+    title: "Training sortie",
+    briefing: "Take off from runway 34, fly through the Owens North gate, then come back and land.",
     script_file: "mission.lua",
     seed: 1001,
     player_start: Runway,

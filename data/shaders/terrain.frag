@@ -15,9 +15,233 @@ uniform sampler2D u_detail;     // R rock, G grass/forest, B sand/gravel, A snow
 uniform samplerCube u_sky_cube; // sRGB-encoded sky environment
 uniform float u_surface_texels; // surface texels per side (one per height sample)
 uniform float u_detail_strength;
+uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
+#ifdef CLOUD_SHADOWS
+uniform sampler2D u_cloud_shadow; // 1 = full sun; same mapping as u_macro
+#endif
+#ifdef AIRCRAFT_SHADOW
+uniform sampler2D u_ac_shadow; // aircraft silhouette seen from the sun
+uniform mat4 u_ac_light;       // camera-relative metres -> mask clip space
+uniform vec4 u_ac_center;      // aircraft centre (camera-relative), mask half-width
+#endif
+// First airfield: runway midpoint (world x, z), unit direction of its
+// heading, (length, width) in metres, and the designator digits (tens,
+// units) for the end landed on along the heading, then for the reciprocal
+// end; tens < 0 means a single digit. Width 0 disables the airfield.
+uniform vec2 u_rwy_center;
+uniform vec2 u_rwy_dir;
+uniform vec2 u_rwy_size;
+uniform vec4 u_rwy_digits;
 
 const float DETAIL_FAR_M = 11000.0;
 const float WATER_F0 = 0.02;
+
+const float AIRFIELD_FAR_M = 5000.0;
+// Layout of the taxiway and apron painted into the macro albedo by
+// scripts/fetch_terrain.py (paint_airbase); the two must agree.
+const float TAXI_OFFSET_M = 125.0;
+const float TAXI_HALF_M = 12.0;
+const float CONNECTOR_HALF_M = 14.0;
+const float APRON_HALF_LEN_M = 320.0;
+const float APRON_NEAR_M = 135.0;
+const float APRON_FAR_M = 215.0;
+
+// Exact box filter of the band [lo, hi] over a pixel footprint fw: a
+// one-pixel edge up close, and the true covered fraction when the band is
+// smaller than a pixel, so markings grey out instead of shimmering.
+float band(float x, float lo, float hi, float fw) {
+    float h = 0.5 * fw;
+    return max(min(hi, x + h) - max(lo, x - h), 0.0) / fw;
+}
+
+float rect(vec2 p, vec2 lo, vec2 hi, vec2 fw) {
+    return band(p.x, lo.x, hi.x, fw.x) * band(p.y, lo.y, hi.y, fw.y);
+}
+
+// Running integral of a stripe pattern that is on for the first `duty` of
+// every `period`.
+float stripe_integral(float x, float period, float duty) {
+    return floor(x / period) * duty + min(x - floor(x / period) * period, duty);
+}
+
+// Box-filtered periodic stripes.
+float stripes(float x, float period, float duty, float fw) {
+    float h = 0.5 * fw;
+    return (stripe_integral(x + h, period, duty) - stripe_integral(x - h, period, duty)) / fw;
+}
+
+// Runway designator digit in a 6 m x 18 m cell (x across, y away from the
+// threshold), drawn as seven 1.5 m segments, the way painted numbers are
+// blocky in practice.
+float digit(float d, vec2 p, vec2 fw) {
+    int n = int(d + 0.5);
+    const float W = 6.0;
+    const float H = 18.0;
+    const float S = 1.5;
+    if (n == 1) {
+        return rect(p, vec2(0.5 * (W - S), 0.0), vec2(0.5 * (W + S), H), fw);
+    }
+    // Bits: 0 top, 1 upper right, 2 lower right, 3 bottom, 4 lower left,
+    // 5 upper left, 6 middle ("top" is the far end of the cell).
+    int bits = 0x3F;
+    if (n == 2) bits = 0x5B;
+    else if (n == 3) bits = 0x4F;
+    else if (n == 4) bits = 0x66;
+    else if (n == 5) bits = 0x6D;
+    else if (n == 6) bits = 0x7D;
+    else if (n == 7) bits = 0x07;
+    else if (n == 8) bits = 0x7F;
+    else if (n == 9) bits = 0x6F;
+    float m = 0.0;
+    float mid = 0.5 * H;
+    if ((bits & 1) != 0) m = max(m, rect(p, vec2(0.0, H - S), vec2(W, H), fw));
+    if ((bits & 2) != 0) m = max(m, rect(p, vec2(W - S, mid), vec2(W, H), fw));
+    if ((bits & 4) != 0) m = max(m, rect(p, vec2(W - S, 0.0), vec2(W, mid), fw));
+    if ((bits & 8) != 0) m = max(m, rect(p, vec2(0.0, 0.0), vec2(W, S), fw));
+    if ((bits & 16) != 0) m = max(m, rect(p, vec2(0.0, 0.0), vec2(S, mid), fw));
+    if ((bits & 32) != 0) m = max(m, rect(p, vec2(0.0, mid), vec2(S, H), fw));
+    if ((bits & 64) != 0) m = max(m, rect(p, vec2(0.0, mid - 0.5 * S), vec2(W, mid + 0.5 * S), fw));
+    return m;
+}
+
+// Runway, shoulders, taxiway, connectors and apron drawn in runway space so
+// pavement edges and markings stay sharp near the ground, where the 10 m
+// macro texels are a blur. Returns linear albedo and coverage (0 outside).
+// `grain` is the local detail value (0..1) for wear and aggregate.
+// `lp` is (across, along) in runway space and `fw` its pixel footprint,
+// both computed outside any branch because derivatives need uniform flow.
+vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
+    float half_len = 0.5 * u_rwy_size.x;
+    float half_w = 0.5 * u_rwy_size.y;
+    float shoulder = half_w + 7.5;
+
+    const vec3 ASPHALT = vec3(0.072, 0.074, 0.078);
+    const vec3 ASPHALT_OLD = vec3(0.105, 0.103, 0.098);
+    const vec3 CONCRETE = vec3(0.30, 0.29, 0.27);
+    const vec3 PAINT = vec3(0.62, 0.62, 0.60);
+    const vec3 YELLOW = vec3(0.60, 0.40, 0.035);
+    const vec3 RUBBER = vec3(0.030, 0.030, 0.032);
+
+    float g = grain * 2.0 - 1.0;
+    float q = abs(lp.x);
+    // Threshold-relative coordinates, upright for an aircraft landing over
+    // that end: x across from its left, y inward from the threshold.
+    bool low_end = lp.y < 0.0; // the end landed on along the heading
+    float e = half_len - abs(lp.y);
+    vec3 col;
+    float cover;
+    // Each branch only evaluates the features that can reach it, which
+    // keeps the cost down where the airfield fills the screen.
+    if (q < shoulder + 4.0) {
+        // Runway: asphalt with lighter, older shoulders and blast pads.
+        float on_rwy = rect(lp, vec2(-half_w, -half_len), vec2(half_w, half_len), fw);
+        col = mix(ASPHALT_OLD, ASPHALT, on_rwy) * (1.0 + 0.18 * g);
+        cover = band(abs(lp.y), 0.0, half_len + 60.0, fw.y);
+        float paint = 0.0;
+        float yellow = 0.0;
+        if (on_rwy > 0.0) {
+            // Tyre rubber in the touchdown zones.
+            float rubber = smoothstep(14.0, 3.0, q) * smoothstep(120.0, 300.0, e) * smoothstep(1100.0, 700.0, e);
+            col = mix(col, RUBBER, rubber * clamp(0.55 + 0.6 * g, 0.0, 1.0) * on_rwy);
+            // Side stripes and dashed centreline.
+            paint = band(q, half_w - 1.8, half_w - 0.9, fw.x);
+            if (q < 1.5) {
+                paint = max(paint, band(lp.x, -0.45, 0.45, fw.x) * band(e, 78.0, half_len, fw.y)
+                    * stripes(lp.y + half_len, 60.0, 36.0, fw.y));
+            }
+            if (e < 700.0) {
+                vec2 tp = vec2(low_end ? lp.x : -lp.x, e);
+                // Threshold bars: six 1.8 m bars each side of the centreline.
+                paint = max(paint, band(e, 6.0, 36.0, fw.y) * band(q, 1.5, 19.5, fw.x)
+                    * stripes(q - 1.5, 3.0, 1.8, fw.x));
+                // Designator, two digits centred on the centreline.
+                vec2 dp = tp - vec2(-7.5, 48.0);
+                vec2 dg = low_end ? u_rwy_digits.xy : u_rwy_digits.zw;
+                if (dp.y > -2.0 && dp.y < 20.0 && abs(tp.x) < 10.0) {
+                    if (dg.x < 0.0) {
+                        paint = max(paint, digit(dg.y, dp - vec2(4.5, 0.0), fw));
+                    } else {
+                        paint = max(paint, digit(dg.x, dp, fw));
+                        paint = max(paint, digit(dg.y, dp - vec2(9.0, 0.0), fw));
+                    }
+                }
+                // Aiming point and touchdown zone bars.
+                paint = max(paint, band(e, 300.0, 345.0, fw.y) * band(q, 9.0, 18.0, fw.x));
+                float tdz_y = band(e, 150.0, 172.5, fw.y) + band(e, 450.0, 472.5, fw.y)
+                    + band(e, 600.0, 622.5, fw.y);
+                float tdz_x = band(q, 9.0, 10.8, fw.x) + band(q, 12.3, 14.1, fw.x)
+                    + band(q, 15.6, 17.4, fw.x) * band(e, 150.0, 172.5, fw.y);
+                paint = max(paint, min(tdz_y, 1.0) * min(tdz_x, 1.0));
+            }
+            // Worn paint: rubber and grain show through.
+            paint *= on_rwy * clamp(0.85 + 0.35 * g - rubber * 0.5, 0.0, 1.0);
+        }
+        if (e < 0.0) {
+            // Blast pad: yellow chevrons pointing at the threshold.
+            float pad = band(e, -60.0, 0.0, fw.y) * band(q, 0.0, half_w, fw.x);
+            col = mix(col, ASPHALT_OLD * (1.0 + 0.18 * g), pad);
+            yellow = stripes(-e + q * 0.6, 22.0, 3.0, max(fw.x, fw.y)) * pad;
+        }
+        col = mix(col, PAINT, paint);
+        col = mix(col, YELLOW * (0.9 + 0.2 * g), yellow * clamp(0.85 + 0.35 * g, 0.0, 1.0));
+        // Natural edge: the shoulder breaks up into compacted soil over a
+        // few metres instead of ending on a ruler line.
+        float ragged = (q - shoulder) + 2.5 * g;
+        cover *= max(on_rwy, 1.0 - smoothstep(-1.5, 1.5, ragged));
+        if (lp.x > half_w) {
+            // Where the connectors meet the runway edge.
+            float conn_y = 0.48 * u_rwy_size.x;
+            float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
+                * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
+                      band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
+            col = mix(col, CONCRETE * (1.0 + 0.10 * g), conn);
+            cover = max(cover, conn);
+        }
+    } else {
+        // Taxiway, connectors and apron in concrete with expansion joints.
+        float conn_y = 0.48 * u_rwy_size.x;
+        float taxi = rect(lp, vec2(TAXI_OFFSET_M - TAXI_HALF_M, -half_len), vec2(TAXI_OFFSET_M + TAXI_HALF_M, half_len), fw);
+        float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
+            * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
+                  band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
+        float apron = rect(lp, vec2(APRON_NEAR_M, -APRON_HALF_LEN_M), vec2(APRON_FAR_M, APRON_HALF_LEN_M), fw);
+        cover = max(max(taxi, conn), apron);
+        float joints = max(stripes(lp.x, 7.5, 0.25, fw.x), stripes(lp.y, 7.5, 0.25, fw.y));
+        col = CONCRETE * (1.0 + 0.10 * g) * (1.0 - 0.16 * joints);
+        // Yellow taxi lines: taxiway centreline and connector centrelines.
+        float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.3, TAXI_OFFSET_M + 0.3, fw.x) * taxi;
+        float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M, fw.x)
+            * max(band(lp.y, -0.3, 0.3, fw.y), band(abs(lp.y), conn_y - 0.3, conn_y + 0.3, fw.y));
+        float yellow = max(taxi_line, conn_line);
+        col = mix(col, YELLOW * (0.9 + 0.2 * g), yellow * clamp(0.85 + 0.35 * g, 0.0, 1.0));
+    }
+    return vec4(col, cover * (1.0 - smoothstep(0.6 * AIRFIELD_FAR_M, AIRFIELD_FAR_M, dist)));
+}
+
+#ifdef AIRCRAFT_SHADOW
+// Sunlight left after the aircraft: 0 in the umbra. The blur widens with
+// the distance d behind the aircraft by the sun's angular radius
+// (0.00465 rad); past about 100 wingspans' worth the umbra is gone.
+float aircraft_sun(vec3 rel) {
+    float t = dot(rel - u_ac_center.xyz, u_sun_dir);
+    if (t > u_ac_center.w) {
+        return 1.0;
+    }
+    vec4 c = u_ac_light * vec4(rel, 1.0);
+    vec2 uv = c.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    float d = max(-t, 0.0);
+    float r = 0.00465 * d / (2.0 * u_ac_center.w) + 1.0 / 256.0;
+    float m = 0.2 * (texture(u_ac_shadow, uv).r
+        + texture(u_ac_shadow, uv + vec2(r, r * 0.4)).r
+        + texture(u_ac_shadow, uv + vec2(-r * 0.4, r)).r
+        + texture(u_ac_shadow, uv + vec2(-r, -r * 0.4)).r
+        + texture(u_ac_shadow, uv + vec2(r * 0.4, -r)).r);
+    return 1.0 - m * (1.0 - smoothstep(150.0, 700.0, d));
+}
+#endif
 
 void main() {
     float dist = length(v_rel_pos);
@@ -43,10 +267,23 @@ void main() {
 
     // Two-scale CC0 photographic micro-detail, smoothly faded with distance.
     float fade = 1.0 - smoothstep(500.0, DETAIL_FAR_M, dist);
+    // The near scale is rotated against the far one so the two tile grids
+    // never line up, and the far sample's unused channels vary their
+    // balance and the overall brightness so no tile repeats exactly.
+    const mat2 NEAR_ROT = mat2(0.809, 0.588, -0.588, 0.809);
     vec4 d_far = texture(u_detail, v_world_xz * (1.0 / 135.0));
-    vec4 d_near = texture(u_detail, v_world_xz * (1.0 / 23.0));
+    float vary = (d_far.r + d_far.a - d_far.g - d_far.b) * 0.5;
     float near_mix = 1.0 - smoothstep(200.0, 2800.0, dist);
-    vec4 d = mix(d_far, mix(d_far, d_near, 0.55), near_mix);
+    // Most of the screen is beyond the near scale's range, so skip its
+    // fetch there; gradients come from outside the branch.
+    vec2 near_uv = NEAR_ROT * v_world_xz * (1.0 / 23.0);
+    vec2 near_dx = dFdx(near_uv);
+    vec2 near_dy = dFdy(near_uv);
+    vec4 d_near = d_far;
+    if (near_mix > 0.0) {
+        d_near = textureGrad(u_detail, near_uv, near_dx, near_dy);
+    }
+    vec4 d = mix(d_far, mix(d_far, d_near, 0.4 + 0.3 * vary), near_mix);
 
     float w_sum = max(rock + forest + sand + snow, 1e-4);
     float detail_val = (d.r * rock + d.g * forest + d.b * sand + d.a * snow) / w_sum;
@@ -55,6 +292,29 @@ void main() {
     // Emphasise rock strata & forest crown texture more strongly than smooth sand/snow.
     float mat_amp = (1.35 * rock + 1.45 * forest + 0.85 * sand + 0.65 * snow) / w_sum;
     vec3 albedo = mac.rgb * max(1.0 + detail * u_detail_strength * fade * mat_amp, 0.0);
+    albedo *= 1.0 + 0.07 * vary * (1.0 - water);
+
+    // Height and slope tint: thin, grey-blue lichen rock above the tree
+    // line, a warmer dry valley floor, and darker scree and cliff faces.
+    float h_m = v_rel_pos.y + u_camera_alt_m;
+    float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    float alpine = smoothstep(2700.0, 3700.0, h_m) * (1.0 - snow) * (1.0 - water);
+    albedo = mix(albedo, luma * vec3(0.95, 1.0, 1.08), 0.25 * alpine);
+    albedo *= mix(vec3(1.0), vec3(1.04, 1.0, 0.93), smoothstep(1700.0, 1250.0, h_m) * sand);
+    albedo *= mix(vec3(1.0), vec3(0.86, 0.83, 0.80), smoothstep(0.25, 0.65, slope) * (1.0 - snow));
+
+    // Airfield pavement and markings near the ground.
+    vec2 rwy_rel = v_world_xz - u_rwy_center;
+    vec2 rwy_lp = vec2(dot(rwy_rel, vec2(-u_rwy_dir.y, u_rwy_dir.x)), dot(rwy_rel, u_rwy_dir));
+    vec2 rwy_fw = max(fwidth(rwy_lp), vec2(1e-3));
+    float paved = 0.0;
+    if (u_rwy_size.y > 0.0 && dist < AIRFIELD_FAR_M
+        && abs(rwy_lp.y) < 0.5 * u_rwy_size.x + 80.0
+        && rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 && rwy_lp.x < APRON_FAR_M + 2.0) {
+        vec4 af = airfield_surface(rwy_lp, rwy_fw, dist, d.b);
+        albedo = mix(albedo, af.rgb, af.a);
+        paved = af.a;
+    }
 
     // Subtle micro-normal perturbation from detail gradient on nearby rocky slopes
     // so sheer granite cliffs keep crisp grazing highlights at low altitude.
@@ -62,7 +322,19 @@ void main() {
 
     // Forest canopies self-shade; alpine snow catches crisp bright key & cool sky fill.
     float key_occ = mix(1.0, 0.80, forest);
-    vec3 land = light_matte(albedo, n_lit, ao, key_occ);
+    // Warm key, cool fill: a stronger sun and a lower, bluer sky term than
+    // the shared matte model, so slopes facing away from the sun fall into
+    // blue shade the way they do in clear mountain air.
+#ifdef CLOUD_SHADOWS
+    key_occ *= texture(u_cloud_shadow, v_uv).r;
+#endif
+#ifdef AIRCRAFT_SHADOW
+    key_occ *= aircraft_sun(v_rel_pos);
+#endif
+    vec3 key = u_sun_color * 1.18 * max(dot(n_lit, u_sun_dir), 0.0) * key_occ;
+    vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
+    vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n_lit.y) * ao;
+    vec3 land = albedo * (key + fill);
 
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {
@@ -73,15 +345,19 @@ void main() {
 
     // Water: mirror-like mountain lake / river with sky-cube fresnel reflection & sun glint.
     // Flat water is only visible when looking down onto the surface (view_dir.y < 0).
-    vec3 r = reflect(view_dir, vec3(0.0, 1.0, 0.0));
-    vec3 reflected = srgb_to_linear(texture(u_sky_cube, r).rgb);
-    float cos_view = clamp(-view_dir.y, 0.0, 1.0);
-    float fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - cos_view, 5.0);
-    vec3 body = mac.rgb * (u_sky_ambient + u_sun_color * max(u_sun_dir.y, 0.0)) * 0.6;
-    float glint = pow(max(dot(r, u_sun_dir), 0.0), 900.0) * 6.0;
-    vec3 wet = mix(body, reflected, fresnel) + u_sun_color * glint;
-
+    // Only water pixels pay for the reflection; the sky cube is smooth, so
+    // its top level is sampled directly.
     float water_vis = water * smoothstep(0.0, 0.04, -view_dir.y);
-    vec3 c = mix(land, wet, water_vis);
+    vec3 c = land;
+    if (water_vis > 0.0) {
+        vec3 r = reflect(view_dir, vec3(0.0, 1.0, 0.0));
+        vec3 reflected = srgb_to_linear(textureLod(u_sky_cube, r, 0.0).rgb);
+        float cos_view = clamp(-view_dir.y, 0.0, 1.0);
+        float fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - cos_view, 5.0);
+        vec3 body = mac.rgb * (u_sky_ambient + u_sun_color * max(u_sun_dir.y, 0.0)) * 0.6;
+        float glint = pow(max(dot(r, u_sun_dir), 0.0), 900.0) * 6.0;
+        vec3 wet = mix(body, reflected, fresnel) + u_sun_color * glint;
+        c = mix(land, wet, water_vis);
+    }
     frag_color = encode_output(apply_aerial(c, view_dir, dist));
 }

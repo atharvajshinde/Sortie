@@ -57,8 +57,8 @@ const LINE_MID_COL: u32 = 5;
 
 /// Quadrants in ring order (north-west, north-east, south-east, south-west)
 /// as `(qx, qz)` offsets. Ring order makes any run of neighbouring quadrants
-/// contiguous in the index buffer (which repeats the first quadrant at the
-/// end).
+/// contiguous in the index buffer (which repeats the first two quadrants
+/// at the end, so a run of three starting at the last quadrant still fits).
 pub const QUADRANTS: [(u32, u32); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
 
 /// One vertex of the shared node grid: grid X, grid Z (0..=32) and a skirt
@@ -70,8 +70,8 @@ pub type GridVertex = [u8; 4];
 pub struct ChunkGrid {
     /// [`NODE_VERTS`] grid vertices.
     pub vertices: Vec<GridVertex>,
-    /// Triangle-list indices: quadrants in ring order, then the first
-    /// quadrant again, each block [`ChunkGrid::QUADRANT_INDICES`] long.
+    /// Triangle-list indices: quadrants in ring order, then the first two
+    /// quadrants again, each block [`ChunkGrid::QUADRANT_INDICES`] long.
     pub indices: Vec<u16>,
 }
 
@@ -97,8 +97,8 @@ impl ChunkGrid {
             .iter()
             .map(|&(qx, qz)| quadrant_indices(qx, qz))
             .collect();
-        let first = blocks[0].clone();
-        blocks.push(first);
+        let first_two = [blocks[0].clone(), blocks[1].clone()];
+        blocks.extend(first_two);
         Self {
             vertices,
             indices: blocks.concat(),
@@ -545,7 +545,7 @@ impl ChunkDraw {
 
     /// Index ranges to draw, as `(first quadrant block, block count)` pairs
     /// into [`ChunkGrid::indices`]. Runs of ring-adjacent quadrants are
-    /// merged (the buffer repeats block 0 after block 3), so most masks need
+    /// merged (the buffer repeats blocks 0 and 1 after block 3), so most masks need
     /// one draw and only diagonal pairs need two.
     pub fn runs(&self) -> impl Iterator<Item = (usize, usize)> {
         let m = self.quadrants & 0b1111;
@@ -720,11 +720,11 @@ mod tests {
     fn grid_topology() {
         let g = ChunkGrid::new();
         assert_eq!(g.vertices.len(), NODE_VERTS as usize);
-        assert_eq!(g.indices.len(), 5 * ChunkGrid::QUADRANT_INDICES);
+        assert_eq!(g.indices.len(), 6 * ChunkGrid::QUADRANT_INDICES);
         assert!(g.indices.iter().all(|&i| u32::from(i) < NODE_VERTS));
-        // The repeated block equals the first.
+        // The repeated blocks equal the first two.
         let q = ChunkGrid::QUADRANT_INDICES;
-        assert_eq!(g.indices[..q], g.indices[4 * q..]);
+        assert_eq!(g.indices[..2 * q], g.indices[4 * q..]);
     }
 
     #[test]
@@ -852,6 +852,40 @@ mod tests {
         assert_eq!(runs(0b1101), vec![(2, 3)]);
         assert_eq!(runs(0b0101), vec![(0, 1), (2, 1)]);
         assert_eq!(runs(0), vec![]);
+        assert_eq!(runs(0b1011), vec![(3, 3)]);
+    }
+
+    /// Every mask's runs stay inside the index buffer and draw exactly the
+    /// quadrants in the mask, once each.
+    #[test]
+    fn runs_fit_the_index_buffer() {
+        let blocks = ChunkGrid::new().indices.len() / ChunkGrid::QUADRANT_INDICES;
+        for m in 0u8..16 {
+            let draw = ChunkDraw {
+                level: 0,
+                ix: 0,
+                iz: 0,
+                quadrants: m,
+            };
+            let mut drawn = 0u8;
+            for (first, count) in draw.runs() {
+                assert!(
+                    first + count <= blocks,
+                    "mask {m:04b} run ({first}, {count})"
+                );
+                for b in first..first + count {
+                    let bit = 1u8 << (b % 4);
+                    assert_eq!(
+                        drawn & bit,
+                        0,
+                        "mask {m:04b} draws quadrant {} twice",
+                        b % 4
+                    );
+                    drawn |= bit;
+                }
+            }
+            assert_eq!(drawn, m, "mask {m:04b}");
+        }
     }
 
     /// Every point of the map is covered by exactly one drawn quadrant.

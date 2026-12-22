@@ -12,6 +12,7 @@ name = "sortie-tools"
 path = "src/main.rs"
 
 [dependencies]
+ab_glyph.workspace = true
 sortie-assets.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
@@ -20,6 +21,7 @@ sortie-terrain.workspace = true
 glam.workspace = true
 gltf.workspace = true
 meshopt.workspace = true
+png.workspace = true
 ron.workspace = true
 sdl2.workspace = true
 serde.workspace = true

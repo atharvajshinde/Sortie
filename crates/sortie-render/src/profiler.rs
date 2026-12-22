@@ -8,7 +8,7 @@ use sortie_core::FrameTimeHistory;
 use sortie_gl::{DrawStats, Gl, GlError, GpuTimer, ShaderDialect};
 
 use crate::color::Rgba8;
-use crate::font;
+use crate::font::Face;
 use crate::overlay::Overlay;
 
 /// Frames of history kept for averages, percentiles and the graph.
@@ -24,7 +24,6 @@ const PANEL: Rgba8 = Rgba8::new(18, 21, 27, 196);
 const TITLE: Rgba8 = Rgba8::new(232, 182, 96, 255);
 const TEXT: Rgba8 = Rgba8::new(234, 230, 218, 255);
 const LABEL: Rgba8 = Rgba8::new(146, 158, 170, 255);
-const SHADOW: Rgba8 = Rgba8::new(0, 0, 0, 160);
 const BAR_OK: Rgba8 = Rgba8::new(110, 170, 150, 230);
 const BAR_SLOW: Rgba8 = Rgba8::new(226, 168, 72, 240);
 const BAR_BAD: Rgba8 = Rgba8::new(214, 84, 70, 250);
@@ -58,6 +57,7 @@ pub struct Profiler {
     cpu: FrameTimeHistory,
     interval: FrameTimeHistory,
     gpu: FrameTimeHistory,
+    last_gpu: Option<Duration>,
     gpu_timer: Option<GpuTimer>,
     software_renderer: bool,
     last_stats: DrawStats,
@@ -89,6 +89,7 @@ impl Profiler {
             cpu: FrameTimeHistory::new(HISTORY),
             interval: FrameTimeHistory::new(HISTORY),
             gpu: FrameTimeHistory::new(HISTORY),
+            last_gpu: None,
             // On CPU rasterisers "GPU time" is not a separate quantity (the
             // rasteriser threads overlap the frame on the same CPU), and Mesa
             // llvmpipe's timer queries return unusable values, so GPU timing
@@ -122,6 +123,7 @@ impl Profiler {
             t.collect();
             if let Some(d) = t.latest() {
                 self.gpu.push(d);
+                self.last_gpu = Some(d);
             }
         }
     }
@@ -135,6 +137,11 @@ impl Profiler {
         self.interval.push(interval);
         self.last_stats = gl.take_stats();
         self.texture_bytes = gl.texture_bytes();
+    }
+
+    /// GPU time of the most recent frame whose timer result has arrived.
+    pub fn last_gpu(&self) -> Option<Duration> {
+        self.last_gpu
     }
 
     /// True when GPU timer queries are available.
@@ -162,18 +169,19 @@ impl Profiler {
         if !self.visible {
             return;
         }
-        let scale: u32 = if viewport_height >= 1000 { 2 } else { 1 };
-        let s = scale as f32;
-        let line_h = font::LINE_HEIGHT as f32 * s;
-        let margin = 10.0 * s;
-        let pad = 7.0 * s;
-        let col = font::ADVANCE as f32 * s;
+        // 12 px Roboto Mono at 720p, growing with the viewport.
+        let size = (12.0 * viewport_height as f32 / 720.0).clamp(12.0, 28.0);
+        let s = size / 12.0;
+        let line_h = (size * 1.4).round();
+        let margin = 8.0 * s;
+        let pad = 8.0 * s;
+        let col = overlay.font().glyph(Face::Mono, '0').advance * size;
         let x = margin + pad;
         let label_w = 6.0 * col;
 
         // Wide enough for the context line (API + dialect + 44-char renderer).
         let text_columns = self.context_line.chars().count().max(40) as f32;
-        let panel_w = text_columns * col - s + 2.0 * pad;
+        let panel_w = text_columns * col + 2.0 * pad;
         let graph_w = panel_w - 2.0 * pad;
         let graph_h = 32.0 * s;
         let text_lines = 7.0;
@@ -181,17 +189,17 @@ impl Profiler {
         overlay.rect(margin, margin, panel_w, panel_h, PANEL);
 
         let mut y = margin + pad;
-        overlay.shadowed_text(
+        overlay.text(
             x,
             y,
-            scale,
+            Face::Mono,
+            size,
             TITLE,
-            SHADOW,
             concat!("SORTIE ", env!("CARGO_PKG_VERSION"), "  profiler [F3]"),
         );
         y += line_h;
         let context_line = std::mem::take(&mut self.context_line);
-        overlay.shadowed_text(x, y, scale, LABEL, SHADOW, &context_line);
+        overlay.text(x, y, Face::Mono, size, LABEL, &context_line);
         self.context_line = context_line;
         y += line_h;
 
@@ -206,7 +214,7 @@ impl Profiler {
             }
             _ => self.line.push_str("     -"),
         }
-        self.row(overlay, x, y, label_w, scale, "FPS");
+        self.row(overlay, x, y, label_w, size, "FPS");
         y += line_h;
 
         let (latest, mean, p99) = (
@@ -224,7 +232,7 @@ impl Profiler {
                 ms(p)
             );
         }
-        self.row(overlay, x, y, label_w, scale, "CPU");
+        self.row(overlay, x, y, label_w, size, "CPU");
         y += line_h;
 
         self.line.clear();
@@ -253,7 +261,7 @@ impl Profiler {
                 _ => self.line.push_str("   waiting for first result"),
             }
         }
-        self.row(overlay, x, y, label_w, scale, "GPU");
+        self.row(overlay, x, y, label_w, size, "GPU");
         y += line_h;
 
         self.line.clear();
@@ -262,7 +270,7 @@ impl Profiler {
             "{:6} calls   {} tris",
             self.last_stats.draw_calls, self.last_stats.triangles
         );
-        self.row(overlay, x, y, label_w, scale, "DRAW");
+        self.row(overlay, x, y, label_w, size, "DRAW");
         y += line_h;
 
         self.line.clear();
@@ -272,24 +280,16 @@ impl Profiler {
         } else {
             let _ = write!(self.line, "{:6.2} MB", kib / 1024.0);
         }
-        self.row(overlay, x, y, label_w, scale, "TEX");
+        self.row(overlay, x, y, label_w, size, "TEX");
         y += line_h + 4.0 * s;
 
         self.draw_graph(overlay, x, y, graph_w, graph_h, s);
     }
 
-    fn row(
-        &mut self,
-        overlay: &mut Overlay,
-        x: f32,
-        y: f32,
-        label_w: f32,
-        scale: u32,
-        label: &str,
-    ) {
-        overlay.shadowed_text(x, y, scale, LABEL, SHADOW, label);
+    fn row(&mut self, overlay: &mut Overlay, x: f32, y: f32, label_w: f32, size: f32, label: &str) {
+        overlay.text(x, y, Face::Mono, size, LABEL, label);
         let line = std::mem::take(&mut self.line);
-        overlay.shadowed_text(x + label_w, y, scale, TEXT, SHADOW, &line);
+        overlay.text(x + label_w, y, Face::Mono, size, TEXT, &line);
         self.line = line;
     }
 
