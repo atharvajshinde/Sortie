@@ -9,7 +9,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 RAW=assets/raw
-PARTS="$RAW/shared"
 script() { blender --background --python-exit-code 3 --python "tools/blender/$1" -- "${@:2}"; }
 
 python3 tools/blender/fetch_assets.py
@@ -24,12 +23,10 @@ for id in f16c f15c fa18c; do
     script pilot_f16c.py --out-dir "$out" --tier both
     cp "$out"/f16c_pilot_{high,potato}.glb data/aircraft/f16c/
   else
-    script preprocess_cockpit.py --aircraft "$id" --out-dir "$out" --tier both \
-      --seat "$PARTS/ejection_seat_lm.glb" --stick "$PARTS/stick_pquijano.glb" \
-      --throttle "$PARTS/throttle_fa18.glb" --avionics "$PARTS/avionics_tonywony.glb"
+    script cockpit_twins.py --jet "$id" --out-dir "$out" --tier both
   fi
   for tier in high potato; do
-    target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit
+    target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit --lod0 130000
   done
 
   # The exteriors borrow the F-16C's baked cockpit, so it comes first.

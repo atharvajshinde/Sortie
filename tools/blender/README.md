@@ -37,22 +37,13 @@ blender --background --python tools/blender/preprocess_aircraft.py -- \
   --out-dir assets/prepared/f16c \
   --tier both --split-surfaces --generate-preview-lods
 
-# 2. Preprocess 3D first-person cockpit
-blender --background --python tools/blender/preprocess_cockpit.py -- \
-  --input assets/raw/f16c/cockpit_source.glb \
-  --aircraft f16c \
-  --out-dir assets/prepared/f16c \
-  --seat assets/raw/shared/ejection_seat.glb \
-  --throttle assets/raw/shared/throttle.glb \
-  --tier both
-
-# 3. Validate glTF contract, scale, empties & 16-aircraft Potato budget
+# 2. Validate glTF contract, scale, empties & 16-aircraft Potato budget
 python3 tools/blender/verify_glb_budget.py \
   --spec tools/blender/aircraft_specs.json \
   --aircraft f16c \
   --dir assets/prepared/f16c
 
-# 4. Render 4-view visual inspection contact sheets into docs/aircraft-gallery/
+# 3. Render 4-view visual inspection contact sheets into docs/aircraft-gallery/
 blender --background --python tools/blender/render_turntable.py -- \
   --input assets/prepared/f16c/f16c_high_lod0.glb \
   --out docs/aircraft-gallery/f16c_lod0.png
@@ -90,6 +81,12 @@ SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
 - `--lod0 130000` keeps `bake` from simplifying the mesh.
 - Dial scales and lamp cells in the script must match
   `crates/sortie-render/src/cockpit_dials.rs` and `cockpit_displays.rs`.
+
+## F-15C and F/A-18C cockpits (`cockpit_twins.py`)
+
+Built from the F-16C cockpit's parts, with their own panels, centre stick, two throttles and windscreen bow. The commands
+are the same, with `--jet f15c` or `--jet fa18c` for the script and that jet's name everywhere else. A full build takes
+4 to 5 minutes for High and 2 to 3 for Potato. `cockpit-views` takes `--aircraft`.
 
 ## F-16C exterior (`f16c_external.py`)
 

@@ -51,9 +51,6 @@ const GEAR_KNOB_M: Vec3 = Vec3::new(0.0, 0.085, 0.0);
 /// Node of the canopy's clear bubble.
 const CANOPY_GLASS: &str = "canopy_glass";
 
-/// Emissive fill that keeps the older cockpits (F-15C, F/A-18C) readable.
-const POTATO_FILL: [f32; 3] = [0.03, 0.034, 0.04];
-
 /// How the fragment shader treats a primitive (`u_mode`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
@@ -79,9 +76,9 @@ pub struct CockpitGpu {
     shadow: Option<DepthTarget>,
     /// Reflected cockpit and wear of the canopy; models without glass have none.
     canopy: Option<(CockpitProbe, Texture2d)>,
-    /// The scripted F-16C cockpit has live instruments and a force-sensing
-    /// side stick; the older ones need their display quads pulled forward.
-    scripted: bool,
+    /// The F-16C's stick stands on the right console and senses force; the
+    /// others stand between the knees.
+    side_stick: bool,
     pilot: Option<PilotBody>,
 }
 
@@ -134,6 +131,9 @@ impl CockpitGpu {
                 }
             }
         }
+        let side_stick = opaque
+            .iter()
+            .any(|p| p.node_name == "stick" && p.local_t.x.abs() > 0.2);
         // Farthest pane first: canopy, then the HUD glass in front of it.
         glass.sort_by_key(|p| p.node_name != CANOPY_GLASS);
 
@@ -160,7 +160,7 @@ impl CockpitGpu {
             displays: CockpitDisplays::new(gl)?,
             shadow,
             canopy,
-            scripted: model.find_node("indicators").is_some(),
+            side_stick,
             pilot: None,
         })
     }
@@ -258,7 +258,7 @@ impl CockpitGpu {
 
     /// Model-root matrix of `prim` for the current controls and readings.
     fn node_matrix(&self, prim: &GpuPrimitive, inst: &CockpitInstance) -> Mat4 {
-        let rotation = control_rotation(&prim.node_name, &inst.controls, self.scripted)
+        let rotation = control_rotation(&prim.node_name, &inst.controls, self.side_stick)
             .or_else(|| instrument_rotation(&prim.node_name, &inst.hud, &inst.avionics));
         match rotation {
             Some(r) => {
@@ -283,7 +283,6 @@ impl CockpitGpu {
             model,
             mode,
             canopy: prim.node_name == CANOPY_GLASS,
-            fill: !self.scripted,
         }
     }
 }
@@ -299,8 +298,6 @@ struct Item<'a> {
     model: Mat4,
     mode: Mode,
     canopy: bool,
-    /// Adds [`POTATO_FILL`] on Potato.
-    fill: bool,
 }
 
 /// Four corners of the `hud_combiner` pane in cockpit root space.
@@ -342,16 +339,15 @@ fn throttle_lever_rad(throttle: f32) -> f32 {
 /// Rotation of the pilot's controls about their pivots.
 fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option<Quat> {
     // The F-16 stick senses force and moves only a few millimetres.
-    let throw = if side_stick { 0.045 } else { 0.22 };
+    let throw = if side_stick { 0.045 } else { 0.15 };
     Some(match node {
         "stick" => {
             Quat::from_rotation_x(-c.stick_pitch.clamp(-1.0, 1.0) * throw)
                 * Quat::from_rotation_z(c.stick_roll.clamp(-1.0, 1.0) * throw)
         }
         "throttle" => {
-            // The node of the scripted cockpit faces aft.
-            let forward = if side_stick { -1.0 } else { 1.0 };
-            Quat::from_rotation_x(forward * throttle_lever_rad(c.throttle))
+            // The node faces aft.
+            Quat::from_rotation_x(-throttle_lever_rad(c.throttle))
         }
         "pedals" => Quat::from_rotation_y(-c.yaw.clamp(-1.0, 1.0) * 0.12),
         "gear_handle" => {
@@ -680,7 +676,6 @@ impl CockpitPass {
                 model: root,
                 mode: Mode::Lit,
                 canopy: false,
-                fill: false,
             };
             p.draw(gl, &item, potato)?;
         }
@@ -691,14 +686,7 @@ impl CockpitPass {
             p.draw(gl, &cockpit.item(prim, model, Mode::Lit), potato)?;
         }
         for prim in &cockpit.displays_prims {
-            let lift = if cockpit.scripted {
-                Vec3::ZERO
-            } else if prim.node_name.starts_with("mfd") {
-                Vec3::new(0.0, 0.014, -0.026)
-            } else {
-                Vec3::new(0.0, 0.0, -0.026)
-            };
-            let model = root * Mat4::from_translation(lift) * prim.rest_model;
+            let model = root * prim.rest_model;
             let item = Item {
                 live: cockpit.displays.texture_for_node(&prim.node_name),
                 ..cockpit.item(prim, model, Mode::Display)
@@ -814,7 +802,6 @@ impl Programs {
             }
             let tint = match mode {
                 Mode::Display => [0.92; 3],
-                Mode::Lit if item.fill => POTATO_FILL,
                 _ => [0.0; 3],
             };
             p.program.set_mat4(&p.u_model, &model.to_cols_array());
@@ -942,6 +929,6 @@ mod tests {
                 .expect("stick")
                 .angle_between(Quat::IDENTITY)
         };
-        assert!(angle(true) < 0.05 && angle(false) > 0.2);
+        assert!(angle(true) < 0.05 && angle(false) > 0.1);
     }
 }

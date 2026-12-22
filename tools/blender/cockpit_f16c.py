@@ -327,7 +327,7 @@ def glare_shield(c: Cockpit) -> None:
     c.s(box(210, 14, 3, "black", 1.0), translate(0, 1.02, deck_u(0, 1.02) - 0.001), density=0.5)
 
 
-def hud(c: Cockpit) -> None:
+def hud(c: Cockpit, indexers=((-1, (9, 10, 11)), (1, (12, 13, 14)))) -> None:
     n = c.seg(1, 0)
     # Body: wide projector housing with a rounded lens, sunk into the deck.
     c.s(extrude(round_rect(176, 300, 10, c.seg(4, 2)), 74, "black", 4), translate(0, 0.690, -0.212))
@@ -350,7 +350,7 @@ def hud(c: Cockpit) -> None:
     # Warm-coated film edge along the bottom of the glass.
     c.s(box(188, 4, 2, "steel"), frame((0, 0.571, -0.128), (1, 0, 0), (0, 0.18, 1)), density=0.6)
     # Indexers: AOA on the left, refuel/nosewheel on the right.
-    for side, cells in ((-1, (9, 10, 11)), (1, (12, 13, 14))):
+    for side, cells in indexers:
         p = Panel(c, frame((side * 0.128, 0.530, -0.112), (1, 0, 0), (0, 0.10, 1)), 26, 66)
         p.put(extrude(round_rect(26, 66, 4, c.seg(3, 1)), 24, "black", 1.6), 0, 0, -24)
         s = Sub(p, 0, 0, 26, 66, -3.2)
@@ -485,7 +485,8 @@ def drum(c: Cockpit, s: Sub, name, x, y, r, w, marks, deg_per_unit, title) -> No
     s.put(box(w, 1.0, 0.6, "yellow"), x, y, 6.6, key=f"tapebar{w}")
 
 
-def main_panel(c: Cockpit) -> None:
+def panel_base(c: Cockpit):
+    """The bare main panel; also returns the maker of frames in its plane."""
     # Panel top centre at f=0.62, u=-0.20, leaning 14 deg.
     up = np.array([0, 0.242, 0.970])
     top = np.array([0, 0.620, -0.200])
@@ -495,10 +496,15 @@ def main_panel(c: Cockpit) -> None:
 
     p = Panel(c, fr(-150), 704, 300)
     p.put(extrude([(-352, -146), (-268, -150), (268, -150), (352, -146), (352, 70), (330, 130), (-330, 130), (-352, 70)], 4, "grey", 1), 0, 0, -4)
-    v = lambda y: y + 150.0
     # Backing plate closes the space between the panel and the side walls.
     back = [(-470, -350), (470, -350), (470, -84), (400, -52), (300, -18), (120, 4), (-120, 4), (-300, -18), (-400, -52), (-470, -84)]
     c.s(polygon(back, 0, "tub"), fr(0, -14), density=0.35)
+    return p, fr
+
+
+def main_panel(c: Cockpit) -> None:
+    p, fr = panel_base(c)
+    v = lambda y: y + 150.0
 
     # ---- radar warning receiver and threat panel
     s = p.sub(-150, v(-78), 88, 84, mat="black")
@@ -559,36 +565,44 @@ def main_panel(c: Cockpit) -> None:
     pedestal(c, fr)
 
 
-def mfd(c: Cockpit, p: Panel, x, y, name) -> None:
-    half, inner = 81.0, 55.0
-    s = Sub(p, x, y, 162, 162, 0)
+def mfd(c: Cockpit, p: Panel, x, y, name, k=1.0) -> None:
+    """Display with keys around it, `k` times the F-16's size. `name` None leaves the glass out."""
+    half, inner = 81.0 * k, 55.0 * k
+    tag = "" if k == 1.0 else str(k)
+    s = Sub(p, x, y, 162 * k, 162 * k, 0)
     s.z = 0
-    s.put(extrude(round_rect(162, 162, 6, c.seg(3, 1)), 6, "black", 1.0), 0, 0, density=0.4)
+    s.put(extrude(round_rect(162 * k, 162 * k, 6, c.seg(3, 1)), 6, "black", 1.0), 0, 0, density=0.4)
     # Four mitred bezel sides that slope in towards the glass.
-    for k in range(4):
+    for turn in (0.0, 90.0, 180.0, 270.0):
         w = half - 0.6
         prof = [[(-w, w, 6), (w, w, 6)], [(-w + 2, w - 2, 13), (w - 2, w - 2, 13)],
                 [(-inner - 5, inner + 5, 13), (inner + 5, inner + 5, 13)], [(-inner, inner, 7.4), (inner, inner, 7.4)]]
         part = grid(prof, "black", smooth_deg=20).facing((0, 0, 900))
-        turn = 90.0 * k
         s.put(part, 0, 0, 0, turn=turn, decal=True)
+    edge = 68 * k
     for i in range(5):
-        q = -38 + 19 * i
-        for bx, by in ((q, 68), (q, -68), (-68, q), (68, q)):
-            s.put(extrude(round_rect(11, 9, 1.6, c.seg(2, 1)), 4.5, "knob", 1.0), bx, by, 12.6, key="osb")
-            if abs(by) == 68:
+        q = (-38 + 19 * i) * k
+        for bx, by in ((q, edge), (q, -edge), (-edge, q), (edge, q)):
+            s.put(extrude(round_rect(11 * k, 9 * k, 1.6, c.seg(2, 1)), 4.5, "knob", 1.0), bx, by, 12.6, key="osb" + tag)
+            if abs(by) == edge:
                 p.d.line([(x + bx, y + by * 0.90), (x + bx, y + by * 0.865)], WHITE, 0.7)
             else:
                 p.d.line([(x + bx * 0.90, y + by), (x + bx * 0.865, y + by)], WHITE, 0.7)
     for sx, sy, lab in ((-1, 1, "GAIN"), (1, 1, "SYM"), (-1, -1, "BRT"), (1, -1, "CON")):
-        s.put(box(9, 17, 6, "knob", 1.4), sx * 71, sy * 63, 12.6, key="rocker")
-        p.d.text(x + sx * 58, y + sy * 75, lab, 3.0)
-    c.quad(name, p.at(x, y, 7.8), 2 * inner, 2 * inner)
+        s.put(box(9 * k, 17 * k, 6, "knob", 1.4), sx * 71 * k, sy * 63 * k, 12.6, key="rocker" + tag)
+        p.d.text(x + sx * 58 * k, y + sy * 75 * k, lab, 3.0)
+    if name:
+        c.quad(name, p.at(x, y, 7.8), 2 * inner, 2 * inner)
+
+
+def pedestal_base(c: Cockpit, fr) -> Panel:
+    p = Panel(c, fr(-292, 20), 198, 372)
+    p.put(extrude(round_rect(198, 372, 8, c.seg(3, 1)), 190, "grey", 2.0), 0, 0, -190, density=0.6)
+    return p
 
 
 def pedestal(c: Cockpit, fr) -> None:
-    p = Panel(c, fr(-292, 20), 198, 372)
-    p.put(extrude(round_rect(198, 372, 8, c.seg(3, 1)), 190, "grey", 2.0), 0, 0, -190, density=0.6)
+    p = pedestal_base(c, fr)
     v = lambda y: y + 292.0
 
     s = p.sub(-48, v(-164), 92, 88, mat="black", screws=False)
@@ -604,17 +618,7 @@ def pedestal(c: Cockpit, fr) -> None:
     s.needle(0, 0, "needle_altimeter", 33, z=5.2)
 
     s = p.sub(0, v(-264), 192, 104, mat="black", screws=False)
-    dial_ball(c, s, 0, 0, 46)
-    ring = [(51, 0), (50, 11), (46, 12), (41, 8.0)]
-    s.put(lathe(ring, c.seg(36, 18), "black"), 0, 0)
-    # Aircraft symbol, bank pointer and scale on the ring.
-    for sx in (-1, 1):
-        s.put(box(18, 2.2, 1.0, "yellow"), sx * 20, 0, 9.6, key="adiwing")
-        s.put(box(2.2, 7, 1.0, "yellow"), sx * 12, -2.6, 9.6, key="adileg")
-    s.put(box(3, 3, 1.0, "yellow"), 0, 0, 9.6, key="adidot")
-    for deg in (-60, -30, -20, -10, 0, 10, 20, 30, 60):
-        a = math.radians(deg)
-        s.put(box(1.2, 5 if deg % 30 == 0 else 3, 0.5, "white"), math.sin(a) * 42.5, math.cos(a) * 42.5, 10.2, turn=-deg, key=f"bank{deg % 30 == 0}")
+    attitude(c, s)
     s.knob(43, -44, 5, 10, flutes=False)
     marks = []
     for d in range(-5, 36):
@@ -632,11 +636,24 @@ def pedestal(c: Cockpit, fr) -> None:
     s.toggle(76, -34, "FUEL XFR", "NORM", "WING", 1)
 
 
-def hsi(c: Cockpit, s: Sub, x, y) -> None:
-    r = 49.0
-    s.put(extrude(round_rect(112, 112, 10, c.seg(3, 1)), 3, "black", 1.0), x, y)
+def attitude(c: Cockpit, s: Sub) -> None:
+    """The attitude ball in its ring, with the fixed aircraft symbol."""
+    dial_ball(c, s, 0, 0, 46)
+    ring = [(51, 0), (50, 11), (46, 12), (41, 8.0)]
+    s.put(lathe(ring, c.seg(36, 18), "black"), 0, 0)
+    # Aircraft symbol, bank pointer and scale on the ring.
+    for sx in (-1, 1):
+        s.put(box(18, 2.2, 1.0, "yellow"), sx * 20, 0, 9.6, key="adiwing")
+        s.put(box(2.2, 7, 1.0, "yellow"), sx * 12, -2.6, 9.6, key="adileg")
+    s.put(box(3, 3, 1.0, "yellow"), 0, 0, 9.6, key="adidot")
+    for deg in (-60, -30, -20, -10, 0, 10, 20, 30, 60):
+        a = math.radians(deg)
+        s.put(box(1.2, 5 if deg % 30 == 0 else 3, 0.5, "white"), math.sin(a) * 42.5, math.cos(a) * 42.5, 10.2, turn=-deg, key=f"bank{deg % 30 == 0}")
+
+
+def compass_card(c: Cockpit, s: Sub, x, y, r=49.0) -> None:
+    """The turning card with its fixed aircraft symbol."""
     n = c.seg(36, 18)
-    s.put(lathe([(54, 2.5), (53, 9), (51, 9.6), (48.5, 4.0)], n, "black"), x, y)
     a = c.b.sheet.area(2 * r, 2 * r)
     a.disc(0, 0, r, FACE)
     for d in range(0, 360, 5):
@@ -657,6 +674,12 @@ def hsi(c: Cockpit, s: Sub, x, y) -> None:
     s.put(box(20, 1.8, 0.6, "white"), x, y + 2, 5.2)
     s.put(box(8, 1.6, 0.6, "white"), x, y - 10, 5.2)
     s.put(extrude([(-4, 52), (4, 52), (0, 44)], 0.8, "yellow"), x, y, 6.0)
+
+def hsi(c: Cockpit, s: Sub, x, y) -> None:
+    s.put(extrude(round_rect(112, 112, 10, c.seg(3, 1)), 3, "black", 1.0), x, y)
+    n = c.seg(36, 18)
+    s.put(lathe([(54, 2.5), (53, 9), (51, 9.6), (48.5, 4.0)], n, "black"), x, y)
+    compass_card(c, s, x, y)
     s.knob(x - 46, y - 58, 5, 10, "", 0, flutes=False)
     s.knob(x + 46, y - 58, 5, 10, "", 0, flutes=False)
     s.text(x - 32, y - 60, "HDG", 3.2)
@@ -703,7 +726,11 @@ def left_aux(c: Cockpit) -> None:
     s.toggle(-3, -8, "JMR", "ON", "OFF", -1)
     s.toggle(18, -8, "MWS", "ON", "OFF", -1)
     s.knob(52, -5, 9, 12, "", -45, ("OFF", "STBY", "MAN", "SEMI", "AUTO"))
-    # Gear lever: lamps above, slot, and the wheel-shaped lit handle.
+    gear_lever(c, p)
+
+
+def gear_lever(c: Cockpit, p: Panel) -> None:
+    """Lamps above, slot, and the wheel-shaped lit handle."""
     s = p.sub(75, 0, 66, 138, "WHEELS")
     for x, y, cell, lab in ((0, 47, 16, "NOSE"), (-18, 33, 17, "LEFT"), (18, 33, 18, "RIGHT")):
         s.lamp(x, y, cell, 15, 9)
@@ -922,16 +949,20 @@ def grip(sections, n, mat, power=2.6):
     return loft(rings, mat)
 
 
-def stick(c: Cockpit) -> None:
-    """Side stick: x right, y forward, z up, pivot at the console top."""
-    m = node_frame(c, "stick", (0.3775, 0.318, -0.545))
+def stick(c: Cockpit, origin=(0.3775, 0.318, -0.545), lift=0.0) -> None:
+    """x right, y forward, z up. The side stick pivots at the console top; with
+    `lift` metres the grip stands that far above its pivot, on a shaft."""
+    base = node_frame(c, "stick", origin)
+    m = base @ translate(0, 0, lift) if lift else base
 
     def add(part, mm=None, density=1.0):
         c.b.add(part, m if mm is None else m @ mm, "stick", "tub", None, density)
 
     n = c.seg(20, 10)
     boot = [(34, 0), (33, 5), (27, 9), (28, 14), (22, 18), (23, 23), (17, 28), (0, 28)] if c.high else [(34, 0), (27, 12), (17, 28), (0, 28)]
-    add(lathe(boot, n, "rubber"))
+    c.b.add(lathe(boot, n, "rubber"), base, "stick", "tub", None, 1.0)
+    if lift:
+        c.b.add(tube([(0, 0, 10), (0, 0, 1e3 * lift * 0.6), (0, 0, 1e3 * lift + 30)], 12, n, "steel"), base, "stick", "tub", None, 0.7)
     secs = [(0, 0, 24, 15, 17, 0), (0, 0, 32, 19, 22, 0), (0, 1, 40, 17, 21, 4), (0, 3, 56, 16, 20, 8), (0, 4, 72, 17, 21, 8), (0, 5, 88, 16, 20, 10),
             (0, 8, 102, 16.5, 21, 12), (-1, 11, 114, 20, 25, 14), (-2, 13, 128, 23, 29, 18), (-2, 13, 142, 22, 28, 22), (-2, 12, 150, 17, 21, 24)]
     if not c.high:
@@ -1159,8 +1190,19 @@ def smooth_rows(rows, n):
     return [smooth_path(r, n) for r in rows]
 
 
-def canopy(c: Cockpit) -> None:
-    """Frame and handle move with the canopy node; the pivot is its rear hinge."""
+def rail(c: Cockpit, add, fs, side) -> None:
+    """The sill of the canopy along forward positions `fs`, with its seal."""
+    prof = [(-0.012, -0.018), (-0.014, 0.014), (-0.004, 0.024), (0.012, 0.026), (0.022, 0.006), (0.016, -0.020)]
+    rows = [[(1e3 * side * max(rail_r(f) + a, 0.0), 1e3 * f, 1e3 * (rail_u(f) + b)) for a, b in prof] for f in fs]
+    add(grid(rows, "black", smooth_deg=35).facing((0, 100, 300)))
+    # Rubber seal line on top of the rail.
+    seal = [(1e3 * side * max(rail_r(f) + 0.004, 0.0), 1e3 * f, 1e3 * (rail_u(f) + 0.0265)) for f in fs]
+    add(tube(seal, 3.2, c.seg(6, 4), "rubber"), 0.4)
+
+
+def canopy(c: Cockpit, front=1.318) -> None:
+    """Frame and handle move with the canopy node; the pivot is its rear hinge.
+    The moving sill begins `front` metres ahead of the eye."""
     m = node_frame(c, "canopy", (0.0, -0.62, -0.262))
     inv = np.linalg.inv(m) @ TO_BLENDER
 
@@ -1168,14 +1210,9 @@ def canopy(c: Cockpit) -> None:
         c.b.add(part, TO_BLENDER if mm is None else TO_BLENDER @ mm, "canopy", "tub", None, density)
 
     k = c.seg(30, 14)
-    fs = 1.318 - (1.318 + 0.62) * (np.linspace(0, 1, k + 1) ** 1.55)
+    fs = front - (front + 0.62) * (np.linspace(0, 1, k + 1) ** 1.55)
     for side in (-1, 1):
-        prof = [(-0.012, -0.018), (-0.014, 0.014), (-0.004, 0.024), (0.012, 0.026), (0.022, 0.006), (0.016, -0.020)]
-        rows = [[(1e3 * side * max(rail_r(f) + a, 0.0), 1e3 * f, 1e3 * (rail_u(f) + b)) for a, b in prof] for f in fs]
-        add(grid(rows, "black", smooth_deg=35).facing((0, 100, 300)))
-        # Rubber seal line on top of the rail.
-        seal = [(1e3 * side * max(rail_r(f) + 0.004, 0.0), 1e3 * f, 1e3 * (rail_u(f) + 0.0265)) for f in fs]
-        add(tube(seal, 3.2, c.seg(6, 4), "rubber"), 0.4)
+        rail(c, add, fs, side)
         for f in np.linspace(0.42, -0.52, c.seg(9, 0)):
             c.b.add(lathe([(4, 0), (3.6, 1.6), (0, 2)], 8, "steel"),
                     TO_BLENDER @ frame((side * (rail_r(f) - 0.0135), f, rail_u(f) - 0.004), (0, side, 0), (0, 0, 1)), "canopy", "tub", "railscrew", 0.6)
@@ -1369,7 +1406,7 @@ def export(c: Cockpit, maps, out: Path) -> None:
     pa.export_glb(out)
 
 
-def main() -> None:
+def main(name="f16c", make=None) -> None:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", required=True, type=Path)
@@ -1382,7 +1419,7 @@ def main() -> None:
         pa.clear_scene()
         high = tier == "high"
         px = (2048 if high else 1024) // (2 if a.preview else 1)
-        c = build(high, {"panel": px, "tub": px})
+        c = (make or build)(high, {"panel": px, "tub": px})
         density = c.b.pack()
         tris = c.b.triangles()
         extra = 2 * len(c.live_quads) + 2 * len(c.plain["quads"]) + (len(c.plain["canopy_glass"][0].p) if high else 0)
@@ -1391,7 +1428,7 @@ def main() -> None:
         if a.preview:
             print("\n".join("[cockpit] " + row for row in c.b.biggest()))
         maps = bake_maps(c, high, a.preview)
-        out = a.out_dir / f"f16c_cockpit_{tier}.glb"
+        out = a.out_dir / f"{name}_cockpit_{tier}.glb"
         export(c, maps, out)
         s = pa.inspect_exported_glb(out)
         print(f"[cockpit] {out}: {s['triangles']} tris, {s['materials']} materials, {s['primitives_draw_calls']} draws, "

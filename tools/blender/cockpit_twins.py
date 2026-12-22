@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Builds the F-15C and F/A-18C cockpits from the F-16C's kit (headless Blender 5.x).
+
+All geometry, labels and textures are original and made by these scripts.
+
+The main arrangement follows public descriptions of both cockpits. F-15C: radar
+scope over the armament display on the left, warning scope and two columns of
+engine gauges on the right. F/A-18C: two displays beside the up-front control, a
+third with the compass below it, digital fuel display under the left one. Both
+have a centre stick, two throttles and a windscreen bow with mirrors.
+ESTIMATED: every size and position, colours, and most of the switches on the
+side consoles. The tub, walls and seat are the F-16C's.
+
+Usage:
+  blender --background --python tools/blender/cockpit_twins.py -- \
+      --jet f15c --out-dir assets/prepared/f15c --tier both [--preview]
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cockpit_f16c as f16
+from cockpit_f16c import DIM, GREEN, MM, RED, TO_BLENDER, WHITE, Cockpit, Panel, Sub
+from cockpit_kit import box, extrude, frame, grid, lathe, rotate, round_rect, translate, tube
+
+# Rows of the main panel are given as distances below its top edge, in mm.
+BELOW = 150.0
+# Forward distance of the windscreen bow's feet, and how far its top leans back.
+BOW_F, BOW_LEAN = 0.66, 0.20
+
+DIAL = -150, 150
+RPM = ("0", "", "20", "", "40", "", "60", "", "80", "", "100", "")
+FTIT = ("2", "", "4", "", "6", "", "8", "", "10", "", "12")
+NOZZLE = ("0", "20", "40", "60", "80", "100")
+FUEL = ("0", "2", "4", "6", "8", "10", "12", "14")
+
+
+def fill(s: Sub, *rows) -> None:
+    """Spreads controls evenly over a panel, in one or two rows. A control is
+    T(oggle), K(nob), G(uarded switch) or B(utton), its name, and its details."""
+    ys = (-6.0,) if len(rows) == 1 else (12.0, -28.0)
+    for y, row in zip(ys, rows):
+        step = s.w / len(row)
+        for i, (kind, name, *more) in enumerate(row):
+            x = -s.w / 2 + step * (i + 0.5)
+            if kind == "T":
+                up, down, pos = (*more, "", "", 1)[:3] if len(more) == 3 else ("ON", "OFF", more[0] if more else 1)
+                s.toggle(x - 3, y, name, up, down, pos)
+            elif kind == "K":
+                s.knob(x, y, 8, 12, name, more[0] if more else -40)
+            elif kind == "G":
+                s.guarded(x, y - 2, name, more[0] if more else "red")
+            else:
+                s.button(x, y, 13, 13, "", more[0] if more else "knob", 6, name)
+
+
+# --------------------------------------------------------------------------
+# Up-front controls under the HUD
+# --------------------------------------------------------------------------
+def up_front(c: Cockpit) -> Sub:
+    p = Panel(c, frame((0, 0.505, -0.212), (1, 0, 0), (0, 0.34, 0.94)), 156, 104)
+    p.put(extrude(round_rect(156, 104, 7, c.seg(4, 2)), 46, "black", 2.0), 0, 0, -46, decal=True)
+    return Sub(p, 0, 0, 156, 104, -3.2)
+
+
+def screen_lip(c: Cockpit, s: Sub, x, y, w, h) -> None:
+    """Raised edge round a small display."""
+    for sx, sy, a, b in ((0, h / 2 + 2.5, w + 10, 5), (0, -h / 2 - 2.5, w + 10, 5), (-w / 2 - 2.5, 0, 5, h), (w / 2 + 2.5, 0, 5, h)):
+        s.put(box(a, b, 5, "black", 1.2), x + sx, y + sy)
+
+
+def data_screen(c: Cockpit, s: Sub, x, y) -> None:
+    screen_lip(c, s, x, y, 113, 48)
+    c.quad("ded", s.p.at(s.x + x, s.y + y, s.z + 1.0), 113, 48)
+
+
+def eagle_up_front(c: Cockpit) -> None:
+    s = up_front(c)
+    data_screen(c, s, 0, 20)
+    for sx in (-1, 1):
+        for i in range(3):
+            s.button(sx * 69, 37 - 17 * i, 11, 11, d=5)
+    for i, lab in enumerate("1234567890"):
+        s.button(-54 + 18 * (i % 7), -16 - 16 * (i // 7), 15, 13, lab, d=5, size=5.0)
+    for i, lab in enumerate(("CLR", "SHF", "MENU", "I/P")):
+        s.button(0 + 18 * i, -32, 15, 13, lab, d=5, size=3.6)
+    for x, ang in ((-68, 30), (68, -40)):
+        s.knob(x, -36, 6, 11, "", ang)
+    s.text(0, -46, "RADIO 1                                   RADIO 2", 3.0)
+
+
+def hornet_up_front(c: Cockpit) -> None:
+    s = up_front(c)
+    # Entry window, keypad, and the five option windows with their keys.
+    s.put(box(62, 13, 1.6, "face", 0.5), -27, 40, density=0.5)
+    for i, lab in enumerate(("1", "2\nN", "3", "4\nW", "5", "6\nE", "7", "8\nS", "9", "CLR", "0", "ENT")):
+        s.button(-47 + 20 * (i % 3), 22 - 15 * (i // 3), 17, 12.5, lab, d=6, size=4.0)
+    for i in range(5):
+        s.button(20, 39 - 14.5 * i, 9, 9, d=5)
+        s.put(box(38, 11, 1.6, "face", 0.5), 47, 39 - 14.5 * i, key="option", density=0.5)
+    for i, lab in enumerate(("A/P", "IFF", "TCN", "ILS", "D/L", "BCN")):
+        s.button(-37 + 15 * i, -41, 13, 10, lab, d=5, size=3.4)
+    for x, lab, ang in ((-67, "COM 1", 20), (67, "COM 2", -60)):
+        s.knob(x, -40, 6.5, 12, lab, ang)
+    s.knob(-69, 10, 5, 9, "BRT", 10, flutes=False)
+
+
+# --------------------------------------------------------------------------
+# Main panels
+# --------------------------------------------------------------------------
+def scope_ring(c: Cockpit, p: Panel, x, y, size=66.0) -> None:
+    """Round warning scope with its bezel."""
+    s = p.sub(x, y, 84, 84, mat="black")
+    r = size / 2
+    s.put(lathe([(r + 6, 0), (r + 5, 8), (r + 3, 9), (r - 0.5, 3)], c.seg(30, 16), "black"), 0, 0)
+    c.quad("rwr", p.at(x, y, 3.2 + 2.6), size, size)
+
+
+def speed_dial(s: Sub, x, y, d=54.0) -> None:
+    s.dial(x, y, d, 0, 320, ("0", "1", "2", "3", "4", "5", "6", "7", "8"), 5, "KNOTS", "x100", 5.4)
+    s.needle(x, y, "needle_airspeed", d * 0.36)
+
+
+def height_dial(s: Sub, x, y, d=54.0) -> None:
+    s.dial(x, y, d, 0, 360, ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ""), 5, "", "", 5.4)
+    s.digits(x, y + 9, 48, 21, 6, 2, lift=2.2)
+    s.text(x, y - 9, "ALT  FT", 3.0, DIM)
+    s.needle(x, y, "needle_altimeter", d * 0.36, z=5.2)
+
+
+def clock(s: Sub, x, y, d=46.0) -> None:
+    s.dial(x, y, d, 0, 360, ("12", "", "", "3", "", "", "6", "", "", "9", "", "", ""), 1, "", "ELAPSED", 4.8)
+    s.needle(x, y, "needle_clock_min", d * 0.29)
+    s.needle(x, y, "needle_clock_sec", d * 0.36, z=5.0, width=1.1, mat="yellow")
+
+
+def eagle_panel(c: Cockpit) -> None:
+    p, fr = f16.panel_base(c)
+    v = lambda y: y + BELOW
+
+    f16.mfd(c, p, -172, v(-106), "mfd_L", 0.80)
+    f16.mfd(c, p, -172, v(-238), "mfd_R", 0.80)
+
+    s = p.sub(-292, v(-76), 104, 80, "ARMAMENT")
+    s.toggle(-34, 0, "MASTER", "ARM", "SAFE", 0, red=True)
+    s.lamp(4, 2, 60, 24, 12)
+    s.button(36, 3, 16, 16, "", "hazard", 7, "EMER JETT")
+    s = p.sub(-292, v(-160), 104, 80, "FIRE WARNING")
+    for x, lab in ((-32, "LEFT"), (0, "AMAD"), (32, "RIGHT")):
+        s.lamp(x, 8, 1, 26, 13)
+        s.text(x, -4, lab, 3.4)
+    s.toggle(0, -22, "", "DISCH", "TEST", 0)
+    s = p.sub(-292, v(-246), 104, 84, "CMD")
+    for x, cell, lab in ((-28, 53, "CHAFF"), (6, 54, "FLARE")):
+        s.digits(x, 14, cell, 24, 11)
+        s.text(x, 2, lab, 3.4)
+    fill_low(s, ("MODE", 20), ("DISP", -50))
+
+    scope_ring(c, p, 146, v(-76))
+    s = p.sub(146, v(-172), 84, 100, "ACCEL / CLOCK", mat="black")
+    clock(s, 0, -6, 64)
+    s = p.sub(146, v(-256), 84, 64, mat="black", screws=False)
+    s.dial(0, 0, 56, *DIAL, FUEL, 2, "FUEL", "LB x1000", 5.0)
+    s.needle(0, 0, "needle_fuel_total", 20)
+
+    # Two columns of engine gauges, left and right engine.
+    for x, tail, side in ((230, "", "L"), (293, "_2", "R")):
+        for y, title, labels, minor, node, bands in (
+            (-66, "RPM", RPM, 2, "needle_rpm", ((110, 136, GREEN), (136, 150, RED))),
+            (-127, "FTIT", FTIT, 2, "needle_ftit", ((90, 150, RED),)),
+            (-188, "NOZ", NOZZLE, 5, "needle_nozzle", ()),
+            (-249, "OIL", ("0", "2", "4", "6", "8", "10"), 5, None, ()),
+        ):
+            s = p.sub(x, v(y), 61, 59, screws=False)
+            s.dial(0, 0, 53, *DIAL, labels, minor, title, side, bands=bands)
+            if node:
+                s.needle(0, 0, node + tail, 20)
+            else:
+                s.off_flag(0, -15)
+                s.needle(0, 0, "", 20, angle=DIAL[0])
+
+    q = f16.pedestal_base(c, fr)
+    w = lambda y: y + 292.0
+    s = q.sub(-48, w(-160), 92, 78, mat="black", screws=False)
+    speed_dial(s, 0, 0, 70)
+    s = q.sub(48, w(-160), 92, 78, mat="black", screws=False)
+    height_dial(s, 0, 0, 70)
+    s = q.sub(0, w(-254), 192, 104, mat="black", screws=False)
+    f16.attitude(c, s)
+    s.knob(43, -44, 5, 10, flutes=False)
+    tapes(c, s)
+    s = q.sub(0, w(-380), 192, 140, mat="black", screws=False)
+    f16.hsi(c, s, 0, 10)
+    s.knob(-76, 24, 9, 12, "STEER", -45, ("NAV", "", "TCN", "", "ILS"))
+    s.knob(76, 24, 9, 12, "FUEL QTY", 45, ("FEED", "", "INT", "", "EXT"))
+
+
+def tapes(c: Cockpit, s: Sub) -> None:
+    """Angle of attack and vertical speed drums beside the attitude ball."""
+    marks = [(d, str(d) if d % 5 == 0 else "", RED if d > 28 else WHITE) for d in range(-5, 36)]
+    f16.drum(c, s, "aoa_drum", -76, 0, 34, 24, marks, 4.5, "AOA")
+    marks = [(k / 2, str(abs(k) // 2) if k % 2 == 0 else "", WHITE) for k in range(-12, 13)]
+    f16.drum(c, s, "vvi_drum", 76, 0, 34, 24, marks, 25.0, "VVI")
+
+
+def fill_low(s: Sub, *knobs) -> None:
+    for i, (name, angle) in enumerate(knobs):
+        s.knob(-22 + 44 * i, -23, 7, 11, name, angle)
+
+
+def hornet_panel(c: Cockpit) -> None:
+    p, fr = f16.panel_base(c)
+    v = lambda y: y + BELOW
+
+    f16.mfd(c, p, -181, v(-120), "mfd_L")
+    f16.mfd(c, p, 181, v(-120), "mfd_R")
+
+    s = p.sub(-309, v(-78), 86, 84, "MASTER ARM")
+    s.toggle(-24, -2, "", "ARM", "SAFE", 0, red=True)
+    s.lamp(20, 14, 60, 24, 12)
+    s.button(10, -10, 15, 14, "A/A", d=6, size=4.6)
+    s.button(29, -10, 15, 14, "A/G", d=6, size=4.6)
+    s.text(18, -28, "MODE", 3.2, DIM)
+    s = p.sub(-309, v(-164), 86, 84, "FIRE / JETT")
+    s.lamp(-22, 14, 1, 26, 13)
+    s.lamp(-22, -4, 2, 26, 13)
+    s.button(20, 6, 18, 18, "", "hazard", 7, "EMER JETT")
+    s.knob(-22, -26, 6, 10, "", 40)
+    s.text(8, -28, "SEL JETT", 3.2)
+    s = p.sub(-309, v(-250), 86, 84, "FLAP / LIGHTS")
+    fill(s, (("T", "FLAP", "AUTO", "FULL", 1), ("T", "LDG LT", 0)), (("T", "BRAKE", "ANTI", "OFF", 1), ("T", "HOOK", "UP", "DN", 1)))
+
+    # Fuel and engine display: a screen with two counters beside it.
+    s = p.sub(-181, v(-248), 164, 84, "FUEL / ENGINE", mat="black")
+    data_screen(c, s, -20, -8)
+    for y, cell, lab in ((12, 52, "TOTAL LB"), (-20, 51, "FLOW PPH")):
+        s.digits(61, y, cell, 32, 11)
+        s.text(61, y - 11, lab, 3.4)
+
+    s = p.sub(181, v(-248), 164, 84, "STANDBY", mat="black", screws=False)
+    speed_dial(s, -54, -6, 50)
+    height_dial(s, 0, -6, 50)
+    clock(s, 54, -6, 50)
+
+    scope_ring(c, p, 309, v(-78))
+    s = p.sub(309, v(-164), 84, 84, "HYD PRESS", screws=False)
+    for x, lab in ((-20, "SYS 1"), (20, "SYS 2")):
+        s.dial(x, -6, 37, *DIAL, ("0", "1", "2", "3", "4"), 2, lab, "PSI", 4.4)
+        s.off_flag(x, -18)
+        s.needle(x, -6, "", 13, angle=DIAL[0])
+    s = p.sub(309, v(-250), 84, 84, "CMD / ECM")
+    for x, cell, lab in ((-18, 53, "CHAFF"), (18, 54, "FLARE")):
+        s.digits(x, 14, cell, 24, 11)
+        s.text(x, 2, lab, 3.4)
+    fill_low(s, ("DISP", -45), ("ECM", 30))
+
+    q = f16.pedestal_base(c, fr)
+    w = lambda y: y + 292.0
+    # The third display shows the compass, so the card turns behind its glass.
+    f16.mfd(c, q, 0, w(-192), None)
+    s = Sub(q, 0, w(-192), 162, 162, 2.0)
+    s.z = 4.0
+    s.put(box(112, 112, 0.6, "face"), 0, 0, density=0.4)
+    f16.compass_card(c, s, 0, 0)
+    s = q.sub(0, w(-326), 192, 104, mat="black", screws=False)
+    f16.attitude(c, s)
+    tapes(c, s)
+    s = q.sub(0, w(-428), 192, 88, "ECM / DISPENSER")
+    fill(s, (("K", "XMIT", -60), ("K", "RCV", 0), ("K", "STBY", 40), ("T", "ALE", 1), ("G", "AUX REL", "black")))
+
+
+# --------------------------------------------------------------------------
+# Beside the knees, and the side consoles
+# --------------------------------------------------------------------------
+def left_aux(c: Cockpit, rows) -> None:
+    p = Panel(c, f16.aux_frame(-1), 219, 142)
+    p.put(box(219, 142, 40, "tub"), 0, 0, -40, density=0.4)
+    for (title, *controls), y, h in zip(rows, (27, -43), (86, 52)):
+        s = p.sub(-34, y, 149, h, title)
+        fill(s, *controls)
+    f16.gear_lever(c, p)
+
+
+def right_aux(c: Cockpit, dials) -> None:
+    p = Panel(c, f16.aux_frame(1), 219, 142)
+    p.put(box(219, 142, 40, "tub"), 0, 0, -40, density=0.4)
+    s = p.sub(-58, 24, 101, 92, "CAUTION")
+    for i in range(24):
+        s.lamp(-36 + 24 * (i % 4), 28 - 13 * (i // 4), 24 + i, 21.5, 10.5)
+    # These are not simulated, so each shows its power-off flag.
+    for (lab, unit, labels), (x, y) in zip(dials, ((25, 40), (80, 40), (25, -20), (80, -20))):
+        s = p.sub(x, y, 53, 58, screws=False)
+        s.dial(0, 0, 46, *DIAL, labels, 2, lab, unit, 5.0)
+        s.off_flag(0, -14)
+        s.needle(0, 0, "", 16, angle=DIAL[0])
+    s = p.sub(-58, -46, 101, 44, screws=False)
+    s.digits(-24, 4, 52, 34, 11)
+    s.text(-24, -8, "FUEL LB", 3.4)
+    s.digits(24, 4, 51, 34, 11)
+    s.text(24, -8, "FLOW PPH", 3.4)
+
+
+def left_console(c: Cockpit, near, wide) -> None:
+    p = Panel(c, frame((-0.3275, 0.025, -0.548), (1, 0, 0), (0, 1, 0)), 186, 772)
+    p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
+    s = p.sub(-52, 245, 80, 280, "THROTTLES")
+    p.d.rect(s.x, s.y - 4, 30, 214, f16.BLACK, None, 0.5, 6)
+    for x in (-17, 0, 17):
+        s.put(box(3, 220, 5, "black", 1.0), x, -4, key="thrslot")
+    for y, lab in ((-96, "OFF"), (-64, "IDLE"), (46, "MIL"), (92, "MAX")):
+        s.text(-29, y, lab, 3.6)
+        p.d.line([(s.x - 22, s.y + y), (s.x - 19, s.y + y)], WHITE, 0.8)
+    s.knob(28, -122, 6, 10, "", 30)
+    s.text(12, -122, "FRICTION", 2.8)
+    for (title, *rows), y in zip(near, (339, 243, 147)):
+        fill(p.sub(41, y, 102, 94, title), *rows)
+    for (title, *rows), y in zip(wide, (54, -36, -126, -216)):
+        fill(p.sub(0, y, 184, 86, title), *rows)
+    s = p.sub(0, -322, 184, 122, "ANTI-G")
+    s.put(lathe([(20, 0), (20, 6), (13, 8), (12, 22), (0, 22)], c.seg(16, 8), "steel"), -40, -4)
+    s.button(20, 0, 22, 22, "TEST", "knob", 7)
+    hose = f16.hose_points([(-0.367, -0.301, -0.525), (-0.36, -0.32, -0.44), (-0.27, -0.28, -0.42), (-0.205, -0.20, -0.52)], c.seg(8, 4))
+    c.s(tube(hose, 11, c.seg(10, 6), "rubber"), density=0.7)
+
+
+def right_console(c: Cockpit, wide) -> None:
+    p = Panel(c, frame((0.3275, 0.025, -0.548), (1, 0, 0), (0, 1, 0)), 186, 772)
+    p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
+    for (title, *rows), y in zip(wide, (337, 243, 149, 55, -39, -133)):
+        fill(p.sub(0, y, 184, 90, title), *rows)
+    s = p.sub(0, -232, 184, 100, "OXYGEN")
+    s.dial(-58, -4, 50, *DIAL, ("0", "1", "2", "3", "4", "5"), 2, "PSI", "x100", 5.0)
+    s.off_flag(-58, -18)
+    s.needle(-58, -4, "", 18, angle=DIAL[0])
+    for i, (mat, lab) in enumerate((("red", "EMER"), ("white", "100%"), ("metal", "SUPPLY"))):
+        x = -8 + 36 * i
+        s.text(x, 28, lab, 3.4)
+        s.put(box(9, 40, 1.6, "black", 0.5), x, -4, key="levslot")
+        s.put(box(8, 14, 20, mat, 2.0).xform(rotate("X", -14)), x, -5, 1, key=f"lever{mat}")
+    s = p.sub(0, -334, 184, 98, "MAP CASE")
+    s.put(extrude(round_rect(150, 58, 5, c.seg(3, 1)), 8, "black", 2.0), 0, -6)
+    s.put(tube([(-20, -6, 8), (-20, -6, 18), (20, -6, 18), (20, -6, 8)], 3, c.seg(8, 5), "steel"), 0, 0)
+    hose = f16.hose_points([(0.30, -0.34, -0.53), (0.27, -0.30, -0.40), (0.215, -0.20, -0.40), (0.14, -0.16, -0.46), (0.07, -0.13, -0.42)], c.seg(14, 5))
+    rad = [14.0 + (1.6 if i % 2 else 0.0) for i in range(len(hose))] if c.high else 14.0
+    c.s(tube(hose, rad, c.seg(12, 6), "rubber"), density=0.7)
+
+
+LEFT_AUX = {
+    "f15c": (("GEAR / BRAKES", (("T", "HOOK", "UP", "DN", 1), ("T", "LDG LT", 0), ("T", "ANTI-SKID", 1), ("T", "HOLD BRK", -1))),
+             ("TRIM", (("B", "T/O TRIM"), ("T", "RATIO", "AUTO", "EMER", 1), ("T", "PITCH", "AUTO", "EMER", 1)))),
+    "fa18c": (("STORES / BRAKES", (("B", "CTR", "face"), ("B", "LI", "face"), ("B", "RI", "face"), ("B", "LO", "face"), ("B", "RO", "face")),
+               (("T", "LAUNCH BAR", "RET", "EXT", 1), ("T", "PARK BRK", -1), ("T", "CANOPY", "OPEN", "CLOSE", 0))),
+              ("SELECT", (("T", "HOOK BYP", "FIELD", "CV", 1), ("B", "BIT"), ("K", "BRT", 30)))),
+}
+RIGHT_DIALS = {
+    "f15c": (("UTIL", "PSI x1000", ("0", "1", "2", "3", "4")), ("PC 1", "PSI x1000", ("0", "1", "2", "3", "4")),
+             ("PC 2", "PSI x1000", ("0", "1", "2", "3", "4")), ("CABIN", "FT x1000", ("0", "10", "20", "30", "40", "50"))),
+    "fa18c": (("BATT U", "VOLTS", ("16", "", "20", "", "24", "", "28")), ("BATT E", "VOLTS", ("16", "", "20", "", "24", "", "28")),
+              ("CABIN", "FT x1000", ("0", "10", "20", "30", "40", "50")), ("BRAKE", "PSI x1000", ("0", "1", "2", "3", "4"))),
+}
+LEFT_CONSOLE = {
+    "f15c": (
+        (("CAS", (("T", "YAW", "ON", "RESET", 1), ("T", "ROLL", "ON", "RESET", 1), ("T", "PITCH", "ON", "RESET", 1)), (("B", "BIT"), ("T", "TF CPL", -1))),
+         ("FUEL", (("T", "WING", "NORM", "STOP", 1), ("T", "CTR", "NORM", "STOP", 1)), (("T", "DUMP", "NORM", "DUMP", 1), ("T", "SLIPWAY", "OPEN", "CLOSE", -1))),
+         ("MISC", (("T", "SEAT ADJ", "UP", "DN", 0), ("T", "FLY-UP", 1)), (("T", "NOSE LT", 0), ("B", "LAMP")))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION", 60), ("K", "FORMATION", 0), ("T", "ANTI-COLL", 1), ("T", "VERT TAIL", 1))),
+         ("RADAR", (("K", "POWER", 40), ("K", "RANGE", -20), ("K", "ELEV", 0), ("K", "MODE", 80))),
+         ("INTERCOM", (("K", "CREW", -30), ("K", "MSL", 10), ("K", "TEWS", 50), ("K", "ILS", -60), ("K", "TCN", 20))),
+         ("IFF", (("K", "MASTER", -60), ("T", "MODE 1", 1), ("T", "MODE 3", 1), ("T", "MODE 4", 0), ("K", "REPLY", 20)))),
+    ),
+    "fa18c": (
+        (("FCS", (("K", "RUD TRIM", 0), ("B", "RESET")), (("G", "GAIN", "black"), ("B", "T/O TRIM"))),
+         ("FUEL", (("T", "PROBE", "EXT", "RET", -1), ("T", "WINGS", "NORM", "INHIB", 1)), (("T", "CTR", "NORM", "STOP", 1), ("T", "DUMP", -1))),
+         ("START", (("T", "APU", -1), ("T", "CRANK", "L", "R", 0)), (("T", "ENG FUEL", 1), ("B", "TEST")))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION", 60), ("K", "FORMATION", 0), ("T", "STROBE", 1), ("T", "ID LT", -1))),
+         ("VOLUME", (("K", "ICS", -30), ("K", "RWR", 10), ("K", "WPN", 50), ("K", "ILS", -60), ("K", "TCN", 20))),
+         ("COMM", (("T", "RELAY", -1), ("T", "G XMIT", -1), ("K", "CRYPTO", -40), ("T", "ILS", 1))),
+         ("OBOGS", (("T", "OBOGS", 1), ("K", "FLOW", 60), ("T", "MASTER", 1)))),
+    ),
+}
+RIGHT_CONSOLE = {
+    "f15c": (
+        ("ENGINE CONTROL", (("T", "L GEN", 1), ("T", "R GEN", 1), ("G", "L MASTER"), ("G", "R MASTER"), ("T", "L EEC", 1), ("T", "R EEC", 1)),
+         (("T", "EMER GEN", "AUTO", "MAN", 1), ("T", "STARTER", 1), ("T", "EXT PWR", "NORM", "RESET", 1))),
+        ("NAVIGATION", (("K", "INS", 0), ("K", "UPDATE", -60), ("K", "WAYPOINT", 30), ("B", "ENTER"))),
+        ("AIR CONDITION", (("K", "TEMP", -20), ("K", "FLOW", 30), ("K", "SOURCE", 0), ("T", "MODE", "AUTO", "MAN", 1))),
+        ("INTERIOR LIGHTS", (("K", "CONSOLE", 30), ("K", "INSTR", 0), ("K", "FLOOD", -60), ("K", "WARN", 45), ("K", "CHART", -90))),
+        ("ANTI-ICE", (("T", "PITOT", 1), ("T", "L ENG", 0), ("T", "R ENG", 0), ("T", "WINDSHLD", -1))),
+        ("TEWS", (("T", "RWR", 1), ("T", "ICS", -1), ("T", "EWWS", 1), ("K", "SET", -40))),
+    ),
+    "fa18c": (
+        ("ELECTRICAL", (("T", "L GEN", 1), ("T", "R GEN", 1), ("T", "BATTERY", 1), ("G", "GEN TIE", "black"))),
+        ("ENVIRONMENT", (("K", "MODE", -20), ("K", "TEMP", 30), ("K", "SUIT", 0), ("T", "PRESS", "NORM", "DUMP", 1))),
+        ("INTERIOR LIGHTS", (("K", "CONSOLE", 30), ("K", "INSTR", 0), ("K", "FLOOD", -60), ("K", "WARN", 45), ("K", "CHART", -90))),
+        ("SENSORS", (("T", "FLIR", 0), ("T", "LASER", -1), ("K", "RADAR", 45), ("K", "INS", 0))),
+        ("DEFOG / ANTI-ICE", (("K", "DEFOG", 0), ("T", "WINDSHLD", -1), ("T", "ENGINE", -1), ("T", "PITOT", "AUTO", "ON", 1))),
+        ("SECURE VOICE", (("K", "MODE", -60), ("K", "FILL", 20), ("K", "VOLUME", 0), ("G", "ZEROIZE"))),
+    ),
+}
+
+
+# --------------------------------------------------------------------------
+# Controls, windscreen
+# --------------------------------------------------------------------------
+def throttles(c: Cockpit) -> None:
+    """Two levers side by side; one node, as both engines run together."""
+    m = f16.node_frame(c, "throttle", (-0.3795, 0.266, -0.745))
+
+    def add(part, mm=None, key=None):
+        c.b.add(part, m if mm is None else m @ mm, "throttle", "tub", key)
+
+    n = c.seg(20, 10)
+    secs = [(0, 0, -25, 16, 19, 0), (0, 0, -22, 20, 24, 0), (0, 1, -8, 21, 27, 0), (0, 1, 8, 21, 27, 0), (0, 0, 22, 20, 24, 0), (0, 0, 25, 16, 19, 0)]
+    if not c.high:
+        secs = secs[1:5]
+    hat = lathe([(6, 0), (5, 4), (6, 6), (0, 8)], c.seg(12, 6), "knob")
+    for side in (-1, 1):
+        x = side * 0.0275
+        add(box(8, 26, 62, "steel", 1.0), translate(side * 0.0085, 0, 0.182), "thrarm")
+        add(tube([(side * 8.5, 0, 205), (side * 12, 0, 226), (side * 24, 0, 250)], 6, c.seg(8, 5), "steel"))
+        hold = translate(x, 0.0, 0.262) @ rotate("Y", 90 - 6 * side)
+        add(f16.grip(secs, n, "black", 2.9), hold)
+        add(hat, hold @ translate(-0.017, -0.006, 0.0) @ rotate("Y", -90), "thrhat")
+        for z in (-0.010, 0.010):
+            add(lathe([(0, -4), (8, -4), (9, 0), (8, 4), (0, 4)], c.seg(12, 7), "knob", 40, 0.06 if c.high else 0),
+                hold @ translate(0, 0.024, z), "thrwheel")
+    add(box(10, 12, 6, "red", 1.2), translate(0.0525, -0.004, 0.268) @ rotate("Y", 90))
+
+
+def windscreen(c: Cockpit, mirrors) -> None:
+    """The fixed front of the canopy: its sill, and the bow with its mirrors."""
+    fs = 1.318 - (1.318 - BOW_F) * (np.linspace(0, 1, c.seg(18, 9) + 1) ** 1.4)
+    for side in (-1, 1):
+        f16.rail(c, lambda part, density=0.7: c.s(part, density=density), fs, side)
+
+    def bow(t, inset=0.0, shift=0.0):
+        s = math.sin(t) ** 0.92
+        f = BOW_F - BOW_LEAN * s
+        u0 = f16.rail_u(BOW_F)
+        return np.array([(f16.rail_r(BOW_F) - inset) * math.cos(t) * 1e3, (f + shift) * 1e3, (u0 + (f16.canopy_top(BOW_F - BOW_LEAN) - u0 - inset) * s) * 1e3])
+
+    ts = np.linspace(0, math.pi, c.seg(36, 16) + 1)
+    # Section: outer face against the glass, inner face towards the pilot.
+    section = ((0.002, 0.020), (0.020, 0.013), (0.020, -0.013), (0.002, -0.020), (0.002, 0.020))
+    for a, b in zip(section, section[1:]):
+        rows = [[bow(t, *a) for t in ts], [bow(t, *b) for t in ts]]
+        middle = sum(bow(math.pi / 2, *q) for q in section[:4]) / 4
+        part = grid(rows, "black", smooth_deg=60)
+        # Each strip faces away from the middle of the section.
+        out = (bow(math.pi / 2, *a) + bow(math.pi / 2, *b)) / 2 - middle
+        k = len(part.p) // 2
+        tri = np.array(part.p[k])
+        if np.dot(np.cross(tri[1] - tri[0], tri[2] - tri[0]), out) < 0:
+            part = part.flip()
+        c.s(part, density=0.7)
+    for deg in mirrors:
+        q = bow(math.radians(deg), 0.020, -0.014) * MM
+        # A mirror faces the eye, turned a little to look past the shoulder.
+        back = -q / np.linalg.norm(q)
+        right = np.cross((0, 0, 1), back)
+        right /= np.linalg.norm(right)
+        up = np.cross(back, right)
+        m = frame(q + back * 0.012 - up * 0.026, right, up)
+        c.s(extrude(round_rect(104, 40, 9, c.seg(4, 2)), 13, "black", 3.0), m, density=0.6)
+        c.s(extrude(round_rect(94, 31, 6, c.seg(4, 2)), 0.8, "metal"), m @ translate(0, 0, 0.0132), density=0.5)
+        c.s(box(14, 30, 12, "steel", 2), m @ translate(0, 0.020, -0.006), key="mirrorarm", density=0.5)
+
+
+def build(jet: str):
+    def make(high: bool, atlas_px) -> Cockpit:
+        c = Cockpit(high, atlas_px)
+        eagle = jet == "f15c"
+        f16.glare_shield(c)
+        f16.hud(c, () if eagle else ((-1, (9, 10, 11)),))
+        f16.eyebrows(c)
+        (eagle_up_front if eagle else hornet_up_front)(c)
+        (eagle_panel if eagle else hornet_panel)(c)
+        left_aux(c, LEFT_AUX[jet])
+        right_aux(c, RIGHT_DIALS[jet])
+        left_console(c, *LEFT_CONSOLE[jet])
+        right_console(c, RIGHT_CONSOLE[jet])
+        f16.stick(c, (0.0, 0.405, -0.870), 0.235)
+        throttles(c)
+        f16.pedals(c)
+        f16.tub(c)
+        f16.seat(c)
+        f16.canopy(c, BOW_F - 0.01)
+        windscreen(c, (38, 90, 142) if eagle else (38, 142))
+        c.quad("hud_combiner", TO_BLENDER @ frame((0, 0.5865, -0.034), (1, 0, 0), (0, 0.18, 1)), 194, 188)
+        return c
+
+    return make
+
+
+if __name__ == "__main__":
+    i = sys.argv.index("--jet")
+    chosen = sys.argv[i + 1]
+    del sys.argv[i:i + 2]
+    f16.main(chosen, build(chosen))

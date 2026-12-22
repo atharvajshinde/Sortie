@@ -656,6 +656,21 @@ After the new F-15C and F/A-18C models, the 80 m rule for the full model (D-439)
 
 Draws stayed at 85 or fewer. Before the last two changes the demo reached 166,466 with the F/A-18C.
 
+With their own cockpits (D-440), same runs:
+
+| Flight | View | F-15C | F/A-18C |
+|---|---|---|---|
+| Mission 08 | Chase | 135,084 | 134,198 |
+| Mission 11 | Cockpit | 144,232 | 143,728 |
+| Dogfight demo over the airbase | Padlock | **151,708** | **156,335** |
+
+At most 87 draws. The cockpits alone:
+
+| Cockpit | High | Potato |
+|---|---|---|
+| F-15C | 53,838 triangles, 29 draws | 21,863 triangles, 28 draws |
+| F/A-18C | 51,899 triangles, 22 draws | 21,302 triangles, 21 draws |
+
 ## Memory over ten minutes (2026-12-22)
 
 Game in the chase view with a server beside it: the game grew from 232 MB at 2 minutes to 244 MB at 10, in steps. The

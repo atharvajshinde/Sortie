@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible downloader & SHA-256 verifier for Sortie's sourced CC-BY 4.0
-and CC0 raw assets (logged in `assets/CREDITS.md`).
+"""Downloads the MakeHuman files (CC0) for the pilot's hands and checks their SHA-256.
 
 Usage:
   python3 tools/blender/fetch_assets.py
@@ -14,43 +13,12 @@ import sys
 import urllib.request
 from pathlib import Path
 
-BASE = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 MAKEHUMAN = (
     "https://raw.githubusercontent.com/makehumancommunity/makehuman/"
     "a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/"
 )
 
 ASSETS = [
-    (
-        "assets/raw/shared/ejection_seat_lm.glb",
-        BASE + "glbs/000-073/4073d1a99a264958943948318f5d79f3.glb",
-        "aa9729a316bd96fe0a55f28ae3b5f4f9dd6c3fa356f8363dc2a65badc80953a9",
-        "Ejection Seat by lm9241221 (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/shared/stick_pquijano.glb",
-        BASE + "glbs/000-078/55df0a71f0714e5eaa6ee8e8db52fece.glb",
-        "47cf5ade515cade3b4c444c7a08404fa47d13d8e59120f5b6f201127b4496522",
-        "Phaze Flight Stick by PQuijano (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/shared/throttle_fa18.glb",
-        BASE + "glbs/000-001/741c3b6d01314ed6b7897d1103d8b15a.glb",
-        "6be1abec0064bc8a7124fca84148340adfd10364fb5a367d35f88d7830e65da2",
-        "F/A-18 Throttle Grips by RightRudder_LeftStick (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/shared/avionics_tonywony.glb",
-        BASE + "glbs/000-057/c011fbefd6ae4a8a88fbceefd14d57fa.glb",
-        "f30f1c47bf6630d5f6678150a5c54b9049f17b3ec24731342376abaee000243b",
-        "Aircraft Avionics Pack by TonyWony (CC-BY 4.0)",
-    ),
-    (
-        "assets/raw/shared/weapons_pack.glb",
-        BASE + "glbs/000-067/4c231dda5e8a4db39c2f53c3e16f57e9.glb",
-        "c8228e91b48383b0f94f08dad91d35ebc17d8d568f268aa8b406bc4424b7cdec",
-        "Fighter Weapons Pack by ekmekarasikodlamayan (CC-BY 4.0)",
-    ),
     (
         "assets/raw/makehuman/base.obj",
         MAKEHUMAN + "3dobjs/base.obj",

@@ -30,14 +30,17 @@ fn gauge_deg(value: f32, lo: f32, hi: f32) -> f32 {
 
 /// Clockwise needle angle in degrees from 12 o'clock, or `None` if `node` is
 /// not a needle.
+///
+/// Both engines run alike, so the second one's gauges (`_2`) read the same.
 pub fn needle_deg(node: &str, h: &HudState, a: &AvionicsState) -> Option<f32> {
-    Some(match node {
+    Some(match node.strip_suffix("_2").unwrap_or(node) {
         "needle_airspeed" => h.cas_kt.clamp(0.0, 840.0) * 0.4,
         "needle_altimeter" => (h.altitude_m * FT_PER_M).rem_euclid(1000.0) * 0.36,
         "needle_nozzle" => gauge_deg(a.engine.nozzle_open * 100.0, 0.0, 100.0),
         "needle_rpm" => gauge_deg(a.engine.rpm_frac * 100.0, 0.0, 110.0),
         "needle_ftit" => gauge_deg(a.engine.egt_c, 200.0, 1200.0),
         "needle_fuel" => gauge_deg(h.fuel_kg * LB_PER_KG, 0.0, 8000.0),
+        "needle_fuel_total" => gauge_deg(h.fuel_kg * LB_PER_KG, 0.0, 14_000.0),
         "needle_clock_min" => (a.elapsed_s / 60.0).rem_euclid(60.0) * 6.0,
         "needle_clock_sec" => a.elapsed_s.rem_euclid(60.0).floor() * 6.0,
         _ => return None,
@@ -105,7 +108,9 @@ mod tests {
             ("needle_airspeed", 90.0),
             ("needle_altimeter", 90.0),
             ("needle_fuel", 0.0),
+            ("needle_fuel_total", -150.0 + 300.0 * 4.0 / 14.0),
             ("needle_rpm", 0.0),
+            ("needle_rpm_2", 0.0),
             ("needle_ftit", 0.0),
             ("needle_nozzle", 150.0),
             ("needle_clock_min", 9.04),

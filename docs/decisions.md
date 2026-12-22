@@ -198,7 +198,7 @@ section. Format: **ID: decision.** Reason. (Milestone)
   Sketchfab and the Objaverse mirror found no usable base: the CC-BY F-16
   models with an interior need a login, and the photogrammetry cockpit is
   non-commercial. `tools/blender/cockpit_f16c.py` builds an original model.
-  The F-15C and F/A-18C still use `preprocess_cockpit.py`. (M5)
+  The F-15C and F/A-18C followed in D-440. (M5)
 - **D-101: Layout from public F-16 references, sizes estimated.** RWR upper
   left, up-front controls and DED under the HUD, a 4 x 4 inch class MFD each
   side of the centre pedestal, flight dials on the pedestal, engine dials on
@@ -892,3 +892,7 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-439: Potato's outside views use the full jet model up to 80 m**, not 200 m: a jet is about 140 pixels wide there.
   The shared cockpit of the F-15C and F/A-18C also came down from 34,615 to 26,533 triangles on Potato, with no visible
   change.
+- **D-440: The F-15C and F/A-18C have cockpits of their own**, built by `tools/blender/cockpit_twins.py` from the F-16C
+  cockpit's parts. The F-16C's comes out byte for byte the same. The arrangement follows public descriptions; sizes,
+  positions and most side switches are estimates, and the tub, walls and seat are the F-16C's. The old shared cockpit, its
+  script and the CC BY parts it used are gone, so every cockpit and store is now Sortie's own work.

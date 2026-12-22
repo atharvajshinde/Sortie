@@ -27,23 +27,14 @@ licence, and source URL.
 | **F-15C Eagle** ("F-15A Eagle USAF 76-0020 Duxford"): airframe skin, nozzles, canopy glass. Gear, bays, doors, cockpit tub, pilot, pylons and all textures were made for Sortie by `tools/blender/twin_jets_external.py` | `assets/raw/f15c/mgg8/` → `data/aircraft/f15c/f15c_{high,potato}_lod*.glb` | `mgg8` (made in Blender with AI assistance) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/f-15a-eagle-usaf-76-0020-duxford-524f9394057e46ec8424d4a356f794b7 (file: https://airmuseums.co.uk/hangar/mcdonnell-douglas-f-15-eagle) |
 | **F/A-18C Hornet** ("McDonnell Douglas F/A-18 Hornet 163439"): the same parts, by the same script | `assets/raw/fa18c/mgg8/` → `data/aircraft/fa18c/fa18c_{high,potato}_lod*.glb` | `mgg8` (made in Blender with AI assistance) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/mcdonnell-douglas-fa-18-hornet-163439-79f3166d15d44814b1727fb5a285ae1f (file: https://airmuseums.co.uk/hangar/mcdonnell-douglas-f-a-18-hornet) |
 
-## 3D Cockpit Hardware & Ordnance Components (M4 / M5 / M7)
-
-| Asset | Local Path | Author | Licence | Source URL |
-|-------|------------|--------|---------|------------|
-| **Modern Fighter Ejection Seat** ("Ejection Seat") | `assets/raw/shared/ejection_seat_lm.glb` | `lm9241221` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/ejection-seat-4073d1a99a264958943948318f5d79f3 (Objaverse mirror `glbs/000-073/4073d1a99a264958943948318f5d79f3.glb`) |
-| **HOTAS Flight Control Stick** ("Phaze Flight Stick") | `assets/raw/shared/stick_pquijano.glb` | `PQuijano` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/phaze-flight-stick-55df0a71f0714e5eaa6ee8e8db52fece (Objaverse mirror `glbs/000-078/55df0a71f0714e5eaa6ee8e8db52fece.glb`) |
-| **HOTAS Dual-Engine Throttle Grips** ("F/A-18 Super Hornet Throttle Grips") | `assets/raw/shared/throttle_fa18.glb` | `RightRudder_LeftStick` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/fa-18-super-hornet-throttle-grips-741c3b6d01314ed6b7897d1103d8b15a (Objaverse mirror `glbs/000-001/741c3b6d01314ed6b7897d1103d8b15a.glb`) |
-| **Glass-Cockpit Avionics & Gauges** ("accurate aircraft avionics pack (WIP ver IV)") | `assets/raw/shared/avionics_tonywony.glb` | `TonyWony` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/accurate-aircraft-avionics-pack-wip-ver-iv-c011fbefd6ae4a8a88fbceefd14d57fa (Objaverse mirror `glbs/000-057/c011fbefd6ae4a8a88fbceefd14d57fa.glb`) |
-| **Fighter Ordnance Pack** ("Simple GameReady Weapons for Fighter Jet Games") | `assets/raw/shared/weapons_pack.glb` | `ekmekarasikodlamayan` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/simple-gameready-weapons-for-fighter-jet-games-4c231dda5e8a4db39c2f53c3e16f57e9 (Objaverse mirror `glbs/000-067/4c231dda5e8a4db39c2f53c3e16f57e9.glb`) |
-
-## Original Cockpit Model (M5)
+## Original Cockpit Models (M5)
 
 | Asset | Local Path | Origin | Licence |
 |-------|------------|--------|---------|
-| **F-16C Block 50 cockpit** (geometry, textures, labels) | `data/aircraft/f16c/f16c_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_f16c.py`; uses none of the downloaded parts above | `MIT OR Apache-2.0`, as Sortie |
+| **F-16C Block 50 cockpit** (geometry, textures, labels) | `data/aircraft/f16c/f16c_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
+| **F-15C and F/A-18C cockpits** (geometry, textures, labels) | `data/aircraft/{f15c,fa18c}/*_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_twins.py`, with parts of the F-16C cockpit | `MIT OR Apache-2.0`, as Sortie |
 
-Its panel labels are drawn with the font Liberation Sans Bold (SIL Open Font License 1.1). Only the drawn text is in the textures; the font file is not shipped. The display font in `crates/sortie-render/src/stroke_font.rs` is original.
+The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font License 1.1). Only the drawn text is in the textures; the font file is not shipped. The display font in `crates/sortie-render/src/stroke_font.rs` is original.
 
 ## The Pilot's Body
 
