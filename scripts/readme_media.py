@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
-"""Draws the README's logo and placeholder cards into docs/media/.
+"""Makes the README's logo and screenshots in docs/media/.
 
-Usage: python3 scripts/readme_media.py    (needs fontTools)
+Usage: cargo build --release -p sortie-app
+       python3 scripts/readme_media.py [logo] [PICTURE...]    (default: all)
 
-Colours are the day and night cards of crates/sortie-render/src/ui.rs. Text is
-converted to outlines, because GitHub shows an SVG without its fonts.
+Needs fontTools and ImageMagick. The game takes every screenshot itself,
+without a window, on the graphics chip. Each picture has a day version for
+light pages and a dusk version for dark pages.
+
+Logo colours are the day and night cards of crates/sortie-render/src/ui.rs. Its
+text is converted to outlines, because GitHub shows an SVG without its fonts.
 """
 
+import os
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -33,16 +43,34 @@ JET = "M" + "L".join(
     f"{x} {y}" for x, y in HALF_JET + [(-x, y) for x, y in reversed(HALF_JET[1:-1])]
 ) + "Z"
 
-# file name, width, height, title, what the picture will show
-CARDS = [
-    ("hero", 1640, 820, "F-16C over the Sierra Nevada", "Large picture, chase or low quarter view"),
-    ("cockpit", 800, 450, "Cockpit", "HUD, radar, stores and warning displays"),
-    ("afterburner", 800, 450, "Afterburner", "Rear quarter view at full throttle"),
-    ("airbase", 800, 450, "Airbase", "Apron, tower, shelters and parked jets"),
-    ("hangar", 800, 450, "Hangar", "The jet on its drawing sheet, with a loadout"),
-    ("potato", 800, 450, "Potato", "The same view as High, for slow machines"),
-    ("high", 800, 450, "High", "The same view as Potato, for a real GPU"),
-]
+GAME = ROOT / "target/release/sortie"
+# Each game loads the whole map, so only a few run at once.
+PARALLEL = 3
+SHOW = "--frames 3 --show-beat"
+# Dusk for the test scenes, which take a sun position and not a sky.
+DUSK = "--sun 300,-2.5"
+
+# name: (window size, crop or None, final size, arguments by day, at dusk)
+# The airshow has black bars above and below, which the crops leave out.
+SHOTS = {
+    "hero": ("1870x1052", "1640x820+190+116", "1640x820",
+             f"{SHOW} 34.5 --sky golden_hour", f"{SHOW} 34.5 --sky dusk"),
+    "cockpit": ("1600x900", None, "1200x675",
+                "--camera cockpit --frames 40 --sky morning", "--camera cockpit --frames 40 --sky dusk"),
+    "afterburner": ("3200x1800", "1200x675+680+640", "1200x675",
+                    f"{SHOW} 37 --sky golden_hour", f"{SHOW} 37 --sky dusk"),
+    "airbase": ("1600x900", None, "1200x675",
+                "--scene terrain --view 10350,1165,7900,320,-5 --frames 5",
+                "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
+    "hangar": ("1600x900", None, "1200x675",
+               "--open-screen hangar/loadout --frames 20", "--open-screen hangar/loadout --frames 20"),
+    "potato": ("1280x720", None, "1200x675",
+               "--tier potato --scene aircraft-chase --time 2 --frames 5",
+               f"--tier potato --scene aircraft-chase --time 2 --frames 5 {DUSK}"),
+    "high": ("1280x720", None, "1200x675",
+             "--scene aircraft-chase --time 2 --frames 5",
+             f"--scene aircraft-chase --time 2 --frames 5 {DUSK}"),
+}
 
 
 def text(s, x, y, size, fill, weight="Regular", anchor="start"):
@@ -79,30 +107,44 @@ def logo(t):
     ])
 
 
-def card(t, width, height, title, note):
-    u = width / 800
-    m = 16 * u
-    grid = "".join(f"M{m} {y:.0f}H{width - m}" for y in range(int(m + 48 * u), int(height - m), int(48 * u)))
-    grid += "".join(f"M{x:.0f} {m}V{height - m}" for x in range(int(m + 48 * u), int(width - m), int(48 * u)))
-    cx, cy = width / 2, height * 0.36
-    return svg(width, height, f"Placeholder: {title}", [
-        f'<rect width="{width}" height="{height}" fill="{t["paper"]}"/>',
-        f'<path d="{grid}" stroke="{t["rule"]}" stroke-width="{u}" opacity=".45"/>',
-        f'<rect x="{m}" y="{m}" width="{width - 2 * m}" height="{height - 2 * m}" fill="none" '
-        f'stroke="{t["ink"]}" stroke-width="{1.5 * u}"/>',
-        f'<path d="{JET}" fill="{t["ink"]}" transform="translate({cx} {cy}) rotate(60) scale({2.3 * u})"/>',
-        text(title, cx, height * 0.70, 32 * u, t["ink"], "Bold", "middle"),
-        text(note, cx, height * 0.70 + 30 * u, 17 * u, t["dim"], anchor="middle"),
-        text("Placeholder: screenshot to come", cx, height - m - 18 * u, 15 * u, t["accent"], anchor="middle"),
-    ])
+def shoot(job):
+    """Takes one screenshot and writes it as a JPEG."""
+    name, theme = job
+    window, crop, size, day, dusk = SHOTS[name]
+    args = (day if theme == "light" else dusk).split()
+    if "--tier" not in args:
+        args += ["--tier", "high"]
+    with tempfile.TemporaryDirectory() as tmp:
+        # A config folder of its own: the player's settings must not show.
+        config = Path(tmp, "sortie")
+        config.mkdir()
+        night = str(theme == "dark").lower()
+        (config / "settings.ron").write_text(f"(night_cards: {night}, flight_hints: false)")
+        raw = Path(tmp, "shot.png")
+        env = os.environ | {"SDL_VIDEODRIVER": "offscreen", "XDG_CONFIG_HOME": tmp}
+        subprocess.run(
+            [GAME, "--size", window, "--render-scale", "1", *args, "--screenshot", raw],
+            cwd=ROOT, env=env, check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        cut = ["-crop", crop, "+repage"] if crop else []
+        out = OUT / f"{name}_{theme}.jpg"
+        subprocess.run(["magick", raw, *cut, "-resize", size, "-strip", "-quality", "88", out], check=True)
+    return out
 
 
 def main():
+    wanted = sys.argv[1:] or ["logo", *SHOTS]
+    unknown = [w for w in wanted if w != "logo" and w not in SHOTS]
+    if unknown:
+        sys.exit(f"unknown picture: {', '.join(unknown)}")
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, theme in THEMES.items():
-        (OUT / f"logo_{name}.svg").write_text(logo(theme))
-        for file, *rest in CARDS:
-            (OUT / f"{file}_{name}.svg").write_text(card(theme, *rest))
+    if "logo" in wanted:
+        for name, theme in THEMES.items():
+            (OUT / f"logo_{name}.svg").write_text(logo(theme))
+    jobs = [(w, theme) for w in wanted if w != "logo" for theme in THEMES]
+    with ThreadPoolExecutor(PARALLEL) as pool:
+        for out in pool.map(shoot, jobs):
+            print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")
 
 
 if __name__ == "__main__":

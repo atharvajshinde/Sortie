@@ -13,13 +13,12 @@
 [![Status: early development](https://img.shields.io/badge/status-early%20development-923e00?style=flat-square)](#where-it-stands)
 [![Licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-4a5650?style=flat-square)](#licence)
 
-<!-- PLACEHOLDER: replace hero_light.svg and hero_dark.svg with real screenshots, 1640 x 820. -->
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero_dark.svg">
-  <img src="docs/media/hero_light.svg" width="820" alt="Placeholder for a screenshot of the F-16C over the Sierra Nevada" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero_dark.jpg">
+  <img src="docs/media/hero_light.jpg" width="820" alt="Four F-16Cs with afterburners lit, trailing smoke over the airbase and the mountains" />
 </picture>
 
-<sub>Placeholder. A screenshot from the game goes here.</sub>
+<sub>The opening airshow, drawn by the game. Every picture here is a screenshot on High unless it says otherwise.</sub>
 
 [Install](#install) · [First flight](#first-flight) · [Controls](#controls) · [Proof](#proof) · [Roadmap](PLAN.md)
 
@@ -44,20 +43,19 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 ## Pictures
 
-<!-- PLACEHOLDERS: 800 x 450 each. Replace the light and dark file of each pair with real screenshots. -->
 <table>
 <tr>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cockpit_dark.svg">
-  <img src="docs/media/cockpit_light.svg" width="400" alt="Placeholder for a cockpit screenshot" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cockpit_dark.jpg">
+  <img src="docs/media/cockpit_light.jpg" width="400" alt="View from the F-16C cockpit, with the HUD, radar and stores displays" />
 </picture>
 <br><sub>The F-16C cockpit. Its displays read live data from the simulation.</sub>
 </td>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/afterburner_dark.svg">
-  <img src="docs/media/afterburner_light.svg" width="400" alt="Placeholder for an afterburner screenshot" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/afterburner_dark.jpg">
+  <img src="docs/media/afterburner_light.jpg" width="400" alt="Two F-16Cs banking away with glowing exhaust nozzles" />
 </picture>
 <br><sub>Afterburner. It lights above 75% throttle.</sub>
 </td>
@@ -65,15 +63,15 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 <tr>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/airbase_dark.svg">
-  <img src="docs/media/airbase_light.svg" width="400" alt="Placeholder for an airbase screenshot" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/airbase_dark.jpg">
+  <img src="docs/media/airbase_light.jpg" width="400" alt="Hangars, control tower and radar dome beside the runway" />
 </picture>
 <br><sub>Sierra Range airbase, with a 3 km runway.</sub>
 </td>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hangar_dark.svg">
-  <img src="docs/media/hangar_light.svg" width="400" alt="Placeholder for a hangar screenshot" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hangar_dark.jpg">
+  <img src="docs/media/hangar_light.jpg" width="400" alt="The hangar loadout page, with the F-16C carrying missiles and drop tanks" />
 </picture>
 <br><sub>The hangar, where you choose what hangs under the wings.</sub>
 </td>
@@ -89,22 +87,22 @@ same. Only the detail changes.
 <tr>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/potato_dark.svg">
-  <img src="docs/media/potato_light.svg" width="400" alt="Placeholder for a screenshot on Potato" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/potato_dark.jpg">
+  <img src="docs/media/potato_light.jpg" width="400" alt="An F-16C in the chase view on Potato, with simple round clouds" />
 </picture>
-<br><sub><b>Potato</b>: 42 draw calls, 99,212 triangles</sub>
+<br><sub><b>Potato</b>: 45 draw calls, 117,482 triangles</sub>
 </td>
 <td width="50%">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/high_dark.svg">
-  <img src="docs/media/high_light.svg" width="400" alt="Placeholder for the same view on High" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/high_dark.jpg">
+  <img src="docs/media/high_light.jpg" width="400" alt="The same view on High, with detailed clouds and sharper ground" />
 </picture>
-<br><sub><b>High</b>: 94 draw calls, 286,605 triangles</sub>
+<br><sub><b>High</b>: 84 draw calls, 277,641 triangles</sub>
 </td>
 </tr>
 </table>
 
-Medium sits between them. The counts are for the chase scene, measured on 22 December 2026.
+Medium sits between them. The counts are for this view at 1280 x 720, measured on 22 December 2026.
 
 ## Install
 
@@ -242,6 +240,7 @@ changes.
 | `just lint` | Formatting, `clippy` with warnings as errors, and dependency rules |
 | `just shots` | Reference screenshots without a display or graphics chip, into `target/shots/` |
 | `just bench` | Frame-cost benchmark |
+| `python3 scripts/readme_media.py` | Takes the pictures on this page again, after `just build` |
 
 <details>
 <summary><b>Where everything is</b></summary>
