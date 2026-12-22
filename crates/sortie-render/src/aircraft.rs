@@ -206,6 +206,23 @@ pub struct AircraftGpu {
 }
 
 impl AircraftGpu {
+    /// LOD `lod`'s primitives posed for `anim`, with their model-root
+    /// matrices (sun-shadow casters).
+    pub(crate) fn posed_primitives<'a>(
+        &'a self,
+        lod: usize,
+        anim: &'a AircraftAnim,
+    ) -> impl Iterator<Item = (&'a GpuPrimitive, Mat4)> + 'a {
+        let lod = &self.lods[lod.min(3)];
+        lod.primitives.iter().filter_map(move |p| {
+            if lod.static_batched {
+                Some((p, p.rest_model))
+            } else {
+                animated_external_matrix(p, anim).map(|m| (p, m))
+            }
+        })
+    }
+
     /// Uploads an external multi-LOD bundle, decoding/uploading shared textures once.
     pub fn upload(
         gl: &Gl,
