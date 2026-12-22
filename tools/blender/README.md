@@ -107,3 +107,13 @@ Check that they still look like the full model (also run by `just test`):
 SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
   ./target/release/sortie-tools jet-views --check-lods --size 640x360 --tier high
 ```
+
+## The pilot's body (`pilot_f16c.py`)
+
+Makes the body you see in the F-16C cockpit (D-320). Run `fetch_assets.py` first: the hands need the MakeHuman files.
+
+```sh
+blender --background --python-exit-code 3 --python tools/blender/pilot_f16c.py -- \
+  --out-dir assets/prepared/f16c --tier both
+cp assets/prepared/f16c/f16c_pilot_{high,potato}.glb data/aircraft/f16c/
+```

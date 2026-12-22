@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reproducible downloader & SHA-256 verifier for Sortie's sourced CC-BY 4.0
-raw `.glb` assets (logged in `assets/CREDITS.md`).
+and CC0 raw assets (logged in `assets/CREDITS.md`).
 
 Usage:
   python3 tools/blender/fetch_assets.py
@@ -15,6 +15,10 @@ import urllib.request
 from pathlib import Path
 
 BASE = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
+MAKEHUMAN = (
+    "https://raw.githubusercontent.com/makehumancommunity/makehuman/"
+    "a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/"
+)
 
 ASSETS = [
     (
@@ -64,6 +68,24 @@ ASSETS = [
         BASE + "glbs/000-067/4c231dda5e8a4db39c2f53c3e16f57e9.glb",
         "c8228e91b48383b0f94f08dad91d35ebc17d8d568f268aa8b406bc4424b7cdec",
         "Fighter Weapons Pack by ekmekarasikodlamayan (CC-BY 4.0)",
+    ),
+    (
+        "assets/raw/makehuman/base.obj",
+        MAKEHUMAN + "3dobjs/base.obj",
+        "8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c",
+        "MakeHuman base mesh (CC0 1.0), for the pilot's hands",
+    ),
+    (
+        "assets/raw/makehuman/default.mhskel",
+        MAKEHUMAN + "rigs/default.mhskel",
+        "99f179bce0aa850b45d4191a1d0d234c5851f881c057439470ded3bddf729a24",
+        "MakeHuman skeleton (CC0 1.0)",
+    ),
+    (
+        "assets/raw/makehuman/default_weights.mhw",
+        MAKEHUMAN + "rigs/default_weights.mhw",
+        "0f3641d651ae3d00ad6b4ccee43142edb109d3bd909d27d9e4139ef1beed8625",
+        "MakeHuman joint weights (CC0 1.0)",
     ),
 ]
 

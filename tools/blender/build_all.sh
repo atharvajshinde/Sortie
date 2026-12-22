@@ -28,6 +28,8 @@ for id in f16c f15c fa18c; do
     # The F-16C cockpit is modelled by script and uses no downloaded parts.
     blender --background --python-exit-code 3 --python tools/blender/cockpit_f16c.py -- \
       --out-dir "assets/prepared/$id" --tier both
+    blender --background --python-exit-code 3 --python tools/blender/pilot_f16c.py -- \
+      --out-dir "assets/prepared/$id" --tier both
   else
     blender --background --python tools/blender/preprocess_cockpit.py -- \
       --aircraft "$id" \
