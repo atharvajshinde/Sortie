@@ -1,51 +1,70 @@
-//! Sortie's UI theme and widgets, drawn into the [`Overlay`] batch.
+//! The menu theme: "chart and kneeboard".
 //!
-//! The look is calm and flat: near-black panels with 1 px borders, light
-//! Roboto text, spacing in 4 px steps scaled with the viewport, and one blue
-//! accent that only marks focus and the main action. Amber and red only ever
-//! mean caution and danger. Nothing glows or animates.
+//! Printed cards on a drawing or chart: flat paper, ink rules, square
+//! corners, B612 text. Magenta marks the main action and the player's route,
+//! as on aeronautical charts; the focused row is inverted. No glow, shadow,
+//! gradient or animation. See `DESIGN.md`.
 //!
-//! Layout is a pure function of the viewport, the font metrics and the
-//! content ([`layout_panel`]), so the game can hit-test the mouse against the
-//! same rectangles the renderer draws.
+//! Layout is a pure function ([`layout_page`]) used by both drawing and
+//! mouse hit-testing, so the mouse hits exactly what is on screen.
 
 use std::borrow::Cow;
 
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas};
 use crate::overlay::Overlay;
-use crate::ui_overlay::{PanelKind, UiBanner, UiPanel, UiRow};
+use crate::ui_overlay::{Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
 
-/// Theme colours, display-encoded sRGB with straight alpha.
-pub mod colors {
-    use crate::color::Rgba8;
-
-    /// Dims the game behind modal screens.
-    pub const SCRIM: Rgba8 = Rgba8([8, 10, 13, 150]);
-    /// Panel fill.
-    pub const PANEL: Rgba8 = Rgba8([16, 18, 22, 236]);
-    /// Raised fill: focused rows, buttons, key caps.
-    pub const RAISED: Rgba8 = Rgba8([31, 35, 41, 255]);
-    /// 1 px panel and control borders.
-    pub const BORDER: Rgba8 = Rgba8([58, 64, 73, 255]);
-    /// Dividers inside a panel.
-    pub const DIVIDER: Rgba8 = Rgba8([40, 45, 52, 255]);
-    /// Main text.
-    pub const TEXT: Rgba8 = Rgba8([234, 236, 239, 255]);
+/// Colours of one card style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Theme {
+    /// Card surface.
+    pub paper: Rgba8,
+    /// Text, borders and the focused row.
+    pub ink: Rgba8,
     /// Secondary text.
-    pub const TEXT_DIM: Rgba8 = Rgba8([152, 159, 168, 255]);
-    /// Tertiary text and inactive tabs.
-    pub const TEXT_FAINT: Rgba8 = Rgba8([108, 115, 124, 255]);
-    /// The one accent: focus, the selected tab, the main action.
-    pub const ACCENT: Rgba8 = Rgba8([92, 160, 228, 255]);
-    /// Caution: listening for input, unsaved state.
-    pub const CAUTION: Rgba8 = Rgba8([234, 172, 72, 255]);
-    /// Danger: mission failed, aircraft lost.
-    pub const DANGER: Rgba8 = Rgba8([226, 92, 78, 255]);
-    /// Success: mission accomplished.
-    pub const SUCCESS: Rgba8 = Rgba8([112, 192, 132, 255]);
-    /// Halo behind text drawn straight over the 3D scene.
-    pub const HALO: Rgba8 = Rgba8([6, 8, 10, 150]);
+    pub dim: Rgba8,
+    /// Hairlines between rows.
+    pub rule: Rgba8,
+    /// Main action and the player's route.
+    pub accent: Rgba8,
+    /// Text on `accent`.
+    pub on_accent: Rgba8,
+    /// Warnings and "waiting for a key".
+    pub caution: Rgba8,
+    /// Behind a card that covers the flight.
+    pub scrim: Rgba8,
+}
+
+impl Theme {
+    /// Light cards.
+    pub const DAY: Self = Self {
+        paper: Rgba8([221, 227, 218, 255]),
+        ink: Rgba8([27, 36, 32, 255]),
+        dim: Rgba8([74, 86, 80, 255]),
+        rule: Rgba8([172, 182, 171, 255]),
+        accent: Rgba8([163, 38, 94, 255]),
+        on_accent: Rgba8([255, 255, 255, 255]),
+        caution: Rgba8([146, 62, 0, 255]),
+        scrim: Rgba8([14, 20, 18, 120]),
+    };
+
+    /// Dark cards for playing in a dark room.
+    pub const NIGHT: Self = Self {
+        paper: Rgba8([26, 33, 30, 255]),
+        ink: Rgba8([213, 220, 210, 255]),
+        dim: Rgba8([154, 166, 157, 255]),
+        rule: Rgba8([62, 73, 67, 255]),
+        accent: Rgba8([226, 118, 164, 255]),
+        on_accent: Rgba8([26, 33, 30, 255]),
+        caution: Rgba8([230, 160, 84, 255]),
+        scrim: Rgba8([4, 6, 5, 150]),
+    };
+
+    /// Night or day cards.
+    pub fn new(night: bool) -> Self {
+        if night { Self::NIGHT } else { Self::DAY }
+    }
 }
 
 /// Screen rectangle in framebuffer pixels, origin top-left.
@@ -101,9 +120,8 @@ impl Rect {
     }
 }
 
-/// Sizes for one viewport. Everything is a multiple of the 4 px unit at
-/// 1280 x 720 and grows with the smaller of the two axis ratios, so the same
-/// layout fits 720p, the Steam Deck's 1280 x 800 and 4K.
+/// Sizes for one viewport: designed at 1280 x 720 and scaled by the smaller
+/// axis ratio, so 720p, the Steam Deck's 1280 x 800 and 4K share a layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiMetrics {
     /// Scale relative to 1280 x 720.
@@ -112,16 +130,18 @@ pub struct UiMetrics {
     pub unit: f32,
     /// Body text size in pixels per em.
     pub body: f32,
-    /// Small text: hints, captions.
+    /// Captions, hints and figures.
     pub small: f32,
-    /// Section headings and button labels.
+    /// Card headings in flight.
     pub heading: f32,
-    /// Screen titles.
+    /// Page titles.
     pub title: f32,
-    /// Height of a selectable list row.
+    /// Height of a selectable row.
     pub row: f32,
-    /// Height of a table row.
-    pub table_row: f32,
+    /// Height of a read-only row.
+    pub fact: f32,
+    /// Hairline width.
+    pub line: f32,
 }
 
 impl UiMetrics {
@@ -134,23 +154,15 @@ impl UiMetrics {
         Self {
             scale,
             unit: 4.0 * scale,
-            body: px(16.0),
+            body: px(15.0),
             small: px(13.0),
-            heading: px(19.0),
-            title: px(30.0),
-            row: px(44.0),
-            table_row: px(30.0),
+            heading: px(17.0),
+            title: px(24.0),
+            row: px(37.0),
+            fact: px(29.0),
+            line: scale.round().max(1.0),
         }
     }
-}
-
-/// Interaction state of one widget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct WidgetState {
-    /// Keyboard, gamepad or mouse focus.
-    pub focused: bool,
-    /// Caution highlight (e.g. waiting for a key press).
-    pub caution: bool,
 }
 
 /// Shortens `text` with an ellipsis so it fits `max_w` pixels.
@@ -206,28 +218,30 @@ pub fn wrap_text(font: &FontAtlas, face: Face, size: f32, text: &str, max_w: f32
 
 /// Vertical offset that centres a line of `size` text in a box `h` high.
 fn text_top(font: &FontAtlas, face: Face, size: f32, box_y: f32, box_h: f32) -> f32 {
-    // Centre the cap height (about 0.71 em for Roboto) rather than the full
-    // line box, which carries descender space below and looks low.
-    let cap = 0.71 * size;
-    let baseline = box_y + (box_h + cap) * 0.5;
+    // Centre the cap height (about 0.73 em in B612), not the line box, which
+    // carries descender space below and looks low.
+    let baseline = box_y + (box_h + 0.73 * size) * 0.5;
     baseline - font.ascent(face) * size
 }
 
-/// Draws widgets with one theme into an [`Overlay`].
+/// Draws with one theme into an [`Overlay`].
 #[derive(Debug)]
 pub struct Painter<'a> {
     /// The batch everything goes into.
     pub overlay: &'a mut Overlay,
     /// Sizes for this viewport.
     pub m: UiMetrics,
+    /// Card colours.
+    pub t: Theme,
 }
 
 impl<'a> Painter<'a> {
     /// A painter for a `width` x `height` viewport.
-    pub fn new(overlay: &'a mut Overlay, width: u32, height: u32) -> Self {
+    pub fn new(overlay: &'a mut Overlay, width: u32, height: u32, night: bool) -> Self {
         Self {
             overlay,
             m: UiMetrics::new(width, height),
+            t: Theme::new(night),
         }
     }
 
@@ -246,807 +260,900 @@ impl<'a> Painter<'a> {
             .text_right(r.right(), y, face, size, color, &fitted);
     }
 
-    /// Flat panel with a 1 px border.
-    pub fn panel(&mut self, r: Rect) {
-        self.overlay.rect(r.x, r.y, r.w, r.h, colors::PANEL);
+    /// A card: paper with an ink border.
+    pub fn card(&mut self, r: Rect) {
+        self.overlay.rect(r.x, r.y, r.w, r.h, self.t.paper);
         self.overlay
-            .rect_outline(r.x, r.y, r.w, r.h, 1.0, colors::BORDER);
+            .rect_outline(r.x, r.y, r.w, r.h, self.m.line, self.t.ink);
     }
 
-    /// 1 px horizontal divider.
-    pub fn divider(&mut self, x: f32, y: f32, w: f32) {
-        self.overlay.rect(x, y.round(), w, 1.0, colors::DIVIDER);
+    /// Horizontal hairline between rows.
+    pub fn rule(&mut self, x: f32, y: f32, w: f32) {
+        self.overlay.rect(x, y.round(), w, self.m.line, self.t.rule);
     }
 
-    /// 2 px focus outline just inside `r`.
-    pub fn focus_ring(&mut self, r: Rect) {
-        self.overlay
-            .rect_outline(r.x, r.y, r.w, r.h, 2.0, colors::ACCENT);
+    /// Heavier line under a header.
+    pub fn ink_rule(&mut self, x: f32, y: f32, w: f32) {
+        self.overlay.rect(x, y.round(), w, self.m.line, self.t.ink);
     }
 
-    /// A selectable list item: label, optional right-hand detail.
-    pub fn list_item(&mut self, r: Rect, label: &str, detail: &str, state: WidgetState) {
-        let u = self.m.unit;
-        if state.focused {
-            self.overlay.rect(r.x, r.y, r.w, r.h, colors::RAISED);
-            let bar = if state.caution {
-                colors::CAUTION
-            } else {
-                colors::ACCENT
-            };
-            self.overlay.rect(r.x, r.y, (u * 0.75).max(3.0), r.h, bar);
-        }
-        let (face, color) = if state.caution {
-            (Face::UiMedium, colors::CAUTION)
-        } else if state.focused {
-            (Face::UiMedium, colors::TEXT)
-        } else {
-            (Face::Ui, colors::TEXT_DIM)
-        };
-        let inner = Rect::new(r.x + 4.0 * u, r.y, r.w - 8.0 * u, r.h);
-        if detail.is_empty() {
-            self.label(inner, face, self.m.body, color, label);
-        } else {
-            let label_w = (inner.w * 0.45).round();
-            self.label(
-                Rect::new(inner.x, inner.y, label_w - 2.0 * u, inner.h),
-                face,
-                self.m.body,
-                color,
-                label,
-            );
-            let detail_color = if state.caution {
-                colors::CAUTION
-            } else if state.focused {
-                colors::TEXT
-            } else {
-                colors::TEXT_FAINT
-            };
-            self.label_right(
-                Rect::new(inner.x + label_w, inner.y, inner.w - label_w, inner.h),
-                Face::Ui,
-                self.m.small,
-                detail_color,
-                detail,
-            );
-        }
-    }
-
-    /// A button: raised fill, centred label. The main action uses the accent.
-    pub fn button(&mut self, r: Rect, label: &str, primary: bool, state: WidgetState) {
-        let fill = if primary && state.focused {
-            colors::ACCENT
-        } else {
-            colors::RAISED
-        };
-        self.overlay.rect(r.x, r.y, r.w, r.h, fill);
-        if state.focused && !primary {
-            self.focus_ring(r);
-        } else if !state.focused {
-            self.overlay
-                .rect_outline(r.x, r.y, r.w, r.h, 1.0, colors::BORDER);
-        }
-        let text_color = if primary && state.focused {
-            Rgba8([10, 18, 28, 255])
-        } else if state.focused {
-            colors::TEXT
-        } else {
-            colors::TEXT_DIM
-        };
-        let font = self.overlay.font();
-        let tw = font
-            .text_width(Face::UiMedium, self.m.body, label)
-            .min(r.w - 2.0 * self.m.unit);
-        let x = r.x + (r.w - tw) * 0.5;
-        self.label(
-            Rect::new(x, r.y, tw + 1.0, r.h),
-            Face::UiMedium,
-            self.m.body,
-            text_color,
-            label,
-        );
-    }
-
-    /// A horizontal slider: track, filled part and a square handle, with the
-    /// value text to its right. `fraction` is 0..=1.
-    pub fn slider(&mut self, r: Rect, fraction: f32, value_text: &str, state: WidgetState) {
-        let u = self.m.unit;
-        let text_w = 12.0 * u;
-        let track = Rect::new(
-            r.x,
-            r.y + r.h * 0.5 - 1.0,
-            (r.w - text_w - 2.0 * u).max(u),
-            2.0,
-        );
-        let f = fraction.clamp(0.0, 1.0);
-        let fill = if state.focused {
-            colors::ACCENT
-        } else {
-            colors::TEXT_FAINT
-        };
-        self.overlay
-            .rect(track.x, track.y, track.w, track.h, colors::BORDER);
-        self.overlay
-            .rect(track.x, track.y, track.w * f, track.h, fill);
-        let knob = (2.5 * u).round();
-        let kx = (track.x + track.w * f - knob * 0.5).round();
-        let ky = (r.y + (r.h - knob) * 0.5).round();
-        self.overlay.rect(kx, ky, knob, knob, fill);
-        let color = if state.focused {
-            colors::TEXT
-        } else {
-            colors::TEXT_DIM
-        };
-        self.label_right(
-            Rect::new(r.right() - text_w, r.y, text_w, r.h),
-            Face::Mono,
-            self.m.small,
-            color,
-            value_text,
-        );
-    }
-
-    /// A row of tabs. The active one is underlined with the accent.
-    pub fn tabs(&mut self, rects: &[Rect], labels: &[&str], active: usize) {
-        for (i, (r, label)) in rects.iter().zip(labels).enumerate() {
-            let on = i == active;
-            let color = if on { colors::TEXT } else { colors::TEXT_FAINT };
-            let face = if on { Face::UiMedium } else { Face::Ui };
-            self.label(*r, face, self.m.heading * 0.9, color, label);
-            if on {
-                let w = self
-                    .overlay
-                    .text_width(face, self.m.heading * 0.9, label)
-                    .min(r.w);
-                self.overlay
-                    .rect(r.x, r.bottom() - 2.0, w, 2.0, colors::ACCENT);
-            }
-        }
-    }
-
-    /// Key hints such as `[Enter] Launch  [Esc] Quit`, wrapped to `max_w`.
-    /// Returns the height used.
+    /// Key hints such as `Enter Open   Esc Back`, wrapped to `max_w`: the key
+    /// in bold, what it does beside it. Returns the height used.
     pub fn key_hints(&mut self, x: f32, y: f32, max_w: f32, hints: &[(String, String)]) -> f32 {
-        let u = self.m.unit;
+        let (rows, line_h) = hint_rows(self.overlay.font(), &self.m, max_w, hints);
         let size = self.m.small;
-        let cap_h = (size * 1.55).round();
-        let line_h = cap_h + 2.0 * u;
-        let (mut px, mut py) = (x, y);
-        for (key, action) in hints {
+        for (i, dx, row) in rows.iter().copied() {
+            let (key, action) = &hints[i];
             let font = self.overlay.font();
-            let kw = font.text_width(Face::UiMedium, size, key) + 3.0 * u;
+            let kw = font.text_width(Face::UiMedium, size, key);
             let aw = font.text_width(Face::Ui, size, action);
-            let total = kw + 2.0 * u + aw;
-            if px > x && px + total > x + max_w {
-                px = x;
-                py += line_h;
-            }
-            self.overlay.rect(px, py, kw, cap_h, colors::RAISED);
-            self.overlay
-                .rect_outline(px, py, kw, cap_h, 1.0, colors::BORDER);
+            let ly = y + row as f32 * line_h;
+            let (ink, dim) = (self.t.ink, self.t.dim);
             self.label(
-                Rect::new(px + 1.5 * u, py, kw - 3.0 * u + 1.0, cap_h),
+                Rect::new(x + dx, ly, kw + 1.0, line_h),
                 Face::UiMedium,
                 size,
-                colors::TEXT,
+                ink,
                 key,
             );
             self.label(
-                Rect::new(px + kw + 2.0 * u, py, aw + 1.0, cap_h),
+                Rect::new(x + dx + kw + 1.25 * self.m.unit, ly, aw + 1.0, line_h),
                 Face::Ui,
                 size,
-                colors::TEXT_DIM,
+                dim,
                 action,
             );
-            px += total + 5.0 * u;
         }
-        py + cap_h - y
+        rows.last().map_or(0.0, |r| (r.2 + 1) as f32 * line_h)
     }
 }
 
-/// Splits footer text such as `"Up/Down select | Enter launch"` into
-/// `(key, action)` pairs at `|`, taking the first word as the key.
-pub fn parse_hints(line: &str) -> Vec<(String, String)> {
-    line.split('|')
-        .filter_map(|part| {
-            let part = part.trim();
-            if part.is_empty() {
-                return None;
-            }
-            let (key, action) = part.split_once(' ').unwrap_or((part, ""));
-            Some((key.to_owned(), action.trim().to_owned()))
-        })
-        .collect()
-}
-
-/// True when a footer line is a list of key hints rather than a status
-/// message.
-fn is_hint_line(line: &str) -> bool {
-    line.contains('|')
-}
-
-/// Where each part of a panel goes on screen.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PanelLayout {
-    /// The panel itself.
-    pub frame: Rect,
-    /// Title and subtitle.
-    pub header: Rect,
-    /// Tab rectangles, one per section (tables only).
-    pub tabs: Vec<Rect>,
-    /// Index of the active tab.
-    pub active_tab: usize,
-    /// Read-only rows (reports): `(row index, rect)`.
-    pub info: Vec<(usize, Rect)>,
-    /// Visible selectable rows: `(row index, rect)`.
-    pub rows: Vec<(usize, Rect)>,
-    /// Description of the focused item (menus).
-    pub detail: Rect,
-    /// Status line and key hints.
-    pub footer: Rect,
-}
-
-impl PanelLayout {
-    /// Index of the selectable row under the point, if any.
-    pub fn row_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.rows
-            .iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(i, _)| *i)
-    }
-}
-
-/// Number of lines [`Painter::key_hints`] needs for `hints` in `max_w`.
-fn hint_lines(font: &FontAtlas, m: &UiMetrics, max_w: f32, hints: &[(String, String)]) -> usize {
+/// Places key hints: `(hint index, x offset, line)` and the line height.
+fn hint_rows(
+    font: &FontAtlas,
+    m: &UiMetrics,
+    max_w: f32,
+    hints: &[(String, String)],
+) -> (Vec<(usize, f32, usize)>, f32) {
     let u = m.unit;
-    let size = m.small;
-    let mut lines = 1;
-    let mut px = 0.0;
-    for (key, action) in hints {
-        let kw = font.text_width(Face::UiMedium, size, key) + 3.0 * u;
-        let total = kw + 2.0 * u + font.text_width(Face::Ui, size, action);
-        if px > 0.0 && px + total > max_w {
-            lines += 1;
+    let (mut px, mut line) = (0.0_f32, 0);
+    let mut out = Vec::with_capacity(hints.len());
+    for (i, (key, action)) in hints.iter().enumerate() {
+        let w = font.text_width(Face::UiMedium, m.small, key)
+            + 1.25 * u
+            + font.text_width(Face::Ui, m.small, action);
+        if px > 0.0 && px + w > max_w {
             px = 0.0;
+            line += 1;
         }
-        px += total + 5.0 * u;
+        out.push((i, px, line));
+        px += w + 4.0 * u;
     }
-    lines
+    (out, (m.small * 1.6).round())
 }
 
-fn footer_height(font: &FontAtlas, m: &UiMetrics, panel: &UiPanel, max_w: f32) -> f32 {
-    let u = m.unit;
-    let cap_h = (m.small * 1.55).round();
-    let lines: usize = panel
-        .footer
-        .iter()
-        .map(|l| {
-            if is_hint_line(l) {
-                hint_lines(font, m, max_w, &parse_hints(l))
-            } else {
-                1
+/// What a point on a page belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hit {
+    /// A selectable item.
+    Item(usize),
+    /// A slider's track, with the position along it, 0 to 1.
+    Track(usize, f32),
+    /// The path line: go back one page.
+    Back,
+    /// The pager: show the items after the visible ones, from this one.
+    Pager(usize),
+    /// The card itself.
+    Card,
+}
+
+/// Where each part of a page goes on screen.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PageLayout {
+    pub card: Rect,
+    /// Path line above the title; empty on a top page.
+    pub path: Rect,
+    pub title: Rect,
+    /// Visible items: `(item index, rect)`.
+    pub rows: Vec<(usize, Rect)>,
+    /// "Page 1 of 3", when the items do not fit: `(rect, page, pages)`.
+    pub pager: Option<(Rect, usize, usize)>,
+    /// First item of the following page (wraps to the first).
+    pub next_first: usize,
+    /// Help text for the focused item.
+    pub help: Rect,
+    pub keys: Rect,
+    tracks: Vec<(usize, Rect)>,
+}
+
+impl PageLayout {
+    /// What is under the point, if it is on the card.
+    pub fn hit(&self, page: &UiPage, x: f32, y: f32) -> Option<Hit> {
+        if !self.card.contains(x, y) {
+            return None;
+        }
+        if !page.path.is_empty() && y < self.title.bottom() {
+            return Some(Hit::Back);
+        }
+        if let Some((r, ..)) = &self.pager
+            && r.contains(x, y)
+        {
+            return Some(Hit::Pager(self.next_first));
+        }
+        for (i, r) in &self.tracks {
+            // Half a knob either side, so both ends are easy to reach.
+            let reach = r.h * 0.5;
+            if y >= r.y && y < r.bottom() && x >= r.x - reach && x < r.right() + reach {
+                return Some(Hit::Track(*i, ((x - r.x) / r.w).clamp(0.0, 1.0)));
             }
+        }
+        let row = self.rows.iter().find(|(_, r)| r.contains(x, y));
+        Some(match row {
+            Some((i, _)) if page.items[*i].selectable() => Hit::Item(*i),
+            _ => Hit::Card,
         })
-        .sum::<usize>()
-        .max(1);
-    lines as f32 * (cap_h + 2.0 * u) + 2.0 * u
+    }
+
+    /// Position along slider `item`'s track at `x`, for dragging.
+    pub fn track_fraction(&self, item: usize, x: f32) -> Option<f32> {
+        let (_, r) = self.tracks.iter().find(|(i, _)| *i == item)?;
+        Some(((x - r.x) / r.w).clamp(0.0, 1.0))
+    }
 }
 
-fn header_height(m: &UiMetrics, panel: &UiPanel) -> f32 {
-    let sub = if panel.subtitle.is_empty() {
+/// Face of read-only values, which are measured before they are drawn.
+const FACT_FACE: Face = Face::Ui;
+
+/// Share of a row's width that its label may use when a value follows.
+const LABEL_SHARE: f32 = 0.46;
+
+fn item_height(font: &FontAtlas, m: &UiMetrics, inner_w: f32, item: &UiItem) -> f32 {
+    match item {
+        UiItem::Heading(_) => (m.row * 0.95).round(),
+        UiItem::Fact { .. } => m.fact,
+        UiItem::Text(t) => {
+            let lines = wrap_text(font, Face::Ui, m.body, t, inner_w).len().max(1);
+            (lines as f32 * line_height(m) + 3.0 * m.unit).round()
+        }
+        UiItem::Action { primary: true, .. } => m.row + 4.0 * m.unit,
+        _ => m.row,
+    }
+}
+
+fn line_height(m: &UiMetrics) -> f32 {
+    (m.body * 1.45).round()
+}
+
+/// Splits items of the given heights into runs that fit `space`. A heading is
+/// never left alone at the end of a run.
+fn paginate(items: &[UiItem], heights: &[f32], space: f32) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for i in 0..items.len() {
+        if used + heights[i] > space + 0.01 && i > start {
+            let mut end = i;
+            while end > start + 1 && matches!(items[end - 1], UiItem::Heading(_)) {
+                end -= 1;
+            }
+            out.push((start, end));
+            start = end;
+            used = heights[start..i].iter().sum();
+        }
+        used += heights[i];
+    }
+    out.push((start, items.len()));
+    out
+}
+
+/// Lays out `page` for a `width` x `height` viewport.
+pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> PageLayout {
+    let m = UiMetrics::new(width, height);
+    let u = m.unit;
+    let (w, h) = (width as f32, height as f32);
+    let margin = (8.0 * u).round();
+    let pad = (4.5 * u).round();
+    let card_w = match page.place {
+        Place::Left => 88.0 * u,
+        Place::Wide => 158.0 * u,
+        Place::Centre => 116.0 * u,
+    }
+    .min(w - 2.0 * margin)
+    .round();
+    let inner_w = card_w - 2.0 * pad;
+
+    let path_h = if page.path.is_empty() {
         0.0
     } else {
-        m.body * 1.5
+        (m.small * 1.7).round()
     };
-    (m.title * 1.3 + sub).round()
-}
+    let title_h = (m.title * 1.45).round();
+    let header_h = (3.0 * u + path_h + title_h + 2.5 * u).round();
+    // Room for the longest help on this page would need every item's text;
+    // two lines hold every one written so far, and longer text is cut.
+    let help_h = if page.help.is_empty() {
+        0.0
+    } else {
+        (2.0 * line_height(&m) + 4.0 * u).round()
+    };
+    let (hints, hint_h) = hint_rows(font, &m, inner_w, &page.keys);
+    let keys_h = hints
+        .last()
+        .map_or(0.0, |r| ((r.2 + 1) as f32 * hint_h + 3.0 * u).round());
+    let pager_h = m.fact;
 
-/// First visible row so that `selected` stays in a window of `fit` rows.
-fn scroll_window(count: usize, selected: usize, fit: usize) -> (usize, usize) {
-    if count <= fit {
-        return (0, count);
-    }
-    let start = selected.saturating_sub(fit / 2).min(count - fit);
-    (start, start + fit)
-}
-
-fn section_of(panel: &UiPanel, row: usize) -> usize {
-    panel
-        .sections
+    let heights: Vec<f32> = page
+        .items
         .iter()
-        .rposition(|(first, _)| *first <= row)
-        .unwrap_or(0)
-}
-
-fn section_range(panel: &UiPanel, section: usize) -> (usize, usize) {
-    if panel.sections.is_empty() {
-        return (0, panel.rows.len());
+        .map(|i| item_height(font, &m, inner_w, i))
+        .collect();
+    let total: f32 = heights.iter().sum();
+    let fixed = header_h + help_h + keys_h;
+    let max_h = h - 2.0 * margin;
+    let card_h = match page.place {
+        Place::Left | Place::Wide => max_h,
+        Place::Centre => (fixed + total).min(max_h),
     }
-    let start = panel.sections[section].0.min(panel.rows.len());
-    let end = panel
-        .sections
-        .get(section + 1)
-        .map_or(panel.rows.len(), |(first, _)| {
-            (*first).min(panel.rows.len())
-        });
-    (start, end)
+    .round();
+    let card = match page.place {
+        Place::Centre => Rect::new(
+            ((w - card_w) * 0.5).round(),
+            ((h - card_h) * 0.5).round(),
+            card_w,
+            card_h,
+        ),
+        Place::Left | Place::Wide => Rect::new(margin, margin, card_w, card_h),
+    };
+
+    let space = card_h - fixed;
+    let runs = if total <= space + 0.01 {
+        vec![(0, page.items.len())]
+    } else {
+        paginate(&page.items, &heights, space - pager_h)
+    };
+    let current = runs
+        .iter()
+        .position(|&(a, b)| (a..b).contains(&page.focus))
+        .unwrap_or(0);
+    let (start, end) = runs[current];
+    let mut y = card.y + header_h;
+    let mut rows = Vec::with_capacity(end - start);
+    let mut tracks = Vec::new();
+    for i in start..end {
+        let r = Rect::new(card.x, y, card.w, heights[i]);
+        if matches!(page.items[i], UiItem::Slider { .. }) {
+            tracks.push((i, track_rect(&m, r)));
+        }
+        rows.push((i, r));
+        y += heights[i];
+    }
+    let keys = Rect::new(card.x + pad, card.bottom() - keys_h, inner_w, keys_h);
+    let help = Rect::new(card.x + pad, keys.y - help_h, inner_w, help_h);
+    PageLayout {
+        card,
+        path: Rect::new(card.x + pad, card.y + 3.0 * u, inner_w, path_h),
+        title: Rect::new(card.x + pad, card.y + 3.0 * u + path_h, inner_w, title_h),
+        rows,
+        pager: (runs.len() > 1).then(|| {
+            (
+                Rect::new(card.x, help.y - pager_h, card.w, pager_h),
+                current + 1,
+                runs.len(),
+            )
+        }),
+        next_first: runs[(current + 1) % runs.len()].0,
+        help,
+        keys,
+        tracks,
+    }
 }
 
-/// Lays out `panel` for a `width` x `height` viewport.
-pub fn layout_panel(font: &FontAtlas, width: u32, height: u32, panel: &UiPanel) -> PanelLayout {
-    let m = UiMetrics::new(width, height);
-    let (w, h) = (width as f32, height as f32);
+/// The track of a slider in row `r`, between its label and its figure.
+fn track_rect(m: &UiMetrics, r: Rect) -> Rect {
     let u = m.unit;
-    let margin = (12.0 * u).min(w * 0.05).round();
-    let pad = 6.0 * u;
-    let selected = panel.rows.iter().position(|r| r.selected).unwrap_or(0);
-    let header_h = header_height(&m, panel);
-
-    match panel.kind {
-        PanelKind::Menu => {
-            // A column on the left, sized to its content and centred
-            // vertically; the game shows on the right.
-            let fw = (110.0 * u).min(w - 2.0 * margin).round();
-            let inner_w = fw - 2.0 * pad;
-            let footer_h = footer_height(font, &m, panel, inner_w);
-            let detail_h = (m.body * 1.45 * 3.0 + 6.0 * u).round();
-            let fixed = 2.0 * pad + header_h + 4.0 * u + detail_h + 4.0 * u + footer_h;
-            let fit = (((h - 2.0 * margin - fixed) / m.row).floor() as usize).max(1);
-            let (start, end) = scroll_window(panel.rows.len(), selected, fit);
-            let fh = fixed + (end - start) as f32 * m.row;
-            let frame = Rect::new(margin, ((h - fh) * 0.5).round().max(margin), fw, fh);
-            let inner = frame.inset(pad);
-            let header = Rect::new(inner.x, inner.y, inner.w, header_h);
-            let rows_top = header.bottom() + 4.0 * u;
-            let rows: Vec<(usize, Rect)> = (start..end)
-                .enumerate()
-                .map(|(k, i)| {
-                    let y = rows_top + k as f32 * m.row;
-                    (i, Rect::new(frame.x, y, frame.w, m.row))
-                })
-                .collect();
-            let rows_bottom = rows_top + (end - start) as f32 * m.row;
-            let detail = Rect::new(inner.x, rows_bottom + 4.0 * u, inner.w, detail_h);
-            let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
-            PanelLayout {
-                frame,
-                header,
-                rows,
-                detail,
-                footer,
-                ..PanelLayout::default()
-            }
-        }
-        PanelKind::Table => {
-            let fw = (260.0 * u).min(w - 2.0 * margin).round();
-            let frame = Rect::new(((w - fw) * 0.5).round(), margin, fw, h - 2.0 * margin);
-            let inner = frame.inset(pad);
-            let footer_h = footer_height(font, &m, panel, inner.w);
-            let header = Rect::new(inner.x, inner.y, inner.w, header_h);
-            let mut y = header.bottom() + 2.0 * u;
-            let active_tab = section_of(panel, selected);
-            let mut tabs = Vec::new();
-            if !panel.sections.is_empty() {
-                let tab_h = (m.heading * 1.8).round();
-                let mut x = inner.x;
-                for (_, name) in &panel.sections {
-                    let tw = font.text_width(Face::UiMedium, m.heading * 0.9, name);
-                    tabs.push(Rect::new(x, y, tw + 1.0, tab_h));
-                    x += tw + 8.0 * u;
-                }
-                y += tab_h + 3.0 * u;
-            }
-            let (s0, s1) = section_range(panel, active_tab);
-            let rows_space = (inner.bottom() - footer_h - 3.0 * u - y).max(m.table_row);
-            let fit = ((rows_space / m.table_row).floor() as usize).max(1);
-            let (a, b) = scroll_window(s1 - s0, selected.saturating_sub(s0), fit);
-            let rows = (a..b)
-                .enumerate()
-                .map(|(k, i)| {
-                    let ry = y + k as f32 * m.table_row;
-                    (
-                        s0 + i,
-                        Rect::new(inner.x - 2.0 * u, ry, inner.w + 4.0 * u, m.table_row),
-                    )
-                })
-                .collect();
-            let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
-            PanelLayout {
-                frame,
-                header,
-                tabs,
-                active_tab,
-                rows,
-                footer,
-                ..PanelLayout::default()
-            }
-        }
-        PanelKind::Report { info_rows } => {
-            let info_rows = info_rows.min(panel.rows.len());
-            let fw = (170.0 * u).min(w - 2.0 * margin).round();
-            let actions = panel.rows.len() - info_rows;
-            let button_h = (11.0 * u).round();
-            let footer_h = footer_height(font, &m, panel, fw - 2.0 * pad);
-            let content_h = header_h
-                + 4.0 * u
-                + info_rows as f32 * m.table_row
-                + 6.0 * u
-                + actions as f32 * (button_h + 2.0 * u)
-                + 2.0 * u
-                + footer_h;
-            let fh = (content_h + 2.0 * pad).min(h - 2.0 * margin);
-            let frame = Rect::new(((w - fw) * 0.5).round(), ((h - fh) * 0.5).round(), fw, fh);
-            let inner = frame.inset(pad);
-            let header = Rect::new(inner.x, inner.y, inner.w, header_h);
-            let mut y = header.bottom() + 4.0 * u;
-            let info = (0..info_rows)
-                .map(|i| {
-                    let r = Rect::new(inner.x, y, inner.w, m.table_row);
-                    y += m.table_row;
-                    (i, r)
-                })
-                .collect();
-            y += 6.0 * u;
-            let rows = (info_rows..panel.rows.len())
-                .map(|i| {
-                    let r = Rect::new(inner.x, y, inner.w, button_h);
-                    y += button_h + 2.0 * u;
-                    (i, r)
-                })
-                .collect();
-            let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
-            PanelLayout {
-                frame,
-                header,
-                info,
-                rows,
-                footer,
-                ..PanelLayout::default()
-            }
-        }
-    }
+    let pad = 4.5 * u;
+    let x = r.x + pad + (r.w - 2.0 * pad) * LABEL_SHARE;
+    let right = r.right() - pad - 14.0 * u;
+    Rect::new(x.round(), r.y, (right - x).round(), r.h)
 }
 
-/// Draws a modal panel: menus, controls, debrief.
-pub fn draw_panel(p: &mut Painter<'_>, width: u32, height: u32, panel: &UiPanel) {
-    let (w, h) = (width as f32, height as f32);
-    let layout = layout_panel(p.overlay.font(), width, height, panel);
-    let m = p.m;
-    let u = m.unit;
-    if panel.dim_background {
-        p.overlay.rect(0.0, 0.0, w, h, colors::SCRIM);
-    }
-    p.panel(layout.frame);
-
-    // Header: title, optional status bar for reports, subtitle.
-    let hdr = layout.header;
-    let mut title_x = hdr.x;
-    if let PanelKind::Report { .. } = panel.kind {
-        let failed = panel.rows.first().is_some_and(|r| r.accent);
-        let bar = if failed {
-            colors::DANGER
-        } else {
-            colors::SUCCESS
-        };
+/// Draws one menu page.
+pub fn draw_page(p: &mut Painter<'_>, width: u32, height: u32, page: &UiPage) {
+    let l = layout_page(p.overlay.font(), width, height, page);
+    let (m, t, u) = (p.m, p.t, p.m.unit);
+    if page.dim {
         p.overlay
-            .rect(hdr.x, hdr.y + 1.5 * u, u, m.title * 0.95, bar);
-        title_x += 4.0 * u;
+            .rect(0.0, 0.0, width as f32, height as f32, t.scrim);
     }
-    p.label(
-        Rect::new(title_x, hdr.y, hdr.right() - title_x, m.title * 1.25),
-        Face::UiMedium,
-        m.title,
-        colors::TEXT,
-        &panel.title,
+    p.card(l.card);
+
+    if !page.path.is_empty() {
+        // The arrow and path together are the way back.
+        let cy = (l.path.y + l.path.h * 0.5).round();
+        let s = 1.1 * u;
+        p.overlay.triangle(
+            [
+                [l.path.x, cy],
+                [l.path.x + s * 1.3, cy - s],
+                [l.path.x + s * 1.3, cy + s],
+            ],
+            t.dim,
+        );
+        let r = Rect::new(l.path.x + 3.0 * u, l.path.y, l.path.w - 3.0 * u, l.path.h);
+        p.label(r, Face::Ui, m.small, t.dim, &page.path.join(" / "));
+    }
+    let tag_w = p.overlay.text_width(Face::Ui, m.small, &page.tag);
+    let title = Rect::new(
+        l.title.x,
+        l.title.y,
+        (l.title.w - tag_w - 3.0 * u).max(l.title.w * 0.4),
+        l.title.h,
     );
-    if !panel.subtitle.is_empty() {
-        p.label(
-            Rect::new(hdr.x, hdr.y + m.title * 1.25, hdr.w, m.body * 1.4),
-            Face::Ui,
-            m.body,
-            colors::TEXT_DIM,
-            &panel.subtitle,
+    p.label(title, Face::UiMedium, m.title, t.ink, &page.title);
+    if !page.tag.is_empty() {
+        let r = Rect::new(
+            l.title.x + l.title.w * 0.4,
+            l.title.y,
+            l.title.w * 0.6,
+            l.title.h,
         );
+        p.label_right(r, Face::Ui, m.small, t.dim, &page.tag);
     }
-    p.divider(layout.frame.x, hdr.bottom() + 2.0 * u, layout.frame.w);
+    let first_y = l.rows.first().map_or(l.title.bottom() + 2.5 * u, |r| r.1.y);
+    p.ink_rule(l.card.x, first_y - m.line, l.card.w);
 
-    if !layout.tabs.is_empty() {
-        let labels: Vec<&str> = panel.sections.iter().map(|(_, n)| n.as_str()).collect();
-        p.tabs(&layout.tabs, &labels, layout.active_tab);
+    let any_selectable = page.items.iter().any(UiItem::selectable);
+    for (i, r) in &l.rows {
+        let focused = any_selectable && *i == page.focus;
+        draw_item(p, *r, &page.items[*i], focused);
     }
 
-    for (i, r) in &layout.info {
-        let row = &panel.rows[*i];
-        let color = if row.accent {
-            colors::DANGER
-        } else {
-            colors::TEXT
-        };
-        let half = (r.w * 0.42).round();
-        p.label(
-            Rect::new(r.x, r.y, half - 2.0 * u, r.h),
-            Face::Ui,
-            m.body,
-            colors::TEXT_DIM,
-            &row.label,
-        );
+    if let Some((r, current, count)) = l.pager {
+        p.ink_rule(r.x, r.y, r.w);
+        let inner = Rect::new(l.help.x, r.y, l.help.w, r.h);
+        p.label(inner, Face::Ui, m.small, t.dim, "More on the next page");
         p.label_right(
-            Rect::new(r.x + half, r.y, r.w - half, r.h),
+            inner,
             Face::Ui,
-            m.body,
-            color,
-            &row.value,
+            m.small,
+            t.dim,
+            &format!("{current} of {count}"),
         );
-        if *i + 1 < layout.info.len() {
-            p.divider(r.x, r.bottom() - 1.0, r.w);
+    }
+    if !page.help.is_empty() {
+        p.ink_rule(l.card.x, l.help.y, l.card.w);
+        let lh = line_height(&m);
+        let lines = wrap_text(p.overlay.font(), Face::Ui, m.body, &page.help, l.help.w);
+        for (k, line) in lines.iter().take(2).enumerate() {
+            let r = Rect::new(l.help.x, l.help.y + 2.0 * u + k as f32 * lh, l.help.w, lh);
+            p.label(r, Face::Ui, m.body, t.ink, line);
         }
     }
-
-    for (i, r) in &layout.rows {
-        let row = &panel.rows[*i];
-        let state = WidgetState {
-            focused: row.selected,
-            caution: row.accent,
-        };
-        match panel.kind {
-            PanelKind::Menu => p.list_item(*r, &row.label, "", state),
-            PanelKind::Report { .. } => p.button(*r, &row.label, *i == layout.rows[0].0, state),
-            PanelKind::Table => draw_table_row(p, *r, row, state),
-        }
+    if !page.keys.is_empty() {
+        p.rule(l.card.x + m.line, l.keys.y, l.card.w - 2.0 * m.line);
+        p.key_hints(l.keys.x, l.keys.y + 1.5 * u, l.keys.w, &page.keys);
     }
+}
 
-    // Menus describe the focused item below the list.
-    if panel.kind == PanelKind::Menu
-        && let Some(row) = panel.rows.iter().find(|r| r.selected)
-        && !row.value.is_empty()
-    {
-        let d = layout.detail;
-        p.divider(layout.frame.x, d.y, layout.frame.w);
-        let lines = wrap_text(p.overlay.font(), Face::Ui, m.body, &row.value, d.w);
-        let line_h = (m.body * 1.45).round();
-        for (k, line) in lines.iter().take(3).enumerate() {
+fn draw_item(p: &mut Painter<'_>, r: Rect, item: &UiItem, focused: bool) {
+    let (m, t, u) = (p.m, p.t, p.m.unit);
+    let pad = 4.5 * u;
+    let inner = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
+    let (fg, sub) = if focused {
+        (t.paper, t.paper)
+    } else {
+        (t.ink, t.dim)
+    };
+    let face = if focused { Face::UiMedium } else { Face::Ui };
+    if focused && !matches!(item, UiItem::Action { primary: true, .. }) {
+        p.overlay.rect(r.x, r.y, r.w, r.h, t.ink);
+    }
+    let left = Rect::new(inner.x, r.y, inner.w * LABEL_SHARE - 2.0 * u, r.h);
+    let right = Rect::new(
+        inner.x + inner.w * LABEL_SHARE,
+        r.y,
+        inner.w * (1.0 - LABEL_SHARE),
+        r.h,
+    );
+    match item {
+        UiItem::Heading(text) => {
+            let low = Rect::new(inner.x, r.y + r.h * 0.3, inner.w, r.h * 0.7);
+            p.label(low, Face::UiMedium, m.small, t.dim, text);
+            p.ink_rule(r.x, r.bottom() - m.line, r.w);
+            return;
+        }
+        UiItem::Text(text) => {
+            let lh = line_height(&m);
+            for (k, line) in wrap_text(p.overlay.font(), Face::Ui, m.body, text, inner.w)
+                .iter()
+                .enumerate()
+            {
+                let lr = Rect::new(inner.x, r.y + 1.5 * u + k as f32 * lh, inner.w, lh);
+                p.label(lr, Face::Ui, m.body, t.ink, line);
+            }
+            return;
+        }
+        UiItem::Fact {
+            label,
+            value,
+            caution,
+        } => {
+            // The value takes the room it needs; the label gets the rest.
+            let vw = p
+                .overlay
+                .text_width(FACT_FACE, m.small, value)
+                .min(inner.w * 0.72)
+                .ceil()
+                + 1.0;
+            let lw = inner.w - vw - 2.0 * u;
             p.label(
-                Rect::new(d.x, d.y + 3.0 * u + k as f32 * line_h, d.w, line_h),
+                Rect::new(inner.x, r.y, lw, r.h),
                 Face::Ui,
-                m.body,
-                colors::TEXT_DIM,
-                line,
+                m.small,
+                t.dim,
+                label,
+            );
+            let color = if *caution { t.caution } else { t.ink };
+            p.label_right(
+                Rect::new(inner.right() - vw, r.y, vw, r.h),
+                FACT_FACE,
+                m.small,
+                color,
+                value,
             );
         }
-    }
-
-    // Footer: status messages and key hints.
-    let f = layout.footer;
-    p.divider(layout.frame.x, f.y, layout.frame.w);
-    let mut y = f.y + 3.0 * u;
-    for line in &panel.footer {
-        if is_hint_line(line) {
-            let used = p.key_hints(f.x, y, f.w, &parse_hints(line));
-            y += used + 2.0 * u;
-        } else {
-            let caution = panel.rows.iter().any(|r| r.accent);
-            let color = if caution {
-                colors::CAUTION
+        UiItem::Link { label, detail } => {
+            let s = 1.1 * u;
+            let (x, cy) = (inner.right(), (r.y + r.h * 0.5).round());
+            p.overlay
+                .triangle([[x, cy], [x - s * 1.3, cy - s], [x - s * 1.3, cy + s]], sub);
+            let text_w = inner.w - 4.0 * u;
+            if detail.is_empty() {
+                p.label(
+                    Rect::new(inner.x, r.y, text_w, r.h),
+                    face,
+                    m.body,
+                    fg,
+                    label,
+                );
             } else {
-                colors::TEXT_DIM
-            };
-            let lh = (m.small * 1.55).round();
-            p.label(Rect::new(f.x, y, f.w, lh), Face::Ui, m.small, color, line);
-            y += lh + 2.0 * u;
+                let lw = p
+                    .overlay
+                    .text_width(face, m.body, label)
+                    .min(text_w * 0.75)
+                    .ceil()
+                    + 1.0;
+                p.label(Rect::new(inner.x, r.y, lw, r.h), face, m.body, fg, label);
+                p.label_right(
+                    Rect::new(inner.x + lw + 2.0 * u, r.y, text_w - lw - 2.0 * u, r.h),
+                    Face::Ui,
+                    m.small,
+                    sub,
+                    detail,
+                );
+            }
+        }
+        UiItem::Choice { label, value } => {
+            p.label(left, face, m.body, fg, label);
+            if focused {
+                // Arrows either side of the value show it can be stepped.
+                let s = 1.1 * u;
+                let cy = (r.y + r.h * 0.5).round();
+                let x1 = inner.right();
+                p.overlay.triangle(
+                    [[x1, cy], [x1 - s * 1.3, cy - s], [x1 - s * 1.3, cy + s]],
+                    fg,
+                );
+                let vr = Rect::new(right.x, r.y, right.w - 3.5 * u, r.h);
+                let vw = p
+                    .overlay
+                    .text_width(Face::Ui, m.body, value)
+                    .min(vr.w - 3.5 * u);
+                p.label_right(
+                    Rect::new(vr.right() - vw - 1.0, r.y, vw + 1.0, r.h),
+                    Face::Ui,
+                    m.body,
+                    fg,
+                    value,
+                );
+                let x0 = vr.right() - vw - 3.5 * u;
+                p.overlay.triangle(
+                    [[x0, cy], [x0 + s * 1.3, cy - s], [x0 + s * 1.3, cy + s]],
+                    fg,
+                );
+            } else {
+                p.label_right(right, Face::Ui, m.body, fg, value);
+            }
+        }
+        UiItem::Slider {
+            label,
+            value,
+            permille,
+        } => {
+            p.label(left, face, m.body, fg, label);
+            // Drawn like a chart's scale bar: an outline, filled to the value.
+            let tr = track_rect(&m, r);
+            let bar_h = (2.0 * u).round();
+            let y = (r.y + (r.h - bar_h) * 0.5).round();
+            let f = f32::from((*permille).min(1000)) / 1000.0;
+            p.overlay.rect_outline(tr.x, y, tr.w, bar_h, m.line, fg);
+            p.overlay.rect(tr.x, y, (tr.w * f).round(), bar_h, fg);
+            p.label_right(right, Face::Ui, m.small, fg, value);
+        }
+        UiItem::Binding {
+            label,
+            value,
+            waiting,
+        } => {
+            p.label(left, face, m.body, fg, label);
+            if *waiting {
+                p.overlay.rect(
+                    right.x - 2.0 * u,
+                    r.y,
+                    r.right() - right.x + 2.0 * u,
+                    r.h,
+                    t.accent,
+                );
+                p.label_right(right, Face::UiMedium, m.small, t.on_accent, value);
+            } else {
+                p.label_right(right, Face::Ui, m.small, fg, value);
+            }
+        }
+        UiItem::Action {
+            label,
+            primary: true,
+        } => {
+            let b = Rect::new(inner.x, r.y + 2.0 * u, inner.w, r.h - 4.0 * u);
+            if focused {
+                p.overlay.rect(b.x, b.y, b.w, b.h, t.accent);
+            } else {
+                p.overlay
+                    .rect_outline(b.x, b.y, b.w, b.h, 2.0 * m.line, t.accent);
+            }
+            let color = if focused { t.on_accent } else { t.accent };
+            let br = Rect::new(b.x + 3.5 * u, b.y, b.w - 7.0 * u, b.h);
+            p.label(br, Face::UiMedium, m.body, color, label);
+            return;
+        }
+        UiItem::Action {
+            label,
+            primary: false,
+        } => p.label(inner, face, m.body, fg, label),
+    }
+    if !focused {
+        p.rule(r.x + m.line, r.bottom() - m.line, r.w - 2.0 * m.line);
+    }
+}
+
+/// Distance of a drawing sheet's border from the screen edge, in pixels.
+pub fn sheet_edge(m: &UiMetrics) -> f32 {
+    (3.0 * m.unit).round()
+}
+
+/// Draws the drawing-sheet border, dimensions and title block around the jet.
+pub fn draw_sheet(p: &mut Painter<'_>, width: u32, height: u32, sheet: &Sheet) {
+    let (m, t, u) = (p.m, p.t, p.m.unit);
+    let (w, h) = (width as f32, height as f32);
+    let edge = (3.0 * u).round();
+    p.overlay
+        .rect_outline(edge, edge, w - 2.0 * edge, h - 2.0 * edge, m.line, t.dim);
+    for mark in &sheet.marks {
+        match mark {
+            SheetMark::Line(a, b) => {
+                p.overlay.line(
+                    a[0] * w,
+                    a[1] * h,
+                    b[0] * w,
+                    b[1] * h,
+                    1.25 * m.scale,
+                    t.ink,
+                );
+            }
+            SheetMark::Label(at, text) => {
+                let tw = p.overlay.text_width(Face::Ui, m.small, text);
+                let lh = (m.small * 1.5).round();
+                let r = Rect::new(
+                    (at[0] * w - tw * 0.5).round(),
+                    (at[1] * h - lh * 0.5).round(),
+                    tw + 1.0,
+                    lh,
+                );
+                p.overlay.rect(r.x - u, r.y, r.w + 2.0 * u, r.h, t.paper);
+                p.label(r, Face::Ui, m.small, t.ink, text);
+            }
         }
     }
-}
-
-fn draw_table_row(p: &mut Painter<'_>, r: Rect, row: &UiRow, state: WidgetState) {
-    let m = p.m;
-    let u = m.unit;
-    if state.focused {
-        p.overlay.rect(r.x, r.y, r.w, r.h, colors::RAISED);
-        let bar = if state.caution {
-            colors::CAUTION
-        } else {
-            colors::ACCENT
-        };
-        p.overlay.rect(r.x, r.y, (u * 0.75).max(3.0), r.h, bar);
+    if sheet.title_block.is_empty() {
+        return;
     }
-    let label_w = (r.w * 0.28).round();
-    let (face, color) = if state.caution {
-        (Face::UiMedium, colors::CAUTION)
-    } else if state.focused {
-        (Face::UiMedium, colors::TEXT)
-    } else {
-        (Face::Ui, colors::TEXT_DIM)
-    };
-    p.label(
-        Rect::new(r.x + 3.0 * u, r.y, label_w - 4.0 * u, r.h),
-        face,
-        m.body,
-        color,
-        &row.label,
-    );
-    let slider_w = if row.slider.is_some() {
-        (r.w * 0.24).round()
-    } else {
-        0.0
-    };
-    let value_rect = Rect::new(r.x + label_w, r.y, r.w - label_w - slider_w - 3.0 * u, r.h);
-    let value_color = if state.caution {
-        colors::CAUTION
-    } else if state.focused {
-        colors::TEXT
-    } else {
-        colors::TEXT_DIM
-    };
-    p.label(value_rect, Face::Ui, m.small, value_color, &row.value);
-    if let Some(s) = &row.slider {
-        let sr = Rect::new(r.right() - slider_w - 2.0 * u, r.y, slider_w, r.h);
-        p.slider(sr, s.fraction(), &s.text, state);
-    }
-}
-
-/// Draws the in-flight objective banner, top left.
-pub fn draw_banner(p: &mut Painter<'_>, width: u32, banner: &UiBanner) {
-    let m = p.m;
-    let u = m.unit;
-    let w = width as f32;
-    let bw = (150.0 * u).min(w - 8.0 * u).round();
-    let line_h = (m.body * 1.45).round();
-    let bh = (m.heading * 1.5 + banner.lines.len() as f32 * line_h + 4.0 * u).round();
-    // Top left: the HUD owns the top centre (heading) and both sides of
-    // the middle.
-    let bw = bw.min(110.0 * u);
-    let r = Rect::new((6.0 * u).round(), (6.0 * u).round(), bw, bh);
-    p.panel(r);
-    let bar = if banner.accent {
-        colors::CAUTION
-    } else {
-        colors::ACCENT
-    };
-    p.overlay.rect(r.x, r.y, (u * 0.75).max(3.0), r.h, bar);
-    let inner = Rect::new(r.x + 5.0 * u, r.y + 2.0 * u, r.w - 8.0 * u, r.h - 4.0 * u);
-    p.label(
-        Rect::new(inner.x, inner.y, inner.w, m.heading * 1.5),
-        Face::UiMedium,
-        m.heading,
-        colors::TEXT,
-        &banner.header,
-    );
-    for (k, line) in banner.lines.iter().enumerate() {
+    // Cells side by side along the bottom right, as on an engineering sheet.
+    let cap = (m.small * 0.85).round();
+    let widths: Vec<f32> = sheet
+        .title_block
+        .iter()
+        .map(|(k, v)| {
+            let a = p.overlay.text_width(Face::Ui, cap, k);
+            let b = p.overlay.text_width(Face::UiMedium, m.small, v);
+            (a.max(b) + 5.0 * u).ceil()
+        })
+        .collect();
+    let bh = (11.0 * u).round();
+    let bw: f32 = widths.iter().sum();
+    let block = Rect::new(w - edge - bw, h - edge - bh, bw, bh);
+    p.card(block);
+    let mut x = block.x;
+    for ((k, v), cw) in sheet.title_block.iter().zip(widths) {
+        if x > block.x {
+            p.overlay.rect(x, block.y, m.line, bh, t.ink);
+        }
+        let ix = x + 2.5 * u;
         p.label(
-            Rect::new(
-                inner.x,
-                inner.y + m.heading * 1.5 + k as f32 * line_h,
-                inner.w,
-                line_h,
-            ),
+            Rect::new(ix, block.y + 1.0 * u, cw - 3.0 * u, bh * 0.4),
             Face::Ui,
+            cap,
+            t.dim,
+            k,
+        );
+        p.label(
+            Rect::new(ix, block.y + bh * 0.45, cw - 3.0 * u, bh * 0.45),
+            Face::UiMedium,
+            m.small,
+            t.ink,
+            v,
+        );
+        x += cw;
+    }
+}
+
+/// Draws the in-flight objective card at the top left: the HUD owns the top
+/// centre and both sides of the middle.
+pub fn draw_banner(p: &mut Painter<'_>, banner: &UiBanner) {
+    let (m, t, u) = (p.m, p.t, p.m.unit);
+    let line_h = line_height(&m);
+    let inner_w = 86.0 * u;
+    let font = p.overlay.font();
+    let head = wrap_text(font, Face::UiMedium, m.body, &banner.header, inner_w);
+    let body: Vec<String> = banner
+        .lines
+        .iter()
+        .flat_map(|l| wrap_text(font, Face::Ui, m.small, l, inner_w))
+        .collect();
+    let text_w = head
+        .iter()
+        .map(|l| font.text_width(Face::UiMedium, m.body, l))
+        .chain(body.iter().map(|l| font.text_width(Face::Ui, m.small, l)))
+        .fold(0.0, f32::max);
+    let small_h = (m.small * 1.45).round();
+    let bh = head.len() as f32 * line_h + body.len() as f32 * small_h + 3.5 * u;
+    let r = Rect::new(
+        (5.0 * u).round(),
+        (5.0 * u).round(),
+        (text_w + 6.0 * u).ceil(),
+        bh.round(),
+    );
+    p.card(r);
+    if banner.accent {
+        p.overlay.rect(r.x, r.y, u, r.h, t.accent);
+    }
+    let (x, mut y) = (r.x + 3.0 * u, r.y + 1.75 * u);
+    for line in &head {
+        p.label(
+            Rect::new(x, y, text_w + 1.0, line_h),
+            Face::UiMedium,
             m.body,
-            colors::TEXT_DIM,
+            t.ink,
             line,
         );
+        y += line_h;
+    }
+    for line in &body {
+        p.label(
+            Rect::new(x, y, text_w + 1.0, small_h),
+            Face::Ui,
+            m.small,
+            t.dim,
+            line,
+        );
+        y += small_h;
     }
 }
 
 /// Draws a one-line notice at the top right, sized to its text.
 pub fn draw_toast(p: &mut Painter<'_>, width: u32, text: &str) {
-    let m = p.m;
-    let u = m.unit;
-    let pad = 4.0 * u;
-    let text_w = p.overlay.text_width(Face::Ui, m.body, text).min(90.0 * u);
+    let (m, u) = (p.m, p.m.unit);
+    let pad = 3.0 * u;
+    let text_w = p.overlay.text_width(Face::Ui, m.small, text).min(90.0 * u);
     let w = (text_w + 2.0 * pad).ceil();
-    let h = (m.body * 1.45 + 3.0 * u).round();
-    let x = (width as f32 - 6.0 * u - w).round();
-    let r = Rect::new(x, (6.0 * u).round(), w, h);
-    p.panel(r);
+    let h = (m.small * 1.45 + 2.5 * u).round();
+    let r = Rect::new(
+        (width as f32 - 5.0 * u - w).round(),
+        (5.0 * u).round(),
+        w,
+        h,
+    );
+    p.card(r);
+    let ink = p.t.ink;
     p.label(
         Rect::new(r.x + pad, r.y, text_w + 1.0, h),
         Face::Ui,
-        m.body,
-        colors::TEXT,
+        m.small,
+        ink,
         text,
+    );
+}
+
+/// Draws the frame rate at the bottom centre, clear of cards and the HUD.
+pub fn draw_fps(p: &mut Painter<'_>, width: u32, height: u32, fps: u32) {
+    let (m, u) = (p.m, p.m.unit);
+    let text = format!("{fps} fps");
+    let tw = p.overlay.text_width(Face::Mono, m.small, &text).ceil();
+    let h = (m.small * 1.6).round();
+    let r = Rect::new(
+        ((width as f32 - tw) * 0.5 - 2.0 * u).round(),
+        (height as f32 - h - 5.0 * u).round(),
+        tw + 4.0 * u,
+        h,
+    );
+    p.card(r);
+    let ink = p.t.ink;
+    p.label(
+        Rect::new(r.x + 2.0 * u, r.y, tw + 1.0, h),
+        Face::Mono,
+        m.small,
+        ink,
+        &text,
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui_overlay::{UiPanel, UiRow, UiSlider};
 
     fn font() -> FontAtlas {
         FontAtlas::load().expect("embedded atlas decodes")
     }
 
-    fn rows(n: usize, selected: usize) -> Vec<UiRow> {
-        (0..n)
-            .map(|i| UiRow {
-                label: format!("Item {i}"),
-                value: "A longer description of what this item does".to_owned(),
-                selected: i == selected,
-                ..UiRow::default()
-            })
-            .collect()
-    }
-
-    fn panel(kind: PanelKind, n: usize, selected: usize) -> UiPanel {
-        UiPanel {
-            title: "Sortie".to_owned(),
-            subtitle: "F-16C Block 50".to_owned(),
-            rows: rows(n, selected),
-            footer: vec!["Up/Down Select | Enter Launch | Esc Quit".to_owned()],
-            dim_background: false,
-            kind,
-            sections: Vec::new(),
+    fn page(place: Place, n: usize, focus: usize) -> UiPage {
+        UiPage {
+            path: vec!["Settings".to_owned()],
+            title: "Controls".to_owned(),
+            items: (0..n).map(|i| UiItem::link(format!("Item {i}"))).collect(),
+            focus,
+            help: "What this item does, in one plain sentence that may wrap.".to_owned(),
+            keys: vec![
+                ("Enter".to_owned(), "Open".to_owned()),
+                ("Esc".to_owned(), "Back".to_owned()),
+            ],
+            place,
+            ..UiPage::default()
         }
     }
 
-    const VIEWPORTS: [(u32, u32); 4] = [(1280, 720), (1280, 800), (1920, 1080), (3840, 2160)];
+    const VIEWPORTS: [(u32, u32); 5] = [
+        (960, 540),
+        (1280, 720),
+        (1280, 800),
+        (1920, 1080),
+        (3840, 2160),
+    ];
 
     #[test]
-    fn every_layout_fits_its_viewport_and_rows_do_not_overlap() {
+    fn every_page_fits_and_shows_its_focus() {
         let f = font();
-        // Reports are short by design (debrief: 5 facts, 3 actions); menus
-        // and tables scroll.
-        let cases = [
-            (PanelKind::Menu, 3),
-            (PanelKind::Menu, 8),
-            (PanelKind::Menu, 29),
-            (PanelKind::Table, 3),
-            (PanelKind::Table, 29),
-            (PanelKind::Report { info_rows: 0 }, 3),
-            (PanelKind::Report { info_rows: 5 }, 8),
-        ];
-        for (kind, n) in cases {
-            for (w, h) in VIEWPORTS {
-                {
-                    let p = panel(kind, n, n - 1);
-                    let l = layout_panel(&f, w, h, &p);
-                    let screen = Rect::new(0.0, 0.0, w as f32, h as f32);
-                    assert!(screen.encloses(&l.frame), "{kind:?} {w}x{h} n={n}");
-                    for (_, r) in l.rows.iter().chain(&l.info) {
-                        assert!(l.frame.encloses(r), "{kind:?} {w}x{h} n={n} row {r:?}");
-                        assert!(r.bottom() <= l.footer.y + 0.5, "{kind:?} {w}x{h} n={n}");
+        for place in [Place::Left, Place::Wide, Place::Centre] {
+            for n in [1, 3, 8, 29, 60] {
+                for (w, h) in VIEWPORTS {
+                    for focus in [0, n / 2, n - 1] {
+                        let p = page(place, n, focus);
+                        let l = layout_page(&f, w, h, &p);
+                        let what = format!("{place:?} {w}x{h} n={n} focus={focus}");
+                        let screen = Rect::new(0.0, 0.0, w as f32, h as f32);
+                        assert!(screen.encloses(&l.card), "{what}");
+                        let floor = l.pager.map_or(l.help.y, |(r, ..)| r.y);
+                        for (_, r) in &l.rows {
+                            assert!(l.card.encloses(r), "{what}");
+                            assert!(r.bottom() <= floor + 0.5, "{what}");
+                        }
+                        for pair in l.rows.windows(2) {
+                            assert!(pair[0].1.bottom() <= pair[1].1.y + 0.01, "{what}");
+                        }
+                        assert!(l.rows.iter().any(|(i, _)| *i == focus), "{what}");
                     }
-                    for pair in l.rows.windows(2) {
-                        assert!(pair[0].1.bottom() <= pair[1].1.y + 0.01);
-                    }
-                    // The selected row is always visible.
-                    assert!(
-                        l.rows.iter().any(|(i, _)| *i == n - 1),
-                        "{kind:?} {w}x{h} n={n}"
-                    );
                 }
             }
         }
     }
 
     #[test]
-    fn row_at_finds_the_row_under_the_mouse() {
+    fn turning_pages_reaches_every_item() {
         let f = font();
-        let p = panel(PanelKind::Menu, 5, 0);
-        let l = layout_panel(&f, 1280, 720, &p);
-        let (i, r) = l.rows[3];
-        assert_eq!(l.row_at(r.x + 5.0, r.y + r.h * 0.5), Some(i));
-        assert_eq!(l.row_at(1270.0, 700.0), None);
+        let mut p = page(Place::Left, 40, 0);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..10 {
+            let l = layout_page(&f, 1280, 720, &p);
+            seen.extend(l.rows.iter().map(|(i, _)| *i));
+            p.focus = l.next_first;
+        }
+        assert_eq!(seen.len(), 40);
     }
 
     #[test]
-    fn table_sections_show_only_the_focused_tab() {
+    fn a_heading_stays_with_its_first_row() {
+        let items: Vec<UiItem> = (0..15)
+            .map(|i| {
+                if i % 4 == 3 {
+                    UiItem::Heading("Group".to_owned())
+                } else {
+                    UiItem::link("Row")
+                }
+            })
+            .collect();
+        for (_, end) in paginate(&items, &[10.0; 15], 40.0) {
+            assert!(!matches!(items[end - 1], UiItem::Heading(_)));
+        }
+    }
+
+    #[test]
+    fn the_mouse_hits_rows_tracks_and_the_way_back() {
         let f = font();
-        let mut p = panel(PanelKind::Table, 12, 9);
-        p.sections = vec![(0, "Axes".to_owned()), (8, "Actions".to_owned())];
-        let l = layout_panel(&f, 1280, 720, &p);
-        assert_eq!(l.tabs.len(), 2);
-        assert_eq!(l.active_tab, 1);
-        assert!(l.rows.iter().all(|(i, _)| (8..12).contains(i)));
+        let mut p = page(Place::Wide, 3, 0);
+        p.items[1] = UiItem::Slider {
+            label: "Volume".to_owned(),
+            value: "50%".to_owned(),
+            permille: 500,
+        };
+        p.items[2] = UiItem::fact("Read", "only");
+        let l = layout_page(&f, 1280, 720, &p);
+        let mid = |r: Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        let (x, y) = mid(l.rows[0].1);
+        assert_eq!(l.hit(&p, x, y), Some(Hit::Item(0)));
+        let track = l.tracks[0].1;
+        let (x, y) = mid(track);
+        assert_eq!(l.hit(&p, x, y), Some(Hit::Track(1, 0.5)));
+        assert_eq!(l.hit(&p, track.x - 1.0, y), Some(Hit::Track(1, 0.0)));
+        let (x, y) = mid(l.rows[2].1);
+        assert_eq!(l.hit(&p, x, y), Some(Hit::Card));
+        assert_eq!(l.hit(&p, l.path.x + 2.0, l.path.y + 2.0), Some(Hit::Back));
+        assert_eq!(l.hit(&p, 1270.0, 360.0), None);
+    }
+
+    /// WCAG relative luminance contrast.
+    fn contrast(a: Rgba8, b: Rgba8) -> f64 {
+        let lum = |c: Rgba8| {
+            let ch = |v: u8| {
+                let s = f64::from(v) / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(c.0[0]) + 0.7152 * ch(c.0[1]) + 0.0722 * ch(c.0[2])
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn text_contrast_is_at_least_4_5_in_both_themes() {
+        for t in [Theme::DAY, Theme::NIGHT] {
+            for (what, fg, bg) in [
+                ("ink", t.ink, t.paper),
+                ("dim", t.dim, t.paper),
+                ("accent", t.accent, t.paper),
+                ("on accent", t.on_accent, t.accent),
+                ("caution", t.caution, t.paper),
+            ] {
+                let c = contrast(fg, bg);
+                assert!(c >= 4.5, "{what} is {c:.2}");
+            }
+        }
     }
 
     #[test]
     fn scaled_sizes_grow_with_the_viewport() {
-        let a = UiMetrics::new(1280, 720);
-        let b = UiMetrics::new(3840, 2160);
-        assert_eq!(a.body, 16.0);
-        assert_eq!(b.body, 48.0);
-        assert_eq!(UiMetrics::new(1280, 800).body, 16.0);
+        assert_eq!(UiMetrics::new(1280, 720).body, 15.0);
+        assert_eq!(UiMetrics::new(1280, 800).body, 15.0);
+        assert_eq!(UiMetrics::new(3840, 2160).body, 45.0);
     }
 
     #[test]
@@ -1068,21 +1175,5 @@ mod tests {
             assert!(f.text_width(Face::Ui, 16.0, l) <= 200.0, "{l}");
         }
         assert_eq!(lines.join(" "), text);
-    }
-
-    #[test]
-    fn hints_split_into_key_and_action() {
-        let h = parse_hints("Up/Down Select | Enter Launch | F2 Controls");
-        assert_eq!(h[0], ("Up/Down".to_owned(), "Select".to_owned()));
-        assert_eq!(h[2], ("F2".to_owned(), "Controls".to_owned()));
-    }
-
-    #[test]
-    fn slider_fraction_is_clamped() {
-        let s = UiSlider {
-            text: "6%".to_owned(),
-            permille: 1200,
-        };
-        assert_eq!(s.fraction(), 1.0);
     }
 }

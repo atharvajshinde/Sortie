@@ -22,7 +22,9 @@ sortie-script.workspace = true
 sortie-sim.workspace = true
 sortie-terrain.workspace = true
 glam.workspace = true
+ron.workspace = true
 sdl2.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

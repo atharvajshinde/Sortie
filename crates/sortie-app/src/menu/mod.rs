@@ -1,0 +1,756 @@
+//! The menus: a stack of pages with a cursor on each.
+//!
+//! A page is built fresh from the game's state whenever it is needed
+//! ([`pages::build`]), as rows that carry both what to draw and what they do.
+//! Keyboard, gamepad and mouse all end up here as the same few steps.
+
+mod capture;
+mod pages;
+
+use sdl2::keyboard::Keycode;
+use sortie_audio::{AudioEngine, MusicPlayer};
+use sortie_input::{InputConfig, InputSnapshot};
+use sortie_render::QualityTier;
+use sortie_render::ui_overlay::{Place, UiItem, UiPage};
+use sortie_script::desc::MissionEntry;
+use sortie_sim::aircraft::AircraftSpec;
+
+use crate::hangar::{Hangar, Part};
+use crate::logbook::{Entry, Logbook};
+use crate::maps::MapInfo;
+use crate::settings::Settings;
+
+pub use capture::BindTarget;
+use capture::Capture;
+pub use pages::MACARENA;
+
+/// Every page of the menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Main,
+    Fly,
+    FreeFlight,
+    /// Briefing for a mission, by index.
+    Briefing(usize),
+    Hangar,
+    HangarOverview,
+    HangarLoadout,
+    HangarParts,
+    Logbook,
+    /// One logged flight, by index.
+    LogEntry(usize),
+    Settings,
+    Graphics,
+    Sound,
+    Music,
+    Controls,
+    ControlsFlight,
+    ControlsWeapons,
+    ControlsViews,
+    ControlsOther,
+    Calibration,
+    /// Response of one axis, by index into `AxisAction::ALL`.
+    CalibrationAxis(usize),
+    Interface,
+    Credits,
+    Quit,
+    Loading,
+    Pause,
+    Objectives,
+    Debrief,
+    DebriefDetails,
+}
+
+/// What the game must do after a menu step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    StartMission(usize),
+    /// Free flight over a map (index), from its runway or in the air.
+    StartFree {
+        map: usize,
+        runway: bool,
+    },
+    FlyAgain,
+    Resume,
+    Restart,
+    LeaveFlight,
+    Quit,
+}
+
+/// What a row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Act {
+    None,
+    Open(Page),
+    Back,
+    Do(Command),
+    /// Change the map shown on the Fly pages.
+    Map,
+    Set(Field),
+    Bind(BindTarget),
+    Calibrate(usize, Calibrate),
+    DefaultControls,
+    Part(Part),
+    ResetJet,
+    Music(MusicRow),
+}
+
+/// Adjustable entries of [`Settings`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Quality,
+    Resolution,
+    Fullscreen,
+    Vsync,
+    ShowFps,
+    Master,
+    Engine,
+    Weapons,
+    Warnings,
+    Units,
+    HudBrightness,
+    NightCards,
+    FlightHints,
+    DefaultGraphics,
+    DefaultSound,
+    DefaultInterface,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Calibrate {
+    Deadzone,
+    Curve,
+    Invert,
+    Default,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MusicRow {
+    PlayPause,
+    Next,
+    Previous,
+    Volume,
+    Speed,
+    Shuffle,
+    Repeat,
+    PlayAtLaunch,
+    Rescan,
+    Track(usize),
+    /// Plays a track by its name (the Macarena in the hangar).
+    Dance(usize),
+}
+
+/// One row of a page.
+struct Row {
+    item: UiItem,
+    act: Act,
+    help: String,
+}
+
+/// The flight behind the menus, if there is one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightInfo {
+    pub title: String,
+    /// Current objective and its hint; empty in free flight.
+    pub objective: String,
+    pub hint: String,
+    /// The flight so far, as the logbook will record it.
+    pub record: Entry,
+}
+
+/// Everything the pages read and change.
+pub struct MenuData<'a> {
+    pub settings: &'a mut Settings,
+    pub config: &'a mut InputConfig,
+    pub music: &'a mut MusicPlayer,
+    pub audio: &'a mut AudioEngine,
+    pub hangar: &'a mut Hangar,
+    pub missions: &'a [MissionEntry],
+    pub maps: &'a [MapInfo],
+    pub logbook: &'a Logbook,
+    pub spec: &'a AircraftSpec,
+    pub devices: &'a [String],
+    pub snap: &'a InputSnapshot,
+    pub tier: QualityTier,
+    pub flight: Option<FlightInfo>,
+    /// Write changed controls and music settings to disk.
+    pub persist: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Level {
+    page: Page,
+    focus: usize,
+}
+
+/// The open pages, outermost first. Empty while flying.
+#[derive(Debug, Default)]
+pub struct Menu {
+    stack: Vec<Level>,
+    /// Where the cursor was on pages that have been closed.
+    remembered: Vec<Level>,
+    /// Map chosen on the Fly pages.
+    map: usize,
+    capture: Capture,
+}
+
+/// Step of the volume and similar sliders, percent.
+const STEP: i16 = 5;
+
+impl Menu {
+    /// True while any page is showing.
+    pub fn is_open(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    /// The page on top.
+    pub fn page(&self) -> Option<Page> {
+        self.stack.last().map(|l| l.page)
+    }
+
+    /// Whether `page` is open, on top or below.
+    pub fn contains(&self, page: Page) -> bool {
+        self.stack.iter().any(|l| l.page == page)
+    }
+
+    /// Closes every page: flying.
+    pub fn close(&mut self) {
+        while let Some(l) = self.stack.pop() {
+            self.remember(l);
+        }
+        self.capture.cancel();
+    }
+
+    /// Shows `page` with nothing above it.
+    pub fn show(&mut self, page: Page) {
+        self.close();
+        self.open(page);
+    }
+
+    /// Opens `page` on top of the current one.
+    pub fn open(&mut self, page: Page) {
+        let focus = self
+            .remembered
+            .iter()
+            .find(|l| l.page == page)
+            .map_or(0, |l| l.focus);
+        self.stack.push(Level { page, focus });
+    }
+
+    /// Opens the page called `path`, such as `settings/graphics`, with its
+    /// parents above it. Returns false if there is no such page.
+    pub fn open_path(&mut self, path: &str) -> bool {
+        let Some(pages) = pages::by_path(path) else {
+            return false;
+        };
+        self.close();
+        for p in pages {
+            self.open(p);
+        }
+        true
+    }
+
+    /// Selects the map with this id on the Fly pages.
+    pub fn select_map(&mut self, maps: &[MapInfo], id: &str) {
+        if let Some(i) = maps.iter().position(|m| m.id == id) {
+            self.map = i;
+        }
+    }
+
+    /// True while waiting for an input to bind, when keys are not commands.
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_active()
+    }
+
+    fn remember(&mut self, l: Level) {
+        match self.remembered.iter_mut().find(|r| r.page == l.page) {
+            Some(r) => r.focus = l.focus,
+            None => self.remembered.push(l),
+        }
+    }
+
+    /// Closes the top page. The outermost page of the main menu asks before
+    /// quitting; the pause page goes back to flying.
+    fn back(&mut self, d: &mut MenuData<'_>) -> Option<Command> {
+        match self.page()? {
+            Page::Main => {
+                self.open(Page::Quit);
+                None
+            }
+            Page::Loading => None,
+            Page::Pause => Some(Command::Resume),
+            Page::Debrief => Some(Command::LeaveFlight),
+            page => {
+                if page == Page::Music && d.persist {
+                    d.music.save_settings();
+                }
+                let level = self.stack.pop()?;
+                self.remember(level);
+                // Opened from the air with F2 or F4: closing it flies on.
+                self.stack.is_empty().then_some(Command::Resume)
+            }
+        }
+    }
+
+    /// The top page as it should be drawn.
+    pub fn build(&self, d: &MenuData<'_>) -> Option<UiPage> {
+        let level = *self.stack.last()?;
+        let mut page = pages::build(self, level.page, d);
+        let focus = clamp_focus(&page.rows, level.focus);
+        let help = page
+            .rows
+            .get_mut(focus)
+            .filter(|r| r.item.selectable())
+            .map(|r| std::mem::take(&mut r.help))
+            .unwrap_or_default();
+        // Every page has a way back on its path line; the first page of the
+        // stack says where that leads.
+        let path: Vec<String> = if self.stack.len() > 1 {
+            self.stack[..self.stack.len() - 1]
+                .iter()
+                .map(|l| pages::name(l.page, d))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let path = match (level.page, path.len()) {
+            (Page::Main | Page::Pause | Page::Loading | Page::Debrief, _) => Vec::new(),
+            (_, 0) => vec!["Back to flight".to_owned()],
+            _ => path,
+        };
+        let keys = self.keys(&page.rows, focus, level.page);
+        Some(UiPage {
+            path,
+            title: page.title,
+            tag: page.tag,
+            items: page.rows.into_iter().map(|r| r.item).collect(),
+            focus,
+            help,
+            keys,
+            place: page.place,
+            dim: d.flight.is_some(),
+        })
+    }
+
+    fn keys(&self, rows: &[Row], focus: usize, page: Page) -> Vec<(String, String)> {
+        let pair = |k: &str, a: &str| (k.to_owned(), a.to_owned());
+        if self.capture.is_active() {
+            return vec![pair("Esc", "Cancel")];
+        }
+        let mut keys = Vec::new();
+        match rows.get(focus).map(|r| (&r.item, &r.act)) {
+            Some((UiItem::Slider { .. } | UiItem::Choice { .. }, _)) => {
+                keys.push(pair("Left/Right", "Change"));
+            }
+            Some((UiItem::Binding { .. }, _)) => {
+                keys.push(pair("Enter", "Rebind"));
+                keys.push(pair("Del", "Clear"));
+            }
+            Some((UiItem::Link { .. }, _)) => keys.push(pair("Enter", "Open")),
+            Some((UiItem::Action { .. }, _)) => keys.push(pair("Enter", "Choose")),
+            _ => {}
+        }
+        if is_hangar(page) {
+            keys.push(pair("A/D", "Turn"));
+            keys.push(pair("W/S", "Tilt"));
+            keys.push(pair("+/-", "Zoom"));
+        }
+        match page {
+            Page::Main | Page::Loading => {}
+            Page::Pause => keys.push(pair("Esc", "Resume")),
+            Page::Debrief => keys.push(pair("Esc", "Main menu")),
+            _ => keys.push(pair("Esc", "Back")),
+        }
+        keys
+    }
+
+    /// Puts the cursor on item `index` (mouse hover or pager).
+    pub fn focus(&mut self, index: usize) {
+        if !self.capture.is_active()
+            && let Some(l) = self.stack.last_mut()
+        {
+            l.focus = index;
+        }
+    }
+
+    /// Handles one key press.
+    pub fn key(&mut self, key: Keycode, d: &mut MenuData<'_>) -> Option<Command> {
+        if self.capture.is_active() {
+            if key == Keycode::Escape {
+                self.capture.cancel();
+            }
+            return None;
+        }
+        let level = *self.stack.last()?;
+        let page = pages::build(self, level.page, d);
+        let focus = clamp_focus(&page.rows, level.focus);
+        self.focus(focus);
+        match key {
+            Keycode::Up => self.focus(step_focus(&page.rows, focus, -1)),
+            Keycode::Down => self.focus(step_focus(&page.rows, focus, 1)),
+            Keycode::Home => self.focus(clamp_focus(&page.rows, 0)),
+            Keycode::End => self.focus(clamp_focus(&page.rows, usize::MAX)),
+            Keycode::Escape => return self.back(d),
+            Keycode::Return | Keycode::KpEnter | Keycode::Space => {
+                let act = page.rows.get(focus).map(|r| r.act.clone())?;
+                return self.activate(&act, d);
+            }
+            Keycode::Left | Keycode::Right => {
+                let step = if key == Keycode::Right { 1 } else { -1 };
+                if let Some(r) = page.rows.get(focus) {
+                    self.adjust(&r.act.clone(), step, d);
+                }
+            }
+            Keycode::Delete | Keycode::Backspace => {
+                if let Some(Act::Bind(t)) = page.rows.get(focus).map(|r| &r.act) {
+                    t.clear(d.config);
+                    save_config(d);
+                }
+            }
+            _ if level.page == Page::Music => match key {
+                Keycode::P => d.music.toggle(d.audio),
+                Keycode::Period => d.music.next(d.audio),
+                Keycode::Comma => d.music.previous(d.audio),
+                _ => {}
+            },
+            _ if is_hangar(level.page) => {
+                let turn = 15f32.to_radians();
+                match key {
+                    Keycode::A => d.hangar.turn(-turn, 0.0),
+                    Keycode::D => d.hangar.turn(turn, 0.0),
+                    Keycode::W => d.hangar.turn(0.0, turn),
+                    Keycode::S => d.hangar.turn(0.0, -turn),
+                    Keycode::Plus | Keycode::Equals | Keycode::KpPlus => d.hangar.zoom_by(1.2),
+                    Keycode::Minus | Keycode::KpMinus => d.hangar.zoom_by(1.0 / 1.2),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Sets the slider in row `index` to a position along its track.
+    pub fn slide(&mut self, index: usize, fraction: f32, d: &mut MenuData<'_>) {
+        if self.capture.is_active() {
+            return;
+        }
+        let Some(level) = self.stack.last().copied() else {
+            return;
+        };
+        self.focus(index);
+        let page = pages::build(self, level.page, d);
+        let Some(act) = page.rows.get(index).map(|r| r.act.clone()) else {
+            return;
+        };
+        let percent = |lo: u8, hi: u8| {
+            let v = f32::from(lo) + fraction * f32::from(hi - lo);
+            ((v / f32::from(STEP as u8)).round() * f32::from(STEP as u8)) as u8
+        };
+        match act {
+            Act::Set(field) => {
+                if let Some((value, lo)) = percent_field(d.settings, field) {
+                    *value = percent(lo, 100);
+                }
+            }
+            Act::Music(MusicRow::Volume) => d.music.settings.volume_percent = percent(0, 100),
+            Act::Music(MusicRow::Speed) => {
+                let (lo, hi) = sortie_audio::MusicSettings::SPEED_RANGE;
+                d.music.settings.speed_percent = percent(lo, hi);
+            }
+            Act::Calibrate(axis, what) => {
+                if let Some(c) = calibration(d.config, axis) {
+                    match what {
+                        Calibrate::Deadzone => {
+                            c.deadzone = (fraction * MAX_DEADZONE * 100.0).round() / 100.0;
+                        }
+                        Calibrate::Curve => {
+                            let v = CURVE.0 + fraction * (CURVE.1 - CURVE.0);
+                            c.curve = (v * 10.0).round() / 10.0;
+                        }
+                        Calibrate::Invert | Calibrate::Default => {}
+                    }
+                }
+                save_config(d);
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the next input while waiting for one to bind.
+    pub fn poll_capture(&mut self, d: &mut MenuData<'_>) {
+        if self.capture.poll(d.config, d.snap) {
+            save_config(d);
+        }
+    }
+
+    fn activate(&mut self, act: &Act, d: &mut MenuData<'_>) -> Option<Command> {
+        match act {
+            Act::None => None,
+            Act::Open(page) => {
+                if *page == Page::Music {
+                    if d.persist {
+                        d.music.create_dir();
+                    }
+                    d.music.rescan();
+                }
+                self.open(*page);
+                None
+            }
+            Act::Back => self.back(d),
+            Act::Do(c) => Some(c.clone()),
+            Act::Bind(t) => {
+                self.capture.start(*t, d.snap);
+                None
+            }
+            Act::DefaultControls => {
+                *d.config = InputConfig::default_profile();
+                save_config(d);
+                None
+            }
+            Act::ResetJet => {
+                d.hangar.reset();
+                None
+            }
+            // Enter steps a value up and wraps, so a mouse or a pad with one
+            // button can reach every setting.
+            _ => {
+                self.step(act, 1, true, d);
+                None
+            }
+        }
+    }
+
+    fn adjust(&mut self, act: &Act, step: i16, d: &mut MenuData<'_>) {
+        let one_shot = matches!(
+            act,
+            Act::Set(Field::DefaultGraphics | Field::DefaultSound | Field::DefaultInterface)
+                | Act::Calibrate(_, Calibrate::Default)
+                | Act::Music(
+                    MusicRow::PlayPause
+                        | MusicRow::Next
+                        | MusicRow::Previous
+                        | MusicRow::Rescan
+                        | MusicRow::Track(_)
+                        | MusicRow::Dance(_)
+                )
+        );
+        if !one_shot {
+            self.step(act, step, false, d);
+        }
+    }
+
+    fn step(&mut self, act: &Act, step: i16, wrap: bool, d: &mut MenuData<'_>) {
+        match act {
+            Act::Map if !d.maps.is_empty() => {
+                let n = d.maps.len() as i16;
+                self.map = (self.map as i16 + step).rem_euclid(n) as usize;
+            }
+            Act::Set(f) => step_field(d.settings, *f, step, wrap),
+            Act::Calibrate(axis, what) => {
+                let default = sortie_input::AxisAction::ALL[*axis].default_calibration();
+                if let Some(c) = calibration(d.config, *axis) {
+                    let s = f32::from(step);
+                    match what {
+                        Calibrate::Deadzone => {
+                            c.deadzone = (c.deadzone + 0.01 * s).clamp(0.0, MAX_DEADZONE);
+                        }
+                        Calibrate::Curve => {
+                            c.curve = (c.curve + 0.1 * s).clamp(CURVE.0, CURVE.1);
+                        }
+                        Calibrate::Invert => c.invert = !c.invert,
+                        Calibrate::Default => *c = default,
+                    }
+                }
+                save_config(d);
+            }
+            Act::Part(p) => d.hangar.toggle(*p),
+            Act::Music(row) => step_music(*row, step, wrap, d),
+            _ => {}
+        }
+    }
+}
+
+/// Largest dead zone offered, as a fraction of the travel.
+const MAX_DEADZONE: f32 = 0.45;
+/// Range of the response exponent.
+const CURVE: (f32, f32) = (0.5, 4.0);
+
+fn is_hangar(page: Page) -> bool {
+    matches!(
+        page,
+        Page::Hangar | Page::HangarOverview | Page::HangarLoadout | Page::HangarParts
+    )
+}
+
+/// Fraction of the screen a page's card takes from the left, for framing the
+/// jet beside it.
+pub fn card_share(page: Page) -> f32 {
+    match pages::place(page) {
+        // Margin and card width of `sortie_render::ui`, over 1280 px.
+        Place::Left => 384.0 / 1280.0,
+        Place::Wide => 664.0 / 1280.0,
+        Place::Centre => 0.0,
+    }
+}
+
+/// Whether `path` names a page for [`Menu::open_path`].
+pub fn is_page_path(path: &str) -> bool {
+    pages::by_path(path).is_some()
+}
+
+/// Whether the jet preview shows its dimensions on this page.
+pub fn shows_dimensions(page: Page) -> bool {
+    page == Page::HangarOverview
+}
+
+fn save_config(d: &MenuData<'_>) {
+    if !d.persist {
+        return;
+    }
+    let path = InputConfig::user_config_path();
+    if let Err(e) = d.config.save_to_path(&path) {
+        tracing::warn!("cannot save the controls: {e}");
+    }
+}
+
+fn calibration(
+    config: &mut InputConfig,
+    axis: usize,
+) -> Option<&mut sortie_input::AxisCalibration> {
+    config
+        .axes
+        .get_mut(&sortie_input::AxisAction::ALL[axis])
+        .map(|b| &mut b.calibration)
+}
+
+/// The nearest row the cursor may rest on: at or after `focus`, else before.
+fn clamp_focus(rows: &[Row], focus: usize) -> usize {
+    let focus = focus.min(rows.len().saturating_sub(1));
+    if !rows.iter().any(|r| r.item.selectable()) {
+        return focus;
+    }
+    let ok = |i: &usize| rows[*i].item.selectable();
+    (focus..rows.len())
+        .find(ok)
+        .or_else(|| (0..focus).rev().find(ok))
+        .unwrap_or(0)
+}
+
+/// Moves the cursor one step, skipping read-only rows. On a page with
+/// nothing to select it scrolls.
+fn step_focus(rows: &[Row], focus: usize, step: i32) -> usize {
+    let any = rows.iter().any(|r| r.item.selectable());
+    let mut i = focus as i32;
+    loop {
+        i += step;
+        if i < 0 || i >= rows.len() as i32 {
+            return focus;
+        }
+        if !any || rows[i as usize].item.selectable() {
+            return i as usize;
+        }
+    }
+}
+
+/// The percentage behind a slider setting, and its lowest value.
+fn percent_field(s: &mut Settings, f: Field) -> Option<(&mut u8, u8)> {
+    Some(match f {
+        Field::Master => (&mut s.master_percent, 0),
+        Field::Engine => (&mut s.engine_percent, 0),
+        Field::Weapons => (&mut s.weapons_percent, 0),
+        Field::Warnings => (&mut s.warnings_percent, 0),
+        Field::HudBrightness => (&mut s.hud_brightness_percent, Settings::MIN_HUD),
+        _ => return None,
+    })
+}
+
+fn step_percent(v: &mut u8, step: i16, lo: u8, hi: u8, wrap: bool) {
+    let next = i16::from(*v) + step * STEP;
+    *v = if wrap && next > i16::from(hi) {
+        lo
+    } else {
+        next.clamp(i16::from(lo), i16::from(hi)) as u8
+    };
+}
+
+fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
+    use crate::settings::{Quality, Units};
+    if let Some((v, lo)) = percent_field(s, f) {
+        step_percent(v, step, lo, 100, wrap);
+        return;
+    }
+    let d = Settings::default();
+    match f {
+        Field::Quality => {
+            let n = Quality::ALL.len() as i16;
+            let i = Quality::ALL.iter().position(|q| *q == s.quality);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            s.quality = Quality::ALL[next as usize];
+        }
+        Field::Resolution => {
+            // Automatic, then 60 to 100% in tens.
+            let i = s
+                .resolution_percent
+                .map_or(0, |p| i16::from((p - Settings::MIN_RESOLUTION) / 10) + 1);
+            let next = (i + step).rem_euclid(6);
+            s.resolution_percent =
+                (next > 0).then(|| Settings::MIN_RESOLUTION + 10 * (next as u8 - 1));
+        }
+        Field::Fullscreen => s.fullscreen = !s.fullscreen,
+        Field::Vsync => s.vsync = !s.vsync,
+        Field::ShowFps => s.show_fps = !s.show_fps,
+        Field::Units => {
+            s.units = match s.units {
+                Units::Metric => Units::Aviation,
+                Units::Aviation => Units::Metric,
+            }
+        }
+        Field::NightCards => s.night_cards = !s.night_cards,
+        Field::FlightHints => s.flight_hints = !s.flight_hints,
+        Field::DefaultGraphics => s.reset_graphics(),
+        Field::DefaultSound => {
+            s.master_percent = d.master_percent;
+            s.engine_percent = d.engine_percent;
+            s.weapons_percent = d.weapons_percent;
+            s.warnings_percent = d.warnings_percent;
+        }
+        Field::DefaultInterface => {
+            s.units = d.units;
+            s.hud_brightness_percent = d.hud_brightness_percent;
+            s.night_cards = d.night_cards;
+            s.flight_hints = d.flight_hints;
+        }
+        Field::Master | Field::Engine | Field::Weapons | Field::Warnings | Field::HudBrightness => {
+        }
+    }
+}
+
+fn step_music(row: MusicRow, step: i16, wrap: bool, d: &mut MenuData<'_>) {
+    let (lo, hi) = sortie_audio::MusicSettings::SPEED_RANGE;
+    let s = &mut d.music.settings;
+    match row {
+        MusicRow::Volume => step_percent(&mut s.volume_percent, step, 0, 100, wrap),
+        MusicRow::Speed => step_percent(&mut s.speed_percent, step, lo, hi, wrap),
+        MusicRow::Repeat => s.repeat = s.repeat.next(),
+        MusicRow::PlayAtLaunch => s.play_at_launch = !s.play_at_launch,
+        MusicRow::Shuffle => d.music.toggle_shuffle(),
+        MusicRow::PlayPause => d.music.toggle(d.audio),
+        MusicRow::Next => d.music.next(d.audio),
+        MusicRow::Previous => d.music.previous(d.audio),
+        MusicRow::Rescan => d.music.rescan(),
+        MusicRow::Track(i) => d.music.play(i, d.audio),
+        MusicRow::Dance(i) => {
+            let playing =
+                d.music.current() == Some(i) && d.music.state() != sortie_audio::PlayState::Stopped;
+            if playing {
+                d.music.toggle(d.audio);
+            } else {
+                d.music.play(i, d.audio);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

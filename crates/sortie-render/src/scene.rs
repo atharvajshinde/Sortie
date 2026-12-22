@@ -12,6 +12,7 @@ use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitIn
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
+use crate::color::Rgba8;
 use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
@@ -43,8 +44,22 @@ pub struct Scene {
     pub effects: EffectScene,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
+    /// Draws the aircraft on a plain sheet instead of in the world.
+    pub studio: Option<Studio>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
     pub time_s: f32,
+}
+
+/// A plain backdrop for the jet preview: flat paper with thin lines behind
+/// the aircraft. No sky, terrain or clouds are drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Studio {
+    /// Paper colour.
+    pub paper: Rgba8,
+    /// Line colour.
+    pub ink: Rgba8,
+    /// Lines behind the aircraft, in fractions of the screen.
+    pub lines: Vec<[[f32; 2]; 2]>,
 }
 
 /// Converts heading (0 = `-Z`), pitch (+up), roll (+right wing down) into
@@ -158,6 +173,7 @@ impl TestScene {
                 hud: None,
                 effects: EffectScene::default(),
                 ui_overlay: None,
+                studio: None,
                 time_s,
             },
             Self::LitMesh => {
@@ -188,6 +204,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    studio: None,
                     time_s,
                 }
             }
@@ -219,6 +236,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    studio: None,
                     time_s,
                 }
             }
@@ -297,6 +315,7 @@ impl TestScene {
                     }),
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    studio: None,
                     time_s,
                 }
             }
@@ -373,6 +392,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    studio: None,
                     time_s,
                 }
             }
@@ -456,6 +476,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    studio: None,
                     time_s,
                 }
             }

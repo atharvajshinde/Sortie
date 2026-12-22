@@ -7,7 +7,7 @@
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `jet-views` renders an aircraft in named poses from named sides.
 //! * `compare` compares two PNG files.
-//! * `bake-font` bakes the Roboto UI fonts into a distance-field atlas.
+//! * `bake-font` bakes the B612 UI fonts into a distance-field atlas.
 //! * `terrain` runs the offline Vale terrain generator and can write a
 //!   shaded top-down preview of the result.
 //!

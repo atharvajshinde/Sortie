@@ -2,9 +2,12 @@
 
 use std::path::PathBuf;
 
+use sdl2::keyboard::Keycode;
 use sortie_gl::ApiRequest as GlRequest;
 use sortie_render::QualityTier;
 use sortie_render::scene::TestScene;
+
+use crate::menu::is_page_path;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,11 +40,10 @@ pub struct Options {
     pub view: Option<[f64; 5]>,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
     pub camera: Option<String>,
-    /// Open the Controls & Calibration overlay immediately on launch.
-    pub open_controls: bool,
-    /// Open the Start Menu overlay immediately on launch (for interactive or screenshot use).
-    pub open_menu: bool,
+    /// Menu page to open at launch, by path (`settings/graphics`).
     pub open_screen: Option<String>,
+    /// Keys to press once the game is up, one per frame.
+    pub keys: Vec<Keycode>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
@@ -71,9 +73,8 @@ impl Default for Options {
             free_fly: false,
             view: None,
             camera: None,
-            open_controls: false,
-            open_menu: false,
             open_screen: None,
+            keys: Vec::new(),
             mission: None,
             combat_demo: false,
             render_scale: None,
@@ -98,7 +99,7 @@ pub const DEFAULT_SCREENSHOT_FRAMES: u64 = 60;
 pub const USAGE: &str = "\
 Usage: sortie [OPTIONS]
 
-With no options, opens the start menu. Missions and free flight are chosen there.
+With no options, opens the main menu. Missions and free flight are chosen there.
 
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
@@ -113,9 +114,10 @@ Options:
   --free-fly                   Start with free-fly camera controls enabled
   --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
-  --open-controls              Open the controls rebinding screen on launch
-  --open-menu                  Open the mission start menu on launch
-  --open-screen <pause|debrief|music>  Open that screen on launch (for screenshots)
+  --open-menu                  Open the main menu on launch
+  --open-controls              Open the controls pages on launch
+  --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
+  --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
   --mission <ID>               Launch directly into a Lua mission (01_training, 02_intercept)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -218,14 +220,18 @@ where
                     other => return Err(format!("unknown --camera value `{other}`")),
                 }
             }
-            "--open-controls" => opts.open_controls = true,
-            "--open-menu" => opts.open_menu = true,
+            "--open-controls" => opts.open_screen = Some("settings/controls".to_owned()),
+            "--open-menu" => opts.open_screen = Some("main".to_owned()),
+            "--keys" => {
+                opts.keys = value("--keys")?
+                    .split(',')
+                    .map(|k| Keycode::from_name(k).ok_or_else(|| format!("unknown key `{k}`")))
+                    .collect::<Result<_, _>>()?;
+            }
             "--open-screen" => {
                 let v = value("--open-screen")?;
-                if !matches!(v.as_str(), "pause" | "debrief" | "music") {
-                    return Err(format!(
-                        "--open-screen expects pause, debrief or music, got `{v}`"
-                    ));
+                if !is_page_path(&v) {
+                    return Err(format!("unknown --open-screen page `{v}`"));
                 }
                 opts.open_screen = Some(v);
             }
@@ -337,6 +343,8 @@ mod tests {
         assert!(run(&["--scene", "moon"]).is_err());
         assert!(run(&["--tier", "ultra"]).is_err());
         assert!(run(&["--time", "NaN"]).is_err());
+        assert!(run(&["--open-screen", "shop"]).is_err());
+        assert!(run(&["--keys", "Down,Wat"]).is_err());
     }
 
     #[test]

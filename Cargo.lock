@@ -653,7 +653,9 @@ name = "sortie-app"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "ron",
  "sdl2",
+ "serde",
  "sortie-assets",
  "sortie-audio",
  "sortie-core",

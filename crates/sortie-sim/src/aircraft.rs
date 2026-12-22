@@ -13,6 +13,9 @@ use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
+/// Share of internal fuel aboard at the start of a flight.
+pub const START_FUEL_FRACTION: f64 = 0.65;
+
 /// Mass and principal moments of inertia specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MassSpec {

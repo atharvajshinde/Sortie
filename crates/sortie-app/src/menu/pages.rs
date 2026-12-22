@@ -1,0 +1,1272 @@
+//! What each page says. Rows are rebuilt every frame from live state.
+
+use sortie_audio::{MusicSettings, PlayState, RepeatMode};
+use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
+use sortie_render::ui_overlay::{Place, UiItem};
+use sortie_script::{PlayerStart, desc::MissionDesc};
+use sortie_sim::aircraft::START_FUEL_FRACTION;
+use sortie_sim::combat::{START_AIM9, START_FLARES};
+
+use super::{
+    Act, BindTarget, CURVE, Calibrate, Command, Field, MAX_DEADZONE, Menu, MenuData, MusicRow,
+    Page, Row,
+};
+use crate::hangar::Part;
+use crate::logbook::{Entry, Outcome, date_label, duration_label};
+use crate::settings::{LastFlight, Quality, Settings, Units, tier_label};
+
+/// A page's content before layout.
+pub(super) struct Content {
+    pub title: String,
+    pub tag: String,
+    pub place: Place,
+    pub rows: Vec<Row>,
+}
+
+/// Name that gives a track its own row in the hangar.
+pub const MACARENA: &str = "macarena";
+
+fn row(item: UiItem, act: Act, help: &str) -> Row {
+    Row {
+        item,
+        act,
+        help: help.to_owned(),
+    }
+}
+
+fn link(label: &str, page: Page, help: &str) -> Row {
+    row(UiItem::link(label), Act::Open(page), help)
+}
+
+fn link_with(label: &str, detail: String, page: Page, help: &str) -> Row {
+    let item = UiItem::Link {
+        label: label.to_owned(),
+        detail,
+    };
+    row(item, Act::Open(page), help)
+}
+
+fn action(label: &str, act: Act, help: &str) -> Row {
+    let item = UiItem::Action {
+        label: label.to_owned(),
+        primary: false,
+    };
+    row(item, act, help)
+}
+
+fn primary(label: &str, act: Act, help: &str) -> Row {
+    let item = UiItem::Action {
+        label: label.to_owned(),
+        primary: true,
+    };
+    row(item, act, help)
+}
+
+fn heading(text: &str) -> Row {
+    row(UiItem::Heading(text.to_owned()), Act::None, "")
+}
+
+fn fact(label: &str, value: impl Into<String>) -> Row {
+    row(UiItem::fact(label, value), Act::None, "")
+}
+
+fn warning(label: &str, value: impl Into<String>) -> Row {
+    let item = UiItem::Fact {
+        label: label.to_owned(),
+        value: value.into(),
+        caution: true,
+    };
+    row(item, Act::None, "")
+}
+
+fn text(t: impl Into<String>) -> Row {
+    row(UiItem::Text(t.into()), Act::None, "")
+}
+
+fn choice(label: &str, value: impl Into<String>, act: Act, help: &str) -> Row {
+    let item = UiItem::Choice {
+        label: label.to_owned(),
+        value: value.into(),
+    };
+    row(item, act, help)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
+
+fn percent_slider(label: &str, value: u8, lo: u8, hi: u8, act: Act, help: &str) -> Row {
+    let span = u32::from(hi - lo).max(1);
+    let item = UiItem::Slider {
+        label: label.to_owned(),
+        value: format!("{value}%"),
+        permille: (u32::from(value.saturating_sub(lo)) * 1000 / span) as u16,
+    };
+    row(item, act, help)
+}
+
+/// Short name of a page, for the path line.
+pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
+    match page {
+        Page::Main => "Sortie",
+        Page::Fly => "Fly",
+        Page::FreeFlight => "Free flight",
+        Page::Briefing(i) => {
+            return d
+                .missions
+                .get(i)
+                .map_or_else(|| "Briefing".to_owned(), |m| m.desc.title.clone());
+        }
+        Page::Hangar => "Hangar",
+        Page::HangarOverview => "Overview",
+        Page::HangarLoadout => "Loadout",
+        Page::HangarParts => "Moving parts",
+        Page::Logbook => "Logbook",
+        Page::LogEntry(_) => "Flight",
+        Page::Settings => "Settings",
+        Page::Graphics => "Graphics",
+        Page::Sound => "Sound",
+        Page::Music => "Music",
+        Page::Controls => "Controls",
+        Page::ControlsFlight => "Flight",
+        Page::ControlsWeapons => "Weapons",
+        Page::ControlsViews => "Views",
+        Page::ControlsOther => "Menus and music",
+        Page::Calibration => "Stick calibration",
+        Page::CalibrationAxis(i) => AxisAction::ALL[i].label(),
+        Page::Interface => "Interface",
+        Page::Credits => "Credits",
+        Page::Quit => "Quit",
+        Page::Loading => "Loading",
+        Page::Pause => "Paused",
+        Page::Objectives => "Objectives",
+        Page::Debrief => "Debrief",
+        Page::DebriefDetails => "Details",
+    }
+    .to_owned()
+}
+
+/// Card shape of a page.
+pub(super) fn place(page: Page) -> Place {
+    match page {
+        Page::Pause | Page::Debrief => Place::Centre,
+        Page::Graphics
+        | Page::Sound
+        | Page::Music
+        | Page::ControlsFlight
+        | Page::ControlsWeapons
+        | Page::ControlsViews
+        | Page::ControlsOther
+        | Page::CalibrationAxis(_)
+        | Page::Interface
+        | Page::Credits
+        | Page::Logbook => Place::Wide,
+        _ => Place::Left,
+    }
+}
+
+/// Pages from the outermost down to the one named by `path`.
+pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
+    use Page as P;
+    let pages = match path {
+        "main" => vec![P::Main],
+        "quit" => vec![P::Main, P::Quit],
+        "fly" => vec![P::Main, P::Fly],
+        "fly/free" => vec![P::Main, P::Fly, P::FreeFlight],
+        "fly/briefing" => vec![P::Main, P::Fly, P::Briefing(1)],
+        "hangar" => vec![P::Main, P::Hangar],
+        "hangar/overview" => vec![P::Main, P::Hangar, P::HangarOverview],
+        "hangar/loadout" => vec![P::Main, P::Hangar, P::HangarLoadout],
+        "hangar/parts" => vec![P::Main, P::Hangar, P::HangarParts],
+        "logbook" => vec![P::Main, P::Logbook],
+        "logbook/entry" => vec![P::Main, P::Logbook, P::LogEntry(0)],
+        "settings" => vec![P::Main, P::Settings],
+        "settings/graphics" => vec![P::Main, P::Settings, P::Graphics],
+        "settings/sound" => vec![P::Main, P::Settings, P::Sound],
+        "settings/sound/music" => vec![P::Main, P::Settings, P::Sound, P::Music],
+        "settings/controls" => vec![P::Main, P::Settings, P::Controls],
+        "settings/controls/flight" => {
+            vec![P::Main, P::Settings, P::Controls, P::ControlsFlight]
+        }
+        "settings/controls/weapons" => {
+            vec![P::Main, P::Settings, P::Controls, P::ControlsWeapons]
+        }
+        "settings/controls/views" => vec![P::Main, P::Settings, P::Controls, P::ControlsViews],
+        "settings/controls/other" => vec![P::Main, P::Settings, P::Controls, P::ControlsOther],
+        "settings/controls/calibration" => {
+            vec![P::Main, P::Settings, P::Controls, P::Calibration]
+        }
+        "settings/controls/calibration/pitch" => vec![
+            P::Main,
+            P::Settings,
+            P::Controls,
+            P::Calibration,
+            P::CalibrationAxis(0),
+        ],
+        "settings/interface" => vec![P::Main, P::Settings, P::Interface],
+        "settings/credits" => vec![P::Main, P::Settings, P::Credits],
+        "pause" => vec![P::Pause],
+        "pause/objectives" => vec![P::Pause, P::Objectives],
+        "debrief" => vec![P::Debrief],
+        "debrief/details" => vec![P::Debrief, P::DebriefDetails],
+        "loading" => vec![P::Loading],
+        _ => return None,
+    };
+    Some(pages)
+}
+
+pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
+    let mut tag = String::new();
+    let rows = match page {
+        Page::Main => {
+            tag = env!("CARGO_PKG_VERSION").to_owned();
+            main(d)
+        }
+        Page::Fly => fly(menu, d),
+        Page::FreeFlight => {
+            tag = map_name(menu, d).to_owned();
+            free_flight(menu, d)
+        }
+        Page::Briefing(i) => briefing(i, d),
+        Page::Hangar => hangar(d),
+        Page::HangarOverview => overview(d),
+        Page::HangarLoadout => loadout(d),
+        Page::HangarParts => parts(d),
+        Page::Logbook => logbook(d),
+        Page::LogEntry(i) => match d.logbook.entries.get(i) {
+            Some(e) => {
+                tag = date_label(e.date_unix_s);
+                let mut rows = vec![fact("Result", result_label(e))];
+                if !e.message.is_empty() {
+                    rows.push(text(e.message.clone()));
+                }
+                rows.extend(record_rows(e, d.settings.units));
+                rows
+            }
+            None => vec![text("This flight is no longer in the logbook.")],
+        },
+        Page::Settings => settings(),
+        Page::Graphics => graphics(d),
+        Page::Sound => sound(d),
+        Page::Music => {
+            tag = state_label(d.music.state()).to_owned();
+            music(d)
+        }
+        Page::Controls => {
+            tag = match d.devices {
+                [] => "Keyboard and mouse".to_owned(),
+                [one] => one.clone(),
+                many => format!("{} devices", many.len()),
+            };
+            controls()
+        }
+        Page::ControlsFlight => bindings(menu, d, &FLIGHT_AXES, &FLIGHT_BUTTONS),
+        Page::ControlsWeapons => bindings(menu, d, &[], &WEAPON_BUTTONS),
+        Page::ControlsViews => bindings(menu, d, &VIEW_AXES, &VIEW_BUTTONS),
+        Page::ControlsOther => bindings(menu, d, &[], &OTHER_BUTTONS),
+        Page::Calibration => calibration_list(d),
+        Page::CalibrationAxis(i) => calibration(i, d),
+        Page::Interface => interface(d),
+        Page::Credits => credits(),
+        Page::Quit => vec![
+            action("Stay", Act::Back, ""),
+            action("Quit to desktop", Act::Do(Command::Quit), ""),
+        ],
+        Page::Loading => vec![text("Reading the map and building the ground.")],
+        Page::Pause => {
+            tag = d
+                .flight
+                .as_ref()
+                .map_or_else(String::new, |f| f.title.clone());
+            pause(d)
+        }
+        Page::Objectives => objectives(d),
+        Page::Debrief => debrief(d),
+        Page::DebriefDetails => match &d.flight {
+            Some(f) => record_rows(&f.record, d.settings.units),
+            None => Vec::new(),
+        },
+    };
+    let title = match page {
+        Page::Quit => "Quit Sortie?".to_owned(),
+        Page::Loading => format!("Loading {}", map_name(menu, d)),
+        Page::LogEntry(i) => d
+            .logbook
+            .entries
+            .get(i)
+            .map_or_else(|| "Flight".to_owned(), |e| e.title.clone()),
+        Page::Debrief => match d.flight.as_ref().map(|f| f.record.outcome) {
+            Some(Outcome::Completed) => "Mission completed".to_owned(),
+            Some(Outcome::Failed) => "Mission failed".to_owned(),
+            _ => "Flight ended".to_owned(),
+        },
+        _ => name(page, d),
+    };
+    Content {
+        title,
+        tag,
+        place: place(page),
+        rows,
+    }
+}
+
+fn map_name<'a>(menu: &Menu, d: &'a MenuData<'_>) -> &'a str {
+    d.maps.get(menu.map).map_or("the map", |m| m.name.as_str())
+}
+
+fn main(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let last = d.settings.last_flight.as_ref().and_then(|l| match l {
+        LastFlight::Mission(id) => d
+            .missions
+            .iter()
+            .find(|m| m.desc.id == *id)
+            .map(|m| m.desc.title.clone()),
+        LastFlight::Free { map, .. } => d
+            .maps
+            .iter()
+            .find(|m| m.id == *map)
+            .map(|m| format!("Free flight, {}", m.name)),
+    });
+    if let Some(title) = last {
+        rows.push(primary(
+            &format!("Fly again: {title}"),
+            Act::Do(Command::FlyAgain),
+            "Start your last flight from the beginning.",
+        ));
+    }
+    rows.extend([
+        link(
+            "Fly",
+            Page::Fly,
+            "Choose a map, then a mission or free flight.",
+        ),
+        link(
+            "Hangar",
+            Page::Hangar,
+            "Look over the F-16C, its weapons and its moving parts.",
+        ),
+        link("Logbook", Page::Logbook, "Your flights, hours and results."),
+        link(
+            "Settings",
+            Page::Settings,
+            "Graphics, sound, controls and units.",
+        ),
+        link("Quit", Page::Quit, "Close Sortie."),
+    ]);
+    rows
+}
+
+fn fly(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
+    let Some(map) = d.maps.get(menu.map) else {
+        return vec![text(
+            "No maps were found in data/terrain. Install Sortie again, or point SORTIE_DATA at its data folder.",
+        )];
+    };
+    let mut rows = vec![choice(
+        "Map",
+        map.name.clone(),
+        Act::Map,
+        "Missions and free flight below are for this map.",
+    )];
+    rows.push(heading("Missions"));
+    let mut any = false;
+    for (i, m) in d.missions.iter().enumerate() {
+        if m.desc.theatre == map.id {
+            any = true;
+            rows.push(link(&m.desc.title, Page::Briefing(i), &m.desc.briefing));
+        }
+    }
+    if !any {
+        rows.push(text("No missions on this map yet."));
+    }
+    rows.push(heading("No objectives"));
+    rows.push(link(
+        "Free flight",
+        Page::FreeFlight,
+        "Fly where you like, from the air or the runway.",
+    ));
+    rows
+}
+
+fn free_flight(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
+    let u = d.settings.units;
+    let Some(map) = d.maps.get(menu.map) else {
+        return Vec::new();
+    };
+    let start = |runway| {
+        Act::Do(Command::StartFree {
+            map: menu.map,
+            runway,
+        })
+    };
+    let mut rows = vec![primary(
+        "Start in the air",
+        start(false),
+        "Already flying, gear up, engine at cruise power.",
+    )];
+    if map.airfield.is_some() {
+        rows.push(primary(
+            "Start on the runway",
+            start(true),
+            "Parked at the end of the runway, ready for take-off.",
+        ));
+    }
+    rows.push(heading("This map"));
+    rows.push(fact(
+        "Airfield",
+        map.airfield.clone().unwrap_or_else(|| "None".to_owned()),
+    ));
+    rows.push(fact("Lowest ground", u.altitude(map.height_range_m.0)));
+    rows.push(fact("Highest ground", u.altitude(map.height_range_m.1)));
+    rows
+}
+
+/// Straight legs of a mission: name, heading in degrees, distance, altitude.
+fn legs(desc: &MissionDesc) -> Vec<(String, f64, f64, f64)> {
+    desc.waypoints
+        .windows(2)
+        .map(|w| {
+            let (dx, dz) = (
+                w[1].render_x_m - w[0].render_x_m,
+                w[1].render_z_m - w[0].render_z_m,
+            );
+            (
+                w[1].label.clone(),
+                dx.atan2(-dz).to_degrees().rem_euclid(360.0),
+                dx.hypot(dz),
+                w[1].altitude_m,
+            )
+        })
+        .collect()
+}
+
+fn briefing(i: usize, d: &MenuData<'_>) -> Vec<Row> {
+    let Some(m) = d.missions.get(i) else {
+        return vec![text("This mission is no longer installed.")];
+    };
+    let u = d.settings.units;
+    let desc = &m.desc;
+    let mut rows = vec![
+        text(desc.briefing.clone()),
+        primary("Fly this mission", Act::Do(Command::StartMission(i)), ""),
+        heading("Route"),
+        fact(
+            "Start",
+            match desc.player_start {
+                PlayerStart::Runway => "On the runway".to_owned(),
+                PlayerStart::Airborne { altitude_m, .. } => {
+                    format!("In the air, {}", u.altitude(altitude_m))
+                }
+            },
+        ),
+    ];
+    if let Some(first) = desc.waypoints.first() {
+        rows.push(fact(&first.label, u.altitude(first.altitude_m)));
+    }
+    for (label, bearing, distance, altitude) in legs(desc) {
+        rows.push(fact(
+            &label,
+            format!(
+                "{bearing:03.0}°  {}  {}",
+                u.distance(distance),
+                u.altitude(altitude)
+            ),
+        ));
+    }
+    rows.push(heading("Threat"));
+    let hostile: Vec<_> = desc.enemies.iter().filter(|e| !e.friendly).collect();
+    if hostile.is_empty() {
+        rows.push(fact("Enemy aircraft", "None expected"));
+    }
+    for e in hostile {
+        rows.push(fact(
+            &sentence_case(&e.callsign),
+            format!("Gun, {} × AIM-9, {} flares", e.aim9_count, e.flares),
+        ));
+    }
+    rows.push(heading("Your jet"));
+    rows.extend(load_rows(d));
+    rows
+}
+
+/// `BANDIT 1` as `Bandit 1`.
+fn sentence_case(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map_or_else(String::new, |c| {
+        c.to_uppercase()
+            .chain(chars.as_str().to_lowercase().chars())
+            .collect()
+    })
+}
+
+/// Weapons and fuel every flight starts with.
+fn load_rows(d: &MenuData<'_>) -> Vec<Row> {
+    let u = d.settings.units;
+    let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
+    let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
+    vec![
+        fact("Gun", format!("M61A1, {} rounds", gun.capacity_rounds)),
+        fact("Missiles", format!("{START_AIM9} × AIM-9M")),
+        fact("Flares", format!("{}", START_FLARES)),
+        fact(
+            "Fuel",
+            format!("{}, {:.0}%", u.mass(fuel), START_FUEL_FRACTION * 100.0),
+        ),
+    ]
+}
+
+fn hangar(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = vec![
+        link(
+            "Overview",
+            Page::HangarOverview,
+            "Size, weight, thrust and limits.",
+        ),
+        link(
+            "Loadout",
+            Page::HangarLoadout,
+            "The weapons and fuel each flight starts with.",
+        ),
+        link(
+            "Moving parts",
+            Page::HangarParts,
+            "Work the gear, canopy, flaps and nozzle.",
+        ),
+        action(
+            "Reset view",
+            Act::ResetJet,
+            "Close everything and turn the jet back.",
+        ),
+    ];
+    if let Some(track) = d.music.find(MACARENA) {
+        let dancing = d.music.current() == Some(track) && d.music.state() == PlayState::Playing;
+        rows.push(action(
+            if dancing { "Stop dancing" } else { "Macarena" },
+            Act::Music(MusicRow::Dance(track)),
+            "Play the Macarena from your music folder. The jet dances along.",
+        ));
+    }
+    rows
+}
+
+fn overview(d: &MenuData<'_>) -> Vec<Row> {
+    let u = d.settings.units;
+    let s = d.spec;
+    let kn = |n: f64| format!("{:.0} kN", n / 1000.0);
+    vec![
+        text(
+            "Single-engine multirole fighter. Computers fly the control surfaces; the stick only asks for a turn.",
+        ),
+        heading("Size"),
+        fact(
+            "Length, as modelled",
+            format!("{:.2} m", d.hangar.size().length_m()),
+        ),
+        fact("Wing span", format!("{:.2} m", s.aero.wingspan_m)),
+        fact("Wing area", format!("{:.1} m²", s.aero.wing_area_m2)),
+        heading("Weight"),
+        fact("Empty", u.mass(s.mass.empty_mass_kg)),
+        fact("Internal fuel", u.mass(s.mass.max_internal_fuel_kg)),
+        heading("Engine"),
+        fact("Without afterburner", kn(s.engine.mil_thrust_sl_n)),
+        fact("With afterburner", kn(s.engine.ab_thrust_sl_n)),
+        heading("Limits"),
+        fact("Load", format!("{:.0} g", s.limits.max_g_pos)),
+        fact("Top speed", format!("Mach {:.2}", s.limits.mach_limit)),
+    ]
+}
+
+fn loadout(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = vec![text(
+        "Every flight starts with the same load. The drop tanks are only part of the model: they hold no fuel.",
+    )];
+    rows.push(heading("Aboard at start"));
+    rows.extend(load_rows(d));
+    rows
+}
+
+fn parts(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows: Vec<Row> = Part::ALL
+        .iter()
+        .map(|&p| {
+            let position = p.positions()[usize::from(d.hangar.is_moved(p))];
+            choice(p.label(), position, Act::Part(p), p.help())
+        })
+        .collect();
+    rows.push(action(
+        "Reset view",
+        Act::ResetJet,
+        "Close everything and turn the jet back.",
+    ));
+    rows
+}
+
+fn result_label(e: &Entry) -> &'static str {
+    if e.aircraft_lost && e.outcome != Outcome::Completed {
+        "Aircraft lost"
+    } else if e.free_flight {
+        "Free flight"
+    } else {
+        e.outcome.label()
+    }
+}
+
+fn logbook(d: &MenuData<'_>) -> Vec<Row> {
+    let t = &d.logbook.totals;
+    if d.logbook.entries.is_empty() {
+        return vec![text(
+            "No flights yet. Each one is written here when it ends.",
+        )];
+    }
+    let mut rows = vec![
+        heading("Totals"),
+        fact("Flights", format!("{}", t.flights)),
+        fact("Flight time", duration_label(t.time_s)),
+        fact("Missions completed", format!("{}", t.missions_completed)),
+        fact("Kills", format!("{}", t.kills)),
+        fact("Landings", format!("{}", t.landings)),
+        fact("Aircraft lost", format!("{}", t.aircraft_lost)),
+        heading("Flights, newest first"),
+    ];
+    for (i, e) in d.logbook.entries.iter().enumerate() {
+        rows.push(link_with(
+            &e.title,
+            format!("{}   {}", result_label(e), date_label(e.date_unix_s)),
+            Page::LogEntry(i),
+            "",
+        ));
+    }
+    rows
+}
+
+/// The figures of one flight.
+fn record_rows(e: &Entry, u: Units) -> Vec<Row> {
+    let aircraft = if e.aircraft_lost {
+        warning("Aircraft", "Lost")
+    } else {
+        fact("Aircraft", "Undamaged or repairable")
+    };
+    vec![
+        heading("Flight"),
+        fact("Map", e.map.clone()),
+        fact("Time", duration_label(e.time_s)),
+        fact("Landings", format!("{}", e.landings)),
+        fact("Highest", u.altitude(e.max_altitude_m)),
+        fact("Fastest", format!("Mach {:.2}", e.max_mach)),
+        fact("Hardest turn", format!("{:.1} g", e.max_g)),
+        heading("Combat"),
+        fact("Kills", format!("{}", e.kills)),
+        fact("Gun", format!("{} rounds, {} hits", e.rounds_fired, e.hits)),
+        fact("Missiles fired", format!("{}", e.missiles_fired)),
+        heading("On return"),
+        fact("Fuel left", u.mass(e.fuel_left_kg)),
+        aircraft,
+    ]
+}
+
+fn settings() -> Vec<Row> {
+    vec![
+        link(
+            "Graphics",
+            Page::Graphics,
+            "Quality, resolution, fullscreen and frame rate.",
+        ),
+        link("Sound", Page::Sound, "Volumes, and your own music."),
+        link(
+            "Controls",
+            Page::Controls,
+            "Keys, gamepad, stick and throttle.",
+        ),
+        link(
+            "Interface",
+            Page::Interface,
+            "Units, HUD brightness, night cards and hints.",
+        ),
+        link("Credits", Page::Credits, "Who made the parts of Sortie."),
+    ]
+}
+
+fn graphics(d: &MenuData<'_>) -> Vec<Row> {
+    let s = &*d.settings;
+    let quality = match s.quality {
+        Quality::Automatic => "Automatic",
+        Quality::Low => "Low",
+        Quality::Medium => "Medium",
+        Quality::High => "High",
+    };
+    let resolution = s
+        .resolution_percent
+        .map_or_else(|| "Automatic".to_owned(), |p| format!("{p}%"));
+    let mut rows = vec![
+        choice(
+            "Quality",
+            quality,
+            Act::Set(Field::Quality),
+            "Detail of the world and the jet. Takes effect the next time Sortie starts.",
+        ),
+        fact("Quality in use now", tier_label(d.tier)),
+        choice(
+            "3D resolution",
+            resolution,
+            Act::Set(Field::Resolution),
+            "Low quality only. Automatic lowers it when frames take too long.",
+        ),
+        choice(
+            "Fullscreen",
+            on_off(s.fullscreen),
+            Act::Set(Field::Fullscreen),
+            "Fill the screen without a window border.",
+        ),
+        choice(
+            "Wait for the display",
+            on_off(s.vsync),
+            Act::Set(Field::Vsync),
+            "Vsync: stops the picture tearing. Turn it off for the lowest delay.",
+        ),
+        choice(
+            "Show frame rate",
+            on_off(s.show_fps),
+            Act::Set(Field::ShowFps),
+            "Frames per second at the bottom of the screen.",
+        ),
+    ];
+    if s.quality.tier().is_some_and(|t| t != d.tier) {
+        rows.insert(2, warning("Restart needed", "To change quality"));
+    }
+    rows.push(defaults(Field::DefaultGraphics));
+    rows
+}
+
+fn defaults(field: Field) -> Row {
+    action(
+        "Restore defaults",
+        Act::Set(field),
+        "Put everything on this page back as it was.",
+    )
+}
+
+fn sound(d: &MenuData<'_>) -> Vec<Row> {
+    let s = &*d.settings;
+    let volume = |label, v, f, help| percent_slider(label, v, 0, 100, Act::Set(f), help);
+    vec![
+        volume(
+            "Everything",
+            s.master_percent,
+            Field::Master,
+            "All sound, including music.",
+        ),
+        volume(
+            "Engine and air",
+            s.engine_percent,
+            Field::Engine,
+            "The jet and the wind.",
+        ),
+        volume(
+            "Weapons",
+            s.weapons_percent,
+            Field::Weapons,
+            "Gun, missiles, flares and explosions.",
+        ),
+        volume(
+            "Warnings",
+            s.warnings_percent,
+            Field::Warnings,
+            "Cockpit alarms and the missile's seeker tone.",
+        ),
+        link_with(
+            "Music",
+            d.music
+                .current_name()
+                .unwrap_or("Your own tracks")
+                .to_owned(),
+            Page::Music,
+            "Play WAV and MP3 files from your music folder.",
+        ),
+        defaults(Field::DefaultSound),
+    ]
+}
+
+fn state_label(state: PlayState) -> &'static str {
+    match state {
+        PlayState::Stopped => "Stopped",
+        PlayState::Loading => "Loading",
+        PlayState::Playing => "Playing",
+        PlayState::Paused => "Paused",
+    }
+}
+
+fn clock(s: f64) -> String {
+    let t = s.max(0.0) as u64;
+    format!("{}:{:02}", t / 60, t % 60)
+}
+
+fn music(d: &MenuData<'_>) -> Vec<Row> {
+    let p = &*d.music;
+    let s = &p.settings;
+    let act = |r| Act::Music(r);
+    let mut rows = Vec::new();
+    if p.tracks().is_empty() {
+        rows.push(text(format!(
+            "No tracks yet. Put WAV or MP3 files in {}, then choose Look for new files.",
+            p.dir().display()
+        )));
+    } else {
+        let status = p.status();
+        let time = if status.duration_s > 0.0 {
+            format!(
+                "{} of {}",
+                clock(status.position_s),
+                clock(status.duration_s)
+            )
+        } else {
+            String::new()
+        };
+        rows.push(fact(p.current_name().unwrap_or("Nothing playing"), time));
+        let playing = p.state() == PlayState::Playing;
+        rows.push(action(
+            if playing { "Pause" } else { "Play" },
+            act(MusicRow::PlayPause),
+            "Also P on this page.",
+        ));
+        rows.push(action(
+            "Next track",
+            act(MusicRow::Next),
+            "Also . on this page.",
+        ));
+        rows.push(action(
+            "Previous track",
+            act(MusicRow::Previous),
+            "Also , on this page.",
+        ));
+    }
+    let (lo, hi) = MusicSettings::SPEED_RANGE;
+    rows.extend([
+        percent_slider(
+            "Volume",
+            s.volume_percent,
+            0,
+            100,
+            act(MusicRow::Volume),
+            "Music only.",
+        ),
+        percent_slider(
+            "Speed",
+            s.speed_percent,
+            lo,
+            hi,
+            act(MusicRow::Speed),
+            "Changes the pitch too, like a tape.",
+        ),
+        choice(
+            "Shuffle",
+            on_off(s.shuffle),
+            act(MusicRow::Shuffle),
+            "Play tracks in a random order.",
+        ),
+        choice(
+            "Repeat",
+            match s.repeat {
+                RepeatMode::Off => "Off",
+                RepeatMode::All => "All tracks",
+                RepeatMode::One => "This track",
+            },
+            act(MusicRow::Repeat),
+            "What happens when a track ends.",
+        ),
+        choice(
+            "Play when Sortie starts",
+            on_off(s.play_at_launch),
+            act(MusicRow::PlayAtLaunch),
+            "",
+        ),
+        action(
+            "Look for new files",
+            act(MusicRow::Rescan),
+            "Read the music folder again.",
+        ),
+    ]);
+    if !p.tracks().is_empty() {
+        rows.push(heading("Tracks"));
+    }
+    for (i, t) in p.tracks().iter().enumerate() {
+        let item = UiItem::Action {
+            label: match p.failure(i) {
+                Some(_) => format!("{} (cannot be played)", t.name),
+                None => t.name.clone(),
+            },
+            primary: false,
+        };
+        rows.push(row(
+            item,
+            act(MusicRow::Track(i)),
+            p.failure(i).unwrap_or("Play this track."),
+        ));
+    }
+    rows
+}
+
+fn controls() -> Vec<Row> {
+    vec![
+        link(
+            "Flight",
+            Page::ControlsFlight,
+            "Stick, rudder, throttle, gear and brakes.",
+        ),
+        link(
+            "Weapons",
+            Page::ControlsWeapons,
+            "Gun, missiles, flares and targets.",
+        ),
+        link("Views", Page::ControlsViews, "Cameras and looking around."),
+        link(
+            "Menus and music",
+            Page::ControlsOther,
+            "Pause, help and the music player.",
+        ),
+        link(
+            "Stick calibration",
+            Page::Calibration,
+            "Dead zone and response of each axis, with live readings.",
+        ),
+        action(
+            "Restore defaults",
+            Act::DefaultControls,
+            "Put every binding and calibration back as it was.",
+        ),
+    ]
+}
+
+const FLIGHT_AXES: [AxisAction; 5] = [
+    AxisAction::Pitch,
+    AxisAction::Roll,
+    AxisAction::Yaw,
+    AxisAction::Throttle,
+    AxisAction::WheelBrake,
+];
+const VIEW_AXES: [AxisAction; 3] = [AxisAction::LookYaw, AxisAction::LookPitch, AxisAction::Zoom];
+const FLIGHT_BUTTONS: [ButtonAction; 7] = [
+    ButtonAction::ToggleGear,
+    ButtonAction::ToggleAirbrake,
+    ButtonAction::ToggleCanopy,
+    ButtonAction::ToggleHook,
+    ButtonAction::ToggleFbw,
+    ButtonAction::ResetAirborne,
+    ButtonAction::ResetRunway,
+];
+const WEAPON_BUTTONS: [ButtonAction; 6] = [
+    ButtonAction::FireGun,
+    ButtonAction::FireMissile,
+    ButtonAction::CycleWeapon,
+    ButtonAction::CycleTarget,
+    ButtonAction::DeployFlare,
+    ButtonAction::ToggleMasterArm,
+];
+const VIEW_BUTTONS: [ButtonAction; 7] = [
+    ButtonAction::CycleCamera,
+    ButtonAction::CameraCockpit,
+    ButtonAction::CameraChase,
+    ButtonAction::CameraFlyby,
+    ButtonAction::CameraPadlock,
+    ButtonAction::FreeLook,
+    ButtonAction::CenterView,
+];
+const OTHER_BUTTONS: [ButtonAction; 7] = [
+    ButtonAction::Pause,
+    ButtonAction::ToggleHelp,
+    ButtonAction::OpenControls,
+    ButtonAction::OpenMusic,
+    ButtonAction::MusicPlayPause,
+    ButtonAction::MusicNext,
+    ButtonAction::MusicPrevious,
+];
+
+/// What pushing an axis each way does: positive, then negative.
+fn axis_ends(a: AxisAction) -> (&'static str, Option<&'static str>) {
+    match a {
+        AxisAction::Pitch => ("Nose up", Some("Nose down")),
+        AxisAction::Roll => ("Roll right", Some("Roll left")),
+        AxisAction::Yaw => ("Rudder right", Some("Rudder left")),
+        AxisAction::Throttle => ("More throttle", Some("Less throttle")),
+        AxisAction::WheelBrake => ("Wheel brakes", None),
+        AxisAction::LookYaw => ("Look right", Some("Look left")),
+        AxisAction::LookPitch => ("Look up", Some("Look down")),
+        AxisAction::Zoom => ("Zoom in", Some("Zoom out")),
+    }
+}
+
+fn axis_name(a: AxisAction) -> &'static str {
+    match a {
+        AxisAction::Pitch => "Pitch axis",
+        AxisAction::Roll => "Roll axis",
+        AxisAction::Yaw => "Rudder axis",
+        AxisAction::Throttle => "Throttle axis",
+        AxisAction::WheelBrake => "Wheel brake axis",
+        AxisAction::LookYaw => "Look left and right axis",
+        AxisAction::LookPitch => "Look up and down axis",
+        AxisAction::Zoom => "Zoom axis",
+    }
+}
+
+fn button_name(b: ButtonAction) -> &'static str {
+    match b {
+        ButtonAction::ToggleFbw => "Flight computer: normal or direct",
+        ButtonAction::ResetAirborne => "Start again in the air",
+        ButtonAction::ResetRunway => "Start again on the runway",
+        ButtonAction::CycleWeapon => "Next weapon",
+        ButtonAction::CycleTarget => "Next target",
+        ButtonAction::DeployFlare => "Release a flare",
+        ButtonAction::CycleCamera => "Next view",
+        ButtonAction::CameraCockpit => "Cockpit",
+        ButtonAction::CameraChase => "Chase",
+        ButtonAction::CameraFlyby => "Flyby",
+        ButtonAction::CameraPadlock => "Watch the target",
+        ButtonAction::FreeLook => "Hold to look around",
+        ButtonAction::CenterView => "Look ahead again",
+        ButtonAction::ToggleHelp => "Show flight keys",
+        ButtonAction::OpenControls => "Controls",
+        ButtonAction::Pause => "Pause",
+        other => other.label(),
+    }
+}
+
+fn bindings(
+    menu: &Menu,
+    d: &MenuData<'_>,
+    axes: &[AxisAction],
+    buttons: &[ButtonAction],
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut bind = |label: &str, target: BindTarget| {
+        let waiting = menu.capture.target() == Some(target);
+        let axis = matches!(target, BindTarget::Axis(_));
+        let value = match (waiting, axis) {
+            (true, true) => "Move the stick or axis".to_owned(),
+            (true, false) => "Press a key or button".to_owned(),
+            _ => target
+                .current(d.config)
+                .unwrap_or_else(|| "Not set".to_owned()),
+        };
+        let item = UiItem::Binding {
+            label: label.to_owned(),
+            value,
+            waiting,
+        };
+        let help = if axis {
+            "For a stick, throttle, pedal or gamepad axis."
+        } else {
+            "For a key, mouse button, gamepad button or stick button."
+        };
+        rows.push(row(item, Act::Bind(target), help));
+    };
+    for &a in axes {
+        let (plus, minus) = axis_ends(a);
+        bind(plus, BindTarget::Plus(a));
+        if let Some(minus) = minus {
+            bind(minus, BindTarget::Minus(a));
+        }
+    }
+    for &b in buttons {
+        bind(button_name(b), BindTarget::Button(b));
+    }
+    for &a in axes {
+        bind(axis_name(a), BindTarget::Axis(a));
+    }
+    if axes.is_empty() {
+        return rows;
+    }
+    // Keys first, since most players start with them; sticks below.
+    let keys = rows.len() - axes.len();
+    rows.insert(keys, heading("Stick, throttle and gamepad"));
+    rows.insert(0, heading("Keys and buttons"));
+    rows
+}
+
+/// Raw and calibrated reading of an axis, if a device drives it.
+fn reading(a: AxisAction, d: &MenuData<'_>) -> Option<(f32, f32)> {
+    let b = d.config.axes.get(&a)?;
+    let raw = b.analog.iter().find_map(|s| d.snap.read_analog_raw(s))?;
+    let out = if a.is_unipolar() {
+        apply_unipolar(raw, &b.calibration)
+    } else {
+        apply_bipolar(raw, &b.calibration)
+    };
+    Some((raw, out))
+}
+
+fn calibration_list(d: &MenuData<'_>) -> Vec<Row> {
+    AxisAction::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            let detail = match reading(a, d) {
+                Some((_, out)) => format!("{:+.0}%", out * 100.0),
+                None => "No axis".to_owned(),
+            };
+            link_with(
+                a.label(),
+                detail,
+                Page::CalibrationAxis(i),
+                "Move the axis to see its reading change.",
+            )
+        })
+        .collect()
+}
+
+fn calibration(i: usize, d: &MenuData<'_>) -> Vec<Row> {
+    let a = AxisAction::ALL[i];
+    let Some(b) = d.config.axes.get(&a) else {
+        return vec![text("This axis has no settings.")];
+    };
+    let c = &b.calibration;
+    let permille = |v: f32| (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
+    let mut rows = vec![heading("Reading now")];
+    match reading(a, d) {
+        Some((raw, out)) => {
+            rows.push(fact("From the device", format!("{:+.0}%", raw * 100.0)));
+            rows.push(fact("To the jet", format!("{:+.0}%", out * 100.0)));
+        }
+        None => rows.push(text(
+            "No stick or gamepad axis is moving this. Set one under Controls first.",
+        )),
+    }
+    rows.extend([
+        heading("Response"),
+        row(
+            UiItem::Slider {
+                label: "Dead zone".to_owned(),
+                value: format!("{:.0}%", c.deadzone * 100.0),
+                permille: permille(c.deadzone / MAX_DEADZONE),
+            },
+            Act::Calibrate(i, Calibrate::Deadzone),
+            "Movement near the centre that is ignored. Raise it if the jet drifts.",
+        ),
+        row(
+            UiItem::Slider {
+                label: "Curve".to_owned(),
+                value: format!("{:.1}", c.curve),
+                permille: permille((c.curve - CURVE.0) / (CURVE.1 - CURVE.0)),
+            },
+            Act::Calibrate(i, Calibrate::Curve),
+            "1.0 is even. Higher is gentler near the centre.",
+        ),
+        choice(
+            "Reversed",
+            on_off(c.invert),
+            Act::Calibrate(i, Calibrate::Invert),
+            "Swap the two directions.",
+        ),
+        action(
+            "Restore defaults",
+            Act::Calibrate(i, Calibrate::Default),
+            "Put this axis back as it was.",
+        ),
+    ]);
+    rows
+}
+
+fn interface(d: &MenuData<'_>) -> Vec<Row> {
+    let s = &*d.settings;
+    vec![
+        choice(
+            "Units",
+            match s.units {
+                Units::Metric => "Metres, km, kg",
+                Units::Aviation => "Feet, nm, lb",
+            },
+            Act::Set(Field::Units),
+            "For the HUD and these pages. Airspeed is always in knots.",
+        ),
+        percent_slider(
+            "HUD brightness",
+            s.hud_brightness_percent,
+            Settings::MIN_HUD,
+            100,
+            Act::Set(Field::HudBrightness),
+            "The green symbols in flight.",
+        ),
+        choice(
+            "Cards",
+            if s.night_cards { "Night" } else { "Day" },
+            Act::Set(Field::NightCards),
+            "Night cards are dark, for playing in a dark room.",
+        ),
+        choice(
+            "Flight hints",
+            on_off(s.flight_hints),
+            Act::Set(Field::FlightHints),
+            "Which key to press, under the objective and in the corner.",
+        ),
+        defaults(Field::DefaultInterface),
+    ]
+}
+
+/// The people whose work ships in the game. Details and links are in
+/// `assets/CREDITS.md`.
+fn credits() -> Vec<Row> {
+    vec![
+        text(
+            "Sortie is free software under the MIT and Apache 2.0 licences. Links and licence texts are in assets/CREDITS.md.",
+        ),
+        heading("Models"),
+        fact("F-16C airframe", "mgg8, CC0"),
+        fact("F-16C cockpit", "Sortie contributors"),
+        heading("Map data"),
+        fact("Sierra Range", "U.S. Geological Survey, public domain"),
+        fact("The Vale", "Sortie contributors"),
+        heading("Lettering"),
+        fact("B612", "The B612 Project Authors, OFL 1.1"),
+    ]
+}
+
+fn pause(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = vec![primary("Resume", Act::Do(Command::Resume), "")];
+    if d.flight.as_ref().is_some_and(|f| !f.objective.is_empty()) {
+        rows.push(link("Objectives", Page::Objectives, ""));
+    }
+    rows.extend([
+        link("Settings", Page::Settings, ""),
+        action("Restart", Act::Do(Command::Restart), ""),
+        action("Leave flight", Act::Do(Command::LeaveFlight), ""),
+    ]);
+    rows
+}
+
+fn objectives(d: &MenuData<'_>) -> Vec<Row> {
+    let Some(f) = &d.flight else {
+        return Vec::new();
+    };
+    let mut rows = vec![heading("Now"), text(f.objective.clone())];
+    if !f.hint.is_empty() {
+        rows.push(text(f.hint.clone()));
+    }
+    if let Some(m) = d.missions.iter().find(|m| m.desc.title == f.title) {
+        rows.push(heading("Whole mission"));
+        rows.push(text(m.desc.briefing.clone()));
+    }
+    rows
+}
+
+fn debrief(d: &MenuData<'_>) -> Vec<Row> {
+    let Some(f) = &d.flight else {
+        return Vec::new();
+    };
+    let e = &f.record;
+    let mut rows = Vec::new();
+    if !e.message.is_empty() {
+        rows.push(text(e.message.clone()));
+    }
+    rows.extend([
+        fact("Flight time", duration_label(e.time_s)),
+        fact("Kills", format!("{}", e.kills)),
+        if e.aircraft_lost {
+            warning("Aircraft", "Lost")
+        } else {
+            fact("Aircraft", "Safe")
+        },
+        primary("Fly again", Act::Do(Command::Restart), ""),
+        link("Details", Page::DebriefDetails, ""),
+        action("Main menu", Act::Do(Command::LeaveFlight), ""),
+    ]);
+    rows
+}

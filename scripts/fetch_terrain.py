@@ -570,6 +570,14 @@ def write_terrain_ron(
     detail_file: Some("detail.png"),
     base_level_m: {base_level_m:.1f},
     edge_blend_m: {EDGE_BLEND_M:.1f},
+    free_flight: FreeFlightStart(
+        x_m: 11800.0,
+        altitude_m: 2250.0,
+        z_m: 10600.0,
+        heading_deg: 302.0,
+        speed_mps: 230.0,
+    ),
+    sky: HighDesert,
     airfields: [
         AirfieldDesc(
             name: "Sierra Range AFB (RWY 16/34)",

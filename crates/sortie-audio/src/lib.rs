@@ -24,5 +24,5 @@ pub mod music;
 pub mod player;
 pub mod synth;
 
-pub use engine::{AudioEngine, AudioFrameInput, FighterMixer, SeekerAudioMode};
+pub use engine::{AudioEngine, AudioFrameInput, AudioLevels, FighterMixer, SeekerAudioMode};
 pub use player::{MusicPlayer, MusicSettings, PlayState, RepeatMode};

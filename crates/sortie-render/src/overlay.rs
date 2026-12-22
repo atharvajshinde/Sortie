@@ -46,6 +46,7 @@ pub struct Overlay {
     vao: VertexArray,
     vertices: Vec<u8>,
     vertex_count: usize,
+    opacity: f32,
 }
 
 /// Errors creating the overlay.
@@ -128,6 +129,7 @@ impl Overlay {
             vao,
             vertices: Vec::with_capacity(STRIDE * 6 * 2048),
             vertex_count: 0,
+            opacity: 1.0,
         })
     }
 
@@ -145,6 +147,13 @@ impl Overlay {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.vertex_count = 0;
+        self.opacity = 1.0;
+    }
+
+    /// Scales the opacity of everything queued from now on, until the next
+    /// call or [`Overlay::clear`]. The HUD brightness setting uses it.
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = opacity.clamp(0.0, 1.0);
     }
 
     /// Queues a solid rectangle.
@@ -206,6 +215,16 @@ impl Overlay {
             self.line(prev[0], prev[1], p[0], p[1], width, color);
             prev = p;
         }
+    }
+
+    /// Queues a filled triangle. Its edges are not smoothed, so keep it small.
+    pub fn triangle(&mut self, points: [[f32; 2]; 3], color: Rgba8) {
+        let uv = self.font.solid_uv();
+        let (u, v) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
+        for [x, y] in points {
+            self.vertex(x, y, u, v, color, [0.0, NO_STROKE, GLYPH_EDGE]);
+        }
+        self.vertex_count += 3;
     }
 
     /// Queues one line of text. `y` is the top of the line box (the baseline
@@ -283,7 +302,7 @@ impl Overlay {
         gl.draw_triangles(&self.vao, 0, self.vertex_count)
     }
 
-    /// Small text gets a slightly lower threshold: thin Roboto stems lose
+    /// Small text gets a slightly lower threshold: thin stems lose
     /// contrast below about 16 px once they are only one or two pixels wide.
     fn text_threshold(&self, size_px: f32) -> f32 {
         let field_per_px = self.font.em_px / size_px.max(1.0) / (2.0 * self.font.spread_px);
@@ -340,7 +359,9 @@ impl Overlay {
         for f in [x, y, u, v] {
             self.vertices.extend_from_slice(&f.to_ne_bytes());
         }
-        self.vertices.extend_from_slice(&color.0);
+        let [r, g, b, a] = color.0;
+        let a = (f32::from(a) * self.opacity).round() as u8;
+        self.vertices.extend_from_slice(&[r, g, b, a]);
         for f in edge {
             self.vertices.extend_from_slice(&f.to_ne_bytes());
         }

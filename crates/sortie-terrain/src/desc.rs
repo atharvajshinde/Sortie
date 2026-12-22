@@ -29,6 +29,44 @@ pub struct AirfieldDesc {
     pub width_m: f64,
 }
 
+/// Where free flight starts in the air.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FreeFlightStart {
+    /// World east X in metres.
+    pub x_m: f64,
+    /// Altitude in metres MSL.
+    pub altitude_m: f64,
+    /// World south Z in metres.
+    pub z_m: f64,
+    /// True heading in degrees.
+    pub heading_deg: f64,
+    /// True airspeed in metres per second.
+    pub speed_mps: f64,
+}
+
+impl Default for FreeFlightStart {
+    /// Over the middle of the map, heading north.
+    fn default() -> Self {
+        Self {
+            x_m: 0.0,
+            altitude_m: 3000.0,
+            z_m: 0.0,
+            heading_deg: 0.0,
+            speed_mps: 230.0,
+        }
+    }
+}
+
+/// Sky and light over a map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SkyPreset {
+    /// Hazy lowland summer morning.
+    #[default]
+    Temperate,
+    /// Clear, dry mountain morning.
+    HighDesert,
+}
+
 /// Description of one terrain, read from `<dir>/terrain.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainDesc {
@@ -63,6 +101,12 @@ pub struct TerrainDesc {
     /// Airfield runways flattened into this map.
     #[serde(default)]
     pub airfields: Vec<AirfieldDesc>,
+    /// Airborne start for free flight.
+    #[serde(default)]
+    pub free_flight: FreeFlightStart,
+    /// Sky and light.
+    #[serde(default)]
+    pub sky: SkyPreset,
     /// Theatre palette: how each land-use class looks.
     pub palette: LandPalette,
 }

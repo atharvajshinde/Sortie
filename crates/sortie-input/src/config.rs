@@ -135,39 +135,97 @@ pub enum BindingSource {
 impl BindingSource {
     /// Compact label for menus and HUD help text.
     pub fn display_label(&self) -> String {
+        let of = |device: &DeviceMatch, what: String| match device {
+            DeviceMatch::Any => format!("Stick {what}"),
+            DeviceMatch::NameContains(n) => {
+                let name: String = n.trim().chars().take(16).collect();
+                format!("{} {what}", name.trim_end())
+            }
+        };
         match self {
-            Self::Key(k) => k.to_ascii_uppercase(),
-            Self::MouseButton(1) => "LMB".to_owned(),
-            Self::MouseButton(2) => "MMB".to_owned(),
-            Self::MouseButton(3) => "RMB".to_owned(),
-            Self::MouseButton(n) => format!("MB{n}"),
+            Self::Key(k) => spaced(k),
+            Self::MouseButton(1) => "Left mouse".to_owned(),
+            Self::MouseButton(2) => "Middle mouse".to_owned(),
+            Self::MouseButton(3) => "Right mouse".to_owned(),
+            Self::MouseButton(n) => format!("Mouse {n}"),
             Self::MouseAxis { axis, .. } => match axis {
-                MouseAxisKind::X => "MOUSE X".to_owned(),
-                MouseAxisKind::Y => "MOUSE Y".to_owned(),
-                MouseAxisKind::Wheel => "WHEEL".to_owned(),
+                MouseAxisKind::X => "Mouse X".to_owned(),
+                MouseAxisKind::Y => "Mouse Y".to_owned(),
+                MouseAxisKind::Wheel => "Mouse wheel".to_owned(),
             },
-            Self::JoyAxis { device, axis } => match device {
-                DeviceMatch::Any => format!("JOY AXIS {axis}"),
-                DeviceMatch::NameContains(n) => format!("{}:AX{axis}", short_dev(n)),
-            },
-            Self::JoyButton { device, button } => match device {
-                DeviceMatch::Any => format!("JOY BTN {button}"),
-                DeviceMatch::NameContains(n) => format!("{}:B{button}", short_dev(n)),
-            },
-            Self::JoyHat { hat, dir, .. } => format!("HAT{hat} {dir:?}").to_ascii_uppercase(),
-            Self::GamepadAxis(a) => format!("PAD {a:?}").to_ascii_uppercase(),
-            Self::GamepadButton(b) => format!("PAD {b:?}").to_ascii_uppercase(),
+            // Players count from one.
+            Self::JoyAxis { device, axis } => of(device, format!("axis {}", axis + 1)),
+            Self::JoyButton { device, button } => of(device, format!("button {}", button + 1)),
+            Self::JoyHat { device, dir, .. } => {
+                of(device, format!("hat {}", format!("{dir:?}").to_lowercase()))
+            }
+            Self::GamepadAxis(a) => format!(
+                "Pad {}",
+                match a {
+                    GamepadAxisKind::LeftX => "left stick across",
+                    GamepadAxisKind::LeftY => "left stick up-down",
+                    GamepadAxisKind::RightX => "right stick across",
+                    GamepadAxisKind::RightY => "right stick up-down",
+                    GamepadAxisKind::TriggerLeft => "left trigger",
+                    GamepadAxisKind::TriggerRight => "right trigger",
+                }
+            ),
+            Self::GamepadButton(b) => format!(
+                "Pad {}",
+                match b {
+                    GamepadButtonKind::A => "A",
+                    GamepadButtonKind::B => "B",
+                    GamepadButtonKind::X => "X",
+                    GamepadButtonKind::Y => "Y",
+                    GamepadButtonKind::LeftShoulder => "LB",
+                    GamepadButtonKind::RightShoulder => "RB",
+                    GamepadButtonKind::DPadUp => "up",
+                    GamepadButtonKind::DPadDown => "down",
+                    GamepadButtonKind::DPadLeft => "left",
+                    GamepadButtonKind::DPadRight => "right",
+                    GamepadButtonKind::Start => "Start",
+                    GamepadButtonKind::Back => "Back",
+                    GamepadButtonKind::LeftStick => "left stick press",
+                    GamepadButtonKind::RightStick => "right stick press",
+                }
+            ),
         }
     }
 }
 
-fn short_dev(name: &str) -> String {
-    let trimmed = name.trim();
-    if trimmed.len() <= 8 {
-        trimmed.to_ascii_uppercase()
-    } else {
-        trimmed[..8].to_ascii_uppercase()
+/// A key name as printed on a keyboard: `LShift` is `L Shift`, `Equals` is
+/// `=`, `Kp4` is `Num 4`.
+fn spaced(key: &str) -> String {
+    let symbol = match key {
+        "Equals" => "=",
+        "Minus" => "-",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "Apostrophe" => "'",
+        "Grave" => "`",
+        "LeftBracket" => "[",
+        "RightBracket" => "]",
+        "Return" => "Enter",
+        "Escape" => "Esc",
+        _ => "",
+    };
+    if !symbol.is_empty() {
+        return symbol.to_owned();
     }
+    if let Some(rest) = key.strip_prefix("Kp") {
+        return format!("Num {rest}");
+    }
+    for side in ["L", "R"] {
+        if let Some(rest) = key.strip_prefix(side)
+            && ["Shift", "Ctrl", "Alt", "Gui"].contains(&rest)
+        {
+            return format!("{side} {rest}");
+        }
+    }
+    key.to_owned()
 }
 
 /// Bindings and calibration for one continuous [`AxisAction`].
@@ -181,32 +239,6 @@ pub struct AxisBinding {
     pub analog: Vec<BindingSource>,
     /// Dead zone, saturation, response curve and inversion.
     pub calibration: AxisCalibration,
-}
-
-impl AxisBinding {
-    /// Compact summary of all bound sources for the rebinding menu.
-    pub fn summary(&self) -> String {
-        let mut parts = Vec::new();
-        if !self.digital_neg.is_empty() || !self.digital_pos.is_empty() {
-            let neg = self
-                .digital_neg
-                .first()
-                .map_or_else(|| "-".to_owned(), BindingSource::display_label);
-            let pos = self
-                .digital_pos
-                .first()
-                .map_or_else(|| "-".to_owned(), BindingSource::display_label);
-            parts.push(format!("{neg}/{pos}"));
-        }
-        for a in &self.analog {
-            parts.push(a.display_label());
-        }
-        if parts.is_empty() {
-            "UNBOUND".to_owned()
-        } else {
-            parts.join(" | ")
-        }
-    }
 }
 
 /// Full rebindable input configuration stored in the user's config folder.
@@ -619,19 +651,6 @@ impl InputConfig {
     pub fn clear_button(&mut self, action: ButtonAction) {
         if let Some(list) = self.buttons.get_mut(&action) {
             list.clear();
-        }
-    }
-
-    /// Returns a compact label for a button action's bindings.
-    pub fn button_summary(&self, action: ButtonAction) -> String {
-        match self.buttons.get(&action) {
-            Some(list) if !list.is_empty() => list
-                .iter()
-                .take(3)
-                .map(BindingSource::display_label)
-                .collect::<Vec<_>>()
-                .join(" | "),
-            _ => "UNBOUND".to_owned(),
         }
     }
 

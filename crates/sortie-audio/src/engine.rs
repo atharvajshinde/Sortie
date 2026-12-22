@@ -105,6 +105,30 @@ impl OneShotVoice {
     }
 }
 
+/// Volume of each group of sounds, 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioLevels {
+    /// Everything, including music.
+    pub master: f32,
+    /// Engine and airflow.
+    pub engine: f32,
+    /// Gun, missiles, flares and explosions.
+    pub weapons: f32,
+    /// Cockpit warnings and the missile seeker tone.
+    pub warnings: f32,
+}
+
+impl Default for AudioLevels {
+    fn default() -> Self {
+        Self {
+            master: 1.0,
+            engine: 1.0,
+            weapons: 1.0,
+            warnings: 1.0,
+        }
+    }
+}
+
 const MAX_ONE_SHOTS: usize = 16;
 
 /// Lock-guarded real-time stereo audio mixer running inside the SDL2 audio callback.
@@ -122,6 +146,7 @@ pub struct FighterMixer {
     one_shots: Vec<OneShotVoice>,
     warning_cooldown_s: f32,
     music: MusicVoice,
+    levels: AudioLevels,
 }
 
 impl std::fmt::Debug for FighterMixer {
@@ -151,6 +176,7 @@ impl FighterMixer {
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
             warning_cooldown_s: 0.0,
             music: MusicVoice::default(),
+            levels: AudioLevels::default(),
         }
     }
 
@@ -180,38 +206,47 @@ impl FighterMixer {
 
         // 1. M61A1 Vulcan rotary cannon.
         self.vulcan.target_gain = if input.firing_gun {
-            0.78 * ext_scale
+            0.78 * ext_scale * self.levels.weapons
         } else {
             0.0
         };
 
         // 2. AIM-9 seeker growl / lock tone.
         self.growl.target_gain = if input.seeker_mode == SeekerAudioMode::Growl {
-            0.28
+            0.28 * self.levels.warnings
         } else {
             0.0
         };
         self.lock_tone.target_gain = if input.seeker_mode == SeekerAudioMode::Lock {
-            0.38
+            0.38 * self.levels.warnings
         } else {
             0.0
         };
 
         // 3. One-shot combat events.
         if input.trigger_missile {
-            self.spawn_one_shot(self.missile_sfx.clone(), 0.72 * ext_scale);
+            self.spawn_one_shot(
+                self.missile_sfx.clone(),
+                0.72 * ext_scale * self.levels.weapons,
+            );
         }
         if input.trigger_flare {
-            self.spawn_one_shot(self.flare_sfx.clone(), 0.50 * ext_scale);
+            self.spawn_one_shot(
+                self.flare_sfx.clone(),
+                0.50 * ext_scale * self.levels.weapons,
+            );
         }
         if input.trigger_explosion {
-            self.spawn_one_shot(self.explosion_sfx.clone(), 0.85 * ext_scale);
+            self.spawn_one_shot(
+                self.explosion_sfx.clone(),
+                0.85 * ext_scale * self.levels.weapons,
+            );
         }
 
         // 4. Periodic cockpit warning beep.
         self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
         if input.warning_active && self.warning_cooldown_s <= 0.0 {
-            self.spawn_one_shot(self.warning_sfx.clone(), 0.35);
+            self.spawn_one_shot(self.warning_sfx.clone(), 0.35 * self.levels.warnings);
             self.warning_cooldown_s = 0.75;
         }
     }
@@ -233,7 +268,7 @@ impl FighterMixer {
         let smooth_alpha = (1.0 - (-1.0 / (0.020 * self.out_rate)).exp()) as f32;
         let ch = self.channels;
         for frame in out.chunks_mut(ch) {
-            let jet = self.jet.next_frame();
+            let jet = self.jet.next_frame().map(|s| s * self.levels.engine);
             let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
                 + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
@@ -251,10 +286,12 @@ impl FighterMixer {
             // Weapons and tones are mono; the jet and music are stereo.
             let music = self.music.next_frame(self.out_rate, smooth_alpha);
             if let [mono] = frame {
-                *mono = limit(sum + 0.5 * (jet[0] + jet[1] + music[0] + music[1]));
+                *mono = limit(
+                    self.levels.master * (sum + 0.5 * (jet[0] + jet[1] + music[0] + music[1])),
+                );
             } else {
                 for (c, sample) in frame.iter_mut().enumerate() {
-                    *sample = limit(sum + jet[c % 2] + music[c % 2]);
+                    *sample = limit(self.levels.master * (sum + jet[c % 2] + music[c % 2]));
                 }
             }
         }
@@ -342,6 +379,13 @@ impl AudioEngine {
         };
         let mut guard = dev.lock();
         guard.apply_frame(input, dt_s);
+    }
+
+    /// Sets the volume of each group of sounds.
+    pub fn set_levels(&mut self, levels: AudioLevels) {
+        if let Some(dev) = &mut self.device {
+            dev.lock().levels = levels;
+        }
     }
 
     /// Replaces the music track, starting at its beginning; `None` unloads it.

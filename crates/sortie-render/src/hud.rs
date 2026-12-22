@@ -159,6 +159,58 @@ pub struct HudState {
     pub steerpoint: Option<HudSteerpoint>,
     /// AIM-9 seeker and DLZ cue.
     pub aim9: HudAim9Cue,
+    /// Units for figures.
+    pub units: HudUnits,
+    /// Symbol brightness, 0.4 to 1.
+    pub brightness: f32,
+    /// Dark status cards instead of light ones.
+    pub night_cards: bool,
+    /// Whether the corner says which key shows the flight keys.
+    pub show_hints: bool,
+}
+
+/// Units the HUD shows. Airspeed is in knots in both, as in every F-16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HudUnits {
+    /// Metres, kilometres, metres per second and kilograms.
+    #[default]
+    Metric,
+    /// Feet, nautical miles, feet per minute and pounds.
+    Aviation,
+}
+
+impl HudUnits {
+    /// Altitude figure and its unit.
+    fn altitude(self, m: f32) -> (f32, &'static str) {
+        match self {
+            Self::Metric => (m, "M"),
+            Self::Aviation => (m / 0.3048, "FT"),
+        }
+    }
+
+    /// Distance figure and its unit.
+    fn distance(self, m: f32) -> (f32, &'static str) {
+        match self {
+            Self::Metric => (m / 1000.0, "KM"),
+            Self::Aviation => (m / 1852.0, "NM"),
+        }
+    }
+
+    /// Climb rate in the unit pilots read: m/s, or ft/min to the nearest 100.
+    fn climb(self, mps: f32) -> f32 {
+        match self {
+            Self::Metric => mps,
+            Self::Aviation => (mps / 0.3048 * 60.0 / 100.0).round() * 100.0,
+        }
+    }
+
+    /// Fuel mass text.
+    fn fuel(self, kg: f32) -> String {
+        match self {
+            Self::Metric => format!("{kg:.0} kg"),
+            Self::Aviation => format!("{:.0} lb", kg / 0.453_592_37),
+        }
+    }
 }
 
 impl Default for HudState {
@@ -194,6 +246,10 @@ impl Default for HudState {
             target: None,
             steerpoint: None,
             aim9: HudAim9Cue::default(),
+            units: HudUnits::Metric,
+            brightness: 1.0,
+            night_cards: false,
+            show_hints: true,
         }
     }
 }
@@ -207,7 +263,7 @@ const HUD_FRIEND: Rgba8 = Rgba8([110, 200, 255, 240]);
 /// snow without the boxed look of a panel.
 const HUD_HALO: Rgba8 = Rgba8([0, 18, 8, 150]);
 
-/// HUD text: Roboto Mono, so figures keep their place as they change.
+/// HUD text: B612 Mono, so figures keep their place as they change.
 fn hud_text(o: &mut Overlay, x: f32, y: f32, size: f32, color: Rgba8, text: &str) -> f32 {
     o.text_halo(x, y, Face::Mono, size, color, HUD_HALO, 1.2, text)
 }
@@ -226,7 +282,7 @@ fn hud_text_centre(o: &mut Overlay, cx: f32, y: f32, size: f32, color: Rgba8, te
 
 /// Appends the fighter HUD to `overlay` for a `width` x `height` viewport.
 /// Green is HUD symbology; the systems readout and key help at the bottom
-/// corners use the neutral UI theme, because they are not part of the HUD.
+/// corners are printed cards, because they are not part of the HUD.
 pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let w = width as f32;
     let ht = height as f32;
@@ -243,12 +299,17 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 
     if !h.show_symbology {
         if h.crashed {
-            draw_crash_notice(overlay, w, ht, s);
+            overlay.set_opacity(1.0);
+            draw_crash_notice(overlay, w, ht, h.night_cards);
+            overlay.set_opacity(h.brightness);
         }
+        overlay.set_opacity(1.0);
         draw_systems_panel(overlay, w, ht, h);
-        draw_help_box(overlay, width, height, h.show_help);
+        draw_help_box(overlay, width, height, h);
         return;
     }
+
+    overlay.set_opacity(h.brightness);
 
     // 1. Boresight gun cross at screen centre.
     draw_gun_cross(overlay, cx, cy, 3.0 * s, 10.0 * s);
@@ -408,7 +469,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         box_y + (box_h - big * 1.17) * 0.5,
         big,
         HUD_GREEN,
-        &format!("{:.0}", h.altitude_m),
+        &format!("{:.0}", h.units.altitude(h.altitude_m).0),
     );
     hud_text(
         overlay,
@@ -416,7 +477,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         box_y + (box_h - small * 1.17) * 0.5,
         small,
         HUD_DIM,
-        "M",
+        h.units.altitude(0.0).1,
     );
     let low = h.agl_m < 120.0 && h.gear_deploy < 0.5;
     let mut y = box_y + box_h + 8.0 * s;
@@ -426,7 +487,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         y,
         body,
         if low { HUD_WARN } else { HUD_GREEN },
-        &format!("R {:.0}", h.agl_m),
+        &format!("R {:.0}", h.units.altitude(h.agl_m).0),
     );
     y += line;
     hud_text(
@@ -435,7 +496,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         y,
         body,
         HUD_GREEN,
-        &format!("VS {:+.0}", h.climb_mps),
+        &format!("VS {:+.0}", h.units.climb(h.climb_mps)),
     );
     y += line * 1.5;
     if let Some(tgt) = &h.target {
@@ -446,7 +507,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
             y,
             body,
             col,
-            &format!("RNG {:.1}", tgt.range_m / 1000.0),
+            &format!("RNG {:.1}", h.units.distance(tgt.range_m).0),
         );
         y += line;
         hud_text(
@@ -466,7 +527,11 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
             y,
             body,
             HUD_GREEN,
-            &format!("{:.1} KM", sp.distance_m / 1000.0),
+            &format!(
+                "{:.1} {}",
+                h.units.distance(sp.distance_m).0,
+                h.units.distance(0.0).1
+            ),
         );
     }
 
@@ -474,7 +539,9 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let warn = (22.0 * s).round();
     let wy = cy + 84.0 * s;
     if h.crashed {
-        draw_crash_notice(overlay, w, ht, s);
+        overlay.set_opacity(1.0);
+        draw_crash_notice(overlay, w, ht, h.night_cards);
+        overlay.set_opacity(h.brightness);
     } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
     } else if h.mode == HudMode::Aim9 && h.aim9.in_shoot_zone && h.aim9_count > 0 {
@@ -483,17 +550,18 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         hud_text_centre(overlay, cx, wy, warn, HUD_AB, "AOA LIMIT");
     }
 
-    // 9. External-view readouts in the neutral UI theme.
+    // 9. External-view cards, which are not part of the HUD.
+    overlay.set_opacity(1.0);
     draw_systems_panel(overlay, w, ht, h);
-    draw_help_box(overlay, width, height, h.show_help);
+    draw_help_box(overlay, width, height, h);
 }
 
-fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, s: f32) {
+fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool) {
     draw_notice(
         overlay,
         w,
         ht,
-        s,
+        night,
         "Crashed",
         "Press R to restart airborne or T for the runway.",
     );
@@ -560,86 +628,106 @@ fn draw_heading_tape(overlay: &mut Overlay, cx: f32, y: f32, s: f32, h: &HudStat
     }
 }
 
-/// Bottom-left systems readout for external views: aircraft and view, a
-/// throttle bar with the afterburner range, fuel, gear and airbrake.
+/// One cell of the status strip.
+struct StatusCell {
+    label: &'static str,
+    value: String,
+    caution: bool,
+}
+
+/// Bottom-left status strip for external views: a printed card with one cell
+/// per system, and the throttle lever as a scale bar along its top edge.
 fn draw_systems_panel(overlay: &mut Overlay, w: f32, ht: f32, h: &HudState) {
-    use crate::ui::colors;
-    let m = crate::ui::UiMetrics::new(w as u32, ht as u32);
-    let u = m.unit;
-    let pw = (64.0 * u).round();
-    let line = (m.small * 1.5).round();
-    let ph = (4.0 * u + line * 3.0 + 3.0 * u).round();
-    let (px, py) = ((6.0 * u).round(), (ht - 6.0 * u - ph).round());
-    overlay.rect(px, py, pw, ph, colors::PANEL);
-    overlay.rect_outline(px, py, pw, ph, 1.0, colors::BORDER);
-    let x = px + 4.0 * u;
-    let inner = pw - 8.0 * u;
-    let mut y = py + 2.0 * u;
-    let view = format!(
-        "F-16C · {} · {}",
-        title_case(h.camera_label),
-        if h.fbw_normal {
-            "FLCS normal"
-        } else {
-            "FLCS direct"
-        }
-    );
-    overlay.text(x, y, Face::UiMedium, m.small, colors::TEXT, &view);
-    y += line;
-    // Throttle: 0..75% is military power, above that the afterburner.
+    use crate::ui::{Painter, Rect};
+    let mut p = Painter::new(overlay, w as u32, ht as u32, h.night_cards);
+    let (m, t, u) = (p.m, p.t, p.m.unit);
     let ab = h.afterburner > 0.05;
-    let label = if ab {
-        format!(
-            "Throttle {:.0}%  AB {:.0}%",
-            h.throttle * 100.0,
-            h.afterburner * 100.0
-        )
-    } else {
-        format!("Throttle {:.0}%", h.throttle * 100.0)
-    };
-    overlay.text(x, y, Face::Ui, m.small, colors::TEXT_DIM, &label);
-    // Dry range, then five afterburner segments that light as reheat builds.
-    // The marker is the lever; the segments follow the engine.
-    let bar_y = (y + line - 1.0 * u).round();
-    let bar_h = (1.2 * u).round().max(4.0);
-    let dry_w = (inner * 0.75).round() - 2.0;
-    let lever = h.throttle.clamp(0.0, 1.0);
-    overlay.rect(x, bar_y, dry_w, bar_h, colors::BORDER);
-    let dry = (lever / 0.75).min(1.0);
-    overlay.rect(x, bar_y, dry_w * dry, bar_h, colors::TEXT_DIM);
-    let seg = (inner - dry_w - 2.0) / 5.0;
-    for i in 0..5_u8 {
-        let sx = x + dry_w + 2.0 + seg * f32::from(i);
-        overlay.rect(sx, bar_y, seg - 1.0, bar_h, colors::BORDER);
-        let fill = (h.afterburner * 5.0 - f32::from(i)).clamp(0.0, 1.0);
-        let color = if i >= 3 {
-            colors::DANGER
-        } else {
-            colors::CAUTION
-        };
-        overlay.rect(sx, bar_y, (seg - 1.0) * fill, bar_h, color);
-    }
-    overlay.rect(
-        (x + inner * lever - 1.0).round(),
-        bar_y - 2.0,
-        2.0,
-        bar_h + 4.0,
-        colors::TEXT,
-    );
-    y += line + 2.0 * u;
     let gear = if h.gear_deploy > 0.9 {
-        "down"
+        "Down"
     } else if h.gear_deploy < 0.1 {
-        "up"
+        "Up"
     } else {
-        "moving"
+        "Moving"
     };
-    let status = format!(
-        "Fuel {:.0} kg · Gear {gear} · Brake {:.0}%",
-        h.fuel_kg,
-        h.airbrake * 100.0
+    let cell = |label, value: String, caution| StatusCell {
+        label,
+        value,
+        caution,
+    };
+    let mut cells = vec![
+        cell("View", title_case(h.camera_label), false),
+        cell("Throttle", format!("{:3.0}%", h.throttle * 100.0), false),
+        cell(
+            "Burner",
+            if ab {
+                format!("{:3.0}%", h.afterburner * 100.0)
+            } else {
+                "Off".to_owned()
+            },
+            false,
+        ),
+        cell("Fuel", h.units.fuel(h.fuel_kg), h.fuel_kg < 480.0),
+        cell("Gear", gear.to_owned(), false),
+    ];
+    if h.airbrake > 0.02 {
+        cells.push(cell(
+            "Airbrake",
+            format!("{:.0}%", h.airbrake * 100.0),
+            false,
+        ));
+    }
+    if !h.fbw_normal {
+        cells.push(cell("FLCS", "Direct".to_owned(), true));
+    }
+
+    // Fixed cell widths, so the strip does not twitch as figures change.
+    let cell_w = (19.5 * u).round();
+    let bar_h = (1.5 * u).round();
+    let strip_h = (10.5 * u).round() + bar_h;
+    let r = Rect::new(
+        (5.0 * u).round(),
+        (ht - 5.0 * u - strip_h).round(),
+        cell_w * cells.len() as f32,
+        strip_h,
     );
-    overlay.text(x, y, Face::Ui, m.small, colors::TEXT_DIM, &status);
+    p.card(r);
+    // Dry thrust in ink up to 75% of the lever, afterburner in magenta.
+    let lever = h.throttle.clamp(0.0, 1.0);
+    let dry = r.w * lever.min(0.75);
+    p.overlay.rect(r.x, r.y, dry, bar_h, t.ink);
+    if lever > 0.75 {
+        p.overlay
+            .rect(r.x + dry, r.y, r.w * (lever - 0.75), bar_h, t.accent);
+    }
+    let detent = (r.x + r.w * 0.75).round();
+    p.overlay.rect(detent, r.y, m.line, bar_h, t.ink);
+    p.ink_rule(r.x, r.y + bar_h, r.w);
+
+    let caption = (m.small * 0.85).round();
+    let top = r.y + bar_h;
+    for (i, c) in cells.iter().enumerate() {
+        let x = r.x + cell_w * i as f32;
+        if i > 0 {
+            p.overlay.rect(x, top, m.line, r.h - bar_h - m.line, t.rule);
+        }
+        let ix = x + 2.0 * u;
+        let iw = cell_w - 2.5 * u;
+        p.label(
+            Rect::new(ix, top + u, iw, 4.0 * u),
+            Face::Ui,
+            caption,
+            t.dim,
+            c.label,
+        );
+        let color = if c.caution { t.caution } else { t.ink };
+        p.label(
+            Rect::new(ix, top + 5.0 * u, iw, 4.5 * u),
+            Face::UiMedium,
+            m.small,
+            color,
+            &c.value,
+        );
+    }
 }
 
 /// `"CHASE"` -> `"Chase"`, for camera labels written in capitals.
@@ -655,34 +743,39 @@ fn title_case(label: &str) -> String {
     out
 }
 
-/// A centred notice in the UI theme (e.g. after a crash).
-fn draw_notice(overlay: &mut Overlay, w: f32, ht: f32, _s: f32, title: &str, detail: &str) {
-    use crate::ui::colors;
-    let m = crate::ui::UiMetrics::new(w as u32, ht as u32);
-    let u = m.unit;
-    let tw = overlay
+/// A centred notice card (after a crash).
+fn draw_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool, title: &str, detail: &str) {
+    use crate::ui::{Painter, Rect};
+    let mut p = Painter::new(overlay, w as u32, ht as u32, night);
+    let (m, t, u) = (p.m, p.t, p.m.unit);
+    let tw = p
+        .overlay
         .text_width(Face::Ui, m.body, detail)
-        .max(overlay.text_width(Face::UiMedium, m.heading, title));
-    let pw = (tw + 12.0 * u).round();
-    let ph = (m.heading * 1.4 + m.body * 1.5 + 6.0 * u).round();
-    let (px, py) = (((w - pw) * 0.5).round(), (ht * 0.5 + 24.0 * u).round());
-    overlay.rect(px, py, pw, ph, colors::PANEL);
-    overlay.rect_outline(px, py, pw, ph, 1.0, colors::BORDER);
-    overlay.rect(px, py, (0.75 * u).max(3.0), ph, colors::DANGER);
-    overlay.text(
-        px + 6.0 * u,
-        py + 3.0 * u,
+        .max(p.overlay.text_width(Face::UiMedium, m.heading, title))
+        .ceil()
+        + 1.0;
+    let (head, line) = ((m.heading * 1.5).round(), (m.body * 1.5).round());
+    let pw = tw + 8.0 * u;
+    let r = Rect::new(
+        ((w - pw) * 0.5).round(),
+        (ht * 0.5 + 24.0 * u).round(),
+        pw,
+        head + line + 5.0 * u,
+    );
+    p.card(r);
+    let x = r.x + 4.0 * u;
+    p.label(
+        Rect::new(x, r.y + 2.5 * u, tw, head),
         Face::UiMedium,
         m.heading,
-        colors::TEXT,
+        t.ink,
         title,
     );
-    overlay.text(
-        px + 6.0 * u,
-        py + 3.0 * u + m.heading * 1.4,
+    p.label(
+        Rect::new(x, r.y + 2.5 * u + head, tw, line),
         Face::Ui,
         m.body,
-        colors::TEXT_DIM,
+        t.dim,
         detail,
     );
 }
@@ -712,6 +805,8 @@ pub fn draw_cockpit_hud(
     let cy = boresight_screen_xy[1];
     let px_per_rad = (height as f32 * 0.5) / (h.vertical_fov_rad * 0.5).tan().max(0.1);
     let inside = |x: f32, y: f32| x >= lx0 && x <= lx1 && y >= ly0 && y <= ly1;
+
+    overlay.set_opacity(h.brightness);
 
     // 1. Boresight gun cross.
     if inside(cx, cy) {
@@ -783,7 +878,10 @@ pub fn draw_cockpit_hud(
         mid_y - t * 0.6,
         t,
         HUD_GREEN,
-        &format!("{:.0}", h.altitude_m.clamp(0.0, 99_999.0)),
+        &format!(
+            "{:.0}",
+            h.units.altitude(h.altitude_m).0.clamp(0.0, 99_999.0)
+        ),
     );
     let mode_tag = match h.mode {
         HudMode::Nav => "NAV".to_owned(),
@@ -819,7 +917,7 @@ pub fn draw_cockpit_hud(
         hud_text_centre(overlay, mid_x, bottom - lh, t, HUD_AB, "SHOOT");
     }
 
-    draw_help_box(overlay, width, height, h.show_help);
+    draw_help_box(overlay, width, height, h);
 }
 
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {
@@ -889,7 +987,10 @@ fn draw_mode_symbology(
         let col = if tgt.friendly { HUD_FRIEND } else { HUD_GREEN };
         if tgt.in_front && inside(tx, ty) {
             draw_box_outline(overlay, tx, ty, 14.0, 2.0, col);
-            let rng_txt = format!("{:.1}K", tgt.range_m / 1000.0);
+            let rng_txt = {
+                let (d, unit) = h.units.distance(tgt.range_m);
+                format!("{d:.1}{}", &unit[..1])
+            };
             if inside(tx + 16.0, ty - 4.0) {
                 hud_text(
                     overlay,
@@ -1046,22 +1147,31 @@ fn draw_reticle_ring(overlay: &mut Overlay, cx: f32, cy: f32, r: f32, color: Rgb
     overlay.circle(cx, cy, r, 2.0, color);
 }
 
-/// Bottom-right flight key help (toggle with H), drawn as theme key caps.
-/// When hidden, a single key cap says how to show it.
-fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, expanded: bool) {
-    use crate::ui::{Painter, Rect, colors};
-    let mut p = Painter::new(overlay, width, height);
+/// Bottom-right flight key card (toggle with H). When hidden, a small card
+/// says how to show it, unless the player turned hints off.
+fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    use crate::ui::{Painter, Rect};
+    let mut p = Painter::new(overlay, width, height, h.night_cards);
     let u = p.m.unit;
-    if !expanded {
-        let hint = [("H".to_owned(), "Flight keys".to_owned())];
-        let w = p.overlay.text_width(Face::Ui, p.m.small, "Flight keys") + 12.0 * u;
-        let h = (p.m.small * 1.55).round();
-        p.key_hints(
-            width as f32 - 6.0 * u - w,
-            height as f32 - 6.0 * u - h,
-            w,
-            &hint,
-        );
+    let line_h = (p.m.small * 1.6).round();
+    let place = |pw: f32, ph: f32| {
+        Rect::new(
+            (width as f32 - 5.0 * u - pw).round(),
+            (height as f32 - 5.0 * u - ph).round(),
+            pw.round(),
+            ph.round(),
+        )
+    };
+    if !h.show_help {
+        if h.show_hints {
+            let hint = [("H".to_owned(), "Flight keys".to_owned())];
+            let tw = p.overlay.text_width(Face::UiMedium, p.m.small, "H")
+                + p.overlay.text_width(Face::Ui, p.m.small, "Flight keys")
+                + 1.5 * u;
+            let r = place(tw + 5.0 * u, line_h + 2.0 * u);
+            p.card(r);
+            p.key_hints(r.x + 2.5 * u, r.y + u, tw + 2.0, &hint);
+        }
         return;
     }
     let hints: Vec<(String, String)> = [
@@ -1087,16 +1197,27 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, expanded: bool)
     .iter()
     .map(|(k, a)| ((*k).to_owned(), (*a).to_owned()))
     .collect();
-    let pw = (86.0 * u).round();
-    let ph = (5.0 * ((p.m.small * 1.55).round() + 2.0 * u) + 5.0 * u).round();
-    let r = Rect::new(
-        width as f32 - 6.0 * u - pw,
-        height as f32 - 6.0 * u - ph,
-        pw,
-        ph,
-    );
-    p.overlay.rect(r.x, r.y, r.w, r.h, colors::PANEL);
-    p.overlay
-        .rect_outline(r.x, r.y, r.w, r.h, 1.0, colors::BORDER);
-    p.key_hints(r.x + 4.0 * u, r.y + 3.0 * u, r.w - 8.0 * u, &hints);
+    let rows = hints.len().div_ceil(2);
+    let col = 40.0 * u;
+    let r = place(2.0 * col + 5.0 * u, rows as f32 * line_h + 4.0 * u);
+    p.card(r);
+    for (i, hint) in hints.iter().enumerate() {
+        let x = r.x + 3.0 * u + (i / rows) as f32 * col;
+        let y = r.y + 2.0 * u + (i % rows) as f32 * line_h;
+        p.key_hints(x, y, col, std::slice::from_ref(hint));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HudUnits;
+
+    #[test]
+    fn aviation_units_convert() {
+        let a = HudUnits::Aviation;
+        assert!((a.altitude(304.8).0 - 1000.0).abs() < 0.01);
+        assert!((a.distance(18_520.0).0 - 10.0).abs() < 1e-3);
+        assert_eq!(a.climb(10.0), 2000.0);
+        assert_eq!(a.fuel(1000.0), "2205 lb");
+    }
 }

@@ -117,6 +117,10 @@ impl Renderer {
         terrain: &Terrain,
         tier: QualityTier,
     ) -> Result<(), RenderError> {
+        // Free the previous map first: two would not fit the memory budget.
+        self.terrain_gpu = None;
+        self.clouds = None;
+        self.scenery = None;
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
         self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
@@ -288,7 +292,25 @@ impl Renderer {
         self.profiler.begin_gpu_frame();
         let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
         self.gl.set_viewport(Viewport::full(rw, rh))?;
-        self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
+        if let Some(studio) = &scene.studio {
+            let c = studio.paper.0.map(|v| f32::from(v) / 255.0);
+            self.gl.clear_frame([c[0], c[1], c[2], 1.0]);
+            self.overlay.clear();
+            let (w, h) = (width as f32, height as f32);
+            for [a, b] in &studio.lines {
+                self.overlay.line(
+                    a[0] * w,
+                    a[1] * h,
+                    b[0] * w,
+                    b[1] * h,
+                    (h / 900.0).max(1.0),
+                    studio.ink,
+                );
+            }
+            self.overlay.draw(&self.gl, width, height)?;
+        } else {
+            self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
+        }
 
         let view_proj = view_projection(&scene.view);
         let cockpit_light = CockpitLight {
@@ -358,13 +380,15 @@ impl Renderer {
                 .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
         }
 
-        self.sky.draw(
-            &self.gl,
-            &scene.view,
-            &scene.palette,
-            plain_albedo,
-            plain_y_m,
-        )?;
+        if scene.studio.is_none() {
+            self.sky.draw(
+                &self.gl,
+                &scene.view,
+                &scene.palette,
+                plain_albedo,
+                plain_y_m,
+            )?;
+        }
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
         {

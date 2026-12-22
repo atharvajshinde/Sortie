@@ -4,7 +4,7 @@
 //! window and context and wraps the context in a [`Gl`].
 
 use sdl2::VideoSubsystem;
-use sdl2::video::{GLContext, GLProfile, SwapInterval, Window};
+use sdl2::video::{FullscreenType, GLContext, GLProfile, SwapInterval, Window};
 
 use crate::context::Gl;
 
@@ -153,6 +153,20 @@ impl GlWindow {
     /// high-DPI displays).
     pub fn drawable_size(&self) -> (u32, u32) {
         self.window.drawable_size()
+    }
+
+    /// Switches between a window and borderless fullscreen.
+    pub fn set_fullscreen(&mut self, on: bool) -> Result<(), String> {
+        self.window.set_fullscreen(if on {
+            FullscreenType::Desktop
+        } else {
+            FullscreenType::Off
+        })
+    }
+
+    /// Turns waiting for the display's refresh on or off.
+    pub fn set_vsync(&self, vsync: bool) {
+        apply_vsync(self.window.subsystem(), vsync);
     }
 
     /// Presents the back buffer.

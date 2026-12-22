@@ -1,108 +1,158 @@
-//! Generic batched screen-space UI panels (menus, controls rebinding, mission
-//! objectives, and debrief screens), rendered into the existing [`Overlay`].
+//! What the menus and in-flight cards show, as plain data. The app fills
+//! these in; [`crate::ui`] lays them out and draws them into the shared
+//! [`Overlay`] batch.
 
 use crate::overlay::Overlay;
 
-/// How a panel is laid out by the theme in `ui.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PanelKind {
-    /// A list of choices in a column at the left, with the focused row's
-    /// `value` shown as its description (start and pause menus).
-    #[default]
-    Menu,
-    /// A centred two-column table of settings (controls).
-    Table,
-    /// A centred report: the first `info_rows` rows are read-only
-    /// `label: value` lines, the rest are action buttons (debrief).
-    Report {
-        /// Number of read-only rows before the actions.
-        info_rows: usize,
+/// One line of a menu page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiItem {
+    /// Small label over a group of rows. Not selectable.
+    Heading(String),
+    /// A read-only `label  value` line.
+    Fact {
+        label: String,
+        value: String,
+        caution: bool,
     },
+    /// A read-only paragraph, wrapped to the card.
+    Text(String),
+    /// Opens another page.
+    Link { label: String, detail: String },
+    /// A value changed with left and right.
+    Choice { label: String, value: String },
+    /// A number on a track. `permille` is the position, 0 to 1000.
+    Slider {
+        label: String,
+        value: String,
+        permille: u16,
+    },
+    /// An input binding; `waiting` while listening for a new one.
+    Binding {
+        label: String,
+        value: String,
+        waiting: bool,
+    },
+    /// Does something at once. The page's main action is `primary`.
+    Action { label: String, primary: bool },
 }
 
-/// A value shown as a slider next to a table row.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct UiSlider {
-    /// Text after the slider, e.g. `"6%"`.
-    pub text: String,
-    /// Position along the track in thousandths (0..=1000).
-    pub permille: u16,
-}
+impl UiItem {
+    /// Whether the cursor can rest on this item.
+    pub fn selectable(&self) -> bool {
+        !matches!(self, Self::Heading(_) | Self::Fact { .. } | Self::Text(_))
+    }
 
-impl UiSlider {
-    /// Position along the track, 0..=1.
-    pub fn fraction(&self) -> f32 {
-        (f32::from(self.permille) / 1000.0).clamp(0.0, 1.0)
+    /// A link with no detail text.
+    pub fn link(label: impl Into<String>) -> Self {
+        Self::Link {
+            label: label.into(),
+            detail: String::new(),
+        }
+    }
+
+    /// A read-only line.
+    pub fn fact(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Fact {
+            label: label.into(),
+            value: value.into(),
+            caution: false,
+        }
     }
 }
 
-/// One selectable or informational row inside a centered modal panel.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct UiRow {
-    /// Left column label (e.g. action name or menu item).
-    pub label: String,
-    /// Right column value (e.g. bound key or calibration summary).
-    pub value: String,
-    /// Highlighted as currently selected.
-    pub selected: bool,
-    /// Highlighted in amber (e.g. listening for a key press or warning).
-    pub accent: bool,
-    /// Optional slider drawn after the value (tables only).
-    pub slider: Option<UiSlider>,
+/// Where a page's card sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Place {
+    /// Narrow card down the left edge; the scene shows beside it.
+    #[default]
+    Left,
+    /// Wide card at the left, for forms.
+    Wide,
+    /// Card in the middle of the screen, sized to its content.
+    Centre,
 }
 
-/// Centered modal panel (start menu, pause menu, controls rebinding, debrief).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct UiPanel {
-    /// Panel title.
+/// One menu page.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UiPage {
+    /// Names of the pages above this one, outermost first.
+    pub path: Vec<String>,
     pub title: String,
-    /// Optional subtitle / device status line.
-    pub subtitle: String,
-    /// Rows to render in the main list.
-    pub rows: Vec<UiRow>,
-    /// Footer help line(s).
-    pub footer: Vec<String>,
-    /// Whether to dim the background scene behind the panel.
-    pub dim_background: bool,
-    /// Layout used by the theme.
-    pub kind: PanelKind,
-    /// Tabbed sections for tables: `(first row index, name)`, in order.
-    pub sections: Vec<(usize, String)>,
+    /// Short text at the right of the title.
+    pub tag: String,
+    pub items: Vec<UiItem>,
+    /// Index into `items` that the cursor is on. On a page with nothing to
+    /// select it is the line kept in view.
+    pub focus: usize,
+    /// Explains the focused item.
+    pub help: String,
+    /// `(key, action)` pairs along the bottom.
+    pub keys: Vec<(String, String)>,
+    pub place: Place,
+    /// Darken the scene behind the card.
+    pub dim: bool,
 }
 
-/// Top-left / top-center transient status banner (mission objectives, radio callouts).
+/// A label or line pinned to a drawing, in fractions of the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SheetMark {
+    /// Thin line, for dimension and extension lines.
+    Line([f32; 2], [f32; 2]),
+    /// Dimension text centred on a point, on a patch of paper.
+    Label([f32; 2], String),
+}
+
+/// The drawing sheet around the jet preview.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sheet {
+    pub marks: Vec<SheetMark>,
+    /// Title block at the bottom right: `(label, value)` cells.
+    pub title_block: Vec<(String, String)>,
+}
+
+/// In-flight objective card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiBanner {
-    /// Header text (e.g. mission name).
+    /// The objective.
     pub header: String,
-    /// Objective / status lines.
+    /// Hints below it.
     pub lines: Vec<String>,
-    /// Accent color for urgent callout.
+    /// The mission has ended or needs attention.
     pub accent: bool,
 }
 
-/// Complete screen-space UI overlay snapshot for one frame.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Everything drawn over the scene for one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiOverlay {
-    /// Optional centered modal menu/dialog.
-    pub panel: Option<UiPanel>,
-    /// Optional non-blocking objective / message banner.
+    /// Dark cards instead of light ones.
+    pub night: bool,
+    pub sheet: Option<Sheet>,
+    pub page: Option<UiPage>,
+    /// Current mission objective.
     pub banner: Option<UiBanner>,
-    /// Optional one-line notice at the top right (e.g. the music track).
+    /// One-line notice at the top right (e.g. the music track).
     pub toast: Option<String>,
+    /// Frame rate, when the player asked to see it.
+    pub fps: Option<u32>,
 }
 
-/// Draws `ui` into `overlay` in the same batched draw call as HUD/profiler,
-/// using the theme and widgets in [`crate::ui`].
+/// Queues `ui` into the shared overlay batch.
 pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
-    let mut painter = crate::ui::Painter::new(overlay, width, height);
+    let mut p = crate::ui::Painter::new(overlay, width, height, ui.night);
+    if let Some(sheet) = &ui.sheet {
+        crate::ui::draw_sheet(&mut p, width, height, sheet);
+    }
     if let Some(banner) = &ui.banner {
-        crate::ui::draw_banner(&mut painter, width, banner);
+        crate::ui::draw_banner(&mut p, banner);
     }
     if let Some(toast) = &ui.toast {
-        crate::ui::draw_toast(&mut painter, width, toast);
+        crate::ui::draw_toast(&mut p, width, toast);
     }
-    if let Some(panel) = &ui.panel {
-        crate::ui::draw_panel(&mut painter, width, height, panel);
+    if let Some(page) = &ui.page {
+        crate::ui::draw_page(&mut p, width, height, page);
+    }
+    if let Some(fps) = ui.fps {
+        crate::ui::draw_fps(&mut p, width, height, fps);
     }
 }

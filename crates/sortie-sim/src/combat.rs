@@ -22,6 +22,11 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
 };
 
+/// AIM-9M missiles aboard at the start of a flight.
+pub const START_AIM9: u8 = 2;
+/// Flares aboard at the start of a flight.
+pub const START_FLARES: u16 = 30;
+
 /// Entity id reserved for the player's aircraft.
 pub const PLAYER_ID: u32 = 1;
 
@@ -203,8 +208,8 @@ impl CombatWorld {
             state: player_state,
             prev_pose: player_pose,
             gun: GunState::new(&gun_spec, seed ^ 0xA11CE),
-            aim9_count: 2,
-            flares_left: 30,
+            aim9_count: START_AIM9,
+            flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
             ai: None,
@@ -259,8 +264,8 @@ impl CombatWorld {
             state,
             prev_pose: pose,
             gun: GunState::new(&self.gun_spec, seed),
-            aim9_count: 2,
-            flares_left: 30,
+            aim9_count: START_AIM9,
+            flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
             ai: Some(AiPilot::new(patrol_anchor_ned)),

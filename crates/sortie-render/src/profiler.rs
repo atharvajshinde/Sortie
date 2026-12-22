@@ -169,7 +169,7 @@ impl Profiler {
         if !self.visible {
             return;
         }
-        // 12 px Roboto Mono at 720p, growing with the viewport.
+        // 12 px B612 Mono at 720p, growing with the viewport.
         let size = (12.0 * viewport_height as f32 / 720.0).clamp(12.0, 28.0);
         let s = size / 12.0;
         let line_h = (size * 1.4).round();

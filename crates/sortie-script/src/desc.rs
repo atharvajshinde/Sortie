@@ -64,6 +64,8 @@ pub struct MissionDesc {
     pub id: String,
     /// Human-readable mission title.
     pub title: String,
+    /// Map it is flown on: a folder name in `data/terrain/`.
+    pub theatre: String,
     /// One-line mission briefing shown in the start menu.
     pub briefing: String,
     /// Lua script filename inside the mission folder (e.g. `"mission.lua"`).

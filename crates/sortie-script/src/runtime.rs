@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use glam::DVec3;
 use mlua::{Function, Lua, StdLib, Table};
-use sortie_sim::aircraft::{AircraftSpec, AircraftState};
+use sortie_sim::aircraft::{AircraftSpec, AircraftState, START_FUEL_FRACTION};
 use sortie_sim::combat::{CombatWorld, PLAYER_ID};
 use sortie_sim::frames;
 use sortie_terrain::Terrain;
@@ -166,10 +166,29 @@ impl MissionRuntime {
                     let fz = -hdg.cos();
                     let sx = af.center_x_m - fx * (af.length_m * 0.42);
                     let sz = af.center_z_m - fz * (af.length_m * 0.42);
-                    AircraftState::on_runway(&spec, sx, sz, af.elevation_m, hdg, 0.65)
+                    AircraftState::on_runway(
+                        &spec,
+                        sx,
+                        sz,
+                        af.elevation_m,
+                        hdg,
+                        START_FUEL_FRACTION,
+                    )
                 } else {
-                    let pos = frames::render_to_ned_pos(DVec3::new(11800.0, 2250.0, 10600.0));
-                    AircraftState::airborne(&spec, pos, 302f64.to_radians(), 230.0, 0.65, 0.78)
+                    let start = terrain.desc.free_flight;
+                    let pos = frames::render_to_ned_pos(DVec3::new(
+                        start.x_m,
+                        start.altitude_m,
+                        start.z_m,
+                    ));
+                    AircraftState::airborne(
+                        &spec,
+                        pos,
+                        start.heading_deg.to_radians(),
+                        start.speed_mps,
+                        START_FUEL_FRACTION,
+                        0.78,
+                    )
                 }
             }
             PlayerStart::Airborne {
@@ -180,7 +199,14 @@ impl MissionRuntime {
                 speed_mps,
             } => {
                 let pos = frames::render_to_ned_pos(DVec3::new(render_x_m, altitude_m, render_z_m));
-                AircraftState::airborne(&spec, pos, heading_deg.to_radians(), speed_mps, 0.65, 0.78)
+                AircraftState::airborne(
+                    &spec,
+                    pos,
+                    heading_deg.to_radians(),
+                    speed_mps,
+                    START_FUEL_FRACTION,
+                    0.78,
+                )
             }
         };
 
@@ -196,7 +222,7 @@ impl MissionRuntime {
                 pos_ned,
                 enemy.heading_deg.to_radians(),
                 enemy.speed_mps,
-                0.65,
+                START_FUEL_FRACTION,
                 0.80,
             );
             let id = world.spawn_ai(&enemy.callsign, enemy.friendly, st, pos_ned);
@@ -360,6 +386,7 @@ end
         let desc = MissionDesc {
             id: "sandbox".to_owned(),
             title: "Sandbox".to_owned(),
+            theatre: "sierra".to_owned(),
             briefing: String::new(),
             script_file: "sandbox.lua".to_owned(),
             seed: 1,

@@ -1,24 +1,26 @@
 //! Sortie: a modern jet combat flight simulator.
 //!
-//! Launches directly into playable F-16C Block 50 flight over the real-world
-//! Sierra Range (Owens Valley & Mt. Whitney) with 120 Hz 6-DOF + FLCS
-//! fly-by-wire physics, modern fighter HUD, Chase & Cockpit views, and
-//! keyboard/joystick controls. Pass `--scene sky|lit-mesh|terrain` for
+//! Opens the main menu; missions and free flight in the F-16C start from
+//! there, with 120 Hz 6-DOF and fly-by-wire physics. Pass `--scene sky|lit-mesh|terrain` for
 //! deterministic renderer verification & benchmark modes.
 
 #![forbid(unsafe_code)]
 
 mod app_loop;
+mod bench;
 mod cameras;
 mod cli;
 mod effects_sim;
+mod game;
+mod hangar;
 mod input;
-mod menu_backdrop;
+mod logbook;
+mod maps;
+mod menu;
 mod menu_pointer;
-mod menu_ui;
-mod music_ui;
-mod rebind_ui;
 mod session;
+mod settings;
+mod store;
 
 use std::process::ExitCode;
 

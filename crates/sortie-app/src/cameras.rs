@@ -530,6 +530,7 @@ impl FreeCamera {
             hud: None,
             effects: sortie_render::effects::EffectScene::default(),
             ui_overlay: None,
+            studio: None,
             time_s: 0.0,
         }
     }

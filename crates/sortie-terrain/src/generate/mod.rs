@@ -28,7 +28,9 @@ use glam::DVec2;
 
 pub use erosion::ErosionParams;
 
-use crate::desc::{ClassStyle, HeightfieldDesc, LandPalette, TerrainDesc};
+use crate::desc::{
+    ClassStyle, FreeFlightStart, HeightfieldDesc, LandPalette, SkyPreset, TerrainDesc,
+};
 use crate::error::TerrainError;
 use crate::heightfield::Heightfield;
 use crate::landuse::{LandUse, LandUseMap};
@@ -248,6 +250,14 @@ pub fn generate_vale(p: &ValeParams) -> Result<Generated, TerrainError> {
         base_level_m: p.base_level_m,
         edge_blend_m: p.edge_falloff_m,
         airfields: Vec::new(),
+        free_flight: FreeFlightStart {
+            x_m: 0.0,
+            altitude_m: 1200.0,
+            z_m: 8000.0,
+            heading_deg: 0.0,
+            speed_mps: 200.0,
+        },
+        sky: SkyPreset::Temperate,
         palette: temperate_summer_palette(),
     };
     Ok(Generated {

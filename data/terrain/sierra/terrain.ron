@@ -13,6 +13,14 @@ TerrainDesc(
     detail_file: Some("detail.png"),
     base_level_m: 1160.0,
     edge_blend_m: 2200.0,
+    free_flight: FreeFlightStart(
+        x_m: 11800.0,
+        altitude_m: 2250.0,
+        z_m: 10600.0,
+        heading_deg: 302.0,
+        speed_mps: 230.0,
+    ),
+    sky: HighDesert,
     airfields: [
         AirfieldDesc(
             name: "Sierra Range AFB (RWY 16/34)",

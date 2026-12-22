@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use glam::{DQuat, DVec3, Vec3};
+use glam::{DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
@@ -17,20 +17,20 @@ use sortie_script::{
     MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
 };
 use sortie_sim::SIM_DT_S;
-use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
+use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_sim::missile::SeekerTone;
 use sortie_sim::sensors::compute_gun_lead_ned;
-use sortie_terrain::Terrain;
+use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraRig, FreeCamera};
 use crate::effects_sim::CombatEffects;
 use crate::input::apply_flight_axes;
 
-/// Live playable F-16C flight and combat session over Sierra Range.
+/// Live playable F-16C flight and combat session.
 pub struct FlightSession {
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
@@ -56,12 +56,6 @@ pub struct FlightSession {
     pub mission: Option<MissionRuntime>,
     /// Index of the active mission in the discovered list (for restart).
     pub active_mission_idx: Option<usize>,
-    /// When set, the camera orbits the jet for the start-menu backdrop and
-    /// the HUD is hidden; the value is the orbit time in seconds.
-    pub menu_orbit_s: Option<f64>,
-    /// Extra roll of the jet drawn behind the start menu; the simulation
-    /// does not see it.
-    pub menu_dance_roll_rad: f64,
     mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
@@ -74,7 +68,7 @@ pub struct FlightSession {
 }
 
 impl FlightSession {
-    /// Creates a new flight session either airborne or on Sierra Range AFB RWY 34.
+    /// Creates a new flight session in the air or on the runway.
     pub fn new(
         spec: AircraftSpec,
         terrain: &Terrain,
@@ -85,7 +79,7 @@ impl FlightSession {
         let player_state = if start_on_runway {
             spawn_on_airfield(&spec, terrain)
         } else {
-            spawn_airborne_sierra(&spec)
+            spawn_airborne(&spec, terrain)
         };
         let inputs = ControlInputs {
             throttle: if start_on_runway { 0.0 } else { 0.78 },
@@ -115,8 +109,6 @@ impl FlightSession {
             eye_point_local,
             time_s: 0.0,
             wheels: HashMap::new(),
-            menu_orbit_s: None,
-            menu_dance_roll_rad: 0.0,
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_deploy_flare: false,
@@ -136,7 +128,7 @@ impl FlightSession {
             bandit_pos,
             302f64.to_radians(),
             215.0,
-            0.65,
+            START_FUEL_FRACTION,
             1.0,
         );
         let id = self
@@ -202,10 +194,10 @@ impl FlightSession {
     }
 
     /// Leaves any active Lua mission and returns to airborne free flight.
-    pub fn start_free_flight(&mut self) {
+    pub fn start_free_flight(&mut self, terrain: &Terrain) {
         self.mission = None;
         self.active_mission_idx = None;
-        self.reset_airborne();
+        self.reset_airborne(terrain);
     }
 
     /// Returns the active mission's latest update, if a Lua mission is running.
@@ -256,10 +248,10 @@ impl FlightSession {
         }
     }
 
-    /// Resets the session to the airborne Owens Valley spawn.
-    pub fn reset_airborne(&mut self) {
+    /// Resets the session to the map's airborne start.
+    pub fn reset_airborne(&mut self, terrain: &Terrain) {
         let spec = self.world.spec.clone();
-        let st = spawn_airborne_sierra(&spec);
+        let st = spawn_airborne(&spec, terrain);
         self.world = CombatWorld::new(spec, st, 0x5047_16C0);
         self.inputs = ControlInputs {
             throttle: 0.78,
@@ -272,7 +264,7 @@ impl FlightSession {
         self.snap_camera();
     }
 
-    /// Resets the session to Sierra Range AFB Runway 34.
+    /// Resets the session to the map's runway.
     pub fn reset_runway(&mut self, terrain: &Terrain) {
         let spec = self.world.spec.clone();
         let st = spawn_on_airfield(&spec, terrain);
@@ -447,10 +439,6 @@ impl FlightSession {
             &ground,
             dt_s,
         );
-        let pose = match self.menu_orbit_s {
-            Some(t) => crate::menu_backdrop::orbit_pose(jet_pos, jet_basis, t, &ground),
-            None => pose,
-        };
 
         let mission_wp = self.mission.as_ref().and_then(|rt| {
             let idx = rt.latest.active_waypoint?;
@@ -650,6 +638,7 @@ impl FlightSession {
             target: hud_target,
             steerpoint,
             aim9: aim9_cue,
+            ..HudState::default()
         };
 
         // Build complete WarningLamps & AvionicsState from real simulation state.
@@ -713,13 +702,9 @@ impl FlightSession {
                 if rel.length() > 35_000.0 {
                     continue;
                 }
-                let mut att = ac.state.att;
-                if ac.is_player && self.menu_orbit_s.is_some() {
-                    att *= DQuat::from_rotation_x(self.menu_dance_roll_rad);
-                }
                 list.push(AircraftInstance {
                     position_rel_m: rel,
-                    rotation: frames::sim_quat_to_render_gltf(att),
+                    rotation: frames::sim_quat_to_render_gltf(ac.state.att),
                     anim: to_render_anim(
                         &ac.state.animation_state(&self.world.spec),
                         self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
@@ -734,6 +719,7 @@ impl FlightSession {
 
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
+            sc.palette = sky_palette(terrain);
             sc.aircraft = collect_aircraft(sc.camera_pos_m, true);
             sc.effects = self
                 .effects
@@ -754,7 +740,7 @@ impl FlightSession {
                     sun_dir,
                 },
                 camera_pos_m: pose.pos_m,
-                palette: SkyPalette::SIERRA_MORNING,
+                palette: sky_palette(terrain),
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, false),
@@ -773,6 +759,7 @@ impl FlightSession {
                 hud: None,
                 effects,
                 ui_overlay: None,
+                studio: None,
                 time_s: self.time_s,
             }
         } else {
@@ -785,14 +772,15 @@ impl FlightSession {
                     sun_dir,
                 },
                 camera_pos_m: pose.pos_m,
-                palette: SkyPalette::SIERRA_MORNING,
+                palette: sky_palette(terrain),
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, true),
                 cockpit: None,
-                hud: self.menu_orbit_s.is_none().then_some(hud),
+                hud: Some(hud),
                 effects,
                 ui_overlay: None,
+                studio: None,
                 time_s: self.time_s,
             }
         }
@@ -886,10 +874,26 @@ pub fn project_world_to_uv(
     Some((u, v, z_cam > 0.0))
 }
 
-/// Spawns an F-16C airborne over Owens Valley heading toward Mt. Whitney.
-pub fn spawn_airborne_sierra(spec: &AircraftSpec) -> AircraftState {
-    let pos_ned = frames::render_to_ned_pos(DVec3::new(11800.0, 2250.0, 10600.0));
-    AircraftState::airborne(spec, pos_ned, 302f64.to_radians(), 230.0, 0.65, 0.78)
+/// Spawns an aircraft in the air at the map's free-flight start.
+pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
+    let start = terrain.desc.free_flight;
+    let pos_ned = frames::render_to_ned_pos(DVec3::new(start.x_m, start.altitude_m, start.z_m));
+    AircraftState::airborne(
+        spec,
+        pos_ned,
+        start.heading_deg.to_radians(),
+        start.speed_mps,
+        START_FUEL_FRACTION,
+        0.78,
+    )
+}
+
+/// The sky colours for a map.
+fn sky_palette(terrain: &Terrain) -> SkyPalette {
+    match terrain.desc.sky {
+        SkyPreset::Temperate => SkyPalette::TEMPERATE_MORNING,
+        SkyPreset::HighDesert => SkyPalette::SIERRA_MORNING,
+    }
 }
 
 /// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.
@@ -900,8 +904,15 @@ pub fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftStat
         let fz = -hdg.cos();
         let start_x = af.center_x_m - fx * (af.length_m * 0.42);
         let start_z = af.center_z_m - fz * (af.length_m * 0.42);
-        AircraftState::on_runway(spec, start_x, start_z, af.elevation_m, hdg, 0.65)
+        AircraftState::on_runway(
+            spec,
+            start_x,
+            start_z,
+            af.elevation_m,
+            hdg,
+            START_FUEL_FRACTION,
+        )
     } else {
-        spawn_airborne_sierra(spec)
+        spawn_airborne(spec, terrain)
     }
 }

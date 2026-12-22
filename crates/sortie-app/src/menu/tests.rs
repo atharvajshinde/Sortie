@@ -1,0 +1,394 @@
+use super::*;
+use std::path::Path;
+
+/// Everything the pages need, over the shipped data.
+struct Fixture {
+    settings: Settings,
+    config: InputConfig,
+    music: MusicPlayer,
+    audio: AudioEngine,
+    hangar: Hangar,
+    missions: Vec<MissionEntry>,
+    maps: Vec<MapInfo>,
+    logbook: Logbook,
+    spec: AircraftSpec,
+    snap: InputSnapshot,
+    flight: Option<FlightInfo>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let bundle = sortie_assets::load_external_bundle(
+            &data.join("aircraft/f16c"),
+            "f16c",
+            sortie_assets::AircraftAssetTier::Potato,
+        )
+        .expect("jet");
+        let empty = std::env::temp_dir().join("sortie-no-such-folder");
+        Self {
+            settings: Settings::default(),
+            config: InputConfig::default_profile(),
+            music: MusicPlayer::new(&empty, 1),
+            audio: AudioEngine::silent(),
+            hangar: Hangar::new(crate::hangar::ModelSize::measure(&bundle), 9.45),
+            missions: sortie_script::discover_missions(&data).expect("missions"),
+            maps: crate::maps::discover(&data),
+            logbook: Logbook::default(),
+            spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
+            snap: InputSnapshot::default(),
+            flight: None,
+        }
+    }
+
+    fn data(&mut self) -> MenuData<'_> {
+        MenuData {
+            settings: &mut self.settings,
+            config: &mut self.config,
+            music: &mut self.music,
+            audio: &mut self.audio,
+            hangar: &mut self.hangar,
+            missions: &self.missions,
+            maps: &self.maps,
+            logbook: &self.logbook,
+            spec: &self.spec,
+            devices: &[],
+            snap: &self.snap,
+            tier: QualityTier::Medium,
+            flight: self.flight.clone(),
+            persist: false,
+        }
+    }
+}
+
+fn press(menu: &mut Menu, f: &mut Fixture, key: Keycode) -> Option<Command> {
+    menu.key(key, &mut f.data())
+}
+
+/// Moves the cursor to the row with this label using only the Down key.
+fn go_to(menu: &mut Menu, f: &mut Fixture, label: &str) {
+    press(menu, f, Keycode::Home);
+    for _ in 0..200 {
+        let page = menu.build(&f.data()).expect("page");
+        let here = match &page.items[page.focus] {
+            UiItem::Link { label, .. }
+            | UiItem::Action { label, .. }
+            | UiItem::Choice { label, .. }
+            | UiItem::Slider { label, .. }
+            | UiItem::Binding { label, .. } => label.clone(),
+            _ => String::new(),
+        };
+        if here == label {
+            return;
+        }
+        press(menu, f, Keycode::Down);
+    }
+    panic!("no row called {label}");
+}
+
+/// Opens every link below the current page and comes back, with the keyboard
+/// alone. Returns the pages seen.
+fn walk(menu: &mut Menu, f: &mut Fixture, seen: &mut Vec<Page>) {
+    let here = menu.page().expect("open");
+    if seen.contains(&here) {
+        return;
+    }
+    seen.push(here);
+    let links: Vec<String> = menu
+        .build(&f.data())
+        .expect("page")
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            UiItem::Link { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+        .collect();
+    for label in links {
+        go_to(menu, f, &label);
+        assert_eq!(press(menu, f, Keycode::Return), None);
+        assert_ne!(menu.page(), Some(here), "{label} opened nothing");
+        walk(menu, f, seen);
+        let left = press(menu, f, Keycode::Escape);
+        assert_eq!((left, menu.page()), (None, Some(here)), "Esc from {label}");
+    }
+}
+
+#[test]
+fn every_page_is_reached_and_left_with_the_keyboard() {
+    let mut f = Fixture::new();
+    f.logbook.add(Entry {
+        title: "Free flight".to_owned(),
+        ..Entry::default()
+    });
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    let mut seen = Vec::new();
+    walk(&mut menu, &mut f, &mut seen);
+    for page in [
+        Page::FreeFlight,
+        Page::Briefing(0),
+        Page::HangarParts,
+        Page::LogEntry(0),
+        Page::Music,
+        Page::ControlsOther,
+        Page::CalibrationAxis(0),
+        Page::Credits,
+        Page::Quit,
+    ] {
+        assert!(seen.contains(&page), "{page:?} not reached");
+    }
+}
+
+#[test]
+fn no_page_is_more_than_three_levels_below_the_main_menu() {
+    let mut f = Fixture::new();
+    f.logbook.add(Entry::default());
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    fn depth(menu: &mut Menu, f: &mut Fixture) -> usize {
+        let mut deepest = menu.stack.len() - 1;
+        let page = pages::build(menu, menu.page().expect("open"), &f.data());
+        for r in page.rows {
+            if let Act::Open(p) = r.act {
+                menu.open(p);
+                deepest = deepest.max(depth(menu, f));
+                menu.stack.pop();
+            }
+        }
+        deepest
+    }
+    // Calibrating one axis is the only page a level further down.
+    assert_eq!(depth(&mut menu, &mut f), 4);
+    menu.show(Page::Fly);
+    assert!(depth(&mut menu, &mut f) <= 2, "flying must stay close");
+}
+
+#[test]
+fn the_cursor_is_remembered() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    go_to(&mut menu, &mut f, "Settings");
+    press(&mut menu, &mut f, Keycode::Return);
+    go_to(&mut menu, &mut f, "Controls");
+    press(&mut menu, &mut f, Keycode::Escape);
+    press(&mut menu, &mut f, Keycode::Return);
+    let page = menu.build(&f.data()).expect("page");
+    assert_eq!(page.items[page.focus], UiItem::link("Controls"));
+    assert_eq!(page.path, ["Sortie"]);
+}
+
+#[test]
+fn quitting_asks_first() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    assert_eq!(press(&mut menu, &mut f, Keycode::Escape), None);
+    assert_eq!(menu.page(), Some(Page::Quit));
+    // The cursor starts on staying.
+    assert_eq!(press(&mut menu, &mut f, Keycode::Return), None);
+    assert_eq!(menu.page(), Some(Page::Main));
+    press(&mut menu, &mut f, Keycode::Escape);
+    go_to(&mut menu, &mut f, "Quit to desktop");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::Quit)
+    );
+}
+
+#[test]
+fn pages_opened_in_flight_lead_back_to_it() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.show(Page::Controls);
+    let page = menu.build(&f.data()).expect("page");
+    assert_eq!(page.path, ["Back to flight"]);
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Escape),
+        Some(Command::Resume)
+    );
+    menu.show(Page::Pause);
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Escape),
+        Some(Command::Resume)
+    );
+}
+
+#[test]
+fn a_mission_starts_in_three_choices() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    menu.select_map(&f.maps, "sierra");
+    let title = f.missions[0].desc.title.clone();
+    for label in ["Fly", title.as_str()] {
+        go_to(&mut menu, &mut f, label);
+        press(&mut menu, &mut f, Keycode::Return);
+    }
+    go_to(&mut menu, &mut f, "Fly this mission");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::StartMission(0))
+    );
+}
+
+#[test]
+fn a_map_without_an_airfield_has_no_runway_start() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::FreeFlight);
+    let labels = |menu: &Menu, f: &mut Fixture| {
+        menu.build(&f.data())
+            .expect("page")
+            .items
+            .iter()
+            .filter(|i| matches!(i, UiItem::Action { .. }))
+            .count()
+    };
+    menu.select_map(&f.maps, "sierra");
+    assert_eq!(labels(&menu, &mut f), 2);
+    menu.select_map(&f.maps, "vale");
+    assert_eq!(labels(&menu, &mut f), 1);
+}
+
+#[test]
+fn settings_change_both_ways_and_restore() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::Sound);
+    go_to(&mut menu, &mut f, "Weapons");
+    for _ in 0..3 {
+        press(&mut menu, &mut f, Keycode::Left);
+    }
+    assert_eq!(f.settings.weapons_percent, 85);
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.weapons_percent, 90);
+    let page = menu.build(&f.data()).expect("page");
+    menu.slide(page.focus, 0.404, &mut f.data());
+    assert_eq!(f.settings.weapons_percent, 40);
+    go_to(&mut menu, &mut f, "Restore defaults");
+    // Arrow keys must not trip a one-shot row.
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.weapons_percent, 40);
+    press(&mut menu, &mut f, Keycode::Return);
+    assert_eq!(f.settings.weapons_percent, 100);
+
+    menu.show(Page::Graphics);
+    go_to(&mut menu, &mut f, "3D resolution");
+    let mut steps = Vec::new();
+    for _ in 0..6 {
+        press(&mut menu, &mut f, Keycode::Return);
+        steps.push(f.settings.resolution_percent);
+    }
+    assert_eq!(
+        steps,
+        [Some(60), Some(70), Some(80), Some(90), Some(100), None]
+    );
+}
+
+#[test]
+fn a_key_is_bound_cleared_and_escape_cancels() {
+    let mut f = Fixture::new();
+    let gear = BindTarget::Button(sortie_input::ButtonAction::ToggleGear);
+    let mut menu = Menu::default();
+    menu.open(Page::ControlsFlight);
+    let label = sortie_input::ButtonAction::ToggleGear.label();
+    go_to(&mut menu, &mut f, label);
+    f.snap.keys_down.insert("Return".to_owned());
+    press(&mut menu, &mut f, Keycode::Return);
+    assert!(menu.is_capturing());
+    // The Enter that opened it is still held and must not be taken.
+    menu.poll_capture(&mut f.data());
+    assert!(menu.is_capturing());
+    f.snap.keys_down.clear();
+    menu.poll_capture(&mut f.data());
+    f.snap.keys_down.insert("L".to_owned());
+    menu.poll_capture(&mut f.data());
+    assert!(!menu.is_capturing());
+    // The new key comes first; the others keep working.
+    let bound = gear.current(&f.config).expect("bound");
+    assert!(bound.starts_with("L, "), "{bound}");
+
+    press(&mut menu, &mut f, Keycode::Delete);
+    assert_eq!(gear.current(&f.config), None);
+    press(&mut menu, &mut f, Keycode::Return);
+    press(&mut menu, &mut f, Keycode::Escape);
+    assert!(!menu.is_capturing());
+    assert_eq!(menu.page(), Some(Page::ControlsFlight));
+}
+
+#[test]
+fn an_axis_takes_a_stick_and_not_a_key() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::ControlsFlight);
+    go_to(&mut menu, &mut f, "Roll axis");
+    press(&mut menu, &mut f, Keycode::Return);
+    f.snap.keys_down.insert("L".to_owned());
+    menu.poll_capture(&mut f.data());
+    assert!(menu.is_capturing(), "a key is not an axis");
+    // A slow push of the stick with the key still held.
+    for v in [0.1, 0.3, 0.6] {
+        f.snap
+            .gamepad_axes
+            .insert(sortie_input::GamepadAxisKind::RightY, v);
+        menu.poll_capture(&mut f.data());
+    }
+    assert!(!menu.is_capturing());
+}
+
+#[test]
+fn long_lists_of_maps_and_missions_stay_reachable() {
+    let mut f = Fixture::new();
+    let (mission, map) = (f.missions[0].clone(), f.maps[0].clone());
+    f.maps = (0..12)
+        .map(|i| MapInfo {
+            id: format!("map{i}"),
+            name: format!("Map {i}"),
+            ..map.clone()
+        })
+        .collect();
+    f.missions = (0..40)
+        .map(|i| {
+            let mut m = mission.clone();
+            m.desc.theatre = "map3".to_owned();
+            m.desc.title = format!("Mission {i}");
+            m
+        })
+        .collect();
+    let mut menu = Menu::default();
+    menu.open(Page::Fly);
+    for _ in 0..3 {
+        press(&mut menu, &mut f, Keycode::Right);
+    }
+    go_to(&mut menu, &mut f, "Mission 39");
+    let page = menu.build(&f.data()).expect("page");
+    let font = sortie_render::font::FontAtlas::load().expect("font");
+    let layout = sortie_render::ui::layout_page(&font, 1280, 720, &page);
+    assert!(layout.rows.iter().any(|(i, _)| *i == page.focus));
+    assert!(layout.pager.is_some());
+}
+
+#[test]
+fn screenshot_paths_open_their_page() {
+    let mut f = Fixture::new();
+    f.logbook.add(Entry::default());
+    for path in [
+        "main",
+        "fly",
+        "fly/free",
+        "fly/briefing",
+        "hangar/overview",
+        "logbook/entry",
+        "settings/controls/weapons",
+        "settings/controls/calibration/pitch",
+        "settings/credits",
+    ] {
+        let mut menu = Menu::default();
+        assert!(menu.open_path(path), "{path}");
+        let page = menu.build(&f.data()).expect("page");
+        assert!(!page.items.is_empty(), "{path}");
+    }
+    assert!(!Menu::default().open_path("shop"));
+}
