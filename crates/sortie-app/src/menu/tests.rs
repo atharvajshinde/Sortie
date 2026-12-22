@@ -14,6 +14,8 @@ struct Fixture {
     spec: AircraftSpec,
     stores: StoresSpec,
     snap: InputSnapshot,
+    campaign: Option<CampaignDesc>,
+    progress: Progress,
     flight: Option<FlightInfo>,
     online: OnlineView,
 }
@@ -28,13 +30,16 @@ impl Fixture {
         )
         .expect("jet");
         let empty = std::env::temp_dir().join("sortie-no-such-folder");
+        let missions = sortie_script::discover_missions(&data).expect("missions");
         Self {
             settings: Settings::default(),
             config: InputConfig::default_profile(),
             music: MusicPlayer::new(&empty, 1),
             audio: AudioEngine::silent(),
             hangar: Hangar::new(crate::hangar::ModelSize::measure(&bundle), 9.45),
-            missions: sortie_script::discover_missions(&data).expect("missions"),
+            campaign: CampaignDesc::load(&data, &missions).expect("campaign"),
+            progress: Progress::default(),
+            missions,
             maps: crate::maps::discover(&data),
             logbook: Logbook::default(),
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
@@ -55,6 +60,8 @@ impl Fixture {
             missions: &self.missions,
             maps: &self.maps,
             logbook: &self.logbook,
+            campaign: self.campaign.as_ref(),
+            progress: &self.progress,
             spec: &self.spec,
             stores: &self.stores,
             devices: &[],
@@ -127,6 +134,7 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
         title: "Free flight".to_owned(),
         ..Entry::default()
     });
+    f.progress.done = 1;
     let mut menu = Menu::default();
     menu.open(Page::Main);
     let mut seen = Vec::new();
@@ -134,6 +142,8 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
     for page in [
         Page::FreeFlight,
         Page::Briefing(0),
+        Page::CampaignBriefing,
+        Page::CampaignReset,
         Page::HangarParts,
         Page::LogEntry(0),
         Page::Music,
@@ -236,6 +246,43 @@ fn a_mission_starts_in_three_choices() {
     assert_eq!(
         press(&mut menu, &mut f, Keycode::Return),
         Some(Command::StartMission(0))
+    );
+}
+
+#[test]
+fn the_campaign_leads_from_flight_to_flight() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    go_to(&mut menu, &mut f, "Campaign");
+    press(&mut menu, &mut f, Keycode::Return);
+    go_to(&mut menu, &mut f, "Fly: Owens Valley intercept");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::FlyCampaign)
+    );
+    f.progress.done = 1;
+    go_to(&mut menu, &mut f, "Fly: Pair over the valley");
+
+    f.progress.jets_lost = f.campaign.as_ref().expect("campaign").jets;
+    go_to(&mut menu, &mut f, "Start again");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::NewCampaign)
+    );
+
+    f.flight = Some(FlightInfo {
+        title: "Pair over the valley".to_owned(),
+        objective: String::new(),
+        hint: String::new(),
+        record: Entry::default(),
+        campaign: true,
+    });
+    menu.show(Page::Debrief);
+    go_to(&mut menu, &mut f, "Go on with the campaign");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::ToCampaign)
     );
 }
 
@@ -473,6 +520,7 @@ fn the_airshow_needs_its_track_and_no_flight() {
         objective: String::new(),
         hint: String::new(),
         record: Entry::default(),
+        campaign: false,
     });
     assert!(!has_row(&mut f), "not over a flight");
     let _ = std::fs::remove_dir_all(&dir);

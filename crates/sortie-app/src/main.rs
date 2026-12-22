@@ -9,6 +9,7 @@
 mod app_loop;
 mod bench;
 mod cameras;
+mod campaign;
 mod cli;
 mod drawn;
 mod effects_sim;

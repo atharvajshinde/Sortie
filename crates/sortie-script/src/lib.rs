@@ -6,9 +6,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod campaign;
 pub mod desc;
 pub mod runtime;
 
+pub use campaign::{CampaignDesc, CampaignFlight};
 pub use desc::{
     EnemySpawn, GroundSpawn, MissionDesc, MissionKind, PlayerStart, WaypointDef, discover_missions,
 };

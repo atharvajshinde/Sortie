@@ -4,7 +4,7 @@ use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side};
 use sortie_render::ui_overlay::{Place, UiItem};
-use sortie_script::{MissionKind, PlayerStart, desc::MissionDesc};
+use sortie_script::{CampaignDesc, CampaignFlight, MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
 use sortie_sim::combat::START_FLARES;
 use sortie_sim::stores::{StoreKind, StoresState};
@@ -14,6 +14,7 @@ use super::{
     Act, BindTarget, CURVE, Calibrate, Command, Field, HostField, MAX_DEADZONE, Menu, MenuData,
     MusicRow, Page, Row, TextField,
 };
+use crate::campaign::{Progress, Standing};
 use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
@@ -114,6 +115,9 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
     match page {
         Page::Main => "Sortie",
         Page::Fly => "Fly",
+        Page::Campaign => "Campaign",
+        Page::CampaignBriefing => "Briefing",
+        Page::CampaignReset => "Start again",
         Page::Online => "Online",
         Page::OnlineHost => "Host a game",
         Page::Joining => "Joining",
@@ -191,6 +195,8 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "main" => vec![P::Main],
         "quit" => vec![P::Main, P::Quit],
         "fly" => vec![P::Main, P::Fly],
+        "campaign" => vec![P::Main, P::Campaign],
+        "campaign/briefing" => vec![P::Main, P::Campaign, P::CampaignBriefing],
         "online" => vec![P::Main, P::Online],
         "online/host" => vec![P::Main, P::Online, P::OnlineHost],
         "online/joining" => vec![P::Main, P::Online, P::Joining],
@@ -265,7 +271,23 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
             scores(d)
         }
         Page::Chat => chat(menu),
-        Page::Briefing(i) => briefing(i, d),
+        Page::Briefing(i) => {
+            let fly = primary("Fly this mission", Act::Do(Command::StartMission(i)), "");
+            briefing(i, fly, d)
+        }
+        Page::Campaign => campaign(d),
+        Page::CampaignBriefing => match next_flight(d) {
+            Some((_, i)) => briefing(i, primary("Fly", Act::Do(Command::FlyCampaign), ""), d),
+            None => vec![text("The campaign is over.")],
+        },
+        Page::CampaignReset => vec![
+            action("Go on with this one", Act::Back, ""),
+            action(
+                "Start again",
+                Act::Do(Command::NewCampaign),
+                "The first flight comes next, with every jet back.",
+            ),
+        ],
         Page::Hangar => hangar(d),
         Page::HangarOverview => overview(d),
         Page::HangarLoadout => loadout(d),
@@ -330,6 +352,13 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
     };
     let title = match page {
         Page::Quit => "Quit Sortie?".to_owned(),
+        Page::Campaign => d
+            .campaign
+            .map_or_else(|| name(page, d), |c| c.title.clone()),
+        Page::CampaignBriefing => {
+            next_flight(d).map_or_else(|| name(page, d), |(_, i)| d.missions[i].desc.title.clone())
+        }
+        Page::CampaignReset => "Start the campaign again?".to_owned(),
         Page::Loading => format!("Loading {}", map_name(menu, d)),
         Page::LogEntry(i) => d
             .logbook
@@ -376,12 +405,15 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
             "Start your last flight from the beginning.",
         ));
     }
+    rows.push(link(
+        "Fly",
+        Page::Fly,
+        "Choose a map, then a mission or free flight.",
+    ));
+    if let Some(c) = d.campaign {
+        rows.push(link("Campaign", Page::Campaign, &c.intro));
+    }
     rows.extend([
-        link(
-            "Fly",
-            Page::Fly,
-            "Choose a map, then a mission or free flight.",
-        ),
         link(
             "Online",
             Page::Online,
@@ -702,7 +734,92 @@ fn legs(desc: &MissionDesc) -> Vec<(String, f64, f64, f64)> {
         .collect()
 }
 
-fn briefing(i: usize, d: &MenuData<'_>) -> Vec<Row> {
+/// The flight the campaign has come to, and its mission (index).
+fn next_flight<'a>(d: &MenuData<'a>) -> Option<(&'a CampaignFlight, usize)> {
+    let c = d.campaign?;
+    let Standing::Next(n) = d.progress.standing(c) else {
+        return None;
+    };
+    let flight = c.flights.get(n)?;
+    let mission = d
+        .missions
+        .iter()
+        .position(|m| m.desc.id == flight.mission)?;
+    Some((flight, mission))
+}
+
+fn jets_left(c: &CampaignDesc, d: &MenuData<'_>) -> Row {
+    let left = d.progress.jets_left(c);
+    let value = format!("{left} of {}", c.jets);
+    if left <= 1 {
+        warning("Jets left", value)
+    } else {
+        fact("Jets left", value)
+    }
+}
+
+fn campaign(d: &MenuData<'_>) -> Vec<Row> {
+    let Some(c) = d.campaign else {
+        return vec![text("The campaign is not installed.")];
+    };
+    let fresh = *d.progress == Progress::default();
+    let mut rows = Vec::new();
+    match (d.progress.standing(c), next_flight(d)) {
+        (Standing::Next(_), Some((flight, i))) => {
+            if fresh {
+                rows.push(text(c.intro.clone()));
+            }
+            rows.push(text(flight.story.clone()));
+            rows.push(primary(
+                &format!("Fly: {}", d.missions[i].desc.title),
+                Act::Do(Command::FlyCampaign),
+                "",
+            ));
+            rows.push(link(
+                "Briefing",
+                Page::CampaignBriefing,
+                "The route, the enemy and what your jet carries.",
+            ));
+        }
+        (standing, _) => {
+            let words = if standing == Standing::Won {
+                &c.won
+            } else {
+                &c.lost
+            };
+            rows.push(text(words.clone()));
+            rows.push(primary("Start again", Act::Do(Command::NewCampaign), ""));
+        }
+    }
+    rows.push(heading("So far"));
+    rows.push(jets_left(c, d));
+    rows.push(fact("Kills", d.progress.kills.to_string()));
+    rows.push(heading("Flights"));
+    for (n, f) in c.flights.iter().enumerate() {
+        let title = d
+            .missions
+            .iter()
+            .find(|m| m.desc.id == f.mission)
+            .map_or(f.mission.as_str(), |m| &m.desc.title);
+        let state = match d.progress.standing(c) {
+            _ if n < d.progress.done => "Done",
+            Standing::Next(next) if n == next => "Next",
+            _ => "",
+        };
+        rows.push(fact(title, state));
+    }
+    if !fresh && next_flight(d).is_some() {
+        rows.push(link(
+            "Start again",
+            Page::CampaignReset,
+            "Go back to the first flight.",
+        ));
+    }
+    rows
+}
+
+/// What a mission holds, with the row that starts it.
+fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
     let Some(m) = d.missions.get(i) else {
         return vec![text("This mission is no longer installed.")];
     };
@@ -710,7 +827,7 @@ fn briefing(i: usize, d: &MenuData<'_>) -> Vec<Row> {
     let desc = &m.desc;
     let mut rows = vec![
         text(desc.briefing.clone()),
-        primary("Fly this mission", Act::Do(Command::StartMission(i)), ""),
+        fly,
         heading("Route"),
         fact(
             "Start",
@@ -1856,7 +1973,18 @@ fn debrief(d: &MenuData<'_>) -> Vec<Row> {
         } else {
             fact("Aircraft", "Safe")
         },
-        primary("Fly again", Act::Do(Command::Restart), ""),
+    ]);
+    if let (true, Some(c)) = (f.campaign, d.campaign) {
+        rows.push(jets_left(c, d));
+        rows.push(primary(
+            "Go on with the campaign",
+            Act::Do(Command::ToCampaign),
+            "",
+        ));
+    } else {
+        rows.push(primary("Fly again", Act::Do(Command::Restart), ""));
+    }
+    rows.extend([
         link("Details", Page::DebriefDetails, ""),
         action("Main menu", Act::Do(Command::LeaveFlight), ""),
     ]);

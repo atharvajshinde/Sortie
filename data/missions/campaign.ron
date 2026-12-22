@@ -1,0 +1,41 @@
+(
+    title: "Sierra and Vale",
+    intro: "Eight flights, five jets. A jet that is lost is not replaced. A flight that fails is flown again.",
+    jets: 5,
+    flights: [
+        (
+            mission: "02_intercept",
+            story: "Radar has one unknown aircraft over the Owens Valley. It does not answer. You are the only crew on alert.",
+        ),
+        (
+            mission: "07_pair",
+            story: "The first one was a scout. This morning two more follow the same valley, and they know where the base is.",
+        ),
+        (
+            mission: "09_convoy",
+            story: "Fuel and shells are moving up the valley road for the attack on Sierra Range. They have stopped for the evening.",
+        ),
+        (
+            mission: "08_base",
+            story: "The attack comes at first light, in three waves. Without the runway there is nothing to come home to.",
+        ),
+        (
+            mission: "11_outnumbered",
+            story: "They have few experienced pilots left and send the new ones, four at a time. Do not let them split you up.",
+        ),
+        (
+            mission: "12_vale_sweep",
+            story: "The Sierra is quiet. The fight moves to the Vale, where their fighters still fly as they like.",
+        ),
+        (
+            mission: "13_vale_depot",
+            story: "With the sky clear for a few hours, the depot in the middle of the Vale is open. It feeds every jet they have left.",
+        ),
+        (
+            mission: "10_ace",
+            story: "One pilot took off before the depot burned and is over the Owens Valley, alone. Everybody on your side knows the name.",
+        ),
+    ],
+    won: "The last enemy pilot is down and Sierra Range is still open. The campaign is won.",
+    lost: "There is no jet left to fly. Sierra Range is closed, and the campaign is lost.",
+)

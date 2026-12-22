@@ -37,7 +37,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but the F-15C's gear does not move and the F/A-18C has none |
 | **Cockpit** with HUD, radar, stores and radar-warning displays | Online play in the other two jets, or with bombs |
 | **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
-| **14 missions**: six training flights and eight fights over two maps, plus free flight | A campaign |
+| **14 missions**: six training flights and eight fights over two maps, plus free flight | Films of your flights |
+| **Campaign**: the eight fights in a row with five jets | Escort missions |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts and moving parts | A first release to download: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -168,10 +169,12 @@ the landing:
 4. Follow the diamond on the HUD north to the gate, then come back.
 5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
 
-Press `H` in flight for key hints. `R` starts again in the air and `T` on the runway.
+Press `H` in flight for key hints. In free flight `R` starts again in the air and `T` on the runway;
+in a mission both start it again.
 
 The other training flights cover the cannon, missiles, defence and bombs. The fights run from a pair of bandits to an
-ace, a convoy and a depot at dawn. Nobody has yet tried by hand how hard they are.
+ace, a convoy and a depot at dawn. **Campaign** flies all eight in order with five
+jets: a lost one is not replaced. Nobody has yet tried by hand how hard they are.
 
 ## Play online
 

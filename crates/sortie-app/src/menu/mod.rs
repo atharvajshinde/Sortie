@@ -14,11 +14,12 @@ use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_input::{InputConfig, InputSnapshot};
 use sortie_render::QualityTier;
 use sortie_render::ui_overlay::{Place, UiItem, UiPage};
-use sortie_script::desc::MissionEntry;
+use sortie_script::{CampaignDesc, desc::MissionEntry};
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
 use sortie_sim::wind::WindLevel;
 
+use crate::campaign::Progress;
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
@@ -35,6 +36,12 @@ pub enum Page {
     Main,
     Fly,
     FreeFlight,
+    /// The missions in a row.
+    Campaign,
+    /// Briefing for its next flight.
+    CampaignBriefing,
+    /// Asks before starting it again.
+    CampaignReset,
     /// Servers to join, and the way to host one.
     Online,
     OnlineHost,
@@ -83,6 +90,12 @@ pub enum Page {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     StartMission(usize),
+    /// The next flight of the campaign.
+    FlyCampaign,
+    /// The campaign from its beginning.
+    NewCampaign,
+    /// Leave the flight for the campaign page.
+    ToCampaign,
     /// Free flight over a map (index), from its runway or in the air.
     StartFree {
         map: usize,
@@ -239,6 +252,8 @@ pub struct FlightInfo {
     pub hint: String,
     /// The flight so far, as the logbook will record it.
     pub record: Entry,
+    /// It counts for the campaign.
+    pub campaign: bool,
 }
 
 /// Everything the pages read and change.
@@ -251,6 +266,8 @@ pub struct MenuData<'a> {
     pub missions: &'a [MissionEntry],
     pub maps: &'a [MapInfo],
     pub logbook: &'a Logbook,
+    pub campaign: Option<&'a CampaignDesc>,
+    pub progress: &'a Progress,
     pub spec: &'a AircraftSpec,
     pub stores: &'a StoresSpec,
     pub devices: &'a [String],

@@ -12,7 +12,7 @@ use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
 use sortie_script::desc::MissionEntry;
-use sortie_script::{MissionOutcome, MissionUpdate, discover_missions};
+use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missions};
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::fbw::FbwMode;
@@ -22,6 +22,7 @@ use sortie_terrain::Terrain;
 
 use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
+use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
 use crate::hangar::{Hangar, ModelSize};
 use crate::jets::load_jet;
@@ -41,12 +42,24 @@ use crate::show::{Show, Song, Stage};
 pub enum Launch {
     /// Index into the mission list.
     Mission(usize),
+    /// The same, as the next flight of the campaign.
+    Campaign(usize),
     Free {
         map: usize,
         runway: bool,
     },
     /// The game the lobby has joined.
     Online,
+}
+
+impl Launch {
+    /// The mission flown, if it is one.
+    fn mission(self) -> Option<usize> {
+        match self {
+            Self::Mission(i) | Self::Campaign(i) => Some(i),
+            Self::Free { .. } | Self::Online => None,
+        }
+    }
 }
 
 /// The flight in progress.
@@ -113,6 +126,8 @@ pub struct Game {
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
     logbook: Logbook,
+    campaign: Option<CampaignDesc>,
+    progress: Progress,
     hangar: Hangar,
     /// The loaded map and its index.
     terrain: Option<(usize, Terrain)>,
@@ -155,6 +170,9 @@ impl Game {
         }
         let maps = maps::discover(data_dir);
         let logbook = Logbook::load(&config_dir);
+        let missions = discover_missions(data_dir)?;
+        let campaign = CampaignDesc::load(data_dir, &missions)?;
+        let progress = Progress::load(&config_dir);
         let mut menu = Menu::default();
         menu.select_map(&maps, HOME_MAP);
         Ok(Self {
@@ -180,7 +198,9 @@ impl Game {
                 } else {
                     CameraMode::Cockpit
                 }),
-            missions: discover_missions(data_dir)?,
+            missions,
+            campaign,
+            progress,
             maps,
             logbook,
             terrain: None,
@@ -263,7 +283,9 @@ impl Game {
         }
         let sky = match (&self.sky, launch) {
             (Some(name), _) => name,
-            (None, Launch::Mission(i)) => self.missions.get(i).map_or(DEFAULT_SKY, |m| &m.desc.sky),
+            (None, Launch::Mission(i) | Launch::Campaign(i)) => {
+                self.missions.get(i).map_or(DEFAULT_SKY, |m| &m.desc.sky)
+            }
             (None, Launch::Online) => self.lobby.map().map_or(DEFAULT_SKY, |m| &m.sky),
             (None, Launch::Free { .. }) => DEFAULT_SKY,
         };
@@ -274,10 +296,13 @@ impl Game {
         })?;
         session.set_sky(&sky, terrain, self.sun_rate);
         let recorder = match launch {
-            Launch::Mission(i) => {
+            Launch::Mission(i) | Launch::Campaign(i) => {
                 let entry = self.missions.get(i).ok_or(AppError::MissingDataDir)?;
                 session.start_mission(i, entry, terrain)?;
-                self.settings.last_flight = Some(LastFlight::Mission(entry.desc.id.clone()));
+                // "Fly again" on the first page must not fly past the campaign.
+                if matches!(launch, Launch::Mission(_)) {
+                    self.settings.last_flight = Some(LastFlight::Mission(entry.desc.id.clone()));
+                }
                 Recorder::new(&entry.desc.title, false, map_name)
             }
             Launch::Online => {
@@ -525,7 +550,7 @@ impl Game {
 
     fn map_of(&self, launch: Launch) -> Option<usize> {
         match launch {
-            Launch::Mission(i) => {
+            Launch::Mission(i) | Launch::Campaign(i) => {
                 let id = &self.missions.get(i)?.desc.theatre;
                 let found = self.maps.iter().position(|m| m.id == *id);
                 if found.is_none() {
@@ -666,6 +691,14 @@ impl Game {
         }
         f.logged = true;
         let entry = f.recorder.finish(outcome(&f.session), message(&f.session));
+        if matches!(f.launch, Launch::Campaign(_))
+            && let Some(c) = &self.campaign
+        {
+            self.progress.add(c, &entry);
+            if self.persist {
+                self.progress.save(&self.config_dir);
+            }
+        }
         if entry.time_s < MIN_LOGGED_S || !self.persist {
             return;
         }
@@ -707,6 +740,7 @@ impl Game {
                 objective: update.map_or_else(String::new, |u| u.objective.clone()),
                 hint: update.map_or_else(String::new, |u| u.message.clone()),
                 record: f.recorder.finish(outcome(s), message(s)),
+                campaign: matches!(f.launch, Launch::Campaign(_)),
             }
         });
         let mut data = MenuData {
@@ -718,6 +752,8 @@ impl Game {
             missions: &self.missions,
             maps: &self.maps,
             logbook: &self.logbook,
+            campaign: self.campaign.as_ref(),
+            progress: &self.progress,
             spec: &self.spec,
             stores: &self.stores,
             devices: io.devices,
@@ -804,6 +840,23 @@ impl Game {
             Command::StartFree { map, runway } => {
                 self.request(Launch::Free { map, runway }, renderer)?;
             }
+            Command::FlyCampaign => {
+                if let Some(i) = self.next_of_campaign() {
+                    self.request(Launch::Campaign(i), renderer)?;
+                }
+            }
+            Command::NewCampaign => {
+                self.progress = Progress::default();
+                if self.persist {
+                    self.progress.save(&self.config_dir);
+                }
+                self.menu.show(Page::Main);
+                self.menu.open(Page::Campaign);
+            }
+            Command::ToCampaign => {
+                self.leave_flight();
+                self.menu.open(Page::Campaign);
+            }
             Command::Show(track) => {
                 if let Some(map) = self.home_map() {
                     if self.terrain.as_ref().map(|(i, _)| *i) == Some(map) {
@@ -848,6 +901,16 @@ impl Game {
             Command::Quit => return Ok(true),
         }
         Ok(false)
+    }
+
+    /// The mission (index) the campaign flies next.
+    fn next_of_campaign(&self) -> Option<usize> {
+        let c = self.campaign.as_ref()?;
+        let Standing::Next(n) = self.progress.standing(c) else {
+            return None;
+        };
+        let id = &c.flights.get(n)?.mission;
+        self.missions.iter().position(|m| m.desc.id == *id)
     }
 
     fn last_launch(&self) -> Option<Launch> {
@@ -927,6 +990,15 @@ impl Game {
         }
         if reset {
             self.log_flight();
+            let launch = self.flight.as_ref().map(|f| f.launch);
+            if let Some(l) = launch.filter(|l| l.mission().is_some()) {
+                // The enemies and the script start again with the jet.
+                self.pending = Some(Pending {
+                    next: Next::Launch(l),
+                    shown: true,
+                });
+                return;
+            }
         }
         let (Some(flight), Some((_, terrain))) = (&mut self.flight, &self.terrain) else {
             return;

@@ -835,3 +835,11 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-422: The Flatpak packs the finished build** instead of compiling again. Flathub wants a build from source; that
   needs a list of every crate and is not done.
 - **D-423: A tag makes a draft release.** A person looks at it and publishes it.
+
+## Campaign (2026-12-22)
+
+- **D-424: The campaign is the eight fights in a fixed order with five jets.** A failed flight is flown again and a lost jet
+  is not replaced, so every flight matters without a second set of rules. Missiles and fuel are not counted.
+- **D-425: Leaving or restarting a flight costs nothing unless the jet is already lost.** Whoever restarts to save a jet
+  only cheats themselves, and a crash of the program must not cost one.
+- **D-426: `R` and `T` start a mission again.** Before, they put a new jet into an empty sky while the script went on.
