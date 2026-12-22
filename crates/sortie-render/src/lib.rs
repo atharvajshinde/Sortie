@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod air;
+pub mod airbase;
 pub mod aircraft;
 pub mod atmosphere;
 pub mod avionics;

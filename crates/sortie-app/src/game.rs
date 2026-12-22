@@ -192,6 +192,10 @@ impl Game {
             ),
         };
         session.set_loadout(loadout);
+        if self.tier == QualityTier::Potato {
+            session.parked_detail_m = 28.0;
+            session.parked_range_m = 1_500.0;
+        }
         let recorder = match launch {
             Launch::Mission(i) => {
                 let entry = self.missions.get(i).ok_or(AppError::MissingDataDir)?;

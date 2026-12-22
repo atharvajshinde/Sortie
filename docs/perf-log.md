@@ -459,3 +459,17 @@ llvmpipe, `jet-views clean:low-quarter`, 640x360, F-16C without stores -> with t
 
 Only the player's jet carries stores. Their textures are always loaded: about 2.7 MB on Potato and 24 MB on High. Frame
 time was not measured: this machine has no GPU.
+
+## Runway and airbase detail, 2026-12-22
+
+llvmpipe on 4 cores, 1280x720, scale 1, before -> after. Potato frame cost is the median of three 40-frame runs, old and
+new alternating; runs differ by up to 20%, so read it as a trend.
+
+| View | Potato ms | Potato draws | Potato triangles | High draws | High triangles |
+|------|-----------|--------------|------------------|------------|----------------|
+| over the base | 41.2 -> 48.7 | 34 -> 45 | 69,275 -> 82,593 | 103 -> 114 | 246,701 -> 261,295 |
+| on the apron | 41.0 -> 51.2 | 30 -> 41 | 60,321 -> 73,639 | 99 -> 111 | 236,729 -> 329,978 |
+| runway chase | 45.9 -> 49.0 | 45 -> 49 | 116,012 -> 124,834 | 126 -> 130 | 389,786 -> 398,608 |
+
+Texture memory is unchanged. The airbase mesh is 7,282 triangles. High on the apron draws the nearest parked jets at LOD1
+(21k triangles each). Not measured on a GPU: this machine has none.

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use glam::{DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, SeekerAudioMode};
 use sortie_input::{ActionFrame, ButtonAction};
+use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
     AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat,
@@ -62,6 +63,12 @@ pub struct FlightSession {
     loadout: usize,
     /// What hangs on the player's jet.
     stores: StoresState,
+    /// Jets standing on the airbase apron, for drawing only.
+    parked: Vec<ParkedJet>,
+    /// Parked jets nearer than this are drawn in detail, metres.
+    pub parked_detail_m: f32,
+    /// Parked jets farther than this are not drawn, metres.
+    pub parked_range_m: f32,
     mission_eval_accum_s: f64,
     accumulator_s: f64,
     eye_point_local: Vec3,
@@ -98,7 +105,11 @@ impl FlightSession {
         let (_, _, fwd) = frames::sim_quat_to_render_basis(player_state.att);
         let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
         let world = CombatWorld::new(spec, player_state, 0x5047_16C0);
+        let airfield = terrain.desc.airfields.first();
         let mut session = Self {
+            parked: airfield.map_or(Vec::new(), |af| parked_jets(af).to_vec()),
+            parked_detail_m: 110.0,
+            parked_range_m: 4_000.0,
             stores_spec,
             loadout,
             stores: StoresState::default(),
@@ -430,6 +441,50 @@ impl FlightSession {
                 }
             }
         }
+    }
+
+    /// The jets on the apron, on their wheels, near enough to matter.
+    fn parked_instances(&self, cam_pos: DVec3) -> Vec<AircraftInstance> {
+        let spec = &self.world.spec;
+        // Struts pressed a little; the shadow comes with the scenery.
+        const SQUAT_M: f64 = 0.06;
+        let height_m = spec.gear.main_l.contact_body_m[2] - SQUAT_M;
+        let mut out = Vec::new();
+        for (k, jet) in self.parked.iter().enumerate() {
+            let rel = (jet.ground_m + DVec3::Y * height_m - cam_pos).as_vec3();
+            let distance_m = rel.length();
+            if distance_m > self.parked_range_m {
+                continue;
+            }
+            let lod = if distance_m < self.parked_detail_m {
+                1
+            } else if distance_m < 900.0 {
+                2
+            } else {
+                3
+            };
+            let att = frames::quat_from_euler_ned(jet.heading_rad, 0.0, 0.0);
+            out.push(AircraftInstance {
+                position_rel_m: rel,
+                rotation: frames::sim_quat_to_render_gltf(att),
+                anim: AircraftAnim {
+                    gear_nose_deploy: 1.0,
+                    gear_main_l_deploy: 1.0,
+                    gear_main_r_deploy: 1.0,
+                    gear_nose_compress_m: SQUAT_M as f32,
+                    gear_main_l_compress_m: SQUAT_M as f32,
+                    gear_main_r_compress_m: SQUAT_M as f32,
+                    nozzle_open: 0.7,
+                    canopy_open: if k % 3 == 1 { 1.0 } else { 0.0 },
+                    // Each carries a different loadout.
+                    loadout: (k % self.stores_spec.loadouts.len().max(1)) as u8 + 1,
+                    ..AircraftAnim::default()
+                },
+                forced_lod: Some(lod),
+                agl_m: None,
+            });
+        }
+        out
     }
 
     /// Extracts a render-ready [`Scene`] snapshot for the active camera mode.
@@ -768,6 +823,7 @@ impl FlightSession {
                     agl_m: Some(ac.state.agl_m as f32),
                 });
             }
+            list.extend(self.parked_instances(cam_pos));
             list
         };
 

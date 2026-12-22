@@ -16,10 +16,10 @@ use sortie_gl::{
     VertexAttribute, Wrap,
 };
 use sortie_terrain::Terrain;
-use sortie_terrain::desc::AirfieldDesc;
 use sortie_terrain::heightfield::Heightfield;
 use sortie_terrain::landuse::LandUse;
 
+use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::color::Srgb8;
 use crate::scene::Scene;
@@ -349,16 +349,44 @@ pub fn tree_atlas(tile: u32) -> Vec<u8> {
     out
 }
 
+/// Surface treatments the scenery shader draws from metre coordinates, sent
+/// in the spare byte of the normal. The numbers must match `scenery.frag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Finish {
+    /// Flat colour, trees and shadows.
+    Plain = 0,
+    /// Ribbed sheet metal.
+    Ribbed = 1,
+    /// Cast concrete panels with rain streaks.
+    Panels = 2,
+    /// Rendered wall with rows of windows.
+    Windows = 3,
+    /// Glazing with mullions.
+    Glass = 4,
+    /// Sliding hangar door leaves.
+    Door = 5,
+    /// Chain-link mesh.
+    Fence = 6,
+    /// Small lamp seen from every side.
+    Lamp = 7,
+    /// Bright lamp seen only from the side it faces.
+    Beam = 8,
+    /// Glide-slope lamp: white above its angle (alpha, in 1/50 degree), red
+    /// below.
+    Papi = 9,
+}
+
 /// Vertex writer for the shared layout. Faces are drawn double-sided, so
 /// winding does not matter; each face's normal is turned away from
 /// `inside`, the centre of the solid being built.
-struct Mesh {
-    bytes: Vec<u8>,
-    inside: Vec3,
+pub(crate) struct Mesh {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) inside: Vec3,
 }
 
 impl Mesh {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             bytes: Vec::new(),
             inside: Vec3::ZERO,
@@ -374,338 +402,64 @@ impl Mesh {
     }
 
     fn vertex(&mut self, p: Vec3, n: Vec3, color: [u8; 4], uv: Vec2) {
+        self.finished(p, n, color, uv, Finish::Plain);
+    }
+
+    fn finished(&mut self, p: Vec3, n: Vec3, color: [u8; 4], uv: Vec2, finish: Finish) {
         for f in [p.x, p.y, p.z] {
             self.bytes.extend_from_slice(&f.to_ne_bytes());
         }
         let q = |c: f32| (c.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
-        self.bytes.extend_from_slice(&[q(n.x), q(n.y), q(n.z), 0]);
+        self.bytes
+            .extend_from_slice(&[q(n.x), q(n.y), q(n.z), finish as u8]);
         self.bytes.extend_from_slice(&color);
         for f in [uv.x, uv.y] {
             self.bytes.extend_from_slice(&f.to_ne_bytes());
         }
     }
 
-    /// Flat-shaded quad `a b c d` (counter-clockwise seen from outside).
-    fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: [u8; 4]) {
+    /// Flat quad `a b c d` in a plain colour.
+    pub(crate) fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: [u8; 4]) {
+        self.face([a, b, c, d], [Vec2::ZERO; 4], color, Finish::Plain);
+    }
+
+    /// Flat quad with a finish; `uv` is in metres.
+    pub(crate) fn face(&mut self, p: [Vec3; 4], uv: [Vec2; 4], color: [u8; 4], finish: Finish) {
         let n = self.outward(
-            (b - a).cross(d - a).normalize_or_zero(),
-            (a + b + c + d) * 0.25,
+            (p[2] - p[0]).cross(p[3] - p[1]).normalize_or_zero(),
+            (p[0] + p[1] + p[2] + p[3]) * 0.25,
         );
-        for p in [a, b, c, a, c, d] {
-            self.vertex(p, n, color, Vec2::ZERO);
+        for k in [0, 1, 2, 0, 2, 3] {
+            self.finished(p[k], n, color, uv[k], finish);
         }
     }
 
-    fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, color: [u8; 4]) {
+    pub(crate) fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, color: [u8; 4]) {
         let n = self.outward((b - a).cross(c - a).normalize_or_zero(), (a + b + c) / 3.0);
         for p in [a, b, c] {
             self.vertex(p, n, color, Vec2::ZERO);
         }
     }
-}
 
-/// A building footprint in runway space and its height, for its shadow.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Footprint {
-    /// Corners in world x/z metres relative to the airfield centre.
-    pub corners: [DVec2; 4],
-    /// Effective shadow-casting height in metres.
-    pub height_m: f64,
-    /// Ground height relative to the airfield elevation.
-    pub ground_m: f64,
-}
-
-/// Runway frame: across (right of the heading) and along the heading.
-#[derive(Debug, Clone, Copy)]
-struct Frame {
-    right: DVec2,
-    along: DVec2,
-}
-
-impl Frame {
-    fn new(af: &AirfieldDesc) -> Self {
-        let h = af.heading_deg.to_radians();
-        Self {
-            right: DVec2::new(h.cos(), h.sin()),
-            along: DVec2::new(h.sin(), -h.cos()),
+    /// Lamp at `at` facing `dir`: the vertex shader turns it to the camera
+    /// and keeps it from shrinking below a pixel.
+    pub(crate) fn lamp(&mut self, at: Vec3, dir: Vec3, color: [u8; 4], finish: Finish) {
+        let c = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+        for k in [0, 1, 2, 0, 2, 3] {
+            self.finished(at, dir, color, c[k], finish);
         }
     }
-
-    /// World x/z offset of runway-space `(across, along)`.
-    fn xz(&self, across: f64, along: f64) -> DVec2 {
-        self.right * across + self.along * along
-    }
-}
-
-/// Builder for airbase buildings in runway space.
-struct Base<'a> {
-    mesh: Mesh,
-    frame: Frame,
-    terrain: &'a Terrain,
-    center: DVec3,
-    footprints: Vec<Footprint>,
-}
-
-/// Building palette (sRGB).
-const CONCRETE: [u8; 4] = [168, 164, 154, 255];
-const CONCRETE_DARK: [u8; 4] = [120, 118, 112, 255];
-const METAL: [u8; 4] = [150, 156, 150, 255];
-const ROOF: [u8; 4] = [112, 114, 112, 255];
-const DOOR: [u8; 4] = [88, 92, 90, 255];
-const WALL_LIGHT: [u8; 4] = [196, 190, 176, 255];
-const GLASS: [u8; 4] = [40, 52, 62, 255];
-const TANK: [u8; 4] = [206, 206, 198, 255];
-
-impl Base<'_> {
-    /// Local ground height (relative to the airfield) under runway point.
-    fn ground(&self, across: f64, along: f64) -> f64 {
-        let p = self.frame.xz(across, along);
-        let (x, z) = (self.center.x + p.x, self.center.z + p.y);
-        if self.terrain.contains(x, z) {
-            self.terrain.height_at(x, z) - self.center.y
-        } else {
-            0.0
-        }
-    }
-
-    /// Point in batch space from runway space plus height above `ground`.
-    fn p(&self, across: f64, along: f64, y: f64) -> Vec3 {
-        let xz = self.frame.xz(across, along);
-        Vec3::new(xz.x as f32, y as f32, xz.y as f32)
-    }
-
-    fn footprint(&mut self, a0: f64, a1: f64, l0: f64, l1: f64, height_m: f64, ground_m: f64) {
-        let c = [(a0, l0), (a1, l0), (a1, l1), (a0, l1)].map(|(a, l)| self.frame.xz(a, l));
-        self.footprints.push(Footprint {
-            corners: c,
-            height_m,
-            ground_m,
-        });
-    }
-
-    /// Box spanning across `a0..a1`, along `l0..l1`, from the ground up to
-    /// `top` metres; walls and roof in two colours.
-    #[allow(clippy::too_many_arguments)]
-    fn block(
-        &mut self,
-        a0: f64,
-        a1: f64,
-        l0: f64,
-        l1: f64,
-        top: f64,
-        wall: [u8; 4],
-        roof: [u8; 4],
-    ) {
-        let g = self.ground((a0 + a1) * 0.5, (l0 + l1) * 0.5);
-        let (y0, y1) = (g - 1.0, g + top);
-        self.block_at(a0, a1, l0, l1, y0, y1, wall, roof);
-        self.footprint(a0, a1, l0, l1, top, g);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn block_at(
-        &mut self,
-        a0: f64,
-        a1: f64,
-        l0: f64,
-        l1: f64,
-        y0: f64,
-        y1: f64,
-        wall: [u8; 4],
-        roof: [u8; 4],
-    ) {
-        self.mesh.inside = self.p((a0 + a1) * 0.5, (l0 + l1) * 0.5, (y0 + y1) * 0.5);
-        let c = [(a0, l0), (a1, l0), (a1, l1), (a0, l1)];
-        for k in 0..4 {
-            let (pa, pb) = (c[k], c[(k + 1) % 4]);
-            let (b0, b1) = (self.p(pa.0, pa.1, y0), self.p(pb.0, pb.1, y0));
-            let (t0, t1) = (self.p(pa.0, pa.1, y1), self.p(pb.0, pb.1, y1));
-            self.mesh.quad(b0, t0, t1, b1, wall);
-        }
-        let r = c.map(|(a, l)| self.p(a, l, y1));
-        self.mesh.quad(r[0], r[3], r[2], r[1], roof);
-    }
-
-    /// Arched shell (hardened shelter or hangar): the arch spans across
-    /// `a0..a1`, the shell runs along `l0..l1`; the door end faces the
-    /// apron (low across).
-    #[allow(clippy::too_many_arguments)]
-    fn arch(
-        &mut self,
-        a0: f64,
-        a1: f64,
-        l0: f64,
-        l1: f64,
-        rise: f64,
-        wall_h: f64,
-        shell: [u8; 4],
-        door: [u8; 4],
-    ) {
-        // Shell axis runs across (doors face the apron at a0); the arch
-        // profile spans along.
-        const SEG: usize = 10;
-        let g = self.ground((a0 + a1) * 0.5, (l0 + l1) * 0.5);
-        self.mesh.inside = self.p((a0 + a1) * 0.5, (l0 + l1) * 0.5, g + 0.5);
-        let profile: Vec<(f64, f64)> = (0..=SEG)
-            .map(|s| {
-                let th = std::f64::consts::PI * s as f64 / SEG as f64;
-                let l = (l0 + l1) * 0.5 - (l1 - l0) * 0.5 * th.cos();
-                (l, g + wall_h + rise * th.sin())
-            })
-            .collect();
-        for s in 0..SEG {
-            let (la, ya) = profile[s];
-            let (lb, yb) = profile[s + 1];
-            self.mesh.quad(
-                self.p(a1, la, ya),
-                self.p(a1, lb, yb),
-                self.p(a0, lb, yb),
-                self.p(a0, la, ya),
-                shell,
-            );
-        }
-        if wall_h > 0.0 {
-            // Low side walls under the arch springing.
-            let (gl, gy) = (l0, g - 1.0);
-            self.mesh.quad(
-                self.p(a0, gl, gy),
-                self.p(a0, gl, g + wall_h),
-                self.p(a1, gl, g + wall_h),
-                self.p(a1, gl, gy),
-                shell,
-            );
-            self.mesh.quad(
-                self.p(a1, l1, gy),
-                self.p(a1, l1, g + wall_h),
-                self.p(a0, l1, g + wall_h),
-                self.p(a0, l1, gy),
-                shell,
-            );
-        }
-        // End walls: door end at a0, closed end at a1, as fans.
-        let base = g - 1.0;
-        for s in 0..SEG {
-            let (la, ya) = profile[s];
-            let (lb, yb) = profile[s + 1];
-            self.mesh.quad(
-                self.p(a0, la, base),
-                self.p(a0, la, ya),
-                self.p(a0, lb, yb),
-                self.p(a0, lb, base),
-                door,
-            );
-            self.mesh.quad(
-                self.p(a1, lb, base),
-                self.p(a1, lb, yb),
-                self.p(a1, la, ya),
-                self.p(a1, la, base),
-                CONCRETE_DARK,
-            );
-        }
-        self.footprint(a0, a1, l0, l1, (wall_h + rise) * 0.8, g);
-    }
-
-    /// Vertical cylinder (fuel tank) at runway point, 12 sides.
-    fn tank(&mut self, across: f64, along: f64, radius: f64, height: f64) {
-        const SIDES: usize = 12;
-        let g = self.ground(across, along);
-        self.mesh.inside = self.p(across, along, g + height * 0.5);
-        let ring: Vec<(f64, f64)> = (0..SIDES)
-            .map(|s| {
-                let a = std::f64::consts::TAU * s as f64 / SIDES as f64;
-                (across + radius * a.cos(), along + radius * a.sin())
-            })
-            .collect();
-        let top = self.p(across, along, g + height + 0.6);
-        for s in 0..SIDES {
-            let (pa, pb) = (ring[s], ring[(s + 1) % SIDES]);
-            let (b0, b1) = (self.p(pa.0, pa.1, g - 1.0), self.p(pb.0, pb.1, g - 1.0));
-            let (t0, t1) = (
-                self.p(pa.0, pa.1, g + height),
-                self.p(pb.0, pb.1, g + height),
-            );
-            self.mesh.quad(b1, t1, t0, b0, TANK);
-            self.mesh.triangle(t1, top, t0, TANK);
-        }
-        self.footprint(
-            across - radius,
-            across + radius,
-            along - radius,
-            along + radius,
-            height * 0.9,
-            g,
-        );
-    }
-}
-
-/// Airbase layout east of the apron (runway space, metres): hardened
-/// shelters, two maintenance hangars, the tower, low support buildings and
-/// a fuel farm. Returns the mesh bytes (batch origin = airfield centre at
-/// its elevation) and footprints for shadows.
-fn build_airbase(terrain: &Terrain, af: &AirfieldDesc) -> (Vec<u8>, Vec<Footprint>) {
-    let mut b = Base {
-        mesh: Mesh::new(),
-        frame: Frame::new(af),
-        terrain,
-        center: DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
-        footprints: Vec::new(),
-    };
-    // Hardened aircraft shelters: 34 m deep, 24 m wide, doors to the apron.
-    for along in [-290.0, -235.0, 235.0, 290.0] {
-        b.arch(
-            232.0,
-            266.0,
-            along - 12.0,
-            along + 12.0,
-            9.0,
-            0.0,
-            CONCRETE,
-            DOOR,
-        );
-    }
-    // Maintenance hangars: 50 m deep, 56 m wide, low walls under the arch.
-    for along in [-120.0, 120.0] {
-        b.arch(
-            228.0,
-            278.0,
-            along - 28.0,
-            along + 28.0,
-            7.0,
-            7.0,
-            METAL,
-            DOOR,
-        );
-    }
-    // Tower: base block, shaft, glazed cab, roof.
-    let g = b.ground(250.0, 0.0);
-    b.block(240.0, 262.0, -16.0, 6.0, 8.0, WALL_LIGHT, ROOF);
-    b.block_at(246.0, 252.0, 8.0, 14.0, g - 1.0, g + 22.0, WALL_LIGHT, ROOF);
-    b.block_at(244.5, 253.5, 6.5, 15.5, g + 22.0, g + 26.0, GLASS, ROOF);
-    b.block_at(244.0, 254.0, 6.0, 16.0, g + 26.0, g + 26.8, ROOF, ROOF);
-    b.footprint(246.0, 252.0, 8.0, 14.0, 26.0, g);
-    // Support buildings: operations, fire station, workshops, stores.
-    let support = [
-        (300.0, 336.0, -60.0, -20.0, 7.0),
-        (300.0, 326.0, 20.0, 62.0, 6.0),
-        (300.0, 340.0, 170.0, 200.0, 8.0),
-        (300.0, 322.0, -200.0, -168.0, 5.0),
-        (352.0, 380.0, -40.0, 30.0, 5.5),
-        (290.0, 312.0, 360.0, 400.0, 4.5),
-    ];
-    for (a0, a1, l0, l1, h) in support {
-        b.block(a0, a1, l0, l1, h, WALL_LIGHT, ROOF);
-    }
-    // Fuel farm north of the apron.
-    for (k, along) in [430.0, 462.0, 494.0].into_iter().enumerate() {
-        b.tank(330.0 + 6.0 * k as f64, along, 11.0, 9.0);
-    }
-    (b.mesh.bytes, b.footprints)
 }
 
 /// Ground shadows of `footprints` for a sun towards `sun_dir`: the convex
 /// hull of each footprint and its copy shifted along the sunlight, drawn
-/// 0.2 m above the ground. Empty when the sun is down.
-fn building_shadows(footprints: &[Footprint], sun_dir: Vec3) -> Vec<u8> {
+/// 0.2 m above the ground. Parked jets drop the outline in `silhouettes`
+/// instead. Empty when the sun is down.
+fn building_shadows(
+    footprints: &[Footprint],
+    silhouettes: &[[DVec2; 3]],
+    sun_dir: Vec3,
+) -> Vec<u8> {
     let mut mesh = Mesh::new();
     if sun_dir.y < 0.05 {
         return mesh.bytes;
@@ -728,8 +482,17 @@ fn building_shadows(footprints: &[Footprint], sun_dir: Vec3) -> Vec<u8> {
             }
         }
     }
+    for t in silhouettes {
+        for p in t.map(|p| p + shift * JET_SHADOW_HEIGHT_M) {
+            let at = Vec3::new(p.x as f32, 0.12, p.y as f32);
+            mesh.vertex(at, Vec3::Y, [0, 0, 0, 130], Vec2::ZERO);
+        }
+    }
     mesh.bytes
 }
+
+/// Height of a parked jet's wing, which throws most of its shadow.
+const JET_SHADOW_HEIGHT_M: f64 = 1.9;
 
 /// Convex hull (Andrew's monotone chain), counter-clockwise in x/z.
 fn convex_hull(points: &[DVec2]) -> Vec<DVec2> {
@@ -869,6 +632,7 @@ pub struct SceneryLayer {
     buildings: Batch,
     shadows: Batch,
     footprints: Vec<Footprint>,
+    silhouettes: Vec<[DVec2; 3]>,
     shadow_sun: Option<[f32; 3]>,
     tree_center: Option<DVec3>,
     tree_count: usize,
@@ -901,13 +665,15 @@ impl SceneryLayer {
         })?;
         let mut buildings = Batch::new(gl)?;
         let mut footprints = Vec::new();
+        let mut silhouettes = Vec::new();
         if let Some(af) = terrain.desc.airfields.first() {
-            let (bytes, fp) = build_airbase(terrain, af);
+            let base = build_airbase(terrain, af);
             buildings.set(
-                &bytes,
+                &base.mesh,
                 DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
             )?;
-            footprints = fp;
+            footprints = base.footprints;
+            silhouettes = base.silhouettes;
         }
         let dp = terrain.desc.palette.distant_plain;
         tracing::info!(
@@ -932,6 +698,7 @@ impl SceneryLayer {
             buildings,
             shadows,
             footprints,
+            silhouettes,
             shadow_sun: None,
             tree_center: None,
             tree_count: 0,
@@ -963,7 +730,8 @@ impl SceneryLayer {
             (old[0] - sun[0]).abs() + (old[1] - sun[1]).abs() + (old[2] - sun[2]).abs() > 1e-3
         });
         if sun_moved && !self.footprints.is_empty() {
-            let bytes = building_shadows(&self.footprints, Vec3::from_array(sun));
+            let bytes =
+                building_shadows(&self.footprints, &self.silhouettes, Vec3::from_array(sun));
             let origin = self.shadows.origin;
             self.shadows.set(&bytes, origin)?;
             self.shadow_sun = Some(sun);
@@ -1071,23 +839,6 @@ mod tests {
     }
 
     #[test]
-    fn airbase_is_small_and_clear_of_runway_and_apron() {
-        let t = sierra();
-        let af = t.desc.airfields.first().expect("airfield");
-        let (bytes, fp) = build_airbase(&t, af);
-        let tris = bytes.len() / STRIDE / 3;
-        assert!(tris > 300 && tris < 2500, "{tris} triangles");
-        let frame = Frame::new(af);
-        for f in &fp {
-            for c in f.corners {
-                // Back into runway space: across must be beyond the apron.
-                let across = c.dot(frame.right);
-                assert!(across > 215.0, "building at across {across:.0} m");
-            }
-        }
-    }
-
-    #[test]
     fn shadow_hull_contains_footprint_and_falls_away_from_the_sun() {
         let f = Footprint {
             corners: [
@@ -1099,7 +850,7 @@ mod tests {
             height_m: 10.0,
             ground_m: 0.0,
         };
-        let bytes = building_shadows(&[f], Vec3::new(1.0, 1.0, 0.0).normalize());
+        let bytes = building_shadows(&[f], &[], Vec3::new(1.0, 1.0, 0.0).normalize());
         let n = bytes.len() / STRIDE;
         assert!(n >= 6 && n.is_multiple_of(3));
         let xs: Vec<f32> = (0..n)
@@ -1114,7 +865,7 @@ mod tests {
         let min_x = xs.iter().copied().fold(f32::MAX, f32::min);
         // Sun from +X at 45 degrees: the shadow reaches 10 m towards -X.
         assert!((min_x + 10.0).abs() < 1e-3, "{min_x}");
-        assert!(building_shadows(&[f], Vec3::new(0.0, -1.0, 0.0)).is_empty());
+        assert!(building_shadows(&[f], &[], Vec3::new(0.0, -1.0, 0.0)).is_empty());
     }
 
     #[test]

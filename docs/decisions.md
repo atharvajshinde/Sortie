@@ -501,6 +501,13 @@ Design in `docs/reference-notes/network.md`.
   skinned mesh with a bone per store, so it costs one draw call. Uneven loads do not roll the jet: there is no roll trim.
 - **D-178: The AIM-120C and Mk 82 are carried but cannot be released yet**, and the menu says so. `docs/weapons-plan.md`
   has the status. `sortie-tools` now depends on `sortie-sim` to read the loadouts.
+- **D-179: The airbase is one procedural mesh with finishes drawn by the shader, and the runway is still painted by
+  `terrain.frag`.** No textures or model files are added. `airbase.rs` holds the layout; the spare byte of each normal
+  picks a finish (ribbed metal, concrete panels, windows, fence, lamps) that `scenery.frag` draws in metres and averages
+  over the pixel. Roads, pads, parking stands and pavement wear are painted by `terrain.frag`, so positions there and in
+  `airbase.rs` must agree. Lamps are camera-facing quads kept about a pixel wide; the glide-slope lamps turn from red to
+  white at their own angle for a 3 degree approach. The four parked F-16Cs are drawn like any other aircraft but are
+  scenery only: like the buildings, they cannot be hit or collided with.
 
 ## UI redesign
 

@@ -52,6 +52,11 @@ const float CONNECTOR_HALF_M = 14.0;
 const float APRON_HALF_LEN_M = 320.0;
 const float APRON_NEAR_M = 135.0;
 const float APRON_FAR_M = 215.0;
+// Parking stands and the base's grounds; crates/sortie-render/src/airbase.rs
+// puts the jets and buildings on them.
+const float STAND_M = 22.0;
+const float STAND_ACROSS_M = 186.0;
+const float BASE_FAR_M = 446.0;
 
 // Exact box filter of the band [lo, hi] over a pixel footprint fw: a
 // one-pixel edge up close, and the true covered fraction when the band is
@@ -111,6 +116,88 @@ float digit(float d, vec2 p, vec2 fw) {
     return m;
 }
 
+float cell_noise(vec2 p) {
+    vec3 q = fract(p.xyx * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+// Smooth value noise, 0..1.
+float soft_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(cell_noise(i), cell_noise(i + vec2(1.0, 0.0)), f.x),
+               mix(cell_noise(i + vec2(0.0, 1.0)), cell_noise(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// Pavement tone in slabs of `size` metres; fades out when they are smaller
+// than a pixel.
+float slab_tone(vec2 p, vec2 size, vec2 fw) {
+    vec2 k = fw / size;
+    float fade = 1.0 - smoothstep(0.4, 1.0, max(k.x, k.y));
+    return fade > 0.0 ? (cell_noise(floor(p / size)) - 0.5) * fade : 0.0;
+}
+
+// Grounds east of the apron: pads, roads, car park and packed gravel.
+// Returns linear albedo and coverage.
+vec4 base_grounds(vec2 lp, vec2 fw, float g) {
+    const vec3 ASPHALT = vec3(0.105, 0.104, 0.102);
+    const vec3 CONCRETE = vec3(0.30, 0.29, 0.27);
+    const vec3 GRAVEL = vec3(0.235, 0.205, 0.165);
+    const vec3 PAINT = vec3(0.60, 0.60, 0.57);
+    float inside = min(min(lp.x - 213.0, BASE_FAR_M - 4.0 - lp.x), min(lp.y + 436.0, 544.0 - lp.y));
+    if (inside < -14.0 && lp.x < BASE_FAR_M) {
+        return vec4(0.0);
+    }
+    float q = abs(lp.y);
+    float pad;
+    float road;
+    float lot = 0.0;
+    // West of the service road, along it, and east of it, so that each
+    // pixel only pays for the shapes it can touch.
+    if (lp.x < 282.0) {
+        // Pads joining the apron to the shelters, hangars and tower.
+        pad = max(band(lp.x, 215.0, 233.0, fw.x) * max(band(q, 217.0, 308.0, fw.y), band(q, 86.0, 160.0, fw.y)),
+                  rect(lp, vec2(215.0, -26.0), vec2(266.0, 20.0), fw));
+        road = band(q, 181.0, 189.0, fw.y);
+    } else if (lp.x < 294.0) {
+        pad = max(band(lp.y, 18.0, 62.0, fw.y), band(lp.y, 412.0, 512.0, fw.y)) * band(lp.x, 292.0, 300.0, fw.x);
+        road = rect(lp, vec2(284.0, -430.0), vec2(292.0, 540.0), fw);
+        road = max(road, band(lp.x, 270.0, 284.0, fw.x) * band(q, 181.0, 189.0, fw.y));
+        road = max(road, band(lp.x, 292.0, 300.0, fw.x)
+            * max(max(band(lp.y, 68.0, 76.0, fw.y), band(lp.y, -90.0, -82.0, fw.y)), band(lp.y, -430.0, -422.0, fw.y)));
+    } else {
+        // Fire station forecourt, fuel farm and magazines.
+        pad = max(rect(lp, vec2(290.0, 18.0), vec2(307.0, 62.0), fw), rect(lp, vec2(290.0, 412.0), vec2(358.0, 512.0), fw));
+        pad = max(pad, rect(lp, vec2(325.0, -406.0), vec2(336.0, -318.0), fw));
+        road = band(lp.x, 290.0, 452.0, fw.x) * band(lp.y, 68.0, 76.0, fw.y);
+        road = max(road, band(lp.x, 290.0, 399.0, fw.x) * band(lp.y, -90.0, -82.0, fw.y));
+        road = max(road, rect(lp, vec2(391.0, -165.0), vec2(399.0, 226.0), fw));
+        road = max(road, rect(lp, vec2(318.0, -430.0), vec2(326.0, -318.0), fw));
+        road = max(road, rect(lp, vec2(290.0, -430.0), vec2(326.0, -422.0), fw));
+        lot = rect(lp, vec2(346.0, 76.0), vec2(392.0, 152.0), fw);
+    }
+    // Packed gravel between everything, breaking up at its edges.
+    float gravel = 0.72 * smoothstep(-2.0, 10.0, inside + 7.0 * g);
+    vec3 col = GRAVEL * (1.0 + 0.30 * g);
+    if (pad > 0.0) {
+        float tone = slab_tone(lp, vec2(6.0, 6.0), fw);
+        float joints = max(stripes(lp.x, 6.0, 0.18, fw.x), stripes(lp.y, 6.0, 0.18, fw.y));
+        col = mix(col, CONCRETE * (1.0 + 0.10 * g + 0.14 * tone) * (1.0 - 0.18 * joints), pad);
+    }
+    float tar = max(road, lot);
+    col = mix(col, ASPHALT * (1.0 + 0.22 * g), tar);
+    if (tar > 0.0) {
+        // Dashed centre line of the service road and the car park's bays.
+        float paint = band(lp.x, 287.92, 288.08, fw.x) * stripes(lp.y, 9.0, 3.0, fw.y) * road;
+        float bays = band(lp.x, 348.0, 354.0, fw.x) + band(lp.x, 378.0, 384.0, fw.x);
+        paint = max(paint, min(bays, 1.0) * band(lp.y, 83.9, 150.1, fw.y) * stripes(lp.y - 83.94, 3.0, 0.12, fw.y) * lot);
+        col = mix(col, PAINT, paint * 0.85);
+    }
+    return vec4(col, max(gravel, max(pad, tar)));
+}
+
 // Runway, shoulders, taxiway, connectors and apron drawn in runway space so
 // pavement edges and markings stay sharp near the ground, where the 10 m
 // macro texels are a blur. Returns linear albedo and coverage (0 outside).
@@ -122,7 +209,7 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
     float half_w = 0.5 * u_rwy_size.y;
     float shoulder = half_w + 7.5;
 
-    const vec3 ASPHALT = vec3(0.072, 0.074, 0.078);
+    const vec3 ASPHALT = vec3(0.108, 0.108, 0.107);
     const vec3 ASPHALT_OLD = vec3(0.105, 0.103, 0.098);
     const vec3 CONCRETE = vec3(0.30, 0.29, 0.27);
     const vec3 PAINT = vec3(0.62, 0.62, 0.60);
@@ -137,19 +224,52 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
     float e = half_len - abs(lp.y);
     vec3 col;
     float cover;
+    // Aggregate in the surface close to the camera.
+    float grit = 0.0;
+    float stain = 0.0;
+#ifdef RICH
+    float close = 1.0 - smoothstep(0.02, 0.12, max(fw.x, fw.y));
+    if (close > 0.0) {
+        grit = (soft_noise(lp * 14.0) + soft_noise(lp * 37.0) - 1.0) * close;
+    }
+    stain = soft_noise(lp * vec2(0.11, 0.035)) - 0.5;
+#endif
     // Each branch only evaluates the features that can reach it, which
     // keeps the cost down where the airfield fills the screen.
     if (q < shoulder + 4.0) {
         // Runway: asphalt with lighter, older shoulders and blast pads.
         float on_rwy = rect(lp, vec2(-half_w, -half_len), vec2(half_w, half_len), fw);
-        col = mix(ASPHALT_OLD, ASPHALT, on_rwy) * (1.0 + 0.18 * g);
+        col = mix(ASPHALT_OLD, ASPHALT, on_rwy) * (1.0 + 0.18 * g + 0.30 * grit + 0.22 * stain);
+        // Paving lanes 7.5 m wide, laid in long pulls: each a little
+        // different, with a sealed seam between them.
+        col *= 1.0 + 0.16 * slab_tone(lp, vec2(7.5, 170.0), fw);
+        float seam = max(stripes(lp.x + 0.06, 7.5, 0.12, fw.x), stripes(lp.y, 170.0, 0.15, fw.y));
+        float crack = 0.0;
+        if (max(fw.x, fw.y) < 0.5) {
+            // Tar-sealed cracks wander across it.
+            float crack_y = lp.y + 1.4 * sin(lp.x * 0.7) + 0.6 * sin(lp.x * 2.3 + lp.y * 0.02);
+            crack = stripes(crack_y, 38.0, 0.10, fw.y) * step(0.45, cell_noise(vec2(floor(crack_y / 38.0), floor(lp.x / 7.5))));
+        }
+        col *= 1.0 - 0.45 * max(seam * 0.7, crack);
+        // Square repairs in fresher asphalt.
+        vec2 patch_cell = floor(lp / vec2(15.0, 62.0));
+        if (cell_noise(patch_cell + 7.0) > 0.90) {
+            vec2 in_cell = lp - patch_cell * vec2(15.0, 62.0);
+            col *= 1.0 - 0.28 * rect(in_cell, vec2(3.0, 9.0), vec2(9.5, 27.0), fw);
+        }
         cover = band(abs(lp.y), 0.0, half_len + 60.0, fw.y);
         float paint = 0.0;
         float yellow = 0.0;
         if (on_rwy > 0.0) {
             // Tyre rubber in the touchdown zones.
             float rubber = smoothstep(14.0, 3.0, q) * smoothstep(120.0, 300.0, e) * smoothstep(1100.0, 700.0, e);
-            col = mix(col, RUBBER, rubber * clamp(0.55 + 0.6 * g, 0.0, 1.0) * on_rwy);
+            if (rubber > 0.0) {
+                // Single skids: long, thin and dark along the runway.
+                float skid = 1.0 - smoothstep(0.12, 0.5, fw.x);
+                float track = cell_noise(vec2(floor(lp.x / 0.32), floor(lp.y / 95.0 + 3.0 * cell_noise(vec2(floor(lp.x / 0.32), 5.0)))));
+                float streaks = mix(0.30, smoothstep(0.55, 0.95, track), skid);
+                col = mix(col, RUBBER, rubber * clamp(0.30 + 0.45 * g + 0.75 * streaks, 0.0, 0.92) * on_rwy);
+            }
             // Side stripes and dashed centreline.
             paint = band(q, half_w - 1.8, half_w - 0.9, fw.x);
             if (q < 1.5) {
@@ -201,9 +321,13 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
             float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
                 * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
                       band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
-            col = mix(col, CONCRETE * (1.0 + 0.10 * g), conn);
+            col = mix(col, CONCRETE * (1.0 + 0.10 * g + 0.2 * grit), conn);
             cover = max(cover, conn);
         }
+    } else if (lp.x > APRON_FAR_M) {
+        vec4 grounds = base_grounds(lp, fw, g);
+        col = grounds.rgb * (1.0 + 0.25 * grit);
+        cover = grounds.a;
     } else {
         // Taxiway, connectors and apron in concrete with expansion joints.
         float conn_y = 0.48 * u_rwy_size.x;
@@ -214,13 +338,48 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         float apron = rect(lp, vec2(APRON_NEAR_M, -APRON_HALF_LEN_M), vec2(APRON_FAR_M, APRON_HALF_LEN_M), fw);
         cover = max(max(taxi, conn), apron);
         float joints = max(stripes(lp.x, 7.5, 0.25, fw.x), stripes(lp.y, 7.5, 0.25, fw.y));
-        col = CONCRETE * (1.0 + 0.10 * g) * (1.0 - 0.16 * joints);
+        col = CONCRETE * (1.0 + 0.10 * g + 0.18 * grit + 0.16 * stain) * (1.0 - 0.22 * joints);
+        col *= 1.0 + 0.08 * slab_tone(lp, vec2(7.5), fw);
+        // Wheel tracks down the taxiway.
+        float worn = band(abs(lp.x - TAXI_OFFSET_M), 0.7, 2.6, max(fw.x, 0.8)) * taxi;
+        col *= 1.0 - 0.14 * worn;
         // Yellow taxi lines: taxiway centreline and connector centrelines.
         float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.3, TAXI_OFFSET_M + 0.3, fw.x) * taxi;
         float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M, fw.x)
             * max(band(lp.y, -0.3, 0.3, fw.y), band(abs(lp.y), conn_y - 0.3, conn_y + 0.3, fw.y));
         float yellow = max(taxi_line, conn_line);
-        col = mix(col, YELLOW * (0.9 + 0.2 * g), yellow * clamp(0.85 + 0.35 * g, 0.0, 1.0));
+        // Double edge lines, open at the connectors and along the apron.
+        float edge = band(abs(lp.x - TAXI_OFFSET_M), TAXI_HALF_M - 0.9, TAXI_HALF_M - 0.75, fw.x)
+            + band(abs(lp.x - TAXI_OFFSET_M), TAXI_HALF_M - 0.6, TAXI_HALF_M - 0.45, fw.x);
+        float open_side = lp.x < TAXI_OFFSET_M
+            ? max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
+                  band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y))
+            : band(lp.y, -APRON_HALF_LEN_M, APRON_HALF_LEN_M, fw.y);
+        yellow = max(yellow, edge * taxi * (1.0 - open_side));
+        // Runway holding position: two solid lines on the taxiway side, two
+        // dashed on the runway side.
+        if (lp.x > 74.0 && lp.x < 80.0) {
+            float solid = band(lp.x, 78.4, 78.7, fw.x) + band(lp.x, 77.8, 78.1, fw.x);
+            float dashed = band(lp.x, 77.2, 77.5, fw.x) + band(lp.x, 76.6, 76.9, fw.x);
+            yellow = max(yellow, (solid + dashed * stripes(lp.y, 1.8, 0.9, fw.y)) * conn);
+        }
+        float white = 0.0;
+        if (lp.x > TAXI_OFFSET_M && abs(lp.y) < 3.5 * STAND_M) {
+            // Stands: a lead-in line, a stop bar and a clearance box, with
+            // oil under where the engines stand.
+            float sy = abs(lp.y);
+            float k = clamp(floor(sy / STAND_M + 0.5), 1.0, 3.0);
+            vec2 sp = vec2(lp.x - STAND_ACROSS_M, sy - k * STAND_M);
+            yellow = max(yellow, band(lp.x, TAXI_OFFSET_M, STAND_ACROSS_M + 4.0, fw.x) * band(sp.y, -0.12, 0.12, fw.y));
+            yellow = max(yellow, band(sp.x, 3.7, 4.0, fw.x) * band(sp.y, -1.6, 1.6, fw.y));
+            float outer = rect(sp, vec2(-10.5, -9.0), vec2(12.0, 9.0), fw);
+            float inner = rect(sp, vec2(-10.35, -8.85), vec2(11.85, 8.85), fw);
+            white = (outer - inner) * stripes(sp.x + sp.y, 2.0, 1.4, max(fw.x, fw.y));
+            float oil = exp(-dot((sp - vec2(1.5, 0.0)) * vec2(0.28, 0.7), (sp - vec2(1.5, 0.0)) * vec2(0.28, 0.7)));
+            col *= 1.0 - 0.45 * oil * (0.6 + 0.8 * stain + 0.4 * g);
+        }
+        col = mix(col, PAINT, white * apron * 0.8);
+        col = mix(col, YELLOW * (0.9 + 0.2 * g), min(yellow, 1.0) * clamp(0.85 + 0.35 * g, 0.0, 1.0));
     }
     return vec4(col, cover * (1.0 - smoothstep(0.6 * AIRFIELD_FAR_M, AIRFIELD_FAR_M, dist)));
 }
@@ -346,7 +505,7 @@ void main() {
     float paved = 0.0;
     if (u_rwy_size.y > 0.0 && dist < AIRFIELD_FAR_M
         && abs(rwy_lp.y) < 0.5 * u_rwy_size.x + 80.0
-        && rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 && rwy_lp.x < APRON_FAR_M + 2.0) {
+        && rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 && rwy_lp.x < BASE_FAR_M + 8.0) {
         vec4 af = airfield_surface(rwy_lp, rwy_fw, dist, d.b);
         albedo = mix(albedo, af.rgb, af.a);
         paved = af.a;
