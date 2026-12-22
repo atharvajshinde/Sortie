@@ -63,6 +63,7 @@ pub struct Renderer {
     effects: EffectsPass,
     overlay: Overlay,
     post: crate::post::PostPass,
+    aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -105,6 +106,7 @@ impl Renderer {
             effects,
             overlay,
             post,
+            aircraft_shadow: None,
             profiler,
         })
     }
@@ -140,6 +142,10 @@ impl Renderer {
             gpu.texture_bytes() as f64 / (1024.0 * 1024.0)
         );
         self.hero_aircraft = Some(gpu);
+        self.aircraft_shadow = match tier {
+            QualityTier::High => Some(crate::sun_shadow::AircraftShadow::new(&self.gl)?),
+            _ => None,
+        };
         if let Some(cp) = cockpit {
             let cp_gpu = CockpitGpu::upload(&self.gl, cp, &bundle.id, tier)?;
             tracing::info!(
@@ -250,6 +256,11 @@ impl Renderer {
             self.cockpit_pass
                 .draw_shadow(&self.gl, cp, inst, scene.view.sun_dir)?;
         }
+        if let Some(shadow) = &mut self.aircraft_shadow
+            && let Some(ac) = &self.hero_aircraft
+        {
+            shadow.prepare(&self.gl, ac, scene, self.tier)?;
+        }
         Ok(())
     }
 
@@ -284,13 +295,14 @@ impl Renderer {
                 clouds.prepare(&self.gl, scene)?;
             }
             let cloud_shadow = self.clouds.as_ref().and_then(|c| c.shadow());
-            self.terrain_pass.draw_with_cloud_shadow(
+            self.terrain_pass.draw_with_shadows(
                 &self.gl,
                 terrain_gpu,
                 scene,
                 view_proj,
                 &self.sky_cube,
                 cloud_shadow,
+                self.aircraft_shadow.as_ref().and_then(|s| s.frame()),
             )?;
             if let Some(scenery) = &mut self.scenery {
                 scenery.prepare(scene)?;
