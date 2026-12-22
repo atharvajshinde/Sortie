@@ -28,6 +28,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
+use crate::bombs::ground_crossing;
 use crate::table::Table1D;
 
 /// Aircraft subsystem / structural region struck by a projectile or blast.
@@ -153,7 +154,7 @@ pub struct GunSpec {
     pub max_lifetime_s: f64,
     /// Minimum useful speed in m/s before cull.
     pub min_speed_mps: f64,
-    /// Muzzle position in aircraft FRD body metres (`estimated`).
+    /// Muzzle position in aircraft FRD body metres, from the model.
     pub muzzle_body_m: [f64; 3],
     /// Recoil propellant-gas multiplier (`estimated`).
     pub recoil_factor: f64,
@@ -182,7 +183,8 @@ impl GunSpec {
             tracer_burn_s: 2.5,
             max_lifetime_s: 4.0,
             min_speed_mps: 150.0,
-            muzzle_body_m: [2.8, -0.58, -0.32],
+            // `gun_muzzle_0` of the aircraft model; a test compares them.
+            muzzle_body_m: [3.05, -0.795, -0.288],
             recoil_factor: 1.4,
             // Estimated 20x102 mm spin-stabilised HEI projectile drag polar (peak at M ~1.15).
             cd_mach: Table1D::new(vec![
@@ -318,6 +320,26 @@ pub struct ProjectileHit {
     pub impact_speed_mps: f64,
     /// Impact kinetic energy in joules.
     pub kinetic_energy_j: f64,
+}
+
+/// A round leaving the muzzle of `shooter` now, without dispersion: what the
+/// gunsight reckons with.
+pub fn nominal_round(spec: &GunSpec, shooter: &BodyPose) -> Projectile {
+    let muzzle = DVec3::from_array(spec.muzzle_body_m);
+    let at = shooter.pos_ned_m + shooter.att * muzzle;
+    let leaving = shooter.omega_body_rad_s.cross(muzzle) + DVec3::X * spec.muzzle_velocity_mps;
+    Projectile {
+        id: 0,
+        shooter_id: shooter.id,
+        prev_pos_ned_m: at,
+        pos_ned_m: at,
+        vel_ned_mps: shooter.vel_ned_mps + shooter.att * leaving,
+        age_s: 0.0,
+        tracer_remaining_s: 0.0,
+        mass_kg: spec.projectile_mass_kg,
+        area_m2: spec.ref_area_m2(),
+        freshly_emitted: false,
+    }
 }
 
 /// Advances a gun by `dt_s`, emitting any sub-tick rounds into `projectiles`
@@ -491,8 +513,60 @@ pub fn heun_step_projectile_with_mode(
     p.tracer_remaining_s = (p.tracer_remaining_s - dt_s).max(0.0);
 }
 
+/// Where one round met the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundImpact {
+    /// Aircraft that fired it.
+    pub shooter_id: u32,
+    /// Where it struck, NED metres.
+    pub pos_ned_m: DVec3,
+    /// Its velocity then, NED m/s.
+    pub vel_ned_mps: DVec3,
+}
+
+/// Rounds without dispersion that the sight imagines leaving the muzzle all
+/// the time. Where they are now is where a real burst would be, so a line
+/// through them bends as the jet turns: the gunsight funnel.
+#[derive(Debug, Clone, Default)]
+pub struct GunTrace {
+    rounds: std::collections::VecDeque<Projectile>,
+    since_last_s: f64,
+}
+
+impl GunTrace {
+    const EVERY_S: f64 = 0.04;
+    const LAST_S: f64 = 1.8;
+
+    /// Forgets all rounds, for a jump to another place.
+    pub fn clear(&mut self) {
+        self.rounds.clear();
+        self.since_last_s = 0.0;
+    }
+
+    /// Flies the rounds on by `dt_s` and lets the next one go from `shooter`.
+    pub fn step(&mut self, spec: &GunSpec, shooter: &BodyPose, dt_s: f64) {
+        for p in &mut self.rounds {
+            heun_step_projectile(spec, p, DVec3::ZERO, dt_s);
+        }
+        while self.rounds.back().is_some_and(|p| p.age_s > Self::LAST_S) {
+            self.rounds.pop_back();
+        }
+        self.since_last_s += dt_s;
+        if self.rounds.is_empty() || self.since_last_s >= Self::EVERY_S {
+            self.since_last_s = 0.0;
+            self.rounds.push_front(nominal_round(spec, shooter));
+        }
+    }
+
+    /// The rounds, latest first.
+    pub fn rounds(&self) -> impl Iterator<Item = &Projectile> {
+        self.rounds.iter()
+    }
+}
+
 /// Advances all live projectiles by `dt_s`, tests swept segment hits against
-/// `targets` and `ground_height_m`, removes expired/impacted rounds, and returns
+/// `targets` and `ground_height_m`, removes expired/impacted rounds, adds those
+/// that struck the ground to `ground_impacts`, and returns
 /// all confirmed [`ProjectileHit`]s in deterministic order.
 pub fn step_projectiles<F>(
     spec: &GunSpec,
@@ -500,6 +574,7 @@ pub fn step_projectiles<F>(
     targets: &[HitTarget<'_>],
     wind_ned_mps: DVec3,
     ground_height_m: &F,
+    ground_impacts: &mut Vec<GroundImpact>,
     dt_s: f64,
 ) -> Vec<ProjectileHit>
 where
@@ -532,12 +607,16 @@ where
             continue;
         }
 
-        // Terrain / water collision check (render x = east = ned.y, z = south = -ned.x).
-        let ground_y = ground_height_m(proj.pos_ned_m.y, -proj.pos_ned_m.x);
-        let alt_m = -proj.pos_ned_m.z;
-        let alive = alt_m > ground_y
-            && proj.age_s < spec.max_lifetime_s
-            && proj.vel_ned_mps.length() >= spec.min_speed_mps;
+        if let Some(t) = ground_crossing(proj.prev_pos_ned_m, proj.pos_ned_m, ground_height_m) {
+            ground_impacts.push(GroundImpact {
+                shooter_id: proj.shooter_id,
+                pos_ned_m: proj.prev_pos_ned_m.lerp(proj.pos_ned_m, t),
+                vel_ned_mps: proj.vel_ned_mps,
+            });
+            continue;
+        }
+        let alive =
+            proj.age_s < spec.max_lifetime_s && proj.vel_ned_mps.length() >= spec.min_speed_mps;
 
         if alive {
             projectiles[keep_idx] = proj;
@@ -603,7 +682,7 @@ pub fn sweep_projectile_vs_target(proj: &Projectile, tgt: &HitTarget<'_>) -> Opt
 
 /// Slab intersection of segment `a -> b` against axis-aligned box `[-half, +half]`.
 /// Returns entry parameter `t in [0, 1]` on hit.
-fn segment_aabb_intersect(a: DVec3, b: DVec3, half: DVec3) -> Option<f64> {
+pub(crate) fn segment_aabb_intersect(a: DVec3, b: DVec3, half: DVec3) -> Option<f64> {
     let d = b - a;
     let mut t_min = 0.0_f64;
     let mut t_max = 1.0_f64;

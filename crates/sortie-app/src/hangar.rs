@@ -416,6 +416,7 @@ impl Hangar {
             hud: None,
             effects: EffectScene::default(),
             ui_overlay: None,
+            ordnance: sortie_render::scene::Ordnance::default(),
             studio: Some(Studio {
                 paper,
                 ink,

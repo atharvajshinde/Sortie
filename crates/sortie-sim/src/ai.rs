@@ -9,7 +9,6 @@ use glam::DVec3;
 use crate::aircraft::{AircraftState, ControlInputs};
 use crate::fbw::FbwMode;
 use crate::missile::SeekerStatus;
-use crate::sensors::compute_gun_lead_ned;
 
 /// High-level tactical state of an AI fighter pilot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +36,9 @@ pub struct AiSituation {
     pub incoming_missile_pos_ned: Option<DVec3>,
     /// Live AIM-9 seeker readout for this AI's rail-mounted missiles.
     pub seeker: SeekerStatus,
+    /// Where to point the gun to hit the target if it flies straight on, NED
+    /// metres (`None` out of range).
+    pub gun_aim_ned: Option<DVec3>,
     /// Remaining cannon rounds.
     pub gun_rounds: u16,
     /// Remaining AIM-9 missiles.
@@ -82,11 +84,23 @@ pub struct AiPilot {
     flare_cooldown_s: f64,
     /// Remaining burst timer for cannon fire (seconds).
     gun_burst_s: f64,
+    /// Time until the next burst may start (seconds).
+    gun_rest_s: f64,
+    /// Direction of the gun's aim point one tick ago, and how fast it turns.
+    last_aim_dir: Option<DVec3>,
+    aim_rate: DVec3,
     /// Break-turn direction (`+1.0` right, `-1.0` left).
     evade_side: f64,
     /// Elapsed combat clock for deterministic break-side alternation.
     clock_s: f64,
 }
+
+/// ESTIMATED, tuned for a fair fight: wander of the aim, half the size of the
+/// spot worth shooting at, and the length of a burst and of the pause after it.
+const AIM_WANDER_RAD: f64 = 0.003;
+const HIT_HALF_SIZE_M: f64 = 4.0;
+const BURST_S: f64 = 0.5;
+const BURST_REST_S: f64 = 0.7;
 
 impl AiPilot {
     /// Creates a new AI fighter pilot patrolling around `patrol_anchor_ned`.
@@ -98,6 +112,9 @@ impl AiPilot {
             missile_cooldown_s: 3.0,
             flare_cooldown_s: 0.0,
             gun_burst_s: 0.0,
+            gun_rest_s: 0.0,
+            last_aim_dir: None,
+            aim_rate: DVec3::ZERO,
             evade_side: 1.0,
             clock_s: 0.0,
         }
@@ -179,8 +196,10 @@ impl AiPilot {
             if range < 5_500.0 {
                 // Close-in attack: compute ballistic gun lead when inside 1.8 km, else pure/lead intercept.
                 let aim = if range < 1_800.0 {
-                    compute_gun_lead_ned(own.pos_ned_m, own.vel_ned_mps, tp, tv, 1_050.0)
-                        .map_or(tp, |(p, _)| p)
+                    // A pilot's hand wanders a little about the right point.
+                    let (a, b) = (self.clock_s * 1.7, self.clock_s * 2.3);
+                    let wander = (own.att * DVec3::new(0.0, a.sin(), b.cos())) * range;
+                    sit.gun_aim_ned.unwrap_or(tp) + wander * AIM_WANDER_RAD
                 } else {
                     tp + tv * (range / 420.0).min(4.0)
                 };
@@ -200,12 +219,21 @@ impl AiPilot {
                     self.missile_cooldown_s = 7.5;
                 }
 
-                if sit.gun_rounds > 0 && range < 1_150.0 && off_aim_rad < 5.5f64.to_radians() {
-                    self.gun_burst_s = 0.45;
+                // Short bursts, and only with the nose on the aim point: the
+                // drum holds five seconds of fire.
+                let on_target_rad = HIT_HALF_SIZE_M / range + 0.002;
+                self.gun_rest_s = (self.gun_rest_s - dt_s).max(0.0);
+                if sit.gun_aim_ned.is_some()
+                    && self.gun_rest_s <= 0.0
+                    && range < 1_000.0
+                    && off_aim_rad < on_target_rad
+                {
+                    self.gun_burst_s = BURST_S;
+                    self.gun_rest_s = BURST_S + BURST_REST_S;
                 }
                 weapons.fire_gun = self.gun_burst_s > 0.0
                     && sit.gun_rounds > 0
-                    && off_aim_rad < 9.0f64.to_radians();
+                    && off_aim_rad < 3.0 * on_target_rad;
 
                 let target_spd = if range < 700.0 { 195.0 } else { 240.0 };
                 (AiTactic::Attack, aim, target_spd, range > 900.0)
@@ -228,8 +256,23 @@ impl AiPilot {
         self.tactic = tactic;
 
         // 4. Bank-to-turn guidance mapped to standard FLCS ControlInputs.
-        let controls =
+        let mut controls =
             compute_flight_controls(own, aim_point_ned, desired_speed_mps, allow_ab, tactic);
+        let aim_dir = (aim_point_ned - own.pos_ned_m).normalize_or(DVec3::X);
+        if tactic == AiTactic::Attack && sit.gun_aim_ned.is_some() {
+            if let Some(last) = self.last_aim_dir {
+                // Eased, so the wander and a new target do not jerk the stick.
+                let rate = ((aim_dir - last) / dt_s).clamp_length_max(0.4);
+                self.aim_rate += (rate - self.aim_rate) * (dt_s / 0.25).min(1.0);
+            }
+            self.last_aim_dir = Some(aim_dir);
+            if (own.att * DVec3::X).dot(aim_dir) > 0.82 {
+                track_gun(own, aim_dir, self.aim_rate, &mut controls);
+            }
+        } else {
+            self.last_aim_dir = None;
+            self.aim_rate = DVec3::ZERO;
+        }
 
         AiDecision {
             tactic,
@@ -237,6 +280,24 @@ impl AiPilot {
             weapons,
         }
     }
+}
+
+/// Holds the nose on a moving aim point: turns as fast as the point does, plus
+/// a share of what is still missing, with the lift vector pointing that way.
+fn track_gun(own: &AircraftState, aim_dir: DVec3, aim_rate: DVec3, out: &mut ControlInputs) {
+    /// Share of the error taken out per second.
+    const CLOSE_PER_S: f64 = 1.6;
+    let nose = own.att * DVec3::X;
+    let turn = aim_rate + (aim_dir - nose) * CLOSE_PER_S;
+    let lift_ned = turn * own.tas_mps - DVec3::Z * crate::GRAVITY_MPS2;
+    let lift = own.att.conjugate() * lift_ned;
+    let bank_err = lift.y.atan2(-lift.z);
+    let g = (-lift.z / crate::GRAVITY_MPS2).clamp(-0.5, 7.5);
+    let rates = own.omega_body_rad_s;
+    out.roll = (bank_err * 1.6 - rates.x * 0.35).clamp(-1.0, 1.0);
+    // The stick asks for g beyond 1.
+    out.pitch = ((g - 1.0) / 8.0).clamp(-0.3, 0.8);
+    out.yaw = (own.att.conjugate() * (aim_dir - nose)).y.clamp(-0.1, 0.1) * 2.0;
 }
 
 /// Converts a desired 3D NED aim point and airspeed into standard FLCS stick & throttle commands.
@@ -262,10 +323,10 @@ fn compute_flight_controls(
         (r, p)
     } else if off_nose < 12f64.to_radians() {
         // Fine tracking mode: small wings-level roll + direct pitch/yaw alignment for gun tracking.
-        let desired_bank = (dir_b.y * 3.0).clamp(-0.9, 0.9);
+        let desired_bank = (dir_b.y * 9.0).clamp(-0.9, 0.9);
         let r =
             ((desired_bank - roll_euler) * 1.4 - own.omega_body_rad_s.x * 0.35).clamp(-1.0, 1.0);
-        let p = (-dir_b.z * 3.8 - own.omega_body_rad_s.y * 0.30).clamp(-0.6, 0.85);
+        let p = (-dir_b.z * 9.0 - own.omega_body_rad_s.y * 0.30).clamp(-0.6, 0.85);
         (r, p)
     } else {
         // Bank-to-turn: align aircraft lift vector (-Z body) toward target direction in YZ plane.
@@ -286,7 +347,7 @@ fn compute_flight_controls(
     // Guard against low-speed stall: ease off pitch pull and push full throttle below 115 m/s.
     let stall_guard = if own.tas_mps < 115.0 { 0.35 } else { 1.0 };
     let pitch_final = (pitch_cmd * stall_guard).clamp(-0.4, 0.85);
-    let yaw_cmd = (dir_b.y * 0.6).clamp(-0.3, 0.3);
+    let yaw_cmd = (dir_b.y * 2.0).clamp(-0.3, 0.3);
 
     // Energy-aware throttle + speedbrake controller.
     let spd_err = desired_tas_mps - own.tas_mps;
@@ -356,6 +417,7 @@ mod tests {
                 target_vel_ned: Some(tgt_vel),
                 incoming_missile_pos_ned: None,
                 seeker: SeekerStatus::default(),
+                gun_aim_ned: None,
                 gun_rounds: 511,
                 aim9_count: 2,
                 flares: 30,
@@ -394,6 +456,7 @@ mod tests {
             target_vel_ned: Some(DVec3::new(230.0, 0.0, 0.0)),
             incoming_missile_pos_ned: Some(DVec3::new(-1800.0, 100.0, -3000.0)),
             seeker: SeekerStatus::default(),
+            gun_aim_ned: None,
             gun_rounds: 511,
             aim9_count: 2,
             flares: 30,
@@ -422,6 +485,7 @@ mod tests {
             target_vel_ned: None,
             incoming_missile_pos_ned: None,
             seeker: SeekerStatus::default(),
+            gun_aim_ned: None,
             gun_rounds: 511,
             aim9_count: 2,
             flares: 30,

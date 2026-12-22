@@ -31,9 +31,10 @@ use crate::hud::HudState;
 use crate::jet_lights::JetLights;
 use crate::pilot_body::PilotPose;
 use crate::rig::{Pose, Rig, Skinned};
+use crate::scene::FallingStore;
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
-use crate::stores::{StorePart, StoresGpu};
+use crate::stores::{StorePart, StoresGpu, Visible};
 
 /// Attribute bindings shared by `aircraft.vert` and `aircraft_potato.vert`.
 pub const AIRCRAFT_ATTRIBUTES: &[(u32, &str)] = &[(0, "a_position"), (1, "a_normal"), (2, "a_uv")];
@@ -1052,6 +1053,7 @@ impl AircraftPass {
         gl: &Gl,
         aircraft: &AircraftGpu,
         instances: &[AircraftInstance],
+        bombs: &[FallingStore],
         tier: QualityTier,
         view: &SkyView,
         palette: &SkyPalette,
@@ -1169,30 +1171,9 @@ impl AircraftPass {
                     &aircraft.images,
                 )?;
                 if let Some(stores) = &aircraft.stores
-                    && let Some((mesh, rows, mat)) = stores.visible(&inst.anim, lod_idx)
+                    && let Some(visible) = stores.visible(&inst.anim, lod_idx)
                 {
-                    if use_potato {
-                        potato.program.set_vec4_array(&potato.u_bones, &rows);
-                    } else {
-                        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
-                    }
-                    if tier == QualityTier::High
-                        && let Some(tex) = mat
-                            .and_then(|m| m.normal_tex)
-                            .and_then(|i| stores.images.get(i))
-                    {
-                        tex.bind(4)?;
-                    }
-                    draw_with_material(
-                        gl,
-                        use_potato,
-                        pbr,
-                        potato,
-                        (&mesh.vao, mesh.index_count),
-                        inst_mat,
-                        mat,
-                        &stores.images,
-                    )?;
+                    draw_store(gl, tier, pbr, potato, stores, visible, inst_mat)?;
                 }
                 continue;
             }
@@ -1221,6 +1202,18 @@ impl AircraftPass {
                     mat,
                     &aircraft.images,
                 )?;
+            }
+        }
+
+        if let Some(stores) = &aircraft.stores {
+            if !use_potato {
+                pbr.program.set_f32(&pbr.u_shadow_on, 0.0);
+            }
+            for b in bombs {
+                if let Some(visible) = stores.falling_bomb(b.position_rel_m.length()) {
+                    let at = Mat4::from_rotation_translation(b.rotation, b.position_rel_m);
+                    draw_store(gl, tier, pbr, potato, stores, visible, at)?;
+                }
             }
         }
 
@@ -1400,6 +1393,41 @@ impl AircraftPass {
         }
         Ok(())
     }
+}
+
+/// Draws the stores mesh `visible` with the hinged-aircraft program in use.
+fn draw_store(
+    gl: &Gl,
+    tier: QualityTier,
+    pbr: &PbrProgram,
+    potato: &PotatoProgram,
+    stores: &StoresGpu,
+    (mesh, rows, mat): Visible<'_>,
+    model: Mat4,
+) -> Result<(), GlError> {
+    let use_potato = tier == QualityTier::Potato;
+    if use_potato {
+        potato.program.set_vec4_array(&potato.u_bones, &rows);
+    } else {
+        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+    }
+    if tier == QualityTier::High
+        && let Some(tex) = mat
+            .and_then(|m| m.normal_tex)
+            .and_then(|i| stores.images.get(i))
+    {
+        tex.bind(4)?;
+    }
+    draw_with_material(
+        gl,
+        use_potato,
+        pbr,
+        potato,
+        (&mesh.vao, mesh.index_count),
+        model,
+        mat,
+        &stores.images,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

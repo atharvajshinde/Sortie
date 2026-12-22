@@ -121,6 +121,41 @@ pub fn synth_flare_pop() -> SoundBuffer {
     }
 }
 
+/// Clunk of the ejector that pushes a bomb off its rack (0.3 s).
+pub fn synth_bomb_release() -> SoundBuffer {
+    struck(0xB0B0_0082, 0.3, |t, white| {
+        let thump = (-t * 22.0).exp() * (TAU * 74.0 * t).sin();
+        let latch = (-t * 90.0).exp() * (0.5 * white + 0.5 * (TAU * 610.0 * t).sin());
+        0.75 * thump + 0.45 * latch
+    })
+}
+
+/// Short crack of a cannon round striking metal (0.12 s).
+pub fn synth_gun_hit() -> SoundBuffer {
+    struck(0x2020_0102, 0.12, |t, white| {
+        let crack = (-t * 85.0).exp() * white;
+        let ring = (-t * 48.0).exp() * ((TAU * 1_480.0 * t).sin() + (TAU * 2_310.0 * t).sin());
+        0.55 * crack + 0.22 * ring
+    })
+}
+
+/// One-shot sound of `seconds` from time and white noise.
+fn struck(seed: u64, seconds: f32, at: impl Fn(f32, f32) -> f32) -> SoundBuffer {
+    let n = (SAMPLE_RATE as f32 * seconds) as usize;
+    let mut rng = SplitMix64::new(seed);
+    let samples: Vec<f32> = (0..n)
+        .map(|i| {
+            let white = rng.next_f32() * 2.0 - 1.0;
+            at(i as f32 / SAMPLE_RATE as f32, white).clamp(-0.95, 0.95)
+        })
+        .collect();
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
 /// Synthesises a one-shot explosion boom & shockwave rumble (1.8 s).
 pub fn synth_explosion() -> SoundBuffer {
     let n = (SAMPLE_RATE as f32 * 1.8) as usize;
@@ -196,6 +231,8 @@ mod tests {
             ("missile", synth_missile_launch()),
             ("flare", synth_flare_pop()),
             ("explosion", synth_explosion()),
+            ("bomb release", synth_bomb_release()),
+            ("gun hit", synth_gun_hit()),
             ("warning", synth_warning_beep()),
         ];
         for (name, buf) in sounds {

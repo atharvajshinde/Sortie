@@ -22,6 +22,7 @@ mod menu;
 mod menu_pointer;
 mod pacer;
 mod pilot;
+mod range;
 mod session;
 mod settings;
 mod show;

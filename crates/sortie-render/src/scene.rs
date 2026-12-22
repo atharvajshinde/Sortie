@@ -17,8 +17,27 @@ use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::pilot_body::PilotPose;
+use crate::range::RangeProp;
 use crate::sky::{SkyPalette, SkyView};
 use crate::ui_overlay::UiOverlay;
+
+/// A bomb on its way down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FallingStore {
+    /// Centre relative to the camera, metres.
+    pub position_rel_m: Vec3,
+    /// Orientation, `+Z` nose and `+Y` up.
+    pub rotation: Quat,
+}
+
+/// Bombs in the air and the range below.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ordnance {
+    /// Falling Mk 82s.
+    pub bombs: Vec<FallingStore>,
+    /// Everything on the bombing range.
+    pub range: Vec<RangeProp>,
+}
 
 /// Everything the renderer needs for one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +62,8 @@ pub struct Scene {
     pub hud: Option<HudState>,
     /// Batched 3D combat & flight effects (tracers, smoke, flares, explosions, contrails).
     pub effects: EffectScene,
+    /// Bombs in the air and the range they fall on.
+    pub ordnance: Ordnance,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
     /// Draws the aircraft on a plain sheet instead of in the world.
@@ -174,6 +195,7 @@ impl TestScene {
                 hud: None,
                 effects: EffectScene::default(),
                 ui_overlay: None,
+                ordnance: Ordnance::default(),
                 studio: None,
                 time_s,
             },
@@ -205,6 +227,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    ordnance: Ordnance::default(),
                     studio: None,
                     time_s,
                 }
@@ -237,6 +260,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    ordnance: Ordnance::default(),
                     studio: None,
                     time_s,
                 }
@@ -316,6 +340,7 @@ impl TestScene {
                     }),
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    ordnance: Ordnance::default(),
                     studio: None,
                     time_s,
                 }
@@ -397,6 +422,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    ordnance: Ordnance::default(),
                     studio: None,
                     time_s,
                 }
@@ -481,6 +507,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    ordnance: Ordnance::default(),
                     studio: None,
                     time_s,
                 }

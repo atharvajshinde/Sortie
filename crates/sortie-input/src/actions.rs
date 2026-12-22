@@ -246,7 +246,7 @@ impl ButtonAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::FireGun => "Fire cannon",
-            Self::FireMissile => "Launch missile",
+            Self::FireMissile => "Launch missile / drop bomb",
             Self::CycleWeapon => "Weapon / HUD mode",
             Self::DeployFlare => "Deploy flare",
             Self::ToggleMasterArm => "Master arm",
