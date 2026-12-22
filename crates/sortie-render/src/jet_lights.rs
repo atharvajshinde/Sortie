@@ -183,6 +183,9 @@ impl JetLightPass {
         self.verts.clear();
         let (right, up) = (Vec3::from(camera.right), Vec3::from(camera.up));
         for (i, inst) in instances.iter().enumerate() {
+            if inst.anim.lights_off {
+                continue;
+            }
             // Aircraft do not flash in step.
             let time_s = time_s + i as f32 * 0.37;
             for &(kind, at) in &lights.lamps {

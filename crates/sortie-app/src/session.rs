@@ -476,6 +476,7 @@ impl FlightSession {
                     gear_main_r_compress_m: SQUAT_M as f32,
                     nozzle_open: 0.7,
                     canopy_open: if k % 3 == 1 { 1.0 } else { 0.0 },
+                    lights_off: true,
                     // Each carries a different loadout.
                     loadout: (k % self.stores_spec.loadouts.len().max(1)) as u8 + 1,
                     ..AircraftAnim::default()

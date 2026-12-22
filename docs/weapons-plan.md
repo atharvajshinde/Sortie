@@ -5,8 +5,8 @@ changing that model: no aircraft `.glb` and no aircraft build script is touched.
 
 ## Status
 
-Working: four loadouts bolt onto the jet at every quality level and cast shadows; the start menu and `--loadout`
-choose one; weight and drag follow what is carried; the four AIM-9Ms of `dogfight` fire and leave their own rails.
+Working: four loadouts bolt onto the jet at every quality level and cast shadows; the hangar's Loadout page and
+`--loadout` choose one; weight and drag follow what is carried; the four AIM-9Ms of `dogfight` fire and leave their own rails.
 
 Not connected: the AIM-120C and Mk 82 are carried, with their weight and drag, but cannot be released. There is no AIM-120C
 guidance, HUD mode or stores page for either. Bomb fall and impact prediction exist and are tested (`bombs.rs`) but nothing
@@ -48,7 +48,7 @@ the struts compressed the ground is about 0.4 m below them.
    aircraft's matrix-palette shaders. That is one extra draw call per jet however much it carries. Released stores
    are drawn from the same models. Stores cast into both High shadow maps.
 5. **Cockpit and controls**: weapon modes AIM-120 (`MRM`) and `CCIP` on the HUD, both on the stores page, a
-   Loadout item on the start menu, `--loadout <id>`. No new keys: `M` selects, `Enter` releases.
+   Stores choice on the hangar's Loadout page, `--loadout <id>`. No new keys: `M` selects, `Enter` releases.
 
 | Loadout | Outer pylons | Centreline |
 |---|---|---|

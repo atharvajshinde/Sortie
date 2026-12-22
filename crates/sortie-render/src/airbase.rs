@@ -1,5 +1,5 @@
 //! The airbase beside the first airfield's apron, and the runway's lights,
-//! signs and windsock (D-179).
+//! signs and windsock (D-292).
 //!
 //! Everything is laid out in runway space (metres): `across` to the right of
 //! the runway heading, `along` it, from the runway's midpoint. The pavement,

@@ -473,3 +473,18 @@ new alternating; runs differ by up to 20%, so read it as a trend.
 
 Texture memory is unchanged. The airbase mesh is 7,282 triangles. High on the apron draws the nearest parked jets at LOD1
 (21k triangles each). Not measured on a GPU: this machine has none.
+
+## Stores and airbase merged into main, 2026-12-22
+
+Potato, 1280x720, llvmpipe, desktop GL. `a0256b8` -> merged. Median frame cost of three alternating 30-frame runs, with
+other light work on the PC (load about 6 on 12 threads).
+
+| View | Frame cost ms | Draws (150) | Triangles (150,000) | Textures MB (128) |
+|------|---------------|-------------|---------------------|-------------------|
+| runway chase | 45.6 -> 53.2 | 50 -> 55 | 116,950 -> 126,740 | 76.1 |
+| on the apron | 40.1 -> 49.1 | 43 -> 54 | 83,361 -> 99,311 | 76.1 |
+| runway cockpit | - | 78 | 130,280 | 76.1 |
+| `aircraft-formation` (16 jets) | - | 70 | 128,167 | 63.8 |
+| Mission 02 | - | 56 | 127,366 | 76.1 |
+
+The runway chase costs about 17% more and the apron 22%, from the detailed pavement and base. No hardware GPU was measured.

@@ -146,6 +146,8 @@ pub struct AircraftAnim {
     pub loadout: u8,
     /// Bit per store slot, set once that store has left.
     pub stores_gone: u32,
+    /// Nobody aboard: no navigation, beacon or landing lights.
+    pub lights_off: bool,
 }
 
 /// One external aircraft placed in camera-relative render space.

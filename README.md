@@ -13,10 +13,11 @@ software renderer.
 
 - An F-16C Block 50 with a 6-DOF flight model, fly-by-wire laws and an
   afterburning engine, checked against published performance by automated tests.
-- The Sierra Range map with an airbase, trees, clouds and haze.
+- The Sierra Range map with a detailed airbase, trees, clouds and haze.
 - A 3D cockpit with HUD, radar, stores and RWR displays, plus chase, flyby,
   padlock and free cameras.
 - The cannon, AIM-9 missiles, flares, battle damage and AI opponents.
+- Four loadouts to choose in the hangar. The AIM-120C and Mk 82 add weight and drag but cannot be fired yet.
 - Two Lua missions, a training flight and an intercept, plus free flight.
 - Keyboard, mouse, gamepad and joystick input, all rebindable in the game.
 
