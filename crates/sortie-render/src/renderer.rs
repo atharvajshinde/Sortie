@@ -10,6 +10,7 @@ use crate::atmosphere::QualityTier;
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::effects::EffectsPass;
 use crate::hud;
+use crate::jet_lights::JetLightPass;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
 use crate::overlay::Overlay;
@@ -54,6 +55,7 @@ pub struct Renderer {
     clouds: Option<crate::clouds::CloudLayer>,
     scenery: Option<crate::scenery::SceneryLayer>,
     aircraft_pass: AircraftPass,
+    jet_lights: JetLightPass,
     cockpit_pass: CockpitPass,
     hero_aircraft: Option<AircraftGpu>,
     hero_cockpit: Option<CockpitGpu>,
@@ -76,6 +78,7 @@ impl Renderer {
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
         let terrain_pass = TerrainPass::new(&gl)?;
         let aircraft_pass = AircraftPass::new(&gl)?;
+        let jet_lights = JetLightPass::new(&gl)?;
         let cockpit_pass = CockpitPass::new(&gl)?;
         let lit = LitPass::new(&gl)?;
         let test_mesh = GpuMesh::upload(
@@ -97,6 +100,7 @@ impl Renderer {
             clouds: None,
             scenery: None,
             aircraft_pass,
+            jet_lights,
             cockpit_pass,
             hero_aircraft: None,
             hero_cockpit: None,
@@ -390,6 +394,18 @@ impl Renderer {
                 plain_albedo,
                 view_proj,
                 &self.sky_cube,
+            )?;
+            let haze = scene.palette.haze_density_per_m
+                * (-scene.view.camera_altitude_m.max(0.0) / scene.palette.haze_scale_height_m)
+                    .exp();
+            self.jet_lights.draw(
+                &self.gl,
+                &ac.lights,
+                &scene.aircraft,
+                &scene.view.camera,
+                view_proj,
+                scene.time_s,
+                |dist_m| (-haze * dist_m).exp(),
             )?;
         }
         self.effects.draw(

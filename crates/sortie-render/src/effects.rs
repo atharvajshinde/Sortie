@@ -16,8 +16,8 @@ use crate::atmosphere::QualityTier;
 use crate::camera::CameraBasis;
 use crate::color::Rgba8;
 
-const EFFECTS_VERT: &str = include_str!("../../../data/shaders/effects.vert");
-const EFFECTS_FRAG: &str = include_str!("../../../data/shaders/effects.frag");
+pub(crate) const EFFECTS_VERT: &str = include_str!("../../../data/shaders/effects.vert");
+pub(crate) const EFFECTS_FRAG: &str = include_str!("../../../data/shaders/effects.frag");
 
 const ATTR_POSITION: u32 = 0;
 const ATTR_UV: u32 = 1;
