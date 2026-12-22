@@ -46,6 +46,9 @@ pub struct Options {
     pub mission: Option<String>,
     /// Scripted combat showcase (live gun burst, AIM-9 launch, flares & explosion for screenshots).
     pub combat_demo: bool,
+    /// Potato render scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
+    /// `None` is dynamic in play and 1 for reproducible runs.
+    pub render_scale: Option<Option<f32>>,
 }
 
 impl Default for Options {
@@ -73,6 +76,7 @@ impl Default for Options {
             open_screen: None,
             mission: None,
             combat_demo: false,
+            render_scale: None,
         }
     }
 }
@@ -115,6 +119,7 @@ Options:
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
+  --render-scale <0.6-1|auto>  Potato 3D resolution scale (default: auto; 1 with --frames)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
   -V, --version                Show the version
@@ -170,6 +175,20 @@ where
             }
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
+            "--render-scale" => {
+                let v = value("--render-scale")?;
+                opts.render_scale = Some(match v.as_str() {
+                    "auto" => None,
+                    _ => Some(
+                        v.parse::<f32>()
+                            .ok()
+                            .filter(|s| (0.6..=1.0).contains(s))
+                            .ok_or_else(|| {
+                                format!("--render-scale expects 0.6-1 or auto, got `{v}`")
+                            })?,
+                    ),
+                });
+            }
             "--no-profiler" => opts.no_profiler = true,
             "--profiler" => opts.profiler = true,
             "--free-fly" => opts.free_fly = true,

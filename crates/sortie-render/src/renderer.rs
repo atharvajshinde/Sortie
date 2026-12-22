@@ -62,6 +62,7 @@ pub struct Renderer {
     test_mesh: GpuMesh,
     effects: EffectsPass,
     overlay: Overlay,
+    post: crate::post::PostPass,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -82,6 +83,7 @@ impl Renderer {
         )?;
         let effects = EffectsPass::new(&gl)?;
         let overlay = Overlay::new(&gl)?;
+        let post = crate::post::PostPass::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
         Ok(Self {
@@ -102,6 +104,7 @@ impl Renderer {
             test_mesh,
             effects,
             overlay,
+            post,
             profiler,
         })
     }
@@ -199,6 +202,13 @@ impl Renderer {
     /// Records timing for a presented frame and closes its statistics.
     pub fn record_frame(&mut self, cpu: std::time::Duration, interval: std::time::Duration) {
         self.profiler.record_frame(cpu, interval, &self.gl);
+        self.post.observe(self.profiler.last_gpu(), interval);
+    }
+
+    /// Pins the Potato render scale (for benchmarks and screenshots), or
+    /// leaves it to the dynamic resolution controller with `None`.
+    pub fn set_render_scale(&mut self, scale: Option<f32>) {
+        self.post.set_fixed_scale(scale);
     }
 
     /// Repaints every cockpit display on the next frame instead of one per
@@ -252,7 +262,8 @@ impl Renderer {
         };
 
         self.profiler.begin_gpu_frame();
-        self.gl.set_viewport(Viewport::full(width, height))?;
+        let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
+        self.gl.set_viewport(Viewport::full(rw, rh))?;
         self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
 
         let view_proj = view_projection(&scene.view);
@@ -360,6 +371,8 @@ impl Renderer {
                 combiner_proj = Some((rect, [bx, by]));
             }
         }
+
+        self.post.end(&self.gl, width, height)?;
 
         self.overlay.clear();
         if let Some((rect, boresight)) = combiner_proj

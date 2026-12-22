@@ -62,6 +62,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut renderer = Renderer::new(window.gl().clone())?;
     // The profiler is a developer tool: hidden unless asked for.
     renderer.profiler.visible = opts.profiler && !opts.no_profiler;
+    // Fixed-length runs are benchmarks and screenshots: keep them repeatable.
+    renderer.set_render_scale(opts.render_scale.unwrap_or(opts.frames.map(|_| 1.0)));
 
     let flight_mode = opts.scene.is_none();
     let needs_terrain = flight_mode || opts.scene.is_some_and(|s| s.needs_terrain());
