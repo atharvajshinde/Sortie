@@ -17,9 +17,11 @@ void main() {
     float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, -view_dir), 0.0, 1.0), 5.0);
     vec3 r = reflect(view_dir, n);
     vec3 seen = texture(u_sky_cube, r).rgb;
-    float glint = pow(max(dot(r, u_sun_dir), 0.0), 400.0);
+    // A sharp sun image inside the soft bloom of fine scratches.
+    float toward_sun = max(dot(r, u_sun_dir), 0.0);
+    float glint = pow(toward_sun, 400.0) + 0.10 * pow(toward_sun, 40.0);
     float tint = u_base_color_factor.a;
-    float mirror = clamp(1.6 * fresnel, 0.0, 0.75);
+    float mirror = clamp(2.0 * fresnel, 0.0, 0.80);
     float a = clamp(tint + mirror + glint, 0.0, 0.92);
     vec3 lit = u_base_color_factor.rgb * (u_sky_ambient + u_sun_color * 0.3);
     vec3 c = (lit * tint + seen * mirror + u_sun_color * glint * 1.5) / max(a, 1e-3);

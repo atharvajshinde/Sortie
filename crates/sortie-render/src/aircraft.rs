@@ -971,11 +971,11 @@ impl AircraftPass {
                 false,
             )?,
             potato,
-            rig_pbr: PbrProgram::new(gl, "aircraft-rig", "", true)?,
+            rig_pbr: PbrProgram::new(gl, "aircraft-rig", "#define HINGED 1\n", true)?,
             rig_high: PbrProgram::new(
                 gl,
                 "aircraft-rig-high",
-                "#define SHADOW 1\n#define NORMAL_MAP 1\n",
+                "#define SHADOW 1\n#define NORMAL_MAP 1\n#define HINGED 1\n",
                 true,
             )?,
             rig_potato: PotatoProgram::variant(gl, true)?,

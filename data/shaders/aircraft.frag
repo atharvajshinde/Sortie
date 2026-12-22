@@ -22,6 +22,7 @@ uniform float u_emissive_mode; // 0 = lit PBR, 1 = self-lit avionics display
 uniform vec3 u_emissive_tint;
 
 const float PI = 3.14159265;
+const float BELLY_FILL = 2.2;  // stronger than on Potato, which has no baked occlusion
 
 // Variants (High tier): SHADOW is the jet's own shadow and the High light
 // balance; SKIN adds a procedural skin of panels, fasteners and grime laid
@@ -166,16 +167,26 @@ void main() {
     vec3 to_eye = -view_dir;
 
     vec3 n = normalize(v_normal);
+#ifdef HINGED
+    // Back faces only show through hairline cracks; light them as the skin
+    // around the crack. A smooth normal leaning away at the rim stays put.
+    n = gl_FrontFacing ? n : -n;
+#else
     if (u_two_sided > 0.5 && dot(n, to_eye) < 0.0) {
         n = -n;
     }
+#endif
 
     float ao = 1.0;
     float roughness = clamp(u_roughness_factor, 0.08, 1.0);
     float metallic = clamp(u_metallic_factor, 0.0, 1.0);
     if (u_has_orm_tex > 0.5) {
         vec3 orm = texture(u_orm_tex, v_uv).rgb;
+#ifdef HINGED
+        ao = clamp(orm.r, 0.10, 1.0);
+#else
         ao = clamp(orm.r, 0.35, 1.0);
+#endif
         roughness = clamp(orm.g, 0.08, 1.0);
         metallic = clamp(orm.b, 0.0, 1.0);
     }
@@ -249,6 +260,10 @@ void main() {
 
     // Cool sky above, warm ground bounce below (matches terrain & lit pass).
     vec3 hemi = mix(u_ground_ambient, u_sky_ambient, 0.5 + 0.5 * n.y);
+#ifdef HINGED
+    // Sunlit ground lights a jet from below more than the shared fill gives.
+    hemi *= 1.0 + BELLY_FILL * max(-n.y, 0.0);
+#endif
 #ifdef SHADOW
     // Neutral grey paint should not read as navy under a clear blue sky.
     hemi = mix(hemi, vec3(dot(hemi, vec3(0.2126, 0.7152, 0.0722))), 0.5);
@@ -262,6 +277,12 @@ void main() {
         vec3 refl = reflect(view_dir, n);
         // Sample bright horizon/zenith sky cube with Fresnel + smoothness weighting.
         vec3 env_col = texture(u_sky_cube, refl).rgb;
+#ifdef HINGED
+        // The cube is mirror-sharp; paint blurs the dark ground straight
+        // below into the ground around it.
+        env_col = mix(env_col, texture(u_sky_cube, vec3(0.6, -0.5, 0.6)).rgb,
+                      smoothstep(0.3, 0.7, -refl.y) * min(roughness * 2.0, 1.0));
+#endif
         vec3 f_env = fresnel_schlick(n_dot_v, f0);
         float smooth_w = (1.0 - roughness) * (1.0 - roughness);
         // Slight boost for glossy canopies/metal so reflections read clearly.
