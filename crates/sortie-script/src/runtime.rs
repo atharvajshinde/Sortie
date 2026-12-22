@@ -1,5 +1,6 @@
 //! Sandboxed Lua 5.4 mission runtime and [`CombatWorld`] builder.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glam::DVec3;
@@ -7,6 +8,8 @@ use mlua::{Function, Lua, StdLib, Table};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, START_FUEL_FRACTION};
 use sortie_sim::combat::{CombatWorld, PLAYER_ID};
 use sortie_sim::frames;
+use sortie_sim::ground::GroundTarget;
+use sortie_sim::missile::MissileTrack;
 use sortie_terrain::Terrain;
 
 use crate::desc::{MissionDesc, PlayerStart};
@@ -84,9 +87,11 @@ pub struct MissionRuntime {
     /// Mission descriptor.
     pub desc: MissionDesc,
     lua: Lua,
+    /// Aircraft of the groups that have appeared.
+    members: BTreeMap<u32, Vec<u32>>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
-    runway_pos_render: DVec3,
+    runway_pos_render: Option<DVec3>,
 }
 
 impl std::fmt::Debug for MissionRuntime {
@@ -104,7 +109,7 @@ impl MissionRuntime {
     pub fn load(
         desc: MissionDesc,
         mission_dir: &Path,
-        runway_pos_render: DVec3,
+        runway_pos_render: Option<DVec3>,
     ) -> Result<Self, ScriptError> {
         let script_path = mission_dir.join(&desc.script_file);
         let source = std::fs::read_to_string(&script_path).map_err(|source| ScriptError::Io {
@@ -150,13 +155,14 @@ impl MissionRuntime {
         Ok(Self {
             desc,
             lua,
+            members: BTreeMap::new(),
             latest: initial,
             runway_pos_render,
         })
     }
 
     /// Builds a fresh [`CombatWorld`] populated from this mission's descriptor.
-    pub fn build_world(&self, spec: AircraftSpec, terrain: &Terrain) -> CombatWorld {
+    pub fn build_world(&mut self, spec: AircraftSpec, terrain: &Terrain) -> CombatWorld {
         let runway_af = terrain.desc.airfields.first();
         let player_state = match self.desc.player_start {
             PlayerStart::Runway => {
@@ -210,33 +216,60 @@ impl MissionRuntime {
             }
         };
 
-        let mut world = CombatWorld::new(spec.clone(), player_state, self.desc.seed);
-        for enemy in &self.desc.enemies {
-            let pos_ned = frames::render_to_ned_pos(DVec3::new(
-                enemy.render_x_m,
-                enemy.altitude_m,
-                enemy.render_z_m,
-            ));
-            let st = AircraftState::airborne(
-                &spec,
-                pos_ned,
-                enemy.heading_deg.to_radians(),
-                enemy.speed_mps,
-                START_FUEL_FRACTION,
-                0.80,
-            );
-            let id = world.spawn_ai(&enemy.callsign, enemy.friendly, st, pos_ned);
-            if let Some(ac) = world.aircraft.iter_mut().find(|a| a.id == id) {
-                ac.flares_left = enemy.flares;
-                ac.aim9_count = enemy.aim9_count;
-                ac.aim9_carried = enemy.aim9_count;
-            }
-        }
+        let mut world = CombatWorld::new(spec, player_state, self.desc.seed);
+        world.ground_targets = self
+            .desc
+            .ground_targets
+            .iter()
+            .map(|t| {
+                let y = terrain.height_at(t.render_x_m, t.render_z_m);
+                let at = frames::render_to_ned_pos(DVec3::new(t.render_x_m, y, t.render_z_m));
+                GroundTarget::new(t.kind, at, t.heading_deg.to_radians())
+            })
+            .collect();
+        self.members.clear();
+        self.deploy(&mut world, 0);
         world
     }
 
-    /// Evaluates the Lua `step(ctx)` function against the current [`CombatWorld`].
-    pub fn evaluate(&mut self, world: &CombatWorld) -> Result<&MissionUpdate, ScriptError> {
+    /// Lets the aircraft of a group appear, once.
+    fn deploy(&mut self, world: &mut CombatWorld, group: u32) {
+        if self.members.contains_key(&group) {
+            return;
+        }
+        let mut ids = Vec::new();
+        for e in self.desc.enemies.iter().filter(|e| e.group == group) {
+            let pos_ned =
+                frames::render_to_ned_pos(DVec3::new(e.render_x_m, e.altitude_m, e.render_z_m));
+            let st = AircraftState::airborne(
+                &world.spec,
+                pos_ned,
+                e.heading_deg.to_radians(),
+                e.speed_mps,
+                START_FUEL_FRACTION,
+                0.80,
+            );
+            let anchor = e.patrol_m.map_or(pos_ned, |(x, y, z)| {
+                frames::render_to_ned_pos(DVec3::new(x, y, z))
+            });
+            let id = world.spawn_ai(&e.callsign, e.friendly, st, anchor);
+            if let Some(ac) = world.aircraft.iter_mut().find(|a| a.id == id) {
+                ac.flares_left = e.flares;
+                ac.aim9_count = e.aim9_count;
+                ac.aim9_carried = e.aim9_count;
+                if let Some(ai) = &mut ac.ai {
+                    ai.skill = e.skill;
+                    ai.drone = e.drone;
+                }
+            }
+            ids.push(id);
+        }
+        self.members.insert(group, ids);
+    }
+
+    /// Evaluates the Lua `step(ctx)` function against the current
+    /// [`CombatWorld`], and lets the groups it asks for appear in it.
+    pub fn evaluate(&mut self, world: &mut CombatWorld) -> Result<&MissionUpdate, ScriptError> {
         let step_fn: Function = self
             .lua
             .globals()
@@ -272,6 +305,10 @@ impl MissionRuntime {
             .filter(|&i| i < self.desc.waypoints.len());
         let completed_stages: u32 = res.get("completed_stages").unwrap_or(0);
 
+        if let Ok(group) = res.get::<u32>("deploy") {
+            self.deploy(world, group);
+        }
+
         self.latest = MissionUpdate {
             outcome,
             objective,
@@ -303,6 +340,22 @@ impl MissionRuntime {
         pt.set("on_ground", p.state.gear.weight_on_wheels)?;
         pt.set("crashed", p.state.gear.crashed)?;
         pt.set("destroyed", p.damage.destroyed)?;
+        let (heading, pitch, roll) = p.state.euler_rad();
+        pt.set("heading_deg", heading.to_degrees().rem_euclid(360.0))?;
+        pt.set("pitch_deg", pitch.to_degrees())?;
+        pt.set("bank_deg", roll.to_degrees())?;
+        pt.set("climb_mps", p.state.climb_rate_mps())?;
+        pt.set("g", p.state.nz_g)?;
+        pt.set("mach", p.state.mach)?;
+        pt.set("gear_down", p.state.gear.deploy > 0.5)?;
+        pt.set("flares", p.flares_left)?;
+        pt.set("bombs_falling", world.bombs.len())?;
+        // Missiles in the air that follow this jet, not a flare.
+        let inbound = world
+            .missiles
+            .iter()
+            .filter(|m| m.track == MissileTrack::Aircraft(PLAYER_ID));
+        pt.set("missiles_inbound", inbound.count())?;
         pt.set("fuel_kg", p.state.fuel_kg)?;
         pt.set("gun_rounds", p.gun.rounds_left)?;
         pt.set("aim9_count", p.aim9_count)?;
@@ -330,16 +383,30 @@ impl MissionRuntime {
         ctx.set("enemies_total", enemies_total)?;
         ctx.set("bandit_dist_m", nearest_enemy_m)?;
 
-        let rwy = self.lua.create_table()?;
-        let rwy_horiz = ((p_render.x - self.runway_pos_render.x).powi(2)
-            + (p_render.z - self.runway_pos_render.z).powi(2))
-        .sqrt();
-        rwy.set("x", self.runway_pos_render.x)?;
-        rwy.set("y", self.runway_pos_render.y)?;
-        rwy.set("z", self.runway_pos_render.z)?;
-        rwy.set("dist_m", rwy_horiz)?;
-        ctx.set("runway", rwy)?;
+        let groups = self.lua.create_table()?;
+        for (group, ids) in &self.members {
+            let gt = self.lua.create_table()?;
+            let alive = |id: &&u32| world.aircraft.iter().any(|a| a.id == **id && a.is_alive());
+            gt.set("total", ids.len())?;
+            gt.set("alive", ids.iter().filter(alive).count())?;
+            groups.set(*group, gt)?;
+        }
+        ctx.set("groups", groups)?;
 
+        // The mission's own targets come first in the world's list.
+        let mine = &world.ground_targets[..self
+            .desc
+            .ground_targets
+            .len()
+            .min(world.ground_targets.len())];
+        let ground = self.lua.create_table()?;
+        ground.set("total", mine.len())?;
+        ground.set("alive", mine.iter().filter(|t| !t.destroyed()).count())?;
+        ctx.set("ground", ground)?;
+
+        if let Some(at) = self.runway_pos_render {
+            ctx.set("runway", self.runway_table(p_render, at)?)?;
+        }
         let wps = self.lua.create_table()?;
         for (idx, wp) in self.desc.waypoints.iter().enumerate() {
             let wt = self.lua.create_table()?;
@@ -353,16 +420,38 @@ impl MissionRuntime {
             wt.set("label", wp.label.as_str())?;
             wt.set("dist_m", d)?;
             wt.set("horiz_dist_m", d_horiz)?;
+            // How near an enemy has come to it, over the ground; absent
+            // when none is left.
+            let enemy_m = world
+                .aircraft
+                .iter()
+                .filter(|a| a.id != PLAYER_ID && !a.friendly && a.is_alive())
+                .map(|a| {
+                    let e = a.state.render_pos_m();
+                    (e.x - wp.render_x_m).hypot(e.z - wp.render_z_m)
+                })
+                .min_by(f64::total_cmp);
+            wt.set("enemy_dist_m", enemy_m)?;
             wps.set(idx + 1, wt)?;
         }
         ctx.set("waypoints", wps)?;
         Ok(ctx)
+    }
+
+    fn runway_table(&self, player: DVec3, at: DVec3) -> mlua::Result<Table> {
+        let rwy = self.lua.create_table()?;
+        rwy.set("x", at.x)?;
+        rwy.set("y", at.y)?;
+        rwy.set("z", at.z)?;
+        rwy.set("dist_m", (player.x - at.x).hypot(player.z - at.z))?;
+        Ok(rwy)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desc::MissionKind;
 
     #[test]
     fn sandbox_blocks_os_and_io_libraries() {
@@ -393,19 +482,22 @@ end
             script_file: "sandbox.lua".to_owned(),
             seed: 1,
             player_start: PlayerStart::Runway,
+            kind: MissionKind::Training,
+            loadout: None,
             enemies: Vec::new(),
+            ground_targets: Vec::new(),
             waypoints: Vec::new(),
         };
-        let mut rt = MissionRuntime::load(desc, &dir, DVec3::ZERO).expect("load");
+        let mut rt = MissionRuntime::load(desc, &dir, None).expect("load");
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let spec = AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
             .expect("spec");
-        let world = CombatWorld::new(
+        let mut world = CombatWorld::new(
             spec.clone(),
             AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1000.0), 0.0, 200.0, 0.5, 0.7),
             1,
         );
-        let upd = rt.evaluate(&world).expect("eval");
+        let upd = rt.evaluate(&mut world).expect("eval");
         assert_eq!(upd.outcome, MissionOutcome::Won);
         let _ = std::fs::remove_file(&script);
         let _ = std::fs::remove_dir(&dir);

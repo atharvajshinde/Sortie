@@ -6,7 +6,7 @@ use glam::DVec3;
 use crate::gun::segment_aabb_intersect;
 
 /// Kind of ground target. Sizes, strength and blast distances are estimates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum GroundTargetKind {
     /// Lorry with a covered bed.
     Truck,

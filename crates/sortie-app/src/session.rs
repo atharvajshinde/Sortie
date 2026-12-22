@@ -15,7 +15,7 @@ use sortie_render::avionics::{
 use sortie_render::camera::direction;
 use sortie_render::hud::{
     FUNNEL_POINTS, HudAim9Cue, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMode, HudState,
-    HudSteering, HudSteerpoint, HudTargetCue,
+    HudSteering, HudSteerpoint, HudTargetCue, SteerName,
 };
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -214,7 +214,8 @@ impl FlightSession {
         player.aim9_count = aim9s;
         player.aim9_carried = aim9s;
         self.stores.apply(&spec, &mut player.state);
-        self.world.ground_targets = self.range.targets();
+        // A mission's own targets stay first in the list.
+        self.world.ground_targets.extend(self.range.targets());
         self.gun_trace.clear();
         self.bomb_result = None;
         self.pending_drop_bomb = false;
@@ -451,12 +452,16 @@ impl FlightSession {
             .desc
             .airfields
             .first()
-            .map_or(DVec3::new(9840.0, 1123.4, 7680.0), |af| {
-                DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m)
-            });
+            .map(|af| DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m));
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
         let spec = self.world.spec.clone();
         self.world = rt.build_world(spec, terrain);
+        if let Some(id) = &entry.desc.loadout {
+            match self.stores_spec.find(id) {
+                Some(i) => self.loadout = i,
+                None => tracing::warn!("mission {}: unknown loadout `{id}`", entry.desc.id),
+            }
+        }
         self.equip();
         let on_runway = matches!(entry.desc.player_start, sortie_script::PlayerStart::Runway);
         self.inputs = ControlInputs {
@@ -470,7 +475,7 @@ impl FlightSession {
         self.master_arm = true;
         self.effects.clear();
         self.mission_eval_accum_s = 0.0;
-        let _ = rt.evaluate(&self.world)?;
+        let _ = rt.evaluate(&mut self.world)?;
         self.mission = Some(rt);
         self.active_mission_idx = Some(idx);
         self.snap_camera();
@@ -751,7 +756,7 @@ impl FlightSession {
             self.mission_eval_accum_s += clamped_dt;
             if self.mission_eval_accum_s >= 0.1 {
                 self.mission_eval_accum_s = 0.0;
-                if let Err(e) = rt.evaluate(&self.world) {
+                if let Err(e) = rt.evaluate(&mut self.world) {
                     tracing::error!("Lua mission evaluation failed: {e}");
                 }
             }
@@ -917,12 +922,6 @@ impl FlightSession {
             let bearing = (rel.x.atan2(-rel.z))
                 .rem_euclid(std::f64::consts::TAU)
                 .to_degrees() as f32;
-            let label: &'static str = match wp.label.as_str() {
-                "GATE 1" => "GATE1",
-                "CAP 1" => "CAP 1",
-                "RWY34" => "RWY34",
-                _ => "STPT",
-            };
             Some(HudSteerpoint {
                 screen_uv: project_world_to_uv(
                     &pose.basis,
@@ -935,7 +934,7 @@ impl FlightSession {
                 .map(|(u, v, _)| [u, v]),
                 bearing_deg: bearing,
                 distance_m: dist,
-                label,
+                label: SteerName::new(&wp.label),
             })
         });
 
@@ -956,7 +955,7 @@ impl FlightSession {
                         .rem_euclid(std::f64::consts::TAU)
                         .to_degrees() as f32,
                     distance_m: rel.length() as f32,
-                    label: "RANGE",
+                    label: SteerName::new("RANGE"),
                 }
             });
         let steerpoint = to_range.or(mission_wp).or_else(|| {
@@ -979,7 +978,7 @@ impl FlightSession {
                     .map(|(u, v, _)| [u, v]),
                     bearing_deg: bearing,
                     distance_m: dist,
-                    label: "RWY34",
+                    label: SteerName::new("RWY34"),
                 }
             })
         });

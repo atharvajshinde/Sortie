@@ -668,6 +668,7 @@ impl CombatWorld {
             } else {
                 // Honest AI sensing: forward radar scan + 6 km visual sphere, both terrain-LOS masked.
                 let own_friendly = self.aircraft[idx].friendly;
+                let drone = self.aircraft[idx].ai.as_ref().is_some_and(|ai| ai.drone);
                 let own_pos = self.aircraft[idx].state.pos_ned_m;
                 let own_vel = self.aircraft[idx].state.vel_ned_mps;
                 let own_att = self.aircraft[idx].state.att;
@@ -675,7 +676,8 @@ impl CombatWorld {
                     .aircraft
                     .iter()
                     .filter(|other| {
-                        other.friendly != own_friendly
+                        !drone
+                            && other.friendly != own_friendly
                             && other.is_alive()
                             && other.state.agl_m >= 80.0
                     })
@@ -716,7 +718,8 @@ impl CombatWorld {
                     .missiles
                     .iter()
                     .filter(|m| {
-                        m.shooter_id != ac_id
+                        !drone
+                            && m.shooter_id != ac_id
                             && (m.pos_ned_m - own_pos).length() <= 4_500.0
                             && has_terrain_los(own_pos, m.pos_ned_m, ground_height_m)
                     })

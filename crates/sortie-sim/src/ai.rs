@@ -69,11 +69,72 @@ pub struct AiDecision {
     pub weapons: AiWeaponOrders,
 }
 
+/// How good an AI pilot is. Every value behind it is ESTIMATED, tuned for a
+/// fair fight. All of them fly the same jet inside the same limits.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Skill {
+    /// Pulls gently, shoots wide and slowly.
+    Rookie,
+    /// The usual opponent.
+    #[default]
+    Regular,
+    /// Pulls hard, holds the gun steady and is quick with flares.
+    Ace,
+}
+
+/// What a level of skill means.
+struct Hand {
+    /// Wander of the aim, radians.
+    wander_rad: f64,
+    /// Pause between two bursts, seconds.
+    burst_rest_s: f64,
+    /// Pause between two missiles, seconds.
+    missile_rest_s: f64,
+    /// Pause between two flares, seconds.
+    flare_rest_s: f64,
+    /// Hardest pull in a fight, share of full stick.
+    pull: f64,
+}
+
+impl Skill {
+    fn hand(self) -> Hand {
+        match self {
+            Self::Rookie => Hand {
+                wander_rad: 0.007,
+                burst_rest_s: 1.6,
+                missile_rest_s: 14.0,
+                flare_rest_s: 1.1,
+                pull: 0.55,
+            },
+            Self::Regular => Hand {
+                wander_rad: 0.003,
+                burst_rest_s: 0.7,
+                missile_rest_s: 7.5,
+                flare_rest_s: 0.45,
+                pull: 0.78,
+            },
+            Self::Ace => Hand {
+                wander_rad: 0.0015,
+                burst_rest_s: 0.45,
+                missile_rest_s: 6.0,
+                flare_rest_s: 0.35,
+                pull: 0.92,
+            },
+        }
+    }
+}
+
 /// Stateful AI fighter pilot controlling one aircraft via [`ControlInputs`].
 #[derive(Debug, Clone)]
 pub struct AiPilot {
     /// Patrol orbit anchor in NED metres.
     pub patrol_anchor_ned: DVec3,
+    /// How good this pilot is.
+    pub skill: Skill,
+    /// A target drone: flies its circle and takes no notice of anybody.
+    pub drone: bool,
     /// Minimum safe AGL clearance in metres.
     pub min_agl_m: f64,
     /// Current tactical state.
@@ -95,18 +156,18 @@ pub struct AiPilot {
     clock_s: f64,
 }
 
-/// ESTIMATED, tuned for a fair fight: wander of the aim, half the size of the
-/// spot worth shooting at, and the length of a burst and of the pause after it.
-const AIM_WANDER_RAD: f64 = 0.003;
+/// ESTIMATED: half the size of the spot worth shooting at, and the length of
+/// a burst.
 const HIT_HALF_SIZE_M: f64 = 4.0;
 const BURST_S: f64 = 0.5;
-const BURST_REST_S: f64 = 0.7;
 
 impl AiPilot {
     /// Creates a new AI fighter pilot patrolling around `patrol_anchor_ned`.
     pub fn new(patrol_anchor_ned: DVec3) -> Self {
         Self {
             patrol_anchor_ned,
+            skill: Skill::default(),
+            drone: false,
             min_agl_m: 320.0,
             tactic: AiTactic::Patrol,
             missile_cooldown_s: 3.0,
@@ -137,6 +198,7 @@ impl AiPilot {
         self.gun_burst_s = (self.gun_burst_s - dt_s).max(0.0);
 
         let mut weapons = AiWeaponOrders::default();
+        let hand = self.skill.hand();
 
         // 1. Check look-ahead terrain clearance (3.5 s ahead along velocity vector).
         let look_pos = own.pos_ned_m + own.vel_ned_mps * 3.5;
@@ -174,7 +236,7 @@ impl AiPilot {
         } else if let Some(m_pos) = missile_threat {
             if self.flare_cooldown_s <= 0.0 && sit.flares > 0 {
                 weapons.deploy_flare = true;
-                self.flare_cooldown_s = 0.45;
+                self.flare_cooldown_s = hand.flare_rest_s;
             }
             // Break perpendicular to missile line-of-sight and drop out of AB to starve IR seeker.
             let to_m = (m_pos - own.pos_ned_m).try_normalize().unwrap_or(DVec3::X);
@@ -199,7 +261,7 @@ impl AiPilot {
                     // A pilot's hand wanders a little about the right point.
                     let (a, b) = (self.clock_s * 1.7, self.clock_s * 2.3);
                     let wander = (own.att * DVec3::new(0.0, a.sin(), b.cos())) * range;
-                    sit.gun_aim_ned.unwrap_or(tp) + wander * AIM_WANDER_RAD
+                    sit.gun_aim_ned.unwrap_or(tp) + wander * hand.wander_rad
                 } else {
                     tp + tv * (range / 420.0).min(4.0)
                 };
@@ -216,7 +278,7 @@ impl AiPilot {
                     && range < 4_800.0
                 {
                     weapons.fire_missile = true;
-                    self.missile_cooldown_s = 7.5;
+                    self.missile_cooldown_s = hand.missile_rest_s;
                 }
 
                 // Short bursts, and only with the nose on the aim point: the
@@ -229,7 +291,7 @@ impl AiPilot {
                     && off_aim_rad < on_target_rad
                 {
                     self.gun_burst_s = BURST_S;
-                    self.gun_rest_s = BURST_S + BURST_REST_S;
+                    self.gun_rest_s = BURST_S + hand.burst_rest_s;
                 }
                 weapons.fire_gun = self.gun_burst_s > 0.0
                     && sit.gun_rounds > 0
@@ -256,8 +318,14 @@ impl AiPilot {
         self.tactic = tactic;
 
         // 4. Bank-to-turn guidance mapped to standard FLCS ControlInputs.
-        let mut controls =
-            compute_flight_controls(own, aim_point_ned, desired_speed_mps, allow_ab, tactic);
+        let mut controls = compute_flight_controls(
+            own,
+            aim_point_ned,
+            desired_speed_mps,
+            allow_ab,
+            tactic,
+            hand.pull,
+        );
         let aim_dir = (aim_point_ned - own.pos_ned_m).normalize_or(DVec3::X);
         if tactic == AiTactic::Attack && sit.gun_aim_ned.is_some() {
             if let Some(last) = self.last_aim_dir {
@@ -307,6 +375,7 @@ fn compute_flight_controls(
     desired_tas_mps: f64,
     allow_ab: bool,
     tactic: AiTactic,
+    pull: f64,
 ) -> ControlInputs {
     let rel_body = own.att.conjugate() * (aim_ned - own.pos_ned_m);
     let dist = rel_body.length().max(1.0);
@@ -335,9 +404,9 @@ fn compute_flight_controls(
         // Pull hard only once lift vector is roughly aligned with the target (avoids diving turns).
         let align = bank_err.cos().max(0.0);
         let pull_gain = if tactic == AiTactic::Evade {
-            0.85
+            (pull + 0.07).min(0.95)
         } else {
-            0.78
+            pull
         };
         let p = ((off_nose * 1.6).min(1.0) * align * pull_gain - own.omega_body_rad_s.y * 0.18)
             .clamp(-0.35, 0.85);

@@ -122,6 +122,35 @@ impl HudBombResult {
     }
 }
 
+/// Longest name of a steerpoint, bytes.
+const STEER_NAME: usize = 10;
+
+/// The short name of a steerpoint, kept in place so that [`HudState`] stays
+/// cheap to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SteerName {
+    bytes: [u8; STEER_NAME],
+    len: usize,
+}
+
+impl SteerName {
+    /// Takes the first ten ASCII characters of `name`; others are left out.
+    pub fn new(name: &str) -> Self {
+        let mut bytes = [0; STEER_NAME];
+        let mut len = 0;
+        for (to, from) in bytes.iter_mut().zip(name.bytes().filter(u8::is_ascii)) {
+            *to = from;
+            len += 1;
+        }
+        Self { bytes, len }
+    }
+
+    /// The name.
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
 /// Optional navigation steerpoint cue (NAV mode).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudSteerpoint {
@@ -132,7 +161,7 @@ pub struct HudSteerpoint {
     /// Slant distance in metres.
     pub distance_m: f32,
     /// Short waypoint identifier (e.g. `"RWY34"` or `"CAP 1"`).
-    pub label: &'static str,
+    pub label: SteerName,
 }
 
 /// AIM-9 Sidewinder seeker and Dynamic Launch Zone telemetry.
@@ -647,7 +676,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
             &format!("VC {:+.0}", tgt.closure_mps * 1.943_844),
         );
     } else if let Some(sp) = &h.steerpoint {
-        hud_text(overlay, alt_left, y, body, HUD_GREEN, sp.label);
+        hud_text(overlay, alt_left, y, body, HUD_GREEN, sp.label.as_str());
         y += line;
         hud_text(
             overlay,

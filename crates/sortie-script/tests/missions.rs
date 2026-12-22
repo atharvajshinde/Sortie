@@ -277,7 +277,7 @@ fn training_mission_scripted_win_and_lose() {
         .expect("01_training");
 
     // --- 1. Scripted WIN run: takeoff -> fly to GATE 1 -> return & land on RWY 34 ---
-    let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, rwy).expect("load lua");
+    let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, Some(rwy)).expect("load lua");
     let mut world = rt.build_world(spec.clone(), &terrain);
     let wp1 = &entry.desc.waypoints[0];
     let wp1_ned =
@@ -294,7 +294,7 @@ fn training_mission_scripted_win_and_lose() {
         };
         world.step_tick(&inputs, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
         if step % 12 == 0 {
-            let upd = rt.evaluate(&world).expect("lua step");
+            let upd = rt.evaluate(&mut world).expect("lua step");
             outcome = upd.outcome;
             if outcome != MissionOutcome::Active {
                 break;
@@ -313,7 +313,8 @@ fn training_mission_scripted_win_and_lose() {
     );
 
     // --- 2. Scripted LOSE run: takeoff and dive into ground ---
-    let mut rt_lose = MissionRuntime::load(entry.desc.clone(), &entry.dir, rwy).expect("load lua");
+    let mut rt_lose =
+        MissionRuntime::load(entry.desc.clone(), &entry.dir, Some(rwy)).expect("load lua");
     let mut world_lose = rt_lose.build_world(spec, &terrain);
     let mut lose_outcome = MissionOutcome::Active;
     for step in 0..(60 * 120) {
@@ -329,7 +330,7 @@ fn training_mission_scripted_win_and_lose() {
         };
         world_lose.step_tick(&inputs, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
         if step % 12 == 0 {
-            lose_outcome = rt_lose.evaluate(&world_lose).expect("lua step").outcome;
+            lose_outcome = rt_lose.evaluate(&mut world_lose).expect("lua step").outcome;
             if lose_outcome != MissionOutcome::Active {
                 break;
             }
@@ -350,7 +351,7 @@ fn intercept_mission_scripted_win_and_lose() {
         .expect("02_intercept");
 
     // --- 1. Scripted WIN run: scramble takeoff -> splash Bandit 1 -> RTB & land ---
-    let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, rwy).expect("load lua");
+    let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, Some(rwy)).expect("load lua");
     let mut world = rt.build_world(spec.clone(), &terrain);
     let bandit_id = world.aircraft[1].id;
     // Keep scripted duel deterministic (bandit still flies real AI + shoots back).
@@ -393,7 +394,7 @@ fn intercept_mission_scripted_win_and_lose() {
 
         world.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
         if step % 12 == 0 {
-            let upd = rt.evaluate(&world).expect("lua step");
+            let upd = rt.evaluate(&mut world).expect("lua step");
             outcome = upd.outcome;
             if outcome != MissionOutcome::Active {
                 break;
@@ -414,7 +415,8 @@ fn intercept_mission_scripted_win_and_lose() {
     assert_eq!(world.player_kills, 1);
 
     // --- 2. Scripted LOSE run: player aircraft lost ---
-    let mut rt_lose = MissionRuntime::load(entry.desc.clone(), &entry.dir, rwy).expect("load lua");
+    let mut rt_lose =
+        MissionRuntime::load(entry.desc.clone(), &entry.dir, Some(rwy)).expect("load lua");
     let mut world_lose = rt_lose.build_world(spec, &terrain);
     let mut lose_outcome = MissionOutcome::Active;
     for step in 0..(60 * 120) {
@@ -430,7 +432,7 @@ fn intercept_mission_scripted_win_and_lose() {
         };
         world_lose.step_tick(&inputs, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
         if step % 12 == 0 {
-            lose_outcome = rt_lose.evaluate(&world_lose).expect("lua step").outcome;
+            lose_outcome = rt_lose.evaluate(&mut world_lose).expect("lua step").outcome;
             if lose_outcome != MissionOutcome::Active {
                 break;
             }

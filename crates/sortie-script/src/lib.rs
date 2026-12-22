@@ -9,5 +9,7 @@
 pub mod desc;
 pub mod runtime;
 
-pub use desc::{EnemySpawn, MissionDesc, PlayerStart, WaypointDef, discover_missions};
+pub use desc::{
+    EnemySpawn, GroundSpawn, MissionDesc, MissionKind, PlayerStart, WaypointDef, discover_missions,
+};
 pub use runtime::{MissionOutcome, MissionRuntime, MissionUpdate, ScriptError};

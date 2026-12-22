@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sortie_sim::ai::Skill;
+use sortie_sim::ground::GroundTargetKind;
 
 use crate::runtime::ScriptError;
 
@@ -19,6 +21,16 @@ pub enum PlayerStart {
         heading_deg: f64,
         speed_mps: f64,
     },
+}
+
+/// What a mission is for; the menu lists each kind under its own heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum MissionKind {
+    /// Teaches one thing at a time.
+    Training,
+    /// A fight.
+    #[default]
+    Combat,
 }
 
 /// One AI aircraft spawned by a mission.
@@ -42,6 +54,33 @@ pub struct EnemySpawn {
     pub flares: u16,
     /// AIM-9 count carried by this aircraft.
     pub aim9_count: u8,
+    /// Group it belongs to. Group 0 is there from the start; the others come
+    /// when the script returns `deploy = <group>`.
+    #[serde(default)]
+    pub group: u32,
+    /// How good its pilot is.
+    #[serde(default)]
+    pub skill: Skill,
+    /// A target drone: flies its circle and never fights.
+    #[serde(default)]
+    pub drone: bool,
+    /// Middle of the circle it flies while it sees nobody, render-world
+    /// `(x, altitude, z)` metres; where it appears if absent.
+    #[serde(default)]
+    pub patrol_m: Option<(f64, f64, f64)>,
+}
+
+/// A target on the ground, standing at map height.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroundSpawn {
+    /// What it is.
+    pub kind: GroundTargetKind,
+    /// Render-world east X in metres.
+    pub render_x_m: f64,
+    /// Render-world south Z in metres.
+    pub render_z_m: f64,
+    /// Heading of its length in degrees (`0` = north).
+    pub heading_deg: f64,
 }
 
 /// Navigation or objective waypoint in render-world metres.
@@ -68,6 +107,9 @@ pub struct MissionDesc {
     pub id: String,
     /// Human-readable mission title.
     pub title: String,
+    /// What it is for.
+    #[serde(default)]
+    pub kind: MissionKind,
     /// Map it is flown on: a folder name in `data/terrain/`.
     pub theatre: String,
     /// Day and time: a file name in `data/sky/`, without `.ron`.
@@ -81,8 +123,15 @@ pub struct MissionDesc {
     pub seed: u64,
     /// Player starting configuration.
     pub player_start: PlayerStart,
-    /// Initial AI aircraft spawns.
+    /// Loadout the jet flies with: an id in `stores.ron`. The player's own
+    /// choice if absent.
+    #[serde(default)]
+    pub loadout: Option<String>,
+    /// AI aircraft, friendly ones included.
     pub enemies: Vec<EnemySpawn>,
+    /// Targets on the ground.
+    #[serde(default)]
+    pub ground_targets: Vec<GroundSpawn>,
     /// Mission waypoints accessible to Lua and the HUD steerpoint.
     pub waypoints: Vec<WaypointDef>,
 }
@@ -110,7 +159,8 @@ impl MissionDesc {
     }
 }
 
-/// Discovers and loads all missions under `data_dir/missions/`, sorted by id.
+/// Discovers and loads all missions under `data_dir/missions/`: training
+/// first, then sorted by id.
 pub fn discover_missions(data_dir: &Path) -> Result<Vec<MissionEntry>, ScriptError> {
     let missions_dir = data_dir.join("missions");
     if !missions_dir.is_dir() {
@@ -133,6 +183,6 @@ pub fn discover_missions(data_dir: &Path) -> Result<Vec<MissionEntry>, ScriptErr
             entries.push(MissionEntry { desc, dir });
         }
     }
-    entries.sort_by(|a, b| a.desc.id.cmp(&b.desc.id));
+    entries.sort_by(|a, b| (a.desc.kind, &a.desc.id).cmp(&(b.desc.kind, &b.desc.id)));
     Ok(entries)
 }
