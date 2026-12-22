@@ -1,4 +1,4 @@
-//! `bake-font`: turns the Roboto TTF sources into one signed-distance-field
+//! `bake-font`: turns the B612 TTF sources into one signed-distance-field
 //! atlas (`ui_sdf.png`, 8-bit grey) plus its metrics (`ui_sdf.txt`).
 //!
 //! A distance field stays sharp from 720p to 4K with one small texture and a
@@ -39,15 +39,15 @@ const SOLID_CELL: u32 = 8;
 
 /// Faces in the order the renderer indexes them (`font::Face`).
 const FACES: [(&str, &str); 3] = [
-    ("ui", "Roboto-Regular.ttf"),
-    ("ui-medium", "Roboto-Medium.ttf"),
-    ("mono", "RobotoMono-Medium.ttf"),
+    ("ui", "B612-Regular.ttf"),
+    ("ui-medium", "B612-Bold.ttf"),
+    ("mono", "B612Mono-Regular.ttf"),
 ];
 
 /// Printable ASCII plus the few symbols the HUD and menus use.
 fn charset() -> Vec<char> {
     let mut set: Vec<char> = (0x20u8..=0x7E).map(char::from).collect();
-    set.extend(['°', '±', '×', '·', '–', '—', '…']);
+    set.extend(['°', '²', '±', '×', '·', '–', '—', '…']);
     set
 }
 

@@ -41,8 +41,7 @@ Its panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 
 | Font | Local Path | Author | Licence |
 |------|------------|--------|---------|
-| **Roboto 3.016** Regular and Medium | `data/fonts/src/Roboto-*.ttf` | The Roboto Project Authors (https://github.com/googlefonts/roboto-classic) | [SIL OFL 1.1](../data/fonts/src/OFL-Roboto.txt) |
-| **Roboto Mono 3.001** Medium | `data/fonts/src/RobotoMono-Medium.ttf` | The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono) | [SIL OFL 1.1](../data/fonts/src/OFL-RobotoMono.txt) |
+| **B612** Regular and Bold, **B612 Mono** Regular | `data/fonts/src/B612*.ttf` | The B612 Project Authors (https://github.com/polarsys/b612) | [SIL OFL 1.1](../data/fonts/src/OFL-B612.txt) |
 
 `data/fonts/ui_sdf.png` and `ui_sdf.txt` are generated from these files by `sortie-tools bake-font`; the
 OFL allows embedding the fonts in software. The fonts are not renamed or modified.

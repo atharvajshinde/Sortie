@@ -1,4 +1,4 @@
-//! Sortie's UI and HUD fonts: Roboto, Roboto Medium and Roboto Mono Medium
+//! Sortie's UI and HUD fonts: B612, B612 Bold and B612 Mono
 //! (SIL OFL 1.1, sources in `data/fonts/src/`), baked by
 //! `sortie-tools bake-font` into one signed-distance-field atlas.
 //!
@@ -17,11 +17,11 @@ const METRICS: &str = include_str!("../../../data/fonts/ui_sdf.txt");
 /// A font face in the atlas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face {
-    /// Roboto Regular: body text.
+    /// B612 Regular: body text.
     Ui,
-    /// Roboto Medium: titles, buttons, selected items.
+    /// B612 Bold: titles, buttons, selected items.
     UiMedium,
-    /// Roboto Mono Medium: figures and HUD symbology, so digits never shift.
+    /// B612 Mono: figures and HUD symbology, so digits never shift.
     Mono,
 }
 
