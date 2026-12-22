@@ -24,6 +24,7 @@ use crate::AppError;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
+use crate::film::Projector;
 use crate::hangar::{Hangar, ModelSize};
 use crate::jets::load_jet;
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
@@ -70,6 +71,17 @@ struct Flight {
     logged: bool,
 }
 
+/// The flight that waits while its film is shown.
+struct Aside {
+    flight: Flight,
+    /// Page to go back to.
+    page: Page,
+    /// The film stands still.
+    stopped: bool,
+    /// Place in [`FILM_SPEEDS`].
+    speed: usize,
+}
+
 /// The airshow in progress.
 struct Airshow {
     show: Show,
@@ -88,6 +100,8 @@ enum Next {
     Launch(Launch),
     /// The airshow to this track, and the page to show after it.
     Show(usize, Page),
+    /// The film of the flight, from its beginning.
+    Film,
 }
 
 /// Where a launch has got to.
@@ -132,6 +146,8 @@ pub struct Game {
     /// The loaded map and its index.
     terrain: Option<(usize, Terrain)>,
     flight: Option<Flight>,
+    /// Set while `flight` is a film.
+    aside: Option<Aside>,
     pending: Option<Pending>,
     airshow: Option<Airshow>,
     lobby: Lobby,
@@ -205,6 +221,7 @@ impl Game {
             logbook,
             terrain: None,
             flight: None,
+            aside: None,
             pending: None,
             airshow: None,
             lobby: Lobby::default(),
@@ -667,6 +684,7 @@ impl Game {
         match self.pending.take() {
             Some(p) if p.shown => match p.next {
                 Next::Launch(l) => self.start(l, renderer),
+                Next::Film => self.start_film(renderer),
                 Next::Show(track, back_to) => {
                     self.start_show(Some(track), None, renderer)?;
                     if let Some(a) = &mut self.airshow {
@@ -716,6 +734,7 @@ impl Game {
 
     /// Writes everything unsaved; call before exit.
     pub fn finish(&mut self, music: &mut MusicPlayer) {
+        self.end_film();
         self.lobby.leave();
         self.log_flight();
         self.save_settings();
@@ -741,6 +760,7 @@ impl Game {
                 hint: update.map_or_else(String::new, |u| u.message.clone()),
                 record: f.recorder.finish(outcome(s), message(s)),
                 campaign: matches!(f.launch, Launch::Campaign(_)),
+                film: s.has_film(),
             }
         });
         let mut data = MenuData {
@@ -878,6 +898,7 @@ impl Game {
                 self.lobby.say(&text);
                 self.menu.close();
             }
+            Command::Watch => self.start_film(renderer)?,
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
                 if let Some(c) = self.lobby.client() {
@@ -949,6 +970,10 @@ impl Game {
         demo_frame: Option<u64>,
     ) {
         if self.airshow.is_some() {
+            return;
+        }
+        if self.aside.is_some() {
+            self.watch(actions, keys, dt_s);
             return;
         }
         let pressed = |b| actions.just_pressed(b);
@@ -1063,6 +1088,109 @@ impl Game {
         }
     }
 
+    /// Shows the film of the current flight, which waits meanwhile, or the
+    /// film on screen again from its beginning.
+    fn start_film(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
+        let (mut aside, film) = if let Some(a) = self.aside.take() {
+            let film = self.flight.take().and_then(|mut f| f.session.take_film());
+            (a, film)
+        } else {
+            let Some(mut flight) = self.flight.take() else {
+                return Ok(());
+            };
+            let film = flight.session.take_film();
+            let aside = Aside {
+                flight,
+                page: self.menu.page().unwrap_or(Page::Pause),
+                stopped: false,
+                speed: FILM_NORMAL,
+            };
+            (aside, film)
+        };
+        let Some(film) = film else {
+            self.flight = Some(aside.flight);
+            return Ok(());
+        };
+        let launch = match aside.flight.launch {
+            Launch::Mission(i) | Launch::Campaign(i) => Launch::Mission(i),
+            Launch::Free { map, .. } => Launch::Free {
+                map,
+                runway: film.runway,
+            },
+            Launch::Online => Launch::Online,
+        };
+        // Watching is not flying: "Fly again" keeps its meaning.
+        let last_flight = self.settings.last_flight.clone();
+        let started = self.start(launch, renderer);
+        self.settings.last_flight = last_flight;
+        started?;
+        if let Some(f) = &mut self.flight {
+            f.logged = true;
+            f.session.show_film(film);
+            f.session.camera.mode = CameraMode::Chase;
+        }
+        aside.stopped = false;
+        self.aside = Some(aside);
+        Ok(())
+    }
+
+    /// Goes back from the film to the flight, if one is shown.
+    fn end_film(&mut self) {
+        let Some(mut a) = self.aside.take() else {
+            return;
+        };
+        if let Some(film) = self.flight.take().and_then(|mut f| f.session.take_film()) {
+            a.flight.session.put_film(film);
+        }
+        self.flight = Some(a.flight);
+        self.menu.show(a.page);
+    }
+
+    /// Shows one frame of the film.
+    fn watch(&mut self, actions: &ActionFrame, keys: &KeyboardState<'_>, dt_s: f64) {
+        let pressed = |b| actions.just_pressed(b);
+        let over = |f: &Flight| f.session.projector.as_ref().is_none_or(Projector::is_over);
+        if pressed(ButtonAction::Pause) || self.flight.as_ref().is_none_or(over) {
+            self.end_film();
+            return;
+        }
+        if pressed(ButtonAction::ResetAirborne) || pressed(ButtonAction::ResetRunway) {
+            self.pending = Some(Pending {
+                next: Next::Film,
+                shown: true,
+            });
+            return;
+        }
+        let (Some(a), Some(f), Some((_, terrain))) =
+            (&mut self.aside, &mut self.flight, &self.terrain)
+        else {
+            return;
+        };
+        if pressed(ButtonAction::FireGun) {
+            a.stopped = !a.stopped;
+        }
+        if pressed(ButtonAction::FireMissile) {
+            a.speed = (a.speed + 1) % FILM_SPEEDS.len();
+        }
+        let fl = &mut f.session;
+        let camera_before = fl.camera.mode;
+        fl.camera.apply_input(actions, dt_s);
+        if fl.camera.mode == CameraMode::FreeFly {
+            if camera_before != CameraMode::FreeFly {
+                fl.place_free_camera(&mut self.free_cam);
+            }
+            let p = self.free_cam.pos_m;
+            self.free_cam
+                .update(keys, dt_s, terrain.height_at(p.x, p.z));
+        }
+        let speed = if a.stopped {
+            0.0
+        } else {
+            FILM_SPEEDS[a.speed].0
+        };
+        self.advance(dt_s * speed);
+    }
+
     /// Moves the flight on by one frame.
     fn advance(&mut self, dt_s: f64) {
         let (Some(flight), Some((_, terrain))) = (&mut self.flight, &self.terrain) else {
@@ -1132,6 +1260,8 @@ impl Game {
             let alive = f.session.world.player().is_alive();
             // Menus own the screen; the flight HUD would only add noise.
             let quiet = (menu_open && !writing) || (online && !alive);
+            let film = self.aside.is_some();
+            let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
             let glass = scene.cockpit.as_mut().map(|c| &mut c.hud);
             for hud in glass.into_iter().chain(&mut scene.hud) {
@@ -1139,6 +1269,10 @@ impl Game {
                 hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
                 hud.night_cards = night;
                 hud.show_hints = self.settings.flight_hints && !quiet;
+                if film {
+                    // The keys on the hint do other things here.
+                    (hud.show_hints, hud.steering) = (false, None);
+                }
                 if quiet {
                     (hud.show_help, hud.crashed) = (false, false);
                     (hud.gaze, hud.steering) = (None, None);
@@ -1156,6 +1290,8 @@ impl Game {
                         b.lines.push("Enter sends, Esc cancels.".to_owned());
                     }
                     Some(b)
+                } else if let (Some(a), Some(p)) = (&self.aside, &f.session.projector) {
+                    Some(film_card(a, p))
                 } else {
                     f.session
                         .mission_update()
@@ -1168,8 +1304,10 @@ impl Game {
                 // notice is enough.
                 ui.toast = io.music.notice().map(str::to_owned);
             }
-            io.audio
-                .update(&f.session.audio_frame(menu_open && !online), dt_s as f32);
+            io.audio.update(
+                &f.session.audio_frame((menu_open && !online) || stopped),
+                dt_s as f32,
+            );
             scene
         } else {
             let page = self.menu.page().unwrap_or(Page::Main);
@@ -1214,6 +1352,15 @@ impl Game {
     }
 }
 
+/// Speeds of a film, and their names.
+const FILM_SPEEDS: [(f64, &str); 5] = [
+    (1.0, "normal speed"),
+    (2.0, "2x speed"),
+    (4.0, "4x speed"),
+    (0.25, "1/4 speed"),
+    (0.5, "1/2 speed"),
+];
+const FILM_NORMAL: usize = 0;
 /// Seconds a short note stays beside the view.
 const NOTE_S: f64 = 2.0;
 /// The gusts are the same in every flight, so that films and replays repeat.
@@ -1271,6 +1418,28 @@ fn message(s: &FlightSession) -> &str {
     s.mission_update()
         .filter(|u| u.outcome != MissionOutcome::Active)
         .map_or("", |u| u.message.as_str())
+}
+
+/// Where the film is, and the keys that work in it.
+fn film_card(a: &Aside, p: &Projector) -> UiBanner {
+    let clock = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
+    let state = if a.stopped {
+        "stopped"
+    } else {
+        FILM_SPEEDS[a.speed].1
+    };
+    UiBanner {
+        header: format!(
+            "Film, {} of {}, {state}",
+            clock(p.time_s()),
+            clock(p.film.duration_s())
+        ),
+        lines: vec![
+            "Space stops, Enter changes the speed, R starts again.".to_owned(),
+            "V or 1 to 4 change the view, Esc ends the film.".to_owned(),
+        ],
+        accent: false,
+    }
 }
 
 fn objective_card(update: &MissionUpdate, hints: bool) -> UiBanner {

@@ -115,6 +115,8 @@ pub enum Command {
     JoinAddress,
     /// Send a line of chat.
     Say(String),
+    /// The film of this flight.
+    Watch,
     Resume,
     Restart,
     LeaveFlight,
@@ -254,6 +256,8 @@ pub struct FlightInfo {
     pub record: Entry,
     /// It counts for the campaign.
     pub campaign: bool,
+    /// There is a film of it to watch.
+    pub film: bool,
 }
 
 /// Everything the pages read and change.

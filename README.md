@@ -37,8 +37,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **F-16C Block 50** with afterburner, stall protection and moving gear, flaps and nozzle | Finished models for the F-15C and F/A-18C: both fly, but the F-15C's gear does not move and the F/A-18C has none |
 | **Cockpit** with HUD, radar, stores and radar-warning displays | Online play in the other two jets, or with bombs |
 | **Combat** against AI: 20 mm cannon, AIM-9 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120C: it adds weight and drag, but cannot be fired |
-| **14 missions**: six training flights and eight fights over two maps, plus free flight | Films of your flights |
-| **Campaign**: the eight fights in a row with five jets | Escort missions |
+| **14 missions**: six training flights and eight fights over two maps, plus free flight | Escort missions |
+| **Campaign**: the eight fights in a row with five jets | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts and moving parts | A first release to download: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -168,6 +168,8 @@ the landing:
 3. At 150 knots pull back with `S`. When you are climbing, press `G` to raise the gear.
 4. Follow the diamond on the HUD north to the gate, then come back.
 5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
+
+**Watch the flight** in the pause menu and after a mission shows it again from any camera, faster, slower or stopped.
 
 Press `H` in flight for key hints. In free flight `R` starts again in the air and `T` on the runway;
 in a mission both start it again.

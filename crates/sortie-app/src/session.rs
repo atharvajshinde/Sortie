@@ -37,12 +37,14 @@ use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::drawn::Blend;
 use crate::effects_sim::CombatEffects;
+use crate::film::{Film, Projector, Tick};
 use crate::input::apply_flight_axes;
 use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
@@ -140,6 +142,11 @@ pub struct FlightSession {
     pub new_jet: bool,
     /// Rounds of the player's struck, as the server reports.
     pub server_hit: bool,
+    /// The flight so far. Demos and online games are not filmed: more than
+    /// the pilot's inputs decides what happens in them.
+    film: Option<Film>,
+    /// A film flies this session instead of the player.
+    pub projector: Option<Projector>,
 }
 
 impl FlightSession {
@@ -218,6 +225,8 @@ impl FlightSession {
             drawn_offset: (DVec3::ZERO, DQuat::IDENTITY),
             new_jet: false,
             server_hit: false,
+            film: None,
+            projector: None,
         };
         session.equip();
         session
@@ -322,6 +331,7 @@ impl FlightSession {
     /// Configures a close-range dogfight showcase with a bandit directly ahead for visual verification.
     /// The bandit spawns with 0 flares so the player's real AIM-9 achieves a genuine proximity-fuze kill.
     pub fn setup_combat_demo(&mut self) {
+        self.film = None;
         let p = self.world.player().state;
         let fwd_ned = (p.att * DVec3::X).normalize();
         let right_ned = (p.att * DVec3::Y).normalize();
@@ -349,6 +359,7 @@ impl FlightSession {
     /// An enemy without missiles crosses ahead and turns in; the computer flies
     /// the player's jet too.
     pub fn setup_dogfight_demo(&mut self) {
+        self.film = None;
         let p = self.world.player().state;
         let (fwd, right) = (p.att * DVec3::X, p.att * DVec3::Y);
         let heading = fwd.y.atan2(fwd.x);
@@ -371,6 +382,7 @@ impl FlightSession {
 
     /// Puts the jet in a dive at the bombing range, for `--bomb-demo`.
     pub fn setup_bomb_demo(&mut self) {
+        self.film = None;
         let Some(center) = self.range.center_m else {
             return;
         };
@@ -499,6 +511,7 @@ impl FlightSession {
             .first()
             .map(|af| DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m));
         self.online = false;
+        self.film = Some(Film::new(false));
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
         let spec = self.world.spec.clone();
         self.world = rt.build_world(spec, terrain);
@@ -542,6 +555,7 @@ impl FlightSession {
         self.mission = None;
         self.active_mission_idx = None;
         self.online = true;
+        self.film = None;
         self.master_arm = true;
         self.drawn_offset = (DVec3::ZERO, DQuat::IDENTITY);
         self.reset_airborne(terrain);
@@ -641,6 +655,7 @@ impl FlightSession {
 
     /// Resets the session to the map's airborne start.
     pub fn reset_airborne(&mut self, terrain: &Terrain) {
+        self.film = (!self.online).then(|| Film::new(false));
         let spec = self.world.spec.clone();
         let st = spawn_airborne(&spec, terrain);
         self.world = CombatWorld::new(spec, st, 0x5047_16C0);
@@ -658,6 +673,7 @@ impl FlightSession {
 
     /// Resets the session to the map's runway.
     pub fn reset_runway(&mut self, terrain: &Terrain) {
+        self.film = (!self.online).then(|| Film::new(true));
         let spec = self.world.spec.clone();
         let st = spawn_on_airfield(&spec, terrain);
         self.world = CombatWorld::new(spec, st, 0x5047_16C0);
@@ -780,19 +796,17 @@ impl FlightSession {
         let mut merged = CombatTickEvents::default();
         let mut steps = 0;
         while self.accumulator_s >= SIM_DT_S && steps < 12 {
-            let cmds = PlayerCombatCommands {
-                master_arm: self.master_arm,
-                fire_gun: self.pending_fire_gun,
-                fire_missile: std::mem::take(&mut self.pending_fire_missile),
-                deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
-                drop_bomb: self.release_bomb(),
-                locked_target_id: self.locked_target_id,
+            let shown = match &mut self.projector {
+                Some(p) => match p.advance() {
+                    Some(t) => Some(t),
+                    None => break,
+                },
+                None => None,
             };
-            self.steering.fly(
-                &self.world.spec,
-                &self.world.player().state,
-                &mut self.inputs,
-            );
+            let cmds = match shown {
+                Some((tick, wind)) => self.repeat(&tick, wind),
+                None => self.fly_tick(),
+            };
             let ev = if let Some(c) = &mut server {
                 let was = self.world.player().state.pos_ned_m;
                 let ev = c.step(&mut self.world, &self.inputs, &cmds, &ground);
@@ -805,6 +819,24 @@ impl FlightSession {
             } else {
                 self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S)
             };
+            if let Some((tick, _)) = shown {
+                // At the same moment as in the flight itself.
+                if tick.frame_end {
+                    self.sync_stores();
+                }
+                if tick.script {
+                    self.run_script();
+                }
+            } else if let Some(f) = &mut self.film {
+                let tick = Tick {
+                    inputs: self.inputs,
+                    cmds,
+                    hud_mode: self.hud_mode,
+                    frame_end: false,
+                    script: false,
+                };
+                f.record(tick, self.world.wind);
+            }
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
             merged.player_flare_deployed |= ev.player_flare_deployed;
@@ -832,7 +864,9 @@ impl FlightSession {
             };
             self.bomb_result = Some((shown, BOMB_RESULT_S));
         }
-        self.sync_stores();
+        if self.projector.is_none() {
+            self.sync_stores();
+        }
         let wet = |p: DVec3| cover_at(terrain, p.x, p.z) == Some(LandUse::Water);
         self.effects.update(
             &self.world,
@@ -864,15 +898,81 @@ impl FlightSession {
                 .step(enemy, clamped_dt as f32);
         }
 
-        if let Some(rt) = &mut self.mission {
-            self.mission_eval_accum_s += clamped_dt;
-            if self.mission_eval_accum_s >= 0.1 {
-                self.mission_eval_accum_s = 0.0;
-                if let Err(e) = rt.evaluate(&mut self.world) {
-                    tracing::error!("Lua mission evaluation failed: {e}");
-                }
-            }
+        if self.projector.is_some() {
+            return;
         }
+        self.mission_eval_accum_s += clamped_dt;
+        let script = self.mission.is_some() && self.mission_eval_accum_s >= 0.1;
+        if script {
+            self.mission_eval_accum_s = 0.0;
+            self.run_script();
+        }
+        if let Some(f) = &mut self.film {
+            f.end_frame(script);
+        }
+    }
+
+    fn run_script(&mut self) {
+        if let Some(rt) = &mut self.mission
+            && let Err(e) = rt.evaluate(&mut self.world)
+        {
+            tracing::error!("Lua mission evaluation failed: {e}");
+        }
+    }
+
+    /// What the player asks for in this tick.
+    fn fly_tick(&mut self) -> PlayerCombatCommands {
+        let cmds = PlayerCombatCommands {
+            master_arm: self.master_arm,
+            fire_gun: self.pending_fire_gun,
+            fire_missile: std::mem::take(&mut self.pending_fire_missile),
+            deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
+            drop_bomb: self.release_bomb(),
+            locked_target_id: self.locked_target_id,
+        };
+        self.steering.fly(
+            &self.world.spec,
+            &self.world.player().state,
+            &mut self.inputs,
+        );
+        cmds
+    }
+
+    /// Does what the pilot did in this tick of a film.
+    fn repeat(&mut self, tick: &Tick, wind: Wind) -> PlayerCombatCommands {
+        self.inputs = tick.inputs;
+        self.world.wind = wind;
+        self.master_arm = tick.cmds.master_arm;
+        self.locked_target_id = tick.cmds.locked_target_id;
+        self.hud_mode = tick.hud_mode;
+        if tick.cmds.drop_bomb.is_some() {
+            self.pending_drop_bomb = true;
+            self.release_bomb();
+        }
+        tick.cmds
+    }
+
+    /// Whether there is a film of this flight to watch.
+    pub fn has_film(&self) -> bool {
+        self.film.as_ref().is_some_and(|f| !f.is_empty())
+    }
+
+    /// Takes the film out, from the camera or the projector.
+    pub fn take_film(&mut self) -> Option<Film> {
+        self.film
+            .take()
+            .or_else(|| self.projector.take().map(|p| p.film))
+    }
+
+    /// Puts the film of this flight back.
+    pub fn put_film(&mut self, film: Film) {
+        self.film = Some(film);
+    }
+
+    /// Lets a film fly this session, which has just begun the same flight.
+    pub fn show_film(&mut self, film: Film) {
+        self.film = None;
+        self.projector = Some(Projector::new(film));
     }
 
     /// Marks of mouse steering on the screen; `circle` and `nose` are
@@ -1753,5 +1853,80 @@ mod tests {
             );
             assert!(drawn < 0.01, "{hz} fps: {drawn}");
         }
+    }
+
+    fn mission_session(id: &str) -> (Terrain, FlightSession) {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let missions = sortie_script::discover_missions(&data).expect("missions");
+        let at = missions.iter().position(|m| m.desc.id == id).expect(id);
+        let map = data.join("terrain").join(&missions[at].desc.theatre);
+        let terrain = Terrain::load(&map).expect("map");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::ZERO,
+            false,
+            CameraMode::Chase,
+        );
+        s.start_mission(at, &missions[at], &terrain).expect("start");
+        (terrain, s)
+    }
+
+    #[test]
+    fn a_film_shows_the_same_flight_at_any_speed() {
+        let (terrain, mut s) = mission_session("13_vale_depot");
+        for k in 0..1500_i32 {
+            let t = f64::from(k);
+            // Frames of 3 to 40 ms: some hold no tick, some hold four.
+            let dt = 0.0215 + 0.0185 * (t * 2.399).sin();
+            s.inputs.pitch = 0.12 + 0.25 * (t * 0.013).sin();
+            s.inputs.roll = 0.3 * (t * 0.05).sin();
+            s.inputs.throttle = 0.9;
+            s.pending_fire_gun = k % 50 < 10;
+            s.pending_fire_missile = k % 400 == 100;
+            s.pending_deploy_flare = k % 90 == 0;
+            s.pending_drop_bomb = k == 300 || k == 700;
+            if k == 600 {
+                s.world.wind = Wind::new(sortie_sim::wind::WindLevel::Strong, 9);
+            }
+            s.step_sim(&terrain, dt, None);
+        }
+        let film = s.take_film().expect("film");
+        assert!((film.duration_s() - s.world.sim_time_s).abs() < 1e-6);
+
+        let (_, mut again) = mission_session("13_vale_depot");
+        again.show_film(film);
+        for k in 0.. {
+            if again.projector.as_ref().is_none_or(Projector::is_over) {
+                break;
+            }
+            let speed = [1.0, 4.0, 0.25][k % 3];
+            again.step_sim(&terrain, speed / 60.0, None);
+        }
+        let end = |s: &FlightSession| {
+            let w = &s.world;
+            let jets: Vec<_> = w
+                .aircraft
+                .iter()
+                .map(|a| {
+                    (
+                        a.id,
+                        a.state,
+                        a.gun.rounds_left,
+                        a.aim9_count,
+                        a.flares_left,
+                    )
+                })
+                .collect();
+            let hits = (w.player_hits, w.player_kills, w.projectiles.len());
+            (jets, hits, w.sim_time_s, s.stores.count(StoreKind::Mk82))
+        };
+        assert!(s.world.player().is_alive(), "the test pilot crashed");
+        assert!(s.world.player().aim9_count < s.world.player().aim9_carried);
+        assert_eq!(s.stores.used(StoreKind::Mk82), 2);
+        assert_eq!(format!("{:?}", end(&again)), format!("{:?}", end(&s)));
     }
 }

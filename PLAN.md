@@ -253,7 +253,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 
 **M9 — Missions and campaign.** Tutorials and combat missions in Lua (offence, defence, escort, strategic airfield attack), mission selection UI, gun-camera film recording and replay, debrief screen.
 *Accept:* at least four narrated tutorials and a set of combat missions across theatres playable start to finish.
-*Status (2026-12-22):* six training flights and eight combat missions on both maps, each flown by the computer in the tests. A campaign of the eight fights with five jets, saved between sessions. Nobody has flown them by hand. **Left:** film recording and replay, escort missions, narration by voice.
+*Status (2026-12-22):* six training flights and eight combat missions on both maps, each flown by the computer in the tests. A campaign of the eight fights with five jets, saved between sessions. Nobody has flown them by hand. A film of the flight can be watched from any camera, from the pause menu and the debrief. **Left:** keeping films on disk, escort missions, narration by voice.
 
 ### Phase D — Multiplayer and release
 **M10 — Netcode.** Sortie-native UDP protocol: join, state sync, interpolation, dead reckoning, lag-compensated hits, head-to-head mode, dedicated server built on headless `sortie-sim`.

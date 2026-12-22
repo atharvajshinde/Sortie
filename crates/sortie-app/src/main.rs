@@ -13,6 +13,7 @@ mod campaign;
 mod cli;
 mod drawn;
 mod effects_sim;
+mod film;
 mod game;
 mod hangar;
 mod input;

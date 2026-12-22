@@ -843,3 +843,14 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-425: Leaving or restarting a flight costs nothing unless the jet is already lost.** Whoever restarts to save a jet
   only cheats themselves, and a crash of the program must not cost one.
 - **D-426: `R` and `T` start a mission again.** Before, they put a new jet into an empty sky while the script went on.
+
+## Films (2026-12-22)
+
+- **D-427: A film holds the pilot's inputs for each tick, not pictures or positions.** The simulation repeats itself exactly,
+  so the film flies the mission again and any camera can look at it. A test compares the end of both flights bit for bit.
+  It takes 0.86 MB of memory per minute (120 bytes a tick); recording stops after 30 minutes.
+- **D-428: Films are not saved to disk.** A film is only right for the same version of the program and its data. Saving
+  needs a check for that, and a list to choose from.
+- **D-429: Online games and the demos have no film**, because more than the inputs decides what happens in them.
+- **D-430: `--keys` also works in flight**, with waits (`+90`) and held keys (`W*30`). It allows repeatable checks of whole
+  flights without a display.

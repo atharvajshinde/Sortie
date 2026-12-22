@@ -50,7 +50,7 @@ pub struct Options {
     /// Menu page to open at launch, by path (`settings/graphics`).
     pub open_screen: Option<String>,
     /// Keys to press once the game is up, one per frame.
-    pub keys: Vec<Keycode>,
+    pub keys: Vec<Option<Keycode>>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
     /// Host an online game with the saved rules, and play in it.
@@ -178,7 +178,8 @@ Options:
   --open-menu                  Open the main menu on launch
   --open-controls              Open the controls pages on launch
   --open-screen <PAGE>         Open a menu page on launch, e.g. hangar/parts, settings/sound or pause
-  --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots)
+  --keys <KEY,KEY...>          Press these keys after launch, one per frame (for screenshots).
+                               +90 waits 90 frames, W*30 holds W for 30 frames
   --mission <ID>               Launch directly into a mission: a folder name in data/missions, e.g. 02_intercept
   --host                       Host an online game with the rules set in the menu, and play in it
   --join <ADDRESS>             Join the online game at this address
@@ -218,6 +219,26 @@ Default flight keys (F2 in the game changes them):
   U / Y            Online: scores / chat
   F4               Music player               P / , / .           Music pause / previous / next
   Esc              Pause menu";
+
+/// The key of each frame, from a list such as `Escape,+90,W*30`.
+fn scripted_keys(list: &str) -> Result<Vec<Option<Keycode>>, String> {
+    let mut frames = Vec::new();
+    for item in list.split(',') {
+        let bad = || format!("unknown key `{item}`");
+        if let Some(n) = item.strip_prefix('+') {
+            let n: u16 = n.parse().map_err(|_| bad())?;
+            frames.extend(std::iter::repeat_n(None, n.into()));
+            continue;
+        }
+        let (name, n) = match item.split_once('*') {
+            Some((name, n)) if !name.is_empty() => (name, n.parse::<u16>().map_err(|_| bad())?),
+            _ => (item, 1),
+        };
+        let key = Keycode::from_name(name).ok_or_else(bad)?;
+        frames.extend(std::iter::repeat_n(Some(key), n.into()));
+    }
+    Ok(frames)
+}
 
 /// Parses arguments (without the program name).
 pub fn parse<I>(args: I) -> Result<Command, String>
@@ -350,10 +371,7 @@ where
             "--open-controls" => opts.open_screen = Some("settings/controls".to_owned()),
             "--open-menu" => opts.open_screen = Some("main".to_owned()),
             "--keys" => {
-                opts.keys = value("--keys")?
-                    .split(',')
-                    .map(|k| Keycode::from_name(k).ok_or_else(|| format!("unknown key `{k}`")))
-                    .collect::<Result<_, _>>()?;
+                opts.keys = scripted_keys(&value("--keys")?)?;
             }
             "--open-screen" => {
                 let v = value("--open-screen")?;
@@ -518,6 +536,17 @@ mod tests {
         assert!(run(&["--time", "NaN"]).is_err());
         assert!(run(&["--open-screen", "shop"]).is_err());
         assert!(run(&["--keys", "Down,Wat"]).is_err());
+        assert!(run(&["--keys", "+x"]).is_err());
+        assert!(run(&["--keys", "W*"]).is_err());
+    }
+
+    #[test]
+    fn scripted_keys_wait_and_hold() {
+        let (w, esc) = (Some(Keycode::W), Some(Keycode::Escape));
+        assert_eq!(
+            scripted_keys("Escape,+2,W*3"),
+            Ok(vec![esc, None, None, w, w, w])
+        );
     }
 
     #[test]

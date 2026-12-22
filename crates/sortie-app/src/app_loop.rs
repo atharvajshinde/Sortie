@@ -407,9 +407,15 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 _ => {}
             }
         }
-        inputs.extend(scripted_keys.next().map(MenuInput::Key));
-
-        let snap = input_hub.poll_snapshot(&event_pump);
+        let mut snap = input_hub.poll_snapshot(&event_pump);
+        if let Some(key) = scripted_keys.next().flatten() {
+            if menu_open {
+                inputs.push(MenuInput::Key(key));
+            }
+            if let Some(code) = Scancode::from_keycode(key) {
+                snap.keys_down.insert(code.name().to_owned());
+            }
+        }
         let (width, height) = window.drawable_size();
         let mut scene = match &mut mode {
             Mode::Test(t) => t.frame(

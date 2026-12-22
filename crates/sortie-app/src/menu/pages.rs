@@ -1936,8 +1936,15 @@ fn pause(d: &MenuData<'_>) -> Vec<Row> {
     rows.extend([
         link("Settings", Page::Settings, ""),
         action("Restart", Act::Do(Command::Restart), ""),
-        action("Leave flight", Act::Do(Command::LeaveFlight), ""),
     ]);
+    if d.flight.as_ref().is_some_and(|f| f.film) {
+        rows.push(action(
+            "Watch the flight so far",
+            Act::Do(Command::Watch),
+            "The flight waits here meanwhile.",
+        ));
+    }
+    rows.extend([action("Leave flight", Act::Do(Command::LeaveFlight), "")]);
     rows
 }
 
@@ -1983,6 +1990,9 @@ fn debrief(d: &MenuData<'_>) -> Vec<Row> {
         ));
     } else {
         rows.push(primary("Fly again", Act::Do(Command::Restart), ""));
+    }
+    if f.film {
+        rows.push(action("Watch the flight", Act::Do(Command::Watch), ""));
     }
     rows.extend([
         link("Details", Page::DebriefDetails, ""),

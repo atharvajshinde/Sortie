@@ -277,6 +277,7 @@ fn the_campaign_leads_from_flight_to_flight() {
         hint: String::new(),
         record: Entry::default(),
         campaign: true,
+        film: true,
     });
     menu.show(Page::Debrief);
     go_to(&mut menu, &mut f, "Go on with the campaign");
@@ -521,6 +522,7 @@ fn the_airshow_needs_its_track_and_no_flight() {
         hint: String::new(),
         record: Entry::default(),
         campaign: false,
+        film: false,
     });
     assert!(!has_row(&mut f), "not over a flight");
     let _ = std::fs::remove_dir_all(&dir);
