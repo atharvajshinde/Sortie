@@ -13,7 +13,7 @@ use sortie_net::protocol::{
     Cause, ClientMessage, MapInfo, Mode, RosterEntry, ServerInfo, ServerMessage, Side,
 };
 use sortie_net::server::{Server, ServerConfig};
-use sortie_net::snapshot::Snapshot;
+use sortie_net::snapshot::{BombRecord, MissileRecord, RemoteRecord, Snapshot};
 use sortie_net::transport::{LinkProfile, SimNetwork, Transport};
 use sortie_net::wire::bits::BitReader;
 use sortie_net::wire::seq::Seq;
@@ -73,7 +73,7 @@ fn packets() -> Vec<Packet> {
         },
         Packet::Refused {
             client_salt: 1,
-            reason: Refusal::Full,
+            reason: Refusal::Loadout,
         },
         Packet::Goodbye {
             tag: 5,
@@ -106,6 +106,7 @@ fn packets_and_messages_come_back_unchanged() {
             side: Side::Red,
             aircraft: 900,
             jet: 2,
+            loadout: 3,
             livery: "black".to_owned(),
             kills: 2,
             deaths: 1,
@@ -129,7 +130,20 @@ fn packets_and_messages_come_back_unchanged() {
             cause: Cause::Crash,
             pos_ned_m,
         },
-        ServerMessage::Burst { pos_ned_m },
+        ServerMessage::Kill {
+            victim: 2,
+            killer: Some(1),
+            cause: Cause::Bomb,
+            pos_ned_m,
+        },
+        ServerMessage::Burst {
+            pos_ned_m,
+            bomb: false,
+        },
+        ServerMessage::Burst {
+            pos_ned_m,
+            bomb: true,
+        },
         ServerMessage::Flare { aircraft: 65_535 },
         ServerMessage::Chat {
             from: Some(2),
@@ -146,6 +160,7 @@ fn packets_and_messages_come_back_unchanged() {
     for m in [
         ClientMessage::Ready {
             jet: 1,
+            loadout: 3,
             livery: "leader".to_owned(),
         },
         ClientMessage::Respawn,
@@ -153,6 +168,73 @@ fn packets_and_messages_come_back_unchanged() {
     ] {
         assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
     }
+    let snap = Snapshot {
+        tick: 420,
+        lead: -2,
+        own: None,
+        others: vec![RemoteRecord {
+            id: 7,
+            pos_ned_m,
+            vel_ned_mps: DVec3::new(220.0, 0.0, -5.0),
+            att: glam::DQuat::IDENTITY,
+            omega_body_rad_s: DVec3::ZERO,
+            surfaces_rad: DVec3::ZERO,
+            parts: [0.0; 7],
+            n2: 0.9,
+            afterburner: 0.0,
+            hp: 1.0,
+            firing: false,
+            smoking: false,
+            on_fire: false,
+            destroyed: false,
+            on_ground: false,
+            stores_gone: 0b10101,
+        }],
+        missiles: vec![
+            MissileRecord {
+                id: 11,
+                shooter: 2,
+                target: 7,
+                pos_ned_m,
+                vel_ned_mps: DVec3::new(600.0, 0.0, 0.0),
+                burning: true,
+                radar: false,
+                active: false,
+            },
+            MissileRecord {
+                id: 12,
+                shooter: 2,
+                target: 7,
+                pos_ned_m,
+                vel_ned_mps: DVec3::new(850.0, 0.0, 0.0),
+                burning: false,
+                radar: true,
+                active: true,
+            },
+        ],
+        bombs: vec![BombRecord {
+            id: 3,
+            shooter: 2,
+            pos_ned_m,
+            vel_ned_mps: DVec3::new(200.0, 0.0, 45.0),
+            att: glam::DQuat::IDENTITY,
+        }],
+    };
+    let mut w = sortie_net::wire::bits::BitWriter::new();
+    snap.write(&mut w);
+    let bytes = w.finish();
+    let back = Snapshot::read(&mut BitReader::new(&bytes)).expect("snapshot reads");
+    assert_eq!(back.others[0].stores_gone, 0b10101);
+    assert_eq!(
+        (back.missiles[0].radar, back.missiles[0].active),
+        (false, false)
+    );
+    assert_eq!(
+        (back.missiles[1].radar, back.missiles[1].active),
+        (true, true)
+    );
+    assert_eq!(back.bombs.len(), 1);
+    assert_eq!((back.bombs[0].id, back.bombs[0].shooter), (3, 2));
 }
 
 #[test]
@@ -280,6 +362,7 @@ fn a_full_roster_with_every_livery_fits_one_message() {
         side: Side::Red,
         aircraft: 900 + i as u16,
         jet: (i % 3) as u8,
+        loadout: (i % 4) as u8,
         livery: livery.to_owned(),
         kills: 2,
         deaths: 1,

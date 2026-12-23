@@ -31,10 +31,14 @@ pub struct Command {
     switches: u64,
     /// Aircraft selected with the radar, 0 for none.
     pub lock: u16,
-    /// Missiles launched so far, counted by the client. A lost packet cannot
-    /// lose or repeat a launch.
+    /// AIM-9Ms launched so far (mod 16), counted by the client. A lost packet
+    /// cannot lose or repeat a launch.
     pub missiles: u8,
-    /// Flares dropped so far.
+    /// AIM-120Cs launched so far (mod 16).
+    pub aim120s: u8,
+    /// Bombs dropped so far (mod 16).
+    pub bombs: u8,
+    /// Flares dropped so far (mod 16).
     pub flares: u8,
     /// How far in the past the client drew the other aircraft, eighths of a
     /// tick.
@@ -45,7 +49,7 @@ impl Default for Command {
     /// Hands off the stick.
     fn default() -> Self {
         let cmds = PlayerCombatCommands::default();
-        Self::new(&ControlInputs::default(), &cmds, 0, 0, 0.0)
+        Self::new(&ControlInputs::default(), &cmds, [0; 4], 0.0)
     }
 }
 
@@ -53,12 +57,12 @@ const PACKED_BITS: u32 = 12 * 3 + 10 + 6 + 6;
 const SWITCH_BITS: u32 = 7;
 
 impl Command {
-    /// Rounds the controls. The one-shot commands are counted by the caller.
+    /// Rounds the controls. The one-shot counts (`[aim9, aim120, bomb, flare]`,
+    /// mod 16) are kept by the caller.
     pub fn new(
         inputs: &ControlInputs,
         cmds: &PlayerCombatCommands,
-        missiles: u8,
-        flares: u8,
+        counts: [u8; 4],
         view_lag_ticks: f64,
     ) -> Self {
         let mut w = BitWriter::new();
@@ -88,8 +92,10 @@ impl Command {
                 .locked_target_id
                 .and_then(|id| u16::try_from(id).ok())
                 .unwrap_or(0),
-            missiles,
-            flares,
+            missiles: counts[0] & 0x0f,
+            aim120s: counts[1] & 0x0f,
+            bombs: counts[2] & 0x0f,
+            flares: counts[3] & 0x0f,
             view_lag: (view_lag_ticks.clamp(0.0, MAX_VIEW_LAG_TICKS) / LAG_STEP).round() as u8,
         }
     }
@@ -150,8 +156,10 @@ impl Command {
         w.uint(self.packed, PACKED_BITS);
         w.uint(self.switches, SWITCH_BITS);
         w.uint(u64::from(self.lock), 16);
-        w.uint(u64::from(self.missiles), 8);
-        w.uint(u64::from(self.flares), 8);
+        w.uint(u64::from(self.missiles & 0x0f), 4);
+        w.uint(u64::from(self.aim120s & 0x0f), 4);
+        w.uint(u64::from(self.bombs & 0x0f), 4);
+        w.uint(u64::from(self.flares & 0x0f), 4);
         w.uint(u64::from(self.view_lag), 8);
     }
 
@@ -163,8 +171,10 @@ impl Command {
             packed: r.uint(PACKED_BITS)?,
             switches: r.uint(SWITCH_BITS)?,
             lock: r.u16(16)?,
-            missiles: r.u8(8)?,
-            flares: r.u8(8)?,
+            missiles: r.u8(4)?,
+            aim120s: r.u8(4)?,
+            bombs: r.u8(4)?,
+            flares: r.u8(4)?,
             view_lag: r.u8(8)?,
         })
     }
@@ -231,13 +241,17 @@ mod tests {
             locked_target_id: Some(12),
             ..PlayerCombatCommands::default()
         };
-        let c = Command::new(&inputs, &cmds, 1, 2, 13.4);
+        let c = Command::new(&inputs, &cmds, [1, 3, 2, 4], 13.4);
         let back = c.inputs();
         assert!((back.pitch - 0.333).abs() < 3e-4);
         assert_eq!((back.roll, back.throttle, back.airbrake), (-1.0, 1.0, 1.0));
         assert!(c.gun() && c.master_arm() && !back.gear_down);
+        assert_eq!((c.missiles, c.aim120s, c.bombs, c.flares), (1, 3, 2, 4));
         // Rounding what was rounded changes nothing.
-        assert_eq!(Command::new(&back, &cmds, 1, 2, c.view_lag_ticks()), c);
+        assert_eq!(
+            Command::new(&back, &cmds, [1, 3, 2, 4], c.view_lag_ticks()),
+            c
+        );
     }
 
     #[test]
@@ -247,7 +261,7 @@ mod tests {
                 pitch: p,
                 ..ControlInputs::default()
             };
-            Command::new(&i, &PlayerCombatCommands::default(), 0, 0, 0.0)
+            Command::new(&i, &PlayerCombatCommands::default(), [0; 4], 0.0)
         };
         let all: Vec<Command> = (0..10).map(|i| c(f64::from(i / 4) * 0.1)).collect();
         let mut w = BitWriter::new();

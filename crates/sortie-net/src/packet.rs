@@ -38,10 +38,12 @@ pub enum Refusal {
     Left,
     /// The player was removed by the server's operator or its limits.
     Removed,
+    /// The chosen aircraft or loadout is not allowed.
+    Loadout,
 }
 
 impl Refusal {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Version,
         Self::Content,
         Self::Full,
@@ -50,6 +52,7 @@ impl Refusal {
         Self::TimedOut,
         Self::Left,
         Self::Removed,
+        Self::Loadout,
     ];
 
     fn write(self, w: &mut BitWriter) {
@@ -76,6 +79,7 @@ impl Refusal {
             Self::TimedOut => "No answer from the server.",
             Self::Left => "You left the game.",
             Self::Removed => "The server ended your connection.",
+            Self::Loadout => "The server does not allow that loadout.",
         }
     }
 }
