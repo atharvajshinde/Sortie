@@ -12,6 +12,7 @@ use sortie_sim::ai::{AiPilot, AiSituation, Skill};
 use sortie_sim::aim;
 use sortie_sim::aircraft::{AircraftSpec, ControlInputs};
 use sortie_sim::bombs::predict_impact;
+use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PLAYER_ID, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
@@ -80,6 +81,14 @@ fn play(
     let mut world = rt.build_world(spec, &terrain);
     // What the game uses unless the player changes it.
     world.wind = Wind::new(WindLevel::Light, gusts);
+    let weather = e.desc.weather.unwrap_or_default();
+    world.clouds = Clouds::over(
+        terrain.origin_m(),
+        terrain.extent_m(),
+        terrain.max_m(),
+        weather,
+        weather.wind(),
+    );
     // The missiles of the loadout, as the game hangs them.
     let stores = StoresSpec::load(&data().join("aircraft/f16c/stores.ron")).expect("stores");
     let loadout = e.desc.loadout.as_deref().unwrap_or("dogfight");

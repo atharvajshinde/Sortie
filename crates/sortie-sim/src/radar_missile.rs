@@ -151,6 +151,7 @@ pub fn launch_zone(
 
 #[cfg(test)]
 mod tests {
+    use crate::clouds::Clouds;
     use glam::{DQuat, DVec3};
 
     use super::*;
@@ -193,6 +194,8 @@ mod tests {
         let (aim9, aim120) = (MissileSpec::aim9m(), MissileSpec::aim120c());
         let mut missiles = vec![fired_at(&target)];
         let mut lost = false;
+        // Radar looks through a closed layer around the target.
+        let clouds = Clouds::blanket(500.0, 12_000.0);
         for k in 0.. {
             let t = f64::from(k) * SIM_DT_S;
             steer(&mut target, &missiles[0], t);
@@ -204,6 +207,7 @@ mod tests {
                 targets: &[target],
                 flares,
                 links: if linked(t) { &pair } else { &[] },
+                clouds: &clouds,
             };
             let still = |_: DVec3| DVec3::ZERO;
             let ends = step_missiles(&scene, &mut missiles, &still, &|_, _| 0.0, SIM_DT_S);

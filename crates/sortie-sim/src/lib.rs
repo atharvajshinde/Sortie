@@ -22,6 +22,7 @@ pub mod airframe;
 pub mod animation;
 pub mod atmosphere;
 pub mod bombs;
+pub mod clouds;
 pub mod combat;
 pub mod damage;
 pub mod fbw;

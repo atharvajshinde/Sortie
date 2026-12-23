@@ -71,6 +71,74 @@ impl Wind {
     }
 }
 
+/// The low clouds of a day, and the air that goes with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Weather {
+    /// Hardly a cloud, and far sight.
+    Clear,
+    /// Fair-weather cumulus with much blue between.
+    #[default]
+    Scattered,
+    /// More cloud than sky, with towers.
+    Broken,
+    /// A closed grey deck.
+    Overcast,
+    /// Thunderclouds over a dark, ragged layer.
+    Storm,
+}
+
+impl Weather {
+    /// From the best to the worst.
+    pub const ALL: [Self; 5] = [
+        Self::Clear,
+        Self::Scattered,
+        Self::Broken,
+        Self::Overcast,
+        Self::Storm,
+    ];
+
+    /// Name on the command line and in menus.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Scattered => "scattered",
+            Self::Broken => "broken",
+            Self::Overcast => "overcast",
+            Self::Storm => "storm",
+        }
+    }
+
+    /// The weather called `name`.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.name() == name)
+    }
+
+    /// Share of the daylight left below its clouds by what lies above them:
+    /// under a thunderstorm the ice of the anvils and layers in between.
+    pub fn light_below(self) -> f32 {
+        match self {
+            Self::Clear | Self::Scattered | Self::Broken => 1.0,
+            Self::Overcast => 0.85,
+            Self::Storm => 0.45,
+        }
+    }
+
+    /// Wind at the height of its clouds.
+    pub fn wind(self) -> Wind {
+        let speed_mps = match self {
+            Self::Clear => 6.0,
+            Self::Scattered => 9.0,
+            Self::Broken => 12.0,
+            Self::Overcast => 11.0,
+            Self::Storm => 18.0,
+        };
+        Wind {
+            speed_mps,
+            ..Wind::default()
+        }
+    }
+}
+
 /// A day and its air.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SkyState {
@@ -87,6 +155,9 @@ pub struct SkyState {
     /// Share of the sky under the middle layer (altocumulus), 0 to 1.
     #[serde(default = "usual_middle")]
     pub middle: f64,
+    /// The low clouds.
+    #[serde(default)]
+    pub weather: Weather,
 }
 
 fn usual_haze() -> f64 {
@@ -118,11 +189,33 @@ impl Default for SkyState {
             wind: Wind::default(),
             cirrus: usual_cirrus(),
             middle: usual_middle(),
+            weather: Weather::default(),
         }
     }
 }
 
 impl SkyState {
+    /// The same time of day in another weather. Sky files are written for
+    /// [`Weather::Scattered`]; the others change haze and high clouds too.
+    pub fn in_weather(self, weather: Weather) -> Self {
+        let (haze, cirrus, middle) = match weather {
+            Weather::Clear => (0.7, 0.4 * self.cirrus, 0.0),
+            Weather::Scattered => (1.0, self.cirrus, self.middle),
+            Weather::Broken => (1.2, self.cirrus, self.middle.max(0.35)),
+            Weather::Overcast => (1.9, 0.6, 0.6),
+            // The towers reach up to where the middle layer would be.
+            Weather::Storm => (2.4, 0.7, 0.0),
+        };
+        Self {
+            haze: (self.haze * haze).min(20.0),
+            wind: weather.wind(),
+            cirrus,
+            middle,
+            weather,
+            ..self
+        }
+    }
+
     /// Loads the sky called `name` from `<data_dir>/sky/`.
     pub fn load(data_dir: &Path, name: &str) -> Result<Self, SkyStateError> {
         let path = data_dir.join("sky").join(format!("{name}.ron"));
@@ -328,6 +421,19 @@ mod tests {
             SkyState::default()
         );
         assert!(SkyState::load(data, "no_such_sky").is_err());
+    }
+
+    #[test]
+    fn weather_keeps_the_time_and_has_a_name() {
+        let day = SkyState::default();
+        for w in Weather::ALL {
+            let s = day.in_weather(w);
+            assert_eq!((s.time, s.date, s.weather), (day.time, day.date, w));
+            assert!(s.check().is_ok());
+            assert_eq!(Weather::named(w.name()), Some(w));
+        }
+        assert_eq!(day.in_weather(Weather::Scattered), day);
+        assert_eq!(Weather::named("hail"), None);
     }
 
     #[test]

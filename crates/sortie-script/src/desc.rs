@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sortie_core::sky_state::Weather;
 use sortie_sim::ai::Skill;
 use sortie_sim::ground::GroundTargetKind;
 
@@ -128,6 +129,9 @@ pub struct MissionDesc {
     /// Day and time: a file name in `data/sky/`, without `.ron`.
     #[serde(default = "default_sky")]
     pub sky: String,
+    /// The low clouds. Those of the sky file if absent.
+    #[serde(default)]
+    pub weather: Option<Weather>,
     /// One-line mission briefing shown in the start menu.
     pub briefing: String,
     /// Lua script filename inside the mission folder (e.g. `"mission.lua"`).

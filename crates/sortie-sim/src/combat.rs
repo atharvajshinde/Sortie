@@ -13,6 +13,7 @@ use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftState, ControlInputs, step_aircraft};
 use crate::airframe::Airframe;
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
+use crate::clouds::Clouds;
 use crate::damage::{
     DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
     step_over_g,
@@ -307,6 +308,9 @@ pub struct CombatWorld {
     /// How far the clock of the wind is ahead of `sim_time_s`, for a client
     /// that joins a game under way.
     pub wind_ahead_s: f64,
+    /// What hides jets, missiles and flares from eyes and heat seekers. They
+    /// drift by the clock of the wind.
+    pub clouds: Clouds,
     /// Simulation clock in seconds.
     pub sim_time_s: f64,
     /// Another machine decides about damage, missiles and flares; this world
@@ -378,6 +382,7 @@ impl CombatWorld {
             pavements: Vec::new(),
             wind: Wind::default(),
             wind_ahead_s: 0.0,
+            clouds: Clouds::default(),
             sim_time_s: 0.0,
             follower: false,
             player_kills: 0,
@@ -517,7 +522,7 @@ impl CombatWorld {
         )
     }
 
-    /// Evaluates the player's rail-mounted AIM-9 seeker against real aircraft with terrain LOS.
+    /// Evaluates the player's rail-mounted AIM-9 seeker against real aircraft that it can see.
     pub fn player_seeker<F>(
         &self,
         locked_id: Option<u32>,
@@ -543,6 +548,7 @@ impl CombatWorld {
             &sources,
             master_arm,
             p.aim9_count,
+            &self.clouds,
             ground_height_m,
         )
     }
@@ -746,6 +752,7 @@ impl CombatWorld {
         self.sim_time_s += dt_s;
         let mut events = CombatTickEvents::default();
         let (wind, time_s) = (self.wind, self.sim_time_s + self.wind_ahead_s);
+        self.clouds.drift_to(time_s);
         let air = |p: DVec3| wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
 
         // Snapshot IR sources before stepping so AI seekers see consistent frame state.
@@ -830,6 +837,7 @@ impl CombatWorld {
                     &ir_pre,
                     cmds.master_arm,
                     self.aircraft[idx].aim9_count,
+                    &self.clouds,
                     ground_height_m,
                 );
                 // Honest IR guidance: AIM-9 only tracks a target actually locked by its IR seeker.
@@ -843,7 +851,8 @@ impl CombatWorld {
                     flare: cmds.deploy_flare,
                 });
             } else {
-                // Honest AI sensing: forward radar scan + 6 km visual sphere, both terrain-LOS masked.
+                // Honest AI sensing: forward radar scan + 6 km visual sphere. The ground hides
+                // from both, clouds only from the eye.
                 let own_friendly = self.aircraft[idx].friendly;
                 let drone = self.aircraft[idx].ai.as_ref().is_some_and(|ai| ai.drone);
                 let own_pos = self.aircraft[idx].state.pos_ned_m;
@@ -874,7 +883,7 @@ impl CombatWorld {
                     .filter(|t| {
                         let on_radar = radar_seen.iter().any(|c| c.id == t.id);
                         let visual = (t.pos_ned_m - own_pos).length() <= 6_000.0
-                            && has_terrain_los(own_pos, t.pos_ned_m, ground_height_m);
+                            && self.clouds.let_see(own_pos, t.pos_ned_m, ground_height_m);
                         on_radar || visual
                     })
                     .min_by(|a, b| {
@@ -884,7 +893,7 @@ impl CombatWorld {
                     })
                     .map(|e| (e.id, e.pos_ned_m, e.vel_ned_mps));
 
-                // Visual missile-plume spotting only within 4.5 km with unobstructed terrain LOS.
+                // Visual missile-plume spotting only within 4.5 km if nothing hides it.
                 let incoming_missile = self
                     .missiles
                     .iter()
@@ -892,7 +901,7 @@ impl CombatWorld {
                         !drone
                             && m.shooter_id != ac_id
                             && (m.pos_ned_m - own_pos).length() <= 4_500.0
-                            && has_terrain_los(own_pos, m.pos_ned_m, ground_height_m)
+                            && self.clouds.let_see(own_pos, m.pos_ned_m, ground_height_m)
                     })
                     .min_by(|a, b| {
                         (a.pos_ned_m - own_pos)
@@ -918,6 +927,7 @@ impl CombatWorld {
                     &ir_pre,
                     true,
                     self.aircraft[idx].aim9_count,
+                    &self.clouds,
                     ground_height_m,
                 );
 
@@ -1131,6 +1141,7 @@ impl CombatWorld {
                 targets: &ir_post,
                 flares: &self.flares,
                 links: &links,
+                clouds: &self.clouds,
             },
             &mut self.missiles,
             &air,
@@ -1806,5 +1817,65 @@ mod tests {
             threats.iter().all(|t| t.level < 2),
             "passive IR AIM-9 must not trigger RWR Launch warning"
         );
+    }
+
+    /// Two jets nose to nose, 3 km apart in a closed layer or in clear air.
+    /// The bandit has no radar picture: it faces away and must look.
+    fn meet(clouds: Clouds) -> CombatWorld {
+        let spec = load_f16c();
+        let at = |north: f64| DVec3::new(north, 0.0, -4_000.0);
+        let me = AircraftState::airborne(&spec, at(0.0), 0.0, 230.0, 0.5, 0.8);
+        let mut world = CombatWorld::new(spec.clone(), me, 5);
+        world.clouds = clouds;
+        let from = at(3_000.0);
+        let bandit = AircraftState::airborne(&spec, from, 0.0, 230.0, 0.5, 0.8);
+        world.spawn_ai("BANDIT 1", false, bandit, from);
+        world
+    }
+
+    #[test]
+    fn clouds_hide_jets_from_eyes_and_heat_seekers_but_not_from_radar() {
+        let ground = |_: f64, _: f64| 0.0;
+        for cloudy in [false, true] {
+            let clouds = if cloudy {
+                Clouds::blanket(3_000.0, 6_000.0)
+            } else {
+                Clouds::default()
+            };
+            let mut world = meet(clouds);
+            let still = ControlInputs::default();
+            world.step_tick(&still, &PlayerCombatCommands::default(), &ground, SIM_DT_S);
+            // The bandit flies away from the player, so only its eyes help.
+            let tactic = world.aircraft[1].ai.as_ref().expect("pilot").tactic;
+            assert_eq!(tactic == crate::ai::AiTactic::Patrol, cloudy, "{tactic:?}");
+            let seeker = world.player_seeker(Some(2), true, &ground);
+            assert_eq!(seeker.locked_target_id, (!cloudy).then_some(2));
+            // Radar and the warning receiver see it either way.
+            assert_eq!(world.player_radar_contacts(None, &ground).len(), 1);
+            assert_eq!(world.player_rwr_threats(&ground).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_jet_that_slips_into_cloud_shakes_off_an_aim9() {
+        let ground = |_: f64, _: f64| 0.0;
+        let mut world = meet(Clouds::default());
+        let shoot = PlayerCombatCommands {
+            master_arm: true,
+            fire_missile: true,
+            locked_target_id: Some(2),
+            ..PlayerCombatCommands::default()
+        };
+        let still = ControlInputs::default();
+        world.step_tick(&still, &shoot, &ground, SIM_DT_S);
+        let idle = PlayerCombatCommands::default();
+        for _ in 0..60 {
+            world.step_tick(&still, &idle, &ground, SIM_DT_S);
+        }
+        assert_eq!(world.missiles.len(), 1);
+        assert_ne!(world.missiles[0].track, MissileTrack::Lost);
+        world.clouds = Clouds::blanket(3_000.0, 6_000.0);
+        world.step_tick(&still, &idle, &ground, SIM_DT_S);
+        assert_eq!(world.missiles[0].track, MissileTrack::Lost);
     }
 }

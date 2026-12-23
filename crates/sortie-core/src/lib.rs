@@ -1,10 +1,11 @@
 //! Foundations shared by every Sortie crate: logging setup, timing
-//! statistics, deterministic random numbers, data-directory lookup, and
+//! statistics, deterministic random numbers, data-directory lookup, clouds, and
 //! the day and sun position of a flight. This crate has no dependency on
 //! SDL, GL or the simulation.
 
 #![forbid(unsafe_code)]
 
+pub mod clouds;
 pub mod frame_stats;
 pub mod logging;
 pub mod paths;

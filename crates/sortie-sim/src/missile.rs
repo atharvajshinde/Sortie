@@ -18,8 +18,8 @@ use sortie_core::rng::SplitMix64;
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
+use crate::clouds::Clouds;
 use crate::radar_missile::RadarGuide;
-use crate::sensors::has_terrain_los;
 use crate::table::Table1D;
 
 /// Cockpit audio state of the AIM-9 seeker head.
@@ -334,7 +334,8 @@ pub struct SeekerStatus {
 }
 
 /// Evaluates the rail-mounted AIM-9 seeker against real aircraft (and optionally
-/// uncages onto `designated_id` within gimbal limits) with terrain LOS masking.
+/// uncages onto `designated_id` within gimbal limits) that neither ground nor
+/// cloud hides.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_seeker<F>(
     spec: &MissileSpec,
@@ -346,6 +347,7 @@ pub fn evaluate_seeker<F>(
     targets: &[IrAircraftSource],
     master_arm: bool,
     missiles_left: u8,
+    clouds: &Clouds,
     ground_height_m: &F,
 ) -> SeekerStatus
 where
@@ -384,7 +386,7 @@ where
         if off_bore > max_cone {
             continue;
         }
-        if !has_terrain_los(own_pos_ned, t.pos_ned_m, ground_height_m) {
+        if !clouds.let_see(own_pos_ned, t.pos_ned_m, ground_height_m) {
             continue;
         }
         let az = rel_body.y.atan2(rel_body.x);
@@ -557,6 +559,8 @@ pub struct MissileScene<'a> {
     /// Shooter and target of each pair in which the shooter's radar sees the
     /// target.
     pub links: &'a [(u32, u32)],
+    /// What hides a target or a flare from an AIM-9.
+    pub clouds: &'a Clouds,
 }
 
 /// Advances all missiles by `dt_s`, applying rocket thrust, Mach +
@@ -618,7 +622,9 @@ where
                     // Flare must lie within seeker's tracking FOV (~14 deg), range, and terrain LOS.
                     if off_bore < 14.0f64.to_radians()
                         && fl_dist < 4_500.0
-                        && has_terrain_los(m.pos_ned_m, fl.pos_ned_m, ground_height_m)
+                        && scene
+                            .clouds
+                            .let_see(m.pos_ned_m, fl.pos_ned_m, ground_height_m)
                     {
                         let fl_ir = fl.ir_strength() / (fl_dist * fl_dist);
                         let ratio = fl_ir / (fl_ir + tgt_ir).max(1e-18);
@@ -650,7 +656,10 @@ where
                 .filter(|t| {
                     let d = (t.pos_ned_m - m.pos_ned_m).length();
                     let max_track = t.lock_range_m(m.pos_ned_m) * 1.15;
-                    d <= max_track && has_terrain_los(m.pos_ned_m, t.pos_ned_m, ground_height_m)
+                    d <= max_track
+                        && scene
+                            .clouds
+                            .let_see(m.pos_ned_m, t.pos_ned_m, ground_height_m)
                 })
                 .map(|t| (t.pos_ned_m, t.vel_ned_mps)),
             MissileTrack::Flare(fid) => flares
@@ -658,7 +667,9 @@ where
                 .find(|f| f.id == fid && f.ir_strength() > 0.1)
                 .filter(|f| {
                     (f.pos_ned_m - m.pos_ned_m).length() <= 5_000.0
-                        && has_terrain_los(m.pos_ned_m, f.pos_ned_m, ground_height_m)
+                        && scene
+                            .clouds
+                            .let_see(m.pos_ned_m, f.pos_ned_m, ground_height_m)
                 })
                 .map(|f| (f.pos_ned_m, f.vel_ned_mps)),
             MissileTrack::Lost => None,
@@ -799,6 +810,7 @@ mod tests {
         aim9: &'a MissileSpec,
         targets: &'a [IrAircraftSource],
         flares: &'a [Flare],
+        clouds: &'a Clouds,
     ) -> MissileScene<'a> {
         MissileScene {
             aim9,
@@ -806,6 +818,7 @@ mod tests {
             targets,
             flares,
             links: &[],
+            clouds,
         }
     }
 
@@ -837,6 +850,7 @@ mod tests {
             &[tgt_ahead],
             true,
             2,
+            &Clouds::default(),
             &flat,
         );
         assert_eq!(st.tone, SeekerTone::Lock);
@@ -862,6 +876,7 @@ mod tests {
             &[tgt_ahead],
             true,
             2,
+            &Clouds::default(),
             &ridge,
         );
         assert_eq!(st_blocked.locked_target_id, None);
@@ -882,6 +897,7 @@ mod tests {
             &[tgt_off],
             true,
             2,
+            &Clouds::default(),
             &flat,
         );
         assert_eq!(st_off.tone, SeekerTone::Growl);
@@ -927,7 +943,7 @@ mod tests {
                 peak_speed = peak_speed.max(m.vel_ned_mps.length());
             }
             let dets = step_missiles(
-                &scene(&spec, &[tgt], &[]),
+                &scene(&spec, &[tgt], &[], &Clouds::default()),
                 &mut missiles,
                 &still,
                 &ground,
@@ -975,7 +991,7 @@ mod tests {
         let mut hit = None;
         for _ in 0..(30 * 120) {
             let dets = step_missiles(
-                &scene(&spec, &[tgt_gimbal], &[]),
+                &scene(&spec, &[tgt_gimbal], &[], &Clouds::default()),
                 &mut missiles,
                 &still,
                 &ground,
@@ -1042,7 +1058,7 @@ mod tests {
 
             step_flares(&mut flares, &still, &ground, SIM_DT_S);
             let dets = step_missiles(
-                &scene(&spec, &[tgt], &flares),
+                &scene(&spec, &[tgt], &flares, &Clouds::default()),
                 &mut missiles,
                 &still,
                 &ground,
