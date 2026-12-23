@@ -895,3 +895,26 @@ Linux, Mesa llvmpipe (LLVM 20), 1280x720, `sortie-tools jet-views --formation`: 
 - Game data: 278.8 MB before, 239.4 MB without the unused pictures of the far models, 274.4 MB with the 24 livery
   pictures (35.0 MB).
 - Not measured: frame time on a real GPU.
+
+## Taxi line, taxi light and ground crew (2026-12-23)
+
+`--bench`, 1280x720, noon, llvmpipe on 4 shared cores. "Before" is commit 093f1fe.
+
+| View | Tier | Draws before | Draws after | Triangles before | Triangles after |
+|------|------|--------------|-------------|------------------|-----------------|
+| The apron from outside, player's jet on the runway | Potato | 59 | 59 | 96,126 | 96,126 |
+| The same | High | 139 | 139 | 306,476 | 306,476 |
+| On the runway, chase | Potato | 65 | 65 | 130,855 | 130,855 |
+| On the runway, cockpit | Potato | 88 | 88 | 139,977 | 139,977 |
+| On the stand with line and crew, F-16C chase | Potato | - | 73 | - | 136,357 |
+| The same, F-16C cockpit | Potato | - | 99 | - | 148,877 |
+| The same, F-15C cockpit (most draws and triangles of the five) | Potato | - | 103 | - | 149,057 |
+| The same, F-16C chase | High | - | 189 | - | 442,738 |
+| The same, F-16C cockpit | High | - | 244 | - | 598,798 |
+
+No flight could start on the stand before, so those views have no "before". Line, crew and chocks are two draws. The line is
+under 350 triangles; crew and chocks added about 410 in the cockpit view.
+
+The lamp's light is worked out in the fragment shaders and costs one comparison when it is off. Frame cost on the runway, two
+runs each of 150 frames, Potato: noon 58.7 and 62.6 ms before, 61.0 and 60.7 ms after; starlight (lamp lit) 59.6 and 58.7 ms
+before, 58.1 and 59.1 ms after. The runs differ more among themselves than before from after. Not measured on a real GPU.

@@ -1274,3 +1274,5 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   at launch (`switches.rs`). Wheels at taxi speed are 3.3 dB louder over the idling engine than without them.
 - **D-649: `sortie-render` uses `sortie-sim` in tests**, to check the routes against the base's real mesh. The game itself does
   not get that dependency.
+- **D-650: Potato draws parked jets in detail within 20 m, not 28.** The next stand is 22 m away, and with that jet in detail the
+  view from the F-16C's cockpit on the stand was over 150,000 triangles even without line and crew.

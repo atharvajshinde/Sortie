@@ -121,7 +121,13 @@ Tests can prove pitch, delay, level, loop-free output and CPU cost. Spectrograms
 recording. Neither proves that it sounds real, so E2 to E5 each end with short before/after clips for the
 project owner to approve, on headphones and on speakers.
 
-## 9. Not included
+## 9. Start-up and what is not included
 
-Engine start-up from cold (the simulation has no start sequence yet), the F-15C and F/A-18C, and new weapon
+The sounds of a start from cold exist since D-648 (`start_voice.rs`; `cargo run --release -p sortie-audio --example
+render_start` writes one to a WAV file). They have been checked by measurement and spectrogram
+(`media/ground/start-spectrogram.png`) and heard by nobody yet. The cold start itself is separate work.
+
+Not included:
+
+The F-15C and F/A-18C, and new weapon
 sounds. The model is built so that another engine is mostly a new data file.

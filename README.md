@@ -300,6 +300,7 @@ cargo run --release -p sortie-net --bin sortie-server
 | `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
+| `I` | Taxi light, landing light, off | | |
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
 | Mouse | Fly to the white circle | Click | Fire the cannon |
 | `L` | Auto look on, off | `Esc` | Pause |
