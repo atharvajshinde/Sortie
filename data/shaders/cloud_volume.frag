@@ -26,6 +26,9 @@ uniform vec3 u_fine_roll;      // the same for fine ones
 uniform vec3 u_shred;          // and for the shreds under the base
 uniform sampler2D u_tops;      // r root of cloud top over the layer depth, g distance to cloud, b anvil, a base
 uniform sampler3D u_noise;     // r broad billows, g fine billows
+uniform highp sampler2D u_hide; // farthest solid thing in each tile, as depth
+uniform vec4 u_hide_size;      // pixels of the frame, then 1 / size of this picture
+uniform vec2 u_planes;         // near and far clip distances, metres; 0 without u_hide
 
 const float MAX_DIST_M = 60000.0;
 const float EXTINCTION = 0.016; // per metre at full density; as in clouds.rs
@@ -34,6 +37,10 @@ const float RIM_M = 730.0;       // depth over which a cloud closes up; clouds.r
 const float ANVIL_M = 1300.0;    // depth of the anvils; clouds.rs
 const float BASE_RISE_M = 600.0; // stored as 1 in u_tops.a; clouds.rs
 const int MAX_STEPS = 200;
+// Pixels around a ray that may use it, and the texels their other rays are
+// away, each with one to spare. Half a tile, so that two tiles span it.
+const float REACH_PX = 0.5 * float(TILE);
+const float REACH_TEXELS = 4.0;
 
 // Cloud top above the base in metres, distance to the nearest cloud over
 // SKIP_MAX_M, thickness of the anvil, start of the cloud above the base.
@@ -109,6 +116,37 @@ float sun_depth(vec3 p, float lod) {
     return tau * EXTINCTION;
 }
 
+// True if no pixel that uses this ray can show a cloud. cloud_join.frag looks
+// 1.5 texels of the half-size picture around a pixel, so a ray reaches the
+// pixels up to 1.5 texels, or 3 pixels, away. Such a pixel shows any cloud
+// among its rays that is nearer than its solid thing, so what counts is
+// where the nearest of those rays enters the layer, not only this one.
+bool is_hidden() {
+    if (u_planes.y <= 0.0) {
+        return false;
+    }
+    vec2 at = gl_FragCoord.xy * u_hide_size.zw * u_hide_size.xy;
+    ivec2 last = ivec2(u_hide_size.xy) - 1;
+    ivec2 a = clamp(ivec2(floor(at - REACH_PX)), ivec2(0), last) / TILE;
+    ivec2 b = clamp(ivec2(floor(at + REACH_PX)), ivec2(0), last) / TILE;
+    float far = max(max(texelFetch(u_hide, a, 0).r, texelFetch(u_hide, b, 0).r),
+                    max(texelFetch(u_hide, ivec2(a.x, b.y), 0).r,
+                        texelFetch(u_hide, ivec2(b.x, a.y), 0).r));
+    // Clouds beyond are drawn as if they were here; see gl_FragDepth below.
+    if (far >= 0.999985) {
+        return false;
+    }
+    float solid_m = u_planes.x * u_planes.y / (u_planes.y - far * (u_planes.y - u_planes.x));
+    // Along the view axis, like the depth. The slope of a ray changes evenly
+    // over the picture.
+    float up = u_cam_forward.y + v_ndc.x * u_tan_half_fov.x * u_cam_right.y
+             + v_ndc.y * u_tan_half_fov.y * u_cam_up.y;
+    vec2 near_ndc = 2.0 * REACH_TEXELS * u_hide_size.zw * u_tan_half_fov;
+    float steepest = abs(up) + dot(near_ndc, abs(vec2(u_cam_right.y, u_cam_up.y)));
+    float to_layer = max(max(u_layer_m.x - u_camera_y_m, u_camera_y_m - u_layer_m.y), 0.0);
+    return solid_m * 1.05 * steepest < to_layer;
+}
+
 void main() {
     vec3 d = normalize(u_cam_forward
                        + v_ndc.x * u_tan_half_fov.x * u_cam_right
@@ -118,7 +156,7 @@ void main() {
     float tb = (u_layer_m.y - u_camera_y_m) / dy;
     float t0 = max(min(ta, tb), 0.0);
     float t1 = min(max(ta, tb), MAX_DIST_M);
-    if (t1 <= t0) {
+    if (t1 <= t0 || is_hidden()) {
         discard;
     }
 

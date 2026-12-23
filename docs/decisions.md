@@ -1147,3 +1147,7 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   used to start after them, so older GPU numbers in the log are a little low. Potato's automatic resolution sees them too.
 - **D-511: The cockpit's solid parts are drawn first.** It has its own nearer depth range, but the order does not depend on that:
   the depth test gives the same picture in any order for solid things. Glass stays last.
+- **D-514: Cloud rays that end behind something solid are not marched.** `cloud_hide.frag` finds the farthest depth in each tile of 8 x 8
+  pixels. A ray is left out only if every pixel that could use it is nearer than where any neighbouring ray enters the
+  cloud layer. Clouds beyond 22 km are drawn at a capped depth, so nothing beyond 15 km hides a ray. From inside the
+  layer no ray can be left out.

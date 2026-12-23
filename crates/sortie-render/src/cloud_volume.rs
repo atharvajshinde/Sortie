@@ -16,6 +16,7 @@ use sortie_terrain::Heightfield;
 use crate::atmosphere::AtmosphereUniforms;
 use crate::cloud_light::CloudLightUniforms;
 use crate::clouds::{CloudFrame, light_among};
+use crate::lit::{FAR_PLANE_M, NEAR_PLANE_M};
 use crate::shaders;
 
 const FRAG: &str = concat!(
@@ -25,7 +26,12 @@ const FRAG: &str = concat!(
     include_str!("../../../data/shaders/cloud_volume.frag"),
 );
 
+const HIDE_FRAG: &str = include_str!("../../../data/shaders/cloud_hide.frag");
 const JOIN_FRAG: &str = include_str!("../../../data/shaders/cloud_join.frag");
+
+/// Pixels along the side of a tile of `cloud_hide.frag`.
+const TILE_PX: u32 = 8;
+const TILE_DEFINE: &str = "#define TILE 8\n";
 
 /// Side of the cloud-top map in texels (about 94 m each over Sierra).
 const TOPS_SIZE: usize = 2048;
@@ -244,6 +250,10 @@ pub struct CloudVolume {
     /// The clouds at half resolution: colour times cover, cover, and in the
     /// depth how far they are.
     half: Option<RenderTarget>,
+    hide: Program,
+    u_hide_depth: Uniform,
+    u_hide_last: Uniform,
+    tiles: Option<RenderTarget>,
     join: Program,
     u_join_clouds: Uniform,
     u_join_depth: Uniform,
@@ -262,6 +272,9 @@ pub struct CloudVolume {
     u_shred: Uniform,
     u_tops: Uniform,
     u_noise: Uniform,
+    u_hide: Uniform,
+    u_hide_size: Uniform,
+    u_planes: Uniform,
 }
 
 impl CloudVolume {
@@ -270,7 +283,7 @@ impl CloudVolume {
         let program = gl.create_program(&ProgramDesc {
             label: "cloud-volume",
             vertex: shaders::FULLSCREEN_VERT,
-            fragment: FRAG,
+            fragment: &format!("{TILE_DEFINE}{FRAG}"),
             attributes: &[],
             fragment_output: "frag_color",
         })?;
@@ -278,6 +291,13 @@ impl CloudVolume {
             label: "cloud-join",
             vertex: shaders::FULLSCREEN_VERT,
             fragment: JOIN_FRAG,
+            attributes: &[],
+            fragment_output: "frag_color",
+        })?;
+        let hide = gl.create_program(&ProgramDesc {
+            label: "cloud-hide",
+            vertex: shaders::FULLSCREEN_VERT,
+            fragment: &format!("{TILE_DEFINE}{HIDE_FRAG}"),
             attributes: &[],
             fragment_output: "frag_color",
         })?;
@@ -290,6 +310,10 @@ impl CloudVolume {
             tops_tex: tops_texture(gl, field)?,
             noise,
             half: None,
+            tiles: None,
+            u_hide_depth: hide.uniform("u_depth"),
+            u_hide_last: hide.uniform("u_last"),
+            hide,
             u_join_clouds: join.uniform("u_clouds"),
             u_join_depth: join.uniform("u_depth"),
             u_join_texel: join.uniform("u_texel"),
@@ -308,6 +332,9 @@ impl CloudVolume {
             u_shred: program.uniform("u_shred"),
             u_tops: program.uniform("u_tops"),
             u_noise: program.uniform("u_noise"),
+            u_hide: program.uniform("u_hide"),
+            u_hide_size: program.uniform("u_hide_size"),
+            u_planes: program.uniform("u_planes"),
             program,
         })
     }
@@ -324,6 +351,45 @@ impl CloudVolume {
         &self.tops_tex
     }
 
+    /// Finds the farthest solid thing in each tile of the frame, so that the
+    /// march can leave out rays that end behind it. Nothing may be cut short
+    /// inside the cloud: the half-size picture must not hold edges of solid
+    /// things. False if there is nothing to gain or no depth to read.
+    fn find_hidden(
+        &mut self,
+        gl: &Gl,
+        frame: &CloudFrame<'_>,
+        layer_m: [f32; 2],
+    ) -> Result<bool, GlError> {
+        let y = frame.scene.camera_pos_m.y as f32;
+        let Some(opaque) = frame.opaque.filter(|_| y < layer_m[0] || y > layer_m[1]) else {
+            return Ok(false);
+        };
+        let (w, h) = (
+            frame.size.0.div_ceil(TILE_PX),
+            frame.size.1.div_ceil(TILE_PX),
+        );
+        let fits = |t: &RenderTarget| (t.width(), t.height()) == (w, h);
+        let tiles = match self.tiles.take().filter(fits) {
+            Some(t) => t,
+            None => gl.create_render_target(w, h)?,
+        };
+        gl.bind_render_target(Some(&tiles));
+        self.tiles = Some(tiles);
+        gl.set_viewport(Viewport::full(w, h))?;
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        gl.set_cull(CullMode::None);
+        gl.clear_frame([0.0; 4]);
+        self.hide.bind();
+        opaque.bind_depth(0)?;
+        self.hide.set_i32(&self.u_hide_depth, 0);
+        let last = [frame.size.0 as f32 - 1.0, frame.size.1 as f32 - 1.0];
+        self.hide.set_vec2(&self.u_hide_last, last);
+        gl.draw_triangles(&self.vao, 0, 3)?;
+        Ok(true)
+    }
+
     /// Draws the layer over the finished opaque scene and sky.
     pub fn draw(
         &mut self,
@@ -335,6 +401,7 @@ impl CloudVolume {
         let (scene, size) = (frame.scene, frame.size);
         let (w, h) = (size.0.div_ceil(2), size.1.div_ceil(2));
         let output = gl.current_target();
+        let hides = self.find_hidden(gl, frame, layer_m)?;
         let fits = |t: &RenderTarget| (t.width(), t.height()) == (w, h);
         let half = match self.half.take().filter(fits) {
             Some(t) => t,
@@ -375,6 +442,16 @@ impl CloudVolume {
         self.noise.bind(1)?;
         p.set_i32(&self.u_tops, 0);
         p.set_i32(&self.u_noise, 1);
+        p.set_i32(&self.u_hide, 2);
+        match self.tiles.as_ref().filter(|_| hides) {
+            Some(tiles) => {
+                tiles.bind_depth(2)?;
+                let (fw, fh) = (size.0 as f32, size.1 as f32);
+                p.set_vec4(&self.u_hide_size, [fw, fh, 1.0 / w as f32, 1.0 / h as f32]);
+                p.set_vec2(&self.u_planes, [NEAR_PLANE_M, FAR_PLANE_M]);
+            }
+            None => p.set_vec2(&self.u_planes, [0.0; 2]),
+        }
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::None);
