@@ -45,10 +45,7 @@ const STUDIO: &str = include_str!("../../../docs/media/studio_dark.svg");
 const STUDIO_VIEW: [f32; 2] = [400.0, 200.0];
 /// The `viewBox` of every mark.
 const MARK_VIEW: [f32; 2] = [100.0, 100.0];
-/// The logo's jet flying to the right: nose to tail, and wing to wing.
-const JET_VIEW: [f32; 2] = [57.0, 36.0];
-
-/// A drawing at one height, in a single colour: the logo, its jet or a mark.
+/// A drawing at one height, in a single colour: a logo or a mark.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Logo {
     pub width: u32,
@@ -70,18 +67,6 @@ impl Logo {
     /// Draws the studio's logo `height` pixels high.
     pub fn studio(height: u32) -> Self {
         Self::from_shapes(vec![paths(STUDIO).concat()], STUDIO_VIEW, height)
-    }
-
-    /// Draws only the logo's jet, nose to the right, `height` pixels from
-    /// wingtip to wingtip.
-    pub fn jet(height: u32) -> Self {
-        // The path has its nose up, 30 above the origin, and the tail 27 below.
-        let jet = paths(SVG).into_iter().nth(2).unwrap_or_default();
-        let level = jet
-            .iter()
-            .map(|p| p.iter().map(|[x, y]| [27.0 - y, 18.0 + x]).collect())
-            .collect();
-        Self::from_shapes(vec![level], JET_VIEW, height)
     }
 
     fn from_shapes(shapes: Vec<Vec<Vec<Point>>>, view: [f32; 2], height: u32) -> Self {
@@ -338,15 +323,6 @@ mod tests {
         assert_eq!(alpha_at(&logo, 200, 83), 255, "dot");
         assert_eq!(alpha_at(&logo, 200, 62), 0, "between dot and legs");
         assert_eq!(alpha_at(&logo, 200, 20), 255, "top of the A");
-    }
-
-    #[test]
-    fn the_jet_flies_to_the_right() {
-        let jet = Logo::jet(36);
-        assert_eq!((jet.width, jet.height), (57, 36));
-        assert_eq!(alpha_at(&jet, 25, 18), 255, "body");
-        assert_eq!(alpha_at(&jet, 50, 4), 0, "beside the nose");
-        assert!(alpha_at(&jet, 18, 2) > 0, "wingtip");
     }
 
     #[test]

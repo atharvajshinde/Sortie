@@ -1,6 +1,5 @@
 //! The opening card: the studio's logo, and below it the marks of where the
-//! game lives, its licence and its language. The logo's jet crosses the card
-//! and each mark fades in as it passes.
+//! game lives, its licence and its language, which fade in one by one.
 
 use crate::color::Rgba8;
 use crate::logo::{Logo, Mark};
@@ -9,11 +8,11 @@ use crate::overlay::Overlay;
 const MARKS: [Mark; 3] = [Mark::GitHub, Mark::OpenSource, Mark::Rust];
 
 const STUDIO_FADE_S: f32 = 0.7;
-const JET_START_S: f32 = 0.4;
-const JET_CROSSING_S: f32 = 1.5;
+const FIRST_MARK_S: f32 = 0.5;
+const NEXT_MARK_S: f32 = 0.3;
 const MARK_FADE_S: f32 = 0.8;
 /// When everything is in place and nothing moves any more.
-pub const ARRIVAL_S: f32 = JET_START_S + JET_CROSSING_S + 0.6;
+pub const ARRIVAL_S: f32 = FIRST_MARK_S + 2.0 * NEXT_MARK_S + MARK_FADE_S;
 
 const WHITE: Rgba8 = Rgba8([236, 238, 240, 255]);
 
@@ -28,7 +27,6 @@ struct Drawn {
     mark_px: u32,
     studio: Logo,
     marks: [Logo; 3],
-    jet: Logo,
 }
 
 impl TitleCard {
@@ -44,35 +42,24 @@ impl TitleCard {
                 mark_px,
                 studio: Logo::studio((unit * 0.32).round().max(20.0) as u32),
                 marks: MARKS.map(|mark| Logo::mark(mark, mark_px)),
-                jet: Logo::jet((unit * 0.034).round().max(5.0) as u32),
             },
         };
 
         let studio = &drawn.studio;
         let left = (w - studio.width as f32) * 0.5;
         let color = faded(WHITE, ease(time_s / STUDIO_FADE_S));
-        overlay.drawing(left, h * 0.5 - unit * 0.31, studio, color);
+        overlay.drawing(left, h * 0.5 - unit * 0.28, studio, color);
 
         let column = unit * 0.4;
-        let jet_y = h * 0.5 + unit * 0.08;
-        let jet_w = drawn.jet.width as f32;
-        // Constant speed, from just outside one edge to just outside the other.
-        let way = ((time_s - JET_START_S) / JET_CROSSING_S).clamp(0.0, 1.0);
-        let tail = -jet_w + (w + jet_w) * way;
-        if way > 0.0 && way < 1.0 {
-            let top = jet_y - drawn.jet.height as f32 * 0.5;
-            overlay.drawing(tail, top, &drawn.jet, WHITE);
-        }
-
         for (i, mark) in drawn.marks.iter().enumerate() {
             let x = w * 0.5 + (i as f32 - 1.0) * column;
-            let passed_s = JET_START_S + JET_CROSSING_S * (x + jet_w) / (w + jet_w);
-            let lit = ease((time_s - passed_s) / MARK_FADE_S);
+            let starts_s = FIRST_MARK_S + i as f32 * NEXT_MARK_S;
+            let lit = ease((time_s - starts_s) / MARK_FADE_S);
             if lit <= 0.0 {
                 continue;
             }
             // Each settles upwards into place.
-            let y = h * 0.5 + unit * (0.16 + 0.015 * (1.0 - lit));
+            let y = h * 0.5 + unit * (0.13 + 0.015 * (1.0 - lit));
             let left = x - mark.width as f32 * 0.5;
             overlay.drawing(left, y, mark, faded(Rgba8([255; 4]), lit));
         }
@@ -102,15 +89,5 @@ mod tests {
         assert_eq!(ease(1.0), 1.0);
         assert_eq!(ease(2.0), 1.0);
         assert!(ease(0.3) < ease(0.6));
-    }
-
-    #[test]
-    fn the_last_mark_is_lit_before_the_card_stops() {
-        // The widest layout for its height puts the last mark furthest right.
-        for (w, h) in [(4.0_f32, 3.0_f32), (16.0, 9.0), (21.0, 9.0), (1.0, 2.0)] {
-            let last = 0.5 + h.min(w * 0.72) * 0.4 / w;
-            let lit_s = JET_START_S + JET_CROSSING_S * (last + 0.1) / 1.1 + MARK_FADE_S;
-            assert!(lit_s <= ARRIVAL_S, "{w}x{h}: {lit_s}");
-        }
     }
 }
