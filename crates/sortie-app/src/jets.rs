@@ -1,14 +1,18 @@
 //! The jets one can fly, and loading them.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use glam::DVec3;
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb, load_pilot};
+use sortie_assets::{
+    AircraftAssetTier, ControlSet, load_cockpit, load_external_bundle, load_glb, load_pilot,
+};
 use sortie_render::stores::StorePart;
 use sortie_render::{QualityTier, Renderer};
 use sortie_sim::stores::StoresSpec;
 
 use crate::AppError;
+use crate::cockpit::Fittings;
 use crate::hangar::ModelSize;
 
 /// Folder names under `data/aircraft`, in the order the Hangar shows them.
@@ -72,14 +76,25 @@ fn load_stores(
     Ok(())
 }
 
-/// Loads a jet onto the GPU; gives its size and cockpit eye point.
+/// What the game needs to know of a jet that is on the GPU.
+#[derive(Debug, Clone)]
+pub struct LoadedJet {
+    /// Its dimensions.
+    pub size: ModelSize,
+    /// The pilot's eye in the jet.
+    pub eye: glam::Vec3,
+    /// Its switches; none without a cockpit.
+    pub fittings: Arc<Fittings>,
+}
+
+/// Loads a jet onto the GPU.
 pub fn load_jet(
     data_dir: &Path,
     id: &str,
     renderer: &mut Renderer,
     tier: QualityTier,
     with_cockpit: bool,
-) -> Result<(ModelSize, glam::Vec3), AppError> {
+) -> Result<LoadedJet, AppError> {
     let dir = data_dir.join("aircraft").join(id);
     let assets = aircraft_asset_tier(tier);
     let bundle = load_external_bundle(&dir, id, assets)?;
@@ -89,10 +104,21 @@ pub fn load_jet(
         None
     };
     renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
+    let fittings = match &cockpit {
+        Some(model) => {
+            let set = ControlSet::load(&dir)?;
+            renderer.load_switches(model, &set)?;
+            Fittings::new(set, model)
+        }
+        None => Fittings::default(),
+    };
     if with_cockpit && let Some(body) = load_pilot(&dir, id, assets)? {
         renderer.load_pilot(&body)?;
     }
     load_stores(data_dir, &dir, renderer, assets)?;
-    let eye = bundle.lods[0].empties.eye_point_cockpit;
-    Ok((ModelSize::measure(&bundle), eye))
+    Ok(LoadedJet {
+        size: ModelSize::measure(&bundle),
+        eye: bundle.lods[0].empties.eye_point_cockpit,
+        fittings: Arc::new(fittings),
+    })
 }

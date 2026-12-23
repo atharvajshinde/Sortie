@@ -22,6 +22,7 @@ use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
+use crate::start_place::StartPlace;
 
 /// A page's content before layout.
 pub(super) struct Content {
@@ -731,22 +732,27 @@ fn free_flight(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let Some(map) = d.maps.get(menu.map) else {
         return Vec::new();
     };
-    let start = |runway| {
+    let start = |start| {
         Act::Do(Command::StartFree {
             map: menu.map,
-            runway,
+            start,
         })
     };
     let mut rows = vec![primary(
         "Start in the air",
-        start(false),
+        start(StartPlace::Air),
         "Already flying, gear up, engine at cruise power.",
     )];
     if map.airfield.is_some() {
         rows.push(primary(
             "Start on the runway",
-            start(true),
-            "Parked at the end of the runway, ready for take-off.",
+            start(StartPlace::Runway),
+            "At the end of the runway with the engine running.",
+        ));
+        rows.push(primary(
+            "Start parked and cold",
+            start(StartPlace::Parked),
+            "On the apron with everything off. A checklist helps you start the jet and taxi.",
         ));
     }
     rows.push(heading("Sky"));
@@ -890,6 +896,7 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
             "Start",
             match desc.player_start {
                 PlayerStart::Runway => "On the runway".to_owned(),
+                PlayerStart::Parked => "Parked, engine off".to_owned(),
                 PlayerStart::Airborne { altitude_m, .. } => {
                     format!("In the air, {}", u.altitude(altitude_m))
                 }
@@ -1539,12 +1546,15 @@ const FLIGHT_AXES: [AxisAction; 5] = [
     AxisAction::WheelBrake,
 ];
 const VIEW_AXES: [AxisAction; 3] = [AxisAction::LookYaw, AxisAction::LookPitch, AxisAction::Zoom];
-const FLIGHT_BUTTONS: [ButtonAction; 7] = [
+const FLIGHT_BUTTONS: [ButtonAction; 10] = [
     ButtonAction::ToggleGear,
     ButtonAction::ToggleAirbrake,
     ButtonAction::ToggleCanopy,
     ButtonAction::ToggleHook,
     ButtonAction::ToggleFbw,
+    ButtonAction::ParkingBrake,
+    ButtonAction::LandingLight,
+    ButtonAction::AutoStart,
     ButtonAction::ResetAirborne,
     ButtonAction::ResetRunway,
 ];
@@ -1556,12 +1566,13 @@ const WEAPON_BUTTONS: [ButtonAction; 6] = [
     ButtonAction::DeployFlare,
     ButtonAction::ToggleMasterArm,
 ];
-const VIEW_BUTTONS: [ButtonAction; 8] = [
+const VIEW_BUTTONS: [ButtonAction; 9] = [
     ButtonAction::CycleCamera,
     ButtonAction::CameraCockpit,
     ButtonAction::CameraChase,
     ButtonAction::CameraFlyby,
     ButtonAction::CameraPadlock,
+    ButtonAction::Pointer,
     ButtonAction::FreeLook,
     ButtonAction::CenterView,
     ButtonAction::ToggleAutoLook,
@@ -1618,6 +1629,9 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::CameraChase => "Chase",
         ButtonAction::CameraFlyby => "Flyby",
         ButtonAction::CameraPadlock => "Watch the target",
+        ButtonAction::Pointer => "Free the pointer for the cockpit",
+        ButtonAction::AutoStart => "Start a cold jet by itself",
+        ButtonAction::LandingLight => "Taxi and landing light",
         ButtonAction::FreeLook => "Look around with the mouse",
         ButtonAction::CenterView => "Look ahead again",
         ButtonAction::ToggleHelp => "Show flight keys",

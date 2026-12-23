@@ -12,7 +12,7 @@ use sortie_net::transport::Udp;
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
-    AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat,
+    AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, PanelPower, RadarContact, RwrThreat,
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
@@ -24,7 +24,7 @@ use sortie_render::hud::{
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_script::{
-    MissionOutcome, MissionRuntime, MissionUpdate, ScriptError, desc::MissionEntry,
+    MissionOutcome, MissionRuntime, MissionUpdate, PlayerStart, ScriptError, desc::MissionEntry,
 };
 use sortie_sim::SIM_DT_S;
 use sortie_sim::ai::{AiPilot, AiSituation};
@@ -44,6 +44,7 @@ use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_sim::systems::Power;
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
@@ -51,6 +52,7 @@ use sortie_terrain::{SkyPreset, Terrain};
 use crate::airflow::{Airflow, Viewer};
 use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
+use crate::cockpit::{Cockpit, Eye, Role};
 use crate::drawn::Blend;
 use crate::effects_sim::{CombatEffects, Surface};
 use crate::film::{Film, Projector, Tick};
@@ -60,10 +62,16 @@ use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
+use crate::start_place::StartPlace;
 use crate::steering::Steering;
+use crate::tap_hold::TapHold;
 use crate::thunder::Thunder;
 use crate::tremor::{Forces, Heard, Tremor};
 use crate::wardrobe::{Dress, Squad};
+
+mod panel;
+
+pub use panel::DueTask;
 
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
@@ -192,29 +200,35 @@ pub struct FlightSession {
     pub squad: Squad,
     /// A film flies this session instead of the player.
     pub projector: Option<Projector>,
+    /// The panel of the player's jet.
+    pub cockpit: Cockpit,
+    /// The pilot's eye in the last frame drawn from the cockpit.
+    eye: Option<Eye>,
+    /// The pointer in the window, as shares of its size.
+    pointer_at: Option<[f32; 2]>,
+    /// The key that frees the pointer, or takes it back.
+    pointer_key: TapHold,
+    /// The pointer was free by itself in the last frame.
+    wanted_pointer: bool,
+    /// A cold jet is being started, so the checklist is shown.
+    checklist: bool,
+    /// Seconds to the next step of the automatic start, while it runs.
+    auto_start_s: Option<f64>,
 }
 
 impl FlightSession {
-    /// Creates a new flight session in the air or on the runway.
+    /// Creates a new flight session.
     pub fn new(
         spec: AircraftSpec,
         stores_spec: StoresSpec,
         loadout: usize,
         terrain: &Terrain,
         eye_point_local: Vec3,
-        start_on_runway: bool,
+        start: StartPlace,
         initial_camera: CameraMode,
     ) -> Self {
-        let player_state = if start_on_runway {
-            spawn_on_airfield(&spec, terrain)
-        } else {
-            spawn_airborne(&spec, terrain)
-        };
-        let inputs = ControlInputs {
-            throttle: if start_on_runway { 0.0 } else { 0.78 },
-            gear_down: start_on_runway,
-            ..ControlInputs::default()
-        };
+        let (player_state, start) = start.spawn(&spec, terrain);
+        let inputs = start.inputs();
         let render_pos = player_state.render_pos_m();
         let (_, _, fwd) = frames::sim_quat_to_render_basis(player_state.att);
         let fwd_d = DVec3::new(f64::from(fwd[0]), f64::from(fwd[1]), f64::from(fwd[2]));
@@ -268,7 +282,7 @@ impl FlightSession {
             glances: HashMap::new(),
             g_vision: true,
             show_body: true,
-            body: Body::new(start_on_runway),
+            body: Body::new(inputs.gear_down),
             note: None,
             last_climb_mps: None,
             demo_pilot: None,
@@ -289,6 +303,13 @@ impl FlightSession {
             models: Vec::new(),
             squad: Squad::default(),
             projector: None,
+            cockpit: Cockpit::default(),
+            eye: None,
+            pointer_at: None,
+            pointer_key: TapHold::default(),
+            wanted_pointer: false,
+            checklist: start == StartPlace::Parked,
+            auto_start_s: None,
         };
         session.equip();
         session
@@ -350,15 +371,6 @@ impl FlightSession {
         self.stores.count(kind) + self.stores.used(kind) > 0
     }
 
-    /// Selects the next weapon the jet took off with.
-    pub fn next_weapon(&mut self) {
-        let (aim120s, bombs) = (
-            self.carries(StoreKind::Aim120c),
-            self.carries(StoreKind::Mk82),
-        );
-        self.hud_mode = self.hud_mode.next(aim120s, bombs);
-    }
-
     /// Where the next AIM-120 hangs, if one was asked for. It stays there if
     /// the world does not let it go.
     fn next_aim120(&mut self) -> Option<DVec3> {
@@ -374,7 +386,13 @@ impl FlightSession {
     fn release_bomb(&mut self) -> Option<DVec3> {
         let wanted = std::mem::take(&mut self.pending_drop_bomb);
         let player = self.world.player();
-        if !wanted || !self.master_arm || !player.is_alive() || player.state.gear.weight_on_wheels {
+        let powered = player.state.systems.power == Power::Full;
+        if !wanted
+            || !powered
+            || !self.master_arm
+            || !player.is_alive()
+            || player.state.gear.weight_on_wheels
+        {
             return None;
         }
         if self.stores_spec.bays.is_some()
@@ -620,7 +638,7 @@ impl FlightSession {
             .first()
             .map(|af| DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m));
         self.online = false;
-        self.film = Some(Film::new(false));
+        self.film = Some(Film::new(StartPlace::Air));
         let mut rt = MissionRuntime::load(entry.desc.clone(), &entry.dir, runway_pos)?;
         self.world = rt.build_world(Arc::clone(&self.world.airframe), terrain);
         if let Some(id) = &entry.desc.loadout {
@@ -630,34 +648,26 @@ impl FlightSession {
             }
         }
         self.equip();
-        let on_runway = matches!(entry.desc.player_start, sortie_script::PlayerStart::Runway);
-        self.inputs = ControlInputs {
-            throttle: if on_runway { 0.0 } else { 0.78 },
-            gear_down: on_runway,
-            fbw_mode: self.inputs.fbw_mode,
-            ..ControlInputs::default()
-        };
-        self.locked_target_id = None;
         self.hud_mode = HudMode::Nav;
         self.master_arm = true;
-        self.effects.clear();
-        self.air.clear();
-        self.flexing.clear();
-        self.ears.clear();
+        self.begin(match entry.desc.player_start {
+            PlayerStart::Runway => StartPlace::Runway,
+            PlayerStart::Parked => StartPlace::Parked,
+            PlayerStart::Airborne { .. } => StartPlace::Air,
+        });
         self.mission_eval_accum_s = 0.0;
         let _ = rt.evaluate(&mut self.world)?;
         self.mission = Some(rt);
         self.active_mission_idx = Some(idx);
-        self.snap_camera();
         Ok(())
     }
 
-    /// Leaves any active Lua mission and returns to airborne free flight.
-    pub fn start_free_flight(&mut self, terrain: &Terrain) {
+    /// Leaves any active Lua mission for free flight from this place.
+    pub fn start_free_flight(&mut self, start: StartPlace, terrain: &Terrain) {
         self.mission = None;
         self.active_mission_idx = None;
         self.online = false;
-        self.reset_airborne(terrain);
+        self.reset(start, terrain);
     }
 
     /// Starts to follow a server. The jet waits in the air until the server
@@ -669,7 +679,7 @@ impl FlightSession {
         self.film = None;
         self.master_arm = true;
         self.drawn_offset = (DVec3::ZERO, DQuat::IDENTITY);
-        self.reset_airborne(terrain);
+        self.reset(StartPlace::Air, terrain);
     }
 
     /// Takes the hands off the stick, for when a menu has the keyboard.
@@ -687,9 +697,8 @@ impl FlightSession {
     fn take_new_jet(&mut self) {
         self.new_jet = true;
         self.inputs = ControlInputs {
-            throttle: 0.78,
             fbw_mode: self.inputs.fbw_mode,
-            ..ControlInputs::default()
+            ..StartPlace::Air.inputs()
         };
         self.locked_target_id = None;
         self.effects.clear();
@@ -731,11 +740,13 @@ impl FlightSession {
         let player = self.world.player();
         let st = &player.state;
         let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock);
-        let warning_active = player.damage.on_fire
-            || !st.engine.running
-            || st.engine.health < 0.35
-            || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
-            || st.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
+        let sounds = st.systems.power != Power::None;
+        let warning_active = sounds
+            && (player.damage.on_fire
+                || (!st.engine.running && !st.gear.weight_on_wheels)
+                || st.engine.health < 0.35
+                || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
+                || st.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15);
         let seeker_mode = match self.seeker_tone {
             SeekerTone::Silent => SeekerAudioMode::Silent,
             SeekerTone::Growl => SeekerAudioMode::Growl,
@@ -815,40 +826,26 @@ impl FlightSession {
         self.snap_camera();
     }
 
-    /// Resets the session to the map's airborne start.
-    pub fn reset_airborne(&mut self, terrain: &Terrain) {
-        self.film = (!self.online).then(|| Film::new(false));
+    /// Begins again at this place of the map.
+    pub fn reset(&mut self, start: StartPlace, terrain: &Terrain) {
+        self.film = (!self.online).then(|| Film::new(start));
         let airframe = Arc::clone(&self.world.airframe);
-        let st = spawn_airborne(&airframe.spec, terrain);
-        self.world = CombatWorld::new(airframe, st, 0x5047_16C0);
+        let (state, start) = start.spawn(&airframe.spec, terrain);
+        self.world = CombatWorld::new(airframe, state, 0x5047_16C0);
         self.equip();
-        self.inputs = ControlInputs {
-            throttle: 0.78,
-            gear_down: false,
-            fbw_mode: self.inputs.fbw_mode,
-            ..ControlInputs::default()
-        };
-        self.locked_target_id = None;
-        self.effects.clear();
-        self.air.clear();
-        self.flexing.clear();
-        self.ears.clear();
-        self.snap_camera();
+        self.begin(start);
     }
 
-    /// Resets the session to the map's runway.
-    pub fn reset_runway(&mut self, terrain: &Terrain) {
-        self.film = (!self.online).then(|| Film::new(true));
-        let airframe = Arc::clone(&self.world.airframe);
-        let st = spawn_on_airfield(&airframe.spec, terrain);
-        self.world = CombatWorld::new(airframe, st, 0x5047_16C0);
-        self.equip();
+    /// Hands the player a new jet at this place.
+    fn begin(&mut self, start: StartPlace) {
         self.inputs = ControlInputs {
-            throttle: 0.0,
-            gear_down: true,
             fbw_mode: self.inputs.fbw_mode,
-            ..ControlInputs::default()
+            ..start.inputs()
         };
+        self.checklist = start == StartPlace::Parked;
+        self.auto_start_s = None;
+        self.pointer_key = TapHold::default();
+        self.cockpit.restart(&self.places());
         self.locked_target_id = None;
         self.effects.clear();
         self.air.clear();
@@ -924,6 +921,7 @@ impl FlightSession {
         );
         let may_steer = flies
             && !self.camera.free_look_on()
+            && !self.pointer_free()
             && self.demo_pilot.is_none()
             && own.is_alive()
             && !own.state.gear.crashed;
@@ -953,10 +951,12 @@ impl FlightSession {
             *left_s -= clamped_dt;
         }
         self.bomb_result = self.bomb_result.filter(|r| r.1 > 0.0);
+        self.step_panel(clamped_dt);
 
-        // Clear dead locked target automatically.
+        // The lock goes with its target, or with the radar's power.
         if let Some(tid) = self.locked_target_id
-            && !self.world.aircraft_by_id(tid).is_some_and(|a| a.is_alive())
+            && !(self.panel_power() == PanelPower::Full
+                && self.world.aircraft_by_id(tid).is_some_and(|a| a.is_alive()))
         {
             self.locked_target_id = None;
         }
@@ -1005,6 +1005,7 @@ impl FlightSession {
                 };
                 f.record(tick, self.world.wind);
             }
+            self.release_starter();
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
             merged.player_flare_deployed |= ev.player_flare_deployed;
@@ -1139,7 +1140,7 @@ impl FlightSession {
 
     /// What the player asks for in this tick.
     fn fly_tick(&mut self) -> PlayerCombatCommands {
-        let cmds = PlayerCombatCommands {
+        let mut cmds = PlayerCombatCommands {
             master_arm: self.master_arm,
             fire_gun: self.pending_fire_gun,
             fire_missile: std::mem::take(&mut self.pending_fire_missile),
@@ -1148,6 +1149,13 @@ impl FlightSession {
             drop_bomb: self.release_bomb(),
             locked_target_id: self.locked_target_id,
         };
+        if self.panel_power() != PanelPower::Full {
+            // Weapons and countermeasures need the generator.
+            cmds = PlayerCombatCommands {
+                master_arm: self.master_arm,
+                ..PlayerCombatCommands::default()
+            };
+        }
         self.steering.fly(
             &self.world.airframe.spec,
             &self.world.player().state,
@@ -1464,6 +1472,8 @@ impl FlightSession {
             Vec3::ZERO
         };
 
+        self.eye = (pose.draw_cockpit).then(|| Eye::new(&pose, jet_rot, aspect));
+
         let mission_wp = self.mission.as_ref().and_then(|rt| {
             let idx = rt.latest.active_waypoint?;
             let wp = rt.desc.waypoints.get(idx)?;
@@ -1549,9 +1559,14 @@ impl FlightSession {
         });
 
         // Live radar contacts (real aircraft in forward cone with terrain LOS), RWR and AIM-9 seeker.
-        let radar_sim = self
-            .world
-            .player_radar_contacts(self.locked_target_id, &ground);
+        let power = self.panel_power();
+        let powered = power == PanelPower::Full;
+        let radar_sim = if powered {
+            self.world
+                .player_radar_contacts(self.locked_target_id, &ground)
+        } else {
+            Vec::new()
+        };
         // Drop radar lock honestly when the target leaves the radar picture or drops behind terrain.
         if let Some(tid) = self.locked_target_id
             && !radar_sim.iter().any(|c| c.id == tid)
@@ -1570,7 +1585,11 @@ impl FlightSession {
             });
         }
 
-        let rwr_sim = self.world.player_rwr_threats(&ground);
+        let rwr_sim = if powered {
+            self.world.player_rwr_threats(&ground)
+        } else {
+            Vec::new()
+        };
         let mut threats = [None; MAX_THREATS];
         for (slot, th) in threats.iter_mut().zip(rwr_sim.iter()) {
             *slot = Some(RwrThreat {
@@ -1584,10 +1603,10 @@ impl FlightSession {
             });
         }
 
-        let seeker = self
-            .world
-            .player_seeker(self.locked_target_id, self.master_arm, &ground);
-        self.seeker_tone = if self.hud_mode == HudMode::Aim9 {
+        let seeker =
+            self.world
+                .player_seeker(self.locked_target_id, self.master_arm && powered, &ground);
+        self.seeker_tone = if powered && self.hud_mode == HudMode::Aim9 {
             seeker.tone
         } else {
             SeekerTone::Silent
@@ -1758,12 +1777,19 @@ impl FlightSession {
         let fuel_low = p_state.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
         let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
         let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
-        let master_caution = engine_fire
-            || engine_fail
-            || fuel_low
-            || flcs_fault
-            || stall
-            || rwr_sim.iter().any(|t| t.level >= 2);
+        let launch = rwr_sim.iter().any(|t| t.level >= 2);
+        let cautions = [
+            engine_fire,
+            engine_fail,
+            fuel_low,
+            flcs_fault,
+            stall,
+            launch,
+        ];
+        let bits = (0u8..)
+            .zip(cautions)
+            .fold(0, |bits, (k, on)| bits | u8::from(on) << k);
+        let master_caution = self.cockpit.caution(bits);
         let avionics = AvionicsState {
             engine: EngineReadout {
                 rpm_frac: p_state.engine.n2 as f32,
@@ -1806,8 +1832,14 @@ impl FlightSession {
                 stall,
             },
             elapsed_s: self.world.sim_time_s as f32,
+            power,
+            booting: self.cockpit.booting(),
+            pages: self.cockpit.pages(self.hud_mode),
+            lamp_test: self.cockpit.lamp_test(),
+            systems: self.systems_readout(),
         };
 
+        let lit = power != PanelPower::Dark && self.inputs.switches.exterior_lights;
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
         let collect_aircraft = |cam_pos: DVec3, include_player: bool| -> Vec<AircraftInstance> {
             let mut list = Vec::with_capacity(self.world.aircraft.len());
@@ -1838,6 +1870,7 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
+                anim.lights_off = ac.is_player && !lit;
                 anim.flex = self.flex_of(ac.id, Flexing::shape);
                 let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
                 (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);
@@ -1950,6 +1983,8 @@ impl FlightSession {
                     },
                     hud,
                     avionics,
+                    switches: self.cockpit.shown(),
+                    panel_light: self.cockpit.knob(Role::PanelLight),
                     // A steady camera would look into the collar of a body
                     // that swings far, so it swings less with it.
                     pilot: self
@@ -2169,41 +2204,6 @@ pub fn project_world_to_uv(
     Some((u, v, z_cam > 0.0))
 }
 
-/// Spawns an aircraft in the air at the map's free-flight start.
-pub fn spawn_airborne(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
-    let start = terrain.desc.free_flight;
-    let pos_ned = frames::render_to_ned_pos(DVec3::new(start.x_m, start.altitude_m, start.z_m));
-    AircraftState::airborne(
-        spec,
-        pos_ned,
-        start.heading_deg.to_radians(),
-        start.speed_mps,
-        START_FUEL_FRACTION,
-        0.78,
-    )
-}
-
-/// Spawns an F-16C parked near the southern threshold of Sierra Range AFB RWY 34.
-fn spawn_on_airfield(spec: &AircraftSpec, terrain: &Terrain) -> AircraftState {
-    if let Some(af) = terrain.desc.airfields.first() {
-        let hdg = af.heading_deg.to_radians();
-        let fx = hdg.sin();
-        let fz = -hdg.cos();
-        let start_x = af.center_x_m - fx * (af.length_m * 0.42);
-        let start_z = af.center_z_m - fz * (af.length_m * 0.42);
-        AircraftState::on_runway(
-            spec,
-            start_x,
-            start_z,
-            af.elevation_m,
-            hdg,
-            START_FUEL_FRACTION,
-        )
-    } else {
-        spawn_airborne(spec, terrain)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2256,7 +2256,11 @@ mod tests {
                 0,
                 &terrain,
                 Vec3::new(0.0, 0.9, 4.4),
-                on_runway,
+                if on_runway {
+                    StartPlace::Runway
+                } else {
+                    StartPlace::Air
+                },
                 CameraMode::Cockpit,
             )
         };
@@ -2307,7 +2311,7 @@ mod tests {
             0,
             &terrain,
             Vec3::new(0.0, 0.9, 4.4),
-            false,
+            StartPlace::Air,
             CameraMode::Cockpit,
         );
         let level = s.inputs;
@@ -2355,7 +2359,7 @@ mod tests {
             0,
             &terrain,
             Vec3::ZERO,
-            false,
+            StartPlace::Air,
             CameraMode::Chase,
         );
         let positions = |s: &FlightSession| {
@@ -2406,7 +2410,7 @@ mod tests {
             0,
             &terrain,
             Vec3::ZERO,
-            false,
+            StartPlace::Air,
             CameraMode::Chase,
         );
         s.start_mission(at, &missions[at], &terrain).expect("start");

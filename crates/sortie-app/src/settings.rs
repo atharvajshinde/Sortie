@@ -15,6 +15,7 @@ use sortie_sim::wind::WindLevel;
 
 use crate::online::OnlineSettings;
 use crate::pilot::{AutoLook, HeadFeel, LookSettings};
+use crate::start_place::StartPlace;
 use crate::steering::MouseSteering;
 use crate::store;
 
@@ -320,7 +321,12 @@ pub enum LastFlight {
     /// Mission id.
     Mission(String),
     /// Free flight over a map.
-    Free { map: String, runway: bool },
+    Free {
+        map: String,
+        /// Older files do not have it.
+        #[serde(default)]
+        start: StartPlace,
+    },
 }
 
 /// Everything on the Settings pages except controls and music, which have
@@ -497,7 +503,7 @@ mod tests {
             engine_percent: 35,
             last_flight: Some(LastFlight::Free {
                 map: "vale".to_owned(),
-                runway: false,
+                start: StartPlace::Parked,
             }),
             ..Settings::default()
         };

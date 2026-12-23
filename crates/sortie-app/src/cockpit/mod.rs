@@ -1,0 +1,500 @@
+//! The panel of the player's jet: its switches, what they do, and the pointer
+//! that works them.
+//!
+//! The flight itself keeps what a switch sets, so the keyboard, a film and the
+//! panel can never disagree. The cockpit only remembers what nobody else
+//! knows: covers, knobs, pages of the screens, and switches without a system.
+
+mod checklist;
+mod pointing;
+mod role;
+
+use std::sync::Arc;
+
+use sortie_assets::{Control, ControlKind, ControlSet, ControlSite, ModelAsset};
+use sortie_core::ramp::SwitchKind;
+use sortie_render::avionics::{DisplayPage, PanelPower};
+use sortie_render::hud::HudMode;
+use sortie_render::ui_overlay::ControlTag;
+
+pub use checklist::Task;
+pub use pointing::Eye;
+pub use role::{Places, Role, next_light};
+
+/// Seconds the screens need for their start-up test (estimated).
+const BOOT_S: f32 = 6.0;
+/// Seconds a control needs from one end to the other.
+const MOVE_S: f32 = 0.12;
+/// Seconds a key press shows on the panel.
+const PRESS_S: f32 = 0.15;
+/// Holding the caution reset this long lights every lamp.
+const LAMP_TEST_S: f32 = 0.6;
+/// Buttons under a screen that lie this close in height are one row.
+const ROW_M: f32 = 0.008;
+
+/// What the bottom row of buttons under a screen does, from the left. The
+/// labels on the screens say the same.
+const PAGE_ROW: [(&str, Option<DisplayPage>); 5] = [
+    ("Systems page", Some(DisplayPage::Systems)),
+    ("Radar page", Some(DisplayPage::Radar)),
+    ("Engine page", Some(DisplayPage::Engine)),
+    ("Weapons page", Some(DisplayPage::Stores)),
+    ("Swaps the screens", None),
+];
+
+/// The controls of a jet and where they are, the same for every flight.
+#[derive(Debug, Clone, Default)]
+pub struct Fittings {
+    pub set: ControlSet,
+    /// From the design eye point; `None` for a control the model lacks.
+    pub sites: Vec<Option<ControlSite>>,
+}
+
+impl Fittings {
+    /// Finds the controls of `set` in the model of a cockpit.
+    pub fn new(set: ControlSet, model: &ModelAsset) -> Self {
+        let eye = model.empties.eye_point_cockpit;
+        let mut sites = set.sites(model);
+        for site in sites.iter_mut().flatten() {
+            site.centre_m -= eye;
+        }
+        Self { set, sites }
+    }
+}
+
+/// One click or turn of the wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Push {
+    /// To the next place, and round to the first after the last.
+    Next,
+    /// The other way round.
+    Back,
+    /// One place on, or none if it is the last.
+    Up,
+    Down,
+}
+
+impl Push {
+    fn forward(self) -> bool {
+        matches!(self, Self::Next | Self::Up)
+    }
+
+    fn step(self, at: usize, stops: usize) -> usize {
+        match self {
+            Self::Next => (at + 1) % stops,
+            Self::Back => (at + stops - 1) % stops,
+            Self::Up => (at + 1).min(stops - 1),
+            Self::Down => at.saturating_sub(1),
+        }
+    }
+}
+
+/// The panel during a flight.
+#[derive(Debug, Clone)]
+pub struct Cockpit {
+    fittings: Arc<Fittings>,
+    roles: Vec<Role>,
+    /// Page button in the row under its screen, per control.
+    page_buttons: Vec<Option<usize>>,
+    /// Stops that only the cockpit knows.
+    own: Vec<usize>,
+    /// Where each control is drawn, on its way to its stop.
+    shown: Vec<f32>,
+    /// Seconds each control still looks pressed.
+    pressed_s: Vec<f32>,
+    /// The control under the mouse button, and for how long.
+    held: Option<(usize, f32)>,
+    hovered: Option<usize>,
+    /// Pages the pilot chose; `None` shows what fits the moment.
+    pages: [Option<DisplayPage>; 2],
+    weapon: HudMode,
+    /// Cautions the pilot has seen, one bit each.
+    seen: u8,
+    /// Seconds since the screens got power.
+    powered_s: f32,
+    /// Kinds of control that moved in this frame, for their sounds.
+    moved: Vec<SwitchKind>,
+}
+
+impl Default for Cockpit {
+    fn default() -> Self {
+        Self::new(Arc::default(), &Places::parked())
+    }
+}
+
+impl Cockpit {
+    /// The panel at the start of a flight, with every control in its place and
+    /// every knob turned up.
+    pub fn new(fittings: Arc<Fittings>, places: &Places) -> Self {
+        let controls = &fittings.set.controls;
+        let roles: Vec<Role> = controls.iter().map(Role::of).collect();
+        let own = controls
+            .iter()
+            .zip(&roles)
+            .map(|(c, r)| match r {
+                Role::PanelLight | Role::HudBrightness => c.stops.len() - 1,
+                _ => 0,
+            })
+            .collect();
+        let count = controls.len();
+        let mut cockpit = Self {
+            page_buttons: page_buttons(&fittings, &roles),
+            roles,
+            own,
+            shown: vec![0.0; count],
+            pressed_s: vec![0.0; count],
+            held: None,
+            hovered: None,
+            pages: [None; 2],
+            weapon: places.weapon,
+            seen: 0,
+            powered_s: BOOT_S,
+            moved: Vec::new(),
+            fittings,
+        };
+        for i in 0..count {
+            cockpit.shown[i] = cockpit.target(i, places);
+        }
+        cockpit
+    }
+
+    /// The panel of a new jet of the same kind.
+    pub fn restart(&mut self, places: &Places) {
+        *self = Self::new(Arc::clone(&self.fittings), places);
+    }
+
+    /// Something is under the pointer.
+    pub fn is_hovered(&self) -> bool {
+        self.hovered.is_some()
+    }
+
+    fn control(&self, i: usize) -> &Control {
+        &self.fittings.set.controls[i]
+    }
+
+    fn stop(&self, i: usize, places: &Places) -> usize {
+        self.roles[i]
+            .stop(self.control(i), places)
+            .unwrap_or(self.own[i])
+    }
+
+    fn target(&self, i: usize, places: &Places) -> f32 {
+        let c = self.control(i);
+        let down = self.pressed_s[i] > 0.0 || self.held.is_some_and(|h| h.0 == i);
+        let stop = if c.spring_back && self.roles[i] != Role::Starter {
+            usize::from(down)
+        } else {
+            self.stop(i, places)
+        };
+        c.stops[stop].1
+    }
+
+    /// The cover over control `i`, if it is shut.
+    fn shut_cover(&self, i: usize) -> Option<usize> {
+        let cover = self.fittings.set.find(self.control(i).guard.as_deref()?)?;
+        (self.own[cover] == 0).then_some(cover)
+    }
+
+    /// The switch under cover `i`.
+    fn under(&self, i: usize) -> Option<usize> {
+        let id = Some(self.control(i).id.as_str());
+        let mut controls = self.fittings.set.controls.iter();
+        controls.position(|c| c.guard.as_deref() == id)
+    }
+
+    /// Moves the drawn controls and runs the clocks of the screens.
+    pub fn step(&mut self, places: &Places, power: PanelPower, dt_s: f32) {
+        if power == PanelPower::Full {
+            self.powered_s += dt_s;
+        } else {
+            self.powered_s = 0.0;
+        }
+        if places.weapon != self.weapon {
+            // The page of the weapon matters more than the one chosen before.
+            self.weapon = places.weapon;
+            self.pages[1] = None;
+        }
+        if let Some((_, s)) = &mut self.held {
+            *s += dt_s;
+        }
+        for i in 0..self.shown.len() {
+            let to = self.target(i, places);
+            let places_of = self.control(i).stops.iter().map(|s| s.1);
+            let (lo, hi) = places_of.fold((to, to), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            let most = (hi - lo) * dt_s / MOVE_S;
+            self.shown[i] += (to - self.shown[i]).clamp(-most, most);
+            self.pressed_s[i] = (self.pressed_s[i] - dt_s).max(0.0);
+        }
+    }
+
+    /// Notes what the pointer is over. `None` if it is not over the panel.
+    pub fn point(&mut self, eye: Option<&Eye>, at: Option<[f32; 2]>) {
+        self.hovered = eye
+            .zip(at)
+            .and_then(|(eye, at)| eye.pick(at, &self.fittings.sites))
+            .map(|i| match self.under(i) {
+                // An open cover does not hide its switch, a shut one does.
+                Some(switch) if self.own[i] != 0 => self.nearer(eye, at, i, switch),
+                _ => self.shut_cover(i).unwrap_or(i),
+            });
+    }
+
+    /// Of an open cover and its switch, the one nearer to the pointer.
+    fn nearer(
+        &self,
+        eye: Option<&Eye>,
+        at: Option<[f32; 2]>,
+        cover: usize,
+        switch: usize,
+    ) -> usize {
+        let mut only = vec![None; self.fittings.sites.len()];
+        only[switch] = self.fittings.sites[switch];
+        let hit = eye.zip(at).and_then(|(eye, at)| eye.pick(at, &only));
+        hit.unwrap_or(cover)
+    }
+
+    /// Works the control under the pointer.
+    pub fn push(&mut self, push: Push, places: &mut Places) {
+        if let Some(i) = self.hovered {
+            if matches!(push, Push::Next) {
+                self.held = Some((i, 0.0));
+            }
+            self.work(i, push, places);
+        }
+    }
+
+    /// The mouse button is up again.
+    pub fn let_go(&mut self) {
+        self.held = None;
+    }
+
+    /// Works control `i`.
+    fn work(&mut self, i: usize, push: Push, places: &mut Places) {
+        let role = self.roles[i];
+        if self.refusal(i, places).is_some() {
+            return;
+        }
+        let before = (self.stop(i, places), *places);
+        let stops = self.control(i).stops.len();
+        let to = push.step(before.0, stops);
+        match role {
+            Role::Weapon => places.step_weapon(push.forward()),
+            Role::Flare => places.flare = true,
+            Role::CautionReset => self.seen = u8::MAX,
+            Role::Screen(side) => self.press_page(i, side, places),
+            Role::LandingLight => {
+                let light = &mut places.switches.landing_light;
+                let next = next_light(*light, push.forward());
+                // The wheel stops at the ends.
+                let round = matches!(push, Push::Next | Push::Back);
+                if round || to != before.0 {
+                    *light = next;
+                }
+            }
+            Role::Cover => {
+                self.own[i] = to;
+                if to == 0
+                    && let Some(under) = self.under(i)
+                {
+                    // Shutting it pushes the switch back.
+                    self.own[under] = 0;
+                    let role = self.roles[under];
+                    if let Some(parked) = role.is_on(&Places::parked()) {
+                        role.switch(places, parked);
+                    }
+                }
+            }
+            _ => match role.is_on(places) {
+                Some(on) if to != before.0 || stops == 1 => role.switch(places, !on),
+                Some(_) => {}
+                None => self.own[i] = to,
+            },
+        }
+        let c = self.control(i);
+        let (kind, springs) = (c.kind, c.spring_back);
+        if springs {
+            self.pressed_s[i] = PRESS_S;
+        }
+        if springs || self.stop(i, places) != before.0 || *places != before.1 {
+            self.moved.push(sound_of(kind));
+        }
+    }
+
+    fn press_page(&mut self, i: usize, side: usize, places: &Places) {
+        let Some(k) = self.page_buttons[i] else {
+            return;
+        };
+        match PAGE_ROW[k].1 {
+            Some(page) => self.pages[side] = Some(page),
+            None => {
+                let [left, right] = self.pages(places.weapon);
+                self.pages = [Some(right), Some(left)];
+            }
+        }
+    }
+
+    /// Why control `i` does nothing now.
+    fn refusal(&self, i: usize, places: &Places) -> Option<&'static str> {
+        (places.online && self.roles[i].is_system()).then_some("Not available online")
+    }
+
+    /// Takes the kinds of control that moved since the last call.
+    pub fn take_moved(&mut self) -> Vec<SwitchKind> {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// Notes that a key did what this control does, for its sound.
+    pub fn key_moved(&mut self, role: Role) {
+        if let Some(i) = self.roles.iter().position(|r| *r == role) {
+            let kind = self.control(i).kind;
+            self.pressed_s[i] = PRESS_S;
+            self.moved.push(sound_of(kind));
+        }
+    }
+
+    /// Where every control is drawn, in the order of the set.
+    pub fn shown(&self) -> Arc<[f32]> {
+        self.shown.as_slice().into()
+    }
+
+    /// Pages of the two screens.
+    pub fn pages(&self, weapon: HudMode) -> [DisplayPage; 2] {
+        let fits = if weapon == HudMode::Nav {
+            DisplayPage::Engine
+        } else {
+            DisplayPage::Stores
+        };
+        [
+            self.pages[0].unwrap_or(DisplayPage::Radar),
+            self.pages[1].unwrap_or(fits),
+        ]
+    }
+
+    /// How far the screens are with their start-up test.
+    pub fn booting(&self) -> Option<f32> {
+        (self.powered_s < BOOT_S).then_some(self.powered_s / BOOT_S)
+    }
+
+    /// Every lamp is lit: the caution reset is held down.
+    pub fn lamp_test(&self) -> bool {
+        self.held
+            .is_some_and(|(i, s)| s > LAMP_TEST_S && self.roles[i] == Role::CautionReset)
+    }
+
+    /// Whether a caution is on that the pilot has not seen yet. One that goes
+    /// out and comes back is new.
+    pub fn caution(&mut self, now: u8) -> bool {
+        self.seen &= now;
+        now & !self.seen != 0
+    }
+
+    /// How far a knob is turned up, `0.0..=1.0`; full if the jet lacks it.
+    pub fn knob(&self, role: Role) -> f32 {
+        let Some(i) = self.roles.iter().position(|r| *r == role) else {
+            return 1.0;
+        };
+        self.own[i] as f32 / (self.control(i).stops.len() - 1) as f32
+    }
+
+    /// Labels for the control under the pointer and for the one that is
+    /// `wanted` next.
+    pub fn tags(&self, eye: &Eye, places: &Places, wanted: Option<Role>) -> Vec<ControlTag> {
+        let wanted = wanted.and_then(|r| self.wanted(r));
+        let tag = |i: usize, named: bool| {
+            let seen = eye.project(self.fittings.sites[i].as_ref()?)?;
+            let text = |s: String| if named { s } else { String::new() };
+            Some(ControlTag {
+                at: seen.at,
+                radius: seen.radius,
+                title: text(self.control(i).label.clone()),
+                state: text(self.state(i, places)),
+                wanted: wanted == Some(i),
+            })
+        };
+        let ring = wanted.filter(|w| self.hovered != Some(*w));
+        ring.and_then(|i| tag(i, false))
+            .into_iter()
+            .chain(self.hovered.and_then(|i| tag(i, true)))
+            .collect()
+    }
+
+    /// The control to touch next for `role`: its cover, while that is shut.
+    fn wanted(&self, role: Role) -> Option<usize> {
+        let i = self.roles.iter().position(|r| *r == role)?;
+        self.fittings.sites[i]?;
+        Some(self.shut_cover(i).unwrap_or(i))
+    }
+
+    /// Which way to look for the control of `role`, if it is out of sight.
+    pub fn way_to(&self, eye: &Eye, role: Role) -> Option<&'static str> {
+        let site = self.fittings.sites[self.wanted(role)?]?;
+        let visible = eye.project(&site).is_some_and(|s| s.is_visible());
+        (!visible).then(|| eye.way_to(&site))
+    }
+
+    /// Whether the jet has a control for `role` that can be clicked.
+    pub fn has(&self, role: Role) -> bool {
+        self.wanted(role).is_some()
+    }
+
+    /// Second line of a label.
+    fn state(&self, i: usize, places: &Places) -> String {
+        if let Some(why) = self.refusal(i, places) {
+            return why.to_owned();
+        }
+        let c = self.control(i);
+        match self.roles[i] {
+            Role::Inert => "Not simulated".to_owned(),
+            Role::Screen(_) => self.page_buttons[i]
+                .map_or("Not used on this page", |k| PAGE_ROW[k].0)
+                .to_owned(),
+            Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
+            Role::Flare => "Press to release one".to_owned(),
+            Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
+            _ => sentence(&c.stops[self.stop(i, places)].0),
+        }
+    }
+}
+
+/// "taxi" becomes "Taxi".
+fn sentence(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map_or(String::new(), |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+fn sound_of(kind: ControlKind) -> SwitchKind {
+    match kind {
+        ControlKind::Toggle | ControlKind::Lever => SwitchKind::Toggle,
+        ControlKind::Guard => SwitchKind::Guard,
+        ControlKind::Knob => SwitchKind::Knob,
+        ControlKind::Button => SwitchKind::Button,
+    }
+}
+
+/// Finds the bottom row of buttons under each screen by where they are, since
+/// jets number them differently.
+fn page_buttons(fittings: &Fittings, roles: &[Role]) -> Vec<Option<usize>> {
+    let mut out = vec![None; roles.len()];
+    for side in 0..2 {
+        let mut row: Vec<(usize, glam::Vec3)> = roles
+            .iter()
+            .zip(&fittings.sites)
+            .enumerate()
+            .filter(|(_, (r, _))| **r == Role::Screen(side))
+            .filter_map(|(i, (_, site))| Some((i, site.as_ref()?.centre_m)))
+            .collect();
+        let lowest = row.iter().map(|b| b.1.y).fold(f32::INFINITY, f32::min);
+        row.retain(|b| b.1.y < lowest + ROW_M);
+        // The cockpit's x points to the left.
+        row.sort_by(|a, b| b.1.x.total_cmp(&a.1.x));
+        for (k, (i, _)) in row.into_iter().take(PAGE_ROW.len()).enumerate() {
+            out[i] = Some(k);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

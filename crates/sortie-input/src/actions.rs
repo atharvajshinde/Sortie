@@ -174,11 +174,19 @@ pub enum ButtonAction {
     ShowScores,
     /// Write to the other players of an online game.
     Chat,
+    /// Hold (or tap) to free the pointer for the switches of the cockpit.
+    Pointer,
+    /// Let the game start a cold jet.
+    AutoStart,
+    /// Set or release the parking brake.
+    ParkingBrake,
+    /// Lamp on the nose gear: off, taxi, landing.
+    LandingLight,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -209,6 +217,10 @@ impl ButtonAction {
         Self::ToggleAutoLook,
         Self::ShowScores,
         Self::Chat,
+        Self::Pointer,
+        Self::AutoStart,
+        Self::ParkingBrake,
+        Self::LandingLight,
     ];
 
     /// Total number of discrete actions.
@@ -247,6 +259,10 @@ impl ButtonAction {
             Self::ToggleAutoLook => 27,
             Self::ShowScores => 28,
             Self::Chat => 29,
+            Self::Pointer => 30,
+            Self::AutoStart => 31,
+            Self::ParkingBrake => 32,
+            Self::LandingLight => 33,
         }
     }
 
@@ -283,6 +299,10 @@ impl ButtonAction {
             Self::ToggleAutoLook => "Auto look",
             Self::ShowScores => "Scores (hold)",
             Self::Chat => "Chat",
+            Self::Pointer => "Cockpit pointer",
+            Self::AutoStart => "Automatic start",
+            Self::ParkingBrake => "Parking brake",
+            Self::LandingLight => "Taxi / landing light",
         }
     }
 }

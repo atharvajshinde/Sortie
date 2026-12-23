@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
@@ -20,7 +21,6 @@ use sortie_script::desc::{EnemySpawn, MissionEntry};
 use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missions};
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
-use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoresSpec;
 use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
@@ -30,19 +30,21 @@ use crate::airflow::Airflow;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
+use crate::cockpit::{Cockpit, Fittings, Role, Task};
 use crate::film::Projector;
-use crate::hangar::{Hangar, ModelSize};
-use crate::jets::{JETS, load_company, load_jet};
+use crate::hangar::Hangar;
+use crate::jets::{JETS, LoadedJet, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
-use crate::menu::{self, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
+use crate::menu::{self, BindTarget, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
 use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
-use crate::session::{FlightSession, sky_palette};
+use crate::session::{DueTask, FlightSession, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
+use crate::start_place::StartPlace;
 use crate::wardrobe::{Dress, Squad, Wardrobe};
 
 /// A flight to start, once its map is loaded.
@@ -54,7 +56,7 @@ pub enum Launch {
     Campaign(usize),
     Free {
         map: usize,
-        runway: bool,
+        start: StartPlace,
     },
     /// The game the lobby has joined.
     Online,
@@ -153,6 +155,8 @@ pub struct Game {
     spec: AircraftSpec,
     stores: StoresSpec,
     eye_point_local: Vec3,
+    /// Switches of the player's cockpit.
+    fittings: Arc<Fittings>,
     camera: CameraMode,
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
@@ -190,8 +194,7 @@ impl Game {
         config_dir: PathBuf,
         data_dir: &std::path::Path,
         tier: QualityTier,
-        size: ModelSize,
-        eye_point_local: Vec3,
+        loaded: LoadedJet,
     ) -> Result<Self, AppError> {
         let jet = data_dir.join("aircraft").join(&settings.aircraft);
         let spec = AircraftSpec::load(&jet.join("aircraft.ron"))?;
@@ -230,10 +233,11 @@ impl Game {
             sun_rate: opts.sun_rate,
             air_effects: opts.air_effects,
             tier,
-            hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
+            hangar: Hangar::new(loaded.size, spec.aero.wingspan_m as f32),
             spec,
             stores,
-            eye_point_local,
+            eye_point_local: loaded.eye,
+            fittings: loaded.fittings,
             camera: opts
                 .camera
                 .as_deref()
@@ -274,10 +278,11 @@ impl Game {
         let jet = self.data_dir.join("aircraft").join(wanted);
         self.spec = AircraftSpec::load(&jet.join("aircraft.ron"))?;
         self.stores = StoresSpec::load(&jet.join("stores.ron"))?;
-        let (size, eye) = load_jet(&self.data_dir, &self.spec.id, renderer, self.tier, true)?;
-        self.eye_point_local = eye;
+        let loaded = load_jet(&self.data_dir, &self.spec.id, renderer, self.tier, true)?;
+        self.eye_point_local = loaded.eye;
+        self.fittings = loaded.fittings;
         STANDARD.clone_into(&mut self.hangar_livery);
-        self.hangar = Hangar::new(size, self.spec.aero.wingspan_m as f32);
+        self.hangar = Hangar::new(loaded.size, self.spec.aero.wingspan_m as f32);
         tracing::info!("changed to `{}`", self.spec.name);
         Ok(())
     }
@@ -375,7 +380,7 @@ impl Game {
         }
         Launch::Free {
             map: self.maps.iter().position(|m| m.id == HOME_MAP).unwrap_or(0),
-            runway: opts.runway,
+            start: opts.start,
         }
     }
 
@@ -416,7 +421,10 @@ impl Game {
         };
         let map_id = &self.maps[map].id;
         let map_name = &self.maps[map].name;
-        let runway = matches!(launch, Launch::Free { runway: true, .. });
+        let start = match launch {
+            Launch::Free { start, .. } => start,
+            _ => StartPlace::Air,
+        };
         let loadout = self.stores.find(&self.settings.loadout).unwrap_or(0);
         let mut session = match self.flight.take() {
             Some(f) => f.session,
@@ -426,10 +434,11 @@ impl Game {
                 loadout,
                 terrain,
                 self.eye_point_local,
-                runway,
+                start,
                 self.camera,
             ),
         };
+        session.cockpit = Cockpit::new(Arc::clone(&self.fittings), &session.places());
         session.models = renderer.aircraft_ids().map(str::to_owned).collect();
         session.squad = squad;
         session.squad.numbers = renderer.livery_numbers();
@@ -481,13 +490,10 @@ impl Game {
                 Recorder::new("Online", true, map_name)
             }
             Launch::Free { .. } => {
-                session.start_free_flight(terrain);
-                if runway {
-                    session.reset_runway(terrain);
-                }
+                session.start_free_flight(start, terrain);
                 self.settings.last_flight = Some(LastFlight::Free {
                     map: map_id.clone(),
-                    runway,
+                    start,
                 });
                 Recorder::new("Free flight", true, map_name)
             }
@@ -693,6 +699,15 @@ impl Game {
             let s = &f.session;
             !open && (s.camera.uses_mouse() || s.steering.uses_mouse())
         })
+    }
+
+    /// The flight whose switches the pointer works now.
+    pub fn panel(&mut self) -> Option<&mut FlightSession> {
+        let open = self.menu.is_open() || self.aside.is_some();
+        self.flight
+            .as_mut()
+            .map(|f| &mut f.session)
+            .filter(|s| !open && s.pointer_free())
     }
 
     /// Scripted dogfight for screenshots.
@@ -1037,8 +1052,8 @@ impl Game {
     fn run(&mut self, command: Command, renderer: &mut Renderer) -> Result<bool, AppError> {
         match command {
             Command::StartMission(i) => self.request(Launch::Mission(i), renderer)?,
-            Command::StartFree { map, runway } => {
-                self.request(Launch::Free { map, runway }, renderer)?;
+            Command::StartFree { map, start } => {
+                self.request(Launch::Free { map, start }, renderer)?;
             }
             Command::FlyCampaign => {
                 if let Some(i) = self.next_of_campaign() {
@@ -1121,15 +1136,11 @@ impl Game {
                 .iter()
                 .position(|m| m.desc.id == *id)
                 .map(Launch::Mission),
-            LastFlight::Free { map, runway } => {
-                self.maps
-                    .iter()
-                    .position(|m| m.id == *map)
-                    .map(|map| Launch::Free {
-                        map,
-                        runway: *runway,
-                    })
-            }
+            LastFlight::Free { map, start } => self
+                .maps
+                .iter()
+                .position(|m| m.id == *map)
+                .map(|map| Launch::Free { map, start: *start }),
         }
     }
 
@@ -1212,14 +1223,16 @@ impl Game {
             // A new jet is a new flight in the logbook.
             flight.recorder = flight.recorder.restarted();
             flight.logged = false;
-            if to_runway {
-                flight.session.reset_runway(terrain);
+            let start = if to_runway {
+                StartPlace::Runway
             } else {
-                flight.session.reset_airborne(terrain);
-            }
+                StartPlace::Air
+            };
+            flight.session.reset(start, terrain);
         }
         let fl = &mut flight.session;
-        apply_switches(fl, actions);
+        fl.apply_switches(actions);
+        fl.step_pointer(actions, dt_s);
         let camera_before = fl.camera.mode;
         let kept = fl.camera.free_look_kept();
         fl.camera.apply_input(actions, dt_s);
@@ -1295,7 +1308,7 @@ impl Game {
             Launch::Mission(i) | Launch::Campaign(i) => Launch::Mission(i),
             Launch::Free { map, .. } => Launch::Free {
                 map,
-                runway: film.runway,
+                start: film.start,
             },
             Launch::Online => Launch::Online,
         };
@@ -1439,16 +1452,22 @@ impl Game {
             let mut scene = f
                 .session
                 .build_scene(t, &self.free_cam, width, height, dt_s);
+            f.session.aim_pointer();
             let alive = f.session.world.player().is_alive();
             // Menus own the screen; the flight HUD would only add noise.
             let quiet = (menu_open && !writing) || (online && !alive);
             let film = self.aside.is_some();
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
+            let from_cockpit = scene.cockpit.is_some();
+            let hud_knob = f.session.cockpit.knob(Role::HudBrightness);
             let glass = scene.cockpit.as_mut().map(|c| &mut c.hud);
             for hud in glass.into_iter().chain(&mut scene.hud) {
                 hud.units = self.settings.units.hud();
                 hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
+                if from_cockpit {
+                    hud.brightness *= hud_knob;
+                }
                 hud.night_cards = night;
                 hud.show_panel = !quiet;
                 hud.show_hints = self.settings.flight_hints && !quiet;
@@ -1476,9 +1495,12 @@ impl Game {
                 } else if let (Some(a), Some(p)) = (&self.aside, &f.session.projector) {
                     Some(film_card(a, p))
                 } else {
-                    f.session
-                        .mission_update()
-                        .map(|u| objective_card(u, self.settings.flight_hints))
+                    ui.controls = f.session.control_tags();
+                    let start = f.session.due_task().map(|d| start_card(&d, io.config));
+                    start.or_else(|| {
+                        let update = f.session.mission_update()?;
+                        Some(objective_card(update, self.settings.flight_hints))
+                    })
                 };
                 let p = f.session.world.player().state.render_pos_m();
                 let home = leaving_area_return_heading_deg(p.x, p.z, t.extent_m());
@@ -1557,38 +1579,6 @@ const SHOW_SKY: &str = "dusk";
 const SONG_LOOK_S: f64 = 1.0;
 
 /// Cockpit switches that act when pressed.
-fn apply_switches(fl: &mut FlightSession, actions: &ActionFrame) {
-    let pressed = |b| actions.just_pressed(b);
-    let inputs = &mut fl.inputs;
-    if pressed(ButtonAction::ToggleGear) {
-        inputs.gear_down = !inputs.gear_down;
-    }
-    if pressed(ButtonAction::ToggleAirbrake) {
-        inputs.airbrake = if inputs.airbrake > 0.5 { 0.0 } else { 1.0 };
-    }
-    if pressed(ButtonAction::ToggleCanopy) {
-        inputs.canopy_open = !inputs.canopy_open;
-    }
-    if pressed(ButtonAction::ToggleHook) {
-        inputs.tailhook_down = !inputs.tailhook_down;
-    }
-    if pressed(ButtonAction::ToggleFbw) {
-        inputs.fbw_mode = match inputs.fbw_mode {
-            FbwMode::Normal => FbwMode::Direct,
-            FbwMode::Direct => FbwMode::Normal,
-        };
-    }
-    if pressed(ButtonAction::CycleWeapon) {
-        fl.next_weapon();
-    }
-    if pressed(ButtonAction::ToggleMasterArm) {
-        fl.master_arm = !fl.master_arm;
-    }
-    if pressed(ButtonAction::ToggleHelp) {
-        fl.show_help = !fl.show_help;
-    }
-}
-
 fn outcome(s: &FlightSession) -> Outcome {
     match s.mission_outcome() {
         MissionOutcome::Active => Outcome::Ended,
@@ -1623,6 +1613,37 @@ fn film_card(a: &Aside, p: &Projector) -> UiBanner {
             "V or 1 to 4 change the view, Esc ends the film.".to_owned(),
         ],
         accent: false,
+    }
+}
+
+/// The line of the checklist that is due, and how to do it.
+fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
+    let key = |b| BindTarget::Button(b).current(config);
+    let mut lines = vec![due.hint.clone()];
+    if let Some(way) = due.look {
+        let look = key(ButtonAction::FreeLook).unwrap_or_default();
+        lines.push(format!("Look {way}: hold {look} and move the mouse."));
+    } else if due.in_reach {
+        lines.push("Click the control with the ring.".to_owned());
+    } else if due.task == Task::ParkingBrake
+        && let Some(k) = key(ButtonAction::ParkingBrake)
+    {
+        lines.push(format!("{k} releases it."));
+    }
+    if due.task != Task::ParkingBrake
+        && let Some(k) = key(ButtonAction::AutoStart)
+    {
+        lines.push(format!("{k} lets the jet start by itself."));
+    }
+    UiBanner {
+        header: format!(
+            "{}/{}  {}",
+            due.task.number(),
+            Task::STEPS.len(),
+            due.task.title()
+        ),
+        lines,
+        accent: due.task == Task::Flat,
     }
 }
 

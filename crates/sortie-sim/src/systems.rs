@@ -5,6 +5,7 @@
 //! here changes how the jet flies.
 
 use serde::{Deserialize, Serialize};
+use sortie_core::ramp::LandingLight;
 
 use crate::propulsion::{EngineFeed, EngineState};
 
@@ -75,7 +76,7 @@ pub enum StarterOrder {
     Stop,
 }
 
-/// Places of the switches that decide whether the jet is alive.
+/// Places of the switches that decide whether the jet is alive, and its lights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Switches {
     /// Battery on.
@@ -90,6 +91,10 @@ pub struct Switches {
     pub parking_brake: bool,
     /// Chocks under the wheels.
     pub chocks: bool,
+    /// Navigation, strobe and formation lights.
+    pub exterior_lights: bool,
+    /// Lamp on the nose gear.
+    pub landing_light: LandingLight,
 }
 
 impl Default for Switches {
@@ -102,6 +107,8 @@ impl Default for Switches {
             starter: StarterOrder::None,
             parking_brake: false,
             chocks: false,
+            exterior_lights: true,
+            landing_light: LandingLight::Landing,
         }
     }
 }
@@ -116,6 +123,8 @@ impl Switches {
             starter: StarterOrder::None,
             parking_brake: true,
             chocks: true,
+            exterior_lights: false,
+            landing_light: LandingLight::Off,
         }
     }
 
@@ -152,6 +161,8 @@ pub struct SystemsState {
     pub power: Power,
     /// Hydraulic pressure, `0.0..=1.0` of normal.
     pub pressure: f64,
+    /// The parking brake is set or the chocks are in.
+    pub wheels_held: bool,
 }
 
 impl Default for SystemsState {
@@ -164,6 +175,7 @@ impl Default for SystemsState {
             starter_s: None,
             power: Power::Full,
             pressure: 1.0,
+            wheels_held: false,
         }
     }
 }
@@ -174,6 +186,7 @@ impl SystemsState {
         Self {
             power: Power::None,
             pressure: 0.0,
+            wheels_held: true,
             ..Self::default()
         }
     }
@@ -193,6 +206,7 @@ impl SystemsState {
         airborne: bool,
         dt_s: f64,
     ) {
+        self.wheels_held = switches.parking_brake || switches.chocks;
         let engine_drives = engine.n2 >= GENERATOR_N2;
         self.emergency = airborne && !engine_drives && self.emergency_s > 0.0;
         if self.emergency {

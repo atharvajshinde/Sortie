@@ -1,0 +1,346 @@
+use glam::Vec3;
+use sortie_core::ramp::LandingLight;
+use sortie_sim::systems::{StarterOrder, Switches};
+
+use super::pointing::tests::eye;
+use super::*;
+
+fn control(id: &str, kind: ControlKind, stops: &[(&str, f32)]) -> Control {
+    Control {
+        id: id.to_owned(),
+        label: id.to_uppercase(),
+        kind,
+        axis: [1.0, 0.0, 0.0],
+        stops: stops.iter().map(|(n, p)| ((*n).to_owned(), *p)).collect(),
+        spring_back: false,
+        guard: None,
+        radius_m: 0.012,
+        simulated: true,
+    }
+}
+
+/// A made-up panel with every kind of control, side by side.
+fn panel() -> Arc<Fittings> {
+    let onoff = [("off", 0.0), ("on", 0.6)];
+    let button = |id: &str| Control {
+        spring_back: true,
+        ..control(id, ControlKind::Button, &[("out", 0.0), ("in", 0.003)])
+    };
+    let toggle = |id: &str| control(id, ControlKind::Toggle, &onoff);
+    let mut controls = vec![
+        toggle("battery"),
+        toggle("generator"),
+        Control {
+            spring_back: true,
+            ..toggle("starter")
+        },
+        control(
+            "fuel_cutoff",
+            ControlKind::Lever,
+            &[("cut-off", 0.0), ("idle", 0.5)],
+        ),
+        control(
+            "parking_brake",
+            ControlKind::Toggle,
+            &[("on", 0.0), ("off", 0.6)],
+        ),
+        control(
+            "gear_handle",
+            ControlKind::Lever,
+            &[("down", 0.0), ("up", 0.5)],
+        ),
+        control(
+            "canopy_switch",
+            ControlKind::Toggle,
+            &[("open", 0.0), ("close", 0.6)],
+        ),
+        toggle("master_arm"),
+        Control {
+            guard: Some("fcs_mode_guard".to_owned()),
+            ..control(
+                "fcs_mode",
+                ControlKind::Toggle,
+                &[("norm", 0.0), ("backup", 0.6)],
+            )
+        },
+        Control {
+            simulated: false,
+            ..control(
+                "fcs_mode_guard",
+                ControlKind::Guard,
+                &[("shut", 0.0), ("open", 1.4)],
+            )
+        },
+        toggle("lights_exterior"),
+        control(
+            "lights_landing",
+            ControlKind::Toggle,
+            &[("off", 0.0), ("taxi", 0.3), ("landing", 0.6)],
+        ),
+        control(
+            "lights_panel",
+            ControlKind::Knob,
+            &[("off", 0.0), ("dim", 1.0), ("bright", 2.0)],
+        ),
+        button("caution_reset"),
+        button("weapon_mode"),
+        button("flare"),
+        Control {
+            simulated: false,
+            ..toggle("ns_1")
+        },
+    ];
+    controls.extend((1..=5).map(|k| button(&format!("osb_R_{k}"))));
+    let sites = (0..controls.len())
+        .map(|i| {
+            let (x, y) = ((i % 6) as f32 * 0.04 - 0.1, (i / 6) as f32 * 0.04);
+            Some(ControlSite {
+                centre_m: Vec3::new(-x, y - 0.35, 0.6),
+                radius_m: 0.012,
+            })
+        })
+        .collect::<Vec<_>>();
+    let set = ControlSet { controls };
+    set.check().expect("valid");
+    let mut fittings = Fittings { set, sites };
+    for k in 1..=5 {
+        // Numbered from the right, as some jets do.
+        let i = fittings.set.find(&format!("osb_R_{k}")).expect("there");
+        fittings.sites[i] = Some(ControlSite {
+            centre_m: Vec3::new(0.03 * k as f32 - 0.1, 0.1, 0.6),
+            radius_m: 0.012,
+        });
+    }
+    Arc::new(fittings)
+}
+
+struct Seat {
+    cockpit: Cockpit,
+    places: Places,
+}
+
+impl Seat {
+    fn new() -> Self {
+        let places = Places::parked();
+        Self {
+            cockpit: Cockpit::new(panel(), &places),
+            places,
+        }
+    }
+
+    fn find(&self, id: &str) -> usize {
+        self.cockpit.fittings.set.find(id).expect("on the panel")
+    }
+
+    /// Points at a control where it is on the screen and pushes it.
+    fn push(&mut self, id: &str, push: Push) {
+        let (i, eye) = (self.find(id), eye(0.0, -0.4));
+        let site = self.cockpit.fittings.sites[i].expect("in the model");
+        let at = eye.project(&site).expect("ahead").at;
+        self.cockpit.point(Some(&eye), Some(at));
+        self.cockpit.push(push, &mut self.places);
+        self.cockpit.let_go();
+    }
+
+    fn click(&mut self, id: &str) {
+        self.push(id, Push::Next);
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            self.cockpit
+                .step(&self.places, PanelPower::Full, 1.0 / 60.0);
+        }
+    }
+
+    fn drawn(&self, id: &str) -> f32 {
+        self.cockpit.shown()[self.find(id)]
+    }
+
+    fn label(&self, id: &str) -> String {
+        self.cockpit.state(self.find(id), &self.places)
+    }
+}
+
+#[test]
+fn a_parked_panel_stands_as_the_model_is_made() {
+    let seat = Seat::new();
+    for (c, place) in seat
+        .cockpit
+        .fittings
+        .set
+        .controls
+        .iter()
+        .zip(&*seat.cockpit.shown())
+    {
+        if c.id != "lights_panel" {
+            assert_eq!(*place, c.stops[0].1, "{}", c.id);
+        }
+    }
+}
+
+#[test]
+fn every_switch_sets_its_system_and_turns() {
+    let mut seat = Seat::new();
+    for id in [
+        "battery",
+        "generator",
+        "fuel_cutoff",
+        "parking_brake",
+        "gear_handle",
+        "canopy_switch",
+        "master_arm",
+        "lights_exterior",
+    ] {
+        let (was, stood) = (seat.places, seat.drawn(id));
+        seat.click(id);
+        assert_ne!(seat.places, was, "{id}");
+        seat.settle();
+        assert_ne!(seat.drawn(id), stood, "{id}");
+        seat.click(id);
+        assert_eq!(seat.places, was, "{id} goes back");
+        seat.click(id);
+        assert_eq!(seat.cockpit.take_moved().len(), 3, "{id} is heard");
+    }
+    let ready = Switches {
+        landing_light: LandingLight::Off,
+        chocks: true,
+        ..Switches::default()
+    };
+    assert_eq!(seat.places.switches, ready);
+    assert!(!seat.places.gear_down && !seat.places.canopy_open && seat.places.master_arm);
+}
+
+#[test]
+fn the_starter_is_held_while_it_turns_the_engine() {
+    let mut seat = Seat::new();
+    seat.click("starter");
+    assert_eq!(seat.places.switches.starter, StarterOrder::Start);
+    seat.places.cranking = true;
+    seat.settle();
+    assert!(seat.drawn("starter") > 0.5);
+    seat.click("starter");
+    assert_eq!(seat.places.switches.starter, StarterOrder::Stop);
+    seat.places.cranking = false;
+    seat.settle();
+    assert_eq!(seat.drawn("starter"), 0.0);
+}
+
+#[test]
+fn a_covered_switch_needs_its_cover_open() {
+    let mut seat = Seat::new();
+    seat.click("fcs_mode");
+    assert!(!seat.places.direct_law, "the first click opens the cover");
+    seat.click("fcs_mode");
+    assert!(seat.places.direct_law);
+    // Shutting the cover puts the switch back.
+    let cover = seat.find("fcs_mode_guard");
+    seat.cockpit.work(cover, Push::Next, &mut seat.places);
+    assert!(!seat.places.direct_law);
+    assert!(seat.cockpit.shut_cover(seat.find("fcs_mode")).is_some());
+}
+
+#[test]
+fn the_wheel_stops_at_the_ends_and_a_click_goes_round() {
+    let mut seat = Seat::new();
+    for (push, light) in [
+        (Push::Down, LandingLight::Off),
+        (Push::Up, LandingLight::Taxi),
+        (Push::Up, LandingLight::Landing),
+        (Push::Up, LandingLight::Landing),
+        (Push::Next, LandingLight::Off),
+        (Push::Back, LandingLight::Landing),
+        (Push::Back, LandingLight::Taxi),
+    ] {
+        seat.push("lights_landing", push);
+        assert_eq!(seat.places.switches.landing_light, light, "{push:?}");
+    }
+    assert_eq!(seat.label("lights_landing"), "Taxi");
+    assert_eq!(seat.cockpit.knob(Role::PanelLight), 1.0);
+    seat.push("lights_panel", Push::Down);
+    assert_eq!(seat.cockpit.knob(Role::PanelLight), 0.5);
+    assert_eq!(seat.cockpit.knob(Role::HudBrightness), 1.0, "no such knob");
+}
+
+#[test]
+fn the_row_under_a_screen_picks_its_page() {
+    let mut seat = Seat::new();
+    let right = |s: &Seat| s.cockpit.pages(s.places.weapon)[1];
+    assert_eq!(right(&seat), DisplayPage::Engine);
+    // The leftmost button has the highest number on this panel.
+    seat.click("osb_R_5");
+    assert_eq!(right(&seat), DisplayPage::Systems);
+    seat.click("osb_R_1");
+    assert_eq!(
+        seat.cockpit.pages(HudMode::Nav),
+        [DisplayPage::Systems, DisplayPage::Radar]
+    );
+    // A new weapon brings its own page up.
+    seat.click("weapon_mode");
+    assert_eq!(seat.places.weapon, HudMode::Gun);
+    seat.settle();
+    assert_eq!(right(&seat), DisplayPage::Stores);
+    seat.push("weapon_mode", Push::Back);
+    assert_eq!(seat.places.weapon, HudMode::Nav);
+}
+
+#[test]
+fn a_seen_caution_stays_quiet_until_it_is_new() {
+    let mut seat = Seat::new();
+    assert!(seat.cockpit.caution(0b01));
+    seat.click("caution_reset");
+    assert!(!seat.cockpit.caution(0b01));
+    assert!(seat.cockpit.caution(0b11), "another one");
+    seat.click("caution_reset");
+    assert!(!seat.cockpit.caution(0));
+    assert!(seat.cockpit.caution(0b01), "it came back");
+}
+
+#[test]
+fn holding_the_caution_reset_tests_the_lamps() {
+    let mut seat = Seat::new();
+    seat.click("caution_reset");
+    let i = seat.find("caution_reset");
+    seat.settle();
+    assert!(!seat.cockpit.lamp_test());
+    seat.cockpit.hovered = Some(i);
+    seat.cockpit.push(Push::Next, &mut seat.places);
+    for _ in 0..60 {
+        seat.cockpit
+            .step(&seat.places, PanelPower::Full, 1.0 / 60.0);
+    }
+    assert!(seat.cockpit.lamp_test());
+    seat.cockpit.let_go();
+    assert!(!seat.cockpit.lamp_test());
+}
+
+#[test]
+fn nothing_pretends_to_work() {
+    let mut seat = Seat::new();
+    let was = seat.places;
+    seat.click("ns_1");
+    seat.settle();
+    assert!(seat.places == was && seat.drawn("ns_1") > 0.5);
+    assert_eq!(seat.label("ns_1"), "Not simulated");
+    // A server runs the systems of an online jet.
+    seat.places.online = true;
+    seat.click("battery");
+    assert!(!seat.places.switches.battery);
+    assert_eq!(seat.label("battery"), "Not available online");
+    seat.click("gear_handle");
+    assert!(!seat.places.gear_down);
+}
+
+#[test]
+fn the_screens_test_themselves_when_power_comes() {
+    let mut seat = Seat::new();
+    assert_eq!(seat.cockpit.booting(), None, "a flight begins with them on");
+    seat.cockpit.step(&seat.places, PanelPower::Battery, 0.1);
+    assert_eq!(seat.cockpit.booting(), Some(0.0));
+    seat.settle();
+    assert!(seat.cockpit.booting().is_some_and(|b| b > 0.05 && b < 0.2));
+    for _ in 0..12 {
+        seat.settle();
+    }
+    assert_eq!(seat.cockpit.booting(), None);
+}

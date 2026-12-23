@@ -11,6 +11,7 @@ use sortie_render::scene::TestScene;
 
 use crate::menu::is_page_path;
 use crate::settings::{AirEffects, CanopyGlass, MotionBlur};
+use crate::start_place::StartPlace;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,8 +31,8 @@ pub struct Options {
     pub fixed_step: bool,
     /// Explicit verification scene (`None` = playable F-16C flight mode!).
     pub scene: Option<TestScene>,
-    /// Start parked on Sierra Range AFB Runway 34 instead of airborne.
-    pub runway: bool,
+    /// Where the flight begins.
+    pub start: StartPlace,
     /// Rendering quality tier; `None` picks one for the GPU.
     pub tier: Option<QualityTier>,
     /// Start with the profiler panel hidden.
@@ -113,7 +114,7 @@ impl Default for Options {
             bench: false,
             fixed_step: false,
             scene: None,
-            runway: false,
+            start: StartPlace::Air,
             tier: None,
             no_profiler: false,
             profiler: false,
@@ -154,7 +155,7 @@ impl Default for Options {
 impl Options {
     /// Whether the game skips the menu and opens in a flight.
     pub fn starts_in_flight(&self) -> bool {
-        self.runway
+        self.start != StartPlace::Air
             || self.free_fly
             || self.combat_demo
             || self.dogfight_demo
@@ -187,6 +188,7 @@ With no options, opens the main menu. Missions and free flight are chosen there.
 
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
+  --parked                     Start on a stand there with everything switched off
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
   --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.3, then GLES 3.0)
@@ -241,6 +243,9 @@ Default flight keys (F2 in the game changes them):
   G                Landing gear               B                   Airbrake
   O                Canopy (on the ground)     J                   Tailhook
   K                Wheel brakes               F                   FLCS normal / direct law
+  Left Alt         Free the pointer: click cockpit switches, middle button looks round
+  I                Start a cold jet by itself Z                   Parking brake
+  0                Light: off, taxi, landing
   Space            Fire gun                   Enter               Launch missile / drop bomb
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare                 Tab                 Next target
@@ -303,7 +308,8 @@ where
             }
             "--fullscreen" => opts.fullscreen = true,
             "--no-vsync" => opts.vsync = false,
-            "--runway" => opts.runway = true,
+            "--runway" => opts.start = StartPlace::Runway,
+            "--parked" => opts.start = StartPlace::Parked,
             "--frames" => {
                 let v = value("--frames")?;
                 let n: u64 = v
@@ -583,7 +589,7 @@ mod tests {
         .expect("valid");
         assert_eq!(o.scene, Some(TestScene::Sky));
         assert_eq!(o.tier, Some(QualityTier::Potato));
-        assert!(o.free_fly && o.runway);
+        assert!(o.free_fly && o.start == StartPlace::Runway);
         assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
         assert_eq!((o.width, o.height), (800, 600));

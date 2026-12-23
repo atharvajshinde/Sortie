@@ -28,6 +28,7 @@ use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
 use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
 use crate::settings::Settings;
+use crate::start_place::StartPlace;
 
 pub use capture::BindTarget;
 use capture::Capture;
@@ -100,10 +101,10 @@ pub enum Command {
     NewCampaign,
     /// Leave the flight for the campaign page.
     ToCampaign,
-    /// Free flight over a map (index), from its runway or in the air.
+    /// Free flight over a map (index).
     StartFree {
         map: usize,
-        runway: bool,
+        start: StartPlace,
     },
     /// The airshow to a track (index) of the player's music.
     Show(usize),

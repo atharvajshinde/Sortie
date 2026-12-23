@@ -6,6 +6,7 @@ use std::time::Instant;
 use glam::DVec3;
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
+use sdl2::mouse::MouseButton;
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_gl::{GlWindow, WindowConfig};
 use sortie_input::sdl_devices::scancode_name;
@@ -21,11 +22,13 @@ use crate::AppError;
 use crate::bench::{log_summary, print_bench, print_sections};
 use crate::cameras::FreeCamera;
 use crate::cli::Options;
+use crate::cockpit::Push;
 use crate::game::{Game, Io};
 use crate::jets::{DEFAULT_JET, JETS, load_jet};
 use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::opening_card::{self, Ending, OpeningCard};
 use crate::pacer::Pacer;
+use crate::session::FlightSession;
 use crate::settings::{MotionBlur, Settings};
 
 /// A renderer check without the game around it.
@@ -116,6 +119,31 @@ fn start_camera(opts: &Options) -> FreeCamera {
     }
 }
 
+/// Hands the free pointer to the switches of the cockpit.
+fn work_panel(flight: &mut FlightSession, event: &Event, window: (u32, u32)) {
+    let share = |x: i32, y: i32| {
+        [
+            x as f32 / window.0.max(1) as f32,
+            y as f32 / window.1.max(1) as f32,
+        ]
+    };
+    match event {
+        Event::MouseMotion { x, y, .. } => flight.move_pointer(share(*x, *y)),
+        Event::MouseButtonDown { mouse_btn, .. } => match mouse_btn {
+            MouseButton::Left => flight.push_control(Push::Next),
+            MouseButton::Right => flight.push_control(Push::Back),
+            _ => {}
+        },
+        Event::MouseButtonUp {
+            mouse_btn: MouseButton::Left,
+            ..
+        } => flight.cockpit.let_go(),
+        Event::MouseWheel { y, .. } if *y > 0 => flight.push_control(Push::Up),
+        Event::MouseWheel { y, .. } if *y < 0 => flight.push_control(Push::Down),
+        _ => {}
+    }
+}
+
 /// Opens the game where the command line asks: in a flight or at a menu page.
 fn open_game(
     opts: &Options,
@@ -124,16 +152,8 @@ fn open_game(
     tier: QualityTier,
 ) -> Result<Game, AppError> {
     let data_dir = sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir)?;
-    let (size, eye) = load_jet(&data_dir, &settings.aircraft, renderer, tier, true)?;
-    let mut game = Game::new(
-        opts,
-        settings,
-        user_config_dir(),
-        &data_dir,
-        tier,
-        size,
-        eye,
-    )?;
+    let loaded = load_jet(&data_dir, &settings.aircraft, renderer, tier, true)?;
+    let mut game = Game::new(opts, settings, user_config_dir(), &data_dir, tier, loaded)?;
     if let Some(beat) = opts.show_beat {
         game.start_show(None, Some(beat), renderer)?;
         return Ok(game);
@@ -382,6 +402,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             {
                 continue;
             }
+            if let Mode::Game(g) = &mut mode
+                && let Some(flight) = g.panel()
+            {
+                work_panel(flight, &event, window.window().size());
+            }
             if menu_open && !capturing {
                 inputs.extend(pointer.handle(renderer.ui_font(), &event));
             }
@@ -463,6 +488,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     // Keep track of held keys, so the one that closes the
                     // menu is not also taken as a flight command.
                     mapper.evaluate(&snap, 0.0, g.throttle());
+                }
+                if let Some(flight) = g.panel() {
+                    snap.give_up_pointer(flight.cockpit.is_hovered());
                 }
                 let devices = input_hub.connected_device_names();
                 let actions =

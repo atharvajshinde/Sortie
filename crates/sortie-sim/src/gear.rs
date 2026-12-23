@@ -79,6 +79,16 @@ pub struct Pavement {
 }
 
 impl Pavement {
+    /// Hard ground of an airfield with this runway.
+    pub fn new(centre_m: [f64; 2], heading_deg: f64, length_m: f64, width_m: f64) -> Self {
+        Self {
+            centre_m,
+            heading_rad: heading_deg.to_radians(),
+            half_length_m: 0.5 * length_m,
+            half_width_m: 0.5 * width_m,
+        }
+    }
+
     /// Whether a point lies on the runway, its shoulders, the taxiway, the
     /// connectors or the apron. The layout is the one that `terrain.frag` draws.
     pub fn covers(&self, x_m: f64, z_m: f64) -> bool {

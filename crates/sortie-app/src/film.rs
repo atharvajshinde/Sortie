@@ -8,6 +8,8 @@ use sortie_sim::aircraft::ControlInputs;
 use sortie_sim::combat::PlayerCombatCommands;
 use sortie_sim::wind::Wind;
 
+use crate::start_place::StartPlace;
+
 /// Longer flights keep only their beginning: 30 minutes, 26 MB.
 const MAX_TICKS: usize = (30.0 * 60.0 / SIM_DT_S) as usize;
 
@@ -27,17 +29,17 @@ pub struct Tick {
 /// A recorded flight.
 #[derive(Debug, Clone, Default)]
 pub struct Film {
-    /// Free flight began on the runway.
-    pub runway: bool,
+    /// Where free flight began.
+    pub start: StartPlace,
     ticks: Vec<Tick>,
     /// The wind from this tick on.
     winds: Vec<(usize, Wind)>,
 }
 
 impl Film {
-    pub fn new(runway: bool) -> Self {
+    pub fn new(start: StartPlace) -> Self {
         Self {
-            runway,
+            start,
             ..Self::default()
         }
     }

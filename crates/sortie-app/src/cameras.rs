@@ -9,6 +9,7 @@ use sortie_render::sky::{SkyPalette, SkyView};
 
 use crate::pilot::head::Aim;
 use crate::pilot::{Attention, AutoLook, Focus, Head, Motion, Sight};
+use crate::tap_hold::TapHold;
 
 const COCKPIT_DEFAULT_FOV_DEG: f32 = 66.0;
 const EXTERNAL_DEFAULT_FOV_DEG: f32 = 60.0;
@@ -146,40 +147,6 @@ pub struct CameraPose {
 
 /// Turn of the view for each pixel of mouse movement at 100% and default zoom.
 const MOUSE_LOOK_RAD_PER_PX: f32 = 0.12 * std::f32::consts::PI / 180.0;
-/// A press of the free look key shorter than this keeps free look on.
-const TAP_S: f32 = 0.25;
-
-/// Looking round with the mouse: while the key is held, or from a tap of it to
-/// the next press.
-#[derive(Debug, Clone, Copy, Default)]
-struct FreeLook {
-    /// Kept on by a tap.
-    kept: bool,
-    /// Seconds the key is down, if this press may still turn out to be a tap.
-    down_s: Option<f32>,
-    held: bool,
-}
-
-impl FreeLook {
-    fn step(&mut self, pressed: bool, held: bool, dt_s: f32) {
-        if pressed {
-            // Pressing it again ends a kept look.
-            self.down_s = (!self.kept).then_some(0.0);
-            self.kept = false;
-        }
-        if held {
-            self.down_s = self.down_s.map(|s| s + dt_s);
-        } else if let Some(s) = self.down_s.take() {
-            self.kept = s < TAP_S;
-        }
-        self.held = held;
-    }
-
-    fn on(self) -> bool {
-        self.kept || self.held
-    }
-}
-
 /// Stateful flight camera rig supporting cockpit head-look, zoom, chase, flyby and padlock.
 #[derive(Debug, Clone)]
 pub struct CameraRig {
@@ -191,7 +158,9 @@ pub struct CameraRig {
     pub attention: Attention,
     /// Where the player has turned the head, until auto look takes over.
     own_look: Option<Aim>,
-    free_look: FreeLook,
+    free_look: TapHold,
+    /// The view stays where free look left it.
+    keeps_look: bool,
     /// Speed of the mouse in free look, 1 is normal; negative pitch inverts.
     pub mouse_look: [f32; 2],
     /// Direction of the aim circle in the world, while the mouse steers by it.
@@ -243,7 +212,8 @@ impl CameraRig {
             head: Head::default(),
             attention: Attention::default(),
             own_look: None,
-            free_look: FreeLook::default(),
+            free_look: TapHold::default(),
+            keeps_look: false,
             mouse_look: [1.0; 2],
             steer_to: None,
             chase_aim: (0.0, jet_fwd),
@@ -391,7 +361,7 @@ impl CameraRig {
 
     /// Free look stays on without the key.
     pub fn free_look_kept(&self) -> bool {
-        self.free_look.kept
+        self.free_look.kept()
     }
 
     /// The pilot looks ahead again, or at what auto look finds.
@@ -400,13 +370,21 @@ impl CameraRig {
         self.attention.released();
     }
 
-    /// Forgets a key that was down when a menu opened.
-    pub fn drop_free_look_key(&mut self) {
-        if self.free_look.held && !self.free_look.kept {
+    /// Lets the view stay where the player turned it, for work on the panel,
+    /// or lets the pilot look ahead again.
+    pub fn keep_look(&mut self, keep: bool) {
+        if self.keeps_look && !keep && !self.free_look.on() {
             self.end_free_look();
         }
-        self.free_look.down_s = None;
-        self.free_look.held = false;
+        self.keeps_look = keep;
+    }
+
+    /// Forgets a key that was down when a menu opened.
+    pub fn drop_free_look_key(&mut self) {
+        if self.free_look.only_held() {
+            self.end_free_look();
+        }
+        self.free_look.drop_key();
     }
 
     /// Switches camera mode, seeding flyby position cleanly on transition.
@@ -460,7 +438,7 @@ impl CameraRig {
             frame.is_held(ButtonAction::FreeLook),
             dt,
         );
-        if was_on && !self.free_look.on() {
+        if was_on && !self.free_look.on() && !self.keeps_look {
             self.end_free_look();
         }
         let mouse = if self.uses_mouse() {
@@ -1244,24 +1222,6 @@ mod tests {
             play(&mut rig, &quiet, &[], false, 0.0);
         }
         assert!(rig.head.yaw_rad().abs() < 0.02);
-    }
-
-    #[test]
-    fn a_tap_keeps_free_look_on_and_a_hold_does_not() {
-        let mut look = FreeLook::default();
-        let press = |look: &mut FreeLook, frames: u32| {
-            for k in 0..frames {
-                look.step(k == 0, true, 0.02);
-                assert!(look.on());
-            }
-            look.step(false, false, 0.02);
-        };
-        press(&mut look, 40);
-        assert!(!look.on(), "held");
-        press(&mut look, 4);
-        assert!(look.on(), "tapped");
-        press(&mut look, 4);
-        assert!(!look.on(), "tapped again");
     }
 
     #[test]
