@@ -82,6 +82,8 @@ pub struct Options {
     pub aim: Option<[f64; 2]>,
     /// The jet dives at the bombing range and drops its bombs.
     pub bomb_demo: bool,
+    /// Metres along the taxi route.
+    pub taxi_demo: Option<f64>,
     /// Folder for a picture of every frame.
     pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
@@ -140,6 +142,7 @@ impl Default for Options {
             start_at: None,
             aim: None,
             bomb_demo: false,
+            taxi_demo: None,
             record: None,
             show_beat: None,
             render_scale: None,
@@ -160,6 +163,7 @@ impl Options {
             || self.combat_demo
             || self.dogfight_demo
             || self.bomb_demo
+            || self.taxi_demo.is_some()
             || self.mission.is_some()
             || self.camera.is_some()
             || self.frames.is_some()
@@ -221,6 +225,8 @@ Options:
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
+  --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
+                               parking spot with the ground crew
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -480,6 +486,15 @@ where
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,
             "--bomb-demo" => opts.bomb_demo = true,
+            "--taxi-demo" => {
+                let v = value("--taxi-demo")?;
+                let m = v.parse::<f64>().ok();
+                let m = m.filter(|m| (0.0..=10_000.0).contains(m));
+                opts.taxi_demo =
+                    Some(m.ok_or_else(|| {
+                        format!("--taxi-demo expects 0 to 10000 metres, got `{v}`")
+                    })?);
+            }
             "--record" => opts.record = Some(PathBuf::from(value("--record")?)),
             "--show-beat" => {
                 let v = value("--show-beat")?;

@@ -20,6 +20,7 @@ const BRAKE_PER_MPS: f64 = 0.25;
 /// with the brakes on, lined up on the runway.
 pub fn drive(spec: &AircraftSpec, state: &AircraftState, route: &TaxiRoute) -> ControlInputs {
     let stop = ControlInputs {
+        throttle: 0.0,
         gear_down: true,
         brake_l: 1.0,
         brake_r: 1.0,
@@ -90,7 +91,7 @@ mod tests {
         let route = taxi_route(&field, &spot, end);
         let [x, z] = spot.ground_m;
         let mut st = AircraftState::on_runway(spec, x, z, 0.0, spot.heading_rad, 0.9);
-        let (mut off, mut bank, mut fastest, mut slip) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        let (mut off, mut bank, mut fastest) = (0.0_f64, 0.0_f64, 0.0_f64);
         let mut seconds = 0.0;
         loop {
             let inputs = drive(spec, &st, &route);
@@ -107,16 +108,11 @@ mod tests {
             off = off.max(place.right_m.abs());
             bank = bank.max(st.euler_rad().2.abs().to_degrees());
             fastest = fastest.max(st.vel_ned_mps.length());
-            slip = slip.max((st.att.conjugate() * st.vel_ned_mps).y.abs());
             if inputs.brake_l >= 1.0 && st.vel_ned_mps.length() < 0.05 && seconds > 30.0 {
                 break;
             }
             assert!(seconds < 300.0, "{} {end:?}: {place:?}", spec.id);
         }
-        println!(
-            "{} {end:?}: {seconds:.0} s, {off:.2} m off, bank {bank:.1}, {fastest:.1} m/s, slip {slip:.2}",
-            spec.id
-        );
         assert!(off < 1.5, "{} {end:?}: {off:.2} m beside", spec.id);
         assert!(bank < 4.0 && fastest < TAXI_LIMIT_MPS, "{}", spec.id);
         // Lined up on the runway.

@@ -22,6 +22,7 @@ use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
 use crate::pilot_body::PilotPose;
+use crate::ramp::RampScene;
 use crate::range::RangeProp;
 use crate::sky::{SkyPalette, SkyView};
 use crate::ui_overlay::UiOverlay;
@@ -69,6 +70,8 @@ pub struct Scene {
     pub effects: EffectScene,
     /// Bombs in the air and the range they fall on.
     pub ordnance: Ordnance,
+    /// The taxi line, the ground crew and the light of the player's jet.
+    pub ramp: RampScene,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
     /// Cloud layers and how far the wind has carried them.
@@ -205,6 +208,7 @@ impl TestScene {
                 effects: EffectScene::default(),
                 ui_overlay: None,
                 ordnance: Ordnance::default(),
+                ramp: RampScene::default(),
                 clouds: CloudWeather::default(),
                 night: NightSky::default(),
                 studio: None,
@@ -239,6 +243,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
                     studio: None,
@@ -274,6 +279,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
                     studio: None,
@@ -358,6 +364,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
                     studio: None,
@@ -445,6 +452,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
                     studio: None,
@@ -534,6 +542,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
                     studio: None,

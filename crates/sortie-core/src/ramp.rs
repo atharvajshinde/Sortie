@@ -34,7 +34,8 @@ pub enum CrewState {
     ChocksIn,
     /// Chocks pulled away to the side; the signal for it, then waiting.
     ChocksOut,
-    /// Chocks away and the way free: waves the jet forward, then salutes.
+    /// Chocks away and the way free: waves the jet forward, then holds a
+    /// thumb up.
     ClearToTaxi,
 }
 
@@ -82,19 +83,13 @@ mod tests {
 
     #[test]
     fn the_light_switch_goes_round() {
-        let mut l = LandingLight::default();
-        let seen: Vec<_> = (0..3)
-            .map(|_| {
-                let now = l;
-                l = l.next();
-                now
-            })
-            .collect();
+        let off = LandingLight::default();
+        let seen = [off, off.next(), off.next().next()];
         assert_eq!(
             seen,
             [LandingLight::Off, LandingLight::Taxi, LandingLight::Landing]
         );
-        assert_eq!(l, LandingLight::Off);
+        assert_eq!(seen[2].next(), off);
     }
 
     #[test]

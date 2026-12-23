@@ -1059,6 +1059,49 @@ mod tests {
     }
 
     #[test]
+    fn taxi_routes_keep_clear_of_everything_on_the_base() {
+        use sortie_sim::airfield::{self, RunwayEnd, WIDEST_JET_M};
+        use sortie_sim::gear::Pavement;
+        let taken = airfield::TAKEN_STANDS.map(f64::from);
+        assert_eq!((taken, STAND_M), (PARKED, airfield::STAND_SPACING_M));
+        assert_eq!(STAND_ACROSS_M, airfield::STAND_ACROSS_M);
+        let t = sierra();
+        for af in &t.desc.airfields {
+            let field = Pavement {
+                centre_m: [af.center_x_m, af.center_z_m],
+                heading_rad: af.heading_deg.to_radians(),
+                half_length_m: 0.5 * af.length_m,
+                half_width_m: 0.5 * af.width_m,
+            };
+            // What is lower than this passes under a wing, as edge lamps do.
+            const LOW_M: f32 = 0.6;
+            let base = build_airbase(&t, af);
+            let f = |v: &[u8], k: usize| f32::from_ne_bytes([v[k], v[k + 1], v[k + 2], v[k + 3]]);
+            let solid: Vec<DVec2> = (base.mesh.chunks(28))
+                .filter(|v| f(v, 4) > LOW_M)
+                .map(|v| DVec2::new(f64::from(f(v, 0)), f64::from(f(v, 8))))
+                .chain(parked_jets(af).iter().map(|j| {
+                    DVec2::new(j.ground_m.x - af.center_x_m, j.ground_m.z - af.center_z_m)
+                }))
+                .collect();
+            let spot = airfield::parking_spot(&field, WIDEST_JET_M).expect("spot");
+            for end in [RunwayEnd::Near, RunwayEnd::Far] {
+                let route = airfield::taxi_route(&field, &spot, end);
+                for p in &route.points {
+                    let [x, z] = p.ground_m;
+                    let at = DVec2::new(x - af.center_x_m, z - af.center_z_m);
+                    let near = solid
+                        .iter()
+                        .map(|s| s.distance(at))
+                        .fold(f64::MAX, f64::min);
+                    // The jet's nose and tail reach farther than its wings.
+                    assert!(near > 10.0, "{near:.1} m at {:.0} m, {end:?}", p.distance_m);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn parked_jets_stand_on_the_apron_clear_of_each_other() {
         let t = sierra();
         let af = t.desc.airfields.first().expect("airfield");

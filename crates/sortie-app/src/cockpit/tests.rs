@@ -378,17 +378,91 @@ fn a_rocker_springs_back_from_both_sides() {
 
 /// The real lists: every control has its job, and every switch that sets
 /// something stands elsewhere once it is set.
+fn aircraft_dir(jet: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/aircraft")
+        .join(jet)
+}
+
+/// The real panel of a jet and the switches its model has.
+fn real(jet: &str, tier: &str) -> (Arc<Fittings>, Vec<String>) {
+    let dir = aircraft_dir(jet);
+    let list = sortie_assets::CockpitControls::load(&dir).expect("valid");
+    let model = sortie_assets::load_glb(&dir.join(format!("{jet}_cockpit_{tier}.glb")));
+    let model = model.expect("cockpit");
+    let nodes = model.nodes.iter().map(|n| n.name.clone());
+    let nodes = nodes.filter(|n| n.starts_with("ctl_")).collect();
+    let fittings = Fittings::new(list.iter().cloned().collect(), &model);
+    (Arc::new(fittings), nodes)
+}
+
+/// The panel of a jet, ready for a flight.
+pub fn real_cockpit(jet: &str, places: &Places) -> Cockpit {
+    Cockpit::new(real(jet, "potato").0, places)
+}
+
+/// Looks at control `i`, points at it and clicks, as a player would.
+fn click_at(cockpit: &mut Cockpit, i: usize, places: &mut Places) {
+    let site = cockpit.fittings.sites[i].expect("in the model");
+    let to = site.centre_m;
+    let eye = eye(-to.x.atan2(to.z), (to.y / to.length()).asin());
+    let at = eye.project(&site).expect("ahead").at;
+    cockpit.point(Some(&eye), Some(at));
+    cockpit.push(Push::Next, places);
+}
+
+/// Clicks the switch for `role`, after its cover if that is shut.
+pub fn click_role(cockpit: &mut Cockpit, role: Role, places: &mut Places) {
+    let i = cockpit.roles.iter().position(|r| *r == role);
+    let i = i.expect("every jet has it");
+    if cockpit.shut_cover(i).is_some() {
+        click_at(cockpit, i, places);
+        cockpit.let_go();
+    }
+    click_at(cockpit, i, places);
+}
+
+#[test]
+fn every_switch_of_every_jet_is_in_the_model_and_can_be_pointed_at() {
+    for (jet, tier) in crate::jets::JETS
+        .iter()
+        .flat_map(|j| [(*j, "high"), (*j, "potato")])
+    {
+        let (fittings, nodes) = real(jet, tier);
+        for node in &nodes {
+            let listed = fittings.controls.iter().any(|c| c.node_name() == *node);
+            assert!(listed, "{jet} {tier}: {node} is not in the list");
+        }
+        let mut places = Places::parked();
+        let mut cockpit = Cockpit::new(Arc::clone(&fittings), &places);
+        // Open covers, so that each switch below can be reached.
+        for i in 0..fittings.controls.len() {
+            cockpit.own[i] = usize::from(fittings.controls[i].kind == ControlKind::Guard);
+        }
+        let mut hidden = Vec::new();
+        for (i, c) in fittings.controls.iter().enumerate() {
+            assert!(fittings.sites[i].is_some(), "{jet} {tier}: {}", c.id);
+            let own = cockpit.own.clone();
+            click_at(&mut cockpit, i, &mut places);
+            if cockpit.hovered != Some(i) && c.kind != ControlKind::Guard {
+                hidden.push(c.id.clone());
+            }
+            cockpit.own = own;
+            cockpit.let_go();
+        }
+        assert!(hidden.is_empty(), "{jet} {tier}: {hidden:?}");
+        for side in 0..2 {
+            let row = (cockpit.roles.iter().zip(&cockpit.page_buttons))
+                .filter(|(r, p)| **r == Role::Screen(side) && p.is_some());
+            assert_eq!(row.count(), 5, "{jet} {tier}: pages of screen {side}");
+        }
+    }
+}
+
 #[test]
 fn every_jets_list_is_understood() {
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-    let mut lists = 0;
     for jet in crate::jets::JETS {
-        let dir = data.join(jet);
-        if !dir.join(sortie_assets::cockpit_controls::FILE).is_file() {
-            continue;
-        }
-        lists += 1;
-        let list = sortie_assets::CockpitControls::load(&dir).expect("valid");
+        let list = sortie_assets::CockpitControls::load(&aircraft_dir(jet)).expect("valid");
         for c in list.iter() {
             let role = Role::of(c);
             assert_eq!(
@@ -405,5 +479,4 @@ fn every_jets_list_is_understood() {
             assert_ne!(role.stop(c, &p), was, "{jet}: {}", c.id);
         }
     }
-    assert!(lists > 0);
 }

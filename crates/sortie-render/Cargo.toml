@@ -18,6 +18,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Checks that taxi routes keep clear of what stands on the airbase.
+sortie-sim.workspace = true
 # The texture-compression GPU check example opens a hidden GL window.
 sdl2.workspace = true
 

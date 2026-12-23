@@ -537,4 +537,4 @@ fn page_buttons(fittings: &Fittings, roles: &[Role]) -> Vec<Option<usize>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

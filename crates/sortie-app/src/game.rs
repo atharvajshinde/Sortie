@@ -444,7 +444,7 @@ impl Game {
         session.squad.numbers = renderer.livery_numbers();
         session.set_loadout(loadout);
         if self.tier == QualityTier::Potato {
-            session.parked_detail_m = 28.0;
+            session.parked_detail_m = 20.0;
             session.parked_range_m = 1_500.0;
             session.air = Airflow::simple().over(session.air.climate);
         }
@@ -738,6 +738,13 @@ impl Game {
     pub fn setup_bomb_demo(&mut self) {
         if let Some(f) = &mut self.flight {
             f.session.setup_bomb_demo();
+        }
+    }
+
+    /// The computer taxis the jet, for screenshots.
+    pub fn setup_taxi_demo(&mut self, start_m: f64) {
+        if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
+            f.session.setup_taxi_demo(t, start_m);
         }
     }
 
@@ -1442,6 +1449,7 @@ impl Game {
             let shake = f32::from(self.settings.camera_shake_percent) / 100.0;
             f.session.g_vision = self.settings.pilot.g_vision;
             f.session.show_body = self.settings.pilot.show_body;
+            f.session.ramp.show_line = self.settings.taxi_line;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);
             f.session.air.realistic = air == AirEffects::Realistic;
             let rig = &mut f.session.camera;

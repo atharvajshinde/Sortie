@@ -1810,6 +1810,12 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             Act::Set(Field::FlightHints),
             "Which key to press, under the objective and in the corner.",
         ),
+        choice(
+            "Taxi line",
+            on_off(s.taxi_line),
+            Act::Set(Field::TaxiLine),
+            "A line on the ground from your jet to the runway.",
+        ),
         percent_slider(
             "Camera shake",
             s.camera_shake_percent,

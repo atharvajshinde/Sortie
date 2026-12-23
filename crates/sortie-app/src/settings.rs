@@ -357,6 +357,8 @@ pub struct Settings {
     pub hud_brightness_percent: u8,
     pub night_cards: bool,
     pub flight_hints: bool,
+    /// Line on the ground from the jet to the runway.
+    pub taxi_line: bool,
     /// How strongly the view reacts to speed and G, percent; 0 is rigid.
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
@@ -396,6 +398,7 @@ impl Default for Settings {
             hud_brightness_percent: 100,
             night_cards: false,
             flight_hints: true,
+            taxi_line: true,
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
             online: OnlineSettings::default(),

@@ -1,6 +1,7 @@
 //! The flight's side of the cockpit: what its switches read and set, the
 //! checklist, and the free pointer.
 
+use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::avionics::{PanelPower, SystemsReadout};
 use sortie_render::ui_overlay::ControlTag;
@@ -186,7 +187,7 @@ impl FlightSession {
     pub(super) fn step_panel(&mut self, dt_s: f64) {
         if self.projector.is_none() && !self.online {
             let due = self.due();
-            if matches!(due, None | Some(Task::ParkingBrake)) {
+            if matches!(due, None | Some(Task::ParkingBrake)) && !self.ramp.demo() {
                 // The crew pulls the chocks once the jet is ready.
                 self.inputs.switches.chocks = false;
             }
@@ -228,6 +229,14 @@ impl FlightSession {
     /// The starter's switch springs back after one tick.
     pub(super) fn release_starter(&mut self) {
         self.inputs.switches.starter = StarterOrder::None;
+    }
+
+    /// How the lamp on the nose gear burns: as switched, with power.
+    pub fn lamp(&self) -> LandingLight {
+        match self.panel_power() {
+            PanelPower::Dark => LandingLight::Off,
+            _ => self.inputs.switches.landing_light,
+        }
     }
 
     /// What has electrical power in the player's jet.
@@ -294,6 +303,7 @@ mod tests {
 
     use super::super::tests::mission_in;
     use super::*;
+    use crate::cockpit::tests::{click_role, real_cockpit};
 
     const FRAME_S: f64 = 1.0 / 60.0;
 
@@ -424,6 +434,34 @@ mod tests {
     #[test]
     fn the_f35a_goes_from_cold_to_the_air() {
         from_cold_to_the_air("f35a");
+    }
+
+    /// Every step of the checklist done with the mouse on the real panel.
+    #[test]
+    fn every_jet_starts_by_clicks_alone() {
+        for jet in crate::jets::JETS {
+            let (terrain, mut s) = mission_in(jet, "02_cold_start");
+            s.cockpit = real_cockpit(jet, &s.places());
+            let mut clicked = Vec::new();
+            fly(
+                &mut s,
+                &terrain,
+                180.0,
+                |s| {
+                    let Some(role) = s.due().and_then(Task::role) else {
+                        return;
+                    };
+                    let mut places = s.places();
+                    click_role(&mut s.cockpit, role, &mut places);
+                    s.put(&places);
+                    s.cockpit.let_go();
+                    clicked.push(role);
+                },
+                |s| s.due().is_none(),
+            );
+            assert_eq!(clicked.len(), Task::STEPS.len(), "{jet}: {clicked:?}");
+            assert!(s.world.player().state.engine.running, "{jet}");
+        }
     }
 
     #[test]

@@ -202,6 +202,7 @@ enum Field {
     HudBrightness,
     NightCards,
     FlightHints,
+    TaxiLine,
     CameraShake,
     AutoLook,
     LookStrength,
@@ -1106,6 +1107,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         }
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
+        Field::TaxiLine => s.taxi_line = !s.taxi_line,
         Field::DefaultGraphics => s.reset_graphics(),
         Field::DefaultSkyEffects => s.sky_effects = SkyEffects::default(),
         Field::DefaultSound => {
@@ -1120,6 +1122,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.hud_brightness_percent = d.hud_brightness_percent;
             s.night_cards = d.night_cards;
             s.flight_hints = d.flight_hints;
+            s.taxi_line = d.taxi_line;
             s.camera_shake_percent = d.camera_shake_percent;
         }
         Field::Master

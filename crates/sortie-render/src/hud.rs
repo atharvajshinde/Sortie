@@ -327,6 +327,9 @@ pub struct HudState {
     pub night_cards: bool,
     /// Whether the corner says which key shows the flight keys.
     pub show_hints: bool,
+    /// The jet taxis too fast, and its speed over the ground.
+    pub taxi_too_fast: bool,
+    pub ground_mps: f32,
 }
 
 /// Units the HUD shows. Airspeed is in knots in both, as in every F-16.
@@ -419,6 +422,8 @@ impl Default for HudState {
             show_panel: true,
             night_cards: false,
             show_hints: true,
+            taxi_too_fast: false,
+            ground_mps: 0.0,
         }
     }
 }
@@ -1312,6 +1317,26 @@ fn place_guide(g: &HudGuide, w: f32, ht: f32) -> ([f32; 2], Option<[f32; 2]>) {
     };
     let len = x.hypot(y).max(1.0);
     ([cx + x, cy + y], Some([x / len, y / len]))
+}
+
+/// Tells the pilot to taxi more slowly, in any view.
+pub fn draw_taxi_hint(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    if !h.taxi_too_fast || h.crashed || !h.show_symbology {
+        return;
+    }
+    let ht = height as f32;
+    let size = (ht * 0.021).clamp(11.0, 40.0).round();
+    let text = format!("SLOW DOWN  {:.0} KT", h.ground_mps * 1.943_844);
+    overlay.set_opacity(h.brightness);
+    hud_text_centre(
+        overlay,
+        0.5 * width as f32,
+        ht * 0.20,
+        size,
+        HUD_GREEN,
+        &text,
+    );
+    overlay.set_opacity(1.0);
 }
 
 /// Draws the mission's marker over any view: a diamond on the place, or an

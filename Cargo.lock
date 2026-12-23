@@ -752,6 +752,7 @@ dependencies = [
  "sortie-assets",
  "sortie-core",
  "sortie-gl",
+ "sortie-sim",
  "sortie-terrain",
  "thiserror",
  "tracing",

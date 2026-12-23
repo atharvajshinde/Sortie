@@ -33,6 +33,7 @@ mod online;
 mod opening_card;
 mod pacer;
 mod pilot;
+mod ramp;
 mod range;
 mod session;
 mod settings;
