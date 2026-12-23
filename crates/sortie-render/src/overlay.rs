@@ -172,7 +172,13 @@ impl Overlay {
             Some(l) if l.height == height => l,
             _ => Logo::new(height),
         };
-        let left = (x - logo.width as f32 * 0.5).round();
+        self.drawing(x - logo.width as f32 * 0.5, y, &logo, color);
+        self.logo = Some(logo);
+    }
+
+    /// Queues a finished drawing with its top left corner at `x`, `y`.
+    pub fn drawing(&mut self, x: f32, y: f32, logo: &Logo, color: Rgba8) {
+        let left = x.round();
         let [r, g, b, a] = color.0;
         for run in &logo.runs {
             let alpha = (u32::from(a) * u32::from(run.alpha) / 255) as u8;
@@ -184,7 +190,6 @@ impl Overlay {
                 Rgba8([r, g, b, alpha]),
             );
         }
-        self.logo = Some(logo);
     }
 
     /// Queues a rectangle outline of thickness `t` drawn inside the bounds.
