@@ -211,8 +211,9 @@ fn every_switch_sets_its_system_and_turns() {
         assert_ne!(seat.drawn(id), stood, "{id}");
         seat.click(id);
         assert_eq!(seat.places, was, "{id} goes back");
+        seat.cockpit.take_moved();
         seat.click(id);
-        assert_eq!(seat.cockpit.take_moved().len(), 3, "{id} is heard");
+        assert!(seat.cockpit.take_moved().is_some(), "{id} is heard");
     }
     let ready = Switches {
         landing_light: LandingLight::Off,

@@ -107,11 +107,11 @@ impl Role {
         if !control.simulated {
             return Self::Inert;
         }
-        match control.id.strip_suffix("_2").unwrap_or(&control.id) {
+        match control.id.as_str() {
             "battery" => Self::Battery,
             "generator" => Self::Generator,
-            "starter" => Self::Starter,
-            "fuel_cutoff" => Self::Fuel,
+            "starter" | "starter_2" => Self::Starter,
+            "fuel_cutoff" | "fuel_cutoff_2" => Self::Fuel,
             "parking_brake" => Self::ParkingBrake,
             "gear_handle" => Self::Gear,
             "hook" => Self::Hook,

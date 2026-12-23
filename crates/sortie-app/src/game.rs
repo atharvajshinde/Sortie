@@ -1513,6 +1513,7 @@ impl Game {
             if !self.settings.sky_effects.lightning {
                 heard.thunder = None;
             }
+            heard.switch = f.session.cockpit.take_moved();
             io.audio.update(&heard, dt_s as f32);
             scene
         } else {

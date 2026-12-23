@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
-use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode};
+use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode, StartControls};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -789,7 +789,15 @@ impl FlightSession {
             },
             head_yaw_rad: self.camera.head.yaw_rad(),
             thunder: self.thunder_now,
-            ..AudioFrameInput::default()
+            start: StartControls {
+                core_rpm: st.engine.n2 as f32,
+                starter: st.systems.cranking(),
+                burning: st.engine.running,
+                avionics: st.systems.power == Power::Full,
+                hydraulics: st.systems.pressure as f32,
+                hydraulic_flow: self.inputs.pitch.abs().max(self.inputs.roll.abs()) as f32,
+            },
+            switch: None,
         }
     }
 
@@ -2399,14 +2407,19 @@ mod tests {
     }
 
     fn mission_session(id: &str) -> (Terrain, FlightSession) {
+        mission_in("f16c", id)
+    }
+
+    /// The mission `id` in this kind of jet.
+    pub(super) fn mission_in(jet: &str, id: &str) -> (Terrain, FlightSession) {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let missions = sortie_script::discover_missions(&data).expect("missions");
         let at = missions.iter().position(|m| m.desc.id == id).expect(id);
         let map = data.join("terrain").join(&missions[at].desc.theatre);
         let terrain = Terrain::load(&map).expect("map");
-        let jet = data.join("aircraft/f16c");
+        let jet = data.join("aircraft").join(jet);
         let mut s = FlightSession::new(
-            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("jet"),
             StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
             0,
             &terrain,

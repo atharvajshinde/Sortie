@@ -142,8 +142,10 @@ pub struct Cockpit {
     seen: u8,
     /// Seconds since the screens got power.
     powered_s: f32,
-    /// Kinds of control that moved in this frame, for their sounds.
-    moved: Vec<SwitchKind>,
+    /// What moved last, for its sound.
+    moved: Option<SwitchKind>,
+    /// What had power in the last frame.
+    power: Option<PanelPower>,
 }
 
 impl Default for Cockpit {
@@ -179,7 +181,8 @@ impl Cockpit {
             weapon: places.weapon,
             seen: 0,
             powered_s: BOOT_S,
-            moved: Vec::new(),
+            moved: None,
+            power: None,
             fittings,
         };
         for i in 0..count {
@@ -238,6 +241,10 @@ impl Cockpit {
         } else {
             self.powered_s = 0.0;
         }
+        if self.power.is_some_and(|was| was != power) {
+            self.moved = Some(SwitchKind::Relay);
+        }
+        self.power = Some(power);
         if places.weapon != self.weapon {
             // The page of the weapon matters more than the one chosen before.
             self.weapon = places.weapon;
@@ -348,7 +355,7 @@ impl Cockpit {
             self.pressed[i] = (stop, PRESS_S);
         }
         if springs || self.stop(i, places) != before.0 || *places != before.1 {
-            self.moved.push(sound_of(kind));
+            self.moved = Some(sound_of(kind));
         }
     }
 
@@ -370,9 +377,9 @@ impl Cockpit {
         (places.online && self.roles[i].is_system()).then_some("Not available online")
     }
 
-    /// Takes the kinds of control that moved since the last call.
-    pub fn take_moved(&mut self) -> Vec<SwitchKind> {
-        std::mem::take(&mut self.moved)
+    /// The control that moved since the last call, for its sound.
+    pub fn take_moved(&mut self) -> Option<SwitchKind> {
+        self.moved.take()
     }
 
     /// Notes that a key did what this control does, for its sound.
@@ -380,7 +387,7 @@ impl Cockpit {
         if let Some(i) = self.roles.iter().position(|r| *r == role) {
             let kind = self.control(i).kind;
             self.pressed[i] = (1, PRESS_S);
-            self.moved.push(sound_of(kind));
+            self.moved = Some(sound_of(kind));
         }
     }
 
