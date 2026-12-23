@@ -838,4 +838,20 @@ Fewer reads of the fine cloud noise (D-516), a third set:
 Tried and left out: ground tiles drawn nearest first, with a texture lookup skipped where it has faded out. At 2560x1440 it was
 2.1 ms faster in the chase view and within 1.5 ms either way in the others, and it changes thin seams between tiles.
 
-Not measured yet: Potato, 1920x1080, llvmpipe, other graphics chips, and 60 s of low flight.
+**Old game against D-510 to D-516**, no motion blur, mean / p99:
+
+| View | High 1280x720, old | new | High 1920x1080, old | new |
+|---|---|---|---|---|
+| Runway cockpit | - | - | 17.6 / 24.7 ms | 15.5 / 20.2 ms |
+| Mission cockpit | - | - | 16.4 / 26.0 ms | 13.6 / 15.5 ms |
+| Above overcast | 16.6 / 20.2 ms | 11.0 / 11.8 ms | 33.6 / 50.7 ms | 19.5 / 22.4 ms |
+| Chase | 5.7 / 6.0 ms | 5.6 / 5.9 ms | 10.4 / 11.6 ms | 10.7 / 11.3 ms |
+| Low, fast flight | 10.4 / 15.1 ms | 8.5 / 10.3 ms | 17.9 / 26.2 ms | 15.8 / 20.2 ms |
+
+- The old game above overcast at 1920x1080 ranged from 29.0 to 42.3 ms between runs, so that gain is uncertain in size.
+- Potato at 1280x720 was faster in four of five views (runway 9.6 to 5.0 ms, others 1.4 to 1.7 ms less) and level in chase, but its
+  runs scattered by up to 6 ms. At 1920x1080 only the runway was timed: 6.2 to 5.1 ms.
+- 3,600 frames of low flight on High: p99 is 1.25 times the mean at 1280x720 and 1.21 times at 2560x1440 with full motion blur
+  (mean 22.5 ms, worst frame 29.9 ms). The target was 1.3. The worst frames come from building scenery, up to 5.7 ms.
+
+Not measured: the other Potato views at 1920x1080, speed on llvmpipe, other graphics chips.
