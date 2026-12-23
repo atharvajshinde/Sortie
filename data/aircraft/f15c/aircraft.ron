@@ -253,10 +253,10 @@ AircraftSpec(
         start: StartSpec(
             crank_n2: 0.25,
             crank_s: 12.0,
-            light_off_n2: 0.18,
+            light_off_n2: 0.2,
             run_up_s: 24.0,
             starter_ceiling_m: 6100.0,
-            source: "Published F-15 checklists: jet fuel starter, throttle to idle from 18 percent rpm. Both engines start together here. Times and ceiling: estimates",
+            source: "Throttle to idle at 20 percent rpm: simulator checklists, second hand (docs/reference-notes/cold-start.md). The rest is estimated. Both engines start together here",
             estimated: true,
         ),
     ),
@@ -325,7 +325,6 @@ AircraftSpec(
         ),
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
-        taxi_steer_rad: Some(0.7854), // 45 deg, the manoeuvring range; estimated = true: only secondary sources quote it
         belly_clearance_m: 0.82,
     ),
     limits: LimitsSpec(

@@ -12,7 +12,7 @@ use crate::propulsion::{EngineFeed, EngineState};
 /// Seconds a full battery carries the jet without a generator (estimated).
 pub const BATTERY_S: f64 = 600.0;
 /// Seconds of the emergency power unit in the air (estimated; the F-16's
-/// hydrazine lasts about ten minutes).
+/// is said to last 10 to 17 minutes, see docs/reference-notes/cold-start.md).
 pub const EMERGENCY_S: f64 = 600.0;
 /// Core speed from which the engine drives the generator (estimated).
 const GENERATOR_N2: f64 = 0.50;

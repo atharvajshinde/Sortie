@@ -1241,3 +1241,28 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   list of each jet while they build the panels, and `sortie-assets` reads and checks it. Values of the stops count from the
   pose in the model, so the first stop is 0 and a turn by the value is all the game has to do. The gear handle alone
   stands midway in the model, as before. Switches without a function are `ctl_ns_<number>`.
+
+## Cockpit that works, and starting cold (2026-12-23)
+
+- **D-600: The switches of the jet's systems are part of the pilot's inputs** (`ControlInputs::switches`). A film records the
+  inputs, so it repeats a cold start exactly. The default is a jet ready to fly, so AI jets, old behaviour and the online
+  protocol stay as they were. Online, the battery, generator, starter, fuel and parking brake answer "Not available online".
+- **D-601: The flight keeps what a switch sets, not the panel.** A click changes a copy of the state (`cockpit::Places`) and
+  the flight takes it over; keys do the same. The panel can never disagree with the jet. The cockpit itself only
+  remembers covers, knobs, pages and switches without a system.
+- **D-602: Battery power is not full power.** The battery feeds lamps, engine gauges and the flight computer. Screens, HUD,
+  radar, weapons and flares need the generator or, in the air, the emergency unit.
+- **D-603: Too early fuel gives a hung start, not a broken engine.** Cutting the fuel puts it right, and the checklist says so.
+- **D-604: Twins start both engines together**, because the simulation has one summed engine for them.
+- **D-605: All switches are one draw call per material** (`sortie-render/src/cockpit_switches.rs`). Their vertices are moved on the
+  CPU, and only when one moves. A draw call for each of about a hundred switches would break the Potato budget.
+- **D-606: A control is picked by a sphere round its middle**, and the pointer's distance counts in units of that sphere, so a
+  small button wins beside a large lever. No triangles are tested.
+- **D-607: Left Alt frees the pointer, while held or from a tap.** It is free by itself while a cold jet is being started. The
+  middle button turns the view, which then stays where it was put. I starts the jet, Z is the parking brake, 0 the light.
+- **D-608: The automatic start leaves the parking brake to the pilot**, who must be ready to steer.
+- **D-609: Pages of the screens are on the bottom row of buttons**, found by where they are in the model, since jets number
+  them differently. Selecting a weapon brings its page back.
+- **D-610: Holding the caution reset lights every lamp.** The real jets have a button of their own for this, but the models
+  do not name one.
+- **D-611: `LastFlight::Free` stores a start place instead of `runway: bool`.** Older settings files load and start in the air.
