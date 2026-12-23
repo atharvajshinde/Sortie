@@ -5,7 +5,7 @@
 //! to the angle between nose and aim, add the lift that carries the weight, and
 //! bank so that the wings point along the sum.
 //!
-//! ESTIMATED: the gains are tuned on all three jets by the tests below, not
+//! ESTIMATED: the gains are tuned on all the jets by the tests below, not
 //! taken from a real autopilot.
 
 use glam::{DQuat, DVec3};

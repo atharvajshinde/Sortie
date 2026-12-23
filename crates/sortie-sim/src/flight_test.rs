@@ -43,9 +43,10 @@ pub struct FlightTestReport {
 
 /// Runs the complete headless flight-test battery on `spec`.
 pub fn run_flight_tests(spec: &AircraftSpec) -> FlightTestReport {
-    let (max_speed_sl_mps, max_mach_sl) = measure_max_level_speed(spec, 100.0, 320.0, 120.0);
-    let (max_speed_12km_mps, max_mach_12km) = measure_max_level_speed(
+    let (max_speed_sl_mps, max_mach_sl) = measure_level_speed(spec, 1.0, 100.0, 320.0, 120.0);
+    let (max_speed_12km_mps, max_mach_12km) = measure_level_speed(
         spec,
+        1.0,
         12_000.0,
         // Near the answer: a Mach 2.5 jet needs minutes to get there.
         460.0_f64.max(0.85 * spec.targets.max_speed_12km_mps),
@@ -116,17 +117,24 @@ pub fn verify_targets(spec: &AircraftSpec, r: &FlightTestReport) -> Result<(), V
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
-/// Flies level at `alt_m` in full AB with a simple altitude-hold pitch pilot
+/// Flies level at `alt_m` at this throttle with a simple altitude-hold pitch pilot
 /// (holding fuel constant at 50% combat weight) until speed settles.
-fn measure_max_level_speed(
+fn measure_level_speed(
     spec: &AircraftSpec,
+    throttle: f64,
     alt_m: f64,
     start_tas: f64,
     duration_s: f64,
 ) -> (f64, f64) {
     let flat = |_: f64, _: f64| 0.0;
-    let mut st =
-        AircraftState::airborne(spec, DVec3::new(0.0, 0.0, -alt_m), 0.0, start_tas, 0.5, 1.0);
+    let mut st = AircraftState::airborne(
+        spec,
+        DVec3::new(0.0, 0.0, -alt_m),
+        0.0,
+        start_tas,
+        0.5,
+        throttle,
+    );
     let combat_fuel = st.fuel_kg;
     let steps = (duration_s / SIM_DT_S) as usize;
     for _ in 0..steps {
@@ -139,7 +147,7 @@ fn measure_max_level_speed(
         let inp = ControlInputs {
             pitch: pitch_cmd,
             roll: roll_cmd,
-            throttle: 1.0,
+            throttle,
             ..ControlInputs::default()
         };
         step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
@@ -408,6 +416,22 @@ mod tests {
         }
     }
 
+    /// USAF: the F-22 cruises above Mach 1.5 without afterburner. The others
+    /// need theirs to stay supersonic.
+    #[test]
+    fn only_the_raptor_supercruises() {
+        for spec in jets() {
+            let dry = spec.engine.mil_detent;
+            let (_, mach) = measure_level_speed(&spec, dry, 12_000.0, 460.0, 150.0);
+            eprintln!("{} dry at 12 km: Mach {mach:.2}", spec.id);
+            if spec.id == "f22a" {
+                assert!((1.5..1.75).contains(&mach), "{mach:.2}");
+            } else {
+                assert!(mach < 1.25, "{}: {mach:.2}", spec.id);
+            }
+        }
+    }
+
     #[test]
     fn flight_is_bit_exact_deterministic() {
         for spec in jets() {
@@ -565,7 +589,7 @@ mod tests {
                 ..ControlInputs::default()
             };
             fly(&spec, &mut st, 20.0, spin, |_| {});
-            // The other two are stable, and their tails cannot hold them that
+            // The others are stable, and their tails cannot hold them that
             // deep: they only depart, well past the limit of the computer.
             let (deepest, turning) = if spec.id == "f16c" {
                 (45.0, 40.0)

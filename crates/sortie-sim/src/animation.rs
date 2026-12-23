@@ -48,6 +48,8 @@ pub struct AircraftAnimationState {
     pub nozzle_open: f32,
     /// Afterburner plume intensity/scale (`afterburner_plume`), `0.0` off .. `1.0` max reheat.
     pub afterburner_plume: f32,
+    /// How far nozzles that can swing turn the thrust, radians, positive for nose up.
+    pub nozzle_vector_rad: f32,
     /// Carrier arrestor tailhook deployment (`tailhook`), `0.0` stowed .. `1.0` lowered.
     pub tailhook_deploy: f32,
 }
