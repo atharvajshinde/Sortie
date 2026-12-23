@@ -15,23 +15,27 @@ Status: 2026-12-23. Page built. Not deployed: GitHub Pages is not switched on ye
 
 ## 2. Rules
 
-- The look is `DESIGN.md`: paper, ink, 1 px lines, B612. Magenta marks only the download.
+- The game's own pictures carry the page, full width. The colours are those of its dusk: night, violet and apricot, with
+  cream for the licence. Apricot marks the download. Lettering is Archivo (OFL), wide and heavy for titles. `DESIGN.md`
+  is for the menus in the game and does not apply here.
 - MIT comes first. The page also says that Apache-2.0 is the alternative, and that some assets have their own licences.
 - Every number comes from the README or the release. What is not measured is said to be not measured.
 - What gets in a player's way is said before the download: the installer is unsigned, and the game needs a song that
   it cannot include.
-- Pictures are game screenshots from `docs/media`, so `scripts/readme_media.py` renews the page too.
+- Every picture is taken by the game. `scripts/readme_media.py web` renews the wide ones in `website/media`, and the
+  comparison uses two from `docs/media`.
+- The video has no sound, can be paused, and does not start for visitors who ask for less motion.
 - No framework, tracker, cookie or outside font.
 
 ## 3. Sections
 
-1. Airshow picture with the download card: version, size, system, licence
-2. Install: three steps on Windows, checksum, Linux
-3. Licence: the grant from `LICENSE-MIT`, set large
-4. Three jets with figures measured in the simulator
+1. Airshow video with the download and the source
+2. Licence: MIT cut out of the sky, and the grant from `LICENSE-MIT`
+3. Three jets, one wide picture each at dawn, evening and noon, with figures measured in the simulator
+4. The cockpit, and what there is to play
 5. Potato against High, with a slider
-6. What there is to play, over the cockpit picture
-7. Source: clone command, issues, contributing, plan
+6. Install: three steps on Windows, checksum, Linux
+7. The airbase at dusk: download, source, issues, contributing, plan
 
 ## 4. New releases
 
@@ -47,3 +51,10 @@ not answer, the written link stays.
 4. Put that address in the repository's "About" box, the README and `packaging/*.metainfo.xml`.
 
 `just site` builds the same files into `target/site/` for a look on your own computer.
+
+## 6. The video
+
+`website/media/airshow.mp4` is part of the opening airshow, 30 pictures a second, without its song. To make it again, start
+the game without a sound device (`SDL_AUDIODRIVER=bogus`) with
+`--size 1920x1080 --render-scale 1 --tier high --sky dusk --no-vsync --record <folder>`, touch no key until it is over, then
+cut off the black bars and join the pictures with ffmpeg. The end fades into the start, so that it loops.

@@ -48,6 +48,7 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 | Font | Local Path | Author | Licence |
 |------|------------|--------|---------|
 | **B612** Regular and Bold, **B612 Mono** Regular | `data/fonts/src/B612*.ttf` | The B612 Project Authors (https://github.com/polarsys/b612) | [SIL OFL 1.1](../data/fonts/src/OFL-B612.txt) |
+| **Archivo** (website only) | `website/fonts/archivo.woff2` | The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) | [SIL OFL 1.1](../website/fonts/OFL-Archivo.txt) |
 
 `data/fonts/ui_sdf.png` and `ui_sdf.txt` are generated from these files by `sortie-tools bake-font`; the
 OFL allows embedding the fonts in software. The fonts are not renamed or modified.

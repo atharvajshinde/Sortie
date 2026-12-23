@@ -7,6 +7,17 @@
   split.addEventListener("input", move);
   move();
 
+  // The video starts here and not by itself, so that it respects "reduce motion".
+  const show = document.getElementById("show");
+  const motion = document.getElementById("motion");
+  const label = () => { motion.textContent = show.paused ? "Play video" : "Pause video"; };
+  show.addEventListener("play", label);
+  show.addEventListener("pause", label);
+  motion.addEventListener("click", () => { if (show.paused) show.play(); else show.pause(); });
+  motion.hidden = false;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) show.play().catch(label);
+  label();
+
   for (const button of all(".code button")) {
     button.addEventListener("click", async () => {
       const code = button.parentElement.querySelector("code");
@@ -36,12 +47,11 @@
     const linux = assets.filter((a) => /\.(AppImage|flatpak|deb|tar\.zst)$/.test(a.name));
     if (linux.length) {
       const list = document.createElement("ul");
-      list.className = "links";
+      list.className = "files";
       for (const file of linux) {
         const row = document.createElement("a");
         const size = document.createElement("span");
         row.href = file.browser_download_url;
-        size.className = "dim";
         size.textContent = `${Math.round(file.size / 1e6)} MB`;
         row.append(file.name, size);
         const item = document.createElement("li");

@@ -1001,6 +1001,6 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
   Hearing dulls and the heart beats as sight fades. From inside, the gun is a buzz in the airframe. All synthesised.
   `cargo run -p sortie-audio --example render_cockpit` writes a sample.
 
-- **D-480: The website is one static page in `website/`**, without a framework, tracker or outside font. It uses the pictures
-  in `docs/media` and the menu's colours and lettering. MIT is named first because it is the shorter licence; Apache-2.0
+- **D-480: The website is one static page in `website/`**, without a framework, tracker or outside font. The game
+  takes its pictures and video; the colours are those of the game's dusk, with Archivo (OFL) for lettering. MIT is named first because it is the shorter licence; Apache-2.0
   stays the alternative. See `docs/website-plan.md`.

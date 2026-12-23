@@ -3,9 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-target/site}"
-mkdir -p "$out/media" "$out/fonts"
-cp website/* "$out/"
-cp docs/media/*.jpg "$out/media/"
+mkdir -p "$out"
+cp -r website/* "$out/"
+cp docs/media/{hero,potato,high}_light.jpg "$out/media/"
 cp packaging/io.github.atharvajshinde.Sortie.svg "$out/icon.svg"
-cp data/fonts/src/B612-*.ttf data/fonts/src/OFL-B612.txt "$out/fonts/"
 echo "Website in $out"
