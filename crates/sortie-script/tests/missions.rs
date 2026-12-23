@@ -72,6 +72,7 @@ fn fly_toward(
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
@@ -122,6 +123,7 @@ fn fly_autopilot(
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
@@ -153,6 +155,7 @@ fn fly_landing(st: &AircraftState, terrain: &Terrain, leg: &mut LandingLeg) -> C
             canopy_open: false,
             tailhook_down: false,
             fbw_mode: FbwMode::Normal,
+            ..ControlInputs::default()
         };
     }
 
@@ -254,6 +257,7 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
