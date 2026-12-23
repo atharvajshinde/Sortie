@@ -1169,3 +1169,6 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   layer no ray can be left out.
 - **D-515: Lamps in the cockpit are drawn only when they change**, and strokes skip pixels out of their reach before the slow distance.
   Painting the lamp sheet caused the regular spikes: every fifth frame drew 45 lamps stroke by stroke.
+- **D-516: The fine cloud noise is read only where it can change the result.** It moves the density by a known amount at most, so
+  where the cloud is solid or empty either way it is left out. The picture stays the same. Working out the sunlight every second step
+  deep inside a cloud was tried too: it gained 1 ms of 31 and changes the picture, so it is not used.
