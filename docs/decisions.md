@@ -1145,3 +1145,5 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   nest, so they follow one another. About half the frames, chosen by a scrambled count, use one query for the whole
   frame instead, which shows what the many cost. The GPU total now includes the cockpit displays and shadow maps; it
   used to start after them, so older GPU numbers in the log are a little low. Potato's automatic resolution sees them too.
+- **D-511: The cockpit's solid parts are drawn first.** It has its own nearer depth range, but the order does not depend on that:
+  the depth test gives the same picture in any order for solid things. Glass stays last.

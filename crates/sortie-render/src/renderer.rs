@@ -591,7 +591,6 @@ impl Renderer {
         {
             clouds.prepare(&self.gl, &scene, self.wait_for_sky)?;
         }
-        self.profiler.sections.enter(Section::Terrain);
         let cloud_light = self.add_sky_effects(&mut scene);
         let scene = &scene;
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
@@ -620,8 +619,17 @@ impl Renderer {
             sky_cube: &self.sky_cube,
         };
 
-        // Draw opaque terrain, meshes, aircraft, and opaque cockpit BEFORE the sky
-        // so early-Z skips shading sky pixels covered by solid geometry.
+        // Solid things go nearest first, and the sky after them, so that the
+        // early depth test skips what the cockpit, then the ground, will hide.
+        self.profiler.sections.enter(Section::Cockpit);
+        if let Some(cp_inst) = &scene.cockpit
+            && let Some(cp_gpu) = &self.hero_cockpit
+        {
+            self.cockpit_pass
+                .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
+        }
+
+        self.profiler.sections.enter(Section::Terrain);
         if scene.show_terrain
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
@@ -676,14 +684,6 @@ impl Renderer {
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
                 &sunlight,
             )?;
-        }
-
-        self.profiler.sections.enter(Section::Cockpit);
-        if let Some(cp_inst) = &scene.cockpit
-            && let Some(cp_gpu) = &self.hero_cockpit
-        {
-            self.cockpit_pass
-                .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
         }
 
         self.profiler.sections.enter(Section::Sky);
