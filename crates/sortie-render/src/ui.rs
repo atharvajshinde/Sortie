@@ -518,13 +518,13 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
     let mut y = card.y + header_h;
     let mut rows = Vec::with_capacity(end - start);
     let mut tracks = Vec::new();
-    for i in start..end {
-        let r = Rect::new(card.x, y, card.w, heights[i]);
+    for (i, &height) in heights.iter().enumerate().take(end).skip(start) {
+        let r = Rect::new(card.x, y, card.w, height);
         if matches!(page.items[i], UiItem::Slider { .. }) {
             tracks.push((i, track_rect(&m, r)));
         }
         rows.push((i, r));
-        y += heights[i];
+        y += height;
     }
     let keys = Rect::new(card.x + pad, card.bottom() - keys_h, inner_w, keys_h);
     let help = Rect::new(card.x + pad, keys.y - help_h, inner_w, help_h);
