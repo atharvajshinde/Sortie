@@ -56,11 +56,12 @@ void main() {
     float self_shadow = mix(0.60, 1.0, h) * mix(0.75, 1.0, dens);
     float mu = max(dot(view_dir, u_sun_dir), 0.0);
     float mu2 = mu * mu;
-    float silver = mu2 * mu2 * mu2 * (1.0 - smoothstep(0.2, 0.8, dens)) * 1.2;
+    float mu8 = mu2 * mu2 * mu2 * mu2;
+    float silver = mu8 * mu8 * (1.0 - smoothstep(0.2, 0.8, dens)) * 0.45;
     vec3 light = u_sun_color * (wrap * self_shadow + silver)
         + u_sky_ambient * mix(0.55, 0.9, h)
         + u_ground_ambient * 0.3 * (1.0 - h);
-    light *= mix(u_gloom, 1.0, smoothstep(600.0, 3500.0, y - u_layer_m.x));
+    light *= mix(u_gloom, 1.0, smoothstep(250.0, 1500.0, y - u_layer_m.x));
     vec3 c = apply_aerial(light * 0.82, view_dir, dist);
     frag_color = vec4(encode_output(c).rgb, a);
 }

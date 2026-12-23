@@ -19,7 +19,7 @@ pub struct Date {
 
 impl Date {
     /// Days from 2000-01-01 to this date.
-    fn days_from_2000(self) -> i64 {
+    pub(crate) fn days_from_2000(self) -> i64 {
         // Counting years from March puts the leap day last.
         let (month, day) = (i64::from(self.month), i64::from(self.day));
         let year = i64::from(self.year) - i64::from(month <= 2);
@@ -106,7 +106,7 @@ pub fn sun_position(place: &Place, date: Date, time_s: f64) -> SunPosition {
 }
 
 /// How far the air lifts the sun at `elevation_rad`, for average air.
-fn refraction_rad(elevation_rad: f64) -> f64 {
+pub(crate) fn refraction_rad(elevation_rad: f64) -> f64 {
     let e = elevation_rad.to_degrees();
     let tan = elevation_rad.tan();
     let arcsec = if e > 85.0 {

@@ -178,7 +178,7 @@ void main() {
             vec3 light = u_sun_color * lit * (0.94 + 1.1 * silver)
                 + u_sky_ambient * mix(0.40, 0.80, hc) * gloom
                 + u_ground_ambient * 0.55 * (1.0 - hc);
-            light *= mix(u_gloom, 1.0, smoothstep(600.0, 3500.0, y));
+            light *= mix(u_gloom, 1.0, smoothstep(250.0, 1500.0, y));
             float step_trans = exp(-dens * EXTINCTION * ds);
             float a = trans * (1.0 - step_trans);
             sum += light * a;

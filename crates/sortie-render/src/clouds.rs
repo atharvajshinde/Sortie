@@ -83,6 +83,15 @@ impl Default for CloudWeather {
     }
 }
 
+/// Share of the daylight on the lower parts of the clouds as seen from
+/// `above_m` over their base. From over the deck of a storm one sees what the
+/// sun shines on, from below it what it does not.
+pub(crate) fn light_among(weather: Weather, above_m: f64) -> f32 {
+    let t = ((above_m - 100.0) / 420.0).clamp(0.0, 1.0) as f32;
+    let below = weather.light_below();
+    below + (1.0 - below) * t * t * (3.0 - 2.0 * t)
+}
+
 /// What dims the sun on the ground.
 #[derive(Debug, Clone, Copy)]
 pub struct GroundShade<'a> {
@@ -720,7 +729,8 @@ impl CloudLayer {
         p.set_vec2(&self.u_layer_m, layer_m);
         let here = self.sunlight(scene, Vec3::ZERO);
         p.set_f32(&self.u_near_sun, here);
-        p.set_f32(&self.u_gloom, scene.clouds.weather.light_below());
+        let above_m = scene.camera_pos_m.y - f64::from(layer_m[0]);
+        p.set_f32(&self.u_gloom, light_among(scene.clouds.weather, above_m));
         self.atlas.bind(0)?;
         p.set_i32(&self.u_puffs, 0);
         gl.set_blend(BlendMode::Alpha);

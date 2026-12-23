@@ -14,6 +14,7 @@ use sortie_gl::{
 use sortie_terrain::Heightfield;
 
 use crate::atmosphere::AtmosphereUniforms;
+use crate::clouds::light_among;
 use crate::scene::Scene;
 use crate::shaders;
 
@@ -350,7 +351,8 @@ impl CloudVolume {
         let (o, side) = self.map;
         p.set_vec3(&self.u_map, [o.x as f32, o.y as f32, side as f32]);
         p.set_vec2(&self.u_layer_m, layer_m);
-        p.set_f32(&self.u_gloom, scene.clouds.weather.light_below());
+        let above_m = scene.camera_pos_m.y - f64::from(layer_m[0]);
+        p.set_f32(&self.u_gloom, light_among(scene.clouds.weather, above_m));
         self.tops_tex.bind(0)?;
         self.noise.bind(1)?;
         p.set_i32(&self.u_tops, 0);

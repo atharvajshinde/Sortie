@@ -8,6 +8,7 @@
 pub mod clouds;
 pub mod frame_stats;
 pub mod logging;
+pub mod night;
 pub mod paths;
 pub mod rng;
 pub mod sky_state;

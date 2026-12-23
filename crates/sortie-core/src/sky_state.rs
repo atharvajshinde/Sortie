@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::night::NightSky;
 use crate::sun::{DAY_S, Date, Place, SunPosition, sun_position};
 
 /// The sky used where nothing names one.
@@ -315,6 +316,11 @@ impl SkyClock {
     /// Sun position `elapsed_s` seconds into the flight.
     pub fn sun(&self, elapsed_s: f64) -> SunPosition {
         sun_position(&self.place, self.date, self.start_s + elapsed_s)
+    }
+
+    /// Stars and moon `elapsed_s` seconds into the flight.
+    pub fn night(&self, elapsed_s: f64) -> NightSky {
+        NightSky::at(&self.place, self.date, self.start_s + elapsed_s)
     }
 
     /// Local standard time `elapsed_s` seconds into the flight, in seconds
