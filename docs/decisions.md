@@ -1244,8 +1244,9 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
 - **D-621: No shadow is baked under a moving part.** While the shadows are baked, levers stand 45 mm and covers 60 mm clear of
   the panel. The game's own shadow map still shades them where they stand. Covers are hollow, with a bat switch
   underneath, and the inside is baked as when it is open.
-- **D-622: At rest the cockpit differs from before where the first stop asks for it.** Battery, generator, starter and exterior
-  lights are off, the parking brake is off, `master_arm` is safe, and knobs with a free range stand at their lowest. Switches
+- **D-622: The first stop is the position in a parked, cold jet**, as the session that reads the list asked, and the cockpit
+  at rest differs from before where that asks for it. Battery, generator, starter and exterior
+  lights are off, the parking brake is set, `master_arm` is safe, and knobs with a free range stand at their lowest. Switches
   without a function keep the position they had. All stops and travels (24° either side of the middle for a bat switch, 270°
   for a knob, 2 mm for most buttons and 0.3 mm for a touch key) are estimates.
 - **D-623: Where a jet has no such switch, it takes the closest physical place**, and the comment in its file says so. The names

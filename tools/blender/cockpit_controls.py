@@ -22,14 +22,14 @@ BAT_DEG = 24.0
 KNOB_DEG = 270.0
 
 # Stops of the simulated switches, as (name, 1 up, 0 middle or -1 down). The
-# first is how the model is exported.
+# first is that of a parked, cold jet, and how the model is exported.
 OFF_ON = (("off", -1), ("on", 1))
 STOPS = {
     "battery": OFF_ON,
     "generator": OFF_ON,
     "starter": (("off", -1), ("start", 1)),
     "starter_2": (("off", -1), ("start", 1)),
-    "parking_brake": (("off", -1), ("set", 1)),
+    "parking_brake": (("set", 1), ("off", -1)),
     "hook": (("up", 1), ("down", -1)),
     "canopy_switch": (("close", -1), ("open", 1)),
     "master_arm": (("safe", -1), ("arm", 1)),
@@ -54,7 +54,8 @@ HEADER = """\
 // axis         Unit vector in the node's own frame. Turn about it by the right-hand
 //              rule, or push a Button along it.
 // stops        (name, value), in radians, or in metres for a Button. Values count
-//              from the pose in the model, which is the first stop (value 0).
+//              from the pose in the model, which is the first stop (value 0): the
+//              position in a parked, cold jet.
 //              `gear_handle` alone stands midway in the model.
 // spring_back  Returns to the first stop when let go.
 // guard        Id of the cover that must be open first.

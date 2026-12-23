@@ -848,7 +848,7 @@ def gear_lever(c: Cockpit, p: Panel) -> None:
     c.b.pivots["gear_handle"] = m
     # Its throw is `GEAR_LEVER_DEG` in the renderer.
     throw = math.radians(21.0)
-    c.controls.add("gear_handle", "Landing gear handle", "Lever", ctl.RIGHT, [("up", -throw), ("down", throw)], 0.022)
+    c.controls.add("gear_handle", "Landing gear handle", "Lever", ctl.RIGHT, [("down", throw), ("up", -throw)], 0.022)
     b = c.b
     b.add(tube([(0, 0, 20), (0, 0, 72)], 3.6, c.seg(10, 6), "metal"), m, "gear_handle", "panel")
     wheel = lathe([(0, -9), (12, -9), (16, -6), (17, 0), (16, 6), (12, 9), (0, 9)] if c.high else [(0, -9), (15, -8), (17, 0), (15, 8), (0, 9)],
