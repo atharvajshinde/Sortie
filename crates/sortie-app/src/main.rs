@@ -18,6 +18,7 @@ mod crash;
 mod drawn;
 mod effects_sim;
 mod film;
+mod flexing;
 mod game;
 mod hangar;
 mod input;

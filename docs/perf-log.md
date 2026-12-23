@@ -768,3 +768,19 @@ Runs marked * shared the computer with other work and differ by up to 0.7 ms, so
 - In these two views High is, with none of them,
   already over its 2.0 ms for a chase view: 2.2 ms in broken cloud and 4.5 ms just above overcast.
 - Not measured: a contrail or a flash filling the view, llvmpipe and the Iris Xe. This computer has neither of the last two set up.
+- After the later change to uneven cloud bases (D-484), a free camera 3,000 m above a storm cost 3.8 to 5.4 ms, which is over the
+  limit, and one inside it 1.6 to 1.9 ms. Measured while the shader still changed; the final version is not measured.
+
+## Airframe flex (2026-12-23)
+
+Windows 11, GeForce RTX 4050 Laptop, 1280x720, 500 frames, release build, median GPU time of three alternating runs each:
+
+| Quality | Scene | Before | After |
+|---|---|---|---|
+| Potato | aircraft-formation | 0.098 ms | 0.097 ms |
+| Potato | aircraft-cockpit | 0.196 ms | 0.199 ms |
+| High | aircraft-formation | 1.273 ms | 1.279 ms |
+| High | aircraft-cockpit | 1.164 ms | 1.146 ms |
+
+- The cost is smaller than the scatter between runs (up to 0.2 ms). No draw or triangle is added.
+- Not measured on llvmpipe or the Iris Xe: this computer has neither set up.

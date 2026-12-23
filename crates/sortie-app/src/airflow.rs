@@ -139,11 +139,12 @@ impl Source {
     const ALL: [Self; 2] = [Self::LeftTip, Self::RightTip];
 
     /// Place on the jet in glTF axes (`+X` left, `+Z` nose), metres.
-    fn place(self, half_span_m: f32) -> Vec3 {
+    /// `rise_m` is how far the left and right tip are bent up.
+    fn place(self, half_span_m: f32, rise_m: [f32; 2]) -> Vec3 {
         let k = half_span_m / REFERENCE_HALF_SPAN_M;
         match self {
-            Self::LeftTip => Vec3::new(half_span_m, -0.05, -2.3 * k),
-            Self::RightTip => Vec3::new(-half_span_m, -0.05, -2.3 * k),
+            Self::LeftTip => Vec3::new(half_span_m, rise_m[0] - 0.05, -2.3 * k),
+            Self::RightTip => Vec3::new(-half_span_m, rise_m[1] - 0.05, -2.3 * k),
         }
     }
 
@@ -205,6 +206,9 @@ pub struct Airflow {
     pub climate: Climate,
     trails: HashMap<(u32, Source), Trail>,
     time_s: f32,
+    /// How far the left and right wingtips are bent up, per aircraft id,
+    /// metres; their vortices start there.
+    pub tip_rise_m: HashMap<u32, [f32; 2]>,
     /// How far the wind has carried the dust, metres.
     drift_m: DVec3,
 }
@@ -221,6 +225,7 @@ impl Default for Airflow {
                 cloud_base_m: 3_500.0,
             },
             trails: HashMap::new(),
+            tip_rise_m: HashMap::new(),
             time_s: 0.0,
             drift_m: DVec3::ZERO,
         }
@@ -248,6 +253,10 @@ impl Airflow {
         } else {
             Condensation::vivid(ac)
         }
+    }
+
+    fn rise_of(&self, id: u32) -> [f32; 2] {
+        self.tip_rise_m.get(&id).copied().unwrap_or_default()
     }
 
     pub fn clear(&mut self) {
@@ -281,7 +290,7 @@ impl Airflow {
                 if strength <= 0.0 && !self.trails.contains_key(&key) {
                     continue;
                 }
-                let pos_m = on_jet(&drawn, source.place(half_span_m));
+                let pos_m = on_jet(&drawn, source.place(half_span_m, self.rise_of(ac.id)));
                 let t = self.trails.entry(key).or_insert_with(Trail::ready);
                 // A jet that was put elsewhere leaves no line across the sky.
                 if let Some(last) = t.points.back()
@@ -323,7 +332,7 @@ impl Airflow {
             let vapor = self.condensation(ac);
             for source in Source::ALL {
                 if let Some(t) = self.trails.get(&(ac.id, source)) {
-                    let at = on_jet(&drawn, source.place(half_span_m));
+                    let at = on_jet(&drawn, source.place(half_span_m, self.rise_of(ac.id)));
                     let now = vapor.tip;
                     self.lay_ribbon_turbulence(source, eye, mesh);
                     ribbon(source, t, Some((at, now)), eye, mesh);

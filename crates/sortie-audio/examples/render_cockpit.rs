@@ -7,21 +7,50 @@
 
 use std::io::Write;
 
-use sortie_audio::{AudioFrameInput, AudioLevels, FighterMixer, PilotControls};
+use sortie_audio::{AudioFrameInput, AudioLevels, FighterMixer, FrameControls, PilotControls};
 
 const RATE: u32 = 44_100;
 const FPS: usize = 60;
 
 /// Name, seconds, G, seconds for one breath, its loudest flow, and faintness.
-const PARTS: [(&str, usize, f32, f32, f32, f32); 7] = [
+const PARTS: [(&str, usize, f32, f32, f32, f32); 9] = [
     ("cruise", 10, 1.0, 3.7, 0.2, 0.0),
     ("head right", 5, 1.0, 3.7, 0.2, 0.0),
     ("missile near", 8, 1.0, 1.9, 0.5, 0.0),
     ("hard turn", 10, 7.0, 3.0, 1.0, 0.1),
+    ("rolling left", 5, 2.0, 1.9, 0.5, 0.0),
+    ("buffet", 6, 4.0, 1.9, 0.5, 0.0),
     ("greying out", 8, 8.5, 3.0, 1.0, 0.8),
     ("gun", 4, 1.0, 1.6, 0.8, 0.0),
     ("missile away", 5, 1.0, 1.6, 0.8, 0.0),
 ];
+
+/// The airframe `t` seconds into a part, as the flight model gives it.
+fn frame(name: &str, t: f32) -> FrameControls {
+    let since = |s: f32| (-s.max(0.0) * 1.8).exp();
+    match name {
+        // Pulled for a second; then the wings ring out and the load stays.
+        "hard turn" => FrameControls {
+            work: [0.10 + 0.6 * since(t - 1.0); 2],
+            groan: [if t < 1.2 { 0.8 } else { 0.0 }; 2],
+            rattle: 0.1,
+        },
+        // The start and the stop of a roll.
+        "rolling left" => {
+            let blow = 0.7 * since(t) + if t > 2.5 { 0.7 * since(t - 2.5) } else { 0.0 };
+            FrameControls {
+                work: [0.5 * blow, blow],
+                ..FrameControls::default()
+            }
+        }
+        "buffet" => FrameControls {
+            work: [0.6; 2],
+            groan: [0.1; 2],
+            rattle: 0.9,
+        },
+        _ => FrameControls::default(),
+    }
+}
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -57,6 +86,7 @@ fn main() -> std::io::Result<()> {
                     firing_gun: name == "gun" && (0.5..2.5).contains(&t),
                     trigger_missile: name == "missile away" && k == FPS,
                     head_yaw_rad: if name == "head right" { 1.4 } else { 0.0 },
+                    frame: frame(name, t),
                     pilot: PilotControls {
                         airflow,
                         strain: f32::from(u8::from(straining)),

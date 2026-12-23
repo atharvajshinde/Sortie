@@ -1,6 +1,7 @@
 //! `cockpit-views`: a 3D cockpit seen in seven head directions.
 
 use glam::{Quat, Vec3};
+use sortie_render::aircraft::CockpitWorking;
 use sortie_render::avionics::{
     AvionicsState, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, ThreatLevel,
     WarningLamps,
@@ -33,18 +34,20 @@ struct Pose {
     /// Eyes from the design eye point, metres.
     head_m: Vec3,
     g_effect: f32,
+    working: CockpitWorking,
 }
 
 /// The body thrown about, left hand to the gear lever, trigger, looks over each
 /// shoulder, G.
 fn poses() -> Vec<Pose> {
     let base = Pose {
-        name: "",
+        name: "screws_rest",
         yaw_deg: -22.0,
         pitch_deg: -40.0,
         pilot: PilotPose::default(),
         head_m: Vec3::ZERO,
         g_effect: 0.0,
+        working: CockpitWorking::default(),
     };
     let reach = |name, reach| Pose {
         name,
@@ -127,6 +130,16 @@ fn poses() -> Vec<Pose> {
         g("grey_out", 0.5),
         g("blackout", 0.85),
         g("red_out", -0.6),
+        Pose {
+            name: "screws_pushed",
+            working: CockpitWorking {
+                push: Vec3::new(0.3, -0.95, 0.0),
+                chatter: 1.0,
+                time_s: 1.0,
+            },
+            ..base
+        },
+        base,
     ]
 }
 
@@ -179,6 +192,7 @@ pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
                 cockpit.pilot = Some(p.pilot);
                 cockpit.head_offset_m = p.head_m;
                 cockpit.g_effect = p.g_effect;
+                cockpit.working = p.working;
                 frame.view.camera = head_camera(cockpit.rotation, p.yaw_deg, p.pitch_deg);
             }
             let image = harness.render_frame(scene, a.tier, &frame)?;

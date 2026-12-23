@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
-use sortie_audio::{AudioFrameInput, PilotControls, SeekerAudioMode};
+use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -53,6 +53,7 @@ use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::drawn::Blend;
 use crate::effects_sim::{CombatEffects, Surface};
 use crate::film::{Film, Projector, Tick};
+use crate::flexing::Flexing;
 use crate::input::apply_flight_axes;
 use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
@@ -97,6 +98,8 @@ pub struct FlightSession {
     /// Shaking of the view with the jet, and what of it is heard.
     tremor: Tremor,
     shaking: Heard,
+    /// The camera flies along with the player's jet.
+    rides: bool,
     /// Loudness of a sonic boom in this frame, `0..=1`.
     boom: f32,
     /// The player's jet flies ahead of its own sound towards the camera.
@@ -142,6 +145,8 @@ pub struct FlightSession {
     sun_rate: f64,
     /// Rolling wheels per aircraft id, for drawing only.
     wheels: HashMap<u32, WheelRoll>,
+    /// Bending of the jets, per aircraft id, for drawing and sound only.
+    flexing: HashMap<u32, Flexing>,
     /// Where the pilots of the other jets look, per aircraft id.
     glances: HashMap<u32, Glance>,
     /// Grey-out, blackout and red-out are drawn.
@@ -235,6 +240,7 @@ impl FlightSession {
             ears: Ears::default(),
             tremor: Tremor::default(),
             shaking: Heard::default(),
+            rides: true,
             boom: 0.0,
             outruns_sound: false,
             rush: 0.0,
@@ -254,6 +260,7 @@ impl FlightSession {
             sky_elapsed_s: 0.0,
             sun_rate: 1.0,
             wheels: HashMap::new(),
+            flexing: HashMap::new(),
             glances: HashMap::new(),
             g_vision: true,
             show_body: true,
@@ -622,6 +629,7 @@ impl FlightSession {
         self.master_arm = true;
         self.effects.clear();
         self.air.clear();
+        self.flexing.clear();
         self.ears.clear();
         self.mission_eval_accum_s = 0.0;
         let _ = rt.evaluate(&mut self.world)?;
@@ -673,6 +681,7 @@ impl FlightSession {
         self.locked_target_id = None;
         self.effects.clear();
         self.air.clear();
+        self.flexing.clear();
         self.ears.clear();
         self.gun_trace.clear();
         self.last_climb_mps = None;
@@ -743,6 +752,11 @@ impl FlightSession {
             touchdown: self.shaking.touchdown,
             engine_faded: self.engine_way.0,
             engine_shift: self.engine_way.1,
+            frame: if self.rides && player.is_alive() {
+                self.flex_of(player.id, |f| f.heard(self.shaking.wheels))
+            } else {
+                FrameControls::default()
+            },
             boom_far: self.air.realistic && self.boom < FAR_BOOM,
             pilot: if player.is_alive() {
                 self.body.sounds(st.pilot_g_effect as f32)
@@ -752,6 +766,11 @@ impl FlightSession {
             head_yaw_rad: self.camera.head.yaw_rad(),
             thunder: self.thunder_now,
         }
+    }
+
+    /// Something about the bending of jet `id`; nothing if it is new.
+    fn flex_of<T: Default>(&self, id: u32, what: impl Fn(&Flexing) -> T) -> T {
+        self.flexing.get(&id).map(what).unwrap_or_default()
     }
 
     /// True if a round of the player's struck a jet or a target this frame.
@@ -776,6 +795,7 @@ impl FlightSession {
         self.inputs.throttle = 1.0;
         self.effects.clear();
         self.air.clear();
+        self.flexing.clear();
         self.ears.clear();
         // Inputs alone no longer tell this flight.
         self.film = None;
@@ -798,6 +818,7 @@ impl FlightSession {
         self.locked_target_id = None;
         self.effects.clear();
         self.air.clear();
+        self.flexing.clear();
         self.ears.clear();
         self.snap_camera();
     }
@@ -818,6 +839,7 @@ impl FlightSession {
         self.locked_target_id = None;
         self.effects.clear();
         self.air.clear();
+        self.flexing.clear();
         self.ears.clear();
         self.snap_camera();
     }
@@ -1027,6 +1049,15 @@ impl FlightSession {
             Blend::from_remainder(self.accumulator_s),
             clamped_dt as f32,
         );
+        for ac in &self.world.aircraft {
+            let flex = self
+                .flexing
+                .entry(ac.id)
+                .or_insert_with(|| Flexing::new(ac.id));
+            let buffet = scan::buffet(&ac.state);
+            flex.step(&ac.state, &ac.airframe.spec, buffet, clamped_dt as f32);
+            self.air.tip_rise_m.insert(ac.id, flex.shape().wing_m);
+        }
         let own_at = self.world.player().state.pos_ned_m;
         let wind = frames::ned_to_render_vec(self.world.known_wind(own_at, &ground));
         self.air.update(
@@ -1335,6 +1366,7 @@ impl FlightSession {
             CameraMode::Flyby => (pose.pos_m, false),
             CameraMode::Cockpit | CameraMode::Padlock | CameraMode::Chase => (pose.pos_m, true),
         };
+        self.rides = rides;
         // Whoever flies along never hears their own boom: the cone stays behind.
         let realistic = self.air.realistic;
         let mute = |a: &CombatAircraft| realistic && rides && a.is_player;
@@ -1771,6 +1803,7 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
+                anim.flex = self.flex_of(ac.id, Flexing::shape);
                 let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
                 (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);
                 if ac.is_player {
@@ -1882,6 +1915,7 @@ impl FlightSession {
                     pilot: self
                         .show_body
                         .then(|| self.body.pose(0.4 + 0.6 * self.camera.head.feel.shake)),
+                    working: self.flex_of(player.id, |f| f.cockpit(self.shaking.wheels)),
                 }),
                 hud: None,
                 effects,
@@ -2217,6 +2251,49 @@ mod tests {
             assert!((w[1].tilt_rad - w[0].tilt_rad).abs() < 5e-4, "{w:?}");
             assert!(w[1].push_m.distance(w[0].push_m) < 5e-4, "{w:?}");
         }
+    }
+
+    #[test]
+    fn wings_bend_and_metal_clinks_in_a_hard_turn_only() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            false,
+            CameraMode::Cockpit,
+        );
+        let level = s.inputs;
+        let mut fly = |hold: ControlInputs, seconds: f64| {
+            let (mut work, mut groan, mut rise) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for _ in 0..(seconds * 60.0) as u32 {
+                ride(&mut s, &terrain, 1.0 / 60.0 + 1e-9, hold);
+                let heard = s.audio_frame(false).frame;
+                work = work.max(heard.work[0]);
+                groan = groan.max(heard.groan[0]);
+                rise = rise.max(s.flex_of(s.world.player().id, Flexing::shape).wing_m[0]);
+            }
+            eprintln!("work {work:.2}, groan {groan:.2}, tip {rise:.3} m");
+            (work, groan, rise)
+        };
+        fly(level, 2.0);
+        let calm = fly(level, 3.0);
+        let turn = fly(
+            ControlInputs {
+                pitch: 1.0,
+                throttle: 1.0,
+                ..level
+            },
+            2.0,
+        );
+        let roll = fly(ControlInputs { roll: 1.0, ..level }, 0.6);
+        assert!(calm.0 < 0.05 && calm.1 == 0.0 && calm.2 < 0.03, "{calm:?}");
+        assert!(turn.0 > 0.2 && turn.1 > 0.2 && turn.2 > 0.10, "{turn:?}");
+        assert!(roll.0 > 0.1, "{roll:?}");
     }
 
     /// Largest difference between how far the jet moves in a frame and

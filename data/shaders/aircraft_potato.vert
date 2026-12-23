@@ -27,12 +27,20 @@ out float v_haze_trans;
 
 void main() {
 #if defined(BONES) || defined(SKINNED)
-    vec4 rel = u_model * vec4(bone_point(a_position), 1.0);
-    vec3 n = normalize(u_normal_matrix * bone_dir(a_normal));
+    vec3 p = bone_point(a_position);
+    vec3 n = bone_dir(a_normal);
 #else
-    vec4 rel = u_model * vec4(a_position, 1.0);
-    vec3 n = normalize(u_normal_matrix * a_normal);
+    vec3 p = a_position;
+    vec3 n = a_normal;
 #endif
+#ifdef BONES
+    flex(p, n);
+#endif
+#ifdef LOOSE
+    p += loose_shift();
+#endif
+    vec4 rel = u_model * vec4(p, 1.0);
+    n = normalize(u_normal_matrix * n);
     float dist = max(length(rel.xyz), 1e-4);
     vec3 view_dir = rel.xyz / dist;
     vec3 to_eye = -view_dir;

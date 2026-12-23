@@ -154,11 +154,9 @@ fn felt_g(st: &AircraftState, seat_m: Vec3) -> Vec3 {
         .as_vec3()
 }
 
-/// What the jet does to the pilot, who sits at `seat_m` from the centre of
-/// gravity in cockpit space. `touchdown_mps` is the descent rate if the wheels
-/// touched since the last frame.
-pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
-    // Buffet starts near 15 degrees and grows evenly with the angle (NASA
+/// Buffet, `0` smooth to `1` at the stall.
+pub fn buffet(st: &AircraftState) -> f32 {
+    // It starts near 15 degrees and grows evenly with the angle (NASA
     // TP-1538, appendix C); more air makes it stronger. Full strength at the
     // 25 degree limit is estimated.
     let deep = ((st.alpha_rad.to_degrees() - 15.0) / 10.0).clamp(0.0, 1.0);
@@ -166,6 +164,13 @@ pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
     let flying = if st.gear.weight_on_wheels { 0.0 } else { 1.0 };
     // Shocks wander over the wings just below Mach 1 (strength estimated).
     let shocks = 0.35 * (1.0 - (st.mach - 0.98).abs() / 0.05).max(0.0);
+    ((deep * air).max(shocks) * flying) as f32
+}
+
+/// What the jet does to the pilot, who sits at `seat_m` from the centre of
+/// gravity in cockpit space. `touchdown_mps` is the descent rate if the wheels
+/// touched since the last frame.
+pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
     Motion {
         felt_g: felt_g(st, seat_m),
         agl_m: st.agl_m as f32,
@@ -173,7 +178,7 @@ pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
         released: false,
         bank_rad: st.euler_rad().2 as f32,
         roll_rate_rad_s: st.omega_body_rad_s.x as f32,
-        buffet: ((deep * air).max(shocks) * flying) as f32,
+        buffet: buffet(st),
         touchdown_mps: touchdown_mps as f32,
     }
 }

@@ -7,6 +7,8 @@ uniform mat4 u_model; // model -> camera-relative metres
 void main() {
 #ifdef BONES
     vec3 p = bone_point(a_position);
+    vec3 n = vec3(0.0);
+    flex(p, n);
 #else
     vec3 p = a_position;
 #endif

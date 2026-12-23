@@ -83,6 +83,8 @@ pub const DAZZLE_FRAG: &str = include_str!("../../../data/shaders/dazzle.frag");
 pub const BONES_VERT: &str = include_str!("../../../data/shaders/bones.vert");
 /// Skin prepended to the cockpit's vertex shaders for the pilot's body.
 pub const PILOT_VERT: &str = include_str!("../../../data/shaders/pilot.vert");
+/// Loose screw heads, prepended to the cockpit's own vertex shaders.
+pub const LOOSE_VERT: &str = include_str!("../../../data/shaders/loose.vert");
 /// Blended canopy glass of hinged external aircraft.
 pub const AIRCRAFT_GLASS_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),

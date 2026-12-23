@@ -19,13 +19,14 @@ use sortie_gl::{
 };
 
 use crate::aircraft::{
-    AIRCRAFT_ATTRIBUTES, CockpitControls, CockpitInstance, GpuPrimitive, PotatoProgram,
+    CockpitControls, CockpitInstance, CockpitWorking, GpuPrimitive, PotatoProgram,
     upload_model_images, upload_primitive,
 };
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cockpit_dials::instrument_rotation;
 use crate::cockpit_displays::CockpitDisplays;
 use crate::cockpit_glass::{CockpitProbe, PROBE_EYE_M, PROBE_SPAN, probe_projection, wear_texture};
+use crate::fasteners;
 use crate::pilot_body::{Controls, PilotBody, PilotPose, rows};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
@@ -54,6 +55,21 @@ const PANEL_SUN_SHARE: f32 = 0.2;
 const GEAR_LEVER_DEG: f32 = 21.0;
 /// Knob of the gear lever from its hinge, in the lever's own axes.
 const GEAR_KNOB_M: Vec3 = Vec3::new(0.0, 0.085, 0.0);
+
+/// Attributes of the cockpit's own parts; `a_loose` marks screw heads.
+const PART_ATTRIBUTES: &[(u32, &str)] = &[
+    (0, "a_position"),
+    (1, "a_normal"),
+    (2, "a_uv"),
+    (3, "a_loose"),
+];
+
+/// ESTIMATED, made to be seen: how far the loosest screw slides at the jet's
+/// limit load and rattles, and how far the canopy frame gives, metres.
+const SCREW_SLACK_M: f32 = 0.0022;
+const SCREW_CHATTER_M: f32 = 0.0012;
+const CANOPY_GIVES_M: Vec3 = Vec3::new(0.009, 0.006, 0.003);
+const CANOPY_CHATTER_M: f32 = 0.0012;
 
 /// Node of the canopy's clear bubble.
 const CANOPY_GLASS: &str = "canopy_glass";
@@ -113,9 +129,15 @@ impl CockpitGpu {
                 .parent
                 .map_or(Mat4::IDENTITY, |p| model.rest_world_matrix(p));
             for prim in &node.primitives {
+                let tags = if matches!(node.name.as_str(), "cockpit_tub" | "canopy") {
+                    fasteners::tag(&prim.vertices, &prim.indices)
+                } else {
+                    Vec::new()
+                };
                 let gpu = upload_primitive(
                     gl,
                     &prim.vertices,
+                    &tags,
                     &prim.indices,
                     prim.material,
                     &node.name,
@@ -269,10 +291,15 @@ impl CockpitGpu {
             .or_else(|| instrument_rotation(&prim.node_name, &inst.hud, &inst.avionics));
         match rotation {
             Some(r) => {
+                let gives = if prim.node_name.starts_with("canopy") {
+                    canopy_shift(&inst.working)
+                } else {
+                    Vec3::ZERO
+                };
                 let local = Mat4::from_scale_rotation_translation(
                     prim.local_s,
                     prim.local_r * r,
-                    prim.local_t,
+                    prim.local_t + gives,
                 );
                 prim.parent_rest * local
             }
@@ -292,6 +319,17 @@ impl CockpitGpu {
             canopy: prim.node_name == CANOPY_GLASS,
         }
     }
+}
+
+/// How far the canopy gives way on its rails, metres.
+fn canopy_shift(w: &CockpitWorking) -> Vec3 {
+    let shiver = Vec3::new(
+        (w.time_s * 143.0).sin(),
+        (w.time_s * 119.0 + 1.0).sin(),
+        0.0,
+    );
+    CANOPY_GIVES_M * w.push.clamp(Vec3::NEG_ONE, Vec3::ONE)
+        + shiver * (CANOPY_CHATTER_M * w.chatter)
 }
 
 /// One draw call of the cockpit or the body in it.
@@ -468,6 +506,8 @@ struct Programs {
     u_panel_light: Option<[Uniform; 2]>,
     /// Joint matrices of the three, in the same order.
     u_bones: [Uniform; 3],
+    /// Slack and clock of the loose screws, for both paths; the body has none.
+    u_loose: Option<[(Uniform, Uniform); 2]>,
 }
 
 impl std::fmt::Debug for Programs {
@@ -547,11 +587,15 @@ impl Programs {
             fragment_output: "frag_color",
         })?;
         let potato = PotatoProgram::with_prelude(gl, prelude, attributes)?;
-        let lit_by_panel = prelude.is_empty();
+        let lit_by_panel = prelude == shaders::LOOSE_VERT;
         Ok(Self {
             u_panel_light: lit_by_panel
                 .then(|| [&pbr.program, &potato.program].map(|p| p.uniform("u_panel_light"))),
             u_bones: [&pbr.program, &potato.program, &shadow].map(|p| p.uniform("u_bones")),
+            u_loose: lit_by_panel.then(|| {
+                [&pbr.program, &potato.program]
+                    .map(|p| (p.uniform("u_slack"), p.uniform("u_chatter_s")))
+            }),
             shadow_u_model: shadow.uniform("u_model"),
             shadow_u_light: shadow.uniform("u_light_view_proj"),
             pbr,
@@ -572,7 +616,7 @@ impl CockpitPass {
     /// Compiles the cockpit shaders.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
         Ok(Self {
-            parts: Programs::new(gl, "cockpit", "", AIRCRAFT_ATTRIBUTES)?,
+            parts: Programs::new(gl, "cockpit", shaders::LOOSE_VERT, PART_ATTRIBUTES)?,
             body: Programs::new(gl, "cockpit-pilot", shaders::PILOT_VERT, PILOT_ATTRIBUTES)?,
         })
     }
@@ -753,6 +797,15 @@ impl CockpitPass {
     }
 }
 
+/// Sets how far the screws slide and rattle.
+fn set_loose(program: &Program, (slack, clock): &(Uniform, Uniform), w: &CockpitWorking) {
+    let push = w.push.clamp_length_max(1.0) * SCREW_SLACK_M;
+    let chatter = w.chatter.clamp(0.0, 1.0) * SCREW_CHATTER_M;
+    program.set_vec4(slack, push.extend(chatter).to_array());
+    // Wrapped so that the waves keep their precision.
+    program.set_f32(clock, w.time_s.rem_euclid(64.0));
+}
+
 impl Programs {
     /// Binds the program of the tier with the light and camera of the frame.
     fn begin(
@@ -773,6 +826,9 @@ impl Programs {
             if let Some([_, u]) = &self.u_panel_light {
                 p.program.set_f32(u, panel_light(light.palette));
             }
+            if let Some([_, u]) = &self.u_loose {
+                set_loose(&p.program, u, &inst.working);
+            }
             p.atmo
                 .apply(&p.program, light.view, light.palette, light.ground_linear);
             return Ok(());
@@ -784,6 +840,9 @@ impl Programs {
             .apply(&p.program, light.view, light.palette, light.ground_linear);
         if let Some([u, _]) = &self.u_panel_light {
             p.program.set_f32(u, panel_light(light.palette));
+        }
+        if let Some([u, _]) = &self.u_loose {
+            set_loose(&p.program, u, &inst.working);
         }
         light.sky_cube.bind(UNIT_SKY)?;
         if let Some(shadow) = &cockpit.shadow {
