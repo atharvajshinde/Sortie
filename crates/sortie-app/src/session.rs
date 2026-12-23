@@ -48,6 +48,7 @@ use crate::drawn::Blend;
 use crate::effects_sim::CombatEffects;
 use crate::film::{Film, Projector, Tick};
 use crate::input::apply_flight_axes;
+use crate::pilot::Motion;
 use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
@@ -1157,8 +1158,13 @@ impl FlightSession {
             .steering
             .view_to()
             .map(|v| frames::ned_to_render_vec(v).as_vec3());
-        self.camera
-            .look(&sight, &scan::motion(&p_state, touchdown_mps), dt_s);
+        let motion = Motion {
+            firing: self.frame_events.player_gun_fired,
+            released: self.frame_events.player_missile_launched
+                || self.frame_events.player_bomb_dropped,
+            ..scan::motion(&p_state, touchdown_mps)
+        };
+        self.camera.look(&sight, &motion, dt_s);
         let pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,

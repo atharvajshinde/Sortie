@@ -147,7 +147,11 @@ pub fn motion(st: &AircraftState, touchdown_mps: f64) -> Motion {
     let flying = if st.gear.weight_on_wheels { 0.0 } else { 1.0 };
     Motion {
         nz_g: st.nz_g as f32,
+        ny_g: st.ny_g as f32,
         accel_mps2: 0.0,
+        agl_m: st.agl_m as f32,
+        firing: false,
+        released: false,
         bank_rad: st.euler_rad().2 as f32,
         roll_rate_rad_s: st.omega_body_rad_s.x as f32,
         buffet: (deep * air * flying) as f32,

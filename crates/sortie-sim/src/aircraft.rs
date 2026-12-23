@@ -212,6 +212,8 @@ pub struct AircraftState {
     pub tailhook_deploy: f64,
     /// Latest normal load factor `nz` in G (`+1.0` = level 1 G flight).
     pub nz_g: f64,
+    /// Latest sideways load factor in G, `+` to the right.
+    pub ny_g: f64,
     /// Latest angle of attack in radians.
     pub alpha_rad: f64,
     /// Latest sideslip angle in radians.
@@ -264,6 +266,7 @@ impl AircraftState {
             canopy_open: 0.0,
             tailhook_deploy: 0.0,
             nz_g: 1.0,
+            ny_g: 0.0,
             alpha_rad: 0.0,
             beta_rad: 0.0,
             mach: atmo.mach(tas_mps),
@@ -316,6 +319,7 @@ impl AircraftState {
             canopy_open: 0.0,
             tailhook_deploy: 0.0,
             nz_g: 1.0,
+            ny_g: 0.0,
             alpha_rad: 0.0,
             beta_rad: 0.0,
             mach: 0.0,
@@ -547,6 +551,7 @@ pub fn step_aircraft<F>(
         aero_out.force_body_n + thrust_body + gear_out.force_body_n + stores_drag_body;
     // Normal load factor nz: upward specific force along body -Z, in multiples of g.
     state.nz_g = -force_nongrav_body.z / (mass * GRAVITY_MPS2);
+    state.ny_g = force_nongrav_body.y / (mass * GRAVITY_MPS2);
 
     // Linear acceleration in NED (semi-implicit Euler: velocity first, then position).
     let acc_ned = (state.att * force_nongrav_body) / mass + DVec3::new(0.0, 0.0, GRAVITY_MPS2);
