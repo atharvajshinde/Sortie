@@ -40,6 +40,8 @@
     const setup = assets.find((a) => a.name.endsWith("-windows-x86_64-setup.exe"));
     if (setup?.digest?.startsWith("sha256:")) {
       all("[data-setup]").forEach((a) => { a.href = setup.browser_download_url; });
+      // What the page calls newer than 0.2.0 is in every later release.
+      if (tag !== "v0.2.0") all("[data-next]").forEach((e) => e.remove());
       set("[data-version]", tag.replace(/^v/, ""));
       set("[data-size]", `${Math.round(setup.size / 1e6)} MB`);
       set("[data-hash]", setup.digest.slice(7));

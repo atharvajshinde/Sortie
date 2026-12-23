@@ -2,7 +2,7 @@
 
 One page where a visitor sees the game, understands that it is free software, and downloads the Windows installer.
 
-Status: 2026-12-23. Page built. Not deployed: GitHub Pages is not switched on yet (section 5).
+Status: 2026-12-23. Live at https://atharvajshinde.github.io/Sortie/.
 
 ## 1. What it must do
 
@@ -31,17 +31,18 @@ Status: 2026-12-23. Page built. Not deployed: GitHub Pages is not switched on ye
 
 1. Airshow video with the download and the source
 2. Licence: MIT cut out of the sky, and the grant from `LICENSE-MIT`
-3. Three jets, one wide picture each at dawn, evening and noon, with figures measured in the simulator
-4. The cockpit, and what there is to play
-5. Potato against High, with a slider
-6. Install: three steps on Windows, checksum, Linux
-7. The airbase at dusk: download, source, issues, contributing, plan
+3. Five jets, one wide picture each, with figures measured in the simulator
+4. Four of the liveries
+5. The cockpit, and what there is to play
+6. Potato against High, with a slider
+7. Install: three steps on Windows, checksum, Linux
+8. The airbase at dusk: download, source, issues, contributing, plan
 
 ## 4. New releases
 
-The HTML names v0.1.0, so the download works without JavaScript. With it, the page asks GitHub for the latest release and
+The HTML names v0.2.0, so the download works without JavaScript. With it, the page asks GitHub for the latest release and
 updates the link, version, size and checksum. It also lists Linux files as soon as a release has them. If GitHub does
-not answer, the written link stays.
+not answer, the written link stays. Text marked `data-next` describes what v0.2.0 lacks and goes away with a later release.
 
 ## 5. Going live
 

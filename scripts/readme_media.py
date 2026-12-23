@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Makes the logo and screenshots of the README and the website in docs/media/, and the game's icon.
 
-Usage: cargo build --release -p sortie-app
-       python3 scripts/readme_media.py [logo] [web] [PICTURE...]    (default: all)
+Usage: cargo build --release -p sortie-app -p sortie-tools
+       python3 scripts/readme_media.py [logo] [web] [web:PICTURE...] [PICTURE...]    (default: all)
 
 Needs fontTools and Pillow. The game takes every screenshot itself, on the
 graphics chip: without a window on Linux, in one that shows briefly on Windows. Each picture has a day version for
@@ -48,6 +48,7 @@ JET = "M" + "L".join(
 
 WINDOWS = os.name == "nt"
 GAME = ROOT / ("target/release/sortie.exe" if WINDOWS else "target/release/sortie")
+TOOLS = GAME.with_name("sortie-tools.exe" if WINDOWS else "sortie-tools")
 # Each game loads the whole map and draws up to 6400 x 3600, so few run at once.
 PARALLEL = 2
 SHOW = "--frames 3 --show-beat"
@@ -74,6 +75,16 @@ SHOTS = {
     "fa18c_cockpit": ("3200x1800", None, "2400x1350",
                      "--aircraft fa18c --camera cockpit --frames 40 --sky morning",
                      "--aircraft fa18c --camera cockpit --frames 40 --sky dusk"),
+    "f22a": ("3740x2104", "2480x1396+780+232", "2400x1350",
+             f"--aircraft f22a {SHOW} 34.5 --sky golden_hour", f"--aircraft f22a {SHOW} 34.5 --sky dusk"),
+    "f35a": ("3740x2104", "2480x1396+780+232", "2400x1350",
+             f"--aircraft f35a {SHOW} 34.5 --sky golden_hour", f"--aircraft f35a {SHOW} 34.5 --sky dusk"),
+    "f22a_cockpit": ("3200x1800", None, "2400x1350",
+                     "--aircraft f22a --camera cockpit --frames 40 --sky morning",
+                     "--aircraft f22a --camera cockpit --frames 40 --sky dusk"),
+    "f35a_cockpit": ("3200x1800", None, "2400x1350",
+                     "--aircraft f35a --camera cockpit --frames 40 --sky morning",
+                     "--aircraft f35a --camera cockpit --frames 40 --sky dusk"),
     "airbase": ("3200x1800", None, "2400x1350",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
@@ -93,8 +104,18 @@ WEB_SHOTS = {
     "f16c": ("5120x2880", "3840x1684+640+760", f"{SHOW} 37 --sky dawn"),
     "f15c": ("5120x2880", "3840x1684+640+760", f"--aircraft f15c {SHOW} 37 --sky golden_hour"),
     "fa18c": ("3840x2160", "3840x1684+0+238", f"--aircraft fa18c {SHOW} 34.5 --sky noon"),
+    "f22a": ("5120x2880", "3840x1684+640+760", f"--aircraft f22a {SHOW} 37 --sky dawn"),
+    "f35a": ("3840x2160", "3840x1684+0+238", f"--aircraft f35a {SHOW} 34.5 --sky golden_hour"),
     "cockpit": ("3840x2160", None, "--camera cockpit --frames 40 --sky golden_hour"),
     "airbase": ("3840x2160", None, "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,-2.5"),
+}
+
+# Liveries for the website, taken by sortie-tools: the airshow only flies in the display paint. name: (jet, livery)
+LIVERY_SHOTS = {
+    "livery_display": ("f16c", "display"),
+    "livery_leader": ("f15c", "leader"),
+    "livery_aggressor": ("fa18c", "aggressor"),
+    "livery_black": ("f16c", "black"),
 }
 
 
@@ -148,9 +169,27 @@ def numbers(spec):
     return tuple(int(n) for n in spec.replace("x", "+").split("+"))
 
 
+def shoot_livery(name):
+    """One jet in one livery, from behind."""
+    jet, livery = LIVERY_SHOTS[name]
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(
+            [TOOLS, "jet-views", "--size", "2400x1350", "--tier", "high", "--aircraft", jet, "--livery", livery,
+             "--out", tmp, "clean:rear-quarter"],
+            cwd=ROOT, env=os.environ | {"SDL_VIDEODRIVER": "offscreen"}, check=True, timeout=300,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        picture = Image.open(next(Path(tmp).rglob("*.png"))).convert("RGB")
+    out = WEB_OUT / f"{name}.webp"
+    picture.resize((1600, 900), Image.Resampling.LANCZOS).save(out, quality=88, method=6)
+    return out
+
+
 def shoot(job):
     """Takes one screenshot and writes it."""
     name, theme = job
+    if name in LIVERY_SHOTS:
+        return shoot_livery(name)
     if theme == "web":
         window, crop, args = WEB_SHOTS[name]
         size = None
@@ -202,7 +241,9 @@ def shoot(job):
 
 def main():
     wanted = sys.argv[1:] or ["logo", *SHOTS, "web"]
-    unknown = [w for w in wanted if w not in ("logo", "web") and w not in SHOTS]
+    web = [*WEB_SHOTS, *LIVERY_SHOTS]
+    known = ["logo", "web", *SHOTS, *(f"web:{name}" for name in web)]
+    unknown = [w for w in wanted if w not in known]
     if unknown:
         sys.exit(f"unknown picture: {', '.join(unknown)}")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -212,8 +253,7 @@ def main():
             (OUT / f"logo_{name}.svg").write_text(logo(theme))
         ICON.write_text(icon(THEMES["light"]))
     jobs = [(w, theme) for w in wanted if w in SHOTS for theme in THEMES]
-    if "web" in wanted:
-        jobs += [(name, "web") for name in WEB_SHOTS]
+    jobs += [(name, "web") for name in web if "web" in wanted or f"web:{name}" in wanted]
     with ThreadPoolExecutor(PARALLEL) as pool:
         for out in pool.map(shoot, jobs):
             print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")

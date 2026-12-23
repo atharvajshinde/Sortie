@@ -66,6 +66,12 @@ blockquote strong{font-weight:700;color:var(--ember)}
 .figures dt{font-size:15px}
 .figures dd{font-size:clamp(22px,2.3vw,38px);font-stretch:112%;font-weight:700;line-height:1.15;white-space:nowrap}
 
+/* Liveries */
+.paints{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,3vw,48px) clamp(16px,2vw,32px);margin-top:clamp(36px,4vw,72px)}
+.paints img{aspect-ratio:16/9;object-fit:cover}
+.paints figcaption{margin-top:12px;color:var(--violet)}
+.paints b{margin-right:8px;color:var(--cream)}
+
 /* Cockpit */
 .seat{position:relative;overflow:hidden}
 .seat img{height:min(56.25vw,100vh);min-height:380px;object-fit:cover;object-position:50% 70%}
@@ -129,7 +135,7 @@ footer{margin-top:16px;font-size:15px}
   .hero::after{background:linear-gradient(180deg,#17142b99,#17142b1a 24%,#17142ba6 46%,#17142be6 66%,#17142b 86%)}
   .end{min-height:860px;background-size:auto,auto 540px;background-position:0 0,62% 100%}
 }
-@media(max-width:480px){.play dl{grid-template-columns:minmax(0,1fr);gap:26px}}
+@media(max-width:480px){.paints{grid-template-columns:minmax(0,1fr)}.play dl{grid-template-columns:minmax(0,1fr);gap:26px}}
 
 /* Pictures settle as they come into view, where the browser can do it by itself. */
 @supports(animation-timeline:view()){

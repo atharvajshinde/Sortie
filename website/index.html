@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Sortie</title>
-<meta name="claude:search" content="Download page for Sortie, a free and open-source modern jet combat flight simulator. Visitors watch the airshow, get the Windows installer, read the MIT licence, meet the F-16C, F-15C and F/A-18C, compare graphics levels and find the GitHub source. Full-screen game footage in dusk colours; a game landing page or website.">
+<meta name="claude:search" content="Download page for Sortie, a free and open-source modern jet combat flight simulator. Visitors watch the airshow, get the Windows installer, read the MIT licence, meet the F-16C, F-15C, F/A-18C, F-22A and F-35A, see their liveries, compare graphics levels and find the GitHub source. Full-screen game footage in dusk colours; a game landing page or website.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="A free, open-source modern jet combat simulator under the MIT licence. Download the Windows installer or get the source.">
 <meta name="theme-color" content="#17142b">
@@ -28,12 +28,12 @@
   <video id="show" poster="media/hero.webp" muted loop playsinline preload="auto" aria-label="Four F-16Cs flying an airshow at dusk, recorded in the game"><source src="media/airshow.mp4" type="video/mp4"></video>
   <div>
     <h1><span>Free as in freedom.</span> <span>Fast as in Mach 2.5.</span></h1>
-    <p class="lead">Sortie is an open-source combat simulator with three modern fighter jets. It is MIT licensed and costs nothing.</p>
+    <p class="lead">Sortie is an open-source combat simulator with five modern fighter jets. It is MIT licensed and costs nothing.</p>
     <div class="buttons">
       <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.2.0/sortie-0.2.0-windows-x86_64-setup.exe">Download for Windows</a>
       <a class="button line" href="https://github.com/atharvajshinde/Sortie">Source on GitHub</a>
     </div>
-    <p class="facts">Version <span data-version>0.2.0</span>, <span data-size>206 MB</span>, for 64-bit Windows 10 and 11.<br>You also need your own copy of the song “Macarena”. <a href="#install">Yes, really</a></p>
+    <p class="facts">Version <span data-version>0.2.0</span>, <span data-size>206 MB</span>, for 64-bit Windows 10 and 11.<span data-next> The F-22A, F-35A and the liveries are newer than this version. Until the next one, <a href="#linux">build the game from source</a> to fly them.</span><br>You also need your own copy of the song “Macarena”. <a href="#install">Yes, really</a></p>
     <button id="motion" type="button" hidden>Pause video</button>
   </div>
 </section>
@@ -53,8 +53,9 @@
 
 <section id="jets">
   <div class="band">
-    <h2><span>Three jets.</span> <span>Three flight models.</span></h2>
+    <h2><span>Five jets.</span> <span>Five flight models.</span></h2>
     <p class="lead">Each has fly-by-wire controls, a 3D cockpit with working displays, a 20 mm cannon and missiles. An automated test flew these figures in the simulator. <a href="https://github.com/atharvajshinde/Sortie#proof">Compare them with the real jets</a></p>
+    <p class="lead">The F-22A and F-35A carry their weapons inside, behind doors that open to fire. Radars in the game see all five equally well: stealth is not simulated.</p>
   </div>
   <figure class="jet" style="--at:20%">
     <img loading="lazy" src="media/f16c.webp" srcset="media/f16c-1600.webp 1600w, media/f16c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-16Cs banking over the mountains at dawn with afterburners lit">
@@ -67,16 +68,41 @@
     <img loading="lazy" src="media/f15c.webp" srcset="media/f15c-1600.webp 1600w, media/f15c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-15Cs with lit afterburners in a golden evening sky">
     <figcaption>
       <h3 class="name"><small>Eagle</small>F-15C</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 2.50</dd></div><div><dt>climb rate</dt><dd>255 m/s</dd></div><div><dt>take-off roll</dt><dd>296 m</dd></div></dl>
+      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 2.50</dd></div><div><dt>climb rate</dt><dd>255 m/s</dd></div><div><dt>take-off roll</dt><dd>287 m</dd></div></dl>
     </figcaption>
   </figure>
   <figure class="jet" style="--at:62%">
     <img loading="lazy" src="media/fa18c.webp" srcset="media/fa18c-1600.webp 1600w, media/fa18c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F/A-18Cs crossing above the desert mountains at noon">
     <figcaption>
       <h3 class="name"><small>Hornet</small>F/A-18C</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.80</dd></div><div><dt>climb rate</dt><dd>223 m/s</dd></div><div><dt>take-off roll</dt><dd>381 m</dd></div></dl>
+      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.80</dd></div><div><dt>climb rate</dt><dd>223 m/s</dd></div><div><dt>take-off roll</dt><dd>384 m</dd></div></dl>
     </figcaption>
   </figure>
+  <figure class="jet" style="--at:20%">
+    <img loading="lazy" src="media/f22a.webp" srcset="media/f22a-1600.webp 1600w, media/f22a.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-22As banking over the mountains at dawn with afterburners lit">
+    <figcaption>
+      <h3 class="name"><small>Raptor</small>F-22A</h3>
+      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 2.02</dd></div><div><dt>climb rate</dt><dd>305 m/s</dd></div><div><dt>take-off roll</dt><dd>306 m</dd></div></dl>
+    </figcaption>
+  </figure>
+  <figure class="jet" style="--at:68%">
+    <img loading="lazy" src="media/f35a.webp" srcset="media/f35a-1600.webp 1600w, media/f35a.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F-35As crossing above the desert mountains in the evening">
+    <figcaption>
+      <h3 class="name"><small>Lightning II</small>F-35A</h3>
+      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.62</dd></div><div><dt>climb rate</dt><dd>203 m/s</dd></div><div><dt>take-off roll</dt><dd>453 m</dd></div></dl>
+    </figcaption>
+  </figure>
+</section>
+
+<section class="band" id="liveries">
+  <h2>Pick your paint</h2>
+  <p class="lead">The F-16C, F-15C and F/A-18C each have five liveries, chosen in the Hangar. Online, everybody sees yours. The F-22A and F-35A fly in standard grey for now.</p>
+  <div class="paints">
+    <figure><img loading="lazy" src="media/livery_display.webp" width="1600" height="900" alt="F-16C in orange, white and green"><figcaption><b>Display team</b> F-16C</figcaption></figure>
+    <figure><img loading="lazy" src="media/livery_aggressor.webp" width="1600" height="900" alt="F/A-18C in brown and sand camouflage"><figcaption><b>Aggressor</b> F/A-18C</figcaption></figure>
+    <figure><img loading="lazy" src="media/livery_leader.webp" width="1600" height="900" alt="Grey F-15C with green and yellow tail fins"><figcaption><b>Squadron leader</b> F-15C</figcaption></figure>
+    <figure><img loading="lazy" src="media/livery_black.webp" width="1600" height="900" alt="F-16C in black"><figcaption><b>Night black</b> F-16C</figcaption></figure>
+  </div>
 </section>
 
 <section>
@@ -85,7 +111,7 @@
     <h2>Take the front seat</h2>
     <dl>
       <div><dt>17 missions</dt><dd>Seven training flights and ten fights over two maps. One is 164 km of the real Sierra Nevada.</dd></div>
-      <div><dt>A campaign</dt><dd>Nine fights in a row with five jets. A lost jet is not replaced.</dd></div>
+      <div><dt>A campaign</dt><dd>Nine fights in a row. You start with five aircraft, and a lost one is not replaced.</dd></div>
       <div><dt>Online dogfights</dt><dd>Free for all, teams or duel, with computer pilots. You host the game yourself.</dd></div>
       <div><dt>Weather you can use</dt><dd>From a clear sky to a thunderstorm with rain and lightning. Clouds hide you from enemy eyes and heat seekers, but not from radar.</dd></div>
       <div><dt>Real nights</dt><dd>Over 8,000 stars in their true places, and a moon that lights the mountains.</dd></div>
@@ -124,7 +150,7 @@
       <div class="code"><pre class="wrap"><code data-hash>1b3cd926796ab10babeb6445b6871f227a86559a9309b82420062934bb49b064</code></pre><button type="button">Copy</button></div>
     </div>
     <div>
-      <h3>Linux</h3>
+      <h3 id="linux">Linux</h3>
       <div data-linux><p>Build it with Rust, a C compiler and CMake. The <a href="https://github.com/atharvajshinde/Sortie#install">README</a> lists the packages for Arch, Debian and Ubuntu.</p></div>
       <div class="code"><pre><code>git clone https://github.com/atharvajshinde/Sortie.git
 cd Sortie
