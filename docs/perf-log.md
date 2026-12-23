@@ -723,3 +723,17 @@ profile), sun in view, mean GPU time of three alternating runs each:
 
 - Runs differ by up to 0.2 ms, so High costs about 0.1 ms more and Potato's veil is too cheap to show.
 - No draw is added on High, one on Potato. Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
+
+## Airframe flex (2026-12-23)
+
+Windows 11, GeForce RTX 4050 Laptop, 1280x720, 500 frames, release build, median GPU time of three alternating runs each:
+
+| Quality | Scene | Before | After |
+|---|---|---|---|
+| Potato | aircraft-formation | 0.098 ms | 0.097 ms |
+| Potato | aircraft-cockpit | 0.196 ms | 0.199 ms |
+| High | aircraft-formation | 1.273 ms | 1.279 ms |
+| High | aircraft-cockpit | 1.164 ms | 1.146 ms |
+
+- The cost is smaller than the scatter between runs (up to 0.2 ms). No draw or triangle is added.
+- Not measured on llvmpipe or the Iris Xe: this computer has neither set up.

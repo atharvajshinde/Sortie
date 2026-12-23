@@ -1004,3 +1004,22 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-480: The website is one static page in `website/`**, without a framework, tracker or outside font. The game
   takes its pictures and video; the colours are those of the game's dusk, with Archivo (OFL) for lettering. MIT is named first because it is the shorter licence; Apache-2.0
   stays the alternative. See `docs/website-plan.md`.
+
+## Airframe flex (2026-12-23)
+
+Plan: `docs/airframe-flex-plan.md`. All sizes, pitches and loudnesses are estimates set by eye and by numbers.
+
+- **D-481: Wings, tailplanes and fins sit on damped springs** (`sortie-app/src/flexing.rs`), driven by the flight model's
+  G, roll acceleration, surfaces and airspeed, for every jet. A wingtip rises 0.3 to 0.4 m at the limit load, swings past
+  and rings at 6.5 Hz. A wing with its missiles hangs on its own lift, so a quarter of the weight does not bend it.
+  Drawing and sound only: the flight does not change.
+- **D-482: The vertex shader bends the finished jet** (`bones.vert`, `flex.rs`), so flaps, pylons, missiles, shadow and
+  lamps follow without changes to the models. Wingtip vortices start at the bent tips.
+- **D-483: Screws are found in the cockpit mesh when it loads** (`fasteners.rs`): small round caps, open underneath, that
+  touch nothing else, 400 to 470 in each detailed cockpit. A spare byte of the vertex numbers them, and the shader slides
+  them up to 2.2 mm the way the load pushes and rattles them in buffet. No draw call is added.
+- **D-484: The canopy frame gives up to 6 mm downwards and 9 mm sideways.** The HUD glass stays put, or its symbols would no
+  longer lie on their targets.
+- **D-485: The metal is heard** (`frame_voice.rs`): pings of bouncing screws, clanks of panels and groaning joints, from the
+  side whose wing works. It follows the change of load, so a steady turn falls quiet and level flight is silent. Full
+  in the cockpit, 40% from the chase view, nothing from the other views. It follows the engine volume. All synthesised.
