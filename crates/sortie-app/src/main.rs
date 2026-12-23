@@ -35,6 +35,7 @@ mod range;
 mod session;
 mod settings;
 mod show;
+mod sound_reserve;
 mod steering;
 mod store;
 mod studio;
@@ -95,6 +96,10 @@ fn main() -> ExitCode {
     };
     if let Err(e) = sortie_core::logging::init() {
         eprintln!("sortie: {e}");
+    }
+    // Runs of a fixed length are silent.
+    if opts.frames.is_none() {
+        sound_reserve::ensure();
     }
     let Err(failure) = crash::guard(|| app_loop::run(&opts)) else {
         return ExitCode::SUCCESS;

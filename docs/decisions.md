@@ -1127,3 +1127,12 @@ Plan: `docs/airframe-flex-plan.md`. All sizes, pitches and loudnesses are estima
 - **D-495: The metal is heard** (`frame_voice.rs`): pings of bouncing screws, clanks of panels and groaning joints, from the
   side whose wing works. It follows the change of load, so a steady turn falls quiet and level flight is silent. Full
   in the cockpit, 40% from the chase view, nothing from the other views. It follows the engine volume. All synthesised.
+
+## Sound dropouts on Linux (2026-12-23)
+
+- **D-496: The game keeps 80 ms of sound in reserve on Linux** (`sound_reserve.rs`). SDL asks PulseAudio or PipeWire for one
+  23 ms block, and a late block left a 5 to 11 ms hole: 181 of them in a 28 s recording of a real flight. Measured in
+  copies flying side by side: 60 dropouts in 23 s as it was, none with 80 ms. With the processor overloaded (load 22 on
+  12 threads) 1,309 ms of sound was lost in 36 s as it was, 186 ms with 80 ms, and 120 ms was no better. Blocks of 2048
+  and 4096 samples lost more sound, not less. The reserve is `PULSE_LATENCY_MSEC`; the game sets it by starting itself
+  again once, since setting it in place needs `unsafe`. A value the player has set is kept.
