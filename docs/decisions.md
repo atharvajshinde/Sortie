@@ -900,3 +900,10 @@ ban and source checks (`deny.toml`); `just` for task running.
   level, chosen in the shader by how light and colourless the paint is, so the models needed no change. Before, only the
   screens could be read at dusk. On Medium and High, light bounced around inside the cockpit went from 6% to 16% of the
   sky's, so dials can be read in the shade. Both strengths are set by eye.
+- **D-442: The AIM-120C can be fired.** It needs a radar lock. The launching jet's radar guides it until its own seeker
+  takes over 12 km from the target; without that help it flies to where the target was heading. Its seeker loses a jet
+  that flies across its beam below it, and ignores flares. The warning receiver hears that seeker, and the computer's
+  pilots then turn across it and dive. `MRM` on the HUD shows a launch zone worked out by flying the missile, and the
+  seconds until its seeker is on (A) or it arrives (T). The computer fires from 70% of the zone's reach. Mass, size and
+  warhead are published; motor, drag and seeker figures are estimates. New missions: Radar missiles (training) and Long
+  range (two against two, also in the campaign). Online, every jet still carries only two AIM-9s.

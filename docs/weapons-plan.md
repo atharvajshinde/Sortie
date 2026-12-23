@@ -10,8 +10,7 @@ Working: four loadouts bolt onto the jet at every quality level and cast shadows
 
 The Mk 82s drop with `CCIP` on the HUD (D-453), and every map has a bombing range (D-454).
 
-Not connected: the AIM-120C is carried, with its weight and drag, but cannot be fired: it has no guidance or HUD mode yet.
-The default loadout is therefore `dogfight`, not `intercept`. A missile fired from a pylon still starts at the wingtip.
+The AIM-120C fires in the `MRM` mode (D-442), offline only. The default loadout stays `dogfight`. A missile fired from a pylon still starts at the wingtip.
 
 ## Goal
 
