@@ -5,11 +5,11 @@
 
 #![allow(clippy::print_stdout)]
 
-use std::io::Write;
+mod common;
 
+use common::RATE;
 use sortie_audio::{AudioFrameInput, AudioLevels, FighterMixer, FrameControls, PilotControls};
 
-const RATE: u32 = 44_100;
 const FPS: usize = 60;
 
 /// Name, seconds, G, seconds for one breath, its loudest flow, and faintness.
@@ -102,23 +102,11 @@ fn main() -> std::io::Result<()> {
             for s in &block {
                 sum += s * s;
                 peak = peak.max(s.abs());
-                pcm.extend_from_slice(&((s * 32_767.0) as i16).to_le_bytes());
             }
+            common::push(&mut pcm, &block);
         }
         let rms = (sum / (seconds * FPS * block.len()) as f32).sqrt();
         println!("{name:>14}: level {rms:.3}, peak {peak:.3}");
     }
-    let bytes = pcm.len() as u32;
-    let mut f = std::fs::File::create(path)?;
-    f.write_all(b"RIFF")?;
-    f.write_all(&(36 + bytes).to_le_bytes())?;
-    f.write_all(b"WAVEfmt ")?;
-    f.write_all(&16_u32.to_le_bytes())?;
-    f.write_all(&[1, 0, 2, 0])?;
-    f.write_all(&RATE.to_le_bytes())?;
-    f.write_all(&(RATE * 4).to_le_bytes())?;
-    f.write_all(&[4, 0, 16, 0])?;
-    f.write_all(b"data")?;
-    f.write_all(&bytes.to_le_bytes())?;
-    f.write_all(&pcm)
+    common::write(&path, &pcm)
 }
