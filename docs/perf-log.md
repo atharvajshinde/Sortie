@@ -695,6 +695,32 @@ profile), sun in view, mean GPU time of three alternating runs each:
 - Runs differ by up to 0.2 ms, so High costs about 0.1 ms more and Potato's veil is too cheap to show.
 - No draw is added on High, one on Potato. Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
 
+## Clouds, weather and night (sky plan S3 to S5), 2026-12-23
+
+RTX 4050 Laptop, Windows, desktop GL 3.1, 1920x1080, `cargo build` (the optimised development profile), no vsync, 500
+frames, render scale 1, motion blur and canopy glass off. "Before" is commit 08b0c85, which already has S1 and S2.
+
+| View | Tier | GPU ms before | GPU ms now | Draws now | Triangles now | Textures MB now |
+|---|---|---|---|---|---|---|
+| runway chase | High | 1.88 | 1.29 | 146 | 386,754 | 377.7 |
+| free camera at 5,150 m, in the default clouds before, in a storm now | High | 3.41 | 1.77 | 61 | 155,512 | 377.7 |
+| the same place, overcast | High | | 1.83 to 2.00 | 62 | 156,812 | 377.7 |
+| runway chase, moonlight | High | | 1.39 | 149 | 403,082 | 377.7 |
+| runway chase | Medium | 0.56 | 0.68 | 111 | 253,990 | 318.3 |
+| storm | Medium | | 0.92 to 0.94 | 53 | 109,226 | 318.9 |
+| runway chase, moonlight | Medium | | 0.56 to 0.76 | 113 | 270,321 | 318.3 |
+| runway chase | Potato | 0.34 | 0.38 | 65 | 132,376 | 51.1 |
+| storm | Potato | | 0.67 to 0.70 | 34 | 68,121 | 51.5 |
+| runway chase, moonlight | Potato | | 0.37 to 0.39 | 67 | 134,883 | 51.1 |
+
+- High's runway, storm and moonlight rows are means of two runs that agreed within 0.05 ms, with no other game or build
+  running. Medium's and Potato's runway rows are medians of three alternating runs.
+- The other rows are two runs each. Another copy of the game was open for part of that time. High's storm read 2.56 to
+  2.85 ms then, so High's overcast is probably lower than shown.
+- High meets its limits of 2.0 ms in the chase view and 3.0 ms inside cloud. Potato stays under 150 draws, 150,000
+  triangles and 128 MB.
+- Not measured: llvmpipe, any integrated GPU, and Medium against the build before S1, which its limit refers to.
+
 ## Finishing touches of the sky (S6, 2026-12-23)
 
 Windows 11, GeForce RTX 4050 Laptop, 1920x1080, optimised development profile, last 240 of 300 frames, mean GPU time.
@@ -710,5 +736,6 @@ Runs marked * shared the computer with other work and differ by up to 0.7 ms, so
 | Glory* | above overcast, chase, 2 runs | 4.52, 4.63 ms | 4.44, 5.03 ms | 0 |
 
 - All six in the storm add 2 to 3 draws on High and 1 on Medium and Potato. The time on Medium and Potato* is lost in the noise.
-- With none of them, High is already over its 2.0 ms for a chase view: 2.2 ms in broken cloud and 4.5 ms just above overcast.
+- In these two views High is, with none of them,
+  already over its 2.0 ms for a chase view: 2.2 ms in broken cloud and 4.5 ms just above overcast.
 - Not measured: a contrail or a flash filling the view, llvmpipe and the Iris Xe. This computer has neither of the last two set up.
