@@ -199,6 +199,43 @@ def extrude(poly, depth: float, mat: str, chamfer: float = 0.0, smooth_deg: floa
     return part
 
 
+def cover(profile, w: float, wall: float, mat: str, chamfer: float = 0.0) -> Tuple[Part, Part]:
+    """Hollow cap, open below, as its outside and its inside. `profile` is the
+    side view as (y, z), convex, its first edge being the open one."""
+    q = np.array(profile, float)
+
+    def side_by_side(pts, half, bevel):
+        """Both halves of a solid across x, without the face of the first edge."""
+        out = Part(30.0)
+        solid = extrude(pts, half, mat, bevel)
+        a, along = pts[0], pts[1] - pts[0]
+        keep = [i for i, p in enumerate(solid.p)
+                if not all(abs(along[0] * (v[1] - a[1]) - along[1] * (v[0] - a[0])) < 1e-6 for v in p)]
+        for name in ("p", "uv", "chart", "mat"):
+            setattr(solid, name, [getattr(solid, name)[i] for i in keep])
+        # The outline's (y, z) become the part's, and its depth points along +x.
+        turn = np.eye(4)
+        turn[:3, :3] = ((0, 0, 1), (1, 0, 0), (0, 1, 0))
+        out.merge(solid, turn)
+        mirror = Part().merge(out).xform(np.diag([-1.0, 1.0, 1.0, 1.0])).flip()
+        return out.merge(mirror)
+
+    middle = q.mean(0)
+    inner = middle + (q - middle) * (1.0 - 2.0 * wall / (q.max(0) - q.min(0)))
+    inner[:2, 1] = q[0, 1]
+    outside = side_by_side(q, w / 2, chamfer)
+    # Rim between the two shells.
+    x0, x1, (y0, z), (y1, _) = w / 2 - chamfer, w / 2 - wall, q[0], q[1]
+    ring = [[(sx * x, y, z) for sx, y in ((-1, a), (1, a), (1, b), (-1, b), (-1, a))]
+            for x, a, b in ((x0, y0, y1), (x1, inner[0, 0], inner[1, 0]))]
+    grid(ring, mat, outside)
+    for t in range(len(outside.p) - 8, len(outside.p)):
+        p = outside.p[t]
+        if np.cross(p[1] - p[0], p[2] - p[0])[2] > 0:
+            outside.p[t], outside.uv[t] = p[::-1].copy(), outside.uv[t][::-1].copy()
+    return outside, side_by_side(inner, w / 2 - wall, 0.0).flip()
+
+
 def rect(w: float, h: float, cx: float = 0.0, cy: float = 0.0):
     return [(cx - w / 2, cy - h / 2), (cx + w / 2, cy - h / 2), (cx + w / 2, cy + h / 2), (cx - w / 2, cy + h / 2)]
 
@@ -415,7 +452,7 @@ class Area:
 # Builder
 # --------------------------------------------------------------------------
 class Placed:
-    __slots__ = ("p", "n", "uv", "decal", "chart", "mat", "atlas", "slot", "copy", "density")
+    __slots__ = ("p", "n", "bake_p", "bake_n", "uv", "decal", "chart", "mat", "atlas", "slot", "copy", "density")
 
 
 class Builder:
@@ -434,17 +471,24 @@ class Builder:
 
     def add(self, part: Part, m: np.ndarray, node: str = "cockpit_tub", atlas: str = "panel",
             key: Optional[str] = None, density: float = 1.0,
-            decal: Optional[Callable[[np.ndarray, np.ndarray], Optional[Tuple[float, float]]]] = None) -> None:
+            decal: Optional[Callable[[np.ndarray, np.ndarray], Optional[Tuple[float, float]]]] = None,
+            bake_m: Optional[np.ndarray] = None) -> None:
         """Places `part` (mm) with `m` (metres, Blender world). Parts with the
-        same `key` must be identical; they share one piece of the atlas."""
+        same `key` must be identical; they share one piece of the atlas.
+        A part that moves can stand at `bake_m` while the light is baked, so
+        that it leaves no shadow behind."""
         if not part.p:
             return
         pl = Placed()
         local = np.array(part.p)
         nrm = part.normals()
-        pl.p = local @ (m[:3, :3].T * MM) + m[:3, 3]
-        pl.n = nrm @ m[:3, :3].T
-        pl.n /= np.maximum(np.linalg.norm(pl.n, axis=2, keepdims=True), 1e-12)
+
+        def placed(at):
+            n = nrm @ at[:3, :3].T
+            return local @ (at[:3, :3].T * MM) + at[:3, 3], n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-12)
+
+        pl.p, pl.n = placed(m)
+        pl.bake_p, pl.bake_n = (pl.p, pl.n) if bake_m is None else placed(bake_m)
         pl.uv = np.array(part.uv)
         pl.chart = np.array(part.chart)
         pl.mat = part.mat
@@ -555,9 +599,9 @@ class Builder:
 
     # ---- meshes --------------------------------------------------------
     def mesh(self, name: str, placed: Sequence[Placed], mats: Dict[Tuple[str, str], bpy.types.Material],
-             world_to_local: np.ndarray, with_decal: bool) -> bpy.types.Object:
-        p = np.concatenate([x.p for x in placed]).reshape(-1, 3)
-        n = np.concatenate([x.n for x in placed]).reshape(-1, 3)
+             world_to_local: np.ndarray, for_bake: bool) -> bpy.types.Object:
+        p = np.concatenate([x.bake_p if for_bake else x.p for x in placed]).reshape(-1, 3)
+        n = np.concatenate([x.bake_n if for_bake else x.n for x in placed]).reshape(-1, 3)
         uv = np.concatenate([self.atlas_uv(x) for x in placed]).reshape(-1, 2)
         dec = np.concatenate([x.decal for x in placed]).reshape(-1, 2)
         p = p @ world_to_local[:3, :3].T + world_to_local[:3, 3]
@@ -578,7 +622,7 @@ class Builder:
         me.polygons.foreach_set("use_smooth", [True] * len(index))
         layer = me.uv_layers.new(name="UVMap")
         layer.data.foreach_set("uv", uv.ravel())
-        if with_decal:
+        if for_bake:
             layer2 = me.uv_layers.new(name="decal")
             layer2.data.foreach_set("uv", dec.ravel())
         me.update()

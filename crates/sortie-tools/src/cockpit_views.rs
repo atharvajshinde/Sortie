@@ -25,6 +25,52 @@ const VIEWS: [(&str, f32, f32, f32); 7] = [
     ("up", 125.0, 28.0, 68.0),
 ];
 
+/// Close views of the controls: name, head yaw and pitch, field of view (deg),
+/// and the eyes from the design eye point, metres (`+X` left, `+Z` forward).
+const CONTROL_VIEWS: [(&str, f32, f32, f32, [f32; 3]); 10] = [
+    ("up_front", 0.0, -26.0, 24.0, [0.0, 0.0, 0.0]),
+    ("panel_left", -26.0, -24.0, 26.0, [0.0, 0.0, 0.0]),
+    ("panel_right", 26.0, -24.0, 26.0, [0.0, 0.0, 0.0]),
+    ("pedestal", 0.0, -46.0, 24.0, [0.0, 0.0, 0.0]),
+    ("aux_left", -28.0, -43.0, 24.0, [0.0, 0.0, 0.0]),
+    ("aux_right", 28.0, -43.0, 24.0, [0.0, 0.0, 0.0]),
+    ("console_left_front", -48.0, -52.0, 36.0, [0.0, 0.0, 0.0]),
+    ("console_left_rear", -20.0, -84.0, 50.0, [0.22, 0.0, -0.12]),
+    ("console_right_front", 48.0, -52.0, 36.0, [0.0, 0.0, 0.0]),
+    ("console_right_rear", 20.0, -84.0, 50.0, [-0.22, 0.0, -0.12]),
+];
+
+/// Bearing and height of the sun in the jet's axes (deg), so that it reaches the
+/// upright panels, and the consoles.
+const PANEL_SUN: (f32, f32) = (168.0, 32.0);
+const CONSOLE_SUN: (f32, f32) = (-160.0, 78.0);
+
+fn control_views(
+    a: &CockpitViewsArgs,
+    harness: &mut Harness,
+    base: &Scene,
+    stop: usize,
+) -> Result<(), HarnessError> {
+    for (name, yaw, pitch, fov, head_m) in CONTROL_VIEWS {
+        let mut frame = base.clone();
+        frame.view.vertical_fov_rad = fov.to_radians();
+        if let Some(cockpit) = &mut frame.cockpit {
+            cockpit.pilot = None;
+            cockpit.head_offset_m = Vec3::from_array(head_m);
+            cockpit.controls.gear_lever_down = stop == 0;
+            frame.view.camera = head_camera(cockpit.rotation, yaw, pitch);
+            let flat = name.starts_with("console") || name.starts_with("aux");
+            let (sun_yaw, sun_pitch) = if flat { CONSOLE_SUN } else { PANEL_SUN };
+            frame.view.sun_dir = head_camera(cockpit.rotation, sun_yaw, sun_pitch).forward;
+        }
+        let image = harness.render_frame(TestScene::AircraftCockpit, a.tier, &frame)?;
+        let path = a.render.out_dir.join(format!("{name}_{stop}.png"));
+        capture::write_png(&path, &image)?;
+        tracing::info!("{name} -> {}", path.display());
+    }
+    Ok(())
+}
+
 /// One thing the pilot does, and where the head is meanwhile.
 struct Pose {
     name: &'static str,
@@ -184,6 +230,10 @@ pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     if let Some(strength) = a.glass {
         harness.renderer().set_canopy_glass(strength)?;
         return glass_views(a, &mut harness, &base);
+    }
+    if let Some(stop) = a.controls {
+        harness.set_control_stop(stop);
+        return control_views(a, &mut harness, &base, stop);
     }
     if a.poses {
         for p in poses() {

@@ -149,6 +149,7 @@ impl CockpitControls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ModelAsset, load_glb_without_images};
 
     fn entry(id: &str, kind: &str, stops: &str, guard: &str) -> String {
         format!(
@@ -189,12 +190,107 @@ mod tests {
         assert_eq!(of("turn"), (Vec3::ZERO, Quat::from_rotation_x(0.5)));
     }
 
+    /// What the game simulates in every jet.
+    const REQUIRED: [&str; 19] = [
+        "battery",
+        "generator",
+        "starter",
+        "fuel_cutoff",
+        "parking_brake",
+        GEAR_HANDLE,
+        "hook",
+        "canopy_switch",
+        "master_arm",
+        "fcs_mode",
+        "fcs_mode_guard",
+        "lights_exterior",
+        "lights_landing",
+        "lights_panel",
+        "hud_brightness",
+        "caution_reset",
+        "weapon_mode",
+        "flare",
+        "osb_L_1",
+    ];
+
+    /// Middle of the space between seat, panel and sills, from the eye, and half
+    /// its size, metres.
+    const ROOM_MIDDLE_M: Vec3 = Vec3::new(0.0, -0.38, 0.12);
+    const ROOM_HALF_M: Vec3 = Vec3::new(0.45, 0.30, 0.55);
+
     #[test]
-    fn the_f16_has_its_list() {
+    fn every_jet_has_its_controls_in_both_models() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        let all = CockpitControls::load(&data.join("f16c")).expect("cockpit_controls.ron");
-        assert_eq!(all.find("starter").map(|c| c.spring_back), Some(true));
-        let mode = all.find("fcs_mode").expect("fcs_mode");
-        assert_eq!(mode.guard.as_deref(), Some("fcs_mode_guard"));
+        for (jet, engines, keys) in [
+            ("f16c", 1, 20),
+            ("f15c", 2, 20),
+            ("fa18c", 2, 20),
+            ("f22a", 2, 20),
+            ("f35a", 1, 5),
+        ] {
+            let dir = data.join(jet);
+            let all = CockpitControls::load(&dir).expect("cockpit_controls.ron");
+            for id in REQUIRED {
+                assert!(
+                    all.find(id).is_some_and(|c| c.simulated),
+                    "{jet} lacks {id}"
+                );
+            }
+            for id in ["starter_2", "fuel_cutoff_2"] {
+                assert_eq!(all.find(id).is_some(), engines == 2, "{jet} {id}");
+            }
+            for side in ["L", "R"] {
+                let count = (1..)
+                    .take_while(|i| all.find(&format!("osb_{side}_{i}")).is_some())
+                    .count();
+                assert_eq!(count, keys, "{jet} osb_{side}");
+            }
+            let mode = all.find("fcs_mode").expect("fcs_mode");
+            assert_eq!(mode.guard.as_deref(), Some("fcs_mode_guard"), "{jet}");
+            for tier in ["high", "potato"] {
+                let file = format!("{jet}_cockpit_{tier}.glb");
+                check_model(
+                    &all,
+                    &load_glb_without_images(&dir.join(&file)).expect("model"),
+                    &file,
+                );
+            }
+        }
+    }
+
+    fn check_model(all: &CockpitControls, model: &ModelAsset, file: &str) {
+        let paint = |node: usize| {
+            let p = &model.nodes[node].primitives;
+            assert_eq!(
+                p.len(),
+                1,
+                "{file} {} is not one mesh",
+                model.nodes[node].name
+            );
+            p[0].material
+        };
+        let tub = &model.nodes[model.find_node("cockpit_tub").expect("tub")];
+        for c in all.iter() {
+            let name = c.node_name();
+            let node = model
+                .find_node(&name)
+                .unwrap_or_else(|| panic!("{file} lacks {name}"));
+            // One batch draws them all, so they wear what the tub wears.
+            let material = paint(node);
+            assert!(
+                tub.primitives.iter().any(|p| p.material == material),
+                "{file} {name}"
+            );
+            let pivot = model.rest_world_matrix(node).w_axis.truncate();
+            let off = (pivot - model.empties.eye_point_cockpit - ROOM_MIDDLE_M).abs();
+            assert!(
+                off.cmple(ROOM_HALF_M).all(),
+                "{file} {name} is outside at {pivot}"
+            );
+        }
+        for n in model.nodes.iter().filter(|n| n.name.starts_with("ctl_")) {
+            let id = &n.name["ctl_".len()..];
+            assert!(all.find(id).is_some(), "{file}: {} is not listed", n.name);
+        }
     }
 }

@@ -1269,3 +1269,23 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
 - **D-612: The open canopy leaves the windscreen glass behind.** The cockpit models have both in one mesh. The renderer cuts it
   along the lean of the bow when it loads the model (`split_canopy` in `sortie-render/src/cockpit.rs`). The canopy also
   turned the wrong way, down through the pilot; a test now checks that it rises in all five jets.
+- **D-621: No shadow is baked under a moving part.** While the shadows are baked, levers stand 45 mm and covers 60 mm clear of
+  the panel. The game's own shadow map still shades them where they stand. Covers are hollow, with a bat switch
+  underneath, and the inside is baked as when it is open.
+- **D-622: The first stop is the position in a parked, cold jet**, as the session that reads the list asked, and the cockpit
+  at rest differs from before where that asks for it. Battery, generator, starter and exterior
+  lights are off, the parking brake is set, `master_arm` is safe, and knobs with a free range stand at their lowest. Switches
+  without a function keep the position they had. All stops and travels (24° either side of the middle for a bat switch, 270°
+  for a knob, 2 mm for most buttons and 0.3 mm for a touch key) are estimates.
+- **D-623: Where a jet has no such switch, it takes the closest physical place**, and the comment in its file says so. The names
+  follow public descriptions; which switch of a panel stands where is an estimate, as the panels were before. The F-35A has
+  most of them on its touch screen, so `osb_L_1` to `osb_L_5` and `osb_R_1` to `osb_R_5` are keys in the strip under each half
+  of the display. The other jets have twenty keys on each side.
+- **D-624: Keys of a display are numbered clockwise from the left end of the top row**, as in public descriptions of the F-16C.
+  On the F-15C, `osb_L` is the radar scope and `osb_R` the armament display, both on the left. On the F-22A, `osb_R` is the large
+  display in the middle.
+- **D-625: The renderer is unchanged.** It draws a node it does not know at its place in the model
+  (`crates/sortie-render/src/cockpit.rs`, `node_matrix`), so all controls appear at rest. Each costs a draw call until
+  resting ones are drawn as one batch; numbers in `docs/perf-log.md`. All of them use the materials of `cockpit_tub`.
+- **D-626: `ctl_ns_` switches are nodes on Potato too.** The largest Potato cockpit has 23,025 triangles of 35,000 allowed, so
+  nothing had to stay in the tub, and the same list serves both tiers.

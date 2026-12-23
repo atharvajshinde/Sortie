@@ -43,7 +43,8 @@ FUEL = ("0", "2", "4", "6", "8", "10", "12", "14")
 
 def fill(s: Sub, *rows) -> None:
     """Spreads controls evenly over a panel, in one or two rows. A control is
-    T(oggle), K(nob), G(uarded switch) or B(utton), its name, and its details."""
+    T(oggle), K(nob), G(uarded switch) or B(utton), its name, and its details.
+    The name may end in `@` and the id of what it does (`cockpit_controls.py`)."""
     ys = (-6.0,) if len(rows) == 1 else (12.0, -28.0)
     for y, row in zip(ys, rows):
         step = s.w / len(row)
@@ -53,7 +54,7 @@ def fill(s: Sub, *rows) -> None:
                 up, down, pos = (*more, "", "", 1)[:3] if len(more) == 3 else ("ON", "OFF", more[0] if more else 1)
                 s.toggle(x - 3, y, name, up, down, pos)
             elif kind == "K":
-                s.knob(x, y, 8, 12, name, more[0] if more else -40)
+                s.knob(x, y, 8, 12, name, centre="centre" in more)
             elif kind == "G":
                 s.guarded(x, y - 2, name, more[0] if more else "red")
             else:
@@ -66,7 +67,7 @@ def fill(s: Sub, *rows) -> None:
 def up_front(c: Cockpit) -> Sub:
     p = Panel(c, frame((0, 0.505, -0.212), (1, 0, 0), (0, 0.34, 0.94)), 156, 104)
     p.put(extrude(round_rect(156, 104, 7, c.seg(4, 2)), 46, "black", 2.0), 0, 0, -46, decal=True)
-    return Sub(p, 0, 0, 156, 104, -3.2)
+    return Sub(p, 0, 0, 156, 104, -3.2, "Up-front control")
 
 
 def screen_lip(c: Cockpit, s: Sub, x, y, w, h) -> None:
@@ -85,13 +86,13 @@ def eagle_up_front(c: Cockpit) -> None:
     data_screen(c, s, 0, 20)
     for sx in (-1, 1):
         for i in range(3):
-            s.button(sx * 69, 37 - 17 * i, 11, 11, d=5)
+            s.button(sx * 69, 37 - 17 * i, 11, 11, d=5, what=f"Up-front {'left' if sx < 0 else 'right'} key {i + 1}")
     for i, lab in enumerate("1234567890"):
         s.button(-54 + 18 * (i % 7), -16 - 16 * (i // 7), 15, 13, lab, d=5, size=5.0)
     for i, lab in enumerate(("CLR", "SHF", "MENU", "I/P")):
         s.button(0 + 18 * i, -32, 15, 13, lab, d=5, size=3.6)
-    for x, ang in ((-68, 30), (68, -40)):
-        s.knob(x, -36, 6, 11, "", ang)
+    for x, lab in ((-68, "RADIO 1"), (68, "RADIO 2")):
+        s.knob(x, -36, 6, 11, label=lab)
     s.text(0, -46, "RADIO 1                                   RADIO 2", 3.0)
 
 
@@ -102,13 +103,13 @@ def hornet_up_front(c: Cockpit) -> None:
     for i, lab in enumerate(("1", "2\nN", "3", "4\nW", "5", "6\nE", "7", "8\nS", "9", "CLR", "0", "ENT")):
         s.button(-47 + 20 * (i % 3), 22 - 15 * (i // 3), 17, 12.5, lab, d=6, size=4.0)
     for i in range(5):
-        s.button(20, 39 - 14.5 * i, 9, 9, d=5)
+        s.button(20, 39 - 14.5 * i, 9, 9, d=5, what=f"Option key {i + 1}")
         s.put(box(38, 11, 1.6, "face", 0.5), 47, 39 - 14.5 * i, key="option", density=0.5)
     for i, lab in enumerate(("A/P", "IFF", "TCN", "ILS", "D/L", "BCN")):
         s.button(-37 + 15 * i, -41, 13, 10, lab, d=5, size=3.4)
-    for x, lab, ang in ((-67, "COM 1", 20), (67, "COM 2", -60)):
-        s.knob(x, -40, 6.5, 12, lab, ang)
-    s.knob(-69, 10, 5, 9, "BRT", 10, flutes=False)
+    for x, lab in ((-67, "COM 1"), (67, "COM 2")):
+        s.knob(x, -40, 6.5, 12, lab)
+    s.knob(-69, 10, 5, 9, "HUD@hud_brightness", flutes=False, label="HUD SYM BRT")
 
 
 # --------------------------------------------------------------------------
@@ -148,19 +149,22 @@ def eagle_panel(c: Cockpit) -> None:
     f16.mfd(c, p, -172, v(-238), "mfd_R", 0.80)
 
     s = p.sub(-292, v(-76), 104, 80, "ARMAMENT")
-    s.toggle(-34, 0, "MASTER", "ARM", "SAFE", 0, red=True)
-    s.lamp(4, 2, 60, 24, 12)
-    s.button(36, 3, 16, 16, "", "hazard", 7, "EMER JETT")
+    s.toggle(-34, 0, "MASTER@master_arm", "ARM", "SAFE", red=True, label="MASTER ARM")
+    s.lamp(4, 6, 60, 24, 12)
+    s.button(36, 7, 15, 15, "", "hazard", 7, "EMER JETT")
+    s.button(4, -23, 14, 11, "WPN@weapon_mode", d=5, size=3.4, what="Weapon select")
+    s.knob(34, -26, 5.5, 10, "HUD BRT@hud_brightness")
     s = p.sub(-292, v(-160), 104, 80, "FIRE WARNING")
     for x, lab in ((-32, "LEFT"), (0, "AMAD"), (32, "RIGHT")):
         s.lamp(x, 8, 1, 26, 13)
         s.text(x, -4, lab, 3.4)
-    s.toggle(0, -22, "", "DISCH", "TEST", 0)
+    s.toggle(0, -22, "", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
     s = p.sub(-292, v(-246), 104, 84, "CMD")
     for x, cell, lab in ((-28, 53, "CHAFF"), (6, 54, "FLARE")):
         s.digits(x, 14, cell, 24, 11)
         s.text(x, 2, lab, 3.4)
-    fill_low(s, ("MODE", 20), ("DISP", -50))
+    fill_low(s, "MODE", "DISP")
+    s.button(38, 10, 14, 13, "REL@flare", "yellow", 6, size=3.6, what="Flare release")
 
     scope_ring(c, p, 146, v(-76))
     s = p.sub(146, v(-172), 84, 100, "ACCEL / CLOCK", mat="black")
@@ -193,12 +197,12 @@ def eagle_panel(c: Cockpit) -> None:
     height_dial(s, 0, 0, 70)
     s = q.sub(0, w(-254), 192, 104, mat="black", screws=False)
     f16.attitude(c, s)
-    s.knob(43, -44, 5, 10, flutes=False)
+    s.knob(43, -44, 5, 10, flutes=False, label="Attitude indicator PITCH TRIM")
     tapes(c, s)
     s = q.sub(0, w(-380), 192, 140, mat="black", screws=False)
     f16.hsi(c, s, 0, 10)
-    s.knob(-76, 24, 9, 12, "STEER", -45, ("NAV", "", "TCN", "", "ILS"))
-    s.knob(76, 24, 9, 12, "FUEL QTY", 45, ("FEED", "", "INT", "", "EXT"))
+    s.knob(-76, 24, 9, 12, "STEER", ("NAV", "", "TCN", "", "ILS"))
+    s.knob(76, 24, 9, 12, "FUEL QTY", ("FEED", "", "INT", "", "EXT"))
 
 
 def tapes(c: Cockpit, s: Sub) -> None:
@@ -210,8 +214,8 @@ def tapes(c: Cockpit, s: Sub) -> None:
 
 
 def fill_low(s: Sub, *knobs) -> None:
-    for i, (name, angle) in enumerate(knobs):
-        s.knob(-22 + 44 * i, -23, 7, 11, name, angle)
+    for i, name in enumerate(knobs):
+        s.knob(-22 + 44 * i, -23, 7, 11, name)
 
 
 def hornet_panel(c: Cockpit) -> None:
@@ -222,19 +226,19 @@ def hornet_panel(c: Cockpit) -> None:
     f16.mfd(c, p, 181, v(-120), "mfd_R")
 
     s = p.sub(-309, v(-78), 86, 84, "MASTER ARM")
-    s.toggle(-24, -2, "", "ARM", "SAFE", 0, red=True)
+    s.toggle(-24, -2, "@master_arm", "ARM", "SAFE", red=True, label="MASTER ARM")
     s.lamp(20, 14, 60, 24, 12)
-    s.button(10, -10, 15, 14, "A/A", d=6, size=4.6)
+    s.button(10, -10, 15, 14, "A/A@weapon_mode", d=6, size=4.6)
     s.button(29, -10, 15, 14, "A/G", d=6, size=4.6)
     s.text(18, -28, "MODE", 3.2, DIM)
     s = p.sub(-309, v(-164), 86, 84, "FIRE / JETT")
     s.lamp(-22, 14, 1, 26, 13)
     s.lamp(-22, -4, 2, 26, 13)
     s.button(20, 6, 18, 18, "", "hazard", 7, "EMER JETT")
-    s.knob(-22, -26, 6, 10, "", 40)
+    s.knob(-22, -26, 6, 10, label="SEL JETT")
     s.text(8, -28, "SEL JETT", 3.2)
     s = p.sub(-309, v(-250), 86, 84, "FLAP / LIGHTS")
-    fill(s, (("T", "FLAP", "AUTO", "FULL", 1), ("T", "LDG LT", 0)), (("T", "BRAKE", "ANTI", "OFF", 1), ("T", "HOOK", "UP", "DN", 1)))
+    fill(s, (("T", "FLAP", "AUTO", "FULL", 1), ("T", "LIGHTS@lights_landing", "LDG", "TAXI", 0)), (("T", "BRAKE", "ANTI", "OFF", 1), ("T", "HOOK@hook", "UP", "DN", 1)))
 
     # Fuel and engine display: a screen with two counters beside it.
     s = p.sub(-181, v(-248), 164, 84, "FUEL / ENGINE", mat="black")
@@ -258,7 +262,8 @@ def hornet_panel(c: Cockpit) -> None:
     for x, cell, lab in ((-18, 53, "CHAFF"), (18, 54, "FLARE")):
         s.digits(x, 14, cell, 24, 11)
         s.text(x, 2, lab, 3.4)
-    fill_low(s, ("DISP", -45), ("ECM", 30))
+    fill_low(s, "DISP", "ECM")
+    s.button(0, -27, 13, 12, "REL@flare", "yellow", 6, size=3.4, what="Flare release")
 
     q = f16.pedestal_base(c, fr)
     w = lambda y: y + 292.0
@@ -272,7 +277,7 @@ def hornet_panel(c: Cockpit) -> None:
     f16.attitude(c, s)
     tapes(c, s)
     s = q.sub(0, w(-428), 192, 88, "ECM / DISPENSER")
-    fill(s, (("K", "XMIT", -60), ("K", "RCV", 0), ("K", "STBY", 40), ("T", "ALE", 1), ("G", "AUX REL", "black")))
+    fill(s, (("K", "XMIT"), ("K", "RCV"), ("K", "STBY"), ("T", "ALE", 1), ("G", "AUX REL", "black")))
 
 
 # --------------------------------------------------------------------------
@@ -306,27 +311,40 @@ def right_aux(c: Cockpit, dials) -> None:
     s.text(24, -8, "FLOW PPH", 3.4)
 
 
-def left_console(c: Cockpit, near, wide, levers="THROTTLES") -> None:
+def left_console(c: Cockpit, near, wide, engines=2) -> None:
     p = Panel(c, frame((-0.3275, 0.025, -0.548), (1, 0, 0), (0, 1, 0)), 186, 772)
     p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
-    s = p.sub(-52, 245, 80, 280, levers)
+    s = p.sub(-52, 245, 80, 280, "THROTTLES" if engines == 2 else "THROTTLE")
     p.d.rect(s.x, s.y - 4, 30, 214, f16.BLACK, None, 0.5, 6)
     for x in (-17, 0, 17):
         s.put(box(3, 220, 5, "black", 1.0), x, -4, key="thrslot")
     for y, lab in ((-96, "OFF"), (-64, "IDLE"), (46, "MIL"), (92, "MAX")):
         s.text(-29, y, lab, 3.6)
         p.d.line([(s.x - 22, s.y + y), (s.x - 19, s.y + y)], WHITE, 0.8)
-    s.knob(28, -122, 6, 10, "", 30)
+    s.knob(28, -122, 6, 10, label="Throttle FRICTION")
     s.text(12, -122, "FRICTION", 2.8)
+    if engines == 2:
+        s.cutoff(24.5, -90, "fuel_cutoff", "Left throttle CUTOFF latch")
+        s.cutoff(34, -90, "fuel_cutoff_2", "Right throttle CUTOFF latch")
+    else:
+        s.cutoff(29, -90, "fuel_cutoff", "Throttle CUTOFF latch")
+    s.text(29, -71, "IDLE", 2.7, DIM)
+    s.text(28, -108.5, "CUTOFF", 2.7, DIM)
     for (title, *rows), y in zip(near, (339, 243, 147)):
         fill(p.sub(41, y, 102, 94, title), *rows)
     for (title, *rows), y in zip(wide, (54, -36, -126, -216)):
         fill(p.sub(0, y, 184, 86, title), *rows)
     s = p.sub(0, -322, 184, 122, "ANTI-G")
     s.put(lathe([(20, 0), (20, 6), (13, 8), (12, 22), (0, 22)], c.seg(16, 8), "steel"), -40, -4)
-    s.button(20, 0, 22, 22, "TEST", "knob", 7)
+    s.button(20, 0, 22, 22, "TEST", "knob", 7, what="ANTI-G TEST")
     hose = f16.hose_points([(-0.367, -0.301, -0.525), (-0.36, -0.32, -0.44), (-0.27, -0.28, -0.42), (-0.205, -0.20, -0.52)], c.seg(8, 4))
     c.s(tube(hose, 11, c.seg(10, 6), "rubber"), density=0.7)
+
+
+def oxygen_levers(s: Sub, x0, step) -> None:
+    for i, (mat, lab, up, down) in enumerate((("red", "EMER", "emergency", "normal"), ("white", "100%", "100%", "normal"), ("metal", "SUPPLY", "on", "off"))):
+        s.text(x0 + step * i, 28, lab, 3.4)
+        s.lever(x0 + step * i, -4, mat, f"OXYGEN {lab}", up, down)
 
 
 def right_console(c: Cockpit, wide) -> None:
@@ -338,11 +356,7 @@ def right_console(c: Cockpit, wide) -> None:
     s.dial(-58, -4, 50, *DIAL, ("0", "1", "2", "3", "4", "5"), 2, "PSI", "x100", 5.0)
     s.off_flag(-58, -18)
     s.needle(-58, -4, "", 18, angle=DIAL[0])
-    for i, (mat, lab) in enumerate((("red", "EMER"), ("white", "100%"), ("metal", "SUPPLY"))):
-        x = -8 + 36 * i
-        s.text(x, 28, lab, 3.4)
-        s.put(box(9, 40, 1.6, "black", 0.5), x, -4, key="levslot")
-        s.put(box(8, 14, 20, mat, 2.0).xform(rotate("X", -14)), x, -5, 1, key=f"lever{mat}")
+    oxygen_levers(s, -8, 36)
     s = p.sub(0, -334, 184, 98, "MAP CASE")
     s.put(extrude(round_rect(150, 58, 5, c.seg(3, 1)), 8, "black", 2.0), 0, -6)
     s.put(tube([(-20, -6, 8), (-20, -6, 18), (20, -6, 18), (20, -6, 8)], 3, c.seg(8, 5), "steel"), 0, 0)
@@ -352,11 +366,11 @@ def right_console(c: Cockpit, wide) -> None:
 
 
 LEFT_AUX = {
-    "f15c": (("GEAR / BRAKES", (("T", "HOOK", "UP", "DN", 1), ("T", "LDG LT", 0), ("T", "ANTI-SKID", 1), ("T", "HOLD BRK", -1))),
+    "f15c": (("GEAR / BRAKES", (("T", "HOOK@hook", "UP", "DN", 1), ("T", "LIGHTS@lights_landing", "LDG", "TAXI", 0), ("T", "ANTI-SKID", 1), ("T", "HOLD BRK@parking_brake", -1))),
              ("TRIM", (("B", "T/O TRIM"), ("T", "RATIO", "AUTO", "EMER", 1), ("T", "PITCH", "AUTO", "EMER", 1)))),
     "fa18c": (("STORES / BRAKES", (("B", "CTR", "face"), ("B", "LI", "face"), ("B", "RI", "face"), ("B", "LO", "face"), ("B", "RO", "face")),
-               (("T", "LAUNCH BAR", "RET", "EXT", 1), ("T", "PARK BRK", -1), ("T", "CANOPY", "OPEN", "CLOSE", 0))),
-              ("SELECT", (("T", "HOOK BYP", "FIELD", "CV", 1), ("B", "BIT"), ("K", "BRT", 30)))),
+               (("T", "LAUNCH BAR", "RET", "EXT", 1), ("T", "PARK BRK@parking_brake", -1), ("T", "CANOPY@canopy_switch", "OPEN", "CLOSE", 0))),
+              ("SELECT", (("T", "HOOK BYP", "FIELD", "CV", 1), ("B", "BIT"), ("K", "BRT")))),
 }
 RIGHT_DIALS = {
     "f15c": (("UTIL", "PSI x1000", ("0", "1", "2", "3", "4")), ("PC 1", "PSI x1000", ("0", "1", "2", "3", "4")),
@@ -366,41 +380,41 @@ RIGHT_DIALS = {
 }
 LEFT_CONSOLE = {
     "f15c": (
-        (("CAS", (("T", "YAW", "ON", "RESET", 1), ("T", "ROLL", "ON", "RESET", 1), ("T", "PITCH", "ON", "RESET", 1)), (("B", "BIT"), ("T", "TF CPL", -1))),
+        (("CAS", (("T", "YAW", "ON", "RESET", 1), ("T", "ROLL", "ON", "RESET", 1), ("T", "PITCH", "ON", "RESET", 1)), (("B", "BIT"), ("G", "CAS@fcs_mode"))),
          ("FUEL", (("T", "WING", "NORM", "STOP", 1), ("T", "CTR", "NORM", "STOP", 1)), (("T", "DUMP", "NORM", "DUMP", 1), ("T", "SLIPWAY", "OPEN", "CLOSE", -1))),
          ("MISC", (("T", "SEAT ADJ", "UP", "DN", 0), ("T", "FLY-UP", 1)), (("T", "NOSE LT", 0), ("B", "LAMP")))),
-        (("EXTERIOR LIGHTS", (("K", "POSITION", 60), ("K", "FORMATION", 0), ("T", "ANTI-COLL", 1), ("T", "VERT TAIL", 1))),
-         ("RADAR", (("K", "POWER", 40), ("K", "RANGE", -20), ("K", "ELEV", 0), ("K", "MODE", 80))),
-         ("INTERCOM", (("K", "CREW", -30), ("K", "MSL", 10), ("K", "TEWS", 50), ("K", "ILS", -60), ("K", "TCN", 20))),
-         ("IFF", (("K", "MASTER", -60), ("T", "MODE 1", 1), ("T", "MODE 3", 1), ("T", "MODE 4", 0), ("K", "REPLY", 20)))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION"), ("T", "ANTI-COLL", 1), ("T", "VERT TAIL", 1))),
+         ("RADAR", (("K", "POWER"), ("K", "RANGE"), ("K", "ELEV"), ("K", "MODE"))),
+         ("INTERCOM", (("K", "CREW"), ("K", "MSL"), ("K", "TEWS"), ("K", "ILS"), ("K", "TCN"))),
+         ("IFF", (("K", "MASTER"), ("T", "MODE 1", 1), ("T", "MODE 3", 1), ("T", "MODE 4", 0), ("K", "REPLY")))),
     ),
     "fa18c": (
-        (("FCS", (("K", "RUD TRIM", 0), ("B", "RESET")), (("G", "GAIN", "black"), ("B", "T/O TRIM"))),
+        (("FCS", (("K", "RUD TRIM", "centre"), ("B", "RESET")), (("G", "GAIN@fcs_mode", "black"), ("B", "T/O TRIM"))),
          ("FUEL", (("T", "PROBE", "EXT", "RET", -1), ("T", "WINGS", "NORM", "INHIB", 1)), (("T", "CTR", "NORM", "STOP", 1), ("T", "DUMP", -1))),
-         ("START", (("T", "APU", -1), ("T", "CRANK", "L", "R", 0)), (("T", "ENG FUEL", 1), ("B", "TEST")))),
-        (("EXTERIOR LIGHTS", (("K", "POSITION", 60), ("K", "FORMATION", 0), ("T", "STROBE", 1), ("T", "ID LT", -1))),
-         ("VOLUME", (("K", "ICS", -30), ("K", "RWR", 10), ("K", "WPN", 50), ("K", "ILS", -60), ("K", "TCN", 20))),
-         ("COMM", (("T", "RELAY", -1), ("T", "G XMIT", -1), ("K", "CRYPTO", -40), ("T", "ILS", 1))),
-         ("OBOGS", (("T", "OBOGS", 1), ("K", "FLOW", 60), ("T", "MASTER", 1)))),
+         ("START", (("T", "APU", -1), ("T", "CRANK L@starter", -1), ("T", "CRANK R@starter_2", -1)), (("T", "ENG FUEL", 1), ("B", "TEST")))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION"), ("T", "STROBE", 1), ("T", "ID LT", -1))),
+         ("VOLUME", (("K", "ICS"), ("K", "RWR"), ("K", "WPN"), ("K", "ILS"), ("K", "TCN"))),
+         ("COMM", (("T", "RELAY", -1), ("T", "G XMIT", -1), ("K", "CRYPTO"), ("T", "ILS", 1))),
+         ("OBOGS", (("T", "OBOGS", 1), ("K", "FLOW"), ("T", "MASTER", 1)))),
     ),
 }
 RIGHT_CONSOLE = {
     "f15c": (
-        ("ENGINE CONTROL", (("T", "L GEN", 1), ("T", "R GEN", 1), ("G", "L MASTER"), ("G", "R MASTER"), ("T", "L EEC", 1), ("T", "R EEC", 1)),
-         (("T", "EMER GEN", "AUTO", "MAN", 1), ("T", "STARTER", 1), ("T", "EXT PWR", "NORM", "RESET", 1))),
-        ("NAVIGATION", (("K", "INS", 0), ("K", "UPDATE", -60), ("K", "WAYPOINT", 30), ("B", "ENTER"))),
-        ("AIR CONDITION", (("K", "TEMP", -20), ("K", "FLOW", 30), ("K", "SOURCE", 0), ("T", "MODE", "AUTO", "MAN", 1))),
-        ("INTERIOR LIGHTS", (("K", "CONSOLE", 30), ("K", "INSTR", 0), ("K", "FLOOD", -60), ("K", "WARN", 45), ("K", "CHART", -90))),
+        ("ENGINE CONTROL", (("T", "L GEN@generator", 1), ("T", "R GEN", 1), ("G", "L MASTER"), ("G", "R MASTER"), ("T", "L EEC", 1), ("T", "R EEC", 1)),
+         (("T", "BATT@battery", 1), ("T", "JFS", 1), ("T", "L START@starter", -1), ("T", "R START@starter_2", -1), ("T", "EMER GEN", "AUTO", "MAN", 1), ("T", "EXT PWR", "NORM", "RESET", 1))),
+        ("NAVIGATION", (("K", "INS"), ("K", "UPDATE"), ("K", "WAYPOINT"), ("B", "ENTER"))),
+        ("AIR CONDITION", (("K", "TEMP"), ("K", "FLOW"), ("K", "SOURCE"), ("T", "MODE", "AUTO", "MAN", 1))),
+        ("INTERIOR LIGHTS", (("K", "CONSOLE@lights_panel"), ("K", "INSTR"), ("K", "FLOOD"), ("K", "WARN"), ("K", "CHART"))),
         ("ANTI-ICE", (("T", "PITOT", 1), ("T", "L ENG", 0), ("T", "R ENG", 0), ("T", "WINDSHLD", -1))),
-        ("TEWS", (("T", "RWR", 1), ("T", "ICS", -1), ("T", "EWWS", 1), ("K", "SET", -40))),
+        ("TEWS", (("T", "RWR", 1), ("T", "ICS", -1), ("T", "EWWS", 1), ("K", "SET"))),
     ),
     "fa18c": (
-        ("ELECTRICAL", (("T", "L GEN", 1), ("T", "R GEN", 1), ("T", "BATTERY", 1), ("G", "GEN TIE", "black"))),
-        ("ENVIRONMENT", (("K", "MODE", -20), ("K", "TEMP", 30), ("K", "SUIT", 0), ("T", "PRESS", "NORM", "DUMP", 1))),
-        ("INTERIOR LIGHTS", (("K", "CONSOLE", 30), ("K", "INSTR", 0), ("K", "FLOOD", -60), ("K", "WARN", 45), ("K", "CHART", -90))),
-        ("SENSORS", (("T", "FLIR", 0), ("T", "LASER", -1), ("K", "RADAR", 45), ("K", "INS", 0))),
-        ("DEFOG / ANTI-ICE", (("K", "DEFOG", 0), ("T", "WINDSHLD", -1), ("T", "ENGINE", -1), ("T", "PITOT", "AUTO", "ON", 1))),
-        ("SECURE VOICE", (("K", "MODE", -60), ("K", "FILL", 20), ("K", "VOLUME", 0), ("G", "ZEROIZE"))),
+        ("ELECTRICAL", (("T", "L GEN@generator", 1), ("T", "R GEN", 1), ("T", "BATTERY@battery", 1), ("G", "GEN TIE", "black"))),
+        ("ENVIRONMENT", (("K", "MODE"), ("K", "TEMP"), ("K", "SUIT"), ("T", "PRESS", "NORM", "DUMP", 1))),
+        ("INTERIOR LIGHTS", (("K", "CONSOLE@lights_panel"), ("K", "INSTR"), ("K", "FLOOD"), ("K", "WARN"), ("K", "CHART"))),
+        ("SENSORS", (("T", "FLIR", 0), ("T", "LASER", -1), ("K", "RADAR"), ("K", "INS"))),
+        ("DEFOG / ANTI-ICE", (("K", "DEFOG"), ("T", "WINDSHLD", -1), ("T", "ENGINE", -1), ("T", "PITOT", "AUTO", "ON", 1))),
+        ("SECURE VOICE", (("K", "MODE"), ("K", "FILL"), ("K", "VOLUME"), ("G", "ZEROIZE"))),
     ),
 }
 
@@ -472,6 +486,47 @@ def windscreen(c: Cockpit, mirrors) -> None:
         c.s(box(14, 30, 12, "steel", 2), m @ translate(0, 0.020, -0.006), key="mirrorarm", density=0.5)
 
 
+# What the data files say about controls that the real jets have elsewhere or not at all.
+STARTS = "In the real jet the engine starts when the finger lift on its throttle is raised. Switch and place estimated."
+LATCHES = "In the real jet the throttles themselves go past a stop to OFF. Here each engine has a latch behind the levers."
+NOTES = {
+    "f15c": {
+        "battery": "Not in the real jet, which starts from stored hydraulic pressure without a battery switch. Place estimated.",
+        "generator": "Stands for both generators; R GEN beside it has no function.",
+        "starter": STARTS,
+        "starter_2": STARTS,
+        "fuel_cutoff": LATCHES,
+        "parking_brake": "The holding brake switch.",
+        "canopy_switch": "The real jet has a handle under the right canopy sill. Shape and exact place estimated.",
+        "fcs_mode": "The real jet has three CAS switches, for yaw, roll and pitch, and flies on its mechanical linkage "
+                    "with them off. This guarded switch stands for all three; the cover is estimated.",
+        "lights_exterior": "The real knob also sets the brightness.",
+        "hud_brightness": "The real knob is on the HUD's own panel. Place estimated.",
+        "caution_reset": "The MASTER CAUTION lamp is the button.",
+        "weapon_mode": "In the real jet a switch on the throttle selects the weapon. Place estimated.",
+        "flare": "In the real jet a switch on the throttle releases countermeasures. Place estimated.",
+        "osb_L_1": "`osb_L_*` are round the radar scope and `osb_R_*` round the armament display below it; both "
+                   "are on the left of the panel. The real radar scope has no such keys.",
+    },
+    "fa18c": {
+        "generator": "Stands for both generators; R GEN beside it has no function.",
+        "starter": "The real jet has one ENG CRANK switch with the stops L, OFF and R; here it is two.",
+        "starter_2": "See `starter`.",
+        "fuel_cutoff": LATCHES,
+        "parking_brake": "In the real jet a handle on the left, pulled and turned.",
+        "hook": "In the real jet a handle on the right of the main panel.",
+        "canopy_switch": "The real switch is under the right canopy sill.",
+        "fcs_mode": "The guarded GAIN switch, NORM and ORIDE in the real jet, which fixes the gains of the control laws.",
+        "lights_exterior": "The real knob also sets the brightness.",
+        "lights_landing": "The real switch has only ON and OFF, for one lamp.",
+        "hud_brightness": "The real knob is on the HUD's own panel below the up-front control. Place estimated.",
+        "caution_reset": "The MASTER CAUTION lamp is the button.",
+        "weapon_mode": "The A/A master mode button. In the real jet the switch on the stick also selects the weapon.",
+        "flare": "In the real jet a switch on the throttle releases countermeasures. Place estimated.",
+    },
+}
+
+
 def build(jet: str):
     def make(high: bool, atlas_px) -> Cockpit:
         c = Cockpit(high, atlas_px)
@@ -490,6 +545,9 @@ def build(jet: str):
         f16.pedals(c)
         f16.tub(c)
         f16.seat(c)
+        if eagle:
+            s = f16.wall_box(c, 1, 0.275, 50, "CANOPY")
+            s.toggle(-3, -5, "@canopy_switch", "OPEN", "CLOSE", label="CANOPY")
         f16.canopy(c, BOW_F - 0.01)
         windscreen(c, (38, 90, 142) if eagle else (38, 142))
         c.quad("hud_combiner", TO_BLENDER @ frame((0, 0.5865, -0.034), (1, 0, 0), (0, 0.18, 1)), 194, 188)
@@ -502,4 +560,4 @@ if __name__ == "__main__":
     i = sys.argv.index("--jet")
     chosen = sys.argv[i + 1]
     del sys.argv[i:i + 2]
-    f16.main(chosen, build(chosen))
+    f16.main(chosen, build(chosen), "cockpit_twins.py", NOTES[chosen])

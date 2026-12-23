@@ -31,6 +31,9 @@ pub struct CockpitViewsArgs {
     /// Look towards the sun and along the horizon through canopy glass of
     /// this strength instead.
     pub glass: Option<f32>,
+    /// Look at the controls from close by instead, each at the stop with this
+    /// number (or its last), without the pilot.
+    pub controls: Option<usize>,
 }
 
 /// `jet-views` options.
@@ -180,6 +183,7 @@ Usage:
   sortie-tools cockpit-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--test-picture] [--poses] [--glass 0-3]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
+                             [--controls <n>]      Look at the controls instead, each at stop n (0 is at rest)
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>]
                              [--livery <id>]... [--formation] <POSE:VIEW>...
@@ -261,6 +265,7 @@ where
             let mut test_picture = false;
             let mut poses = false;
             let mut glass = None;
+            let mut controls = None;
             let mut aircraft = "f16c".to_owned();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
@@ -272,6 +277,12 @@ where
                     }
                     "--test-picture" => test_picture = true,
                     "--poses" => poses = true,
+                    "--controls" => {
+                        let v = it.next().ok_or("--controls needs a value")?;
+                        controls = Some(v.parse().map_err(|_| {
+                            format!("--controls expects the number of a stop, got `{v}`")
+                        })?);
+                    }
                     "--glass" => {
                         let v = it.next().ok_or("--glass needs a value")?;
                         glass = Some(
@@ -294,6 +305,7 @@ where
                 test_picture,
                 poses,
                 glass,
+                controls,
             }))
         }
         "jet-views" => {

@@ -16,7 +16,7 @@ and validating sourced **CC0 / CC-BY** aircraft and cockpit models
   - `<id>_cockpit_<tier>.glb` (first-person only): High ≤ 120k tris, Potato ≤ 35k, `≤ 6` materials,
     `2048²` High / `1024²` Potato, separated pivots (`stick`, `throttle`,
     `pedals`, `canopy`), clean `[0, 1]²` UV-mapped display quads (`hud_combiner`,
-    `mfd_L`, `mfd_R`, `rwr`, `ded`), and `eye_point_cockpit` empty.
+    `mfd_L`, `mfd_R`, `rwr`, `ded`), `eye_point_cockpit` empty, and one `ctl_` node for each control (see below).
 
 ## The jets' exteriors
 
@@ -70,6 +70,7 @@ blender --background --python tools/blender/cockpit_f16c.py -- \
 for t in high potato; do
   ./target/release/sortie-tools bake assets/prepared/f16c/f16c_cockpit_$t.glb \
     --id f16c --out data/aircraft/f16c --tier $t --cockpit --lod0 130000
+  cp assets/prepared/f16c/cockpit_controls.ron data/aircraft/f16c/
   ./target/release/sortie-tools validate-model \
     data/aircraft/f16c/f16c_cockpit_$t.glb --tier $t --cockpit
 done
@@ -81,6 +82,29 @@ SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
 - `--lod0 130000` keeps `bake` from simplifying the mesh.
 - Dial scales and lamp cells in the script must match
   `crates/sortie-render/src/cockpit_dials.rs` and `cockpit_displays.rs`.
+
+## Cockpit controls (`cockpit_controls.py`)
+
+Each cockpit script also writes `cockpit_controls.ron`, the list of every switch, knob, button and lever a hand can move
+(D-620 to D-626). Copy it to `data/aircraft/<id>/` together with the models; `build_all.sh` does. The comment at the top
+of the file explains the fields and says where that jet differs from the real one. The file is the same for both tiers.
+
+- `--controls-only` writes just this list, in about 10 seconds, without baking.
+- A switch is named where it is placed: `s.toggle(x, y, "PARK@parking_brake", ...)` prints `PARK` and makes the node
+  `ctl_parking_brake`. Without `@` it becomes the next `ctl_ns_<number>`. Adding one in the middle therefore renumbers
+  those after it.
+- `Sub.toggle`, `guarded`, `knob`, `button`, `rocker`, `lever`, `cutoff` and `lamp_button` in `cockpit_f16c.py` make the
+  moving kinds, for all five jets. The stops of the simulated ones are in `STOPS`.
+- The model is exported at the first stop of every control. Shadows are baked with levers and covers held clear of the panel,
+  so that no shadow stays behind when they move.
+- `validate-model --cockpit` reads the list beside the model and compares the two. So does a test in `sortie-assets`
+  (`cargo test -p sortie-assets cockpit_controls`).
+
+```bash
+# Look at them from close by, all at their second stop (0 is at rest, 1 the second, 2 the third if there is one).
+SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+  ./target/release/sortie-tools cockpit-views --aircraft f16c --tier high --controls 1 --out .scratch/controls
+```
 
 ## F-15C and F/A-18C cockpits (`cockpit_twins.py`)
 

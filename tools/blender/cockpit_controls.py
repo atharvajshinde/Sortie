@@ -1,0 +1,167 @@
+"""The list of controls a hand can move in a cockpit, and its data file.
+
+Every control is a node `ctl_<id>` of the cockpit model. While the script builds
+the panels it notes each one here, and `write` puts the list into
+`cockpit_controls.ron`, which the game reads (`sortie-assets`, `cockpit_controls.rs`).
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+
+# Axes in the frame of a node on a panel: x right, y out of the panel, -z up
+# along it. Turning about RIGHT by a negative angle tips a lever up; turning
+# about INTO by a positive one is clockwise for the pilot.
+RIGHT = (1.0, 0.0, 0.0)
+INTO = (0.0, -1.0, 0.0)
+
+# Lean of a bat switch either side of its middle, degrees.
+BAT_DEG = 24.0
+KNOB_DEG = 270.0
+
+# Stops of the simulated switches, as (name, 1 up, 0 middle or -1 down). The
+# first is that of a parked, cold jet, and how the model is exported.
+OFF_ON = (("off", -1), ("on", 1))
+STOPS = {
+    "battery": OFF_ON,
+    "generator": OFF_ON,
+    "starter": (("off", -1), ("start", 1)),
+    "starter_2": (("off", -1), ("start", 1)),
+    "parking_brake": (("set", 1), ("off", -1)),
+    "hook": (("up", 1), ("down", -1)),
+    "canopy_switch": (("close", -1), ("open", 1)),
+    "master_arm": (("safe", -1), ("arm", 1)),
+    "fcs_mode": (("normal", 1), ("direct", -1)),
+    "lights_exterior": OFF_ON,
+    "lights_landing": (("off", 0), ("taxi", -1), ("landing", 1)),
+}
+SPRING_BACK = {"starter", "starter_2"}
+
+HEADER = """\
+// Every control in the cockpit of this jet that a hand can move. Written by
+// tools/blender/{script}; do not edit it, change the script instead.
+//
+// id           The node of the control is `ctl_<id>` in both cockpit models, with
+//              its origin at the real hinge or shaft. Only `gear_handle` is
+//              called just that. `ctl_ns_<number>` is a switch without a function.
+// label        The name printed on or beside it, or a plain description.
+// kind         Toggle: goes from stop to stop, also a turning one. Guard: cover over
+//              the switch that names it. Knob: with two stops it turns freely between
+//              them, with more it clicks into each. Button: goes in while pushed.
+//              Lever: like Toggle, but a handle to grip.
+// axis         Unit vector in the node's own frame. Turn about it by the right-hand
+//              rule, or push a Button along it.
+// stops        (name, value), in radians, or in metres for a Button. Values count
+//              from the pose in the model, which is the first stop (value 0): the
+//              position in a parked, cold jet.
+//              `gear_handle` alone stands midway in the model.
+// spring_back  Returns to the first stop when let go.
+// guard        Id of the cover that must be open first.
+// radius_m     Size of a comfortable click target round the middle of the node's
+//              mesh (handles stand away from their hinge).
+// simulated    False: it moves, and nothing else happens.
+"""
+
+
+class Control(NamedTuple):
+    id: str
+    label: str
+    kind: str
+    axis: Tuple[float, float, float]
+    stops: Sequence[Tuple[str, float]]
+    spring_back: bool
+    guard: Optional[str]
+    radius_m: float
+    simulated: bool
+
+    @property
+    def node(self) -> str:
+        return self.id if self.id == "gear_handle" else f"ctl_{self.id}"
+
+
+def split_id(name: str) -> Tuple[str, Optional[str]]:
+    """Takes `PARK@parking_brake` apart into the printed name and the id."""
+    text, _, ident = name.partition("@")
+    return text, ident or None
+
+
+def bat_stops(ident: Optional[str], pos: int, up: str, down: str, own=None):
+    """Stops of a bat switch as (name, position); the first is its rest."""
+    if own or ident in STOPS:
+        return tuple(own or STOPS[ident])
+    ends = ((_plain(up) or "up", 1), (_plain(down) or "down", -1))
+    if pos == 0:
+        return (("middle", 0), *ends)
+    return ends if pos > 0 else ends[::-1]
+
+
+def bat_angles(stops, tilt_deg: float = BAT_DEG):
+    """(name, radians from the first stop) of stops given as positions."""
+    first = stops[0][1]
+    return [(name, math.radians(-tilt_deg * (at - first))) for name, at in stops]
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+class Registry:
+    def __init__(self):
+        self.all: List[Control] = []
+        self.unnamed = 0
+
+    def add(self, ident: Optional[str], label: str, kind: str, axis, stops, radius_m: float,
+            spring_back: bool = False, guard: Optional[str] = None) -> Control:
+        """Notes a control; one without an id gets the next `ns_` number."""
+        simulated = ident is not None and not ident.startswith("ns_")
+        if ident is None:
+            self.unnamed += 1
+            ident = f"ns_{self.unnamed}"
+        if any(c.id == ident for c in self.all):
+            raise ValueError(f"control {ident} exists twice")
+        c = Control(ident, " ".join(label.split()), kind, axis, list(stops),
+                    spring_back or kind == "Button" or ident in SPRING_BACK, guard, radius_m, simulated)
+        self.all.append(c)
+        return c
+
+    def reserve(self, ident: Optional[str]) -> str:
+        """The id a guarded switch will have, so that its cover can be named."""
+        if ident is not None:
+            return ident
+        self.unnamed += 1
+        return f"ns_{self.unnamed}"
+
+
+def _number(v: float) -> str:
+    text = f"{v:.4f}".rstrip("0")
+    text = "0." if text in ("-0.", "0.") else text
+    return text + "0" if text.endswith(".") else text
+
+
+def write(path: Path, script: str, controls: Sequence[Control], notes: Dict[str, str]) -> None:
+    """Writes the data file. `notes` explains single controls by their id."""
+    unknown = set(notes) - {c.id for c in controls}
+    if unknown:
+        raise ValueError(f"notes about controls that do not exist: {sorted(unknown)}")
+    # The simulated ones first, in a fixed order.
+    ordered = sorted(controls, key=lambda c: (not c.simulated, c.id.startswith("osb_")))
+    rows = [HEADER.format(script=script), "(controls: [\n"]
+    for c in ordered:
+        if c.id in notes:
+            rows += [f"    // {line}\n" for line in _wrapped(notes[c.id])]
+        stops = ", ".join(f'("{name}", {_number(v)})' for name, v in c.stops)
+        guard = f'Some("{c.guard}")' if c.guard else "None"
+        axis = ", ".join(_number(v) for v in c.axis)
+        label = c.label.replace("\\", "\\\\").replace('"', '\\"')
+        rows.append(f'    (id: "{c.id}", label: "{label}", kind: {c.kind}, axis: ({axis}), stops: [{stops}], '
+                    f"spring_back: {str(c.spring_back).lower()}, guard: {guard}, radius_m: {_number(c.radius_m)}, "
+                    f"simulated: {str(c.simulated).lower()}),\n")
+    rows.append("])\n")
+    path.write_text("".join(rows), encoding="utf-8")
+
+
+def _wrapped(text: str, width: int = 100) -> List[str]:
+    import textwrap
+    return textwrap.wrap(text, width)

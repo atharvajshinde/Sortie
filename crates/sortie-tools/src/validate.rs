@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glam::{Mat4, Vec3};
+use sortie_assets::{CockpitControls, Control};
 use thiserror::Error;
 
 use crate::args::{BakeTier, ValidateArgs};
@@ -122,6 +123,34 @@ fn node_world_matrices(doc: &gltf::Gltf) -> Vec<Mat4> {
     out
 }
 
+/// Compares the controls listed beside a cockpit with the nodes it has: each
+/// must be one mesh in a material of the tub, so that one batch can draw all.
+fn check_controls(doc: &gltf::Gltf, controls: &CockpitControls, errors: &mut Vec<String>) {
+    let materials = |node: &gltf::Node<'_>| -> Vec<Option<usize>> {
+        node.mesh().map_or(Vec::new(), |m| {
+            m.primitives().map(|p| p.material().index()).collect()
+        })
+    };
+    let named = |name: &str| doc.nodes().find(|n| n.name() == Some(name));
+    let tub = named("cockpit_tub").map_or(Vec::new(), |n| materials(&n));
+    for name in controls.iter().map(Control::node_name) {
+        match named(&name).map(|n| materials(&n)).as_deref() {
+            None => errors.push(format!("missing node `{name}` of a listed control")),
+            Some([one]) if tub.contains(one) => {}
+            Some(_) => errors.push(format!(
+                "control `{name}` is not one mesh in a material of the tub"
+            )),
+        }
+    }
+    for name in doc.nodes().filter_map(|n| n.name().map(str::to_owned)) {
+        if let Some(id) = name.strip_prefix("ctl_")
+            && controls.find(id).is_none()
+        {
+            errors.push(format!("control `{name}` is not in the list"));
+        }
+    }
+}
+
 /// Validates a single `.glb` file against the Sortie §6.1–6.3 contract.
 pub fn validate_glb(
     path: &Path,
@@ -153,6 +182,11 @@ pub fn validate_glb(
             if !node_names.contains(req) {
                 errors.push(format!("missing required cockpit node `{req}`"));
             }
+        }
+        let dir = path.parent().unwrap_or(Path::new("."));
+        match CockpitControls::load(dir) {
+            Ok(controls) => check_controls(&doc, &controls, &mut errors),
+            Err(e) => errors.push(e.to_string()),
         }
     } else {
         for req in ["root", "fuselage"] {
