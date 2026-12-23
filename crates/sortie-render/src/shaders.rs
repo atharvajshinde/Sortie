@@ -73,6 +73,12 @@ pub const COCKPIT_SHADOW_VERT: &str = include_str!("../../../data/shaders/cockpi
 pub const COCKPIT_SHADOW_FRAG: &str = include_str!("../../../data/shaders/cockpit_shadow.frag");
 /// What G does to the pilot's sight, over the finished picture.
 pub const VISION_FRAG: &str = include_str!("../../../data/shaders/vision.frag");
+/// The canopy in the final pass, and the pass's vertex shader for it.
+pub const CANOPY_FRAG: &str = include_str!("../../../data/shaders/canopy.frag");
+/// Full-screen triangle that also finds how much of the sun shows.
+pub const CANOPY_POST_VERT: &str = include_str!("../../../data/shaders/canopy_post.vert");
+/// The sun's veil on Potato.
+pub const DAZZLE_FRAG: &str = include_str!("../../../data/shaders/dazzle.frag");
 /// Matrix palette prepended to the vertex shaders of hinged aircraft.
 pub const BONES_VERT: &str = include_str!("../../../data/shaders/bones.vert");
 /// Skin prepended to the cockpit's vertex shaders for the pilot's body.

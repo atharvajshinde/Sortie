@@ -8,7 +8,7 @@ use sortie_render::avionics::{
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
 use sortie_render::pilot_body::PilotPose;
-use sortie_render::scene::TestScene;
+use sortie_render::scene::{Scene, TestScene};
 
 use crate::args::CockpitViewsArgs;
 use crate::harness::{Harness, HarnessError};
@@ -93,6 +93,37 @@ fn poses() -> Vec<Pose> {
     ]
 }
 
+/// Name, head yaw and pitch, then bearing and height of the sun over the jet's
+/// own axes (deg).
+const GLASS_VIEWS: [(&str, f32, f32, f32, f32); 7] = [
+    ("sun_ahead", 0.0, -8.0, 14.0, 22.0),
+    ("sun_side", 62.0, 4.0, 75.0, 16.0),
+    ("sun_by_frame", 40.0, 0.0, 24.0, -2.0),
+    ("sun_out_of_view", 0.0, -8.0, 70.0, 30.0),
+    ("sun_low", -20.0, 0.0, -14.0, 6.0),
+    ("horizon_left", -55.0, 0.0, 170.0, 40.0),
+    ("overhead", 20.0, 48.0, 170.0, 40.0),
+];
+
+fn glass_views(
+    a: &CockpitViewsArgs,
+    harness: &mut Harness,
+    base: &Scene,
+) -> Result<(), HarnessError> {
+    for (name, yaw, pitch, sun_yaw, sun_pitch) in GLASS_VIEWS {
+        let mut frame = base.clone();
+        if let Some(cockpit) = &frame.cockpit {
+            frame.view.camera = head_camera(cockpit.rotation, yaw, pitch);
+            frame.view.sun_dir = head_camera(cockpit.rotation, sun_yaw, sun_pitch).forward;
+        }
+        let image = harness.render_frame(TestScene::AircraftCockpit, a.tier, &frame)?;
+        let path = a.render.out_dir.join(format!("{name}.png"));
+        capture::write_png(&path, &image)?;
+        tracing::info!("{name} -> {}", path.display());
+    }
+    Ok(())
+}
+
 /// Renders every view into `<out>/<name>.png`.
 pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
@@ -100,6 +131,10 @@ pub fn run(a: &CockpitViewsArgs) -> Result<(), HarnessError> {
     harness.set_aircraft(&a.aircraft);
     let scene = TestScene::AircraftCockpit;
     let base = scene.frame(r.time_s, r.width, r.height);
+    if let Some(strength) = a.glass {
+        harness.renderer().set_canopy_glass(strength)?;
+        return glass_views(a, &mut harness, &base);
+    }
     if a.poses {
         for p in poses() {
             let mut frame = base.clone();

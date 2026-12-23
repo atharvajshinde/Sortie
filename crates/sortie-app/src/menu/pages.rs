@@ -1196,6 +1196,12 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "Streaks the ground at speed; your jet stays sharp. Medium and High quality only.",
         ),
         choice(
+            "Canopy glass",
+            s.canopy_glass.label(),
+            Act::Set(Field::CanopyGlass),
+            "The curved glass bends the world and glares in the sun. On Low quality it only glares.",
+        ),
+        choice(
             "Fullscreen",
             on_off(s.fullscreen),
             Act::Set(Field::Fullscreen),

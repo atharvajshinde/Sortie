@@ -8,7 +8,7 @@ use sortie_render::QualityTier;
 use sortie_render::scene::TestScene;
 
 use crate::menu::is_page_path;
-use crate::settings::MotionBlur;
+use crate::settings::{CanopyGlass, MotionBlur};
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +78,8 @@ pub struct Options {
     pub render_scale: Option<Option<f32>>,
     /// Motion blur in place of the saved setting.
     pub motion_blur: Option<MotionBlur>,
+    /// Bending and glare of the canopy; `None` follows the settings.
+    pub canopy_glass: Option<CanopyGlass>,
     /// Frame rate limit in place of the saved setting.
     pub fps_limit: Option<u16>,
 }
@@ -120,6 +122,7 @@ impl Default for Options {
             show_beat: None,
             render_scale: None,
             motion_blur: None,
+            canopy_glass: None,
             fps_limit: None,
         }
     }
@@ -196,6 +199,7 @@ Options:
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --render-scale <0.4-1|auto>  3D resolution scale (default: the saved setting; 1 with --frames)
   --motion-blur <off|light|full>  Motion blur on Medium and High (default: the saved setting; off with --frames)
+  --canopy-glass <off|natural|strong>  Bending and glare of the canopy (default: the saved setting)
   --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
@@ -294,6 +298,18 @@ where
                                 format!("--render-scale expects 0.4-1 or auto, got `{v}`")
                             })?,
                     ),
+                });
+            }
+            "--canopy-glass" => {
+                opts.canopy_glass = Some(match value("--canopy-glass")?.as_str() {
+                    "off" => CanopyGlass::Off,
+                    "natural" => CanopyGlass::Natural,
+                    "strong" => CanopyGlass::Strong,
+                    v => {
+                        return Err(format!(
+                            "--canopy-glass expects off, natural or strong, got `{v}`"
+                        ));
+                    }
                 });
             }
             "--motion-blur" => {
@@ -454,6 +470,9 @@ mod tests {
         assert_eq!(o.fps_limit, Some(60));
         assert!(run(&["--fps-limit", "5"]).is_err());
         assert!(run(&["--motion-blur", "maybe"]).is_err());
+        let o = run(&["--canopy-glass", "strong"]).expect("valid");
+        assert_eq!(o.canopy_glass, Some(CanopyGlass::Strong));
+        assert!(run(&["--canopy-glass", "thick"]).is_err());
         let o = run(&["--render-scale", "0.4"]).expect("valid");
         assert_eq!(o.render_scale, Some(Some(0.4)));
     }

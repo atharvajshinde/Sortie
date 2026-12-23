@@ -80,6 +80,36 @@ impl MotionBlur {
     }
 }
 
+/// How strongly the canopy bends the view and glares in the sun.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CanopyGlass {
+    Off,
+    #[default]
+    Natural,
+    Strong,
+}
+
+impl CanopyGlass {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Natural, Self::Strong];
+
+    /// Strength as the renderer takes it.
+    pub fn strength(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Natural => 1.0,
+            Self::Strong => 2.2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Natural => "Natural",
+            Self::Strong => "Strong",
+        }
+    }
+}
+
 /// Units shown in flight and in the menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Units {
@@ -273,6 +303,7 @@ pub struct Settings {
     /// on the others.
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
+    pub canopy_glass: CanopyGlass,
     /// Most frames per second; `None` for no limit.
     pub fps_limit: Option<u16>,
     pub fullscreen: bool,
@@ -303,6 +334,7 @@ impl Default for Settings {
             quality: Quality::Automatic,
             resolution_percent: None,
             motion_blur: MotionBlur::default(),
+            canopy_glass: CanopyGlass::default(),
             fps_limit: None,
             fullscreen: false,
             vsync: true,
@@ -372,6 +404,7 @@ impl Settings {
         self.quality = d.quality;
         self.resolution_percent = d.resolution_percent;
         self.motion_blur = d.motion_blur;
+        self.canopy_glass = d.canopy_glass;
         self.fps_limit = d.fps_limit;
         self.fullscreen = d.fullscreen;
         self.vsync = d.vsync;

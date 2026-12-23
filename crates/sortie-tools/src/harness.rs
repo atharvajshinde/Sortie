@@ -122,6 +122,11 @@ impl Harness {
         id.clone_into(&mut self.aircraft);
     }
 
+    /// The renderer, for settings the scenes do not have.
+    pub fn renderer(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
+
     /// Renders `scene` at `time_s` and reads the image back.
     pub fn render(&mut self, scene: TestScene, time_s: f32) -> Result<RgbaImage, HarnessError> {
         let frame = scene.frame(time_s, self.width, self.height);

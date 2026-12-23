@@ -13,6 +13,7 @@ pub mod aircraft;
 pub mod atmosphere;
 pub mod avionics;
 pub mod camera;
+mod canopy;
 pub mod capture;
 pub mod cloud_volume;
 pub mod clouds;

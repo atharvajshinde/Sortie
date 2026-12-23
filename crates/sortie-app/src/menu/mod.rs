@@ -175,6 +175,7 @@ enum Field {
     Quality,
     Resolution,
     MotionBlur,
+    CanopyGlass,
     Fullscreen,
     Vsync,
     FpsLimit,
@@ -947,7 +948,7 @@ fn step_percent(v: &mut u8, step: i16, lo: u8, hi: u8, wrap: bool) {
 
 fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
     use crate::pilot::AutoLook;
-    use crate::settings::{MotionBlur, PilotSettings, Quality, Units};
+    use crate::settings::{CanopyGlass, MotionBlur, PilotSettings, Quality, Units};
     use crate::steering::MouseSteering;
     if let Some((v, lo)) = percent_field(s, f) {
         step_percent(v, step, lo, 100, wrap);
@@ -1027,6 +1028,12 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             let i = MotionBlur::ALL.iter().position(|m| *m == s.motion_blur);
             let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
             s.motion_blur = MotionBlur::ALL[next as usize];
+        }
+        Field::CanopyGlass => {
+            let n = CanopyGlass::ALL.len() as i16;
+            let i = CanopyGlass::ALL.iter().position(|g| *g == s.canopy_glass);
+            let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
+            s.canopy_glass = CanopyGlass::ALL[next as usize];
         }
         Field::FpsLimit => {
             // No limit, then the list. A limit typed into the file counts as
