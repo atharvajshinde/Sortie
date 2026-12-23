@@ -1233,3 +1233,14 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
   pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 7:
   versions 5 (bay doors) and 6 (liveries) were made on two branches, and the game has both.
+- **D-585: The layout of an airfield is in one file, `sortie_core::airfield`.** The simulation, the renderer and the
+  terrain shader read the same numbers; the shader gets them as `#define`s. Only `scripts/fetch_terrain.py` keeps a copy,
+  and a test compares it. One stand (`PLAYER_STAND`) stays free for the player.
+- **D-586: Detail of the base that only matters close up is a layer of its own** (`scenery/close.rs`), in 32 m cells. It is
+  drawn within 90 m on Potato, 140 m on Medium and 200 m on High, and dissolves over the last quarter. The base seen from
+  the air stays as it was. Near any stand it may have at most 5,000 triangles on Potato, 60,000 on Medium and 200,000 on
+  High, which a test checks. People get 3,000 on Potato and 50,000 on High beside that.
+- **D-587: The base is military only.** No civilian cars, no coloured car park. Everybody on it wears a uniform or
+  flight-line gear.
+- **D-588: The free camera goes down to 1.2 m instead of 15 m** and moves at walking pace near the ground, so that the base
+  can be inspected. `scripts/base_views.py` takes pictures and timings from fixed places at eye height.

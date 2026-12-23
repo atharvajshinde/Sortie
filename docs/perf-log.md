@@ -895,3 +895,22 @@ Linux, Mesa llvmpipe (LLVM 20), 1280x720, `sortie-tools jet-views --formation`: 
 - Game data: 278.8 MB before, 239.4 MB without the unused pictures of the far models, 274.4 MB with the 24 livery
   pictures (35.0 MB).
 - Not measured: frame time on a real GPU.
+
+## The base from a few metres, before the close-up work (2026-12-23)
+
+`scripts/base_views.py --bench --frames 200`, 1280x720, scale 1, Iris Xe, commit after 093f1fe. Frame cost with `glFinish`. Another job
+shared the PC, so read the times as a trend; draws, triangles and textures are exact.
+
+| View | Tier | Frame, mean (p99) | GPU | Draws | Triangles | Textures |
+|---|---|---|---|---|---|---|
+| Beside a parked jet (`stand-left`) | Potato | 3.57 (3.96) ms | 2.63 ms | 61 | 109,368 | 51.1 MB |
+| Down the flight line (`line`) | Potato | 4.25 (7.62) ms | 3.35 ms | 64 | 114,455 | 51.1 MB |
+| Into the open hangar (`hangar`) | Potato | 3.74 (6.13) ms | 2.95 ms | 69 | 113,331 | 51.1 MB |
+| `stand-left` | Medium | 5.07 (6.78) ms | 4.01 ms | 109 | 224,184 | 309.5 MB |
+| `line` | Medium | 5.06 (6.65) ms | 4.05 ms | 108 | 211,605 | 309.5 MB |
+| `hangar` | Medium | 4.65 (5.86) ms | 3.70 ms | 115 | 216,079 | 309.5 MB |
+| `stand-left` | High | 5.46 (10.45) ms | 6.10 ms | 149 | 336,253 | 368.5 MB |
+| `line` | High | 6.38 (10.64) ms | 6.99 ms | 150 | 330,795 | 368.5 MB |
+| `hangar` | High | 5.20 (12.60) ms | 5.22 ms | 156 | 332,573 | 368.5 MB |
+
+These are free-camera views without a cockpit. The runway cockpit view on Potato is the tight one, at 138,828 triangles.
