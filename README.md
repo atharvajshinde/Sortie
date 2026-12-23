@@ -39,9 +39,9 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **17 missions**: seven training flights and ten fights over two maps, plus free flight | Spoken radio calls |
-| **Campaign**: the nine fights in a row with five jets | Films kept after you leave the flight |
+| **Campaign**: the nine fights in a row with five aircraft to lose | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
-| **Hangar** with four loadouts, five liveries for each jet and moving parts | A download for Linux: you build it yourself for now |
+| **Hangar** with four loadouts, five liveries each for the F-16C, F-15C and F/A-18C, and moving parts | Liveries for the F-22A and F-35A. A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |
@@ -114,6 +114,58 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 <br><sub>The F/A-18C cockpit, with more on screens and less on dials.</sub>
 </td>
 </tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f22a_dark.jpg">
+  <img src="docs/media/f22a_light.jpg" width="400" alt="Four F-22As in formation, banked to show their undersides" />
+</picture>
+<br><sub>The F-22A, in the airshow.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f35a_dark.jpg">
+  <img src="docs/media/f35a_light.jpg" width="400" alt="Four F-35As in formation, banked to show their undersides" />
+</picture>
+<br><sub>The F-35A, in the airshow.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f22a_cockpit_dark.jpg">
+  <img src="docs/media/f22a_cockpit_light.jpg" width="400" alt="View from the F-22A cockpit, with a HUD and three large displays" />
+</picture>
+<br><sub>The F-22A cockpit.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/f35a_cockpit_dark.jpg">
+  <img src="docs/media/f35a_cockpit_light.jpg" width="400" alt="View from the F-35A cockpit, with one wide display and no HUD glass" />
+</picture>
+<br><sub>The F-35A cockpit. It has one wide display, and its HUD symbols are in the helmet.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<img src="website/media/livery_display.webp" width="400" alt="F-16C in orange, white and green" />
+<br><sub>F-16C in the display team livery.</sub>
+</td>
+<td width="50%">
+<img src="website/media/livery_aggressor.webp" width="400" alt="F/A-18C in brown and sand camouflage" />
+<br><sub>F/A-18C as an aggressor.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<img src="website/media/livery_leader.webp" width="400" alt="Grey F-15C with green and yellow tail fins" />
+<br><sub>F-15C of a squadron leader.</sub>
+</td>
+<td width="50%">
+<img src="website/media/livery_black.webp" width="400" alt="F-16C in black" />
+<br><sub>F-16C in night black.</sub>
+</td>
+</tr>
 </table>
 
 ## One game, three quality levels
@@ -146,7 +198,10 @@ Medium sits between them. The counts are for this view at 1280 x 720, measured o
 
 **Windows 10 and 11:** download the `-setup.exe` file from the [latest release](https://github.com/atharvajshinde/Sortie/releases/latest)
 and run it. Nothing else has to be installed. It is not signed, so Windows may warn about it: choose **More info**, then
-**Run anyway**. The same page has files for Linux. The rest of this section is for building the game yourself.
+**Run anyway**. There is no download for Linux yet.
+
+Version 0.2.0 has the first three jets. The F-22A, the F-35A and the liveries came after it: build the game yourself to have
+them now. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
@@ -276,21 +331,22 @@ repeat. Music gets quieter while a warning or missile tone sounds. A track can b
 
 ### Do they fly like the real jets?
 
-An automated test flies each simulated jet at combat weight and compares it with a target. Results from 22 December 2026,
+An automated test flies each simulated jet at combat weight and compares it with a target. Results from 23 December 2026,
 at sea level unless noted. The target is in brackets:
 
-| | F-16C | F-15C | F/A-18C |
-|---|---|---|---|
-| Top speed | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) |
-| Top speed at 12 km | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) |
-| Climb rate | 267 m/s (255) | 255 m/s (254) | 223 m/s (228) |
-| Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) |
-| Take-off roll | 457 m (520) | 296 m (275) | 381 m (430*) |
-| Sustained turn at Mach 0.85 | 16.7 degrees/s | 17.0 degrees/s | 13.1 degrees/s |
+| | F-16C | F-15C | F/A-18C | F-22A | F-35A |
+|---|---|---|---|---|---|
+| Top speed | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) | 400 m/s, Mach 1.18 (405*) | 366 m/s, Mach 1.08 (360) |
+| Top speed at 12 km | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) | 597 m/s, Mach 2.02 (590) | 479 m/s, Mach 1.62 (472) |
+| Climb rate | 267 m/s (255) | 255 m/s (254) | 223 m/s (228) | 305 m/s (315*) | 203 m/s (203*) |
+| Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) | 59.4 m/s (59.0*) | 68.4 m/s (69.0*) |
+| Take-off roll | 457 m (520) | 287 m (275) | 384 m (430*) | 306 m (330*) | 453 m (480*) |
+| Sustained turn at Mach 0.85 | 16.7 degrees/s | 17.0 degrees/s | 13.1 degrees/s | 16.3 degrees/s | 14.9 degrees/s |
 
-- Targets with a * are estimates or come from our own lift curve. The others are published figures.
+- Targets with a * are estimates, come from our own lift curve or, for the climb of the F-22A and F-35A, are often printed but not
+  official. The others are published figures.
 - The test allows 5% on speed, climb and stall, and 15% on the take-off roll.
-- Sources are in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md).
+- Sources are in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md), and for the F-22A and F-35A in `data/aircraft/<jet>/aircraft.ron`.
 
 ### Online play on a bad connection
 
@@ -316,7 +372,9 @@ Time to make one whole frame at 1280 x 720, processor and graphics chip together
 | 16 jets in formation | High | 7.1 ms | 208 ms |
 | Cockpit on the runway | High | 8.8 ms | 303 ms |
 
-Averages, measured on 22 December 2026 on a Core i5-1235U. Without a graphics chip the game does not reach 60 fps yet.
+Averages, measured on 22 December 2026 on a Core i5-1235U. Work since then made the slowest views faster: on High at
+1280 x 720, flying above an overcast went from 16.6 to 11.0 ms and low, fast flight from 10.4 to 8.5 ms (23 December). The F-22A
+and F-35A have not been timed. Without a graphics chip the game does not reach 60 fps yet.
 
 > **Not measured yet:** Raspberry Pi, Steam Deck and older Intel graphics, and online play between two real computers.
 > Every measurement so far is in [`docs/perf-log.md`](docs/perf-log.md).
@@ -368,7 +426,7 @@ changes.
 
 ## Credits
 
-The map uses public-domain data from the US Geological Survey. The three airframes are based on CC0 models by `mgg8`, and
+The map uses public-domain data from the US Geological Survey. The five airframes are based on CC0 models by `mgg8`, and
 the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
 licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
 
