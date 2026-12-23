@@ -13,7 +13,7 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.

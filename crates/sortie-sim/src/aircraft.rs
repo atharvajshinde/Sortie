@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::aero::{self, AeroOutput, AeroSpec, SurfaceDeflections, SurfaceHealth};
 use crate::animation::AircraftAnimationState;
 use crate::atmosphere::AtmosphereSample;
+use crate::bays::BayDoors;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
@@ -208,6 +209,8 @@ pub struct AircraftState {
     pub health: SurfaceHealth,
     /// Canopy opening `0.0..=1.0`.
     pub canopy_open: f64,
+    /// Weapon bay doors, on a jet that has some.
+    pub bays: BayDoors,
     /// Tailhook deployment `0.0..=1.0`.
     pub tailhook_deploy: f64,
     /// Latest normal load factor `nz` in G (`+1.0` = level 1 G flight).
@@ -267,6 +270,7 @@ impl AircraftState {
             gear: GearState::retracted(),
             health: SurfaceHealth::default(),
             canopy_open: 0.0,
+            bays: BayDoors::default(),
             tailhook_deploy: 0.0,
             nz_g: 1.0,
             specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
@@ -321,6 +325,7 @@ impl AircraftState {
             gear: GearState::deployed(),
             health: SurfaceHealth::default(),
             canopy_open: 0.0,
+            bays: BayDoors::default(),
             tailhook_deploy: 0.0,
             nz_g: 1.0,
             specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
@@ -404,6 +409,8 @@ impl AircraftState {
             nozzle_open: self.engine.nozzle_open as f32,
             afterburner_plume: self.engine.afterburner as f32,
             nozzle_vector_rad: self.engine.vector_rad as f32,
+            bay_side_open: self.bays.open[0] as f32,
+            bay_main_open: self.bays.open[1] as f32,
             tailhook_deploy: self.tailhook_deploy as f32,
         }
     }

@@ -170,7 +170,7 @@ mod tests {
             att: DQuat::from_rotation_z(w * t),
             omega_body_rad_s: DVec3::new(0.0, 0.0, w),
             surfaces_rad: DVec3::ZERO,
-            parts: [0.0; 5],
+            parts: [0.0; 7],
             n2: 1.0,
             afterburner: 1.0,
             hp: 1.0,

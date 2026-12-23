@@ -12,6 +12,7 @@ use sortie_core::rng::SplitMix64;
 use crate::ai::{AiPilot, AiSituation};
 use crate::aircraft::{AircraftState, ControlInputs, step_aircraft};
 use crate::airframe::Airframe;
+use crate::bays::Waiting;
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::clouds::Clouds;
 use crate::damage::{
@@ -83,6 +84,8 @@ pub struct CombatAircraft {
     pub last_inputs: ControlInputs,
     /// Alternates left/right wingtip rail on AIM-9 launch (`-1.0` / `+1.0`).
     next_rail_side: f64,
+    /// Launches that wait for the weapon bay doors.
+    waiting: Waiting,
     /// Time elapsed since destruction (for visual falling wreckage before removal).
     pub destroyed_age_s: f64,
     /// Control from another machine.
@@ -202,8 +205,10 @@ struct FireOrder {
 }
 
 /// Starboard pylon of the computer's jets, body FRD metres; near enough for
-/// all three kinds.
+/// all kinds that have pylons.
 const AI_PYLON_BODY_M: DVec3 = DVec3::new(-0.8, 3.3, 0.5);
+/// The same place in a weapon bay.
+const AI_BAY_BODY_M: DVec3 = DVec3::new(0.5, 0.6, 0.8);
 
 /// Share of an AIM-120's reach at which the computer fires it.
 const AI_REACH_SHARE: f64 = 0.7;
@@ -362,6 +367,7 @@ impl CombatWorld {
             ai: None,
             last_inputs: ControlInputs::default(),
             next_rail_side: 1.0,
+            waiting: Waiting::default(),
             destroyed_age_s: 0.0,
             remote: Remote::None,
             history: PoseHistory::default(),
@@ -446,6 +452,7 @@ impl CombatWorld {
             ai: Some(AiPilot::new(patrol_anchor_ned)),
             last_inputs: ControlInputs::default(),
             next_rail_side: 1.0,
+            waiting: Waiting::default(),
             destroyed_age_s: 0.0,
             remote: Remote::None,
             history: PoseHistory::default(),
@@ -981,7 +988,12 @@ impl CombatWorld {
                         ground_height_m,
                         dt_s,
                     );
-                    let left = f64::from(self.aircraft[idx].aim120_count % 2) * 2.0 - 1.0;
+                    let ac = &self.aircraft[idx];
+                    let left = f64::from(ac.aim120_count % 2) * 2.0 - 1.0;
+                    let pylon = match ac.airframe.bays {
+                        Some(_) => AI_BAY_BODY_M,
+                        None => AI_PYLON_BODY_M,
+                    };
                     fire_orders.push(FireOrder {
                         idx,
                         gun: d.weapons.fire_gun,
@@ -990,7 +1002,7 @@ impl CombatWorld {
                         aim120: d
                             .weapons
                             .fire_aim120
-                            .then_some(AI_PYLON_BODY_M * DVec3::new(1.0, -left, 1.0)),
+                            .then_some(pylon * DVec3::new(1.0, -left, 1.0)),
                         aim120_target: nearest_enemy.map(|(id, _, _)| id),
                         flare: d.weapons.deploy_flare,
                     });
@@ -1000,7 +1012,22 @@ impl CombatWorld {
 
         // Execute gun fire, missile launches and flare dispensing.
         for order in fire_orders {
-            let FireOrder { idx, .. } = order;
+            let idx = order.idx;
+            let ac = &mut self.aircraft[idx];
+            let (aim9, aim120) = ac.waiting.pass(
+                ac.airframe.bays.as_ref(),
+                &mut ac.state.bays,
+                order.aim9 && ac.aim9_count > 0,
+                order
+                    .aim120
+                    .filter(|_| ac.aim120_count > 0 && order.aim120_target.is_some()),
+            );
+            let order = FireOrder {
+                aim9,
+                aim120,
+                ..order
+            };
+            ac.state.bays.step(dt_s);
             if !self.follower
                 && let Some(from) = order.aim120
             {
@@ -1817,6 +1844,36 @@ mod tests {
             threats.iter().all(|t| t.level < 2),
             "passive IR AIM-9 must not trigger RWR Launch warning"
         );
+    }
+
+    #[test]
+    fn a_missile_leaves_a_bay_only_through_open_doors() {
+        use crate::bays::{Bay, BaySpec};
+        let spec = load_f16c();
+        let at = DVec3::new(0.0, 0.0, -3500.0);
+        let player = AircraftState::airborne(&spec, at, 0.0, 250.0, 0.65, 0.85);
+        let mut airframe = Airframe::from(spec.clone());
+        airframe.bays = Some(BaySpec { pair: Bay::Main });
+        let mut world = CombatWorld::new(airframe, player, 99);
+        let idle = ControlInputs {
+            throttle: 0.85,
+            ..ControlInputs::default()
+        };
+        for tick in 0..60 {
+            let cmds = PlayerCombatCommands {
+                master_arm: true,
+                fire_missile: tick == 0,
+                ..PlayerCombatCommands::default()
+            };
+            world.step_tick(&idle, &cmds, &|_, _| 0.0, SIM_DT_S);
+            let doors = world.player().state.bays;
+            if doors.open[1] < 1.0 {
+                assert!(world.missiles.is_empty() && world.player().aim9_count == START_AIM9);
+            }
+            assert_eq!(doors.open[0], 0.0);
+        }
+        assert_eq!(world.missiles.len(), 1);
+        assert_eq!(world.player().aim9_count, START_AIM9 - 1);
     }
 
     /// Two jets nose to nose, 3 km apart in a closed layer or in clear air.

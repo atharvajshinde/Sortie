@@ -50,6 +50,10 @@ pub struct AircraftAnimationState {
     pub afterburner_plume: f32,
     /// How far nozzles that can swing turn the thrust, radians, positive for nose up.
     pub nozzle_vector_rad: f32,
+    /// Side weapon bay doors, `0.0` shut .. `1.0` open.
+    pub bay_side_open: f32,
+    /// Main weapon bay doors, `0.0` shut .. `1.0` open.
+    pub bay_main_open: f32,
     /// Carrier arrestor tailhook deployment (`tailhook`), `0.0` stowed .. `1.0` lowered.
     pub tailhook_deploy: f32,
 }

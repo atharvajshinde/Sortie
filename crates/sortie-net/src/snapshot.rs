@@ -46,8 +46,9 @@ pub struct RemoteRecord {
     pub omega_body_rad_s: DVec3,
     /// Stabilator, aileron and rudder, radians.
     pub surfaces_rad: DVec3,
-    /// Flaps, airbrake, gear, canopy and nozzle, 0 to 1.
-    pub parts: [f64; 5],
+    /// Flaps, airbrake, gear, canopy, nozzle, and the side and main weapon
+    /// bays, 0 to 1.
+    pub parts: [f64; 7],
     /// Core speed, 0 to 1.
     pub n2: f64,
     /// Afterburner, 0 to 1.
@@ -68,7 +69,7 @@ pub struct RemoteRecord {
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 20 + 7 + 5 + 5 + 5;
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -87,6 +88,8 @@ impl RemoteRecord {
                 s.gear.deploy,
                 s.canopy_open,
                 s.engine.nozzle_open,
+                s.bays.open[0],
+                s.bays.open[1],
             ],
             n2: s.engine.n2,
             afterburner: s.engine.afterburner,
@@ -130,7 +133,7 @@ impl RemoteRecord {
         let att = read_att(r)?;
         let omega_body_rad_s = OMEGA.read3(r)?;
         let surfaces_rad = SURFACE.read3(r)?;
-        let mut parts = [0.0; 5];
+        let mut parts = [0.0; 7];
         for p in &mut parts {
             *p = read_unit(r, 4)?;
         }
@@ -167,6 +170,8 @@ impl RemoteRecord {
             s.gear.deploy,
             s.canopy_open,
             s.engine.nozzle_open,
+            s.bays.open[0],
+            s.bays.open[1],
         ] = self.parts;
         f.gear_frac = s.gear.deploy;
         s.gear.weight_on_wheels = self.on_ground;
