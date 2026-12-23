@@ -1,7 +1,9 @@
 //! Headless rendering of verification scenes into an offscreen target.
 
+use sortie_assets::cockpit_controls::GEAR_HANDLE;
 use sortie_assets::{
-    AircraftAssetTier, Liveries, load_cockpit, load_external_bundle, load_glb, load_pilot,
+    AircraftAssetTier, CockpitControls, Liveries, ModelAsset, load_cockpit, load_external_bundle,
+    load_glb, load_pilot,
 };
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
@@ -69,6 +71,23 @@ pub struct Harness {
     loaded_cockpit: bool,
     aircraft: String,
     liveries: Vec<String>,
+    /// Stop at which the cockpit's controls stand.
+    control_stop: usize,
+}
+
+/// Puts every control of the model at its stop number `stop`, or its last. The
+/// renderer moves the gear handle itself.
+fn move_controls(cockpit: &mut ModelAsset, controls: &CockpitControls, stop: usize) {
+    for c in controls.iter().filter(|c| c.id != GEAR_HANDLE) {
+        let Some(node) = cockpit.find_node(&c.node_name()) else {
+            continue;
+        };
+        let (_, value) = c.stops[stop.min(c.stops.len() - 1)];
+        let (shift, turn) = c.motion(value);
+        let node = &mut cockpit.nodes[node];
+        node.local_translation += node.local_rotation * (node.local_scale * shift);
+        node.local_rotation *= turn;
+    }
 }
 
 impl std::fmt::Debug for Harness {
@@ -120,6 +139,7 @@ impl Harness {
             loaded_cockpit: false,
             aircraft: "f16c".to_owned(),
             liveries: Vec::new(),
+            control_stop: 0,
         })
     }
 
@@ -132,6 +152,12 @@ impl Harness {
     /// Chooses the aircraft whose models the scenes use. Call before rendering.
     pub fn set_aircraft(&mut self, id: &str) {
         id.clone_into(&mut self.aircraft);
+    }
+
+    /// Puts every control of the cockpit at the stop with this number. Call
+    /// before rendering.
+    pub fn set_control_stop(&mut self, stop: usize) {
+        self.control_stop = stop;
     }
 
     /// Chooses the liveries to load with the aircraft. Call before rendering.
@@ -211,7 +237,15 @@ impl Harness {
             };
             let bundle = load_external_bundle(&ac_dir, &self.aircraft, asset_tier)?;
             let cp = if need_cp {
-                Some(load_cockpit(&ac_dir, &self.aircraft, asset_tier)?)
+                let mut cockpit = load_cockpit(&ac_dir, &self.aircraft, asset_tier)?;
+                if self.control_stop > 0 {
+                    move_controls(
+                        &mut cockpit,
+                        &CockpitControls::load(&ac_dir)?,
+                        self.control_stop,
+                    );
+                }
+                Some(cockpit)
             } else {
                 None
             };
