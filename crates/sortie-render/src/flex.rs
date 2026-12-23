@@ -29,8 +29,10 @@ pub(crate) struct FlexShape {
     wing_tip_x: f32,
     /// Line the wing twists about.
     wing_axis_z: f32,
-    /// Everything behind this is tail.
+    /// Everything behind this is tail. Outboard of the tailplane's root the
+    /// line runs aft by `tail_sweep` per metre.
     tail_z: f32,
+    tail_sweep: f32,
     tail_root_x: f32,
     tail_tip_x: f32,
     fin_root_y: f32,
@@ -64,12 +66,16 @@ impl FlexShape {
         let rudder = twin_rudder.or_else(|| find("rudder"))?;
         let fuselage = find("fuselage")?;
         let hinge = |i| model.rest_world_matrix(i).w_axis.truncate();
+        let tail_root_x = hinge(tail).x;
+        let wing: Vec<Vec3> = points(aileron).chain(points(inboard)).collect();
+        let (tail_z, tail_sweep) = tail_line(&wing, &points(tail).collect::<Vec<_>>(), tail_root_x);
         let shape = Self {
             wing_root_x: least(inboard, |p| p.x),
             wing_tip_x: model.empties.contrail_l?.x,
             wing_axis_z: hinge(aileron).z + AXIS_AHEAD_OF_HINGE_M,
-            tail_z: most(tail, |p| p.z),
-            tail_root_x: hinge(tail).x,
+            tail_z,
+            tail_sweep,
+            tail_root_x,
             tail_tip_x: most(tail, |p| p.x),
             fin_root_y: least(rudder, |p| p.y),
             fin_tip_y: points(fuselage)
@@ -102,7 +108,7 @@ impl FlexShape {
             ],
             [f.wing_m[0], f.wing_m[1], f.twist_rad[0], f.twist_rad[1]],
             [f.tail_m[0], f.tail_m[1], fin_l, fin_r],
-            [self.fin_min_x, 0.0, 0.0, 0.0],
+            [self.fin_min_x, self.tail_sweep, 0.0, 0.0],
         ]
     }
 
@@ -119,7 +125,7 @@ impl FlexShape {
         let side = usize::from(p.x < 0.0);
         let out = p.x.abs();
         let mut q = p;
-        if p.z > self.tail_z {
+        if p.z > self.tail_z - self.tail_sweep * (out - self.tail_root_x).max(0.0) {
             let s = ((out - self.wing_root_x) / (self.wing_tip_x - self.wing_root_x)).max(0.0);
             q.y += f.wing_m[side] * cantilever(s)
                 + f.twist_rad[side] * s.min(1.0) * (p.z - self.wing_axis_z) * ease_in(s);
@@ -133,6 +139,30 @@ impl FlexShape {
         }
         q
     }
+}
+
+/// The line between wing and tail: its place at the tailplane's root and how far
+/// it runs aft per metre outboard. It is straight across unless the tailplane
+/// reaches forward past the back of the wing, as on the F-22 and F-35.
+fn tail_line(wing: &[Vec3], tail: &[Vec3], root_x: f32) -> (f32, f32) {
+    let sweeps = (0..=30).map(|i| i as f32 * 0.05);
+    let fit = |sweep: f32| {
+        let level = |p: &Vec3| p.z + sweep * (p.x - root_x).max(0.0);
+        let back = wing.iter().map(level).fold(f32::INFINITY, f32::min);
+        let front = tail.iter().map(level).fold(f32::NEG_INFINITY, f32::max);
+        (sweep, back, front)
+    };
+    let mut best = fit(0.0);
+    for (sweep, back, front) in sweeps.map(fit) {
+        if back > front {
+            return (front, sweep);
+        }
+        if back - front > best.1 - best.2 {
+            best = (sweep, back, front);
+        }
+    }
+    // They overlap whatever the line. The wing hardly bends that near its root.
+    (best.1, best.0)
 }
 
 /// Shape of an evenly loaded beam held at `0`; 1 at its end.
@@ -186,6 +216,15 @@ mod tests {
             assert!((shape.at(&f, tip).y - tip.y - 0.2).abs() < 1e-3, "{id}");
             let other = model.empties.contrail_r.expect("tip");
             assert_eq!(shape.at(&f, other), other, "{id}");
+        }
+    }
+
+    #[test]
+    fn only_the_stealth_jets_need_a_slanted_line_before_the_tail() {
+        for id in JETS {
+            let (_, shape) = jet(id);
+            let slanted = shape.tail_sweep > 0.0;
+            assert_eq!(slanted, ["f22a", "f35a"].contains(&id), "{id}: {shape:?}");
         }
     }
 

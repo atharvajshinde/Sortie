@@ -802,9 +802,9 @@ def far_pieces(j, level):
                 out.append(q)
         log("LOD3 shells: " + ", ".join(f"{k[0]} {len(q.p)}/{n}" for q, (_, k, n) in zip(out, j.shells)))
         return out
-    # The F-15C's one-piece wing falls apart at this size, so a thinned solid
+    # These one-piece wings fall apart at this size, so a thinned solid
     # stands in for it, as on the farthest model.
-    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name == "f15c" else []
+    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name in ("f15c", "f35a") else []
     for q in solid:
         # Its corners all lie on sharp edges, whose normals would streak it.
         face = np.cross(q.p[:, 1] - q.p[:, 0], q.p[:, 2] - q.p[:, 0])
