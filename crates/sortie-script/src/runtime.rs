@@ -99,6 +99,8 @@ pub struct MissionRuntime {
     members: BTreeMap<u32, Vec<u32>>,
     /// Friends that stay near the player.
     wingmen: Vec<u32>,
+    /// Liveries that the mission names, by aircraft.
+    liveries: BTreeMap<u32, String>,
     /// Aircraft to protect, and where each is going.
     escorted: Vec<(u32, DVec3)>,
     /// Latest update from Lua `step(ctx)`.
@@ -179,6 +181,7 @@ impl MissionRuntime {
             airframes,
             members: BTreeMap::new(),
             wingmen: Vec::new(),
+            liveries: BTreeMap::new(),
             escorted: Vec::new(),
             latest: initial,
             runway_pos_render,
@@ -252,9 +255,15 @@ impl MissionRuntime {
             .collect();
         self.members.clear();
         self.wingmen.clear();
+        self.liveries.clear();
         self.escorted.clear();
         self.deploy(&mut world, 0);
         world
+    }
+
+    /// The livery that the mission names for this aircraft.
+    pub fn livery_of(&self, id: u32) -> Option<&str> {
+        self.liveries.get(&id).map(String::as_str)
     }
 
     /// Lets the aircraft of a group appear, once.
@@ -294,6 +303,9 @@ impl MissionRuntime {
                     ai.drone = e.drone || e.escorted;
                     ai.bound_for_ned = e.escorted.then_some(anchor);
                 }
+            }
+            if let Some(livery) = &e.livery {
+                self.liveries.insert(id, livery.clone());
             }
             if e.escorted {
                 self.escorted.push((id, anchor));
@@ -556,6 +568,7 @@ end
             player_start: PlayerStart::Runway,
             kind: MissionKind::Training,
             loadout: None,
+            livery: None,
             enemies: Vec::new(),
             ground_targets: Vec::new(),
             waypoints: Vec::new(),
