@@ -1136,3 +1136,12 @@ Plan: `docs/airframe-flex-plan.md`. All sizes, pitches and loudnesses are estima
   12 threads) 1,309 ms of sound was lost in 36 s as it was, 186 ms with 80 ms, and 120 ms was no better. Blocks of 2048
   and 4096 samples lost more sound, not less. The reserve is `PULSE_LATENCY_MSEC`; the game sets it by starting itself
   again once, since setting it in place needs `unsafe`. A value the player has set is kept.
+
+## Performance (2026-12-23)
+
+Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at D-510.
+
+- **D-510: Each part of the frame is timed on its own** (`sections.rs`, `lap_timer.rs`), in F3 and `--bench`. Timer queries may not
+  nest, so they follow one another. About half the frames, chosen by a scrambled count, use one query for the whole
+  frame instead, which shows what the many cost. The GPU total now includes the cockpit displays and shadow maps; it
+  used to start after them, so older GPU numbers in the log are a little low. Potato's automatic resolution sees them too.

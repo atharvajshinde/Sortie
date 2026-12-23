@@ -234,6 +234,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if opts.bench {
         renderer.profiler.sections.keep_all();
     }
+    // Recorded pictures must not depend on how soon background work ends.
+    renderer.set_wait_for_sky(opts.record.is_some());
     let render_scale = |s: &Settings| {
         opts.render_scale.unwrap_or(if interactive {
             s.resolution_percent.map(|p| f32::from(p) / 100.0)
