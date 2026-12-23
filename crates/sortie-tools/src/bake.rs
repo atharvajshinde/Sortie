@@ -14,7 +14,8 @@
 //!   5. Repack a minimal, spec-compliant glTF 2.0 `.glb` preserving all nodes,
 //!      pivots, empties, materials, textures and embedded images, using 16-bit
 //!      indices whenever `vertex_count <= 65_535`, plus a deterministic content
-//!      hash and `manifest.ron`.
+//!      hash and `manifest.ron`. LOD1 to LOD3 carry no pictures, because the
+//!      game shares LOD0's with them ([`crate::pictures`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 use crate::args::{BakeArgs, BakeTier};
+use crate::pictures;
 
 const GLB_MAGIC: u32 = 0x4654_6C67;
 const GLB_VERSION: u32 = 2;
@@ -189,7 +191,11 @@ pub fn run(args: &BakeArgs) -> Result<AssetBakeManifest, BakeError> {
             format!("{}_{tier_name}_{lod_name}.glb", args.id)
         };
         let out_path = args.out_dir.join(&file_name);
-        let (glb_bytes, content_hash) = build_glb(&raw_json, src_bin, &opt_meshes)?;
+        let (mut glb_bytes, mut content_hash) = build_glb(&raw_json, src_bin, &opt_meshes)?;
+        // The game shares LOD0's pictures with the far models.
+        if lod > 0 {
+            (glb_bytes, content_hash) = pictures::without_pictures(&glb_bytes, &out_path)?;
+        }
         fs::write(&out_path, &glb_bytes).map_err(|source| BakeError::Io {
             path: out_path.clone(),
             source,
@@ -779,7 +785,7 @@ fn build_glb(
     }
 
     pad_to_4(&mut bin, 0);
-    let content_hash = format!("{:016x}", fnv1a_64(&bin));
+    let content_hash = content_hash(&bin);
 
     // 3. Assemble clean root JSON object preserving scenes, nodes, materials, textures, samplers.
     let mut root = Map::new();
@@ -824,7 +830,13 @@ fn build_glb(
     root.insert("bufferViews".to_owned(), Value::Array(buffer_views));
     root.insert("buffers".to_owned(), json!([{ "byteLength": bin.len() }]));
 
-    let mut json_bytes = serde_json::to_vec(&Value::Object(root))?;
+    Ok((join_glb(&Value::Object(root), &bin)?, content_hash))
+}
+
+/// Writes a `.glb` from its JSON root and its BIN payload, which must be
+/// padded to four bytes.
+pub fn join_glb(root: &Value, bin: &[u8]) -> Result<Vec<u8>, BakeError> {
+    let mut json_bytes = serde_json::to_vec(root)?;
     pad_to_4(&mut json_bytes, b' ');
 
     let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
@@ -837,14 +849,19 @@ fn build_glb(
     glb.extend_from_slice(&json_bytes);
     glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
     glb.extend_from_slice(&CHUNK_BIN.to_le_bytes());
-    glb.extend_from_slice(&bin);
-    Ok((glb, content_hash))
+    glb.extend_from_slice(bin);
+    Ok(glb)
 }
 
-fn pad_to_4(buf: &mut Vec<u8>, fill: u8) {
+pub fn pad_to_4(buf: &mut Vec<u8>, fill: u8) {
     while !buf.len().is_multiple_of(4) {
         buf.push(fill);
     }
+}
+
+/// Content hash that identifies a baked file, of its BIN payload.
+pub fn content_hash(bin: &[u8]) -> String {
+    format!("{:016x}", fnv1a_64(bin))
 }
 
 /// Deterministic 64-bit FNV-1a content hash for asset bundle identification.

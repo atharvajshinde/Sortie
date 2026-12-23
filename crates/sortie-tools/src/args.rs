@@ -156,6 +156,8 @@ pub enum Command {
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
     BakeFont(FontArgs),
+    /// Take the pictures out of the LOD1 to LOD3 files in this directory.
+    StripFarModels(PathBuf),
     TitleCard(RenderArgs),
     Help,
 }
@@ -200,6 +202,8 @@ Usage:
                                                    Generate the Vale terrain
   sortie-tools bake <IN.glb> --id <ID> --out <DIR> [--tier high|potato] [--cockpit]
                                                    Run meshopt optimization & LOD baking
+  sortie-tools bake --strip-far <DIR>              Take the pictures out of the LOD1 to LOD3 files
+                                                   already in DIR; the game shares LOD0's
   sortie-tools validate-model <IN.glb> [--tier high|potato] [--cockpit] [--max-tris N] [--length-m L]
                                                    Validate a glTF 2.0 model against §6.1-6.3
   sortie-tools bake-font [--src <DIR>] [--out <DIR>]
@@ -506,6 +510,11 @@ fn parse_tier(v: &str) -> Result<BakeTier, String> {
 }
 
 fn parse_bake(rest: &[String]) -> Result<Command, String> {
+    if let [flag, dir] = rest
+        && flag == "--strip-far"
+    {
+        return Ok(Command::StripFarModels(PathBuf::from(dir)));
+    }
     let mut input: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut id: Option<String> = None;
