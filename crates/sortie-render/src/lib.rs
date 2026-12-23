@@ -24,6 +24,7 @@ pub mod cockpit;
 pub mod cockpit_dials;
 pub mod cockpit_displays;
 mod cockpit_glass;
+mod cockpit_switches;
 pub mod color;
 pub mod effects;
 mod fasteners;

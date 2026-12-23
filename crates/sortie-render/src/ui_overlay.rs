@@ -122,6 +122,21 @@ pub struct UiBanner {
     pub accent: bool,
 }
 
+/// Label at a control of the cockpit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlTag {
+    /// The control on the screen, as shares of its width and height.
+    pub at: [f32; 2],
+    /// Size of the ring around it, as a share of the screen's height.
+    pub radius: f32,
+    /// Its name.
+    pub title: String,
+    /// Where it stands, or what it lacks.
+    pub state: String,
+    /// The checklist asks for this one.
+    pub wanted: bool,
+}
+
 /// Cinema bars and fade over a cutscene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Letterbox {
@@ -144,6 +159,8 @@ pub struct UiOverlay {
     pub page: Option<UiPage>,
     /// Current mission objective.
     pub banner: Option<UiBanner>,
+    /// Controls of the cockpit that are pointed at or wanted.
+    pub controls: Vec<ControlTag>,
     /// One-line notice at the top right (e.g. the music track).
     pub toast: Option<String>,
     /// Frame rate, when the player asked to see it.
@@ -160,6 +177,9 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, corner_end: f32, ui:
     }
     if let Some(sheet) = &ui.sheet {
         crate::ui::draw_sheet(&mut p, width, height, sheet);
+    }
+    for tag in &ui.controls {
+        crate::ui::draw_control(&mut p, width, height, tag);
     }
     if let Some(banner) = &ui.banner {
         crate::ui::draw_banner(&mut p, banner);

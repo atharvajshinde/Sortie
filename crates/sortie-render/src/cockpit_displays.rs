@@ -10,7 +10,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-use crate::avionics::{AvionicsState, SelectedWeapon, ThreatLevel};
+use crate::avionics::{AvionicsState, DisplayPage, PanelPower, SelectedWeapon, ThreatLevel};
 use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
 use crate::stroke_font;
@@ -26,6 +26,8 @@ const CYAN: Rgb = [92, 224, 255];
 const AMBER: Rgb = [255, 184, 48];
 const RED: Rgb = [255, 70, 50];
 const SCREEN: Rgb = [2, 9, 5];
+/// A screen without power.
+const DEAD: Rgb = [3, 4, 4];
 
 /// Lamp sheet grid; must match `LIVE_COLS`/`LIVE_ROWS` in
 /// `tools/blender/cockpit_f16c.py`.
@@ -126,26 +128,116 @@ fn paint(
     if surface == LAMPS {
         return lamp_sheet(c, lamps, h, a);
     }
+    if a.power != PanelPower::Full {
+        c.clear(DEAD);
+        return true;
+    }
     c.clear(SCREEN);
+    if let Some(done) = a.booting {
+        boot_page(c, surface, done);
+        return true;
+    }
     match surface {
-        0 => radar_page(c, h, a),
-        1 if a.stores.master_arm || a.stores.selected != SelectedWeapon::None => stores_page(c, a),
-        1 => engine_page(c, h, a),
+        0 | 1 => match a.pages[surface] {
+            DisplayPage::Radar => radar_page(c, h, a),
+            DisplayPage::Stores => stores_page(c, a),
+            DisplayPage::Engine => engine_page(c, h, a),
+            DisplayPage::Systems => systems_page(c, a),
+        },
         2 => rwr_page(c, a),
         _ => ded_page(c, h, a),
     }
     true
 }
 
+/// Bottom row of buttons, the same on every page: four pages, and one that
+/// swaps the two screens.
+const PAGE_BUTTONS: [(&str, Option<DisplayPage>); 5] = [
+    ("SYS", Some(DisplayPage::Systems)),
+    ("FCR", Some(DisplayPage::Radar)),
+    ("ENG", Some(DisplayPage::Engine)),
+    ("SMS", Some(DisplayPage::Stores)),
+    ("SWAP", None),
+];
+
 /// Labels beside the display buttons, top and bottom rows.
-fn button_labels(c: &mut Canvas, top: [&str; 5], bottom: [&str; 5], boxed: usize) {
-    for (i, (t, b)) in top.iter().zip(bottom).enumerate() {
+fn button_labels(c: &mut Canvas, top: [&str; 5], page: DisplayPage) {
+    for (i, (t, (name, opens))) in top.iter().zip(PAGE_BUTTONS).enumerate() {
         let x = 40.0 + 44.0 * i as f32;
         c.text_mid(x, 12.0, 9.0, GREEN, t);
-        c.text_mid(x, 244.0, 9.0, GREEN, b);
-        if i == boxed {
+        c.text_mid(x, 244.0, 9.0, GREEN, name);
+        if opens == Some(page) {
             c.rect(x - 19.0, 236.0, 38.0, 16.0, GREEN);
         }
+    }
+}
+
+/// Self-test of a screen: `done` runs from 0 to 1.
+fn boot_page(c: &mut Canvas, surface: usize, done: f32) {
+    let (w, h) = (c.w as f32, c.h as f32);
+    // The tubes warm up before anything can be read.
+    if done < 0.12 + 0.05 * surface as f32 {
+        return;
+    }
+    let size = (w / 24.0).max(8.0);
+    c.text_mid(w * 0.5, h * 0.36, size, GREEN, "SELF TEST");
+    let bar = (w * 0.2, h * 0.52, w * 0.6, size * 0.9);
+    c.rect(bar.0, bar.1, bar.2, bar.3, DIM);
+    c.fill(
+        bar.0 + 2.0,
+        bar.1 + 2.0,
+        (bar.2 - 4.0) * done.clamp(0.0, 1.0),
+        bar.3 - 4.0,
+        GREEN,
+    );
+}
+
+/// Electrical power, hydraulics, starter, brakes and doors.
+fn systems_page(c: &mut Canvas, a: &AvionicsState) {
+    button_labels(c, ["", "", "", "", ""], DisplayPage::Systems);
+    let s = &a.systems;
+    let on = |b: bool| if b { ("ON", GREEN) } else { ("OFF", AMBER) };
+    let source = match (s.emergency, s.generator) {
+        (true, _) => ("EMERG", AMBER),
+        (false, true) => ("GEN", GREEN),
+        (false, false) => ("BATT", AMBER),
+    };
+    let (pressure, charge) = (
+        format!("{:.0} PCT", s.pressure * 100.0),
+        format!("{:.0} PCT", s.charge * 100.0),
+    );
+    let low = |share: f32| if share < 0.5 { AMBER } else { GREEN };
+    let start = match (s.hung, s.starter, a.engine.running) {
+        (true, ..) => ("HUNG", RED),
+        (_, true, _) => ("START", AMBER),
+        (.., true) => ("RUN", GREEN),
+        _ => ("OFF", AMBER),
+    };
+    let rows = [
+        ("POWER", source.0, source.1),
+        ("BATTERY", on(s.battery).0, on(s.battery).1),
+        ("CHARGE", charge.as_str(), low(s.charge)),
+        ("HYDRAULIC", pressure.as_str(), low(s.pressure)),
+        ("ENGINE", start.0, start.1),
+        if s.parking_brake {
+            ("PARK BRAKE", "SET", AMBER)
+        } else {
+            ("PARK BRAKE", "OFF", GREEN)
+        },
+        match s.canopy_open {
+            o if o < 0.01 => ("CANOPY", "CLOSED", GREEN),
+            _ => ("CANOPY", "OPEN", AMBER),
+        },
+        if s.hook_down {
+            ("HOOK", "DOWN", AMBER)
+        } else {
+            ("HOOK", "UP", GREEN)
+        },
+    ];
+    for (i, (name, value, col)) in rows.into_iter().enumerate() {
+        let y = 48.0 + 23.0 * i as f32;
+        c.text(26.0, y, 11.0, GREEN, name);
+        c.text(150.0, y, 11.0, col, value);
     }
 }
 
@@ -170,12 +262,7 @@ fn radar_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     const Y0: f32 = 222.0;
     const Y1: f32 = 38.0;
     let mid = 0.5 * (X0 + X1);
-    button_labels(
-        c,
-        ["CRM", "RWS", "NORM", "", "CNTL"],
-        ["", "FCR", "", "", "SWAP"],
-        1,
-    );
+    button_labels(c, ["CRM", "RWS", "NORM", "", "CNTL"], DisplayPage::Radar);
     for i in 1..4 {
         let f = i as f32 / 4.0;
         c.line(
@@ -256,7 +343,7 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
     let s = &a.stores;
     let bomb = s.selected == SelectedWeapon::Bomb;
     let mode = if bomb { "A-G" } else { "A-A" };
-    button_labels(c, [mode, "", "", "", "INV"], ["", "", "", "SMS", ""], 3);
+    button_labels(c, [mode, "", "", "", "INV"], DisplayPage::Stores);
     // Planform with the nine stations.
     let wing = [
         (128.0, 44.0),
@@ -347,7 +434,7 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
 /// Engine and aircraft state, shown while no weapon is selected.
 fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     let e = &a.engine;
-    button_labels(c, ["ENG", "", "FUEL", "", "FLCS"], ["", "", "", "", ""], 9);
+    button_labels(c, ["ENG", "", "FUEL", "", "FLCS"], DisplayPage::Engine);
     let bar = |c: &mut Canvas, i: usize, name: &str, frac: f32, text: String, col: Rgb| {
         let x = 30.0 + 52.0 * i as f32;
         c.text_mid(x + 8.0, 38.0, 9.0, GREEN, name);
@@ -580,7 +667,10 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         c.clear(SCREEN);
     }
     let mut changed = false;
+    let live = a.power != PanelPower::Dark;
+    let lit = |on: bool| live && (on || a.lamp_test);
     let mut lamp = |c: &mut Canvas, cell, on, rgb, text: &str| {
+        let on = lit(on);
         if sheet.changes(cell, on, rgb, text) {
             changed = true;
             draw_lamp(c, cell, on, rgb, text);
@@ -594,7 +684,13 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     lamp(c, 0, l.master_caution, AMBER, "MASTER\nCAUTION");
     lamp(c, 1, l.engine_fire, RED, "ENG\nFIRE");
     lamp(c, 2, l.engine_fail, RED, "ENGINE");
-    lamp(c, 3, !e.running, RED, "HYD/OIL\nPRESS");
+    lamp(
+        c,
+        3,
+        !e.running || a.systems.pressure < 0.5,
+        RED,
+        "HYD/OIL\nPRESS",
+    );
     lamp(c, 4, l.flcs_fault, RED, "FLCS");
     lamp(c, 6, d.landing_config, RED, "TO/LDG\nCONFIG");
     lamp(c, 8, false, RED, "FLOW");
@@ -609,8 +705,11 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         ("ENGINE\nFAULT", l.engine_fail),
         ("AVIONICS\nFAULT", false),
         ("SEAT NOT\nARMED", false),
-        ("ELEC\nSYS", !e.running),
-        ("SEC", false),
+        (
+            "ELEC\nSYS",
+            a.power != PanelPower::Full || a.systems.emergency,
+        ),
+        ("SEC", a.systems.hung),
         ("EQUIP\nHOT", false),
         ("NWS\nFAIL", false),
         ("PROBE\nHEAT", false),
@@ -620,11 +719,11 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         ("CADC", false),
         ("INLET\nICING", false),
         ("IFF", false),
-        ("HOOK", false),
+        ("HOOK", a.systems.hook_down),
         ("STORES\nCONFIG", false),
         ("OVER\nHEAT", l.engine_fire),
         ("OBOGS", false),
-        ("CABIN\nPRESS", false),
+        ("CABIN\nPRESS", a.systems.canopy_open > 0.01),
         ("FWD FUEL\nLOW", l.fuel_low),
         ("BUC", false),
         ("AFT FUEL\nLOW", l.fuel_low),
@@ -636,19 +735,20 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     lamp(c, 56, d.launch, RED, "MISSILE\nLAUNCH");
     lamp(c, 57, threat, GREEN, "ACTIVITY");
     lamp(c, 58, false, GREEN, "PRIORITY\nMODE");
-    lamp(c, 59, e.running, GREEN, "SYSTEM\nPOWER");
+    lamp(c, 59, a.power == PanelPower::Full, GREEN, "SYSTEM\nPOWER");
     lamp(c, 60, a.stores.master_arm, AMBER, "ARMED");
     lamp(c, 61, false, GREEN, "STBY\nACTIVE");
     // Approach indexer symbols: too slow, on speed, too fast.
     for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
         let cell = 9 + i as u32;
-        if !sheet.changes(cell, d.aoa[i], col, "") {
+        let on = lit(d.aoa[i]);
+        if !sheet.changes(cell, on, col, "") {
             continue;
         }
         changed = true;
         let (x, y) = cell_origin(cell);
         c.fill(x, y, 64.0, 32.0, [8, 8, 8]);
-        let ink = if d.aoa[i] { col } else { [40, 42, 41] };
+        let ink = if on { col } else { [40, 42, 41] };
         let (m, n) = (x + 32.0, y + 16.0);
         match i {
             1 => c.ellipse(m, n, 15.0, 10.0, 3.4, ink),
@@ -660,7 +760,8 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         }
     }
     let mut digits = |cell, span, text: &str| {
-        if sheet.changes(cell, true, WHITE, text) {
+        let text = if live { text } else { "" };
+        if sheet.changes(cell, live, WHITE, text) {
             changed = true;
             draw_digits(c, cell, span, text);
         }
@@ -854,10 +955,48 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn selecting_a_weapon_brings_up_the_stores_page() {
-        let h = blank_hud();
+    fn each_button_of_the_page_row_has_its_page() {
         let mut a = AvionicsState::default();
-        let engine = painted(1, &h, &a);
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for page in PAGE_BUTTONS.iter().filter_map(|b| b.1) {
+            a.pages = [page; 2];
+            let left = painted(0, &blank_hud(), &a);
+            assert!(left.buf == painted(1, &blank_hud(), &a).buf);
+            assert!(!seen.contains(&left.buf), "{page:?}");
+            seen.push(left.buf);
+        }
+        assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn power_wakes_the_lamps_first_and_the_screens_later() {
+        let h = blank_hud();
+        let mut a = AvionicsState {
+            power: PanelPower::Dark,
+            lamp_test: true,
+            ..AvionicsState::default()
+        };
+        let bright = |c: &Canvas| c.buf.as_chunks::<4>().0.iter().any(|p| p[1] > 120);
+        assert!((0..SURFACES).all(|s| !bright(&painted(s, &h, &a))));
+        assert!(!a.hud_on());
+        a.power = PanelPower::Battery;
+        assert!(bright(&painted(LAMPS, &h, &a)));
+        assert!((0..LAMPS).all(|s| !bright(&painted(s, &h, &a))));
+        a.power = PanelPower::Full;
+        a.booting = Some(0.5);
+        assert!((0..LAMPS).all(|s| bright(&painted(s, &h, &a))) && !a.hud_on());
+        a.booting = None;
+        assert!(a.hud_on());
+    }
+
+    #[test]
+    fn selecting_a_weapon_marks_its_missiles() {
+        let h = blank_hud();
+        let mut a = AvionicsState {
+            pages: [DisplayPage::Radar, DisplayPage::Stores],
+            ..AvionicsState::default()
+        };
+        let empty = painted(1, &h, &a);
         a.stores = StoresReadout {
             selected: SelectedWeapon::Aim9,
             aim9_count: 2,
@@ -865,7 +1004,7 @@ pub(crate) mod tests {
             ..StoresReadout::default()
         };
         let stores = painted(1, &h, &a);
-        assert_ne!(engine.buf, stores.buf);
+        assert_ne!(empty.buf, stores.buf);
         assert_eq!(px(&stores, 52, 120), WHITE, "left wingtip missile");
         assert_ne!(px(&stores, 72, 120), WHITE, "empty station");
     }
@@ -896,6 +1035,7 @@ pub(crate) mod tests {
         let mut h = blank_hud();
         let mut a = AvionicsState::default();
         a.engine.running = true;
+        a.systems.pressure = 1.0;
         let centre = |c: &Canvas, cell: u32| {
             let (x, y) = cell_origin(cell);
             px(c, x as u32 + 4, y as u32 + 4)

@@ -1,7 +1,7 @@
 //! Frame orchestration.
 
 use glam::Vec3;
-use sortie_assets::{AircraftExternalBundle, ModelAsset};
+use sortie_assets::{AircraftExternalBundle, ControlSet, ModelAsset};
 use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
@@ -236,6 +236,20 @@ impl Renderer {
         }
         self.tier = tier;
         self.gl.check_errors("aircraft upload")?;
+        Ok(())
+    }
+
+    /// Puts the switches into the loaded cockpit. Call after
+    /// [`Renderer::load_aircraft`].
+    pub fn load_switches(
+        &mut self,
+        model: &ModelAsset,
+        set: &ControlSet,
+    ) -> Result<(), RenderError> {
+        if let Some(cp) = &mut self.hero_cockpit {
+            cp.load_switches(&self.gl, model, set)?;
+            self.gl.check_errors("switch upload")?;
+        }
         Ok(())
     }
 
@@ -486,7 +500,7 @@ impl Renderer {
                 sky_cube: &self.sky_cube,
             };
             self.profiler.sections.enter(Section::Displays);
-            cp.paint_displays(inst)?;
+            cp.update(inst)?;
             self.profiler.sections.enter(Section::CockpitLight);
             self.cockpit_pass.prepare(&self.gl, cp, inst, &light)?;
         }
@@ -853,14 +867,16 @@ impl Renderer {
         if let Some((rect, boresight)) = combiner_proj
             && let Some(cp_inst) = &scene.cockpit
         {
-            hud::draw_cockpit_hud(
-                &mut self.overlay,
-                width,
-                height,
-                &cp_inst.hud,
-                rect,
-                boresight,
-            );
+            if cp_inst.avionics.hud_on() {
+                hud::draw_cockpit_hud(
+                    &mut self.overlay,
+                    width,
+                    height,
+                    &cp_inst.hud,
+                    rect,
+                    boresight,
+                );
+            }
         } else if let Some(hud_state) = &scene.hud {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
             hud::draw_guide(&mut self.overlay, width, height, hud_state);

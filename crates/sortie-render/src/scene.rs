@@ -417,6 +417,8 @@ impl TestScene {
                         g_effect: 0.0,
                         rotation: jet_rot,
                         head_offset_m: Vec3::ZERO,
+                        switches: [].into(),
+                        panel_light: 1.0,
                         controls: CockpitControls {
                             stick_pitch: 0.25,
                             stick_roll: -0.20,
