@@ -1,0 +1,79 @@
+// Stores of the F-35A, all inside the body. Positions are in the
+// model's axes, metres: +X port, +Y up, +Z nose. `hardpoints` must equal the
+// `hardpoint_*` empties of the aircraft model; a test compares them.
+// The real F-35A carries AIM-120s in its bays and no AIM-9s. Every flight in the
+// game starts with two AIM-9Ms, so they ride there too. The Mk 82 stands in for
+// its guided bombs, which the game does not have.
+StoresSpec(
+    pair_pos_m: (0.27, -0.75, 0.15),
+    pair_in_model: false,
+    bays: Some((pair: Main)),
+    hardpoints: [
+        (id: 1, pos_m: (0.27, -0.75, 0.15)),
+        (id: 2, pos_m: (0.5, -0.63, 0.25)),
+        (id: 3, pos_m: (0.74, -0.75, 0.25)),
+        (id: 4, pos_m: (-0.74, -0.75, 0.25)),
+        (id: 5, pos_m: (-0.5, -0.63, 0.25)),
+        (id: 6, pos_m: (-0.27, -0.75, 0.15)),
+    ],
+    // Nothing inside a bay adds drag.
+    stores: [
+        (
+            kind: Aim9m,
+            mass_kg: 85.3,
+            drag_area_m2: 0.0,
+            source: "Mass: USAF AIM-9 Sidewinder fact sheet. Drag: none inside a bay",
+            estimated: false,
+        ),
+        (
+            kind: Aim120c,
+            mass_kg: 161.5,
+            drag_area_m2: 0.0,
+            source: "Mass: 356 lb, published AIM-120C figure. Drag: none inside a bay",
+            estimated: false,
+        ),
+        (
+            kind: Mk82,
+            mass_kg: 231.0,
+            drag_area_m2: 0.0,
+            source: "Mass: 510 lb with conical fins, published Mk 82 LDGP figure. Drag: none inside a bay",
+            estimated: false,
+        ),
+    ],
+    racks: [],
+    // Stores leave in the order listed, after the first pair of AIM-9Ms.
+    loadouts: [
+        (id: "light", name: "2 × AIM-9M", mounts: [], racks: []),
+        (
+            id: "dogfight",
+            name: "2 × AIM-9M, 2 × AIM-120C",
+            mounts: [
+                (kind: Aim120c, hardpoint: 4, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim120c, hardpoint: 3, offset_m: (0.0, 0.0, 0.0)),
+            ],
+            racks: [],
+        ),
+        (
+            id: "intercept",
+            name: "2 × AIM-9M, 4 × AIM-120C",
+            mounts: [
+                (kind: Aim120c, hardpoint: 4, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim120c, hardpoint: 3, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim120c, hardpoint: 5, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, 0.0, 0.0)),
+            ],
+            racks: [],
+        ),
+        (
+            id: "strike",
+            name: "2 × AIM-9M, 2 × AIM-120C, 2 × Mk 82",
+            mounts: [
+                (kind: Aim120c, hardpoint: 5, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Mk82, hardpoint: 4, offset_m: (0.0, 0.0, 0.0)),
+                (kind: Mk82, hardpoint: 3, offset_m: (0.0, 0.0, 0.0)),
+            ],
+            racks: [],
+        ),
+    ],
+)

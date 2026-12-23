@@ -19,7 +19,7 @@ from twin_jets_paint import star
 # Federal Standard 595 greys, sRGB 0..255. The coatings look slightly metallic.
 SCHEME = {
     # Near 36251 and 36176, with a lighter grey along the edges.
-    "f22a": dict(light=(128, 135, 140), dark=(98, 105, 111), edge=(146, 152, 156), radome=(112, 119, 124)),
+    "f22a": dict(light=(140, 146, 150), dark=(99, 105, 111), edge=(172, 177, 180), radome=(112, 119, 124)),
     # Near 36170 all over; its seams are a little lighter.
     "f35a": dict(light=(101, 107, 111), dark=(94, 100, 104), edge=(120, 126, 129), radome=(92, 98, 102)),
 }
@@ -149,13 +149,14 @@ def camouflage(j, tx, col, rough):
     f22 = j.name == "f22a"
     if f22:
         # Large soft patches of the darker grey, above only.
-        patch = step(0.56, 0.64, field) * np.where(tx.any("fin"), 1.0, step(-0.25, 0.0, n[:, 1]))
+        patch = step(0.58, 0.63, field) * np.where(tx.any("fin"), 1.0, step(-0.25, 0.0, n[:, 1]))
     else:
         patch = step(0.50, 0.72, field)
     c = mix(light, dark, patch)
     # Coated edges of the wings and tails.
     if f22:
-        lines = [((2.10, 0.82), (6.78, -3.29), 2.2, 6.9, 0.13), ((1.45, -5.0), (4.0, -6.9), 1.6, 3.9, 0.09)]
+        lines = [((2.10, 0.82), (6.78, -3.29), 2.2, 6.9, 0.18), ((1.45, -5.0), (4.0, -6.9), 1.6, 3.9, 0.11),
+                 ((2.63, -5.92), (5.87, -5.33), 2.5, 6.2, 0.13)]
     else:
         lines = [((2.20, 0.0), (5.35, -2.18), 2.1, 5.4, 0.12), ((1.45, -4.75), (3.5, -6.15), 1.6, 3.6, 0.09)]
     flat = tx.any("wing", "stab")

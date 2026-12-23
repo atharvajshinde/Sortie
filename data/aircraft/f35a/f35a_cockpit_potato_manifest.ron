@@ -1,0 +1,20 @@
+(
+    id: "f35a",
+    tier: "potato",
+    cockpit: true,
+    source_file: "assets/prepared/f35a/f35a_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f35a_cockpit_potato.glb",
+            triangles: 12886,
+            vertices: 24820,
+            acmr_before: 2.006,
+            acmr_after: 1.933,
+            overdraw_after: 1.038,
+            fetch_ratio_after: 1.0,
+            file_bytes: 2120948,
+            content_hash: "cc1a95e007852ab7",
+        ),
+    ],
+)

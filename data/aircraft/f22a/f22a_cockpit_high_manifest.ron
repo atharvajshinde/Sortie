@@ -1,0 +1,20 @@
+(
+    id: "f22a",
+    tier: "high",
+    cockpit: true,
+    source_file: "assets/prepared/f22a/f22a_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f22a_cockpit_high.glb",
+            triangles: 42116,
+            vertices: 79525,
+            acmr_before: 2.017,
+            acmr_after: 1.912,
+            overdraw_after: 1.044,
+            fetch_ratio_after: 1.004,
+            file_bytes: 14771212,
+            content_hash: "cb5e9f49c5204431",
+        ),
+    ],
+)
