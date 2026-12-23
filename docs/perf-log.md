@@ -895,3 +895,22 @@ Linux, Mesa llvmpipe (LLVM 20), 1280x720, `sortie-tools jet-views --formation`: 
 - Game data: 278.8 MB before, 239.4 MB without the unused pictures of the far models, 274.4 MB with the 24 livery
   pictures (35.0 MB).
 - Not measured: frame time on a real GPU.
+
+## Cockpit controls as nodes (2026-12-23)
+
+Before and after giving every switch its own node (D-620 to D-626). Mesa llvmpipe, 1280x720 forward view of `sortie-tools
+cockpit-views`, High / Potato. "Model draws" are the meshes in the cockpit file, "scene draws" the whole frame.
+
+| Jet | Controls (simulated) | Triangles before | after | Model draws before | after | Scene draws before | after | Folder before | after |
+|---|---|---|---|---|---|---|---|---|---|
+| F-16C | 200 (58) | 54,241 / 22,117 | 55,843 / 23,025 | 26 / 25 | 225 / 224 | 154 / 76 | 353 / 275 | 58.5 MB | 53.2 MB |
+| F-15C | 169 (60) | 53,838 / 21,863 | 55,308 / 22,683 | 29 / 28 | 197 / 196 | 157 / 79 | 325 / 247 | 56.4 MB | 51.1 MB |
+| F/A-18C | 195 (60) | 51,899 / 21,302 | 52,979 / 21,898 | 22 / 21 | 216 / 215 | 150 / 72 | 344 / 266 | 55.0 MB | 49.8 MB |
+| F-22A | 189 (60) | 42,116 / 17,111 | 43,158 / 17,745 | 15 / 14 | 203 / 202 | 143 / 65 | 331 / 253 | 36.3 MB | 36.7 MB |
+| F-35A | 77 (29) | 35,805 / 12,886 | 37,825 / 14,160 | 19 / 18 | 95 / 94 | 146 / 68 | 222 / 144 | 34.8 MB | 35.3 MB |
+
+- **Until the renderer draws resting controls as one batch, four of the five cockpits are over the 150 draw calls of Potato.** All
+  controls use the materials of the tub, so a batch can take them.
+- Materials (5 on High, 4 on Potato) and texture memory are unchanged. The folders of the older three shrank because the newer
+  Blender packs the same pictures tighter.
+- Not measured: frame time on a real GPU.
