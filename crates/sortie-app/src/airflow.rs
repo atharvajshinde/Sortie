@@ -261,7 +261,7 @@ impl Airflow {
         }
         self.time_s = (self.time_s + dt_s) % 3_600.0;
         self.drift_m = (self.drift_m + wind_mps * f64::from(dt_s)) % DUST_BOX_M;
-        for ((_, source), t) in &mut self.trails {
+        for t in self.trails.values_mut() {
             let life_s = TIP_LIFE_S;
             for p in &mut t.points {
                 p.age_s += dt_s;

@@ -1,0 +1,37 @@
+# Publishes website/ on GitHub Pages. The repository's Pages source must be "GitHub Actions".
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "docs/media/**"
+      - "scripts/build_site.sh"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/build_site.sh target/site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+      - id: deployment
+        uses: actions/deploy-pages@v4

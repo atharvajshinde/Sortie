@@ -70,3 +70,7 @@ bench frames="300" scene="terrain" tier="potato":
 # Run the game.
 run *args:
     cargo run --release -p sortie-app -- {{args}}
+
+# Build the website into target/site/.
+site:
+    bash scripts/build_site.sh target/site

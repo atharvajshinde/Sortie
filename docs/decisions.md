@@ -1089,7 +1089,8 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
   from the same flashes each frame, so no list of pending sounds can go wrong.
 - **D-505: Contrails follow the Schmidt-Appleman criterion** (`sortie_sim::contrail`) instead of the 7,000 m rule. They last up to 150 s
   in moist air and seconds in dry air. How moist the air is follows from the day's cirrus (estimated). They are ribbons in the draw
-  call that smoke already uses, and drift with the simulation's wind. The puffs at the wingtips above 4.5 g stay.
+  call that smoke already uses, and drift with the simulation's wind. The trails that `airflow.rs` drew
+  are gone; wing tips keep theirs.
 - **D-506: Rain dims but never hides.** The computer's pilots do not know about rain, so it takes away far less sight than in nature.
   Distant rain is three curtains a cell in one draw; around the camera the shared haze thickens instead.
 - **D-507: Drops on the canopy are computed in the final pass** and work with the canopy glass switched off. Potato has none, because it
@@ -1097,3 +1098,13 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-508: Shafts are the difference from evenly lit haze**, marched at half size on High only. On average they change nothing, so the
   shared air model stays right. Their strength is exaggerated (set by eye): in clean desert air true ones would hardly show.
 - **D-509: No new skies per theatre yet.** Sierra and Vale are the only maps. New theatres come with M8 and bring their sky with them.
+
+## Website and flight panel (2026-12-23)
+
+- **D-488: The website is one static page in `website/`**, without a framework, tracker or outside font. The game
+  takes its pictures and video; the colours are those of the game's dusk, with Archivo (OFL) for lettering. MIT is named first because it is the shorter licence; Apache-2.0
+  stays the alternative. See `docs/website-plan.md`.
+- **D-490: Flight data at the top right of every view, on see-through dark glass** (`draw_flight_panel`). The cockpit's HUD
+  and displays are too small to read on small or low-resolution screens; this is drawn at the screen's own resolution.
+  It replaces the white status strip at the bottom left of the outside views, and adds no draw call. Menus hide it, and
+  the music notice sits below it. The name of the view, which the strip had, is gone.

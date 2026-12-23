@@ -151,8 +151,9 @@ pub struct UiOverlay {
     pub letterbox: Option<Letterbox>,
 }
 
-/// Queues `ui` into the shared overlay batch.
-pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
+/// Queues `ui` into the shared overlay batch. The top right corner is taken
+/// down to `corner_end`, in pixels.
+pub fn draw(overlay: &mut Overlay, width: u32, height: u32, corner_end: f32, ui: &UiOverlay) {
     let mut p = crate::ui::Painter::new(overlay, width, height, ui.night);
     if let Some(l) = &ui.letterbox {
         crate::ui::draw_letterbox(&mut p, width, height, l);
@@ -164,7 +165,7 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, ui: &UiOverlay) {
         crate::ui::draw_banner(&mut p, banner);
     }
     if let Some(toast) = &ui.toast {
-        crate::ui::draw_toast(&mut p, width, toast);
+        crate::ui::draw_toast(&mut p, width, corner_end, toast);
     }
     if let Some(page) = &ui.page {
         crate::ui::draw_page(&mut p, width, height, page);

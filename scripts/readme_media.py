@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Makes the README's logo and screenshots in docs/media/, and the game's icon.
+"""Makes the logo and screenshots of the README and the website in docs/media/, and the game's icon.
 
 Usage: cargo build --release -p sortie-app
-       python3 scripts/readme_media.py [logo] [PICTURE...]    (default: all)
+       python3 scripts/readme_media.py [logo] [web] [PICTURE...]    (default: all)
 
-Needs fontTools and ImageMagick. The game takes every screenshot itself,
-without a window, on the graphics chip. Each picture has a day version for
+Needs fontTools and Pillow. The game takes every screenshot itself, on the
+graphics chip: without a window on Linux, in one that shows briefly on Windows. Each picture has a day version for
 light pages and a dusk version for dark pages.
 
 Logo colours are the day and night cards of crates/sortie-render/src/ui.rs. Its
@@ -22,9 +22,11 @@ from pathlib import Path
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs/media"
+WEB_OUT = ROOT / "website/media"
 ICON = ROOT / "packaging/io.github.atharvajshinde.Sortie.svg"
 FONTS = {
     weight: TTFont(ROOT / f"data/fonts/src/B612-{weight}.ttf")
@@ -44,43 +46,55 @@ JET = "M" + "L".join(
     f"{x} {y}" for x, y in HALF_JET + [(-x, y) for x, y in reversed(HALF_JET[1:-1])]
 ) + "Z"
 
-GAME = ROOT / "target/release/sortie"
-# Each game loads the whole map, so only a few run at once.
-PARALLEL = 3
+WINDOWS = os.name == "nt"
+GAME = ROOT / ("target/release/sortie.exe" if WINDOWS else "target/release/sortie")
+# Each game loads the whole map and draws up to 6400 x 3600, so few run at once.
+PARALLEL = 2
 SHOW = "--frames 3 --show-beat"
 # Dusk for the test scenes, which take a sun position and not a sky.
 DUSK = "--sun 300,-2.5"
 
+# Twice the size at which a page shows them, for sharp pictures on dense screens.
 # name: (window size, crop or None, final size, arguments by day, at dusk)
 # The airshow has black bars above and below, which the crops leave out.
 SHOTS = {
-    "hero": ("1870x1052", "1640x820+190+116", "1640x820",
+    "hero": ("3740x2104", "3280x1640+380+232", "3280x1640",
              f"{SHOW} 34.5 --sky golden_hour", f"{SHOW} 34.5 --sky dusk"),
-    "cockpit": ("1600x900", None, "1200x675",
+    "cockpit": ("3200x1800", None, "2400x1350",
                 "--camera cockpit --frames 40 --sky morning", "--camera cockpit --frames 40 --sky dusk"),
-    "afterburner": ("3200x1800", "1200x675+680+640", "1200x675",
+    "afterburner": ("6400x3600", "2400x1350+1360+1280", "2400x1350",
                     f"{SHOW} 37 --sky golden_hour", f"{SHOW} 37 --sky dusk"),
-    "f15c": ("3200x1800", "1600x900+480+500", "1200x675",
+    "f15c": ("6400x3600", "3200x1800+960+1000", "2400x1350",
              f"--aircraft f15c {SHOW} 37 --sky golden_hour", f"--aircraft f15c {SHOW} 37 --sky dusk"),
-    "fa18c": ("1870x1052", "1240x698+390+116", "1200x675",
+    "fa18c": ("3740x2104", "2480x1396+780+232", "2400x1350",
               f"--aircraft fa18c {SHOW} 34.5 --sky golden_hour", f"--aircraft fa18c {SHOW} 34.5 --sky dusk"),
-    "f15c_cockpit": ("1600x900", None, "1200x675",
+    "f15c_cockpit": ("3200x1800", None, "2400x1350",
                     "--aircraft f15c --camera cockpit --frames 40 --sky morning",
                     "--aircraft f15c --camera cockpit --frames 40 --sky dusk"),
-    "fa18c_cockpit": ("1600x900", None, "1200x675",
+    "fa18c_cockpit": ("3200x1800", None, "2400x1350",
                      "--aircraft fa18c --camera cockpit --frames 40 --sky morning",
                      "--aircraft fa18c --camera cockpit --frames 40 --sky dusk"),
-    "airbase": ("1600x900", None, "1200x675",
+    "airbase": ("3200x1800", None, "2400x1350",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
-    "hangar": ("1600x900", None, "1200x675",
+    "hangar": ("3200x1800", None, "2400x1350",
                "--open-screen hangar/loadout --frames 20", "--open-screen hangar/loadout --frames 20"),
-    "potato": ("1280x720", None, "1200x675",
+    "potato": ("2560x1440", None, "2400x1350",
                "--tier potato --scene aircraft-chase --time 2 --frames 5",
                f"--tier potato --scene aircraft-chase --time 2 --frames 5 {DUSK}"),
-    "high": ("1280x720", None, "1200x675",
+    "high": ("2560x1440", None, "2400x1350",
              "--scene aircraft-chase --time 2 --frames 5",
              f"--scene aircraft-chase --time 2 --frames 5 {DUSK}"),
+}
+
+
+# Wide pictures for the website only, in one light each: (window, crop, arguments)
+WEB_SHOTS = {
+    "f16c": ("5120x2880", "3840x1684+640+760", f"{SHOW} 37 --sky dawn"),
+    "f15c": ("5120x2880", "3840x1684+640+760", f"--aircraft f15c {SHOW} 37 --sky golden_hour"),
+    "fa18c": ("3840x2160", "3840x1684+0+238", f"--aircraft fa18c {SHOW} 34.5 --sky noon"),
+    "cockpit": ("3840x2160", None, "--camera cockpit --frames 40 --sky golden_hour"),
+    "airbase": ("3840x2160", None, "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,-2.5"),
 }
 
 
@@ -129,11 +143,21 @@ def icon(t):
     ])
 
 
+def numbers(spec):
+    """The numbers in "1200x675" or "1200x675+680+640"."""
+    return tuple(int(n) for n in spec.replace("x", "+").split("+"))
+
+
 def shoot(job):
-    """Takes one screenshot and writes it as a JPEG."""
+    """Takes one screenshot and writes it."""
     name, theme = job
-    window, crop, size, day, dusk = SHOTS[name]
-    args = (day if theme == "light" else dusk).split()
+    if theme == "web":
+        window, crop, args = WEB_SHOTS[name]
+        size = None
+    else:
+        window, crop, size, day, dusk = SHOTS[name]
+        args = day if theme == "light" else dusk
+    args = args.split()
     if "--tier" not in args:
         args += ["--tier", "high"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -143,28 +167,53 @@ def shoot(job):
         night = str(theme == "dark").lower()
         (config / "settings.ron").write_text(f"(night_cards: {night}, flight_hints: false)")
         raw = Path(tmp, "shot.png")
-        env = os.environ | {"SDL_VIDEODRIVER": "offscreen", "XDG_CONFIG_HOME": tmp}
+        env = os.environ | {"XDG_CONFIG_HOME": tmp, "SDL_AUDIODRIVER": "dummy"}
+        if not WINDOWS:
+            env["SDL_VIDEODRIVER"] = "offscreen"
+        else:
+            # The window must not take the keyboard from whoever is typing.
+            env["SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN"] = "1"
+        # A button on a gamepad would end the airshow.
+        for hint in ("SDL_XINPUT_ENABLED", "SDL_DIRECTINPUT_ENABLED", "SDL_JOYSTICK_HIDAPI", "SDL_JOYSTICK_RAWINPUT"):
+            env[hint] = "0"
         subprocess.run(
             [GAME, "--size", window, "--render-scale", "1", *args, "--screenshot", raw],
-            cwd=ROOT, env=env, check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=ROOT, env=env, check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        cut = ["-crop", crop, "+repage"] if crop else []
+        picture = Image.open(raw).convert("RGB")
+        if picture.size != numbers(window):
+            sys.exit(f"{name}: asked for {window}, the game drew {picture.size}")
+        if crop:
+            w, h, x, y = numbers(crop)
+            picture = picture.crop((x, y, x + w, y + h))
+        if theme == "web":
+            # A second, smaller file for small screens.
+            for width, end in ((picture.width, ""), (1600, "-1600")):
+                out = WEB_OUT / f"{name}{end}.webp"
+                height = round(picture.height * width / picture.width)
+                picture.resize((width, height), Image.Resampling.LANCZOS).save(out, quality=90, method=6)
+            return out
+        if picture.size != numbers(size):
+            picture = picture.resize(numbers(size), Image.Resampling.LANCZOS)
         out = OUT / f"{name}_{theme}.jpg"
-        subprocess.run(["magick", raw, *cut, "-resize", size, "-strip", "-quality", "88", out], check=True)
+        picture.save(out, quality=86, optimize=True, progressive=True)
     return out
 
 
 def main():
-    wanted = sys.argv[1:] or ["logo", *SHOTS]
-    unknown = [w for w in wanted if w != "logo" and w not in SHOTS]
+    wanted = sys.argv[1:] or ["logo", *SHOTS, "web"]
+    unknown = [w for w in wanted if w not in ("logo", "web") and w not in SHOTS]
     if unknown:
         sys.exit(f"unknown picture: {', '.join(unknown)}")
     OUT.mkdir(parents=True, exist_ok=True)
+    WEB_OUT.mkdir(parents=True, exist_ok=True)
     if "logo" in wanted:
         for name, theme in THEMES.items():
             (OUT / f"logo_{name}.svg").write_text(logo(theme))
         ICON.write_text(icon(THEMES["light"]))
-    jobs = [(w, theme) for w in wanted if w != "logo" for theme in THEMES]
+    jobs = [(w, theme) for w in wanted if w in SHOTS for theme in THEMES]
+    if "web" in wanted:
+        jobs += [(name, "web") for name in WEB_SHOTS]
     with ThreadPoolExecutor(PARALLEL) as pool:
         for out in pool.map(shoot, jobs):
             print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")

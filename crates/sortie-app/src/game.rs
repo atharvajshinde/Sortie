@@ -1330,6 +1330,7 @@ impl Game {
                 hud.units = self.settings.units.hud();
                 hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
                 hud.night_cards = night;
+                hud.show_panel = !quiet;
                 hud.show_hints = self.settings.flight_hints && !quiet;
                 if film {
                     // The keys on the hint do other things here.
