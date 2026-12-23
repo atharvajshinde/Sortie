@@ -476,6 +476,7 @@ fn compute_flight_controls(
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 

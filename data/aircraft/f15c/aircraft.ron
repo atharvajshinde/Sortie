@@ -250,6 +250,15 @@ AircraftSpec(
             (2.5, 4.1000),
             (2.7, 2.5000),
         ]),
+        start: StartSpec(
+            crank_n2: 0.25,
+            crank_s: 12.0,
+            light_off_n2: 0.18,
+            run_up_s: 24.0,
+            starter_ceiling_m: 6100.0,
+            source: "Published F-15 checklists: jet fuel starter, throttle to idle from 18 percent rpm. Both engines start together here. Times and ceiling: estimates",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 9.0,

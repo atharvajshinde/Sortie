@@ -5,6 +5,7 @@
 use sortie_sim::aircraft::ControlInputs;
 use sortie_sim::combat::PlayerCombatCommands;
 use sortie_sim::fbw::FbwMode;
+use sortie_sim::systems::Switches;
 
 use crate::wire::WireError;
 use crate::wire::bits::{BitReader, BitWriter};
@@ -120,6 +121,8 @@ impl Command {
             } else {
                 FbwMode::Normal
             },
+            // Online every jet comes with its systems running.
+            switches: Switches::default(),
         }
     }
 

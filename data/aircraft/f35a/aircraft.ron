@@ -243,6 +243,15 @@ AircraftSpec(
             (1.6, 1.9000),
             (2.0, 1.2000),
         ]),
+        start: StartSpec(
+            crank_n2: 0.25,
+            crank_s: 9.0,
+            light_off_n2: 0.2,
+            run_up_s: 22.0,
+            starter_ceiling_m: 6100.0,
+            source: "No published figures: estimated from the F-16C",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 9.0,

@@ -268,6 +268,15 @@ AircraftSpec(
             (1.8, 2.6000),
             (2.0, 1.6000),
         ]),
+        start: StartSpec(
+            crank_n2: 0.22,
+            crank_s: 10.0,
+            light_off_n2: 0.1,
+            run_up_s: 26.0,
+            starter_ceiling_m: 6100.0,
+            source: "Published F/A-18 checklists: auxiliary power unit and engine crank, throttle to idle from 10 percent rpm. Both engines start together here. Times and ceiling: estimates",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 7.5,

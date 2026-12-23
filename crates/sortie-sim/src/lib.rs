@@ -40,6 +40,7 @@ pub mod radar_missile;
 pub mod remote;
 pub mod sensors;
 pub mod stores;
+pub mod systems;
 pub mod table;
 pub mod wind;
 

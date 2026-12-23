@@ -99,6 +99,8 @@ pub struct FbwCommand {
     pub weight_on_wheels: bool,
     /// Operating mode.
     pub mode: FbwMode,
+    /// Hydraulic and electrical power behind the surfaces, `0.0..=1.0`.
+    pub power: f64,
 }
 
 /// Flight state measurements fed into the FLCS sensors.
@@ -304,10 +306,10 @@ impl FbwState {
 
         // First-order hydraulic actuator lag for every control surface.
         let a_fast = 1.0 - (-dt_s / fbw.actuator_tau_s.max(0.01)).exp();
-        let a_slow = 1.0 - (-dt_s / 0.45).exp();
+        let a_slow = (1.0 - (-dt_s / 0.45).exp()) * cmd.power;
         let surf = &mut self.surfaces;
         let toward = |now: &mut f64, target: f64, share: f64, rate_deg_s: f64| {
-            let most = rate_deg_s.to_radians() * dt_s;
+            let most = rate_deg_s.to_radians() * dt_s * cmd.power;
             *now += ((target - *now) * share).clamp(-most, most);
         };
         let lef_share = 1.0 - (-dt_s / 0.136).exp();

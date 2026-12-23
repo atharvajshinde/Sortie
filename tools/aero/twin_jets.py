@@ -94,6 +94,8 @@ def hornet():
         surfaces=(24, 25, 30, 34, 60),
         engine="2 × General Electric F404-GE-400",
         engine_source="GE Aerospace: 10,700 lbf dry and 17,700 lbf with afterburner, each; both together here",
+        start=(0.22, 10.0, 0.10, 26.0,
+               "Published F/A-18 checklists: auxiliary power unit and engine crank, throttle to idle from 10 percent rpm. Both engines start together here. Times and ceiling: estimates"),
         thrust=(2600.0, 97800.0, 157400.0), spool=(1.7, 0.8, 1.1, 0.3), tsfc=(2.3e-5, 5.2e-5, 0.16),
         dry=[(0, 1.0), (0.3, 0.93), (0.7, 0.98), (0.85, 1.0), (0.95, 1.0), (1.1, 1.0), (1.2, 1.0), (1.8, 0.9), (2.0, 0.7)],
         ab=[(0, 1.0), (0.3, 0.94), (0.7, 0.97), (0.85, 1.0), (0.95, 1.12), (1.1, 1.34), (1.2, 1.42), (1.4, 1.90), (1.6, 2.35), (1.8, 2.60), (2.0, 1.60)],
@@ -153,6 +155,8 @@ def eagle():
         surfaces=(25, 20, 30, 0.1, 45),
         engine="2 × Pratt & Whitney F100-PW-220",
         engine_source="Pratt & Whitney: 14,590 lbf dry and 23,770 lbf with afterburner, each; both together here",
+        start=(0.25, 12.0, 0.18, 24.0,
+               "Published F-15 checklists: jet fuel starter, throttle to idle from 18 percent rpm. Both engines start together here. Times and ceiling: estimates"),
         thrust=(4200.0, 129800.0, 211400.0), spool=(2.0, 0.9, 1.3, 0.35), tsfc=(2.05e-5, 5.6e-5, 0.24),
         dry=[(0, 1.0), (0.3, 0.94), (0.7, 0.94), (0.9, 0.97), (1.2, 1.12), (1.6, 1.2), (2.0, 1.2), (2.5, 1.0), (2.7, 0.8)],
         ab=[(0, 1.0), (0.3, 0.96), (0.7, 1.06), (0.9, 1.14), (1.2, 1.42), (1.6, 2.30), (2.0, 3.00), (2.2, 3.60), (2.5, 4.10), (2.7, 2.50)],
@@ -212,6 +216,8 @@ def raptor():
         drags=(0.050, 0.026, 0.030, 0.60),
         count=2, engine="2 × Pratt & Whitney F119-PW-100",
         engine_source="Lockheed Martin product card: 35,000 lbf class with afterburner, each; both together here. Dry thrust of 26,000 lbf each: estimate",
+        start=(0.25, 9.0, 0.20, 20.0,
+               "No published figures: estimated from the F-15C. Both engines start together here"),
         thrust=(6000.0, 231300.0, 311400.0), spool=(1.8, 0.8, 1.1, 0.30), tsfc=(2.2e-5, 5.4e-5, 0.32),
         dry=[(0, 1.0), (0.3, 0.95), (0.7, 0.99), (0.9, 1.02), (1.2, 1.03), (1.6, 1.22), (2.0, 1.20), (2.5, 0.9)],
         ab=[(0, 1.0), (0.3, 0.98), (0.7, 1.28), (0.9, 1.38), (1.2, 1.38), (1.6, 1.70), (2.0, 1.80), (2.5, 1.20)],
@@ -258,6 +264,8 @@ def lightning():
         drags=(0.055, 0.032, 0.035, 0.60),
         count=1, engine="Pratt & Whitney F135-PW-100",
         engine_source="Lockheed Martin product card: 25,000 lbf dry and 40,000 lbf with afterburner",
+        start=(0.25, 9.0, 0.20, 22.0,
+               "No published figures: estimated from the F-16C"),
         thrust=(3800.0, 111200.0, 177900.0), spool=(2.0, 0.9, 1.3, 0.35), tsfc=(2.3e-5, 5.4e-5, 0.20),
         dry=[(0, 1.0), (0.3, 0.94), (0.7, 0.96), (0.9, 0.98), (1.2, 1.04), (1.6, 1.02), (2.0, 0.70)],
         ab=[(0, 1.0), (0.3, 0.96), (0.7, 1.06), (0.9, 1.12), (1.2, 1.40), (1.6, 1.90), (2.0, 1.20)],
@@ -284,6 +292,19 @@ def strut(name, x, y, z, stroke, spring, damp, steer):
             steerable: {str(steer).lower()},
             braked: {str(not steer).lower()},
         )"""
+
+
+def start(crank_n2, crank_s, light_off_n2, run_up_s, source):
+    return f"""        start: StartSpec(
+            crank_n2: {crank_n2},
+            crank_s: {crank_s},
+            light_off_n2: {light_off_n2},
+            run_up_s: {run_up_s},
+            starter_ceiling_m: 6100.0,
+            source: "{source}",
+            estimated: true,
+        ),
+"""
 
 
 def vectoring(v):
@@ -386,7 +407,7 @@ AircraftSpec(
         angular_momentum_kg_m2_s: {j['thrust'][2] / 129400.0 * 216.9:.1f},
         mach_dry_table: {t['dry']},
         mach_ab_table: {t['ab']},
-{vectoring(j.get('vectoring'))}    ),
+{vectoring(j.get('vectoring'))}{start(*j['start'])}    ),
     fbw: FbwSpec(
         max_g_pos: {j['g'][0]},
         max_g_neg: {j['g'][1]},
