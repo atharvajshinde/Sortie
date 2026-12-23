@@ -265,7 +265,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 
 **M12 — Packaging and release.** AppImage and Flatpak builds (x86_64 and aarch64), Arch PKGBUILD, Raspberry Pi package, reproducible release script, docs and contributor guide, asset-credit audit.
 *Accept:* installs and launches from the artefacts on a clean machine of each reference type.
-*Status (2026-12-22):* `packaging/` makes an archive, a `.deb`, an AppImage, a Flatpak and an Arch package, and `.github/workflows/release.yml` starts them on clean systems. **Left:** a run on real reference machines, a Flathub build from source, a first release.
+*Status (2026-12-22):* `packaging/` makes an archive, a `.deb`, an AppImage, a Flatpak, an Arch package and a Windows installer, and `.github/workflows/release.yml` starts them on clean systems. **Left:** a run on real reference machines, a Flathub build from source, a first release.
 
 ---
 

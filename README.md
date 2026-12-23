@@ -141,6 +141,10 @@ Medium sits between them. The counts are for this view at 1280 x 720, measured o
 
 ## Install
 
+**Windows 10 and 11:** download the `-setup.exe` file from the [latest release](https://github.com/atharvajshinde/Sortie/releases/latest)
+and run it. Nothing else has to be installed. It is not signed, so Windows may warn about it: choose **More info**, then
+**Run anyway**. The same page has files for Linux. The rest of this section is for building the game yourself.
+
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
 Sortie opens with a song that it cannot include, and does not start without it. The first start says which one it is and
@@ -190,6 +194,7 @@ To install it with a menu entry instead:
 | Arch | Copy [`packaging/PKGBUILD`](packaging/PKGBUILD) into an empty folder and run `makepkg -si` there |
 | Debian, Ubuntu, Raspberry Pi OS | `packaging/package.sh deb`, then `sudo apt install ./target/dist/sortie_*.deb` |
 | Any other | `packaging/package.sh` makes an archive in `target/dist/` that runs from any folder |
+| Windows 10 and 11 | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` makes a setup program in `target\dist\`. It needs Visual Studio's C++ tools and Python 3 as well. Whoever installs the game needs none of this |
 
 ## First flight
 
@@ -345,7 +350,7 @@ changes.
 | `crates/sortie-tools` | Baking, validation, screenshots and golden images |
 | `crates/sortie-app` | The game binary |
 | `data/` | Shaders, aircraft, terrain, fonts and missions |
-| `packaging/` | Archive, `.deb`, AppImage, Flatpak and Arch package |
+| `packaging/` | Archive, `.deb`, AppImage, Flatpak, Arch package and Windows installer |
 | `docs/` | Decisions, art bible, performance log, reference notes |
 
 </details>

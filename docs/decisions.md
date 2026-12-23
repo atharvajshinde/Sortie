@@ -835,6 +835,12 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-422: The Flatpak packs the finished build** instead of compiling again. Flathub wants a build from source; that
   needs a list of every crate and is not done.
 - **D-423: A tag makes a draft release.** A person looks at it and publishes it.
+- **D-444: Windows gets one installer, made with Inno Setup** by `packaging/windows/package.ps1`. It installs for the
+  current user, so it asks for no administrator rights, and removes everything except the player's settings. The C runtime
+  is built into the programs, so nothing else has to be installed. The packaged game opens no console window; other
+  builds keep theirs, because `--help` and `--bench` print there. The installer is not signed, so Windows warns about it.
+- **D-445: Crate `winresource` (MIT), for building on Windows only.** It puts the icon and version into `sortie.exe`.
+  `packaging/windows/sortie.ico` is drawn from the SVG icon.
 
 ## Campaign (2026-12-22)
 

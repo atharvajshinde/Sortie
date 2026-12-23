@@ -1,5 +1,5 @@
-# Builds the release files for both processor types and starts each of them on
-# clean systems. A tag such as v0.1.0 also puts them in a draft release.
+# Builds the release files for Linux, on both processor types, and Windows, and
+# starts them on clean systems. A tag such as v0.1.0 also puts them in a draft release.
 name: Release
 
 on:
@@ -80,6 +80,41 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: sortie-${{ matrix.arch }}
+          path: target/dist/*
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    name: Build and start on Windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Build and pack
+        run: packaging\windows\package.ps1
+
+      - name: Install, start and remove
+        run: |
+          $setup = (Get-Item target\dist\*-setup.exe).FullName
+          $dir = "$env:RUNNER_TEMP\Sortie"
+          function Invoke-Program($file, $options) {
+            $p = Start-Process $file -ArgumentList $options -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file ended with $($p.ExitCode)" }
+          }
+          Invoke-Program $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/DIR=$dir"
+          # These machines have no OpenGL 3.1, so the game itself cannot draw here.
+          Invoke-Program "$dir\sortie.exe" "--version"
+          Invoke-Program "$dir\sortie-server.exe" "--help"
+          Invoke-Program "$dir\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sortie-windows-x86_64
           path: target/dist/*
           compression-level: 0
           if-no-files-found: error
@@ -181,7 +216,7 @@ jobs:
   draft:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [build, start, bundles]
+    needs: [build, windows, start, bundles]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
