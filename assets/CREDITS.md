@@ -11,6 +11,21 @@ licence, and source URL.
 |-------|--------|---------|--------|
 | Built-in 5x8 bitmap font (`crates/sortie-render/src/font.rs`) | The Sortie contributors | MIT OR Apache-2.0 (with the code) | Original design |
 
+## Marks on the opening card
+
+Written to `data/marks/` by `tools/marks/flatten.py`: the notation of the paths is changed, the shapes are not. They are drawn in
+white. They say where Sortie is hosted, how it is licensed and what it is written in. Sortie is not affiliated with or endorsed
+by any of their owners, and `MIT OR Apache-2.0` does not cover the marks.
+
+| Mark | Local Path | Owner | Terms | Source URL |
+|------|------------|-------|-------|------------|
+| **GitHub** | `data/marks/github.svg` | GitHub, Inc. | Trademark of GitHub; outline file from Simple Icons, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://github.com/logos |
+| **Open Source Initiative** | `data/marks/open_source.svg` | Open Source Initiative | The OSI logo trademark is the trademark of Open Source Initiative; outline file from Simple Icons, CC0 1.0 | https://opensource.org/logo-usage-guidelines |
+| **Rust** | `data/marks/rust.svg` | Rust Foundation | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); trademark of the Rust Foundation | https://github.com/rust-lang/rust-artwork |
+
+The studio's own logo (`docs/media/studio_{dark,light}.svg`) is original. Its letters are outlines of the font Archivo, listed
+under Fonts.
+
 ## Terrain Data (M2 / Sierra 164 km)
 
 | Asset | Local Path | Author | Licence | Source URL |
@@ -54,7 +69,7 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 | Font | Local Path | Author | Licence |
 |------|------------|--------|---------|
 | **B612** Regular and Bold, **B612 Mono** Regular | `data/fonts/src/B612*.ttf` | The B612 Project Authors (https://github.com/polarsys/b612) | [SIL OFL 1.1](../data/fonts/src/OFL-B612.txt) |
-| **Archivo** (website only) | `website/fonts/archivo.woff2` | The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) | [SIL OFL 1.1](../website/fonts/OFL-Archivo.txt) |
+| **Archivo** (website, and outlines in the studio logo) | `website/fonts/archivo.woff2` | The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) | [SIL OFL 1.1](../website/fonts/OFL-Archivo.txt) |
 
 `data/fonts/ui_sdf.png` and `ui_sdf.txt` are generated from these files by `sortie-tools bake-font`; the
 OFL allows embedding the fonts in software. The fonts are not renamed or modified.

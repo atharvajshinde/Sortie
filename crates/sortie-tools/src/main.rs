@@ -34,6 +34,7 @@ mod validate;
 use std::process::ExitCode;
 
 use sortie_render::capture::{self, Tolerance};
+use sortie_render::title_card::{ARRIVAL_S, TitleCard};
 
 use crate::args::{Command, CompareArgs, GoldenArgs, RenderArgs};
 use crate::harness::{Harness, HarnessError};
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
         }
         Command::Shots(a) => shots(&a).map(|()| true),
         Command::Golden(a) => golden(&a),
+        Command::TitleCard(a) => title_card(&a).map(|()| true),
         Command::JetViews(a) if a.check_lods => lod_check::run(&a),
         Command::JetViews(a) => jet_views::run(&a).map(|()| true),
         Command::SkyViews(a) => sky_views::run(&a).map(|()| true),
@@ -102,6 +104,20 @@ fn shots(a: &RenderArgs) -> Result<(), HarnessError> {
         let path = a.out_dir.join(format!("{}.png", scene.name()));
         capture::write_png(&path, &image)?;
         tracing::info!("{} -> {}", scene.name(), path.display());
+    }
+    Ok(())
+}
+
+/// Saves the opening card while it builds up and when it is finished.
+fn title_card(a: &RenderArgs) -> Result<(), HarnessError> {
+    let mut harness = Harness::new(a.api, a.width, a.height)?;
+    let mut card = TitleCard::default();
+    for part in 1..=5_u8 {
+        let time_s = ARRIVAL_S * f32::from(part) / 5.0;
+        let image = harness.title_card(&mut card, time_s)?;
+        let path = a.out_dir.join(format!("title-{part}.png"));
+        capture::write_png(&path, &image)?;
+        tracing::info!("{time_s:.2} s -> {}", path.display());
     }
     Ok(())
 }

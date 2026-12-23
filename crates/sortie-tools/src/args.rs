@@ -156,6 +156,7 @@ pub enum Command {
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
     BakeFont(FontArgs),
+    TitleCard(RenderArgs),
     Help,
 }
 
@@ -193,6 +194,7 @@ Usage:
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
+  sortie-tools title-card [RENDER OPTIONS]         The opening card at five moments
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -234,6 +236,11 @@ where
     let rest: Vec<String> = args.collect();
     match sub.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
+        "title-card" => {
+            let (render, extra) = parse_render(&rest, "target/title-card")?;
+            reject_extra(&extra)?;
+            Ok(Command::TitleCard(render))
+        }
         "shots" => {
             let (render, extra) = parse_render(&rest, "target/shots")?;
             reject_extra(&extra)?;
