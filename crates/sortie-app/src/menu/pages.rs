@@ -515,6 +515,15 @@ fn livery_choice(d: &MenuData<'_>, help: &str) -> Row {
     choice("Livery", name, Act::Livery, help)
 }
 
+fn loadout_choice(d: &MenuData<'_>, help: &str) -> Row {
+    choice(
+        "Loadout",
+        sentence_case(&d.settings.loadout),
+        Act::Loadout,
+        help,
+    )
+}
+
 fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let s = &d.settings.online;
     let mut rows = Vec::new();
@@ -529,9 +538,10 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
             TextField::Name,
             "What the other players see. Up to 10 letters.",
         ),
-        jet_choice(
+        jet_choice(d, "The jet you join with."),
+        loadout_choice(
             d,
-            "The jet you join with. Everybody carries two AIM-9Ms and the gun.",
+            "The weapons you carry online. Same choice as in the Hangar.",
         ),
         livery_choice(d, "The paint that the other players see."),
         link(

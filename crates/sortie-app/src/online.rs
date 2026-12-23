@@ -428,16 +428,18 @@ impl Lobby {
         }
     }
 
-    /// The map is loaded: asks for an aircraft in `world`, painted in
-    /// `livery`.
+    /// The map is loaded: asks for an aircraft in `world`, carrying
+    /// `loadout` and painted in `livery`.
     pub fn loaded(
         &mut self,
         world: &mut sortie_sim::combat::CombatWorld,
         fleet: Fleet,
+        loadout: u8,
         livery: &str,
     ) {
         let now = self.now_s();
         if let Some(c) = self.client() {
+            c.carry(loadout);
             c.wear(livery);
             c.loaded(world, fleet, now);
         }
@@ -597,6 +599,7 @@ mod tests {
     fn entry(player: u8, name: &str, side: Side, kills: u16) -> RosterEntry {
         RosterEntry {
             jet: 0,
+            loadout: 0,
             livery: "standard".to_owned(),
             player,
             name: name.to_owned(),

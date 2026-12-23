@@ -1233,3 +1233,19 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
   pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 7:
   versions 5 (bay doors) and 6 (liveries) were made on two branches, and the game has both.
+
+## Weapons online (2026-12-23)
+
+- **D-640: Online loadouts come from the Hangar and are checked by the server.** The client sends its chosen loadout index
+  with `Ready`, and the roster carries each pilot's loadout so everyone draws the right pylons and dropped stores. An unknown
+  loadout index for that jet is refused (`Refusal::Loadout`, ending the connection). Protocol version 8.
+- **D-641: The server owns ammo, AIM-120s, bombs, bay doors and hits.** Commands pack four 4-bit mod-16 press counters
+  (AIM-9, AIM-120, bomb, flare) in the same 16 bits that two 8-bit counters took, so upstream traffic does not grow. Shots
+  that the player's loadout does not carry or has spent are ignored by the server. Snapshots carry `stores_gone` on every
+  aircraft, `radar` and `active` flags on missiles (so online RWR launch warnings and HUD AIM-120 clocks match offline),
+  falling `BombRecord`s, and the owner's stores drag, bay doors, and remaining AIM-120/bomb counts.
+- **D-642: Online AI pilots keep the jet's default loadout (index 0).** Loadout 0 is every jet's air-to-air light
+  loadout (`AIM-9M` + gun), keeping AI bots predictable in dogfights while human players can bring any Hangar loadout
+  including AIM-120Cs and Mk 82s.
+- **D-643: `Page::Online` exposes a `Loadout` selector right below `Jet`.** It shares the Hangar's `settings.loadout`
+  value, so picking a loadout in either place carries directly into online play.

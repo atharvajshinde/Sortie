@@ -321,13 +321,14 @@ impl FlightSession {
         self.drop_missing_mode();
     }
 
-    /// The server flies every jet with the wingtip pair and no other stores,
-    /// so nothing is added to the state here: it would fly differently.
+    /// Equips the chosen Hangar loadout; the server validates it and owns
+    /// ammo, bay doors and store release from here on.
     fn equip_online(&mut self) {
-        self.loadout = self.stores_spec.find("light").unwrap_or(0);
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
+        self.world.player_mut().equip_loadout(self.loadout);
         self.gun_trace.clear();
         self.bomb_result = None;
+        self.pending_drop_bomb = false;
         self.bomb_demo = None;
         self.demo_pilot = None;
         self.drop_missing_mode();
@@ -377,6 +378,10 @@ impl FlightSession {
         if !wanted || !self.master_arm || !player.is_alive() || player.state.gear.weight_on_wheels {
             return None;
         }
+        if self.online {
+            let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Mk82;
+            return self.stores.slots().iter().find(hung).map(|s| s.pos_body_m);
+        }
         if self.stores_spec.bays.is_some()
             && self.stores.count(StoreKind::Mk82) > 0
             && !self.world.player_mut().state.bays.ready(Bay::Main)
@@ -395,10 +400,8 @@ impl FlightSession {
     fn sync_stores(&mut self) {
         let left = self.world.player().aim9_count;
         if self.online {
-            if self.stores.count(StoreKind::Aim9m) < left {
-                self.stores = StoresState::new(&self.stores_spec, self.loadout);
-            }
-            self.stores.limit(StoreKind::Aim9m, left);
+            self.stores
+                .set_gone_mask(self.world.player().stores.gone_mask());
             return;
         }
         let radar_left = self.world.player().aim120_count;
@@ -681,6 +684,7 @@ impl FlightSession {
         self.pending_fire_missile = false;
         self.pending_fire_aim120 = false;
         self.pending_deploy_flare = false;
+        self.pending_drop_bomb = false;
     }
 
     /// The server gave the player another jet, somewhere else.
@@ -1830,6 +1834,8 @@ impl FlightSession {
                 }
                 let tips_empty = if ac.is_player {
                     self.stores.wingtips_empty()
+                } else if !ac.stores.slots().is_empty() {
+                    ac.stores.wingtips_empty()
                 } else {
                     AIM9_PER_JET.saturating_sub(ac.aim9_count)
                 };
@@ -1846,6 +1852,9 @@ impl FlightSession {
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
                     anim.stores_gone = self.stores.gone_mask();
+                } else if let Some(loadout) = ac.stores.loadout {
+                    anim.loadout = loadout as u8 + 1;
+                    anim.stores_gone = ac.stores.gone_mask();
                 } else if !ac.airframe.pair_in_model {
                     // The first loadout is the bare pair of AIM-9Ms.
                     anim.loadout = 1;

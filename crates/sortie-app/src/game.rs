@@ -476,8 +476,12 @@ impl Game {
             Launch::Online => {
                 session.start_online(terrain);
                 let fleet = Fleet::load(&self.data_dir)?;
-                self.lobby
-                    .loaded(&mut session.world, fleet, &session.squad.player);
+                self.lobby.loaded(
+                    &mut session.world,
+                    fleet,
+                    loadout as u8,
+                    &session.squad.player,
+                );
                 Recorder::new("Online", true, map_name)
             }
             Launch::Free { .. } => {
