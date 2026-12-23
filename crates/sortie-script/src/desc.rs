@@ -42,6 +42,10 @@ pub struct EnemySpawn {
     /// Folder of its jet under `data/aircraft`; the player's kind if absent.
     #[serde(default)]
     pub aircraft: Option<String>,
+    /// Its livery, an id in the jet's `liveries.ron`. If absent, friends wear
+    /// that of the player's squadron and enemies `aggressor`.
+    #[serde(default)]
+    pub livery: Option<String>,
     /// True if friendly.
     pub friendly: bool,
     /// Spawn render-world east X in metres.
@@ -144,6 +148,10 @@ pub struct MissionDesc {
     /// choice if absent.
     #[serde(default)]
     pub loadout: Option<String>,
+    /// Livery of the player's jet, an id in its `liveries.ron`. The player's
+    /// own choice if absent.
+    #[serde(default)]
+    pub livery: Option<String>,
     /// AI aircraft, friendly ones included.
     pub enemies: Vec<EnemySpawn>,
     /// Targets on the ground.

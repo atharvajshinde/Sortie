@@ -127,6 +127,41 @@ source models are in `assets/CREDITS.md`. Unpack them first, as `build_all.sh` d
 - The F-22A's nozzle flaps turn with the thrust. The empty `nozzle_half_size` tells the game to draw a flat flame.
 - `jet-views` has the poses `bays-open` and `vector-up`.
 
+## Liveries (`liveries.py`)
+
+Paints the added liveries of a jet from its shipped lod0 models (D-581). It needs Python with numpy and Pillow, not
+Blender, and takes a minute or two for a jet. Run it again whenever the exterior of the jet is baked again.
+
+```sh
+python3 tools/blender/liveries.py --jet f16c                  # all, both tiers
+python3 tools/blender/liveries.py --jet f16c --only black --out .scratch/f16c
+SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+  ./target/release/sortie-tools jet-views --aircraft f16c --livery black --livery leader clean:side clean:rear-quarter
+```
+
+To add a livery to a jet:
+
+1. Write a function for its colours next to `aggressor` and `black` in `liveries.py`, and add it to `LOOKS`. Colours that differ
+   from jet to jet are chosen there by `jet.name`. Use invented units, codes and badges only.
+2. Run the script. It writes `data/aircraft/<jet>/liveries/<id>_high.png` and `<id>_potato.png`.
+3. Add an entry to `data/aircraft/<jet>/liveries.ron`. An id has at most 16 characters of `a-z 0-9 - _`. `roughness` below 1 is
+   glossier. `wingmen` names what the rest of the squadron wears, if not the same.
+4. Look at it with `jet-views` on both tiers, from all sides, with the gear out (`gear-half:nose-gear`) and the surfaces
+   moved (`deflect-plus:wing`).
+
+To add liveries to a new jet:
+
+1. The jet must be in `JETS` in `crates/sortie-net/src/fleet.rs`. Without a `liveries.ron` it has only its standard paint.
+2. Add a class for it to `liveries.py`, and to `JETS` there. Jets painted by `twin_jets_paint.py` derive from `Twin`. The class
+   gives the places on the airframe, in metres from the centre of gravity: nose, tail, half span, fins, nozzles, and
+   where code, number, badge and star go. `old_grey` must be the grey that the paint script really used, or the new
+   paint keeps a shadow of the old camouflage.
+3. Run the script and check the share of "painted skin" it prints: about 80% on the three jets here.
+4. Copy a `liveries.ron` from another jet, look at every livery as above, and run `cargo test -p sortie-assets`. The game, the
+   Hangar and online play need no change.
+
+`docs/aircraft-gallery/liveries.jpg` shows them all.
+
 ## The pilot's body (`pilot_f16c.py`)
 
 Makes the body you see in the cockpit (D-320, D-443), with `--jet` and the jet's id. Run `fetch_assets.py` first: the hands need the MakeHuman files.

@@ -1,8 +1,11 @@
 //! Headless rendering of verification scenes into an offscreen target.
 
-use sortie_assets::{AircraftAssetTier, load_cockpit, load_external_bundle, load_glb, load_pilot};
+use sortie_assets::{
+    AircraftAssetTier, Liveries, load_cockpit, load_external_bundle, load_glb, load_pilot,
+};
 use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, WindowError};
 use sortie_render::capture::CaptureError;
+use sortie_render::livery::LiveryPicture;
 use sortie_render::scene::{Scene, TestScene};
 use sortie_render::stores::StorePart;
 use sortie_render::title_card::TitleCard;
@@ -43,6 +46,9 @@ pub enum HarnessError {
     /// No loadout has this id.
     #[error("unknown loadout `{0}`")]
     UnknownLoadout(String),
+    /// The aircraft has no livery with this id.
+    #[error("unknown livery `{0}`")]
+    UnknownLivery(String),
     /// Data directory could not be located.
     #[error("data directory not found (set SORTIE_DATA or run from repo root)")]
     MissingDataDir,
@@ -62,6 +68,7 @@ pub struct Harness {
     loaded_tier: Option<QualityTier>,
     loaded_cockpit: bool,
     aircraft: String,
+    liveries: Vec<String>,
 }
 
 impl std::fmt::Debug for Harness {
@@ -112,6 +119,7 @@ impl Harness {
             loaded_tier: None,
             loaded_cockpit: false,
             aircraft: "f16c".to_owned(),
+            liveries: Vec::new(),
         })
     }
 
@@ -124,6 +132,23 @@ impl Harness {
     /// Chooses the aircraft whose models the scenes use. Call before rendering.
     pub fn set_aircraft(&mut self, id: &str) {
         id.clone_into(&mut self.aircraft);
+    }
+
+    /// Chooses the liveries to load with the aircraft. Call before rendering.
+    pub fn set_liveries(&mut self, ids: &[String]) {
+        self.liveries = ids.to_vec();
+    }
+
+    /// The renderer's number for livery `id` of the aircraft.
+    pub fn livery_number(&self, id: &str) -> u8 {
+        self.renderer.livery_numbers().of(&self.aircraft, id)
+    }
+
+    /// Loads the aircraft for `scene` at `tier` without drawing it, so that
+    /// its liveries have their numbers.
+    pub fn load_for(&mut self, scene: TestScene, tier: QualityTier) -> Result<(), HarnessError> {
+        let frame = scene.frame(0.0, self.width, self.height);
+        self.render_frame(scene, tier, &frame).map(|_| ())
     }
 
     /// The renderer, for settings the scenes do not have.
@@ -193,6 +218,17 @@ impl Harness {
             self.renderer.load_aircraft(&bundle, cp.as_ref(), tier)?;
             if need_cp && let Some(body) = load_pilot(&ac_dir, &self.aircraft, asset_tier)? {
                 self.renderer.load_pilot(&body)?;
+            }
+            let all = Liveries::load(&ac_dir)?;
+            for id in &self.liveries {
+                let livery = all
+                    .find(id)
+                    .ok_or_else(|| HarnessError::UnknownLivery(id.clone()))?;
+                if let Some(picture) = livery.load_picture(&ac_dir, asset_tier)? {
+                    let picture = LiveryPicture::new(picture, self.renderer.livery_format());
+                    self.renderer
+                        .add_livery(&self.aircraft, id, &picture, livery.roughness)?;
+                }
             }
             let stores = ac_dir.join("stores.ron");
             if stores.is_file() {

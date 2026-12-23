@@ -47,6 +47,10 @@ pub struct JetViewsArgs {
     pub loadout: Option<String>,
     /// How many of its stores have left, in release order.
     pub gone: u8,
+    /// Liveries to draw, each in a folder of its own if there are several.
+    pub liveries: Vec<String>,
+    /// Sixteen jets instead, which wear the liveries in turn.
+    pub formation: bool,
     /// Pose and view names.
     pub shots: Vec<(String, String)>,
 }
@@ -156,6 +160,8 @@ pub enum Command {
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
     BakeFont(FontArgs),
+    /// Take the pictures out of the LOD1 to LOD3 files in this directory.
+    StripFarModels(PathBuf),
     TitleCard(RenderArgs),
     Help,
 }
@@ -175,7 +181,8 @@ Usage:
                              [--test-picture] [--poses] [--glass 0-3]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
-                             [--lod 0-3] [--loadout <id>] [--gone <n>] <POSE:VIEW>...
+                             [--lod 0-3] [--loadout <id>] [--gone <n>]
+                             [--livery <id>]... [--formation] <POSE:VIEW>...
                                                    Render an aircraft in named poses, for example
                                                    gear-half:nose-gear (a wrong name lists them all)
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
@@ -200,6 +207,8 @@ Usage:
                                                    Generate the Vale terrain
   sortie-tools bake <IN.glb> --id <ID> --out <DIR> [--tier high|potato] [--cockpit]
                                                    Run meshopt optimization & LOD baking
+  sortie-tools bake --strip-far <DIR>              Take the pictures out of the LOD1 to LOD3 files
+                                                   already in DIR; the game shares LOD0's
   sortie-tools validate-model <IN.glb> [--tier high|potato] [--cockpit] [--max-tris N] [--length-m L]
                                                    Validate a glTF 2.0 model against §6.1-6.3
   sortie-tools bake-font [--src <DIR>] [--out <DIR>]
@@ -297,6 +306,8 @@ where
                 check_lods: false,
                 loadout: None,
                 gone: 0,
+                liveries: Vec::new(),
+                formation: false,
                 shots: Vec::new(),
             };
             let mut it = extra.into_iter();
@@ -321,6 +332,11 @@ where
                     "--aircraft" => {
                         out.aircraft = it.next().ok_or("--aircraft needs a value")?;
                     }
+                    "--livery" => {
+                        out.liveries
+                            .push(it.next().ok_or("--livery needs a value")?);
+                    }
+                    "--formation" => out.formation = true,
                     "--check-lods" => out.check_lods = true,
                     "--lod" => {
                         let v = it.next().ok_or("--lod needs a value")?;
@@ -506,6 +522,11 @@ fn parse_tier(v: &str) -> Result<BakeTier, String> {
 }
 
 fn parse_bake(rest: &[String]) -> Result<Command, String> {
+    if let [flag, dir] = rest
+        && flag == "--strip-far"
+    {
+        return Ok(Command::StripFarModels(PathBuf::from(dir)));
+    }
     let mut input: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut id: Option<String> = None;

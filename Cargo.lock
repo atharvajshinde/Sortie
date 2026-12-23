@@ -678,6 +678,8 @@ dependencies = [
  "glam",
  "gltf",
  "png",
+ "ron",
+ "serde",
  "thiserror",
  "tracing",
 ]

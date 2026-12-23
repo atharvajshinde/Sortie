@@ -195,6 +195,8 @@ pub struct Hangar {
     travel: [f32; Part::ALL.len()],
     /// Loadout hung on the jet, as the renderer numbers them; 0 is none.
     loadout: u8,
+    /// Number of the livery in the renderer; 0 is the model's own paint.
+    pub livery: u8,
     /// Card width, eased when a page of another width opens.
     share: f32,
     target_share: f32,
@@ -218,6 +220,7 @@ impl Hangar {
             moved: PARKED,
             travel: PARKED.map(|m| if m { 1.0 } else { 0.0 }),
             loadout: 0,
+            livery: 0,
             share: 0.3,
             target_share: 0.3,
             room: 1.0,
@@ -427,6 +430,7 @@ impl Hangar {
             test_mesh: None,
             aircraft: vec![AircraftInstance {
                 model: 0,
+                livery: self.livery,
                 position_rel_m: to_scene(Vec3::ZERO) - eye,
                 rotation,
                 anim: self.anim(),

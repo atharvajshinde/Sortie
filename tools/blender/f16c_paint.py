@@ -423,20 +423,10 @@ def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal
     return {"albedo": u8(linear_to_srgb(alb)), "orm": u8(orm), "normal": u8(nm * 0.5 + 0.5), "potato": u8(linear_to_srgb(pot))}
 
 
-def paint(m, src, uniq, scale, size, others, preview, log, font):
-    tx, own, w, px, mask, names, (p, n, uv, edge) = sample(uniq, scale, size)
-    tpm = scale * size
-    log(f"{len(own)} texels painted at {tpm:.0f} per metre")
-    N = len(own)
-
-    col, rough, metal, wear = base_colours(tx, names)
-    H = np.zeros(N, np.float32)  # height in metres
-    P, Nn = tx.p, tx.n
-    noise = lambda f, seed=0: ak.value_noise(P * f, seed).astype(np.float32)  # noqa: E731
-    n1, n4, n30 = noise(1.4, 1), noise(5.0, 2), noise(38.0, 3)
-
-    # --- Camouflage -----------------------------------------------------
-    x, y, z = P.T
+def camouflage(tx, col, rough, n4):
+    """Today's greys. `liveries.py` also needs them, to take them off again."""
+    Nn, N = tx.n, len(tx.p)
+    _, y, z = tx.p.T
     wob = (n4 - 0.5) * 0.035
     fus = tx.any("fus")
     # Dark upper area: behind the canopy, down to the strake edge, to the tail.
@@ -445,7 +435,6 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     lo = step(-0.012, 0.012, -(y - (-0.03 + 0.0 * z)) + wob * 0.5)
     c = mix(mix(np.tile(lin(MID), (N, 1)), lin(DARK), dark), lin(LIGHT), lo * (Nn[:, 1] < 0.25))
     col[fus] = c[fus]
-    under = step(-0.15, 0.10, -Nn[:, 1])
     for nm, up, dn in (("wing", DARK, LIGHT), ("stab", DARK, LIGHT)):
         s = tx.any(nm)
         # The colours meet just below the leading edge.
@@ -461,7 +450,23 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     rad = fus & (z > 6.62)
     col[rad] = lin((112, 117, 120))
     rough[rad] = 0.48
-    del under
+
+
+def paint(m, src, uniq, scale, size, others, preview, log, font):
+    tx, own, w, px, mask, names, (p, n, uv, edge) = sample(uniq, scale, size)
+    tpm = scale * size
+    log(f"{len(own)} texels painted at {tpm:.0f} per metre")
+    N = len(own)
+
+    col, rough, metal, wear = base_colours(tx, names)
+    H = np.zeros(N, np.float32)  # height in metres
+    P, Nn = tx.p, tx.n
+    noise = lambda f, seed=0: ak.value_noise(P * f, seed).astype(np.float32)  # noqa: E731
+    n1, n4, n30 = noise(1.4, 1), noise(5.0, 2), noise(38.0, 3)
+
+    x, y, z = P.T
+    fus = tx.any("fus")
+    camouflage(tx, col, rough, n4)
 
     # --- Panel lines and rivets ------------------------------------------
     line, rivet = panel_lines(tx, panel_plan(), px)

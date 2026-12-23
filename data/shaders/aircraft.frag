@@ -187,7 +187,7 @@ void main() {
 #else
         ao = clamp(orm.r, 0.35, 1.0);
 #endif
-        roughness = clamp(orm.g, 0.08, 1.0);
+        roughness = clamp(orm.g * u_roughness_factor, 0.08, 1.0);
         metallic = clamp(orm.b, 0.0, 1.0);
     }
 

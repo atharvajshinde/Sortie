@@ -30,6 +30,7 @@ use crate::avionics::AvionicsState;
 use crate::flex::{AirframeFlex, FlexShape};
 use crate::hud::HudState;
 use crate::jet_lights::JetLights;
+use crate::livery::LiveryGpu;
 use crate::pilot_body::PilotPose;
 use crate::rig::{Pose, Rig, Skinned};
 use crate::scene::FallingStore;
@@ -175,6 +176,8 @@ pub struct AircraftAnim {
 pub struct AircraftInstance {
     /// Which loaded kind of jet it is: 0 is the player's.
     pub model: u8,
+    /// Its paint, as `Renderer::livery_numbers` gives it: 0 is the model's own.
+    pub livery: u8,
     /// Aircraft CG position relative to the camera eye (Y up, metres).
     pub position_rel_m: Vec3,
     /// Orientation mapping canonical glTF (`+Z` forward, `+Y` up) into render world.
@@ -294,6 +297,8 @@ pub struct AircraftGpu {
     pub id: String,
     pub tier: QualityTier,
     images: Vec<Texture2d>,
+    /// Other paints; `AircraftInstance::livery` counts them from 1.
+    liveries: Vec<LiveryGpu>,
     materials: Vec<MaterialData>,
     lods: [LodGpu; 4],
     rig: Option<RigGpu>,
@@ -416,6 +421,7 @@ impl AircraftGpu {
             id: bundle.id.clone(),
             tier,
             images,
+            liveries: Vec::new(),
             materials,
             lods,
             rig,
@@ -425,6 +431,23 @@ impl AircraftGpu {
             lights: JetLights::from_model(&bundle.lods[0]),
             flex,
         })
+    }
+
+    /// The added paints, which `AircraftInstance::livery` counts from 1.
+    pub(crate) fn liveries_mut(&mut self) -> &mut Vec<LiveryGpu> {
+        &mut self.liveries
+    }
+
+    pub(crate) fn liveries(&self) -> &[LiveryGpu] {
+        &self.liveries
+    }
+
+    fn paint(&self, inst: &AircraftInstance) -> Paint<'_> {
+        let livery = usize::from(inst.livery).checked_sub(1);
+        Paint {
+            images: &self.images,
+            livery: livery.and_then(|i| self.liveries.get(i)),
+        }
     }
 
     /// Uploads the bolt-on loadouts of a hinged model.
@@ -442,9 +465,18 @@ impl AircraftGpu {
     /// Texture VRAM used by this shared aircraft type (bytes, including mips).
     pub fn texture_bytes(&self) -> usize {
         let stores = self.stores.iter().flat_map(|s| &s.images);
-        let all = self.images.iter().chain(stores);
+        let liveries = self.liveries.iter().map(|l| &l.picture);
+        let all = self.images.iter().chain(stores).chain(liveries);
         all.map(Texture2d::size_bytes).sum()
     }
+}
+
+/// What a mesh is painted with.
+#[derive(Clone, Copy)]
+struct Paint<'a> {
+    images: &'a [Texture2d],
+    /// Replaces the material's own colour picture and roughness.
+    livery: Option<&'a LiveryGpu>,
 }
 
 pub(crate) fn upload_model_images(
@@ -1270,7 +1302,7 @@ impl AircraftPass {
                     (&mesh.vao, mesh.index_count),
                     inst_mat,
                     mat,
-                    &aircraft.images,
+                    aircraft.paint(inst),
                 )?;
                 draw_stores(gl, aircraft, inst, lod_idx, tier, pbr, potato, inst_mat)?;
                 continue;
@@ -1298,7 +1330,7 @@ impl AircraftPass {
                     (&prim.vao, prim.index_count),
                     model,
                     mat,
-                    &aircraft.images,
+                    aircraft.paint(inst),
                 )?;
             }
         }
@@ -1611,7 +1643,10 @@ fn draw_store(
         (&mesh.vao, mesh.index_count),
         model,
         mat,
-        &stores.images,
+        Paint {
+            images: &stores.images,
+            livery: None,
+        },
     )
 }
 
@@ -1624,7 +1659,7 @@ fn draw_with_material(
     (vao, index_count): (&VertexArray, usize),
     model: Mat4,
     mat: Option<&MaterialData>,
-    images: &[Texture2d],
+    Paint { images, livery }: Paint<'_>,
 ) -> Result<(), GlError> {
     let normal_mat = Mat3::from_mat4(model).inverse().transpose();
     let double_sided = mat.is_none_or(|m| m.double_sided);
@@ -1638,6 +1673,7 @@ fn draw_with_material(
     let base_tex = mat
         .and_then(|m| m.base_color_tex)
         .and_then(|i| images.get(i));
+    let base_tex = livery.map(|l| &l.picture).or(base_tex);
     let orm_tex = mat.and_then(|m| m.orm_tex).and_then(|i| images.get(i));
 
     if let Some(tex) = base_tex {
@@ -1683,7 +1719,7 @@ fn draw_with_material(
         );
         pbr.program.set_f32(
             &pbr.u_roughness_factor,
-            mat.map_or(0.55, |m| m.roughness_factor),
+            mat.map_or(0.55, |m| m.roughness_factor) * livery.map_or(1.0, |l| l.roughness),
         );
         pbr.program
             .set_f32(&pbr.u_two_sided, if double_sided { 1.0 } else { 0.0 });

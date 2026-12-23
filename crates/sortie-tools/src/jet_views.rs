@@ -1,7 +1,10 @@
 //! `jet-views`: an external aircraft model in named poses and from named
 //! sides, for judging a model by eye.
 
+use std::path::Path;
+
 use glam::{DVec3, Vec3};
+use sortie_assets::liveries::STANDARD;
 use sortie_render::aircraft::AircraftAnim;
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
@@ -166,6 +169,57 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
     };
     let mut harness = Harness::new(r.api, r.width, r.height)?;
     harness.set_aircraft(&a.aircraft);
+    harness.set_liveries(&a.liveries);
+    if a.formation {
+        return formation(a, &mut harness);
+    }
+    let scene = TestScene::AircraftChase;
+    if !a.liveries.is_empty() {
+        harness.load_for(scene, a.tier)?;
+    }
+    let standard = [STANDARD.to_owned()];
+    let liveries = match a.liveries.as_slice() {
+        [] => &standard[..],
+        some => some,
+    };
+    for id in liveries {
+        let out = if liveries.len() > 1 {
+            r.out_dir.join(id)
+        } else {
+            r.out_dir.clone()
+        };
+        let livery = harness.livery_number(id);
+        shoot(a, &mut harness, loadout, livery, &out)?;
+    }
+    Ok(())
+}
+
+/// Sixteen jets at every distance, in the chosen liveries in turn.
+fn formation(a: &JetViewsArgs, harness: &mut Harness) -> Result<(), HarnessError> {
+    let r = &a.render;
+    let scene = TestScene::AircraftFormation;
+    harness.load_for(scene, a.tier)?;
+    let mut frame = scene.frame(r.time_s, r.width, r.height);
+    for (i, jet) in frame.aircraft.iter_mut().enumerate() {
+        if let Some(id) = a.liveries.get(i % a.liveries.len().max(1)) {
+            jet.livery = harness.livery_number(id);
+        }
+    }
+    let image = harness.render_frame(scene, a.tier, &frame)?;
+    let path = r.out_dir.join("formation.png");
+    capture::write_png(&path, &image)?;
+    tracing::info!("formation -> {}", path.display());
+    Ok(())
+}
+
+fn shoot(
+    a: &JetViewsArgs,
+    harness: &mut Harness,
+    loadout: u8,
+    livery: u8,
+    out: &Path,
+) -> Result<(), HarnessError> {
+    let r = &a.render;
     let scene = TestScene::AircraftChase;
     let base = scene.frame(r.time_s, r.width, r.height);
     for (pose_name, view_name) in &a.shots {
@@ -184,6 +238,7 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
         place_camera(&mut frame, view);
         if let Some(jet) = frame.aircraft.first_mut() {
             jet.anim = anim;
+            jet.livery = livery;
             if loadout != 0 {
                 jet.anim.loadout = loadout;
                 jet.anim.missiles_fired = a.gone.min(2);
@@ -192,7 +247,7 @@ pub fn run(a: &JetViewsArgs) -> Result<(), HarnessError> {
             jet.forced_lod = Some(a.lod);
         }
         let image = harness.render_frame(scene, a.tier, &frame)?;
-        let path = r.out_dir.join(format!("{pose_name}-{view_name}.png"));
+        let path = out.join(format!("{pose_name}-{view_name}.png"));
         capture::write_png(&path, &image)?;
         tracing::info!("{} -> {}", view.name, path.display());
     }
@@ -263,7 +318,7 @@ mod tests {
 
     #[test]
     fn store_stations_are_the_hardpoints_of_the_model() {
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
             let dir = data.join("aircraft").join(id);
             let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");

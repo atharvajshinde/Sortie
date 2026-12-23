@@ -13,6 +13,7 @@ struct Fixture {
     logbook: Logbook,
     spec: AircraftSpec,
     stores: StoresSpec,
+    liveries: Liveries,
     snap: InputSnapshot,
     campaign: Option<CampaignDesc>,
     progress: Progress,
@@ -44,6 +45,7 @@ impl Fixture {
             logbook: Logbook::default(),
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
+            liveries: Liveries::load(&data.join("aircraft/f16c")).expect("liveries"),
             snap: InputSnapshot::default(),
             flight: None,
             online: OnlineView::default(),
@@ -64,6 +66,7 @@ impl Fixture {
             progress: &self.progress,
             spec: &self.spec,
             stores: &self.stores,
+            liveries: &self.liveries,
             devices: &[],
             snap: &self.snap,
             tier: QualityTier::Medium,
@@ -510,6 +513,32 @@ fn every_loadout_can_be_chosen_in_the_hangar() {
     assert_eq!(seen.len(), f.stores.loadouts.len());
     press(&mut menu, &mut f, Keycode::Left);
     assert_eq!(Some(&f.settings.loadout), seen.last());
+}
+
+#[test]
+fn every_livery_can_be_chosen_and_is_kept_for_its_jet() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open_path("hangar");
+    go_to(&mut menu, &mut f, "Livery");
+    let mut seen = vec![f.settings.livery("f16c").to_owned()];
+    assert_eq!(seen, ["standard"]);
+    loop {
+        press(&mut menu, &mut f, Keycode::Right);
+        let now = f.settings.livery("f16c").to_owned();
+        if now == "standard" {
+            break;
+        }
+        assert!(!seen.contains(&now));
+        seen.push(now);
+    }
+    assert_eq!(
+        seen,
+        ["standard", "aggressor", "display", "leader", "black"]
+    );
+    press(&mut menu, &mut f, Keycode::Left);
+    assert_eq!(f.settings.livery("f16c"), "black");
+    assert_eq!(f.settings.livery("f15c"), "standard");
 }
 
 #[test]

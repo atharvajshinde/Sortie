@@ -3,7 +3,7 @@
 use glam::Vec3;
 use sortie_assets::{AircraftExternalBundle, ModelAsset};
 use sortie_core::sky_effects::SkyEffects;
-use sortie_gl::{CubeTarget, Gl, GlError, TextureFormat, Viewport};
+use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
 use crate::aircraft::{AircraftGpu, AircraftPass};
@@ -17,6 +17,7 @@ use crate::hud;
 use crate::jet_lights::JetLightPass;
 use crate::lightning::Lightning;
 use crate::lit::{LitPass, view_projection};
+use crate::livery::{self, LiveryGpu, LiveryNumbers, LiveryPicture};
 use crate::mesh::{GpuMesh, MeshData};
 use crate::night::NightPass;
 use crate::overlay::Overlay;
@@ -260,6 +261,53 @@ impl Renderer {
     /// Forgets every kind of jet but the player's.
     pub fn drop_added_aircraft(&mut self) {
         self.fleet.truncate(1);
+    }
+
+    /// How [`LiveryPicture::new`] must store pictures for this renderer.
+    pub fn livery_format(&self) -> Option<CompressedFormat> {
+        livery::block_format(&self.gl, self.tier)
+    }
+
+    /// Uploads one more paint for the loaded kind of jet `jet`; `roughness`
+    /// multiplies the model's. Does nothing if the jet is not loaded, has the
+    /// paint already, or Potato's memory has no room for it.
+    pub fn add_livery(
+        &mut self,
+        jet: &str,
+        id: &str,
+        picture: &LiveryPicture,
+        roughness: f32,
+    ) -> Result<(), RenderError> {
+        let there: usize = self.fleet.iter().map(|a| a.liveries().len()).sum();
+        let plain = self.livery_format().is_none();
+        if self.tier == QualityTier::Potato && plain && there >= livery::MAX_PLAIN_ON_POTATO {
+            tracing::warn!("no texture memory for {jet} `{id}`; it wears the standard paint");
+            return Ok(());
+        }
+        let Some(ac) = self.fleet.iter_mut().find(|a| a.id == jet) else {
+            return Ok(());
+        };
+        if ac.liveries().iter().all(|l| l.id != id) {
+            let paint = LiveryGpu::upload(&self.gl, id, picture, roughness, self.tier)?;
+            ac.liveries_mut().push(paint);
+            self.gl.check_errors("livery upload")?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the added paints for which `wanted(jet, livery)` is false. This
+    /// changes the numbers of those that stay.
+    pub fn keep_liveries(&mut self, wanted: impl Fn(&str, &str) -> bool) {
+        for ac in &mut self.fleet {
+            let jet = ac.id.clone();
+            ac.liveries_mut().retain(|l| wanted(&jet, &l.id));
+        }
+    }
+
+    /// The numbers of the loaded paints, for `AircraftInstance::livery`.
+    pub fn livery_numbers(&self) -> LiveryNumbers {
+        let ids = |a: &AircraftGpu| a.liveries().iter().map(|l| l.id.clone()).collect();
+        LiveryNumbers(self.fleet.iter().map(|a| (a.id.clone(), ids(a))).collect())
     }
 
     /// The loaded kinds of jet, as `AircraftInstance::model` counts them.

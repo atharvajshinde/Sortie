@@ -25,8 +25,8 @@
             acmr_after: 1.169,
             overdraw_after: 1.069,
             fetch_ratio_after: 1.003,
-            file_bytes: 3811780,
-            content_hash: "0f2818b22fdba145",
+            file_bytes: 374504,
+            content_hash: "6c601f5560872673",
         ),
         (
             lod: "lod2",
@@ -37,8 +37,8 @@
             acmr_after: 1.552,
             overdraw_after: 1.069,
             fetch_ratio_after: 1.005,
-            file_bytes: 3580748,
-            content_hash: "1fcff217d0575b2b",
+            file_bytes: 143468,
+            content_hash: "69e182d5feb64795",
         ),
         (
             lod: "lod3",
@@ -49,8 +49,8 @@
             acmr_after: 2.005,
             overdraw_after: 1.164,
             fetch_ratio_after: 1.001,
-            file_bytes: 3476292,
-            content_hash: "e94af78e10b0f19a",
+            file_bytes: 39200,
+            content_hash: "fd7dc8b855d342a4",
         ),
     ],
 )

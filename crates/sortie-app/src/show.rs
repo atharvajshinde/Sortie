@@ -281,6 +281,8 @@ pub struct Stage<'a> {
     /// Stars and moon.
     pub night: NightSky,
     pub tier: QualityTier,
+    /// Number of the jets' livery in the renderer.
+    pub livery: u8,
     pub ground_m: &'a dyn Fn(f64, f64) -> f64,
 }
 
@@ -607,6 +609,7 @@ impl Show {
                 let light = stage.tier == QualityTier::Potato && p.pos_m.distance(eye) < 250.0;
                 AircraftInstance {
                     model: 0,
+                    livery: stage.livery,
                     position_rel_m: (p.pos_m - eye).as_vec3(),
                     rotation: p.rotation(),
                     anim: self.anim(k, beat),

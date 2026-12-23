@@ -51,4 +51,7 @@ for id in f16c f15c fa18c f22a f35a; do
     target/release/sortie-tools bake "$out/${id}_${tier}_master.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier"
     target/release/sortie-tools jet-views --check-lods --aircraft "$id" --tier "$tier"
   done
+
+  # The liveries are painted over the finished pictures of the exterior.
+  python3 tools/blender/liveries.py --jet "$id"
 done

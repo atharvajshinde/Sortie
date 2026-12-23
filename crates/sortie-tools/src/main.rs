@@ -26,6 +26,7 @@ mod font_bake;
 mod harness;
 mod jet_views;
 mod lod_check;
+mod pictures;
 mod sky_lapse;
 mod sky_views;
 mod terrain;
@@ -67,6 +68,13 @@ fn main() -> ExitCode {
         Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {
             Ok(_) => Ok(true),
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::from(2);
+            }
+        },
+        Command::StripFarModels(dir) => match pictures::strip_far_models(&dir) {
+            Ok(()) => Ok(true),
             Err(e) => {
                 tracing::error!("{e}");
                 return ExitCode::from(2);

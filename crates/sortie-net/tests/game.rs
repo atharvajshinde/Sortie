@@ -480,3 +480,29 @@ fn ai_pilots_fight_and_the_round_ends() {
 fn ten_minutes_with_ten_players_and_ai() {
     measure("bad wifi, long", 10, 22, LinkProfile::BAD_WIFI, 600.0);
 }
+
+#[test]
+fn everybody_sees_the_livery_that_each_pilot_chose() {
+    let mut g = Game::new(config(Mode::FreeForAll, 1), &[LinkProfile::LAN; 3]);
+    // The last one comes from a game with a livery that this one lacks.
+    for (seat, livery) in g.seats.iter_mut().zip(["black", "leader", "zebra-2030"]) {
+        seat.client.wear(livery);
+    }
+    g.weave(4.0);
+    let seen = |g: &Game, i: usize| {
+        let mut worn: Vec<String> = g.seats[i]
+            .client
+            .liveries()
+            .map(|(_, _, livery)| livery.to_owned())
+            .collect();
+        worn.sort();
+        worn
+    };
+    assert_eq!(seen(&g, 0), ["aggressor", "leader", "zebra-2030"]);
+    assert_eq!(seen(&g, 1), ["aggressor", "black", "zebra-2030"]);
+    // The numbers are those of the aircraft in the world.
+    let shown: Vec<u32> = g.seats[0].world.aircraft.iter().map(|a| a.id).collect();
+    for (id, _, _) in g.seats[0].client.liveries() {
+        assert!(shown.contains(&id), "{id} is not in {shown:?}");
+    }
+}

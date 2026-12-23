@@ -28,7 +28,8 @@ fn store_parts(spec: &StoresSpec) -> Vec<Vec<StorePart>> {
         .collect()
 }
 
-fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
+/// Which models and pictures a quality tier takes.
+pub fn aircraft_asset_tier(tier: QualityTier) -> AircraftAssetTier {
     match tier {
         QualityTier::Potato => AircraftAssetTier::Potato,
         QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,

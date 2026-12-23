@@ -60,6 +60,12 @@ under Fonts.
 
 The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font License 1.1). Only the drawn text is in the textures; the font file is not shipped. The display font in `crates/sortie-render/src/stroke_font.rs` is original.
 
+## Liveries
+
+| Asset | Local Path | Origin | Licence |
+|-------|------------|--------|---------|
+| **Aggressor, display, leader and black liveries of the three jets.** Squadrons, codes and badges are invented | `data/aircraft/{f16c,f15c,fa18c}/liveries/*.png` | Made for Sortie by `tools/blender/liveries.py`, over the jets' own pictures. Lettering in B612, listed under Fonts | `MIT OR Apache-2.0`, as Sortie |
+
 ## The Pilot's Body
 
 | Asset | Local Path | Origin | Licence |

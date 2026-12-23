@@ -106,6 +106,7 @@ fn packets_and_messages_come_back_unchanged() {
             side: Side::Red,
             aircraft: 900,
             jet: 2,
+            livery: "black".to_owned(),
             kills: 2,
             deaths: 1,
             ping_ms: 88,
@@ -143,7 +144,10 @@ fn packets_and_messages_come_back_unchanged() {
         assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     }
     for m in [
-        ClientMessage::Ready { jet: 1 },
+        ClientMessage::Ready {
+            jet: 1,
+            livery: "leader".to_owned(),
+        },
         ClientMessage::Respawn,
         ClientMessage::Chat("hi".to_owned()),
     ] {
@@ -265,4 +269,36 @@ fn a_game_survives_damaged_packets() {
     }
     assert!(client.stats().snapshots > 500, "{:?}", client.stats());
     assert!(server.stats().bad_packets > 0);
+}
+
+#[test]
+fn a_full_roster_with_every_livery_fits_one_message() {
+    let ids = ["standard", "aggressor", "display", "leader", "black"];
+    let entry = |i: usize, livery: &str| RosterEntry {
+        player: i as u8,
+        name: "Ten_letter".to_owned(),
+        side: Side::Red,
+        aircraft: 900 + i as u16,
+        jet: (i % 3) as u8,
+        livery: livery.to_owned(),
+        kills: 2,
+        deaths: 1,
+        ping_ms: 88,
+    };
+    // The most a game started from the menus can hold.
+    let list: Vec<_> = (0..28).map(|i| entry(i, ids[i % 5])).collect();
+    let sent = ServerMessage::Roster(list);
+    let bytes = sent.encode();
+    assert!(bytes.len() <= sortie_net::channel::MAX_MESSAGE);
+    assert_eq!(ServerMessage::decode(&bytes), Ok(sent));
+
+    // Made-up names do not push it over the limit; the last ones are lost.
+    let list = (0..28).map(|i| entry(i, &format!("made-up-name-{i:03}")));
+    let bytes = ServerMessage::Roster(list.collect()).encode();
+    assert!(bytes.len() <= sortie_net::channel::MAX_MESSAGE);
+    let Ok(ServerMessage::Roster(got)) = ServerMessage::decode(&bytes) else {
+        panic!("no roster");
+    };
+    assert_eq!(got[0].livery, "made-up-name-000");
+    assert_eq!(got[27].livery, "standard");
 }

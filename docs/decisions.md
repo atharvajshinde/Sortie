@@ -1200,3 +1200,33 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   past the back of the wing, and with a straight line the bend tore the wing there. The other jets keep the straight line.
 - **D-573: Every jet still fires the same cannon**, the F-16C's M61A1 with 511 rounds. The real F-22A has 480 rounds and the
   F-35A a 25 mm cannon. The hangar now says "20 mm" and no longer names the model.
+
+## Liveries (2026-12-23)
+
+Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `tools/blender/README.md`.
+
+- **D-580: The far models carry no pictures.** The game always drew LOD1 to LOD3 with the pictures of LOD0, so the copies
+  inside the 18 far files were never seen. `sortie-tools bake` leaves them out now, and `bake --strip-far` took them out of
+  the files already there: 39.3 MB. `serde_json` gets its `float_roundtrip` feature, so that rewriting a file does not
+  change the last digit of its numbers.
+- **D-581: A livery is painted over the shipped picture, not from the source model** (`tools/blender/liveries.py`). The mesh says
+  where each texel lies. Today's picture divided by the grey that the paint scripts put there leaves the panel lines,
+  wear, dirt and occlusion, and the new paint is multiplied by those. Old markings are taken off first. Parts that share
+  texels left and right get symmetric patterns and no lettering. The source models were not at hand, and this way also
+  keeps every texture coordinate. Squadrons, codes (`QX`, `ZL`, `NX`) and badges are invented. `standard` is untouched, and
+  so keeps the older F-16C's `SW` code and shield.
+- **D-582: One data file and one colour picture per tier.** `data/aircraft/<jet>/liveries.ron` lists id, name, picture and, if
+  wanted, a factor for the roughness and what the wingmen wear. `sortie-assets` reads it, so that crate now uses `ron` and
+  `serde`, which the workspace already had. Only liveries in use are on the GPU (`sortie-app/src/wardrobe.rs`). They are decoded
+  on other threads; until one is there the jet is grey, or keeps its last paint in the Hangar. Medium and Potato
+  compress the added pictures in blocks, a quarter of the memory. A Potato GPU without block compression gets at
+  most four, and further jets stay grey.
+- **D-583: Who wears what.** The player's choice is saved for each jet. Wingmen and parked jets match it, except that a
+  squadron has one `leader` and the others wear `standard`. Enemies wear `aggressor`. The airshow flies in `display`. A mission
+  can name a livery for the player (`livery` beside `loadout`) and for each AI aircraft (`livery` beside `aircraft`). An
+  unknown livery is drawn as `standard`. A film shows the liveries of its flight, because the choice is only offered
+  between flights.
+- **D-584: Online, everybody sees the livery each pilot chose.** The client sends the id when it is ready, and the
+  server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
+  pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 6; version 5 belongs to the branch with the
+  F-22A and F-35A.
