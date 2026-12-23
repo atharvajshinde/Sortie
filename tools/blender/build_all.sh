@@ -20,11 +20,11 @@ for id in f16c f15c fa18c; do
   mkdir -p "$out"
   if [[ "$id" == f16c ]]; then
     script cockpit_f16c.py --out-dir "$out" --tier both
-    script pilot_f16c.py --out-dir "$out" --tier both
-    cp "$out"/f16c_pilot_{high,potato}.glb data/aircraft/f16c/
   else
     script cockpit_twins.py --jet "$id" --out-dir "$out" --tier both
   fi
+  script pilot_f16c.py --jet "$id" --out-dir "$out" --tier both
+  cp "$out/${id}"_pilot_{high,potato}.glb "data/aircraft/$id/"
   for tier in high potato; do
     target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit --lod0 130000
   done

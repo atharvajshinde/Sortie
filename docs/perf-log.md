@@ -675,3 +675,9 @@ At most 87 draws. The cockpits alone:
 
 Game in the chase view with a server beside it: the game grew from 232 MB at 2 minutes to 244 MB at 10, in steps. The
 server stayed at 62.4 MB. Ten minutes are too short to tell whether the game's steps go on.
+
+## A body in the F-15C and F/A-18C (2026-12-23)
+
+Like in the F-16C, the pilot's body adds 34,930 triangles on High, 5,248 on Potato, and one draw. Potato's cockpits with
+body are now 27,111 triangles (F-15C) and 26,550 (F/A-18C), inside the 35,000 for a cockpit. The dogfight demo was already
+over 150,000 on Potato in these two jets, so there it goes about 5,000 further over (calculated, not measured).

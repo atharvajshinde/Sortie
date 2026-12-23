@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the player's own body for the F-16C cockpit (headless Blender 5.x).
+"""Builds the player's own body for the three cockpits (headless Blender 5.x).
 
 Torso, vest, harness, G-suit, boots, sleeves and gloves as seen from the pilot's
 own eyes. There is no head: the camera is there, and its shadow would lie on the
@@ -10,6 +10,10 @@ original and made by this script. The hands start from the MakeHuman base mesh
 Positions are in the pilot frame of `cockpit_f16c.py`: r = right, f = forward,
 u = up from the design eye point, in metres; parts are in millimetres.
 
+The F-16C has its stick on the right console; in the F-15C and F/A-18C
+(`cockpit_twins.py`) it stands between the knees. Right arm, name tag and
+kneeboard differ, the rest is the same.
+
 The model is in one pose. `crates/sortie-render/src/pilot_body.rs` bends it: it
 reads the joints from the `pilot_joint_*` empties and works out from them which
 joint moves each vertex, so node and joint names must match there.
@@ -18,7 +22,7 @@ ESTIMATED: body measurements, colours and positions of the equipment.
 
 Usage:
   blender --background --python tools/blender/pilot_f16c.py -- \
-      --out-dir assets/prepared/f16c --tier both [--preview]
+      --jet f16c --out-dir assets/prepared/f16c --tier both [--preview]
 """
 
 from __future__ import annotations
@@ -67,6 +71,33 @@ HIP = V(0.098, 0.020, -0.668)
 KNEE = V(0.172, 0.462, -0.572)
 ANKLE = V(0.142, 0.742, -0.862)
 SPINE = V(0.0, -0.040, -0.700)
+
+
+class Jet:
+    """What differs between the jets. Positions as in the cockpit scripts."""
+
+    def __init__(self, call, name, stick, thumb_up, knuckles, shoulder, elbow_to, notes):
+        self.call, self.name = call, name
+        self.stick = stick  # Foot of the stick's grip.
+        self.thumb_up, self.knuckles = thumb_up, knuckles  # Axes of the right hand.
+        self.shoulder = shoulder  # The right one.
+        self.elbow_to = elbow_to
+        self.notes = notes
+
+
+def centre_stick(call, name, fuel, aoa) -> Jet:
+    # The arm comes from the right, and the shoulder forward, to reach it.
+    # Fuel and angle of attack are those in the jet's `aircraft.ron`.
+    return Jet(call, name, V(0.0, 0.405, -0.635), V(-0.06, 0.16, 0.98), V(-0.42, 0.90, 0.02), V(0.172, -0.092, -0.268), V(0.75, -0.25, -0.75),
+               (("GEAR", "3 GREEN"), ("FUEL, FULL", fuel), ("AOA LIMIT", aoa), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED")))
+
+
+JETS = {
+    "f16c": Jet("VIPER", "F-16C", V(0.3775, 0.318, -0.545), V(-0.10, 0.20, 0.97), V(-0.14, 0.98, -0.12), SHOULDER, V(0.42, -0.25, -1.0),
+                (("GEAR DOWN", "300 KT MAX"), ("FINAL AOA", "11-13 DEG"), ("CORNER", "330-440 KT"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
+    "f15c": centre_stick("EAGLE", "F-15C", "6100 KG", "27.5 DEG"),
+    "fa18c": centre_stick("HORNET", "F/A-18C", "4930 KG", "25 DEG"),
+}
 
 
 def side_of(p, s):
@@ -341,9 +372,10 @@ def strap(points, width, mat, side, lift=3.0, n=4) -> Part:
 # The pilot
 # --------------------------------------------------------------------------
 class Pilot:
-    def __init__(self, high: bool, px: int):
+    def __init__(self, high: bool, px: int, jet: Jet):
         self.b = kit.Builder(high, {"pilot": px})
         self.high = high
+        self.jet = jet
         self.joints = {}
 
     def seg(self, a, b):
@@ -437,8 +469,8 @@ def torso(c: Pilot) -> None:
     # Name tag on the left chest.
     area = c.b.sheet.area(92, 46)
     area.rect(0, 0, 90, 44, (28, 24, 20, 255), (150, 132, 84, 255), 1.0, 4)
-    area.text(0, 9, "VIPER", 11, (196, 176, 118, 255))
-    area.text(0, -9, "F-16C", 8, (196, 176, 118, 255))
+    area.text(0, 9, c.jet.call, 11, (196, 176, 118, 255))
+    area.text(0, -9, c.jet.name, 8, (196, 176, 118, 255))
     tag = extrude(round_rect(92, 46, 4, c.seg(3, 1)), 2.0, "leather", 0.6)
     c.put("pilot_torso", tag, on_chest(-104, -352, 10.0), density=2.0, decal=lambda p, k: area.uv(p[0], p[1]) if k[2] > 0.6 else None)
 
@@ -486,8 +518,8 @@ def legs(c: Pilot) -> None:
     area = c.b.sheet.area(w, h)
     ink = (34, 36, 40, 255)
     area.rect(0, 0, w - 8, h - 8, (176, 172, 156, 255))
-    area.text(0, 72, "SORTIE  F-16C", 9, ink)
-    for k, (a, b) in enumerate((("GEAR DOWN", "300 KT MAX"), ("FINAL AOA", "11-13 DEG"), ("CORNER", "330-440 KT"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))):
+    area.text(0, 72, f"SORTIE  {c.jet.name}", 9, ink)
+    for k, (a, b) in enumerate(c.jet.notes):
         y = 52 - 19 * k
         area.text(-54, y, a, 6.4, ink, "lm")
         area.text(54, y, b, 6.4, ink, "rm")
@@ -520,13 +552,12 @@ def boot(c: Pilot, s, name, ankle) -> None:
 
 
 def arms(c: Pilot, hand: Hand) -> None:
-    stick = V(0.3775, 0.318, -0.545)
     throttle = V(-0.3795, 0.266, -0.745)
     # Hand frames: x towards the thumb, y towards the knuckles, z back of hand.
     # Right: round the upright stick with the thumb on top. Left: over the
     # throttle's bar with the thumb inboard.
     grips = {
-        "R": (stick + V(0.0, 0.007, 0.086), V(-0.10, 0.20, 0.97), V(-0.14, 0.98, -0.12)),
+        "R": (c.jet.stick + V(0.0, 0.007, 0.086), c.jet.thumb_up, c.jet.knuckles),
         "L": (throttle + V(0.012, 0.002, 0.2645), V(0.97, -0.06, 0.24), V(0.06, 0.985, 0.16)),
     }
     thumbs = {
@@ -569,8 +600,9 @@ def arms(c: Pilot, hand: Hand) -> None:
             c.put(node, part, k, density=1.5)
 
         wrist = (m @ np.append(hand.local(hand.head["wrist.L"]) * MM, 1.0))[:3]
-        shoulder = side_of(SHOULDER, s)
-        elbow = elbow_of(shoulder, wrist, V(0.42 * s, -0.25, -1.0))
+        right = name == "R"
+        shoulder = c.jet.shoulder if right else side_of(SHOULDER, s)
+        elbow = elbow_of(shoulder, wrist, c.jet.elbow_to if right else V(-0.42, -0.25, -1.0))
         for k, p in (("shoulder", shoulder), ("elbow", elbow), ("wrist", wrist)):
             c.joints[f"{k}_{name}"] = p
         c.joints[f"grip_{name}"] = at
@@ -632,8 +664,8 @@ def surroundings() -> None:
     slab(-0.50, 0.50, -0.35, 1.1, -1.05, -1.0)  # floor
 
 
-def build(high: bool, px: int, hand: Hand) -> Pilot:
-    c = Pilot(high, px)
+def build(high: bool, px: int, hand: Hand, jet: Jet) -> Pilot:
+    c = Pilot(high, px, jet)
     torso(c)
     legs(c)
     arms(c, hand)
@@ -660,6 +692,7 @@ def export(c: Pilot, maps, out: Path) -> None:
 def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--jet", choices=list(JETS), default="f16c")
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--tier", choices=["high", "potato", "both"], default="both")
     ap.add_argument("--preview", action="store_true", help="half-size textures, few samples")
@@ -670,7 +703,7 @@ def main() -> None:
         t0 = time.time()
         pa.clear_scene()
         high = tier == "high"
-        c = build(high, (2048 if high else 1024) // (2 if a.preview else 1), Hand())
+        c = build(high, (2048 if high else 1024) // (2 if a.preview else 1), Hand(), JETS[a.jet])
         density = c.b.pack()
         tris = c.b.triangles()
         print(f"[pilot] {tier}: {sum(tris.values())} triangles, texels/mm {density}, geometry {time.time() - t0:.0f} s")
@@ -679,7 +712,7 @@ def main() -> None:
         maps = cf.bake_maps(c, high, a.preview)
         for ob in [o for o in bpy.data.objects if o.name.startswith("shade")]:
             bpy.data.objects.remove(ob, do_unlink=True)
-        out = a.out_dir / f"f16c_pilot_{tier}.glb"
+        out = a.out_dir / f"{a.jet}_pilot_{tier}.glb"
         export(c, maps, out)
         s = pa.inspect_exported_glb(out)
         print(f"[pilot] {out}: {s['triangles']} tris, {s['materials']} materials, {s['file_bytes'] // 1024} KB, {time.time() - t0:.0f} s", flush=True)

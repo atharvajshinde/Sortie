@@ -661,7 +661,7 @@ Design in `docs/reference-notes/network.md`.
 - **D-326: Flights start in the cockpit**, no longer in the chase view.
 - **D-327: The pilot's head seen from outside is cut from the jet's mesh when it loads**, by distance from the helmet's
   centre, and turns with the player's head. The baked jets stay as they are.
-- **Known:** the F-15C and F/A-18C cockpits have no body.
+- **Known:** the F-15C and F/A-18C cockpits have no body. *(Fixed by D-443.)*
 
 ## Start-up
 
@@ -907,3 +907,7 @@ ban and source checks (`deny.toml`); `just` for task running.
   seconds until its seeker is on (A) or it arrives (T). The computer fires from 70% of the zone's reach. Mass, size and
   warhead are published; motor, drag and seeker figures are estimates. New missions: Radar missiles (training) and Long
   range (two against two, also in the campaign). Online, every jet still carries only two AIM-9s.
+- **D-443: The F-15C and F/A-18C have a pilot's body too**, from the same script as the F-16C's, which takes `--jet`. The
+  right hand holds the centre stick, and the right shoulder comes 4 cm forward to reach it (an estimate). Name tag and
+  kneeboard name the jet; its fuel and angle of attack are those in `aircraft.ron`. The F-16C's body stays as it was.
+  Each costs 34,930 triangles on High and 5,248 on Potato, and one draw.

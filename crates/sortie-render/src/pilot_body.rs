@@ -451,4 +451,45 @@ mod tests {
         assert!(torso(0.2) < 1e-3 && torso(0.7) > 0.999);
         assert_eq!(s.joints("pilot_foot_R", Vec3::ZERO).0, Bone::FootR);
     }
+
+    /// Every jet has a body on both asset tiers, made for its own cockpit: the
+    /// right hand is on the stick and stays there with the arm in one piece.
+    #[test]
+    fn every_jet_has_a_body_that_holds_its_stick() {
+        use sortie_assets::{AircraftAssetTier, load_cockpit, load_pilot};
+        // Farthest a centre stick leans in `cockpit.rs`.
+        const LEAN_RAD: f32 = 0.15;
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        for id in ["f16c", "f15c", "fa18c"] {
+            for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
+                let dir = data.join(id);
+                let body = load_pilot(&dir, id, tier).expect("loads").expect(id);
+                let s = Skeleton::from_model(&body).expect("all joints");
+                let cockpit = load_cockpit(&dir, id, tier).expect("cockpit");
+                let stick = cockpit.find_node("stick").expect("stick");
+                let pivot = cockpit.rest_world_matrix(stick).w_axis.truncate();
+                let arm = s.arms[1];
+                let off = arm.grip - pivot;
+                assert!(off.x.abs() < 0.01, "{id}: hand {off} from the stick");
+                assert!((0.05..0.35).contains(&off.y), "{id}: hand {off}");
+                assert!(off.z.abs() < 0.02, "{id}: hand {off}");
+                if off.y < 0.2 {
+                    continue; // The side stick hardly moves.
+                }
+                for (pitch, roll) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                    let turn = Quat::from_rotation_x(pitch * LEAN_RAD)
+                        * Quat::from_rotation_z(roll * LEAN_RAD);
+                    let mut c = at_rest();
+                    c.stick = about(pivot, turn, pivot);
+                    let m = s.pose(&PilotPose::default(), &c);
+                    let by = |b: Bone, p: Vec3| m[b as usize].transform_point3(p);
+                    let wrist = by(Bone::ForeR, arm.wrist).distance(by(Bone::HandR, arm.wrist));
+                    let slip =
+                        by(Bone::UpperR, arm.shoulder).distance(by(Bone::Chest, arm.shoulder));
+                    assert!(wrist < 1e-3, "{id}: wrist apart by {wrist} m");
+                    assert!(slip < 0.05, "{id}: shoulder pulled out by {slip} m");
+                }
+            }
+        }
+    }
 }

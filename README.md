@@ -35,7 +35,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Moving exhaust nozzles on the F-15C and F/A-18C, and a pilot's body in their cockpits |
+| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Moving exhaust nozzles on the F-15C and F/A-18C |
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online |
 | **Combat** against AI in all three jets: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **17 missions**: seven training flights and ten fights over two maps, plus free flight | Spoken radio calls |
@@ -241,7 +241,7 @@ cargo run --release -p sortie-net --bin sortie-server
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
 
-In the F-16C you sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
+You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
 
 The jet flies to the circle you move with the mouse. While you look around, the keys fly it. **Settings > Pilot** has

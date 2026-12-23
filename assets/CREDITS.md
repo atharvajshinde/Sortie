@@ -40,7 +40,7 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 
 | Asset | Local Path | Origin | Licence |
 |-------|------------|--------|---------|
-| **Pilot's body for the F-16C** (clothes, equipment, textures) | `data/aircraft/f16c/f16c_pilot_*.glb` | Made for Sortie by `tools/blender/pilot_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
+| **Pilot's bodies for the three jets** (clothes, equipment, textures) | `data/aircraft/{f16c,f15c,fa18c}/*_pilot_*.glb` | Made for Sortie by `tools/blender/pilot_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
 | **Hands**, posed and given gloves by that script | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton and weights | CC0 1.0 |
 
 ## Fonts (M5)
