@@ -1196,6 +1196,12 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "Streaks the ground at speed; your jet stays sharp. Medium and High quality only.",
         ),
         choice(
+            "Air effects",
+            s.air_effects.label(),
+            Act::Set(Field::AirEffects),
+            "Vapour, booms and wind. Realistic follows the moisture of the air and the speed of sound.",
+        ),
+        choice(
             "Fullscreen",
             on_off(s.fullscreen),
             Act::Set(Field::Fullscreen),

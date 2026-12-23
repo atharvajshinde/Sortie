@@ -168,6 +168,21 @@ pub struct HudSteerpoint {
     pub label: SteerName,
 }
 
+/// The way to the place a mission sends the player to. Drawn over the whole
+/// picture, so it can be found when it is outside the HUD glass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudGuide {
+    /// Normalized screen `(u, v)`. Behind the camera it still lies on the side
+    /// to turn to.
+    pub uv: [f32; 2],
+    /// Whether the place is in front of the camera.
+    pub in_front: bool,
+    /// Level distance in metres, as on the objective card.
+    pub distance_m: f32,
+    /// Name of the place.
+    pub label: SteerName,
+}
+
 /// Seeker and launch zone of the selected missile.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct HudMissileCue {
@@ -288,6 +303,8 @@ pub struct HudState {
     pub target: Option<HudTargetCue>,
     /// Navigation steerpoint cue (`None` if none active).
     pub steerpoint: Option<HudSteerpoint>,
+    /// The way to the mission's current place (`None` if it has none).
+    pub guide: Option<HudGuide>,
     /// Seeker and launch zone of the selected missile.
     pub missile: HudMissileCue,
     /// Where the gun points in views from outside, normalized screen `(u, v)`.
@@ -388,6 +405,7 @@ impl Default for HudState {
             flares: 30,
             target: None,
             steerpoint: None,
+            guide: None,
             missile: HudMissileCue::default(),
             gun_cross_uv: None,
             funnel: [None; FUNNEL_POINTS],
@@ -406,6 +424,8 @@ const HUD_GREEN: Rgba8 = Rgba8([92, 255, 132, 240]);
 /// Mouse steering marks: white, because they are not part of the jet's HUD.
 const STEER_MARK: Rgba8 = Rgba8([255, 255, 255, 230]);
 const STEER_SHADE: Rgba8 = Rgba8([16, 22, 30, 110]);
+/// The mission's marker: yellow, to stand apart from the HUD and the aim circle.
+const GUIDE_MARK: Rgba8 = Rgba8([255, 214, 64, 250]);
 const HUD_DIM: Rgba8 = Rgba8([78, 220, 112, 185]);
 const HUD_AB: Rgba8 = Rgba8([255, 176, 64, 245]);
 const HUD_WARN: Rgba8 = Rgba8([255, 84, 64, 250]);
@@ -1278,6 +1298,67 @@ pub fn draw_steering(overlay: &mut Overlay, width: u32, height: u32, h: &HudStat
     overlay.set_opacity(1.0);
 }
 
+/// The marker gives way to a locked target, which matters more.
+fn guide_shown(h: &HudState) -> bool {
+    h.guide.is_some() && h.show_symbology && h.target.is_none() && !h.crashed
+}
+
+/// Where the marker goes, and the way its arrow points when the place itself
+/// is outside the part of the picture that is free of cards.
+fn place_guide(g: &HudGuide, w: f32, ht: f32) -> ([f32; 2], Option<[f32; 2]>) {
+    let (cx, cy) = (0.5 * w, 0.5 * ht);
+    let (half_w, half_h) = (0.42 * w, 0.31 * ht);
+    let (dx, dy) = (g.uv[0] * w - cx, g.uv[1] * ht - cy);
+    let far = (dx.abs() / half_w).max(dy.abs() / half_h);
+    if g.in_front && far <= 1.0 {
+        return ([cx + dx, cy + dy], None);
+    }
+    let (x, y) = if g.in_front {
+        (dx / far, dy / far)
+    } else {
+        // Behind, only the side to turn to matters.
+        let slope = dy / dx.abs().max(1.0);
+        (half_w.copysign(dx), (slope * half_w).clamp(-half_h, half_h))
+    };
+    let len = x.hypot(y).max(1.0);
+    ([cx + x, cy + y], Some([x / len, y / len]))
+}
+
+/// Draws the mission's marker over any view: a diamond on the place, or an
+/// arrow at the side to turn to, with its name and distance.
+pub fn draw_guide(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    let Some(g) = h.guide.filter(|_| guide_shown(h)) else {
+        return;
+    };
+    let (w, ht) = (width as f32, height as f32);
+    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let ([x, y], arrow) = place_guide(&g, w, ht);
+    let line = (2.2 * s).max(1.5);
+    overlay.set_opacity(h.brightness);
+    if let Some([ax, ay]) = arrow {
+        let head = |r: f32| {
+            let (bx, by) = (x - ax * r * 0.7, y - ay * r * 0.7);
+            [
+                [x + ax * r, y + ay * r],
+                [bx - ay * r * 0.8, by + ax * r * 0.8],
+                [bx + ay * r * 0.8, by - ax * r * 0.8],
+            ]
+        };
+        overlay.triangle(head(17.0 * s), STEER_SHADE);
+        overlay.triangle(head(13.0 * s), GUIDE_MARK);
+    } else {
+        let r = 12.0 * s;
+        let points = [[x, y - r], [x + r, y], [x, y + r], [x - r, y], [x, y - r]];
+        overlay.polyline(&points, line + 2.0 * s, STEER_SHADE);
+        overlay.polyline(&points, line, GUIDE_MARK);
+    }
+    let (distance, unit) = h.units.distance(g.distance_m);
+    let text = format!("{} {distance:.1} {unit}", g.label.as_str());
+    let size = (14.0 * s).round();
+    hud_text_centre(overlay, x, y + 19.0 * s, size, GUIDE_MARK, &text);
+    overlay.set_opacity(1.0);
+}
+
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {
     overlay.circle(x, y, r, 2.0, HUD_GREEN);
     overlay.line(x - r - wing, y, x - r, y, 2.0, HUD_GREEN);
@@ -1384,7 +1465,9 @@ fn draw_mode_symbology(
 
     match h.mode {
         HudMode::Nav => {
-            if let Some(sp) = &h.steerpoint
+            // The mission's own marker is already there.
+            if !guide_shown(h)
+                && let Some(sp) = &h.steerpoint
                 && let Some([u, v]) = sp.screen_uv
             {
                 let sx = u * w;
@@ -1632,6 +1715,60 @@ mod tests {
         assert_eq!(run(false, true).last(), Some(&HudMode::Bomb));
         assert_eq!(run(true, false).last(), Some(&HudMode::Aim120));
         assert_eq!(run(true, true).len(), 5);
+    }
+
+    #[test]
+    fn the_guide_marks_the_place_or_points_to_it() {
+        let place = |uv, in_front| {
+            let g = HudGuide {
+                uv,
+                in_front,
+                distance_m: 5_000.0,
+                label: SteerName::new("GATE"),
+            };
+            place_guide(&g, 1280.0, 720.0)
+        };
+        // Far outside the cockpit's HUD glass, but in the picture.
+        assert_eq!(place([0.75, 0.5], true), ([960.0, 360.0], None));
+        for (uv, in_front, right) in [
+            ([3.0, 0.4], true, true),
+            ([-2.0, 0.9], true, false),
+            ([0.6, 0.5], false, true),
+            ([0.4, 0.5], false, false),
+            ([0.5, 0.5], false, true),
+            ([0.501, 9.0], false, true),
+        ] {
+            let ([x, y], arrow) = place(uv, in_front);
+            let [ax, _] = arrow.expect("an arrow");
+            assert_eq!((x > 640.0, ax > 0.0), (right, right), "{uv:?}");
+            assert!((100.0..=1180.0).contains(&x), "{uv:?}: {x}");
+            assert!((130.0..=590.0).contains(&y), "{uv:?}: {y}");
+        }
+    }
+
+    #[test]
+    fn the_guide_gives_way_to_a_locked_target() {
+        let mut h = HudState::default();
+        assert!(!guide_shown(&h));
+        h.guide = Some(HudGuide {
+            uv: [0.5; 2],
+            in_front: true,
+            distance_m: 1.0,
+            label: SteerName::new("GATE"),
+        });
+        assert!(guide_shown(&h));
+        h.target = Some(HudTargetCue {
+            screen_u: 0.5,
+            screen_v: 0.5,
+            in_front: true,
+            range_m: 1.0,
+            closure_mps: 0.0,
+            off_boresight_deg: 0.0,
+            gun_pipper_uv: None,
+            gun_hits: false,
+            friendly: false,
+        });
+        assert!(!guide_shown(&h));
     }
 
     #[test]

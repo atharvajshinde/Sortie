@@ -212,6 +212,11 @@ pub struct AircraftState {
     pub tailhook_deploy: f64,
     /// Latest normal load factor `nz` in G (`+1.0` = level 1 G flight).
     pub nz_g: f64,
+    /// Latest acceleration without gravity at the CG, body FRD m/s²: what the
+    /// crew feels.
+    pub specific_force_mps2: DVec3,
+    /// Latest angular acceleration, body FRD rad/s².
+    pub angular_accel_rad_s2: DVec3,
     /// Latest angle of attack in radians.
     pub alpha_rad: f64,
     /// Latest sideslip angle in radians.
@@ -264,6 +269,8 @@ impl AircraftState {
             canopy_open: 0.0,
             tailhook_deploy: 0.0,
             nz_g: 1.0,
+            specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
+            angular_accel_rad_s2: DVec3::ZERO,
             alpha_rad: 0.0,
             beta_rad: 0.0,
             mach: atmo.mach(tas_mps),
@@ -316,6 +323,8 @@ impl AircraftState {
             canopy_open: 0.0,
             tailhook_deploy: 0.0,
             nz_g: 1.0,
+            specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
+            angular_accel_rad_s2: DVec3::ZERO,
             alpha_rad: 0.0,
             beta_rad: 0.0,
             mach: 0.0,
@@ -547,6 +556,7 @@ pub fn step_aircraft<F>(
         aero_out.force_body_n + thrust_body + gear_out.force_body_n + stores_drag_body;
     // Normal load factor nz: upward specific force along body -Z, in multiples of g.
     state.nz_g = -force_nongrav_body.z / (mass * GRAVITY_MPS2);
+    state.specific_force_mps2 = force_nongrav_body / mass;
 
     // Linear acceleration in NED (semi-implicit Euler: velocity first, then position).
     let acc_ned = (state.att * force_nongrav_body) / mass + DVec3::new(0.0, 0.0, GRAVITY_MPS2);
@@ -574,6 +584,7 @@ pub fn step_aircraft<F>(
         m.y / i_diag.y,
         (i_diag.x * m.z + ixz * m.x) / det,
     );
+    state.angular_accel_rad_s2 = omega_dot;
     state.omega_body_rad_s += omega_dot * dt_s;
     // Guard against numerical runaway only on catastrophic crash impact.
     let max_rate = 12.0;

@@ -17,8 +17,8 @@ use sortie_render::avionics::{
 };
 use sortie_render::camera::direction;
 use sortie_render::hud::{
-    FUNNEL_POINTS, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMissileCue, HudMode,
-    HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
+    FUNNEL_POINTS, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudGuide, HudMissileCue,
+    HudMode, HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
 };
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -30,28 +30,33 @@ use sortie_sim::ai::{AiPilot, AiSituation};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::airframe::Airframe;
 use sortie_sim::animation::AircraftAnimationState;
+use sortie_sim::atmosphere::AtmosphereSample;
 use sortie_sim::bombs::predict_impact;
-use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
+use sortie_sim::combat::{CombatAircraft, CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
 use sortie_sim::gear::Pavement;
 use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
+use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
 
+use crate::airflow::{Airflow, Viewer};
+use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::drawn::Blend;
-use crate::effects_sim::CombatEffects;
+use crate::effects_sim::{CombatEffects, Surface};
 use crate::film::{Film, Projector, Tick};
 use crate::input::apply_flight_axes;
-use crate::pilot::body::Body;
+use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
 use crate::steering::Steering;
+use crate::tremor::{Forces, Heard, Tremor};
 
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
@@ -77,8 +82,23 @@ pub struct FlightSession {
     pub locked_target_id: Option<u32>,
     /// Show bottom-right controls legend.
     pub show_help: bool,
-    /// Visual smoke/contrail/fire/explosion particle trails.
+    /// Visual smoke/dust/fire/explosion particle trails.
     pub effects: CombatEffects,
+    /// Vapour, contrails and dust in the air.
+    pub air: Airflow,
+    ears: Ears,
+    /// Shaking of the view with the jet, and what of it is heard.
+    tremor: Tremor,
+    shaking: Heard,
+    /// Loudness of a sonic boom in this frame, `0..=1`.
+    boom: f32,
+    /// The player's jet flies ahead of its own sound towards the camera.
+    outruns_sound: bool,
+    /// How much the air tears at the jet, `0..=1`, for the sound of it.
+    rush: f32,
+    /// Loss of the engine's loudness on the way to the camera, and change of
+    /// its pitch.
+    engine_way: (f32, f32),
     /// Most recent seeker audio tone (for audio engine).
     pub seeker_tone: SeekerTone,
     /// Accumulated player combat events from the latest render frame.
@@ -198,6 +218,14 @@ impl FlightSession {
             // Hidden at start: a small hint in the corner says H shows it.
             show_help: false,
             effects: CombatEffects::new(),
+            air: Airflow::default().over(climate(terrain)),
+            ears: Ears::default(),
+            tremor: Tremor::default(),
+            shaking: Heard::default(),
+            boom: 0.0,
+            outruns_sound: false,
+            rush: 0.0,
+            engine_way: (0.0, 0.0),
             seeker_tone: SeekerTone::Silent,
             frame_events: CombatTickEvents::default(),
             mission: None,
@@ -574,6 +602,8 @@ impl FlightSession {
         self.hud_mode = HudMode::Nav;
         self.master_arm = true;
         self.effects.clear();
+        self.air.clear();
+        self.ears.clear();
         self.mission_eval_accum_s = 0.0;
         let _ = rt.evaluate(&mut self.world)?;
         self.mission = Some(rt);
@@ -623,6 +653,8 @@ impl FlightSession {
         };
         self.locked_target_id = None;
         self.effects.clear();
+        self.air.clear();
+        self.ears.clear();
         self.gun_trace.clear();
         self.last_climb_mps = None;
         self.snap_camera();
@@ -683,6 +715,16 @@ impl FlightSession {
             trigger_explosion: !self.frame_events.explosions.is_empty(),
             trigger_release: self.frame_events.player_bomb_dropped,
             trigger_hit: self.player_hit_something(),
+            sonic_boom: self.boom,
+            engine_unheard: self.outruns_sound,
+            rush: self.rush,
+            wheels: self.shaking.wheels,
+            soft_ground: st.gear.soft_ground,
+            slab_joint: self.shaking.joint,
+            touchdown: self.shaking.touchdown,
+            engine_faded: self.engine_way.0,
+            engine_shift: self.engine_way.1,
+            boom_far: self.air.realistic && self.boom < FAR_BOOM,
         }
     }
 
@@ -693,6 +735,25 @@ impl FlightSession {
         self.server_hit
             || !ev.target_hits.is_empty()
             || ev.gun_hits.iter().any(|h| h.shooter_id == me)
+    }
+
+    /// Puts the player's jet at this Mach number and height above the ground,
+    /// with full power.
+    pub fn start_at(&mut self, mach: f64, agl_m: f64, terrain: &Terrain) {
+        let st = &mut self.world.player_mut().state;
+        let at = st.render_pos_m();
+        let altitude_m = terrain.height_at(at.x, at.z) + agl_m;
+        let sound_mps = AtmosphereSample::at_altitude(altitude_m).speed_of_sound_mps;
+        st.pos_ned_m.z = -altitude_m;
+        st.vel_ned_mps = st.vel_ned_mps.normalize_or(DVec3::X) * (mach * sound_mps);
+        st.mach = mach;
+        self.inputs.throttle = 1.0;
+        self.effects.clear();
+        self.air.clear();
+        self.ears.clear();
+        // Inputs alone no longer tell this flight.
+        self.film = None;
+        self.snap_camera();
     }
 
     /// Resets the session to the map's airborne start.
@@ -710,6 +771,8 @@ impl FlightSession {
         };
         self.locked_target_id = None;
         self.effects.clear();
+        self.air.clear();
+        self.ears.clear();
         self.snap_camera();
     }
 
@@ -728,6 +791,8 @@ impl FlightSession {
         };
         self.locked_target_id = None;
         self.effects.clear();
+        self.air.clear();
+        self.ears.clear();
         self.snap_camera();
     }
 
@@ -909,12 +974,39 @@ impl FlightSession {
         if self.projector.is_none() {
             self.sync_stores();
         }
-        let wet = |p: DVec3| cover_at(terrain, p.x, p.z) == Some(LandUse::Water);
+        let surface = |p: DVec3| {
+            if self.pavements.iter().any(|a| a.covers(p.x, p.z)) {
+                return Surface::Firm;
+            }
+            match cover_at(terrain, p.x, p.z) {
+                Some(LandUse::Water) => Surface::Water,
+                Some(
+                    LandUse::Pasture
+                    | LandUse::Meadow
+                    | LandUse::RootCrop
+                    | LandUse::Hedgerow
+                    | LandUse::Deciduous
+                    | LandUse::Conifer
+                    | LandUse::Orchard
+                    | LandUse::Village,
+                ) => Surface::Firm,
+                _ => Surface::Loose,
+            }
+        };
         self.effects.update(
             &self.world,
             &self.frame_events,
-            &wet,
-            self.blend(),
+            &ground,
+            &surface,
+            Blend::from_remainder(self.accumulator_s),
+            clamped_dt as f32,
+        );
+        let own_at = self.world.player().state.pos_ned_m;
+        let wind = frames::ned_to_render_vec(self.world.known_wind(own_at, &ground));
+        self.air.update(
+            &self.world,
+            Blend::from_remainder(self.accumulator_s),
+            wind,
             clamped_dt as f32,
         );
         for ac in &self.world.aircraft {
@@ -1126,12 +1218,6 @@ impl FlightSession {
         self.note = self.note.map(|(n, s)| (n, s - dt_s)).filter(|n| n.1 > 0.0);
         self.camera.react(p_state.tas_mps, dt_s);
         let firing = self.pending_fire_gun && self.master_arm;
-        self.body.step(
-            p_state.nz_g as f32,
-            firing,
-            self.inputs.gear_down,
-            dt_s as f32,
-        );
         // Outside views too: they show the pilot's head turning.
         let own = Own {
             state: &p_state,
@@ -1157,9 +1243,26 @@ impl FlightSession {
             .steering
             .view_to()
             .map(|v| frames::ned_to_render_vec(v).as_vec3());
-        self.camera
-            .look(&sight, &scan::motion(&p_state, touchdown_mps), dt_s);
-        let pose = self.camera.evaluate(
+        let motion = scan::motion(&p_state, self.eye_point_local, touchdown_mps);
+        self.camera.look(&sight, &motion, dt_s);
+        self.body.step(
+            &Held {
+                pitch: self.inputs.pitch as f32,
+                roll: self.inputs.roll as f32,
+                yaw: self.inputs.yaw as f32,
+                throttle: self.inputs.throttle as f32,
+                trigger: firing,
+                gear_down: self.inputs.gear_down,
+            },
+            &Push {
+                motion,
+                wheels: self.shaking.wheels,
+                joint: self.shaking.joint,
+                look_turn_rad: self.camera.head.torso_yaw_rad(),
+            },
+            dt_s as f32,
+        );
+        let mut pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,
             jet_rot,
@@ -1168,6 +1271,77 @@ impl FlightSession {
             &ground,
             dt_s,
         );
+        let shakes = motion.buffet;
+        let pull = ((p_state.nz_g.abs() - 3.0) / 6.0).clamp(0.0, 1.0) as f32;
+        self.rush = shakes.max(0.8 * pull);
+
+        // The chase camera flies along, the others are passed by.
+        let (ear_m, rides) = match self.camera.mode {
+            CameraMode::FreeFly => (free_cam.pos_m, false),
+            CameraMode::Flyby => (pose.pos_m, false),
+            CameraMode::Cockpit | CameraMode::Padlock | CameraMode::Chase => (pose.pos_m, true),
+        };
+        // Whoever flies along never hears their own boom: the cone stays behind.
+        let realistic = self.air.realistic;
+        let mute = |a: &CombatAircraft| realistic && rides && a.is_player;
+        let jets = self
+            .world
+            .aircraft
+            .iter()
+            .filter(|a| a.is_alive() && !mute(a));
+        let noisy = jets.map(|a| Noisy {
+            id: a.id,
+            pos_m: a.state.render_pos_m(),
+            vel_mps: frames::ned_to_render_vec(a.state.vel_ned_mps),
+            mach: a.state.mach,
+            ridden: a.is_player && rides,
+        });
+        self.boom = self.ears.listen(ear_m, noisy, dt_s);
+        self.outruns_sound = !rides && p_state.mach > 1.0 && self.ears.outrun_by(player.id);
+        self.engine_way = (0.0, 0.0);
+        if realistic && !rides {
+            let sound_mps = AtmosphereSample::at_altitude(p_state.altitude_m()).speed_of_sound_mps;
+            if let Some(a) = arrival(ear_m, jet_pos, jet_vel_render, sound_mps) {
+                let loud = (ENGINE_NEAR_M / a.distance_m.max(ENGINE_NEAR_M)).powf(0.8);
+                self.engine_way = ((1.0 - loud) as f32, (a.pitch - 1.0) as f32);
+            }
+        }
+        if self.boom > 0.0 {
+            tracing::debug!("sonic boom, loudness {:.2}", self.boom);
+            // The pilot feels little of it.
+            let felt = if self.camera.mode.is_cockpit() {
+                0.35
+            } else {
+                1.0
+            };
+            self.camera.strike(self.boom * felt);
+        }
+        self.camera.tremble(&mut pose, dt_s);
+        let rolls = p_state.gear.weight_on_wheels && !p_state.gear.crashed && player.is_alive();
+        let over_ground = p_state.vel_ned_mps.truncate().length() as f32;
+        self.shaking = self.tremor.step(
+            self.time_s,
+            &Forces {
+                rolling_mps: rolls.then_some(over_ground),
+                soft_ground: p_state.gear.soft_ground,
+                touchdown_mps: touchdown_mps as f32,
+                afterburner: p_state.engine.afterburner as f32,
+                rush: self.rush,
+                cas_mps: p_state.cas_mps as f32,
+            },
+        );
+        if rides {
+            self.tremor.shake(&mut pose, self.camera.reaction);
+        } else {
+            // Heard from afar, only the engine carries.
+            self.shaking = Heard::default();
+        }
+        let wind = frames::ned_to_render_vec(self.world.known_wind(p_state.pos_ned_m, &ground));
+        let airspeed_mps = if rides {
+            (jet_vel_render - wind).as_vec3()
+        } else {
+            Vec3::ZERO
+        };
 
         let mission_wp = self.mission.as_ref().and_then(|rt| {
             let idx = rt.latest.active_waypoint?;
@@ -1190,6 +1364,20 @@ impl FlightSession {
                 .map(|(u, v, _)| [u, v]),
                 bearing_deg: bearing,
                 distance_m: dist,
+                label: SteerName::new(&wp.label),
+            })
+        });
+
+        let guide = self.mission.as_ref().and_then(|rt| {
+            let wp = rt.desc.waypoints.get(rt.latest.active_waypoint?)?;
+            let at = DVec3::new(wp.render_x_m, wp.altitude_m, wp.render_z_m);
+            let (u, v, in_front) =
+                project_world_to_uv(&pose.basis, pose.pos_m, pose.vertical_fov_rad, aspect, at)?;
+            let rel = at - jet_pos;
+            Some(HudGuide {
+                uv: [u, v],
+                in_front,
+                distance_m: rel.x.hypot(rel.z) as f32,
                 label: SteerName::new(&wp.label),
             })
         });
@@ -1416,6 +1604,7 @@ impl FlightSession {
             flares: player.flares_left,
             target: hud_target,
             steerpoint,
+            guide,
             missile: missile_cue,
             gun_cross_uv: (!self.camera.mode.is_cockpit())
                 .then(|| {
@@ -1575,15 +1764,31 @@ impl FlightSession {
             sc.effects = self
                 .effects
                 .build_effect_scene(&self.world, blend, sc.camera_pos_m);
+            let eye = Viewer {
+                pos_m: sc.camera_pos_m,
+                forward: Vec3::from(sc.view.camera.forward),
+                airspeed_mps,
+                sun_dir: Vec3::from(sun_dir),
+            };
+            self.air
+                .build(&self.world, blend, &p_state, &eye, &mut sc.effects.vapor);
             sc.ordnance = ordnance(sc.camera_pos_m);
             sc.hud = Some(hud);
             sc.time_s = self.time_s;
             return sc;
         }
 
-        let effects = self
+        let mut effects = self
             .effects
             .build_effect_scene(&self.world, blend, pose.pos_m);
+        let eye = Viewer {
+            pos_m: pose.pos_m,
+            forward: Vec3::from(pose.basis.forward),
+            airspeed_mps,
+            sun_dir: Vec3::from(sun_dir),
+        };
+        self.air
+            .build(&self.world, blend, &p_state, &eye, &mut effects.vapor);
         if pose.draw_cockpit {
             Scene {
                 view: SkyView {
@@ -1607,19 +1812,20 @@ impl FlightSession {
                         0.0
                     },
                     controls: CockpitControls {
-                        stick_pitch: self.inputs.pitch as f32,
-                        stick_roll: self.inputs.roll as f32,
-                        yaw: self.inputs.yaw as f32,
-                        throttle: self.inputs.throttle as f32,
+                        stick_pitch: self.body.stick().x,
+                        stick_roll: self.body.stick().y,
+                        yaw: self.body.stick().z,
+                        throttle: self.body.throttle(),
                         canopy_open: anim.canopy_open,
                         gear_lever_down: self.body.lever_down(),
                     },
                     hud,
                     avionics,
-                    pilot: self.show_body.then(|| {
-                        let head = &self.camera.head;
-                        self.body.pose(head.torso_yaw_rad(), head.body_push_m())
-                    }),
+                    // A steady camera would look into the collar of a body
+                    // that swings far, so it swings less with it.
+                    pilot: self
+                        .show_body
+                        .then(|| self.body.pose(0.4 + 0.6 * self.camera.head.feel.shake)),
                 }),
                 hud: None,
                 effects,
@@ -1651,6 +1857,26 @@ impl FlightSession {
                 time_s: self.time_s,
             }
         }
+    }
+}
+
+/// A boom quieter than this has come far enough to lose its edges.
+const FAR_BOOM: f32 = 0.35;
+/// Within this distance the engine is at its loudest, metres.
+const ENGINE_NEAR_M: f64 = 45.0;
+
+/// Moisture over a map: dry in the high desert, damp in the lowlands. All
+/// figures are estimates; the cloud bases are where the renderer has them.
+fn climate(terrain: &Terrain) -> Climate {
+    let start = terrain.desc.free_flight;
+    let (surface_humidity, cloud_base_m) = match terrain.desc.sky {
+        SkyPreset::HighDesert => (0.32, 4_790.0),
+        SkyPreset::Temperate => (0.72, 3_500.0),
+    };
+    Climate {
+        surface_humidity,
+        ground_m: terrain.height_at(start.x_m, start.z_m),
+        cloud_base_m,
     }
 }
 
@@ -1861,6 +2087,76 @@ mod tests {
             g.step(Some(DVec3::X * 9000.0), 1.0 / 60.0);
         }
         assert!(g.yaw_rad.abs() < 0.01);
+    }
+
+    /// Flies `hold` for `s` seconds at 60 fps and gives the pilot's poses.
+    fn ride(
+        s: &mut FlightSession,
+        terrain: &Terrain,
+        seconds: f64,
+        hold: ControlInputs,
+    ) -> Vec<sortie_render::pilot_body::PilotPose> {
+        let dt = 1.0 / 60.0;
+        (0..(seconds / dt) as u32)
+            .map(|_| {
+                s.inputs = hold;
+                s.step_sim(terrain, dt, None);
+                s.build_scene(terrain, &FreeCamera::default_start(), 640, 360, dt);
+                s.body.pose(1.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_pilots_body_feels_the_jet_and_sits_still_when_it_does() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let jet = data.join("aircraft/f16c");
+        let start = |on_runway| {
+            FlightSession::new(
+                AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+                StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+                0,
+                &terrain,
+                Vec3::new(0.0, 0.9, 4.4),
+                on_runway,
+                CameraMode::Cockpit,
+            )
+        };
+        let widest = |all: &[sortie_render::pilot_body::PilotPose]| {
+            all.iter().map(|p| p.tilt_rad.abs()).fold(0.0, f32::max)
+        };
+        let mut s = start(false);
+        let level = s.inputs;
+        let calm = ride(&mut s, &terrain, 4.0, level);
+        let roll = ControlInputs { roll: 1.0, ..level };
+        let rolling = ride(&mut s, &terrain, 0.6, roll);
+        let after = ride(&mut s, &terrain, 1.5, level);
+        let pull = ControlInputs {
+            pitch: 1.0,
+            ..level
+        };
+        let pulling = ride(&mut s, &terrain, 1.5, pull);
+        assert!(widest(&calm[120..]) < 0.02, "{}", widest(&calm[120..]));
+        assert!(widest(&rolling) > 0.03, "{}", widest(&rolling));
+        // Rolling right carries the seat to the right: the body stays left.
+        let first = rolling.iter().find(|p| p.tilt_rad.abs() > 0.02);
+        assert!(first.is_some_and(|p| p.tilt_rad < 0.0));
+        assert!(after.iter().any(|p| p.tilt_rad > 0.02));
+        let low = pulling.iter().map(|p| p.push_m.y).fold(0.0, f32::min);
+        assert!((-0.05..-0.015).contains(&low), "{low}");
+        for w in [calm, rolling, after, pulling].concat().windows(2) {
+            assert!((w[1].tilt_rad - w[0].tilt_rad).abs() < 0.025, "{w:?}");
+            assert!(w[1].push_m.distance(w[0].push_m) < 0.012, "{w:?}");
+        }
+
+        let mut s = start(true);
+        let parked = s.inputs;
+        let sitting = ride(&mut s, &terrain, 5.0, parked);
+        for w in sitting[180..].windows(2) {
+            assert!((w[1].tilt_rad - w[0].tilt_rad).abs() < 5e-4, "{w:?}");
+            assert!(w[1].push_m.distance(w[0].push_m) < 5e-4, "{w:?}");
+        }
     }
 
     /// Largest difference between how far the jet moves in a frame and

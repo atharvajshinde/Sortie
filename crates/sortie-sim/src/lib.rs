@@ -31,6 +31,7 @@ pub mod gear;
 pub mod ground;
 pub mod gun;
 pub mod missile;
+pub mod moisture;
 pub mod propulsion;
 pub mod radar_missile;
 pub mod remote;

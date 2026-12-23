@@ -8,7 +8,7 @@ use sortie_render::QualityTier;
 use sortie_render::scene::TestScene;
 
 use crate::menu::is_page_path;
-use crate::settings::MotionBlur;
+use crate::settings::{AirEffects, MotionBlur};
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +65,8 @@ pub struct Options {
     pub combat_demo: bool,
     /// The computer flies the player's jet against one enemy.
     pub dogfight_demo: bool,
+    /// Mach number and height above the ground the flight starts at, metres.
+    pub start_at: Option<[f64; 2]>,
     /// Where the aim circle starts, degrees right of and above the nose.
     pub aim: Option<[f64; 2]>,
     /// The jet dives at the bombing range and drops its bombs.
@@ -78,6 +80,8 @@ pub struct Options {
     pub render_scale: Option<Option<f32>>,
     /// Motion blur in place of the saved setting.
     pub motion_blur: Option<MotionBlur>,
+    /// Vapour and booms, instead of the saved setting.
+    pub air_effects: Option<AirEffects>,
     /// Frame rate limit in place of the saved setting.
     pub fps_limit: Option<u16>,
 }
@@ -114,12 +118,14 @@ impl Default for Options {
             loadout: None,
             combat_demo: false,
             dogfight_demo: false,
+            start_at: None,
             aim: None,
             bomb_demo: false,
             record: None,
             show_beat: None,
             render_scale: None,
             motion_blur: None,
+            air_effects: None,
             fps_limit: None,
         }
     }
@@ -187,6 +193,7 @@ Options:
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
+  --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
@@ -196,6 +203,7 @@ Options:
   --time <SECONDS>             Freeze scene time (reproducible screenshots)
   --render-scale <0.4-1|auto>  3D resolution scale (default: the saved setting; 1 with --frames)
   --motion-blur <off|light|full>  Motion blur on Medium and High (default: the saved setting; off with --frames)
+  --air-effects <vivid|realistic>  Vapour and booms (default: the saved setting)
   --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
@@ -308,6 +316,17 @@ where
                     }
                 });
             }
+            "--air-effects" => {
+                opts.air_effects = Some(match value("--air-effects")?.as_str() {
+                    "vivid" => AirEffects::Vivid,
+                    "realistic" => AirEffects::Realistic,
+                    v => {
+                        return Err(format!(
+                            "--air-effects expects vivid or realistic, got `{v}`"
+                        ));
+                    }
+                });
+            }
             "--fps-limit" => {
                 let v = value("--fps-limit")?;
                 opts.fps_limit = Some(
@@ -343,6 +362,19 @@ where
                 opts.sun = Some(parsed);
             }
             "--sky" => opts.sky = Some(value("--sky")?),
+            "--start-at" => {
+                let v = value("--start-at")?;
+                let parsed = v
+                    .split_once(',')
+                    .and_then(|(m, h)| Some([m.trim().parse().ok()?, h.trim().parse().ok()?]))
+                    .filter(|[m, h]: &[f64; 2]| {
+                        (0.3..=2.0).contains(m) && (5.0..=15_000.0).contains(h)
+                    })
+                    .ok_or_else(|| {
+                        format!("--start-at expects Mach 0.3-2 and metres 5-15000, got `{v}`")
+                    })?;
+                opts.start_at = Some(parsed);
+            }
             "--aim" => {
                 let v = value("--aim")?;
                 let parsed = v

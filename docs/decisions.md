@@ -917,3 +917,65 @@ ban and source checks (`deny.toml`); `just` for task running.
   right hand holds the centre stick, and the right shoulder comes 4 cm forward to reach it (an estimate). Name tag and
   kneeboard name the jet; its fuel and angle of attack are those in `aircraft.ron`. The F-16C's body stays as it was.
   Each costs 34,930 triangles on High and 5,248 on Potato, and one draw.
+
+## Vapour, sonic booms and streaming air (2026-12-23)
+
+- **D-446: Condensation is drawn where the air expands**: a cone around the jet from Mach 0.93 to 1.10, clouds on the wings
+  from 4.2 G and ribbons from the wing tips from 3 G, all fading out between 3,500 and 9,000 m, where the air holds little
+  water. Engines leave a contrail above 7,000 m. These limits, the shapes and the humidity are estimates set by eye.
+  They replace the round puffs at the wing tips, which showed gaps at speed.
+- **D-447: Vapour is plain triangles in the smoke's batch** (`sortie-render/src/vapor.rs`), with the light the clouds
+  get, so it dims at dusk. No new texture, shader or draw call. Limits: 900 triangles on Potato, 4,000 on Medium, 8,000 on
+  High.
+- **D-448: A boom is heard when the Mach cone sweeps over the camera.** Until then a jet faster than sound is silent in the
+  flyby and free views. The chase view and the cockpit fly along, so there it comes as the jet passes Mach 1. Loudness
+  falls with distance to the power of 3/4. The view shakes with it, by the "camera shake" setting.
+- **D-449: Air streams past the camera**: specks that stand in the air, drift with the wind and are drawn as short
+  streaks above 70 m/s. The rush of air grows near Mach 1, in hard turns and at the stall. Below 24 m (46 m above Mach 1)
+  a jet tears dust from loose ground and spray from water, but nothing from grass, woods or concrete.
+- **D-450: `--start-at MACH,HEIGHT`** starts a flight at that speed and height, to photograph these effects. Such a
+  flight cannot be watched again, because the pilot's inputs alone no longer describe it.
+- **D-451: "Air effects" in Settings > Graphics is Vivid or Realistic.** Vivid, the default, is D-446 to D-449 unchanged.
+  Realistic applies at once, also in flight. `--air-effects` sets it for one run.
+- **D-452: Realistic vapour follows the moisture of the air** (`sortie-sim/src/moisture.rs`). Air that speeds up over the
+  jet cools; mist forms where it then carries more water than it can hold (saturation: Alduchov and Eskridge 1996).
+  Contrails need air cold enough for the exhaust's own water to freeze (Schmidt-Appleman criterion after Schumann 1996),
+  near 9 to 10 km in the standard atmosphere. So the high desert shows little and the Vale a lot. Estimated: the humidity
+  of the maps (32% and 72% at the ground), the suction on wings and tips, how much faster the air runs near Mach 1, the
+  damp patches, and how far above saturation mist starts to show.
+- **D-453: Realistic vapour has its own shader** (`vapor.vert`, `vapor.frag`): noise that streams with the air tears it,
+  and it glows with the sun behind it. No texture; one more draw call, only in this mode. Low quality gets one layer of
+  noise instead of three. Specks of dust show only within 700 m of the ground.
+- **D-454: Realistic sound travels.** Whoever flies along (cockpit, chase) hears no boom of their own. In the flyby and free
+  views the engine is heard from where the jet was when the sound left it, so it rises and falls in pitch and fades with
+  distance, and a boom from far away is longer and duller. Explosions and other jets are not delayed.
+
+## Runway shake and a stronger jet (2026-12-23)
+
+- **D-455: The view shakes with the jet** (`sortie-app/src/tremor.rs`) in the cockpit, padlock and chase views, by the
+  "camera shake" setting. On a runway it follows the distance rolled: long waves, and a knock at each joint of the 7.5 m
+  slabs, so it quickens with speed and stops when the wheels leave the ground. Grass and earth are rougher. A touchdown
+  knocks by its descent rate. All sizes are estimates set by eye. It runs on the flight's clock, so a pause freezes it.
+- **D-456: The afterburner kicks when it lights**, then the view trembles and is 4.5% wider. Buffet, hard turns and
+  airspeeds above 230 m/s also shake the view. The physics does not change.
+- **D-457: The afterburner is louder**: 1.2 times outside and 1.7 times in the cockpit, with more bass and crackle
+  (RMS of the engine voice before the limiter). The wheels rumble, slab joints thud and tyres squeal at touchdown.
+
+## The pilot's weight (2026-12-23)
+
+- **D-458: The pilot's body lags the jet** (`pilot/body.rs`, `pilot/weight.rs`). Before, the chest only slid by a few
+  centimetres and arms and legs did not react. Now chest, shoulders, elbows and knees are masses on damped springs. The
+  body leans against the straps, swings past, and settles within about a second as the muscles brace. G presses it down
+  and pushes the knees apart; below 1 G it rises. Buffet, wheels and touchdown shake it.
+- **D-459: The push is what the seat really feels**, from the flight model: the force on the jet without gravity, plus the
+  swing of a seat 4 to 5 m ahead of the centre of gravity and above it. So the start and the stop of a roll throw the
+  pilot to opposite sides. The physics of the jet does not change.
+- **D-460: Hands and feet move the controls with the speed of an arm**, and the drawn stick, throttle and pedals move with
+  them. The jet still answers the player's input at once. Under G the reach for the gear lever takes longer. The
+  shoulders follow a look back late.
+- **D-461: The head sways, nods and tips under a sudden push**, up to 1.6 degrees of nod, then the neck takes it back. This
+  follows the "camera shake" setting. With that at zero the view is steady and the body still moves, at 40%.
+- **D-462: The body has 15 joints instead of 11**: thighs and shins bend at the knee. It is still one draw, and the models
+  are unchanged.
+- Spring rates of the trunk follow the resonances usual for seated people, about 4 to 5 Hz up and down and 1 to 2 Hz
+  sideways (Griffin, Handbook of Human Vibration). How far everything moves is set by eye.

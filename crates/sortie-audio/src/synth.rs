@@ -139,8 +139,94 @@ pub fn synth_gun_hit() -> SoundBuffer {
     })
 }
 
+/// Double bang of a sonic boom and its echo (2.4 s). The pressure jumps up,
+/// falls evenly to as far below, and jumps back: an N on paper.
+pub fn synth_sonic_boom() -> SoundBuffer {
+    // Between the shocks of nose and tail, seconds, for a jet close by.
+    const APART_S: f32 = 0.085;
+    let (mut low, mut echo) = (0.0_f32, 0.0_f32);
+    struck(0x5041_C001, 2.4, move |t, white| {
+        low += (white - low) * 0.045;
+        echo += (low - echo) * 0.05;
+        let n = if t < APART_S {
+            (t / 0.0012).min(1.0) * (1.0 - 2.0 * t / APART_S)
+        } else {
+            -(-(t - APART_S) / 0.0015).exp()
+        };
+        let crack = |since: f32| {
+            if since < 0.0 {
+                0.0
+            } else {
+                (-since * 95.0).exp() * white
+            }
+        };
+        let thump = (-t * 7.0).exp() * (TAU * 38.0 * t).sin();
+        let rumble = (1.0 - (-t * 14.0).exp()) * (-t * 2.0).exp() * (2.2 * low + 7.0 * echo);
+        0.50 * n + 0.42 * (crack(t) + 0.85 * crack(t - APART_S)) + 0.45 * thump + 0.75 * rumble
+    })
+}
+
+/// The same from far away (3 s): the shocks have drawn apart on their way and
+/// lost their edges, so it is two dull blows and a long roll.
+pub fn synth_far_boom() -> SoundBuffer {
+    const APART_S: f32 = 0.19;
+    let (mut low, mut echo) = (0.0_f32, 0.0_f32);
+    struck(0x5041_C003, 3.0, move |t, white| {
+        low += (white - low) * 0.018;
+        echo += (low - echo) * 0.04;
+        let blow = |since: f32| {
+            if since < 0.0 {
+                return 0.0;
+            }
+            let start = (since / 0.009).min(1.0);
+            start * (-since * 16.0).exp() * (TAU * 31.0 * since).sin()
+        };
+        let roll = (1.0 - (-t * 7.0).exp()) * (-t * 1.5).exp() * (3.0 * low + 9.0 * echo);
+        0.75 * (blow(t) + 0.8 * blow(t - APART_S)) + 0.8 * roll
+    })
+}
+
+/// Passing Mach 1 as felt on board: a dull thud through the airframe (0.7 s).
+pub fn synth_mach_thud() -> SoundBuffer {
+    let mut low = 0.0_f32;
+    struck(0x5041_C002, 0.7, move |t, white| {
+        low += (white - low) * 0.03;
+        let start = (t / 0.012).min(1.0);
+        let thud = (-t * 9.0).exp() * (TAU * (46.0 - 14.0 * t) * t).sin();
+        start * (0.7 * thud + 1.6 * (-t * 6.0).exp() * low)
+    })
+}
+
+/// Wheels striking the joint between two slabs of a runway (0.16 s).
+pub fn synth_slab_joint() -> SoundBuffer {
+    let mut low = 0.0_f32;
+    struck(0x5AB0_0075, 0.16, move |t, white| {
+        low += (white - low) * 0.06;
+        // The main wheels follow the nose wheel within one blow.
+        let start = (t / 0.004).min(1.0);
+        let knock = (-t * 34.0).exp() * (TAU * 68.0 * t).sin();
+        let end = ((0.16 - t) / 0.02).clamp(0.0, 1.0);
+        start * end * (0.75 * knock + 1.3 * (-t * 45.0).exp() * low)
+    })
+}
+
+/// Tyres hitting the runway: a thump of the struts and a squeal (0.6 s).
+pub fn synth_touchdown() -> SoundBuffer {
+    let (mut low, mut high) = (0.0_f32, 0.0_f32);
+    struck(0x5AB0_0076, 0.6, move |t, white| {
+        low += (white - low) * 0.04;
+        high += (white - high) * 0.4;
+        let start = (t / 0.005).min(1.0);
+        let end = ((0.6 - t) / 0.05).clamp(0.0, 1.0);
+        let thump = (-t * 11.0).exp() * (TAU * (52.0 - 18.0 * t) * t).sin();
+        // The squeal falls as the tyre comes up to speed.
+        let squeal = (-t * 15.0).exp() * (TAU * (1_150.0 - 900.0 * t) * t).sin();
+        start * end * (0.75 * thump + 1.8 * (-t * 7.0).exp() * low + squeal * (0.1 + 0.25 * high))
+    })
+}
+
 /// One-shot sound of `seconds` from time and white noise.
-fn struck(seed: u64, seconds: f32, at: impl Fn(f32, f32) -> f32) -> SoundBuffer {
+fn struck(seed: u64, seconds: f32, mut at: impl FnMut(f32, f32) -> f32) -> SoundBuffer {
     let n = (SAMPLE_RATE as f32 * seconds) as usize;
     let mut rng = SplitMix64::new(seed);
     let samples: Vec<f32> = (0..n)
@@ -234,6 +320,11 @@ mod tests {
             ("bomb release", synth_bomb_release()),
             ("gun hit", synth_gun_hit()),
             ("warning", synth_warning_beep()),
+            ("sonic boom", synth_sonic_boom()),
+            ("far boom", synth_far_boom()),
+            ("mach thud", synth_mach_thud()),
+            ("slab joint", synth_slab_joint()),
+            ("touchdown", synth_touchdown()),
         ];
         for (name, buf) in sounds {
             assert!(!buf.samples.is_empty(), "{name} should have samples");

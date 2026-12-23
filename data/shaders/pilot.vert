@@ -3,7 +3,7 @@
 #define SKINNED 1
 
 in vec3 a_joints; // first joint, second joint, share of the second
-uniform vec4 u_bones[33]; // 11 joints, three rows each
+uniform vec4 u_bones[45]; // 15 joints, three rows each
 
 vec4 bone_row(int row) {
     int a = int(a_joints.x + 0.5) * 3 + row;

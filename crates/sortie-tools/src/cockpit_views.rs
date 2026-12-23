@@ -35,7 +35,8 @@ struct Pose {
     g_effect: f32,
 }
 
-/// Left hand to the gear lever, trigger, looks over each shoulder, G.
+/// The body thrown about, left hand to the gear lever, trigger, looks over each
+/// shoulder, G.
 fn poses() -> Vec<Pose> {
     let base = Pose {
         name: "",
@@ -58,7 +59,7 @@ fn poses() -> Vec<Pose> {
         yaw_deg: 140.0 * side,
         pitch_deg: -18.0,
         pilot: PilotPose {
-            torso_yaw_rad: 0.42 * side,
+            turn_rad: 0.42 * side,
             ..PilotPose::default()
         },
         head_m: Vec3::new(-0.13 * side, 0.01, 0.0),
@@ -71,7 +72,43 @@ fn poses() -> Vec<Pose> {
         g_effect,
         ..base
     };
+    // Springs of the body at their limits, from above.
+    let thrown = |name, pilot| Pose {
+        name,
+        yaw_deg: 0.0,
+        pitch_deg: -52.0,
+        pilot,
+        ..base
+    };
+    let aside = |side: f32| PilotPose {
+        tilt_rad: 0.12 * side,
+        elbow_sway_m: Vec3::X * (-0.07 * side),
+        knee_sway_m: [Vec3::X * (-0.045 * side); 2],
+        ..PilotPose::default()
+    };
     vec![
+        thrown("rest", PilotPose::default()),
+        thrown("thrown_left", aside(-1.0)),
+        thrown("thrown_right", aside(1.0)),
+        thrown(
+            "braking",
+            PilotPose {
+                lean_rad: 0.12,
+                elbow_sway_m: Vec3::Z * 0.05,
+                ..PilotPose::default()
+            },
+        ),
+        thrown(
+            "heavy",
+            PilotPose {
+                lean_rad: 0.05,
+                push_m: Vec3::Y * -0.032,
+                sag_m: 0.034,
+                elbow_sway_m: Vec3::Y * -0.08,
+                knee_sway_m: [Vec3::X * 0.04, Vec3::X * -0.04],
+                ..PilotPose::default()
+            },
+        ),
         reach("reach_50", 0.5),
         reach("reach_100", 1.0),
         Pose {

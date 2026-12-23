@@ -47,7 +47,7 @@ function step(ctx)
         wp = ctx.waypoints[stage + 1]
     end
 
-    local message = "Follow the diamond. Viper 2 stays near you."
+    local message = "Follow the yellow diamond. Viper 2 stays near you."
     if ctx.enemies_alive > 0 and ctx.bandit_dist_m < 12000 then
         message = string.format("Bandit at %.1f km.", ctx.bandit_dist_m / 1000)
     end

@@ -70,19 +70,19 @@ function step(ctx)
 
     if stage == 0 then
         return say("1/5  Turn right to heading 090",
-            "Roll with A and D, then pull with S. Level the wings on 090 and hold it.")
+            "Move the white circle right with the mouse, or roll with D and pull with S. Hold 090: the number at the top of the HUD.")
     elseif stage == 1 then
         return say(string.format("2/5  Climb above 3,500 m, now %.0f m", p.alt_m),
-            "Pull gently (S). Add throttle (Shift) so that the speed does not fall away.")
+            "Move the circle up, or pull gently with S. Hold Shift for more throttle, so that the speed does not fall away.")
     elseif stage == 2 then
         return say(string.format("3/5  Go faster than Mach 0.95, now %.2f", p.mach),
-            "Hold Shift until the burner lights, and lower the nose a little.")
+            "Hold Shift until the burner lights, and lower the nose a little. M on the HUD is your Mach number.")
     elseif stage == 3 then
         return say(string.format("4/5  Pull more than 5 G for a second and a half, now %.1f", p.g),
             "Bank steeply and pull hard. If your sight goes grey, ease off.")
     elseif stage == 4 then
         return say(string.format("5/5  Fly over the gate, %.1f km", ctx.waypoints[2].horiz_dist_m / 1000),
-            "Follow the diamond on the HUD. Any height will do.", 2)
+            "Fly to the yellow diamond. If you see a yellow arrow instead, turn that way. Any height will do.", 2)
     end
     return finish("won", "First flight complete",
         string.format("Turn, climb, speed and G flown in %.0f s.", ctx.time_s))

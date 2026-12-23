@@ -80,6 +80,32 @@ impl MotionBlur {
     }
 }
 
+/// Vapour, booms and streaming air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AirEffects {
+    /// Easy to see and hear, whatever the weather.
+    #[default]
+    Vivid,
+    /// Only what the moisture of the air and the speed of sound allow.
+    Realistic,
+}
+
+impl AirEffects {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Vivid => Self::Realistic,
+            Self::Realistic => Self::Vivid,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vivid => "Vivid",
+            Self::Realistic => "Realistic",
+        }
+    }
+}
+
 /// Units shown in flight and in the menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Units {
@@ -273,6 +299,7 @@ pub struct Settings {
     /// on the others.
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
+    pub air_effects: AirEffects,
     /// Most frames per second; `None` for no limit.
     pub fps_limit: Option<u16>,
     pub fullscreen: bool,
@@ -303,6 +330,7 @@ impl Default for Settings {
             quality: Quality::Automatic,
             resolution_percent: None,
             motion_blur: MotionBlur::default(),
+            air_effects: AirEffects::default(),
             fps_limit: None,
             fullscreen: false,
             vsync: true,
@@ -372,6 +400,7 @@ impl Settings {
         self.quality = d.quality;
         self.resolution_percent = d.resolution_percent;
         self.motion_blur = d.motion_blur;
+        self.air_effects = d.air_effects;
         self.fps_limit = d.fps_limit;
         self.fullscreen = d.fullscreen;
         self.vsync = d.vsync;

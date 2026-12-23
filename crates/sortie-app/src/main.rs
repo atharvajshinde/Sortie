@@ -6,8 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+mod airflow;
 mod app_loop;
 mod bench;
+mod boom;
 mod cameras;
 mod campaign;
 mod cli;
@@ -34,6 +36,7 @@ mod show;
 mod steering;
 mod store;
 mod studio;
+mod tremor;
 
 use std::process::ExitCode;
 

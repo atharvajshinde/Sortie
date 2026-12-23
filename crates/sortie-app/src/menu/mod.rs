@@ -175,6 +175,7 @@ enum Field {
     Quality,
     Resolution,
     MotionBlur,
+    AirEffects,
     Fullscreen,
     Vsync,
     FpsLimit,
@@ -1028,6 +1029,8 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
             s.motion_blur = MotionBlur::ALL[next as usize];
         }
+        // There are two, so back is the same as on.
+        Field::AirEffects => s.air_effects = s.air_effects.next(),
         Field::FpsLimit => {
             // No limit, then the list. A limit typed into the file counts as
             // the next one up.

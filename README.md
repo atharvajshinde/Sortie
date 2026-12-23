@@ -43,6 +43,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts and moving parts | A first release to download: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
+| **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |
+| **A jet you can feel**: the runway shakes the view and rumbles under the wheels, the afterburner kicks in, rough air buffets (Settings > Interface > Camera shake) | |
 
 ## Pictures
 
@@ -204,7 +206,8 @@ the landing:
 1. Choose **Fly**, then **Training sortie**. You start on runway 34.
 2. Hold `Shift` for full throttle. Above 75% the afterburner lights.
 3. At 150 knots pull back with `S`. When you are climbing, press `G` to raise the gear.
-4. Follow the diamond on the HUD north to the gate, then come back.
+4. Follow the yellow diamond north to the gate, then come back. When it is out of view, a yellow arrow shows which way to
+   turn.
 5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
 
 **Watch the flight** in the pause menu and after a mission shows it again from any camera, faster, slower or stopped.

@@ -14,6 +14,8 @@
 
 use glam::{Quat, Vec3};
 
+use super::weight::{AT_REST_G, Sprung, approach, soft, steps};
+
 /// Resting head pitch: frames the HUD, glare shield and displays.
 pub const REST_PITCH_RAD: f32 = -8.0 * std::f32::consts::PI / 180.0;
 /// Farthest the head and eyes turn to either side.
@@ -59,15 +61,24 @@ const ROLL_LAG_MAX_RAD: f32 = 4.0 * std::f32::consts::PI / 180.0;
 /// Head sinks this far per G above one, up to a limit.
 const SINK_M_PER_G: f32 = 0.006;
 const SINK_RANGE_M: (f32, f32) = (-0.02, 0.045);
-/// Head moves back this far at [`FULL_PUSH_MPS2`] along the path.
-const PUSH_BACK_M: f32 = 0.02;
-const FULL_PUSH_MPS2: f32 = 10.0;
+/// Head sways this far sideways, and fore and aft, for each G and at most.
+const SWAY_M: (f32, f32) = (0.028, 0.035);
+const PUSH_BACK_M: (f32, f32) = (0.022, 0.030);
 /// Spring of the body in its straps: rate (1/s) and damping ratio.
 const STRAPS_PER_S: f32 = 17.0;
 const STRAPS_DAMPING: f32 = 0.62;
 
-/// Longest step the springs take, seconds.
-const MAX_STEP_S: f32 = 1.0 / 240.0;
+/// The helmet's weight lies ahead of the neck, so a sudden pull makes the head
+/// nod, and a push to the side tips it: radians for each G and at most.
+const NOD_RAD: (f32, f32) = (0.008, 0.028);
+const TIP_RAD: (f32, f32) = (0.045, 0.045);
+/// Braking nods it too.
+const BRAKE_NOD_RAD_PER_G: f32 = 0.03;
+/// Spring of the neck: rate (1/s) and damping ratio.
+const NECK_PER_S: f32 = 13.0;
+const NECK_DAMPING: f32 = 0.5;
+/// How soon the neck braces against a steady push.
+const BRACE_PER_S: f32 = 1.8;
 
 /// How strongly the head reacts, from the settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,10 +107,8 @@ impl Default for HeadFeel {
 /// What the jet does to the pilot in one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
-    /// Load factor, G.
-    pub nz_g: f32,
-    /// Acceleration along the path, m/s².
-    pub accel_mps2: f32,
+    /// What the seat pushes with, G, in cockpit space: `(0, 1, 0)` at rest.
+    pub felt_g: Vec3,
     /// Bank, `+` right wing down.
     pub bank_rad: f32,
     /// Roll rate, `+` to the right.
@@ -113,8 +122,7 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Self {
         Self {
-            nz_g: 1.0,
-            accel_mps2: 0.0,
+            felt_g: AT_REST_G,
             bank_rad: 0.0,
             roll_rate_rad_s: 0.0,
             buffet: 0.0,
@@ -182,9 +190,12 @@ pub struct Head {
     roll_rad: f32,
     /// Lean into a turn of the head.
     turn_lean_rad: f32,
-    /// Push of G and bumps on the body, and its speed.
-    push_m: Vec3,
-    push_mps: Vec3,
+    /// Push of G and bumps on the body, metres.
+    push: Sprung,
+    /// Nod down (`x`) and tip to the right (`z`) under a push, radians.
+    nod: Sprung,
+    /// The part of the push the neck has braced against, G.
+    braced_g: Vec3,
     buffet: f32,
     time_s: f32,
 }
@@ -199,8 +210,9 @@ impl Default for Head {
             last_aim: None,
             roll_rad: 0.0,
             turn_lean_rad: 0.0,
-            push_m: Vec3::ZERO,
-            push_mps: Vec3::ZERO,
+            push: Sprung::default(),
+            nod: Sprung::default(),
+            braced_g: Vec3::ZERO,
             buffet: 0.0,
             time_s: 0.0,
         }
@@ -216,9 +228,16 @@ impl Head {
         self.pitch_rad
     }
 
+    /// Pitch of the view: where the head points, with its nod under a push.
+    pub fn view_pitch_rad(&self) -> f32 {
+        self.pitch_rad - self.nod.at.x * self.feel.shake
+    }
+
     /// Head roll with buffet.
     pub fn roll_rad(&self) -> f32 {
-        (self.roll_rad + self.turn_lean_rad) * self.feel.tilt + 0.004 * self.shiver(23.0, 1.7)
+        // To the side, a tip of the head would swing the horizon up and down.
+        let tip = self.nod.at.z * self.yaw_rad.cos().max(0.0) * self.feel.shake;
+        (self.roll_rad + self.turn_lean_rad) * self.feel.tilt + tip + 0.004 * self.shiver(23.0, 1.7)
     }
 
     /// Angle between the view and straight ahead, radians.
@@ -238,8 +257,9 @@ impl Head {
 
     /// Forgets bumps, for a teleport.
     pub fn settle(&mut self) {
-        self.push_m = Vec3::ZERO;
-        self.push_mps = Vec3::ZERO;
+        self.push = Sprung::default();
+        self.nod = Sprung::default();
+        self.braced_g = Vec3::ZERO;
         self.buffet = 0.0;
         self.roll_rad = 0.0;
         self.turn_lean_rad = 0.0;
@@ -268,16 +288,15 @@ impl Head {
         self.last_aim = Some(aim);
 
         // A helmet weighs nine times as much at 9 G.
-        let load = 1.0 + 0.09 * (motion.nz_g.abs() - 1.0).max(0.0);
+        let load = 1.0 + 0.09 * (motion.felt_g.y.abs() - 1.0).max(0.0);
         let (follow, top) = if aim.steered {
             (STEER_PER_S, 3.0 * TOP_SPEED_RAD_S)
         } else {
             let speed = self.feel.turn_speed / load;
             (FOLLOW_PER_S * speed.min(1.6), TOP_SPEED_RAD_S * speed)
         };
-        let steps = (dt_s / MAX_STEP_S).ceil().clamp(1.0, 60.0);
-        let h = dt_s / steps;
-        for _ in 0..steps as u32 {
+        let (n, h) = steps(dt_s);
+        for _ in 0..n {
             for (angle, rate, target, drift) in [
                 (&mut self.yaw_rad, 0, aim.yaw_rad, drift[0]),
                 (&mut self.pitch_rad, 1, aim.pitch_rad, drift[1]),
@@ -289,19 +308,27 @@ impl Head {
             }
             self.step_body(motion, h);
         }
-        self.push_mps.y -= 0.12 * motion.touchdown_mps.clamp(0.0, 4.0);
+        self.push.speed.y -= 0.12 * motion.touchdown_mps.clamp(0.0, 4.0);
+        self.nod.speed.x += 0.08 * motion.touchdown_mps.clamp(0.0, 4.0);
         self.time_s = (self.time_s + dt_s) % (270.0 / BREATH_HZ);
     }
 
     fn step_body(&mut self, m: &Motion, h: f32) {
-        let ease = |per_s: f32| 1.0 - (-h * per_s).exp();
-        let sink = ((m.nz_g - 1.0) * SINK_M_PER_G).clamp(SINK_RANGE_M.0, SINK_RANGE_M.1);
-        let back = PUSH_BACK_M * (m.accel_mps2 / FULL_PUSH_MPS2).clamp(-1.0, 1.0);
-        let rest = Vec3::new(0.0, -sink, -back);
-        let k = STRAPS_PER_S;
-        self.push_mps +=
-            ((rest - self.push_m) * (k * k) - self.push_mps * (2.0 * STRAPS_DAMPING * k)) * h;
-        self.push_m += self.push_mps * h;
+        let ease = |per_s: f32| approach(per_s, h);
+        let g = m.felt_g - AT_REST_G;
+        self.braced_g += (g - self.braced_g) * ease(BRACE_PER_S);
+        let sudden = g - self.braced_g;
+        let sink = (g.y * SINK_M_PER_G).clamp(SINK_RANGE_M.0, SINK_RANGE_M.1);
+        let rest = Vec3::new(
+            -soft(SWAY_M.0 * g.x, SWAY_M.1),
+            -sink,
+            -soft(PUSH_BACK_M.0 * g.z, PUSH_BACK_M.1),
+        );
+        self.push.step(rest, STRAPS_PER_S, STRAPS_DAMPING, h);
+        let nod = NOD_RAD.0 * sudden.y - BRAKE_NOD_RAD_PER_G * sudden.z;
+        let tip = TIP_RAD.0 * sudden.x;
+        let nod = Vec3::new(soft(nod, NOD_RAD.1), 0.0, soft(tip, TIP_RAD.1));
+        self.nod.step(nod, NECK_PER_S, NECK_DAMPING, h);
         self.buffet += (m.buffet.clamp(0.0, 1.0) - self.buffet) * ease(6.0);
 
         // The pilot keeps the horizon part of the way level when looking
@@ -334,18 +361,12 @@ impl Head {
         let shiver = Vec3::new(self.shiver(41.0, 0.0), self.shiver(47.0, 2.0), 0.0) * 0.0025;
         let breath = (std::f32::consts::TAU * BREATH_HZ * self.time_s).sin() * BREATH_M;
         let moved = (neck + torso) * self.feel.movement
-            + (self.push_m + Vec3::Y * breath) * self.feel.shake
+            + (self.push.at + Vec3::Y * breath) * self.feel.shake
             + shiver;
         moved.clamp(ROOM_MIN_M, ROOM_MAX_M)
     }
 
-    /// Push of G and bumps on the upper body, metres in cockpit space.
-    pub fn body_push_m(&self) -> Vec3 {
-        // The straps hold the chest better than the neck holds the head.
-        self.push_m * (0.5 * self.feel.shake)
-    }
-
-    /// Turn of the shoulders, radians, `+` right.
+    /// Turn the shoulders make for this look, radians, `+` right.
     pub fn torso_yaw_rad(&self) -> f32 {
         0.42 * self.look_back() * self.feel.movement
     }
@@ -407,7 +428,7 @@ mod tests {
     #[test]
     fn the_head_is_slower_under_g() {
         let pull = Motion {
-            nz_g: 8.0,
+            felt_g: Vec3::Y * 8.0,
             ..Motion::default()
         };
         assert!(turn(90.0, &pull, DT).0 > 1.25 * turn(90.0, &Motion::default(), DT).0);
@@ -437,8 +458,7 @@ mod tests {
     #[test]
     fn the_eyes_stay_clear_of_seat_and_canopy() {
         let rough = Motion {
-            nz_g: 9.0,
-            accel_mps2: -30.0,
+            felt_g: Vec3::new(2.0, 9.0, -3.0),
             buffet: 1.0,
             touchdown_mps: 4.0,
             ..Motion::default()
@@ -537,5 +557,36 @@ mod tests {
         assert!((far.pushed(-0.1, 0.0).yaw_rad - 2.4).abs() < 1e-5);
         let near = Aim::REST.pushed(0.1, 0.0);
         assert!((near.yaw_rad - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_sudden_pull_nods_the_head_and_the_neck_takes_it_back() {
+        let mut head = Head::default();
+        let pull = Motion {
+            felt_g: Vec3::Y * 6.0,
+            ..Motion::default()
+        };
+        let nod = |h: &Head| (h.pitch_rad() - h.view_pitch_rad()).to_degrees();
+        let mut most = 0.0_f32;
+        for _ in 0..300 {
+            head.step(Aim::REST, &pull, DT);
+            most = most.max(nod(&head));
+        }
+        assert!((0.8..2.0).contains(&most), "{most}");
+        assert!(nod(&head).abs() < 0.1, "{}", nod(&head));
+    }
+
+    #[test]
+    fn a_push_to_the_left_leaves_the_head_on_the_right() {
+        let mut head = Head::default();
+        let push = Motion {
+            felt_g: Vec3::new(0.7, 1.0, 0.0),
+            ..Motion::default()
+        };
+        for _ in 0..15 {
+            head.step(Aim::REST, &push, DT);
+        }
+        assert!(head.eye_offset_m().x < -0.012, "{}", head.eye_offset_m());
+        assert!((0.3..3.0).contains(&head.roll_rad().to_degrees()));
     }
 }

@@ -42,7 +42,7 @@ function step(ctx)
             return {
                 status = "active",
                 objective = string.format("2/3  Fly to the Owens North gate, %.1f km", km),
-                message = "Follow the steerpoint diamond up the Owens Valley.",
+                message = "Follow the yellow diamond up the Owens Valley. A yellow arrow means: turn that way.",
                 waypoint_idx = 1,
                 completed_stages = 1,
             }

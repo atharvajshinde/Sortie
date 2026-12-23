@@ -4,7 +4,7 @@
 //! throttle, feet on the pedals. `pilot_joint_*` empties mark its joints. Here
 //! every vertex gets one or two joints, worked out from the part it belongs to
 //! and where it lies, and each frame gets a matrix per joint: hands follow the
-//! controls, and elbows follow shoulders and hands.
+//! controls, elbows follow shoulders and hands, and knees follow the feet.
 //!
 //! Cockpit space: `+X` left, `+Y` up, `+Z` forward, metres.
 
@@ -35,17 +35,27 @@ enum Bone {
     ForeR,
     HandR,
     Index,
+    ThighL,
+    ShinL,
     FootL,
+    ThighR,
+    ShinR,
     FootR,
 }
 
-const BONES: usize = 11;
+const BONES: usize = 15;
+
+/// Left hip from the spine marker; the right one mirrors it. The same for all
+/// jets, as in `tools/blender/pilot_f16c.py`.
+const HIP_FROM_SPINE_M: Vec3 = Vec3::new(0.098, 0.032, 0.060);
 
 /// Upper body starts to turn this far above the spine marker, and turns fully
 /// at the second height.
 const WAIST_M: (f32, f32) = (0.06, 0.32);
 /// Half the length of sleeve that bends at the elbow.
 const ELBOW_M: f32 = 0.055;
+/// The same for a trouser leg at the knee.
+const KNEE_M: f32 = 0.075;
 /// Travel of the trigger finger.
 const TRIGGER_RAD: f32 = 0.16;
 /// Height of the arc of a hand between two controls.
@@ -60,9 +70,19 @@ const FIST_AT_LEVER_RAD: f32 = -0.42;
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PilotPose {
     /// Turn of the shoulders, radians, `+` right.
-    pub torso_yaw_rad: f32,
+    pub turn_rad: f32,
+    /// Lean of the chest from the waist, radians, `+` forward.
+    pub lean_rad: f32,
+    /// Tilt of the chest to the side, radians, `+` right.
+    pub tilt_rad: f32,
     /// Push of G and bumps on the upper body, metres in cockpit space.
     pub push_m: Vec3,
+    /// Shoulders hang this far below where the chest carries them, metres.
+    pub sag_m: f32,
+    /// Swing of the elbows about the line from shoulder to wrist, metres.
+    pub elbow_sway_m: Vec3,
+    /// The same for the left and right knee.
+    pub knee_sway_m: [Vec3; 2],
     /// Chest, `0` empty to `1` full.
     pub breath: f32,
     /// Left hand: `0` on the throttle to `1` on the gear lever.
@@ -88,6 +108,14 @@ struct Arm {
     elbow: Vec3,
     wrist: Vec3,
     grip: Vec3,
+}
+
+/// Two bones and the joint between them, in the model's own pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Limb {
+    root: Vec3,
+    middle: Vec3,
+    end: Vec3,
 }
 
 /// Joint positions of the model's own pose.
@@ -128,21 +156,18 @@ impl Skeleton {
     fn joints(&self, node: &str, p: Vec3) -> (Bone, Bone, f32) {
         let part = node.strip_prefix(PART).unwrap_or(node);
         let arm = |i: usize, upper, fore| {
-            let a = &self.arms[i];
-            let along = (a.wrist - a.elbow).normalize() - (a.shoulder - a.elbow).normalize();
-            let d = (p - a.elbow).dot(along.normalize());
-            (upper, fore, smooth((d + ELBOW_M) / (2.0 * ELBOW_M)))
+            let share = self.arms[i].limb().share_of_second(p, ELBOW_M);
+            (upper, fore, share)
         };
-        let leg = |i: usize, foot| {
-            let shin = self.ankles[i] - self.knees[i];
-            let t = (p - self.knees[i]).dot(shin) / shin.length_squared();
-            (Bone::Pelvis, foot, smooth(t))
+        let leg = |i: usize, thigh, shin| {
+            let share = self.leg(i).share_of_second(p, KNEE_M);
+            (thigh, shin, share)
         };
         match part {
             "arm_L" => arm(0, Bone::UpperL, Bone::ForeL),
             "arm_R" => arm(1, Bone::UpperR, Bone::ForeR),
-            "leg_L" => leg(0, Bone::FootL),
-            "leg_R" => leg(1, Bone::FootR),
+            "leg_L" => leg(0, Bone::ThighL, Bone::ShinL),
+            "leg_R" => leg(1, Bone::ThighR, Bone::ShinR),
             "hand_L" => (Bone::HandL, Bone::HandL, 0.0),
             "hand_R" => (Bone::HandR, Bone::HandR, 0.0),
             "index_R" => (Bone::Index, Bone::Index, 0.0),
@@ -159,13 +184,25 @@ impl Skeleton {
         }
     }
 
+    /// Hip, knee and ankle: left `0`, right `1`.
+    fn leg(&self, i: usize) -> Limb {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        Limb {
+            root: self.spine + HIP_FROM_SPINE_M * Vec3::new(side, 1.0, 1.0),
+            middle: self.knees[i],
+            end: self.ankles[i],
+        }
+    }
+
     /// Matrix of every joint, from the model's own pose to this frame's.
     pub(crate) fn pose(&self, pose: &PilotPose, controls: &Controls) -> [Mat4; BONES] {
         let mut out = [Mat4::IDENTITY; BONES];
         let breath = pose.breath.clamp(0.0, 1.0);
         let chest = about(
             self.spine,
-            Quat::from_rotation_y(-pose.torso_yaw_rad),
+            Quat::from_rotation_z(pose.tilt_rad)
+                * Quat::from_rotation_x(pose.lean_rad)
+                * Quat::from_rotation_y(-pose.turn_rad),
             self.spine + pose.push_m + Vec3::new(0.0, 0.0045, 0.0055) * breath,
         );
         out[Bone::Chest as usize] = chest;
@@ -175,7 +212,10 @@ impl Skeleton {
             (0, left, [Bone::UpperL, Bone::ForeL, Bone::HandL]),
             (1, controls.stick, [Bone::UpperR, Bone::ForeR, Bone::HandR]),
         ] {
-            let [upper, fore] = self.arms[i].reach(chest, hand);
+            let arm = self.arms[i].limb();
+            let shoulder = chest.transform_point3(arm.root) - Vec3::Y * pose.sag_m;
+            let wrist = hand.transform_point3(arm.end);
+            let [upper, fore] = arm.bend(shoulder, wrist, pose.elbow_sway_m);
             for (bone, m) in bones.into_iter().zip([upper, fore, hand]) {
                 out[bone as usize] = m;
             }
@@ -185,11 +225,18 @@ impl Skeleton {
         out[Bone::Index as usize] =
             controls.stick * about(self.index, Quat::from_rotation_y(-open), self.index);
 
-        for (i, bone) in [(0, Bone::FootL), (1, Bone::FootR)] {
+        for (i, bones) in [
+            (0, [Bone::ThighL, Bone::ShinL, Bone::FootL]),
+            (1, [Bone::ThighR, Bone::ShinR, Bone::FootR]),
+        ] {
             // A foot slides with its pedal and stays flat on it.
-            let ankle = self.ankles[i];
-            out[bone as usize] =
-                Mat4::from_translation(controls.pedals.transform_point3(ankle) - ankle);
+            let leg = self.leg(i);
+            let ankle = controls.pedals.transform_point3(leg.end);
+            let [thigh, shin] = leg.bend(leg.root, ankle, pose.knee_sway_m[i]);
+            let foot = Mat4::from_translation(ankle - leg.end);
+            for (bone, m) in bones.into_iter().zip([thigh, shin, foot]) {
+                out[bone as usize] = m;
+            }
         }
         out
     }
@@ -211,40 +258,56 @@ impl Skeleton {
 }
 
 impl Arm {
-    /// Upper arm and forearm between a shoulder moved by `chest` and a wrist
-    /// moved by `hand`.
-    fn reach(&self, chest: Mat4, hand: Mat4) -> [Mat4; 2] {
-        let wrist = hand.transform_point3(self.wrist);
-        let (upper, fore) = (
-            self.shoulder.distance(self.elbow),
-            self.elbow.distance(self.wrist),
-        );
-        let mut shoulder = chest.transform_point3(self.shoulder);
-        // The shoulder blade gives the last centimetres of a long reach.
-        let most = 0.995 * (upper + fore);
-        let span = wrist - shoulder;
-        if span.length() > most {
-            shoulder += span * (1.0 - most / span.length());
+    fn limb(&self) -> Limb {
+        Limb {
+            root: self.shoulder,
+            middle: self.elbow,
+            end: self.wrist,
         }
-        let span = wrist - shoulder;
+    }
+}
+
+impl Limb {
+    /// How far a vertex at `p` follows the second bone. Cloth bends over
+    /// `half_m` to either side of the joint.
+    fn share_of_second(&self, p: Vec3, half_m: f32) -> f32 {
+        let along = (self.end - self.middle).normalize() - (self.root - self.middle).normalize();
+        let d = (p - self.middle).dot(along.normalize());
+        smooth((d + half_m) / (2.0 * half_m))
+    }
+
+    /// Both bones with the root and the end at new places. `sway_m` pulls the
+    /// joint between them round the line from root to end.
+    fn bend(&self, mut root: Vec3, end: Vec3, sway_m: Vec3) -> [Mat4; 2] {
+        let (first, second) = (
+            self.root.distance(self.middle),
+            self.middle.distance(self.end),
+        );
+        // The shoulder blade gives the last centimetres of a long reach.
+        let most = 0.995 * (first + second);
+        let span = end - root;
+        if span.length() > most {
+            root += span * (1.0 - most / span.length());
+        }
+        let span = end - root;
         let (dist, along) = (span.length(), span.normalize());
-        let rest = self.wrist - self.shoulder;
-        let bend = (self.elbow - self.shoulder).reject_from(rest);
-        let bend = bend.reject_from(along).normalize();
-        let a = (upper * upper - fore * fore + dist * dist) / (2.0 * dist);
-        let elbow = shoulder + along * a + bend * (upper * upper - a * a).max(0.0).sqrt();
+        let rest = self.end - self.root;
+        let side = (self.middle - self.root).reject_from(rest) + sway_m;
+        let side = side.reject_from(along).normalize();
+        let a = (first * first - second * second + dist * dist) / (2.0 * dist);
+        let middle = root + along * a + side * (first * first - a * a).max(0.0).sqrt();
         let turn =
             |rest: Vec3, now: Vec3| Quat::from_rotation_arc(rest.normalize(), now.normalize());
         [
             about(
-                self.shoulder,
-                turn(self.elbow - self.shoulder, elbow - shoulder),
-                shoulder,
+                self.root,
+                turn(self.middle - self.root, middle - root),
+                root,
             ),
             about(
-                self.elbow,
-                turn(self.wrist - self.elbow, wrist - elbow),
-                elbow,
+                self.middle,
+                turn(self.end - self.middle, end - middle),
+                middle,
             ),
         ]
     }
@@ -400,8 +463,13 @@ mod tests {
         for k in 0..=20 {
             let t = k as f32 / 20.0;
             let pose = PilotPose {
-                torso_yaw_rad: 0.84 * (t - 0.5),
-                push_m: Vec3::new(0.0, -0.03 * t, -0.02),
+                turn_rad: 0.84 * (t - 0.5),
+                lean_rad: 0.2 * (t - 0.3),
+                tilt_rad: 0.3 * (0.5 - t),
+                push_m: Vec3::new(0.0, -0.03 * t, 0.0),
+                sag_m: 0.03 * t,
+                elbow_sway_m: Vec3::new(0.17 * (t - 0.5), -0.08 * t, 0.05),
+                knee_sway_m: [Vec3::X * 0.09 * (t - 0.5), Vec3::X * 0.09 * (0.5 - t)],
                 breath: t,
                 reach: t,
                 trigger: t,
@@ -422,8 +490,52 @@ mod tests {
                 let wrist = by(fore, arm.wrist).distance(by(hand, arm.wrist));
                 assert!(elbow < 1e-3 && wrist < 1e-3, "{t}: {elbow} {wrist}");
                 let slip = by(upper, arm.shoulder).distance(by(Bone::Chest, arm.shoulder));
-                assert!(slip < 0.05, "shoulder pulled out by {slip} m");
+                assert!(slip < 0.06, "shoulder pulled out by {slip} m");
             }
+            for (i, [thigh, shin, foot]) in [
+                [Bone::ThighL, Bone::ShinL, Bone::FootL],
+                [Bone::ThighR, Bone::ShinR, Bone::FootR],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let by = |b: Bone, p: Vec3| m[b as usize].transform_point3(p);
+                let leg = s.leg(i);
+                assert!(by(thigh, leg.root).distance(leg.root) < 1e-3, "hip moved");
+                assert!(by(thigh, leg.middle).distance(by(shin, leg.middle)) < 1e-3);
+                assert!(by(shin, leg.end).distance(by(foot, leg.end)) < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn leaning_and_swinging_go_the_way_they_are_named() {
+        let s = skeleton();
+        let moved = |pose: PilotPose, bone: Bone, p: Vec3| {
+            s.pose(&pose, &at_rest())[bone as usize].transform_point3(p) - p
+        };
+        let neck = Vec3::new(0.0, 0.75, -0.05);
+        let lean = PilotPose {
+            lean_rad: 0.1,
+            ..PilotPose::default()
+        };
+        assert!(moved(lean, Bone::Chest, neck).z > 0.04, "forward is +Z");
+        let tilt = PilotPose {
+            tilt_rad: 0.1,
+            ..PilotPose::default()
+        };
+        assert!(moved(tilt, Bone::Chest, neck).x < -0.04, "right is -X");
+        let swing = PilotPose {
+            elbow_sway_m: Vec3::X * -0.06,
+            knee_sway_m: [Vec3::X * -0.04; 2],
+            ..PilotPose::default()
+        };
+        for (i, upper, thigh) in [
+            (0, Bone::UpperL, Bone::ThighL),
+            (1, Bone::UpperR, Bone::ThighR),
+        ] {
+            assert!(moved(swing, upper, s.arms[i].elbow).x < -0.01);
+            assert!(moved(swing, thigh, s.knees[i]).x < -0.01);
         }
     }
 
@@ -450,6 +562,9 @@ mod tests {
         let torso = |y| s.joints("pilot_torso", Vec3::new(0.0, y, 0.0)).2;
         assert!(torso(0.2) < 1e-3 && torso(0.7) > 0.999);
         assert_eq!(s.joints("pilot_foot_R", Vec3::ZERO).0, Bone::FootR);
+        let leg = s.leg(0);
+        let share = |p| s.joints("pilot_leg_L", p).2;
+        assert!(share(leg.root) < 1e-3 && share(leg.end) > 0.999);
     }
 
     /// Every jet has a body on both asset tiers, made for its own cockpit: the

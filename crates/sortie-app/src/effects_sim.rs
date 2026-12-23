@@ -10,7 +10,7 @@ use sortie_sim::frames;
 
 use crate::drawn::Blend;
 
-/// One persistent world-space smoke / vapor / fire puff.
+/// One persistent world-space smoke / dust / fire puff.
 #[derive(Debug, Clone, Copy)]
 struct SmokePuff {
     pos_render_m: DVec3,
@@ -24,7 +24,17 @@ struct SmokePuff {
     additive: bool,
 }
 
-/// Maintains transient smoke, contrail, fire and explosion trails for rendering.
+/// What the ground is made of, as far as dust goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Water,
+    /// Bare earth, scrub and ripe fields.
+    Loose,
+    /// Grass, woods and concrete.
+    Firm,
+}
+
+/// Maintains transient smoke, dust, fire and explosion trails for rendering.
 #[derive(Debug)]
 pub struct CombatEffects {
     puffs: Vec<SmokePuff>,
@@ -52,8 +62,16 @@ struct Burst {
 
 /// Dry ground and water thrown up, and smoke of a wreck.
 const DUST: [u8; 3] = [168, 150, 124];
+/// The thin dust that a jet stirs up is paler than what a bomb throws.
+const WAKE_DUST: [u8; 3] = [200, 186, 164];
 const SPRAY: [u8; 3] = [226, 234, 238];
 const SOOT: [u8; 3] = [40, 38, 38];
+/// Time between two puffs of a steady trail, seconds.
+const EMIT_S: f32 = 0.032;
+/// A jet lower than this stirs up the ground, metres, and one faster than
+/// sound does so from this much higher (both set by eye).
+const WAKE_M: f64 = 24.0;
+const WAKE_SHOCK_M: f64 = 22.0;
 /// Wrecks farther than this do not smoke, metres.
 const WRECK_SMOKE_M: f64 = 15_000.0;
 
@@ -83,13 +101,14 @@ impl CombatEffects {
     }
 
     /// Advances existing puffs and emits fresh ones from `world` and what
-    /// happened in it since the last frame. `blend` places their sources, and
-    /// `wet` tells water from land.
+    /// happened in it since the last frame. `blend` places their sources;
+    /// `ground` is the height of the ground at `(x, z)` and `surface` its kind.
     pub fn update(
         &mut self,
         world: &CombatWorld,
         events: &CombatTickEvents,
-        wet: &impl Fn(DVec3) -> bool,
+        ground: &impl Fn(f64, f64) -> f64,
+        surface: &impl Fn(DVec3) -> Surface,
         blend: Blend,
         dt_s: f32,
     ) {
@@ -101,7 +120,7 @@ impl CombatEffects {
             p.age_s += dt;
         }
         self.puffs.retain(|p| p.age_s < p.lifetime_s);
-        self.strikes(events, wet);
+        self.strikes(events, &|at| surface(at) == Surface::Water);
         self.firing.clear();
         for p in &world.projectiles {
             if p.age_s <= f64::from(dt) + 0.002 && !self.firing.contains(&p.shooter_id) {
@@ -145,12 +164,12 @@ impl CombatEffects {
         }
 
         self.emit_accum_s += dt;
-        if self.emit_accum_s < 0.032 {
+        if self.emit_accum_s < EMIT_S {
             return;
         }
         self.emit_accum_s = 0.0;
 
-        // 1. Aircraft damage smoke, engine fire, high-G wingtip vapor and high-altitude contrails.
+        // 1. Aircraft damage smoke, engine fire, and dust and spray under low jets.
         for ac in &world.aircraft {
             let drawn = blend.aircraft(ac);
             let pos_r = drawn.render_pos_m();
@@ -198,26 +217,8 @@ impl CombatEffects {
                     additive: true,
                 });
             }
-            // High-altitude contrails (> 7,000 m) or high-G wingtip vapor (> 4.5 G).
-            if ac.is_alive() && (ac.state.altitude_m() > 7_000.0 || ac.state.nz_g.abs() > 4.5) {
-                for side in [-1.0_f32, 1.0_f32] {
-                    let tip = pos_r + (rot * Vec3::new(4.7 * side, 0.0, -1.6)).as_dvec3();
-                    self.push_puff(SmokePuff {
-                        pos_render_m: tip,
-                        vel_render_mps: DVec3::ZERO,
-                        radius_m: 0.85,
-                        grow_rate_mps: 1.5,
-                        age_s: 0.0,
-                        lifetime_s: if ac.state.altitude_m() > 7_000.0 {
-                            4.5
-                        } else {
-                            0.85
-                        },
-                        base_rgb: [236, 240, 246],
-                        base_alpha: 115,
-                        additive: false,
-                    });
-                }
+            if ac.is_alive() {
+                self.ground_wake(&drawn, ac.state.mach, ground, surface);
             }
         }
 
@@ -233,6 +234,53 @@ impl CombatEffects {
                 lifetime_s: 1.8,
                 base_rgb: [224, 222, 214],
                 base_alpha: 135,
+                additive: false,
+            });
+        }
+    }
+
+    /// Dust or spray torn up behind a jet that flies fast and very low.
+    fn ground_wake(
+        &mut self,
+        jet: &AircraftState,
+        mach: f64,
+        ground: &impl Fn(f64, f64) -> f64,
+        surface: &impl Fn(DVec3) -> Surface,
+    ) {
+        let vel = frames::ned_to_render_vec(jet.vel_ned_mps);
+        let speed = vel.x.hypot(vel.z);
+        let reach_m = WAKE_M + if mach > 1.0 { WAKE_SHOCK_M } else { 0.0 };
+        let under = jet.render_pos_m();
+        let height_m = under.y - ground(under.x, under.z);
+        if speed < 90.0 || !(2.5..reach_m).contains(&height_m) {
+            return;
+        }
+        let along = DVec3::new(vel.x, 0.0, vel.z) / speed;
+        let aside = DVec3::new(-along.z, 0.0, along.x);
+        // The wake needs a moment to reach the ground.
+        let behind = under - along * (5.0 + 0.5 * height_m);
+        let (rgb, alpha) = match surface(behind) {
+            Surface::Water => (SPRAY, 150.0),
+            Surface::Loose => (WAKE_DUST, 120.0),
+            Surface::Firm => return,
+        };
+        let strength = (1.0 - height_m / reach_m) * (speed / 220.0).min(1.0);
+        // Two pairs, so that no gaps show at speed.
+        for (side, back) in [(-1.0, 0.0), (1.0, 0.0), (-1.0, 0.5), (1.0, 0.5)] {
+            let gap_m = back * speed * f64::from(EMIT_S);
+            let mut at = behind - along * gap_m + aside * (side * 3.2);
+            at.y = ground(at.x, at.z) + 0.8;
+            self.push_puff(SmokePuff {
+                pos_render_m: at,
+                vel_render_mps: along * (0.10 * speed)
+                    + aside * (side * 7.0)
+                    + DVec3::Y * (2.0 + 6.0 * strength),
+                radius_m: 1.9,
+                grow_rate_mps: 3.8,
+                age_s: 0.0,
+                lifetime_s: 1.7,
+                base_rgb: rgb,
+                base_alpha: (alpha * strength.sqrt()) as u8,
                 additive: false,
             });
         }
@@ -542,7 +590,7 @@ impl CombatEffects {
             });
         }
 
-        // 5. Persistent smoke / contrail / fire puffs (lowest priority if Potato cap trims).
+        // 5. Persistent smoke / dust / fire puffs (lowest priority if Potato cap trims).
         for pf in &self.puffs {
             let rel = (pf.pos_render_m - camera_pos_m).as_vec3();
             let life_frac = (pf.age_s / pf.lifetime_s.max(0.01)).clamp(0.0, 1.0);
@@ -559,7 +607,11 @@ impl CombatEffects {
             });
         }
 
-        EffectScene { tracers, particles }
+        EffectScene {
+            tracers,
+            particles,
+            ..EffectScene::default()
+        }
     }
 }
 
@@ -601,6 +653,26 @@ mod tests {
             fx.puffs.len()
         };
         assert!(puffs(true) > 3 * puffs(false) && puffs(false) > 0);
+    }
+
+    #[test]
+    fn a_low_pass_raises_spray_or_dust_but_not_from_concrete() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let spec =
+            sortie_sim::aircraft::AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron"))
+                .expect("f16c");
+        let puffs = |height_m: f64, mach: f64, kind: Surface| {
+            let at = DVec3::new(0.0, 0.0, -height_m);
+            let jet = AircraftState::airborne(&spec, at, 0.0, 240.0, 0.65, 0.8);
+            let mut fx = CombatEffects::new();
+            fx.ground_wake(&jet, mach, &|_, _| 0.0, &|_| kind);
+            fx.puffs
+        };
+        assert_eq!(puffs(12.0, 0.8, Surface::Water)[0].base_rgb, SPRAY);
+        assert_eq!(puffs(12.0, 0.8, Surface::Loose)[0].base_rgb, WAKE_DUST);
+        assert!(puffs(12.0, 0.8, Surface::Firm).is_empty());
+        assert!(puffs(35.0, 0.8, Surface::Loose).is_empty());
+        assert!(!puffs(35.0, 1.1, Surface::Loose).is_empty());
     }
 
     #[test]

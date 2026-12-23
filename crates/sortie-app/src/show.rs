@@ -527,8 +527,8 @@ impl Show {
             }
         }
         EffectScene {
-            tracers: Vec::new(),
             particles,
+            ..EffectScene::default()
         }
     }
 

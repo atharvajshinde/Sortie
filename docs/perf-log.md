@@ -681,3 +681,32 @@ server stayed at 62.4 MB. Ten minutes are too short to tell whether the game's s
 Like in the F-16C, the pilot's body adds 34,930 triangles on High, 5,248 on Potato, and one draw. Potato's cockpits with
 body are now 27,111 triangles (F-15C) and 26,550 (F/A-18C), inside the 35,000 for a cockpit. The dogfight demo was already
 over 150,000 on Potato in these two jets, so there it goes about 5,000 further over (calculated, not measured).
+
+## Vapour and streaming air (2026-12-23)
+
+Windows 11, GeForce RTX 4050 Laptop, 1280x720, 400 frames, `cargo build` (the optimised development profile), chase view:
+
+| Quality | Flight | GPU | Whole frame | Peak draws | Peak triangles |
+|---|---|---|---|---|---|
+| Potato | Normal start | 0.12 ms | 0.88 ms | 51 | 130,554 |
+| Potato | Mach 1, full cone | 0.14 ms | 0.84 ms | 52 | 132,784 |
+| High | Normal start | 1.40 ms | 2.90 ms | 146 | 381,837 |
+| High | Mach 1, full cone | 0.89 ms | 2.15 ms | 129 | 374,721 |
+
+- The two flights see different ground, so only the size of the numbers compares. The cone costs too little to show.
+- Before the change, the normal start peaked at 130,512 triangles on Potato, so the streaks add about 40.
+- Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
+
+## Realistic air effects (2026-12-23)
+
+Same computer and size, 400 frames, Vale, chase view with a full cone. Other programs were using the computer and the
+figures scattered up to eightfold, so these are the lowest of the runs. Read them as rough:
+
+| Quality | Vivid GPU | Realistic GPU |
+|---|---|---|
+| Potato, three layers of noise | 0.12 ms | 0.22 ms |
+| Potato, one layer (as shipped) | not separable | 0.17 ms |
+| High | 0.84 ms | 0.93 ms |
+
+- Peak triangles on Potato: 94,091 vivid, 94,169 realistic. One more draw call while vapour shows.
+- Not measured on llvmpipe or an Intel GPU, where the noise will weigh more.
