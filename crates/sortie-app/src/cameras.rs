@@ -786,6 +786,9 @@ pub struct FreeCamera {
     pub pitch_rad: f32,
 }
 
+/// Lowest free camera above the ground: a person crouching.
+const FREE_CAMERA_LOWEST_M: f64 = 1.2;
+
 impl FreeCamera {
     /// Default viewpoint over Sierra Range.
     pub fn default_start() -> Self {
@@ -824,13 +827,16 @@ impl FreeCamera {
         self.pitch_rad = (self.pitch_rad + pitch_in as f32 * turn_rate * dt_s as f32)
             .clamp(-82f32.to_radians(), 82f32.to_radians());
 
-        let speed_mps = if keys.is_scancode_pressed(Scancode::LShift)
-            || keys.is_scancode_pressed(Scancode::RShift)
-        {
-            650.0
-        } else {
-            220.0
-        };
+        // Walking pace beside things on the ground, faster with height.
+        let near_ground = ((self.pos_m.y - ground_y) / 70.0).clamp(0.03, 1.0);
+        let speed_mps = near_ground
+            * if keys.is_scancode_pressed(Scancode::LShift)
+                || keys.is_scancode_pressed(Scancode::RShift)
+            {
+                650.0
+            } else {
+                220.0
+            };
         let basis = CameraBasis::from_heading_pitch(self.heading_rad, self.pitch_rad);
         let fwd = DVec3::new(
             f64::from(basis.forward[0]),
@@ -844,7 +850,7 @@ impl FreeCamera {
         );
         self.pos_m +=
             (fwd * forward_in + right * strafe_in + DVec3::Y * climb_in) * (speed_mps * dt_s);
-        self.pos_m = clamp_above_terrain(self.pos_m, ground_y, 15.0);
+        self.pos_m = clamp_above_terrain(self.pos_m, ground_y, FREE_CAMERA_LOWEST_M);
     }
 
     /// Builds a terrain scene from this free-fly camera.
