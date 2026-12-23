@@ -12,7 +12,8 @@
 // axis         Unit vector in the node's own frame. Turn about it by the right-hand
 //              rule, or push a Button along it.
 // stops        (name, value), in radians, or in metres for a Button. Values count
-//              from the pose in the model, which is the first stop (value 0).
+//              from the pose in the model, which is the first stop (value 0): the
+//              position in a parked, cold jet.
 //              `gear_handle` alone stands midway in the model.
 // spring_back  Returns to the first stop when let go.
 // guard        Id of the cover that must be open first.
@@ -30,8 +31,8 @@
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The real switch has the same three stops, LANDING / OFF / TAXI.
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
-    (id: "parking_brake", label: "PARK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("set", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
-    (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("up", -0.3665), ("down", 0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
+    (id: "parking_brake", label: "PARK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
     // In the real jet the throttle itself goes past a stop to OFF, with a release on it. Here the release
     // is a latch behind the throttle.
     (id: "fuel_cutoff", label: "Throttle CUTOFF release", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("cut off", 0.0), ("idle", -0.6981)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
