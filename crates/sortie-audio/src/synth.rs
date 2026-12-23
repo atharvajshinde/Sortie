@@ -273,7 +273,7 @@ pub fn synth_touchdown() -> SoundBuffer {
 }
 
 /// One-shot sound of `seconds` from time and white noise.
-fn struck(seed: u64, seconds: f32, mut at: impl FnMut(f32, f32) -> f32) -> SoundBuffer {
+pub(crate) fn struck(seed: u64, seconds: f32, mut at: impl FnMut(f32, f32) -> f32) -> SoundBuffer {
     let n = (SAMPLE_RATE as f32 * seconds) as usize;
     let mut rng = SplitMix64::new(seed);
     let samples: Vec<f32> = (0..n)

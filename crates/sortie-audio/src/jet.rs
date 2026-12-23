@@ -50,7 +50,7 @@ pub struct JetControls {
 
 /// Two-pole state-variable filter, stable while its frequency moves.
 #[derive(Debug, Clone, Copy, Default)]
-struct Filter {
+pub(crate) struct Filter {
     g: f32,
     k: f32,
     s1: f32,
@@ -58,13 +58,13 @@ struct Filter {
 }
 
 impl Filter {
-    fn tune(&mut self, hz: f32, q: f32, rate: f32) {
+    pub(crate) fn tune(&mut self, hz: f32, q: f32, rate: f32) {
         self.g = (PI * (hz / rate).clamp(0.0002, 0.45)).tan();
         self.k = 1.0 / q;
     }
 
     /// Returns (low-pass, band-pass with unit peak gain).
-    fn run(&mut self, x: f32) -> (f32, f32) {
+    pub(crate) fn run(&mut self, x: f32) -> (f32, f32) {
         let band = (self.s1 + self.g * (x - self.s2)) / (1.0 + self.g * (self.g + self.k));
         let low = self.s2 + self.g * band;
         self.s1 = 2.0 * band - self.s1;
@@ -102,6 +102,8 @@ struct Levels {
     crackle_chance: f32,
     airflow: f32,
     wheels: f32,
+    /// Air conditioning, which lives on air from the engine or the wind.
+    vent: f32,
     /// Unevenness of the airflow.
     gusty: f32,
 }
@@ -210,9 +212,17 @@ impl JetVoice {
         } else {
             0.36 * windmill
         };
+        // An engine that has just lit is far from the roar of idle.
+        let lighting = windmill.powi(2);
         let wobble = 1.0 + 0.02 * self.drift;
         let q = (self.now.cas_mps / 300.0).powi(2).min(1.6);
         let pitch = 1.0 + self.now.shift;
+        // Slow wheels are heard over an idling engine too; at the speed of a
+        // take-off this part is gone.
+        let taxiing = {
+            let w = self.now.wheels;
+            0.36 * (1.0 - (-8.0 * w).exp()) * (1.0 - w).powi(2)
+        };
         let fan_hz = FAN_MAX_HZ * fan_speed * wobble * pitch;
         self.levels = Levels {
             fan_step: fan_hz / self.rate,
@@ -220,13 +230,14 @@ impl JetVoice {
             fan: (0.016 + 0.029 * power) * windmill.powi(2) * (1.0 - 0.45 * thrust),
             core_whine: 0.022 * windmill.powi(2),
             buzz: 0.10 * ((power - 0.55) / 0.45).clamp(0.0, 1.0),
-            roar: self.burn * (0.16 + 0.95 * thrust + 0.80 * ab),
-            core_noise: self.burn * (0.11 + 0.15 * power),
+            roar: self.burn * lighting * (0.16 + 0.95 * thrust + 0.80 * ab),
+            core_noise: self.burn * lighting * (0.11 + 0.15 * power),
             combustion: self.burn * 2.3 * ab,
             crackle: self.burn * (0.10 * thrust.powi(3) + 0.95 * ab),
             crackle_chance: (25.0 + 110.0 * ab) / self.rate,
             airflow: q * (1.0 + 0.9 * self.now.rush),
-            wheels: 0.9 * self.now.wheels,
+            wheels: 0.9 * self.now.wheels + taxiing,
+            vent: 0.055 * windmill.max(q.min(1.0)),
             gusty: 0.8 + 4.5 * self.now.rush,
         };
 
@@ -330,7 +341,7 @@ impl JetVoice {
                 + wheels
                 + 0.10 * tones
                 + 0.85 * air
-                + 0.055 * ear.vent.run(white).1;
+                + l.vent * ear.vent.run(white).1;
             *sample =
                 self.master * (1.0 - self.now.faded) * (outside + (cabin - outside) * self.cockpit);
         }

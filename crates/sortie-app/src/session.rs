@@ -778,6 +778,7 @@ impl FlightSession {
             },
             head_yaw_rad: self.camera.head.yaw_rad(),
             thunder: self.thunder_now,
+            ..AudioFrameInput::default()
         }
     }
 
