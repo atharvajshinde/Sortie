@@ -1,0 +1,8 @@
+// A moonless summer night with the Milky Way in the south.
+SkyState(
+    date: (year: 2026, month: 8, day: 12),
+    time: Clock(hour: 21, minute: 45),
+    haze: 0.7,
+    cirrus: 0.0,
+    middle: 0.0,
+)

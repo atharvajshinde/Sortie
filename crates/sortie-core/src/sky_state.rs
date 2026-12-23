@@ -422,6 +422,18 @@ mod tests {
         for name in ["dawn", "morning", "noon", "golden_hour", "dusk"] {
             SkyState::load(data, name).unwrap_or_else(|e| panic!("{e}"));
         }
+        for (name, lit, up) in [
+            ("moonlight", 0.97..1.01, 40.0..70.0),
+            ("starlight", 0.0..0.05, -90.0..0.0),
+        ] {
+            let sky = SkyState::load(data, name).unwrap_or_else(|e| panic!("{e}"));
+            let clock = sky.at(OWENS_VALLEY);
+            let night = clock.night(0.0);
+            let height = night.moon_dir.y.asin().to_degrees();
+            assert!(lit.contains(&night.moon_lit), "{name}: {}", night.moon_lit);
+            assert!(up.contains(&height), "{name}: {height}");
+            assert!(clock.sun(0.0).elevation_rad.to_degrees() < -18.0, "{name}");
+        }
         assert_eq!(
             SkyState::load(data, DEFAULT_SKY).expect("default sky"),
             SkyState::default()

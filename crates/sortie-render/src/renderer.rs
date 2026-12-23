@@ -10,12 +10,13 @@ use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::color::Rgba8;
-use crate::effects::EffectsPass;
+use crate::effects::{EffectLight, EffectsPass};
 use crate::font::Face;
 use crate::hud;
 use crate::jet_lights::JetLightPass;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
+use crate::night::NightPass;
 use crate::overlay::Overlay;
 use crate::profiler::Profiler;
 use crate::scene::Scene;
@@ -86,6 +87,7 @@ pub struct Renderer {
     terrain_pass: TerrainPass,
     terrain_gpu: Option<TerrainGpu>,
     clouds: Option<crate::clouds::CloudLayer>,
+    night: Option<NightPass>,
     scenery: Option<crate::scenery::SceneryLayer>,
     aircraft_pass: AircraftPass,
     jet_lights: JetLightPass,
@@ -147,6 +149,7 @@ impl Renderer {
             terrain_pass,
             terrain_gpu: None,
             clouds: None,
+            night: None,
             scenery: None,
             aircraft_pass,
             jet_lights,
@@ -184,6 +187,7 @@ impl Renderer {
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
         self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
+        self.night = Some(NightPass::new(&self.gl, tier)?);
         self.scenery = Some(crate::scenery::SceneryLayer::new(&self.gl, terrain, tier)?);
         self.tier = tier;
         self.sky_cube_key = None;
@@ -389,13 +393,8 @@ impl Renderer {
             plain_y_m,
             altitude_step: (scene.view.camera_altitude_m / SKY_CUBE_STEP_M).round() as i32,
         };
-        let palette = self.air.resolve(
-            &scene.palette,
-            &scene.view,
-            plain_albedo,
-            plain_y_m,
-            self.wait_for_sky,
-        )?;
+        let scene = &self.in_its_light(scene, plain_albedo, plain_y_m)?;
+        let palette = scene.palette;
         let light = SkyCubeLight::of(scene, &palette);
         if !self
             .sky_cube_key
@@ -462,6 +461,31 @@ impl Renderer {
         Ok(())
     }
 
+    /// `scene` with this frame's light filled in. At night `view.sun_dir`
+    /// points to the moon, so that whatever is lit or casts a shadow by day
+    /// does the same by moonlight.
+    fn in_its_light(
+        &mut self,
+        scene: &Scene,
+        plain_albedo: [f32; 3],
+        plain_y_m: f32,
+    ) -> Result<Scene, GlError> {
+        let palette = self.air.resolve(
+            &scene.palette,
+            &scene.view,
+            &scene.night,
+            plain_albedo,
+            plain_y_m,
+            self.wait_for_sky,
+        )?;
+        let mut lit = Scene {
+            palette,
+            ..scene.clone()
+        };
+        lit.view.sun_dir = palette.light.key_dir;
+        Ok(lit)
+    }
+
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
@@ -469,16 +493,8 @@ impl Renderer {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
-        let scene = &Scene {
-            palette: self.air.resolve(
-                &scene.palette,
-                &scene.view,
-                plain_albedo,
-                plain_y_m,
-                self.wait_for_sky,
-            )?,
-            ..scene.clone()
-        };
+        let sun_dir = Vec3::from_array(scene.view.sun_dir);
+        let scene = &self.in_its_light(scene, plain_albedo, plain_y_m)?;
 
         self.profiler.begin_gpu_frame();
         let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
@@ -604,6 +620,9 @@ impl Renderer {
                 plain_albedo,
                 plain_y_m,
             )?;
+            if let Some(night) = self.night.as_ref().filter(|_| scene.show_terrain) {
+                night.draw(&self.gl, scene, view_proj, sun_dir, (rw, rh))?;
+            }
         }
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
@@ -653,7 +672,10 @@ impl Renderer {
             &scene.view.camera,
             view_proj,
             self.tier,
-            &sight,
+            &EffectLight {
+                seen: &sight,
+                smoke_tint: scene.palette.light.smoke_tint(),
+            },
         )?;
 
         let mut combiner_proj = None;

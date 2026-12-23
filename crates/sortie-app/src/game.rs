@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
+use sortie_core::night::NightSky;
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_net::fleet::Fleet;
@@ -95,6 +96,7 @@ struct Airshow {
     sun_dir: [f32; 3],
     haze: f32,
     clouds: CloudWeather,
+    night: NightSky,
 }
 
 /// What waits for its map.
@@ -420,7 +422,8 @@ impl Game {
         });
         let sky = SkyState::load(&self.data_dir, self.sky.as_deref().unwrap_or(SHOW_SKY))?;
         let sky = self.weather.map_or(sky, |w| sky.in_weather(w));
-        let sun = sky.at(terrain.desc.location).sun(0.0);
+        let clock = sky.at(terrain.desc.location);
+        let sun = clock.sun(0.0);
         self.airshow = Some(Airshow {
             show: Show::new(centre, frozen),
             back_to: Page::Hangar,
@@ -432,6 +435,7 @@ impl Game {
             ),
             haze: sky.haze as f32,
             clouds: CloudWeather::new(&sky, 0.0),
+            night: clock.night(0.0),
         });
         tracing::info!("airshow started");
         self.menu.close();
@@ -531,6 +535,7 @@ impl Game {
             palette: sky_palette(terrain, a.haze),
             sun_dir: a.sun_dir,
             clouds: a.clouds,
+            night: a.night,
             tier: self.tier,
             ground_m: &|x, z| terrain.height_at(x, z),
         };
@@ -1564,6 +1569,7 @@ mod tests {
                 sun_dir: [0.0, 1.0, 0.0],
                 haze: 1.0,
                 clouds: CloudWeather::default(),
+                night: NightSky::default(),
             });
             assert!(game.skip_show());
             assert!(game.airshow.is_none());

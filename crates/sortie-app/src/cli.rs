@@ -179,7 +179,7 @@ Options:
   --free-fly                   Start with free-fly camera controls enabled
   --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --sun <AZIMUTH,ELEVATION>    Sun position in degrees (default: the scene's own)
-  --sky <NAME>                 Day and time: dawn, morning, noon, golden_hour, dusk (default: the mission's own)
+  --sky <NAME>                 Day and time: dawn, morning, noon, golden_hour, dusk, moonlight, starlight (default: the mission's own)
   --weather <NAME>             Low clouds: clear, scattered, broken, overcast, storm (default: the mission's own)
   --sun-rate <X>               Speed of the sun, 0 to 1000 times real time (default: 1)
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free

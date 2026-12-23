@@ -1128,6 +1128,7 @@ impl FlightSession {
     ) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = self.sun_dir();
+        let night = self.sky.night(self.sky_elapsed_s);
         let palette = sky_palette(terrain, self.haze);
         // Where the simulation has them, so what looks hidden is.
         let clouds = CloudWeather {
@@ -1607,6 +1608,7 @@ impl FlightSession {
                 .build_effect_scene(&self.world, blend, sc.camera_pos_m);
             sc.ordnance = ordnance(sc.camera_pos_m);
             sc.clouds = clouds;
+            sc.night = night;
             sc.hud = Some(hud);
             sc.time_s = self.time_s;
             return sc;
@@ -1657,6 +1659,7 @@ impl FlightSession {
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
                 clouds,
+                night,
                 studio: None,
                 time_s: self.time_s,
             }
@@ -1680,6 +1683,7 @@ impl FlightSession {
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
                 clouds,
+                night,
                 studio: None,
                 time_s: self.time_s,
             }

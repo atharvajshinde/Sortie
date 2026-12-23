@@ -8,6 +8,8 @@ use std::f32::consts::PI;
 
 use glam::{DMat3, DQuat, DVec3, Quat, Vec3};
 
+use sortie_core::night::NightSky;
+
 use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
@@ -69,6 +71,8 @@ pub struct Scene {
     pub ui_overlay: Option<UiOverlay>,
     /// Cloud layers and how far the wind has carried them.
     pub clouds: CloudWeather,
+    /// Where the stars and the moon stand.
+    pub night: NightSky,
     /// Draws the aircraft on a plain sheet instead of in the world.
     pub studio: Option<Studio>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
@@ -200,6 +204,7 @@ impl TestScene {
                 ui_overlay: None,
                 ordnance: Ordnance::default(),
                 clouds: CloudWeather::default(),
+                night: NightSky::default(),
                 studio: None,
                 time_s,
             },
@@ -233,6 +238,7 @@ impl TestScene {
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
                     clouds: CloudWeather::default(),
+                    night: NightSky::default(),
                     studio: None,
                     time_s,
                 }
@@ -267,6 +273,7 @@ impl TestScene {
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
                     clouds: CloudWeather::default(),
+                    night: NightSky::default(),
                     studio: None,
                     time_s,
                 }
@@ -349,6 +356,7 @@ impl TestScene {
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
                     clouds: CloudWeather::default(),
+                    night: NightSky::default(),
                     studio: None,
                     time_s,
                 }
@@ -432,6 +440,7 @@ impl TestScene {
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
                     clouds: CloudWeather::default(),
+                    night: NightSky::default(),
                     studio: None,
                     time_s,
                 }
@@ -519,6 +528,7 @@ impl TestScene {
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
                     clouds: CloudWeather::default(),
+                    night: NightSky::default(),
                     studio: None,
                     time_s,
                 }

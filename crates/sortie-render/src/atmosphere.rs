@@ -147,11 +147,9 @@ impl AtmosphereUniforms {
         _ground_linear: [f32; 3],
     ) {
         let l = &palette.light;
-        let [sx, _, sz] = view.sun_dir;
-        let flat = sx.hypot(sz).max(1e-6);
         program.set_vec3(&self.u_sun_dir, view.sun_dir);
         program.set_vec3(&self.u_sun_color, l.sun);
-        program.set_vec2(&self.u_sun_flat, [sx / flat, sz / flat]);
+        program.set_vec2(&self.u_sun_flat, l.sun_flat);
         program.set_vec3(&self.u_sky_ambient, l.sky_ambient);
         program.set_vec3(&self.u_ground_ambient, l.ground_ambient);
         program.set_vec3(&self.u_rayleigh_per_m, l.rayleigh_per_m);

@@ -19,6 +19,12 @@ licence, and source URL.
 | **USGS The National Map Imagery** (`USGSImageryOnly`, core 10 m + outer 40 m) | `data/terrain/sierra/{albedo,outer_albedo,landuse,outer_landuse}.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer |
 | **Poly Haven Terrain Micro-Detail** (`aerial_rocks_02`, `aerial_grass_rock`, `sand_01`, `snow_02`) | `data/terrain/sierra/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
 
+## Stars (sky plan S5)
+
+| Asset | Local Path | Author | Licence | Source URL |
+|-------|------------|--------|---------|------------|
+| **Star table**: places, magnitudes and colours, fetched by `tools/stars/fetch.mjs` | `data/sky/stars.csv` | Wikidata contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://www.wikidata.org |
+
 ## Hero Aircraft External Models (M4)
 
 | Asset | Local Path | Author | Licence | Source URL |

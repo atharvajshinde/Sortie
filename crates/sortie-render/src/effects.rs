@@ -67,6 +67,22 @@ impl EffectScene {
     }
 }
 
+/// What the air does to the effects of a frame.
+pub struct EffectLight<'a> {
+    /// Share of a thing at a place that clouds leave to be seen.
+    pub seen: &'a dyn Fn(Vec3) -> f32,
+    /// Colour of the light on smoke, 1 by day; fire and tracers have their own.
+    pub smoke_tint: [f32; 3],
+}
+
+impl std::fmt::Debug for EffectLight<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EffectLight")
+            .field("smoke_tint", &self.smoke_tint)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Maximum billboard particles per frame by quality tier (keeps Potato strictly inside budget).
 pub fn max_particles_for_tier(tier: QualityTier) -> usize {
     match tier {
@@ -158,8 +174,9 @@ impl EffectsPass {
         camera: &CameraBasis,
         view_proj: Mat4,
         tier: QualityTier,
-        seen: &dyn Fn(Vec3) -> f32,
+        light: &EffectLight<'_>,
     ) -> Result<(), GlError> {
+        let seen = light.seen;
         if effects.is_empty() {
             return Ok(());
         }
@@ -195,12 +212,11 @@ impl EffectsPass {
         self.sorted_alpha
             .sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         for &(_, idx) in &self.sorted_alpha {
-            push_billboard(
-                &mut self.alpha_verts,
-                &veiled(&effects.particles[idx], seen),
-                cam_right,
-                cam_up,
-            );
+            let mut p = veiled(&effects.particles[idx], seen);
+            for (c, tint) in p.color.0.iter_mut().zip(light.smoke_tint) {
+                *c = (f32::from(*c) * tint).round() as u8;
+            }
+            push_billboard(&mut self.alpha_verts, &p, cam_right, cam_up);
         }
 
         // Append incandescent tracer streaks into the additive batch.

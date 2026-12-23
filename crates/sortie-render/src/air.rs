@@ -5,6 +5,7 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+use sortie_core::night::NightSky;
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
 use crate::sky::{SkyPalette, SkyView};
@@ -32,6 +33,18 @@ const ADAPTATION: f32 = 0.6;
 const ADAPTATION_FLOOR: f32 = 3.0e-4;
 /// Glow of the night sky in scene units, so that night is never pure black.
 const NIGHT_GLOW: Rgb = [0.0040, 0.0058, 0.0110];
+/// What a full moon adds to that glow.
+const MOONLIT_GLOW: Rgb = [0.0055, 0.0090, 0.0170];
+/// Light on the ground from the stars and the air's own glow, more than what
+/// one sees of them, so that a ridge can be told from the sky it stands in.
+const STARLIGHT: Rgb = [0.0110, 0.0165, 0.0270];
+/// Light of a full moon high up on a surface facing it, in scene units. Set
+/// by eye: with the exposure of dusk the true value would show nothing.
+const MOONLIGHT: Rgb = [0.100, 0.145, 0.215];
+/// Sine of the sun's height below which the moon starts to light the world
+/// in its place, and that where it does so fully: -6 and -11 degrees. No
+/// place a jet reaches sees the sun itself any more.
+const MOON_TAKES_OVER: [f32; 2] = [-0.1045, -0.1908];
 /// Share of haze extinction that is scattering; the rest is absorbed.
 /// Typical of continental haze (estimate).
 const HAZE_SCATTER_SHARE: f32 = 0.9;
@@ -68,6 +81,17 @@ pub struct AirLight {
     pub inv_scale_height: [f32; 2],
     /// Sine of the visible horizon's elevation: zero or below.
     pub horizon_y: f32,
+    /// Towards what gives `sun`: the sun, or the moon at night.
+    pub key_dir: [f32; 3],
+    /// Unit vector in x and z towards the sun, even when it is down: the sky
+    /// is brightest there.
+    pub sun_flat: [f32; 2],
+    /// Colour of the moon's lit face, as displayed.
+    pub moon: Rgb,
+    /// Magnitude of the faintest star that shows.
+    pub faintest_star: f32,
+    /// 0 by day and at dusk, 1 once the night is complete.
+    pub night: f32,
 }
 
 impl Default for AirLight {
@@ -83,8 +107,49 @@ impl Default for AirLight {
             haze_per_m: 0.0,
             inv_scale_height: [1.0 / RAYLEIGH_SCALE_HEIGHT_M, 1.0],
             horizon_y: 0.0,
+            key_dir: [0.0, 1.0, 0.0],
+            sun_flat: [1.0, 0.0],
+            moon: [0.0; 3],
+            faintest_star: f32::NEG_INFINITY,
+            night: 0.0,
         }
     }
+}
+
+/// 0 while the sun lights the world, 1 when only the moon does.
+fn darkness(mu_sun: f32) -> f32 {
+    let [from, to] = MOON_TAKES_OVER;
+    let t = ((from - mu_sun) / (from - to)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Light of the moon against that of a full one. In truth a half moon gives a
+/// tenth; the eye, which adapts, sees more.
+fn moon_share(lit: f64) -> f32 {
+    (lit.clamp(0.0, 1.0) as f32).powf(1.6)
+}
+
+/// Magnitude of the faintest star seen with the sun at `mu_sun` and
+/// `moonlight` between 0 and 1.
+fn faintest_star(mu_sun: f32, moonlight: f32) -> f32 {
+    // Sun height in degrees and magnitude.
+    const SEEN: [[f32; 2]; 6] = [
+        [-16.0, 6.7],
+        [-12.0, 5.4],
+        [-9.0, 3.8],
+        [-6.0, 1.5],
+        [-3.0, -1.5],
+        [0.0, -5.0],
+    ];
+    let sun_deg = mu_sun.asin().to_degrees();
+    let mut faintest = SEEN[0][1];
+    for w in SEEN.windows(2) {
+        let ([x0, a], [x1, b]) = (w[0], w[1]);
+        if sun_deg > x0 {
+            faintest = a + (b - a) * ((sun_deg - x0) / (x1 - x0)).min(1.0);
+        }
+    }
+    faintest - 1.3 * moonlight
 }
 
 impl AirLight {
@@ -102,6 +167,22 @@ impl AirLight {
             ground_ambient: self.ground_ambient.map(|c| c * (1.0 - 0.6 * lost)),
             ..*self
         }
+    }
+
+    /// What to multiply displayed colours by that were chosen for daylight,
+    /// such as those of smoke: 1 by day.
+    pub fn smoke_tint(&self) -> Rgb {
+        std::array::from_fn(|i| {
+            let light = 0.5 * self.sun[i] + self.sky_ambient[i];
+            let shown = (light / 0.42).clamp(0.0, 1.0).powf(0.62);
+            1.0 + (shown - 1.0) * self.night
+        })
+    }
+
+    /// Brightness of the Milky Way, as displayed: only once the faint stars
+    /// are out.
+    pub fn milky_way(&self) -> f32 {
+        0.24 * ((self.faintest_star - 4.6) / 2.0).clamp(0.0, 1.0)
     }
 }
 
@@ -303,6 +384,8 @@ struct Uploaded {
     keys: [i32; 2],
     t: f32,
     exposure: f32,
+    /// Moonlight in the air, from 0 to 1.
+    moonlight: f32,
     /// Light on level ground from the sky, and the mean haze at the horizon,
     /// before exposure.
     irradiance: Rgb,
@@ -312,12 +395,13 @@ struct Uploaded {
 impl Uploaded {
     /// Five metres, or a hundredth of a sun step, change the sky by less
     /// than one display level.
-    fn serves(&self, altitude_m: f32, blend: &Blend<'_>) -> bool {
+    fn serves(&self, altitude_m: f32, moonlight: f32, blend: &Blend<'_>) -> bool {
         (self.altitude_m - altitude_m).abs() <= 5.0
             // After a jump of the sun the same keys mean another sky.
             && self.origin_rad == blend.origin_rad
             && self.keys == blend.keys
             && (self.t - blend.t).abs() <= 0.01
+            && (self.moonlight - moonlight).abs() <= 0.01
     }
 }
 
@@ -363,6 +447,7 @@ impl AirState {
         &mut self,
         palette: &SkyPalette,
         view: &SkyView,
+        night: &NightSky,
         ground: Rgb,
         plain_y_m: f32,
         wait: bool,
@@ -393,7 +478,15 @@ impl AirState {
         };
 
         let altitude = view.camera_altitude_m.clamp(0.0, sky_model::TABLE_TOP_M);
-        let up_to_date = self.uploaded.filter(|u| u.serves(altitude, &blend));
+        let dark = darkness(mu_sun);
+        let mu_moon = night.moon_dir.y as f32;
+        let share = moon_share(night.moon_lit);
+        // It lights the air from soon after it rises.
+        let moonlight = dark * share * (mu_moon * 5.0 + 0.1).clamp(0.0, 1.0);
+        let night_glow: Rgb = std::array::from_fn(|i| NIGHT_GLOW[i] + MOONLIT_GLOW[i] * moonlight);
+        let up_to_date = self
+            .uploaded
+            .filter(|u| u.serves(altitude, moonlight, &blend));
         let sky = match up_to_date {
             Some(u) => u,
             None => {
@@ -406,7 +499,7 @@ impl AirState {
                     0,
                     SIZE.azimuth as u32 * 2,
                     SIZE.elevation as u32,
-                    &encode_slice(&self.slice, exposure),
+                    &encode_slice(&self.slice, exposure, night_glow),
                 )?;
                 Uploaded {
                     altitude_m: altitude,
@@ -414,6 +507,7 @@ impl AirState {
                     keys: blend.keys,
                     t: blend.t,
                     exposure,
+                    moonlight,
                     irradiance: sky_irradiance(&self.slice, sky_model::horizon_mu(altitude)),
                     horizon: horizon_mean(&self.slice),
                 }
@@ -425,16 +519,38 @@ impl AirState {
         let k = sky.exposure;
         let lit = |c: Rgb| c.map(|v| v * k);
         // The ground's daylight, not that of a jet far above it.
-        let sun = lit(model.sun_transmittance(altitude.min(4_000.0), mu_sun));
+        let ground_m = altitude.min(4_000.0);
+        let moon_is_key = dark > 0.0;
+        let key = |h_m: f32| -> Rgb {
+            if moon_is_key {
+                let through = model.sun_transmittance(h_m, mu_moon);
+                std::array::from_fn(|i| MOONLIGHT[i] * through[i] * share * dark)
+            } else {
+                lit(model.sun_transmittance(h_m, mu_sun))
+            }
+        };
+        let sun = key(ground_m);
         let glow =
-            |c: Rgb, gain: f32| -> Rgb { std::array::from_fn(|i| c[i] * k * gain + NIGHT_GLOW[i]) };
-        let sky_ambient = glow(sky.irradiance, SKY_GAIN);
-        let up = mu_sun.max(0.0);
+            |c: Rgb, gain: f32| -> Rgb { std::array::from_fn(|i| c[i] * k * gain + night_glow[i]) };
+        let mut sky_ambient = glow(sky.irradiance, SKY_GAIN);
+        for (c, star) in sky_ambient.iter_mut().zip(STARLIGHT) {
+            *c += star * dark;
+        }
+        let up = if moon_is_key { mu_moon } else { mu_sun }.max(0.0);
+        let [sx, _, sz] = view.sun_dir;
+        let flat = sx.hypot(sz).max(1e-6);
+        // By day the moon is a little brighter than the sky.
+        let night_face = ((0.05 - mu_sun) / 0.20).clamp(0.0, 1.0);
+        let moon_level = 0.15 + 0.80 * night_face;
         let thin = |scale: f32| (-view.camera_altitude_m / scale).exp();
         let light = AirLight {
             sun,
-            disc: lit(model.sun_transmittance(altitude, mu_sun)),
-            high_sun: lit(model.sun_transmittance(HIGH_CLOUD_M, mu_sun)),
+            disc: if moon_is_key {
+                [0.0; 3]
+            } else {
+                lit(model.sun_transmittance(altitude, mu_sun))
+            },
+            high_sun: key(HIGH_CLOUD_M),
             sky_ambient,
             ground_ambient: std::array::from_fn(|i| ground[i] * (sun[i] * up + sky_ambient[i])),
             horizon: roll_off(glow(sky.horizon, PI * SKY_GAIN)),
@@ -445,6 +561,17 @@ impl AirState {
                 1.0 / palette.haze_scale_height_m,
             ],
             horizon_y: plain_horizon_y(view.camera_altitude_m - plain_y_m),
+            key_dir: if moon_is_key {
+                night.moon_dir.as_vec3().to_array()
+            } else {
+                view.sun_dir
+            },
+            sun_flat: [sx / flat, sz / flat],
+            moon: model
+                .sun_transmittance(altitude, mu_moon)
+                .map(|t| t * moon_level),
+            faintest_star: faintest_star(mu_sun, moonlight),
+            night: dark,
         };
         Ok(SkyPalette { light, ..*palette })
     }
@@ -473,11 +600,11 @@ fn roll_off(c: Rgb) -> Rgb {
 }
 
 /// Sky (left half) and haze (right half) as native-endian RGBA16F texels.
-fn encode_slice(slice: &[SkyTexel], exposure: f32) -> Vec<u8> {
+fn encode_slice(slice: &[SkyTexel], exposure: f32, night_glow: Rgb) -> Vec<u8> {
     let gain = exposure * PI * SKY_GAIN;
     let mut out = Vec::with_capacity(slice.len() * 16);
     let mut put = |c: &Rgb| {
-        let lit = std::array::from_fn(|i| c[i] * gain + NIGHT_GLOW[i]);
+        let lit = std::array::from_fn(|i| c[i] * gain + night_glow[i]);
         for v in roll_off(lit) {
             out.extend(half_bits(v).to_ne_bytes());
         }
@@ -508,6 +635,54 @@ mod tests {
         let blueness = |c: Rgb| c[2] / c[0];
         assert!(blueness(dull.sky_ambient) < 0.6 * blueness(day.sky_ambient));
         assert!(luminance(dull.sky_ambient) > 0.5 * luminance(day.sky_ambient));
+    }
+
+    #[test]
+    fn the_moon_takes_over_where_no_sun_is_left() {
+        let sin = |deg: f32| deg.to_radians().sin();
+        assert_eq!(darkness(sin(-5.9)), 0.0);
+        assert_eq!(darkness(sin(-11.1)), 1.0);
+        // Even at the top of the sky table the sun has set by then.
+        let model = SkyModel::new(Air {
+            haze_scattering_per_m: 2.0e-5,
+            haze_absorption_per_m: 2.0e-6,
+            haze_scale_height_m: 2_000.0,
+            ground_albedo: [0.2; 3],
+        });
+        assert_eq!(model.sun_transmittance(16_000.0, sin(-6.0)), [0.0; 3]);
+        assert!(moon_share(0.5) > 0.1 && moon_share(0.5) < 0.5);
+    }
+
+    #[test]
+    fn smoke_does_not_glow_at_night() {
+        let dusk = AirLight::default();
+        assert_eq!(dusk.smoke_tint(), [1.0; 3]);
+        let night = AirLight { night: 1.0, ..dusk };
+        let moonlit = AirLight {
+            sun: MOONLIGHT,
+            ..night
+        };
+        for c in 0..3 {
+            assert!(night.smoke_tint()[c] < 0.2);
+            assert!((0.25..0.7).contains(&moonlit.smoke_tint()[c]));
+        }
+    }
+
+    #[test]
+    fn stars_come_out_evenly() {
+        let at = |deg: f32| faintest_star(deg.to_radians().sin(), 0.0);
+        assert!(at(5.0) < -4.0 && at(-20.0) > 6.5);
+        for i in 0..400 {
+            let deg = -20.0 + 0.05 * i as f32;
+            let fewer = at(deg) - at(deg + 0.05);
+            assert!((-1e-4..0.07).contains(&fewer), "{deg}: {fewer}");
+        }
+        // A full moon drowns the faint ones, and the Milky Way.
+        let light = |moon| AirLight {
+            faintest_star: faintest_star(-0.5, moon),
+            ..AirLight::default()
+        };
+        assert!(light(1.0).milky_way() < 0.6 * light(0.0).milky_way());
     }
 
     #[test]
@@ -586,14 +761,16 @@ mod tests {
             keys: noon.keys,
             t: noon.t,
             exposure: 1.0,
+            moonlight: 0.0,
             irradiance: [0.0; 3],
             horizon: [0.0; 3],
         };
-        assert!(shown.serves(0.0, &noon));
+        assert!(shown.serves(0.0, 0.0, &noon));
+        assert!(!shown.serves(0.0, 0.5, &noon));
         tables.follow(&model, 1.0, 0.0, true);
         let sunset = tables.blend(0.0).expect("a table");
         assert_eq!((shown.keys, shown.t), (sunset.keys, sunset.t));
-        assert!(!shown.serves(0.0, &sunset));
+        assert!(!shown.serves(0.0, 0.0, &sunset));
     }
 
     #[test]

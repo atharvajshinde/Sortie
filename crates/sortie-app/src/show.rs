@@ -7,6 +7,7 @@
 //! playback speed, and any moment can be drawn on its own.
 
 use glam::{DVec3, Mat3, Quat};
+use sortie_core::night::NightSky;
 use sortie_render::QualityTier;
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance};
 use sortie_render::camera::CameraBasis;
@@ -277,6 +278,8 @@ pub struct Stage<'a> {
     pub palette: SkyPalette,
     pub sun_dir: [f32; 3],
     pub clouds: CloudWeather,
+    /// Stars and moon.
+    pub night: NightSky,
     pub tier: QualityTier,
     pub ground_m: &'a dyn Fn(f64, f64) -> f64,
 }
@@ -630,6 +633,7 @@ impl Show {
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
             clouds: stage.clouds,
+            night: stage.night,
             studio: None,
             time_s: (beat * BEAT_S) as f32,
         }

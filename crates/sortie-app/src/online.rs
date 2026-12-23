@@ -79,12 +79,14 @@ impl Default for OnlineSettings {
 
 impl OnlineSettings {
     /// Skies offered for hosting: file name and label.
-    pub const SKIES: [(&str, &str); 5] = [
+    pub const SKIES: [(&str, &str); 7] = [
         ("dawn", "Dawn"),
         ("morning", "Morning"),
         ("noon", "Noon"),
         ("golden_hour", "Golden hour"),
         ("dusk", "Dusk"),
+        ("moonlight", "Moonlit night"),
+        ("starlight", "Dark night"),
     ];
     /// Low clouds offered, from the best weather to the worst.
     pub fn weather_label(weather: Weather) -> &'static str {

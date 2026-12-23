@@ -61,6 +61,8 @@ pub struct SkyViewsArgs {
     pub cover: Option<[f32; 2]>,
     /// Low clouds; the usual ones if empty.
     pub weathers: Vec<Weather>,
+    /// Files in `data/sky`, each a row instead of the usual sun heights.
+    pub skies: Vec<String>,
     /// Altitudes in metres instead of those of the sheet.
     pub heights_m: Vec<f64>,
 }
@@ -175,12 +177,15 @@ Usage:
                                                    drift from the full one
   sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high] [--only <VIEW>]...
                              [--cover <CIRRUS,MIDDLE>] [--weather <NAME>]... [--height <M>]...
+                             [--sky <NAME>]...
                                                    Contact sheet of the sky. Rows: sun at 60, 30,
                                                    10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
                                                    and 15 km, each towards, across and away from it.
                                                    --only sun10-3000m-towards draws just that one,
                                                    --weather clear, scattered, broken, overcast,
-                                                   storm or all; --height looks from elsewhere
+                                                   storm or all; --height looks from elsewhere;
+                                                   --sky shows a day of data/sky as it is, with
+                                                   its moon if that gives the light
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
@@ -332,6 +337,7 @@ where
             let mut cover = None;
             let mut weathers = Vec::new();
             let mut heights_m = Vec::new();
+            let mut skies = Vec::new();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -349,6 +355,7 @@ where
                             None => return Err(format!("no weather `{v}`")),
                         }
                     }
+                    "--sky" if !lapse => skies.push(it.next().ok_or("--sky needs a value")?),
                     "--height" if !lapse => {
                         let v = it.next().ok_or("--height needs a value")?;
                         let h: Option<f64> = v.parse().ok();
@@ -374,6 +381,7 @@ where
                 only,
                 cover,
                 weathers,
+                skies,
                 heights_m,
             };
             Ok(if lapse {

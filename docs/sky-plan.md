@@ -4,9 +4,9 @@ The plan for the best sky Sortie can draw within its hardware rules: OpenGL 3.1 
 targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets the limits, `docs/art-bible.md`
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
-Status on 2026-12-23: S0, S1 and S2 are built. S3 and S4 are built on `sky-high-clouds`; their frame times and
-golden images are still to be done, so S4 has not yet shown that High meets its time limits. Still open from
-before: timings on an integrated GPU.
+Status on 2026-12-23: S0, S1 and S2 are built. S3 and S4 are built on `sky-high-clouds`, S5 mostly: the light of an
+afterburner on nearby cloud and a flown night landing are missing. Frame times and golden images for S3 to S5
+are still to be done, so High has not yet shown that it meets its limits, nor has any integrated GPU.
 
 ## 1. The target
 
@@ -82,7 +82,7 @@ not from their code. A new note, `docs/reference-notes/sky.md`, records this.
 | Middle layer | flat textured sheet | sheet with sun shading | as Medium (D-465); ray-marched in S4 if it is missed |
 | Cirrus | one texture fetch, drifting | two fetches, drifting | two fetches + halo and sun dogs |
 | Cloud shadows | overall dimming by their cover | on terrain, jets and cockpit | on terrain, jets and cockpit |
-| Night | bright stars, moon disc | all stars, moon phase | + Milky Way, moonlit clouds |
+| Night | bright stars, moon with its phase, moonlight | all stars | + Milky Way |
 
 **Cost limits for the whole plan, against the build before S1.** These are targets, not measurements.
 

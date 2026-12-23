@@ -33,6 +33,9 @@ pub enum HarnessError {
     /// Aircraft / cockpit `.glb` loading failure.
     #[error(transparent)]
     Asset(#[from] sortie_assets::AssetError),
+    /// A sky file did not load.
+    #[error(transparent)]
+    Sky(#[from] sortie_core::sky_state::SkyStateError),
     /// Stores data failure.
     #[error(transparent)]
     Stores(#[from] sortie_sim::SimError),

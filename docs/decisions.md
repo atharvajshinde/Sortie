@@ -984,3 +984,19 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-476: Inside a cloud, Potato and Medium draw veils** at a few distances that thicken with the cloud around the camera; High
   gets the same from its march. Wisps pass the canopy on every tier. Jets and cockpit lose sunlight in the shadow of a
   cloud. Particles, tracers, plumes and lights, which are drawn after the clouds, fade by the cloud in front of them.
+
+## Night (sky plan S5, 2026-12-23)
+
+- **D-477: Stars come from Wikidata (CC0), not from a published catalogue.** The terms of the Yale Bright Star Catalogue are
+  unclear and those of Hipparcos exclude commercial use. `tools/stars/fetch.mjs` asks Wikidata for the stars by their
+  Bright Star number and writes `data/sky/stars.csv`: 8,163 stars to magnitude 6.5. Potato draws those to 4.8.
+- **D-478: Stars and moon are computed, not painted** (`sortie_core::night`, after Meeus). Tests hold the stars to 0.03 and the
+  moon to 0.08 degrees against the US Naval Observatory. The moon is drawn 1.6 times its true size and without its tilt.
+- **D-479: Below 6 degrees under the horizon the moon becomes the key light**: the renderer points `sun_dir` at it, so terrain,
+  jets, clouds, cockpit and all shadows work by moonlight with no code of their own. It fades in until 11 degrees,
+  when no height a jet reaches sees the sun any more, so nothing jumps. The sky itself still follows the sun.
+- **D-480: Night is brighter than the truth.** Moonlight, starlight on the ground and the glow of the sky are set by eye, so that
+  ridges, clouds and the runway can be made out on a normal display. A half moon gives a third of a full one's light.
+- **D-481: The Milky Way is procedural and on High only**, placed by the true galactic axes.
+- **D-482: Smoke takes the colour of the light at night.** By day and at dusk its colours stay as they were chosen.
+- **D-483: Two new skies**, `moonlight` and `starlight`, can be chosen in free flight and when hosting.

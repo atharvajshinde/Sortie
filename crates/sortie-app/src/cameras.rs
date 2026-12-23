@@ -831,6 +831,7 @@ impl FreeCamera {
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
             clouds: sortie_render::clouds::CloudWeather::default(),
+            night: sortie_core::night::NightSky::default(),
             studio: None,
             time_s: 0.0,
         }
