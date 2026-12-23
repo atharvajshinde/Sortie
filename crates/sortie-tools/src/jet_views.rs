@@ -5,6 +5,7 @@ use glam::{DVec3, Vec3};
 use sortie_render::aircraft::AircraftAnim;
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
+use sortie_render::flex::AirframeFlex;
 use sortie_render::scene::{Scene, TestScene};
 use sortie_sim::stores::StoresSpec;
 
@@ -49,7 +50,7 @@ pub(crate) const VIEWS: [View; 17] = [
 ];
 
 /// Every named pose of the moving parts.
-const POSES: [&str; 12] = [
+const POSES: [&str; 15] = [
     "clean",
     "gear-down",
     "gear-doors",
@@ -62,6 +63,9 @@ const POSES: [&str; 12] = [
     "nozzle-open",
     "afterburner",
     "look-left",
+    "pull",
+    "push",
+    "roll-right",
 ];
 
 fn pose(name: &str) -> Option<AircraftAnim> {
@@ -83,8 +87,21 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         rudder_rad: s * std::f32::consts::FRAC_PI_6,
         ..clean
     };
+    // Tips at the limits of `flexing.rs` for a half span of 5 m.
+    let bent = |wing_m, twist_rad, tail_m, fin_m| AircraftAnim {
+        flex: AirframeFlex {
+            wing_m,
+            twist_rad,
+            tail_m,
+            fin_m,
+        },
+        ..clean
+    };
     Some(match name {
         "clean" => clean,
+        "pull" => bent([0.26; 2], [-0.03; 2], [-0.06; 2], [0.0; 2]),
+        "push" => bent([-0.12; 2], [0.014; 2], [0.04; 2], [0.0; 2]),
+        "roll-right" => bent([0.18, 0.02], [-0.04, 0.02], [0.05, -0.05], [0.06, 0.06]),
         "gear-down" => gear(1.0),
         "gear-doors" => gear(0.2),
         "gear-half" => gear(0.5),

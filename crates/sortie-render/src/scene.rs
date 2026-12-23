@@ -8,7 +8,9 @@ use std::f32::consts::PI;
 
 use glam::{DMat3, DQuat, DVec3, Quat, Vec3};
 
-use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
+use crate::aircraft::{
+    AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance, CockpitWorking,
+};
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
@@ -419,6 +421,7 @@ impl TestScene {
                             ..AvionicsState::default()
                         },
                         pilot: Some(PilotPose::default()),
+                        working: CockpitWorking::default(),
                     }),
                     hud: None,
                     effects: EffectScene::default(),

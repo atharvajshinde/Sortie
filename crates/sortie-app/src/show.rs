@@ -415,6 +415,7 @@ impl Show {
             lef_r_rad: pull * 1.2,
             nozzle_open: 0.15 + 0.85 * burner,
             afterburner_plume: burner,
+            flex: crate::flexing::steady((now.load_g - 1.0) as f32 / 9.0),
             ..AircraftAnim::default()
         }
     }

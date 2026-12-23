@@ -3,6 +3,7 @@
 use sdl2::Sdl;
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 
+use crate::frame_voice::{FrameControls, FrameVoice};
 use crate::jet::{JetControls, JetVoice};
 use crate::music::{MusicStatus, MusicVoice, StereoPcm};
 use crate::pilot_voice::{PilotControls, PilotVoice};
@@ -70,6 +71,8 @@ pub struct AudioFrameInput {
     pub boom_far: bool,
     /// The pilot's body, heard only in the cockpit.
     pub pilot: PilotControls,
+    /// Creaking and clinking of the airframe.
+    pub frame: FrameControls,
     /// Turn of the pilot's head, radians, `+` right.
     pub head_yaw_rad: f32,
 }
@@ -139,7 +142,7 @@ impl OneShotVoice {
 pub struct AudioLevels {
     /// Everything, including music.
     pub master: f32,
-    /// Engine and airflow.
+    /// Engine, airflow and the working airframe.
     pub engine: f32,
     /// Gun, missiles, flares and explosions.
     pub weapons: f32,
@@ -162,6 +165,8 @@ impl Default for AudioLevels {
 }
 
 const MAX_ONE_SHOTS: usize = 16;
+/// Loudness of the working airframe from the chase view.
+const FRAME_FROM_OUTSIDE: f32 = 0.4;
 
 /// Lock-guarded real-time stereo audio mixer running inside the SDL2 audio callback.
 pub struct FighterMixer {
@@ -169,6 +174,7 @@ pub struct FighterMixer {
     channels: usize,
     jet: JetVoice,
     pilot: PilotVoice,
+    frame: FrameVoice,
     /// How dull the world sounds as the pilot faints, `0..=1`, and how far
     /// the head is turned, `-1` left to `1`: goals and present values.
     faint: (f32, f32),
@@ -216,6 +222,7 @@ impl FighterMixer {
             channels: usize::from(channels.max(1)),
             jet: JetVoice::new(f64::from(out_rate.max(8_000))),
             pilot: PilotVoice::new(f64::from(out_rate.max(8_000))),
+            frame: FrameVoice::new(f64::from(out_rate.max(8_000))),
             faint: (0.0, 0.0),
             turned: (0.0, 0.0),
             dulled: [[0.0; 2]; 2],
@@ -269,6 +276,13 @@ impl FighterMixer {
         });
         let aboard = input.in_cockpit && !input.paused;
         self.pilot.set(input.pilot, aboard);
+        // Outside, wind and engine leave little of it.
+        let creaks = match (input.paused, input.in_cockpit) {
+            (true, _) => 0.0,
+            (false, true) => 1.0,
+            (false, false) => FRAME_FROM_OUTSIDE,
+        };
+        self.frame.set(input.frame, creaks);
         (self.faint.0, self.turned.0) = if aboard {
             (input.pilot.faint.clamp(0.0, 1.0), input.head_yaw_rad.sin())
         } else {
@@ -393,7 +407,8 @@ impl FighterMixer {
         let smooth_alpha = (1.0 - (-1.0 / (0.020 * self.out_rate)).exp()) as f32;
         let ch = self.channels;
         for frame in out.chunks_mut(ch) {
-            let jet = self.jet.next_frame().map(|s| s * self.levels.engine);
+            let (engine, metal) = (self.jet.next_frame(), self.frame.next_frame());
+            let jet = [0, 1].map(|ear| (engine[ear] + metal[ear]) * self.levels.engine);
             let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
                 + self.vulcan_aboard.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)

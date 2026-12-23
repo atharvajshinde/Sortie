@@ -23,6 +23,8 @@ pub mod cockpit_displays;
 mod cockpit_glass;
 pub mod color;
 pub mod effects;
+mod fasteners;
+pub mod flex;
 pub mod font;
 pub mod hud;
 pub mod jet_lights;

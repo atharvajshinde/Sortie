@@ -60,6 +60,7 @@ pub struct AircraftShadow {
     rig_light: Uniform,
     rig_model: Uniform,
     rig_bones: Uniform,
+    rig_flex: Uniform,
     target: RenderTarget,
     frame: Option<ShadowFrame>,
     self_map: DepthTarget,
@@ -87,6 +88,7 @@ impl AircraftShadow {
             rig_light: rig_program.uniform("u_light"),
             rig_model: rig_program.uniform("u_model"),
             rig_bones: rig_program.uniform("u_bones"),
+            rig_flex: rig_program.uniform("u_flex"),
             rig_program,
             u_light: program.uniform("u_light"),
             u_model: program.uniform("u_model"),
@@ -203,6 +205,7 @@ impl AircraftShadow {
             p.set_mat4(&self.rig_light, &light.to_cols_array());
             p.set_mat4(&self.rig_model, &root.to_cols_array());
             p.set_vec4_array(&self.rig_bones, &pose.rows());
+            p.set_vec4_array(&self.rig_flex, &aircraft.flex_rows(&inst.anim));
             aircraft.draw_rig_opaque(gl, lod)?;
             if let Some((mesh, rows, _)) = aircraft
                 .stores

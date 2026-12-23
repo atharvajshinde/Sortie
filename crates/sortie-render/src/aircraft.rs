@@ -27,6 +27,7 @@ use sortie_gl::{
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::avionics::AvionicsState;
+use crate::flex::{AirframeFlex, FlexShape};
 use crate::hud::HudState;
 use crate::jet_lights::JetLights;
 use crate::pilot_body::PilotPose;
@@ -160,6 +161,8 @@ pub struct AircraftAnim {
     /// Pilot's head, `+` right and `+` up.
     pub head_yaw_rad: f32,
     pub head_pitch_rad: f32,
+    /// Bending of wings, tailplanes and fins.
+    pub flex: AirframeFlex,
 }
 
 /// One external aircraft placed in camera-relative render space.
@@ -215,6 +218,20 @@ pub struct CockpitInstance {
     pub avionics: AvionicsState,
     /// The player's own body, or `None` to leave the seat empty.
     pub pilot: Option<PilotPose>,
+    /// What the load does to screws and canopy frame.
+    pub working: CockpitWorking,
+}
+
+/// How the cockpit's metal gives under load, in cockpit space (`+X` left,
+/// `+Y` up, `+Z` forward).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CockpitWorking {
+    /// Where loose things are pushed; length 1 at the jet's limit.
+    pub push: Vec3,
+    /// Rattling, `0..=1`.
+    pub chatter: f32,
+    /// Clock of the rattling, seconds.
+    pub time_s: f32,
 }
 
 #[derive(Debug)]
@@ -279,9 +296,22 @@ pub struct AircraftGpu {
     afterburner_anchors: Vec<Vec3>,
     /// Lamps read from the model's empties.
     pub(crate) lights: JetLights,
+    /// Which parts bend under load; models without hinges do not.
+    flex: Option<FlexShape>,
 }
 
 impl AircraftGpu {
+    /// `u_flex` of the hinged programs for `anim`; all zero leaves the jet
+    /// straight.
+    pub(crate) fn flex_rows(&self, anim: &AircraftAnim) -> [[f32; 4]; 5] {
+        self.flex.map_or(UNBENT, |shape| shape.rows(&anim.flex))
+    }
+
+    /// Where the point `p` of the unbent jet is, in its own axes.
+    pub(crate) fn flexed(&self, anim: &AircraftAnim, p: Vec3) -> Vec3 {
+        self.flex.map_or(p, |shape| shape.at(&anim.flex, p))
+    }
+
     /// Bone matrices for `anim`, if this is a hinged model.
     pub(crate) fn pose(&self, anim: &AircraftAnim) -> Option<Pose> {
         self.rig.as_ref().map(|r| r.rig.pose(anim))
@@ -326,6 +356,9 @@ impl AircraftGpu {
             Some(rig) => Some(upload_rig(gl, rig, bundle)?),
             None => None,
         };
+        let flex = rig
+            .as_ref()
+            .and_then(|_| FlexShape::from_model(&bundle.lods[0]));
         let lod = |i: usize| {
             if rig.is_some() {
                 Ok(LodGpu {
@@ -374,6 +407,7 @@ impl AircraftGpu {
             stores: None,
             afterburner_anchors,
             lights: JetLights::from_model(&bundle.lods[0]),
+            flex,
         })
     }
 
@@ -516,6 +550,7 @@ fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu,
             primitives.push(upload_primitive(
                 gl,
                 &verts,
+                &[],
                 &inds,
                 mat,
                 "batched_static",
@@ -539,6 +574,7 @@ fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu,
                 primitives.push(upload_primitive(
                     gl,
                     &prim.vertices,
+                    &[],
                     &prim.indices,
                     prim.material,
                     &node.name,
@@ -557,10 +593,13 @@ fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu,
     })
 }
 
+/// Uploads a node's mesh. The byte beside each normal is attribute 3, which
+/// `tags` fills; without tags it is 0.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_primitive(
     gl: &Gl,
     vertices: &[MeshVertex],
+    tags: &[u8],
     indices: &[u32],
     material: Option<usize>,
     node_name: &str,
@@ -571,8 +610,10 @@ pub(crate) fn upload_primitive(
     parent_rest: Mat4,
 ) -> Result<GpuPrimitive, GlError> {
     let mut vbytes = Vec::with_capacity(vertices.len() * MeshVertex::STRIDE);
-    for v in vertices {
+    for (i, v) in vertices.iter().enumerate() {
         v.write_le(&mut vbytes);
+        let pad = vbytes.len() - MeshVertex::STRIDE + 15;
+        vbytes[pad] = tags.get(i).copied().unwrap_or(0);
     }
     let idx_type = if vertices.len() <= usize::from(u16::MAX) + 1 {
         IndexType::U16
@@ -608,6 +649,12 @@ pub(crate) fn upload_primitive(
             components: 2,
             kind: AttribKind::F32,
             offset: 16,
+        },
+        VertexAttribute {
+            location: 3,
+            components: 1,
+            kind: AttribKind::U8,
+            offset: 15,
         },
     ];
     let hinge_local = compute_hinge_local(node_name, vertices);
@@ -812,6 +859,7 @@ struct PbrProgram {
     u_nozzle_uv: Uniform,
     u_normal_tex: Uniform,
     u_bones: Uniform,
+    u_flex: Uniform,
 }
 
 impl PbrProgram {
@@ -849,6 +897,7 @@ impl PbrProgram {
         Self {
             u_normal_tex: program.uniform("u_normal_tex"),
             u_bones: program.uniform("u_bones"),
+            u_flex: program.uniform("u_flex"),
             atmo: AtmosphereUniforms::new(&program),
             u_model: program.uniform("u_model"),
             u_normal_matrix: program.uniform("u_normal_matrix"),
@@ -893,6 +942,7 @@ pub(crate) struct PotatoProgram {
     pub(crate) u_emissive_mode: Uniform,
     pub(crate) u_emissive_tint: Uniform,
     u_bones: Uniform,
+    u_flex: Uniform,
 }
 
 impl PotatoProgram {
@@ -929,6 +979,7 @@ impl PotatoProgram {
             u_emissive_mode: pot_prog.uniform("u_emissive_mode"),
             u_emissive_tint: pot_prog.uniform("u_emissive_tint"),
             u_bones: pot_prog.uniform("u_bones"),
+            u_flex: pot_prog.uniform("u_flex"),
             program: pot_prog,
         })
     }
@@ -1172,9 +1223,12 @@ impl AircraftPass {
                     continue;
                 };
                 let rows = rig.rig.pose(&inst.anim).rows();
+                let flex = aircraft.flex_rows(&inst.anim);
                 if use_potato {
+                    potato.program.set_vec4_array(&potato.u_flex, &flex);
                     potato.program.set_vec4_array(&potato.u_bones, &rows);
                 } else {
+                    pbr.program.set_vec4_array(&pbr.u_flex, &flex);
                     pbr.program.set_vec4_array(&pbr.u_bones, &rows);
                 }
                 let mat = mesh.material.and_then(|m| aircraft.materials.get(m));
@@ -1269,7 +1323,7 @@ impl AircraftPass {
             for b in falling {
                 if let Some(visible) = stores.falling_bomb(b.position_rel_m.length()) {
                     let at = Mat4::from_rotation_translation(b.rotation, b.position_rel_m);
-                    draw_store(gl, tier, pbr, potato, stores, visible, at)?;
+                    draw_store(gl, tier, pbr, potato, stores, visible, at, &UNBENT)?;
                 }
             }
         }
@@ -1440,6 +1494,8 @@ impl AircraftPass {
                 &Mat3::from_quat(inst.rotation).to_cols_array(),
             );
             g.program
+                .set_vec4_array(&g.u_flex, &aircraft.flex_rows(&inst.anim));
+            g.program
                 .set_vec4_array(&g.u_bones, &rig.rig.pose(&inst.anim).rows());
             let tint = mesh
                 .material
@@ -1479,12 +1535,19 @@ fn draw_stores(
         return Ok(());
     };
     match stores.visible(&inst.anim, lod_idx) {
-        Some(visible) => draw_store(gl, tier, pbr, potato, stores, visible, inst_mat),
+        Some(visible) => {
+            let flex = aircraft.flex_rows(&inst.anim);
+            draw_store(gl, tier, pbr, potato, stores, visible, inst_mat, &flex)
+        }
         None => Ok(()),
     }
 }
 
+/// `u_flex` of a jet or bomb that is not bent.
+const UNBENT: [[f32; 4]; 5] = [[0.0; 4]; 5];
+
 /// Draws the stores mesh `visible` with the jointed program in use.
+#[allow(clippy::too_many_arguments)]
 fn draw_store(
     gl: &Gl,
     tier: QualityTier,
@@ -1493,11 +1556,14 @@ fn draw_store(
     stores: &StoresGpu,
     (mesh, rows, mat): Visible<'_>,
     model: Mat4,
+    flex: &[[f32; 4]; 5],
 ) -> Result<(), GlError> {
     let use_potato = tier == QualityTier::Potato;
     if use_potato {
+        potato.program.set_vec4_array(&potato.u_flex, flex);
         potato.program.set_vec4_array(&potato.u_bones, &rows);
     } else {
+        pbr.program.set_vec4_array(&pbr.u_flex, flex);
         pbr.program.set_vec4_array(&pbr.u_bones, &rows);
     }
     if tier == QualityTier::High

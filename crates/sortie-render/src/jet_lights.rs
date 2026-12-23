@@ -186,12 +186,13 @@ impl JetLightPass {
             if inst.anim.lights_off {
                 continue;
             }
-            let Some(lights) = fleet.get(usize::from(inst.model)).map(|a| &a.lights) else {
+            let Some(aircraft) = fleet.get(usize::from(inst.model)) else {
                 continue;
             };
             // Aircraft do not flash in step.
             let time_s = time_s + i as f32 * 0.37;
-            for &(kind, at) in &lights.lamps {
+            for &(kind, at) in &aircraft.lights.lamps {
+                let at = aircraft.flexed(&inst.anim, at);
                 let pos = inst.position_rel_m + inst.rotation * at;
                 let dist = pos.length().max(0.1);
                 let to_eye = inst.rotation.inverse() * (-pos / dist);

@@ -27,6 +27,12 @@ void main() {
     vec3 p = a_position;
     vec3 n = a_normal;
 #endif
+#ifdef BONES
+    flex(p, n);
+#endif
+#ifdef LOOSE
+    p += loose_shift();
+#endif
     vec4 rel = u_model * vec4(p, 1.0);
     v_rel_pos = rel.xyz;
     v_normal = u_normal_matrix * n;
