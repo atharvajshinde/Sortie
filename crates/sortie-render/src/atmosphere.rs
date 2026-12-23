@@ -114,6 +114,11 @@ pub struct AtmosphereUniforms {
     u_sky_table: Uniform,
     u_murk: Uniform,
     u_murk_top: Uniform,
+    u_beam_at: Uniform,
+    u_beam_dir: Uniform,
+    u_beam_right: Uniform,
+    u_beam_shape: Uniform,
+    u_beam_color: Uniform,
 }
 
 impl AtmosphereUniforms {
@@ -136,6 +141,11 @@ impl AtmosphereUniforms {
             u_sky_table: program.uniform("u_sky_table"),
             u_murk: program.uniform("u_murk"),
             u_murk_top: program.uniform("u_murk_top"),
+            u_beam_at: program.uniform("u_beam_at"),
+            u_beam_dir: program.uniform("u_beam_dir"),
+            u_beam_right: program.uniform("u_beam_right"),
+            u_beam_shape: program.uniform("u_beam_shape"),
+            u_beam_color: program.uniform("u_beam_color"),
         }
     }
 
@@ -175,6 +185,13 @@ impl AtmosphereUniforms {
         program.set_vec4(&self.u_murk, l.murk);
         program.set_vec2(&self.u_murk_top, [l.murk_top_m, l.under_murk]);
         program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
+        program.set_vec4(&self.u_beam_shape, l.lamp.shape);
+        if l.lamp.shape[0] > 0.0 {
+            program.set_vec3(&self.u_beam_at, l.lamp.at_rel_m);
+            program.set_vec3(&self.u_beam_dir, l.lamp.dir);
+            program.set_vec3(&self.u_beam_right, l.lamp.right);
+            program.set_vec3(&self.u_beam_color, l.lamp.color);
+        }
     }
 
     /// Lights what follows as where only `share` of the sunlight gets past

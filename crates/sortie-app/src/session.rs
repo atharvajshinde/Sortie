@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode};
+use sortie_core::ramp::LandingLight;
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -59,6 +60,7 @@ use crate::input::apply_flight_axes;
 use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
+use crate::ramp::Ramp;
 use crate::range::{Range, cover_at};
 use crate::steering::Steering;
 use crate::thunder::Thunder;
@@ -164,6 +166,8 @@ pub struct FlightSession {
     demo_pilot: Option<AiPilot>,
     /// Bombs that the bombing demo has dropped, while it flies.
     bomb_demo: Option<u8>,
+    /// Taxi line, lamp, ground crew and switches.
+    pub ramp: Ramp,
     pending_fire_gun: bool,
     pending_fire_missile: bool,
     pending_fire_aim120: bool,
@@ -273,6 +277,7 @@ impl FlightSession {
             last_climb_mps: None,
             demo_pilot: None,
             bomb_demo: None,
+            ramp: Ramp::new(&sortie_net::host::pavements(terrain)),
             pending_fire_gun: false,
             pending_fire_missile: false,
             pending_fire_aim120: false,
@@ -318,6 +323,7 @@ impl FlightSession {
         self.bomb_result = None;
         self.pending_drop_bomb = false;
         self.bomb_demo = None;
+        self.ramp.reset();
         self.drop_missing_mode();
     }
 
@@ -330,6 +336,7 @@ impl FlightSession {
         self.bomb_result = None;
         self.bomb_demo = None;
         self.demo_pilot = None;
+        self.ramp.reset();
         self.drop_missing_mode();
     }
 
@@ -505,6 +512,23 @@ impl FlightSession {
         self.hud_mode = HudMode::Bomb;
         self.bomb_demo = Some(0);
         self.snap_camera();
+    }
+
+    /// Has the computer taxi the jet to the runway from `start_m` along the
+    /// route, for `--taxi-demo`.
+    pub fn setup_taxi_demo(&mut self, terrain: &Terrain, start_m: f64) {
+        self.film = None;
+        let Some(af) = terrain.desc.airfields.first() else {
+            return;
+        };
+        let spec = &self.world.airframe.spec;
+        let jet = self
+            .ramp
+            .start_demo(spec, af.elevation_m, start_m, START_FUEL_FRACTION);
+        if let Some(jet) = jet {
+            self.world.player_mut().state = jet;
+            self.snap_camera();
+        }
     }
 
     /// Drops both bombs of the demo as the aiming mark reaches the centre.
@@ -778,7 +802,8 @@ impl FlightSession {
             },
             head_yaw_rad: self.camera.head.yaw_rad(),
             thunder: self.thunder_now,
-            ..AudioFrameInput::default()
+            start: self.ramp.start,
+            switch: self.ramp.sounding(),
         }
     }
 
@@ -950,6 +975,11 @@ impl FlightSession {
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
         self.fly_bomb_demo(&ground);
+        let airframe = Arc::clone(&self.world.airframe);
+        let jet = &self.world.player().state;
+        if let Some(inputs) = self.ramp.demo_inputs(&airframe.spec, jet, clamped_dt) {
+            self.inputs = inputs;
+        }
         if let Some((_, left_s)) = &mut self.bomb_result {
             *left_s -= clamped_dt;
         }
@@ -1330,6 +1360,8 @@ impl FlightSession {
         let anim = to_render_anim(&p_state.animation_state(&self.world.airframe.spec), 0.0, 0);
 
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        self.ramp
+            .step(&self.world.airframe.spec, &p_state, self.online, dt_s);
         self.note = self.note.map(|(n, s)| (n, s - dt_s)).filter(|n| n.1 > 0.0);
         self.camera.react(p_state.tas_mps, dt_s);
         let firing = self.pending_fire_gun && self.master_arm;
@@ -1750,6 +1782,8 @@ impl FlightSession {
                 note: self.note.map_or("", |n| n.0),
             }),
             steering: self.hud_steering(&pose, aspect, circle, nose),
+            taxi_too_fast: self.ramp.too_fast,
+            ground_mps: p_state.vel_ned_mps.truncate().length() as f32,
             ..HudState::default()
         };
 
@@ -1847,6 +1881,7 @@ impl FlightSession {
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
                     anim.stores_gone = self.stores.gone_mask();
+                    anim.landing_light = self.ramp.light;
                 } else if !ac.airframe.pair_in_model {
                     // The first loadout is the bare pair of AIM-9Ms.
                     anim.loadout = 1;
@@ -1884,6 +1919,10 @@ impl FlightSession {
             range: self.range.props(&self.world.ground_targets),
         };
 
+        let ramp = |cam_pos: DVec3| {
+            (self.ramp).scene(&self.world.airframe.spec, &p_state, terrain, cam_pos)
+        };
+
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
             sc.view.sun_dir = sun_dir;
@@ -1901,6 +1940,7 @@ impl FlightSession {
             self.air
                 .build(&self.world, blend, &p_state, &eye, &mut sc.effects.vapor);
             sc.ordnance = ordnance(sc.camera_pos_m);
+            sc.ramp = ramp(sc.camera_pos_m);
             sc.clouds = clouds;
             sc.night = night;
             sc.hud = Some(hud);
@@ -1962,6 +2002,7 @@ impl FlightSession {
                 effects,
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
+                ramp: ramp(pose.pos_m),
                 clouds,
                 night,
                 studio: None,
@@ -1986,6 +2027,7 @@ impl FlightSession {
                 effects,
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
+                ramp: ramp(pose.pos_m),
                 clouds,
                 night,
                 studio: None,
@@ -2142,6 +2184,7 @@ pub fn to_render_anim(
         nozzle_vector_rad: a.nozzle_vector_rad,
         bay_side_open: a.bay_side_open,
         bay_main_open: a.bay_main_open,
+        landing_light: LandingLight::Landing,
         ..AircraftAnim::default()
     }
 }

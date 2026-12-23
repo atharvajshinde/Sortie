@@ -352,6 +352,7 @@ impl Hangar {
             bay_side_open: at(Part::Bays),
             bay_main_open: at(Part::Bays),
             loadout: self.loadout,
+            landing_light: sortie_core::ramp::LandingLight::Landing,
             ..AircraftAnim::default()
         }
     }
@@ -442,6 +443,7 @@ impl Hangar {
             effects: EffectScene::default(),
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
+            ramp: sortie_render::ramp::RampScene::default(),
             clouds: sortie_render::clouds::CloudWeather::default(),
             night: sortie_core::night::NightSky::default(),
             studio: Some(Studio {

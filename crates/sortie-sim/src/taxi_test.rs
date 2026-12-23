@@ -42,7 +42,6 @@ fn full_pedal_does_not_tip_a_taxiing_jet_over() {
     for spec in test_jets() {
         for speed in [2.0, 5.0, 7.0, 10.0, 15.0] {
             let (st, bank, rate) = full_pedal(&spec, speed);
-            println!("{} {speed}: bank {bank:.1}, {rate:.0} deg/s", spec.id);
             assert!(!st.gear.crashed, "{} at {speed} m/s", spec.id);
             assert!(bank < 6.0, "{} at {speed} m/s: {bank:.1}", spec.id);
             assert!(rate > 9.0, "{} at {speed} m/s: {rate:.1}", spec.id);

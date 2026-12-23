@@ -164,6 +164,9 @@ fn open_game(
         if opts.bomb_demo {
             game.setup_bomb_demo();
         }
+        if let Some(m) = opts.taxi_demo {
+            game.setup_taxi_demo(m);
+        }
         game.place_free_camera(opts.view.is_some().then(|| start_camera(opts)));
     }
     if let Some(p) = page {

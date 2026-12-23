@@ -844,7 +844,6 @@ mod tests {
         // What `tremor.rs` gives at 10 m/s.
         let taxi = (10.0_f32 / 75.0).powf(0.8);
         let (stands, rolls) = (on_the_ground(0.0, on), on_the_ground(taxi, on));
-        println!("standing {stands:.4}, taxiing {rolls:.4}");
         assert!(rolls > 1.4 * stands);
         // The systems stay behind the engine.
         assert!(stands < 1.5 * on_the_ground(0.0, StartControls::default()));

@@ -500,6 +500,10 @@ impl InputConfig {
             vec![BindingSource::Key("J".to_owned())],
         );
         bind(
+            ButtonAction::TurnLight,
+            vec![BindingSource::Key("I".to_owned())],
+        );
+        bind(
             ButtonAction::ToggleAutoLook,
             vec![BindingSource::Key("L".to_owned())],
         );

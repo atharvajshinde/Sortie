@@ -1,7 +1,7 @@
 // Scenery shading. Mode 0: buildings (vertex colour with a procedural
 // finish, warm key and cool fill like the terrain) and lamps. Mode 1: trees (alpha-tested atlas, wrapped
 // foliage light, darker towards the ground). Mode 2: ground shadows of
-// buildings (black, faded by haze).
+// buildings (black) and marks on the ground (sRGB), faded by haze.
 
 in vec3 v_rel_pos;
 in vec3 v_normal;
@@ -73,7 +73,7 @@ void main() {
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
     if (u_mode > 1.5) {
         float t = haze_transmittance(dist, view_dir.y * dist);
-        frag_color = vec4(0.0, 0.0, 0.0, v_color.a * t);
+        frag_color = vec4(v_color.rgb, v_color.a * t);
         return;
     }
     vec3 albedo = srgb_to_linear(v_color.rgb);
@@ -137,7 +137,11 @@ void main() {
     }
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y) * ao;
-    vec3 c = albedo * (key * ao + fill);
+    vec3 c = albedo * (key * ao + fill + lamp_light(v_rel_pos, n));
+    if (u_mode < 0.5) {
+        // What is not opaque glows by that much instead: marshalling wands.
+        c += albedo * (1.0 - v_color.a);
+    }
     if (glass > 0.0) {
         // Dark glazing with the sky in it and a sun glint.
         vec3 r = reflect(view_dir, n);

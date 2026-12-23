@@ -19,6 +19,7 @@ use std::f32::consts::TAU;
 use crate::sun_shadow::ShadowFrame;
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use sortie_assets::{AircraftExternalBundle, MaterialData, MeshVertex, ModelAsset};
+use sortie_core::ramp::LandingLight;
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
     DepthTarget, Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc,
@@ -164,6 +165,8 @@ pub struct AircraftAnim {
     pub stores_gone: u32,
     /// Nobody aboard: no navigation, beacon or landing lights.
     pub lights_off: bool,
+    /// Switch of the lamp on the nose gear, which burns with the gear down.
+    pub landing_light: LandingLight,
     /// Pilot's head, `+` right and `+` up.
     pub head_yaw_rad: f32,
     pub head_pitch_rad: f32,

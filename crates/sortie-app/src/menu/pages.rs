@@ -1539,11 +1539,12 @@ const FLIGHT_AXES: [AxisAction; 5] = [
     AxisAction::WheelBrake,
 ];
 const VIEW_AXES: [AxisAction; 3] = [AxisAction::LookYaw, AxisAction::LookPitch, AxisAction::Zoom];
-const FLIGHT_BUTTONS: [ButtonAction; 7] = [
+const FLIGHT_BUTTONS: [ButtonAction; 8] = [
     ButtonAction::ToggleGear,
     ButtonAction::ToggleAirbrake,
     ButtonAction::ToggleCanopy,
     ButtonAction::ToggleHook,
+    ButtonAction::TurnLight,
     ButtonAction::ToggleFbw,
     ButtonAction::ResetAirborne,
     ButtonAction::ResetRunway,
@@ -1795,6 +1796,12 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             on_off(s.flight_hints),
             Act::Set(Field::FlightHints),
             "Which key to press, under the objective and in the corner.",
+        ),
+        choice(
+            "Taxi line",
+            on_off(s.taxi_line),
+            Act::Set(Field::TaxiLine),
+            "A line on the ground from your jet to the runway.",
         ),
         percent_slider(
             "Camera shake",

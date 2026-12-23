@@ -726,6 +726,13 @@ impl Game {
         }
     }
 
+    /// The computer taxis the jet, for screenshots.
+    pub fn setup_taxi_demo(&mut self, start_m: f64) {
+        if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
+            f.session.setup_taxi_demo(t, start_m);
+        }
+    }
+
     /// Fight flown by the computer on both sides, for recordings.
     pub fn setup_dogfight_demo(&mut self) {
         if let Some(f) = &mut self.flight {
@@ -1429,6 +1436,7 @@ impl Game {
             let shake = f32::from(self.settings.camera_shake_percent) / 100.0;
             f.session.g_vision = self.settings.pilot.g_vision;
             f.session.show_body = self.settings.pilot.show_body;
+            f.session.ramp.show_line = self.settings.taxi_line;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);
             f.session.air.realistic = air == AirEffects::Realistic;
             let rig = &mut f.session.camera;
@@ -1572,6 +1580,10 @@ fn apply_switches(fl: &mut FlightSession, actions: &ActionFrame) {
     if pressed(ButtonAction::ToggleHook) {
         inputs.tailhook_down = !inputs.tailhook_down;
     }
+    if pressed(ButtonAction::TurnLight) {
+        fl.note = Some((fl.ramp.turn_light(), NOTE_S));
+    }
+    let inputs = &mut fl.inputs;
     if pressed(ButtonAction::ToggleFbw) {
         inputs.fbw_mode = match inputs.fbw_mode {
             FbwMode::Normal => FbwMode::Direct,

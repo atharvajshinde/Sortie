@@ -33,6 +33,7 @@ pub mod flight_test;
 pub mod frames;
 pub mod gear;
 pub mod ground;
+pub mod ground_crew;
 pub mod gun;
 pub mod missile;
 pub mod moisture;

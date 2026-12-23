@@ -1233,3 +1233,44 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
   pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 7:
   versions 5 (bay doors) and 6 (liveries) were made on two branches, and the game has both.
+
+## Taxiing, ground crew and start-up sounds (2026-12-23)
+
+Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
+
+- **D-640: One free stand, one route, all as numbers in `sortie-sim/src/airfield.rs`.** The base has six stands, four of them
+  taken. The player gets stand -1, else 2: the first with 4 m between wingtips (estimated). The route follows the painted
+  lines with turns of 20 m radius to either end of the runway. Tests check every point of it: paved under the widest wing
+  (F-22A, 13.56 m) with a metre to spare, and 10 m clear of whatever stands on the base. Of the two maps only Sierra has an
+  airfield, so the Vale has no stand and no route.
+- **D-641: Advised taxi speeds.** 30 kt at most and 10 kt in turns, from AFMAN 11-2F-16V3, 3.3.1, as players quote it
+  publicly; the document itself could not be opened. The route advises 12 m/s on straights and 4 m/s on the stand (estimated).
+- **D-642: The nosewheel turns farther at walking speed.** 45 degrees for the F-15C, F/A-18C, F-22A and F-35A (estimated: 45 is
+  quoted for the F-15's manoeuvring range, and the F/A-18's 75 needs a mode of its own). The F-16C keeps its 32. The wheel
+  now moves at up to 34 degrees a second at a walk. From 15.5 to 35 m/s all this fades into the steering that take-offs and
+  landings had before.
+- **D-643: Steering cannot tip a taxiing jet over.** Full pedal used to roll the F-16C onto a wingtip from 6 m/s on. Below
+  15.5 m/s the wheel now turns no farther than 0.6 of the sideways pull that lifts a main wheel, worked out from the track,
+  the wheelbase and the height of the centre of gravity. Above that nothing changed: full pedal at 25 m/s still tips it.
+- **D-644: A line on the ground leads to the runway** (`scenery/ramp.rs`). Pale blue, half transparent, wider than the yellow
+  paint so that it shows on both sides of it. It begins ahead of the nosewheel, shows the next 500 m, and is there only on
+  the ground, off the runway and within 30 m of the route. Settings, Interface, "Taxi line" switches it off. "SLOW DOWN"
+  appears above 15 m/s, goes below 14, and never on the runway.
+- **D-645: The landing light has a taxi setting and lights the ground** (`lamp.rs`, `lamp_light` in `atmosphere.frag`). Key `I`:
+  off, taxi, landing. Flights begin with it at landing, as it was before. The beams have the numbers of common lamps: 50 x 10
+  degrees and 75,000 cd for the taxi light, 600,000 cd for the landing light, from dealers' lists. The landing beam's 12
+  degrees and the aim are estimated. The landing beam keeps 3 degrees below the horizon while the nose is high, because
+  real ones are set for the approach. By day no beam is drawn on the ground, only the lamp itself. Terrain, plants, buildings
+  and the crew are lit; **jets are not**, since Potato lights them per vertex with other code. Only the player's own lamp
+  lights the ground.
+- **D-646: One crew member and two pairs of chocks** (`scenery/crew.rs`), posed on the processor, so no new model or skin. The
+  signals are the marshalling signals of ICAO Annex 2 as national guides describe them. Sources differ on "chocks removed";
+  the version with the arms up was taken, because it is easier to see. The chocks slide out by themselves. The crew
+  stands outside the path of the wings (tested for all jets and both ends) and is gone once the jet is 160 m away. Never online.
+- **D-647: Nothing calls the crew in a normal flight yet**, nor feeds the start-up sounds. That belongs to the cold start,
+  which is made elsewhere. `--taxi-demo 0` shows the crew, and `--taxi-demo <metres>` starts farther along the route.
+- **D-648: Start-up sounds follow plain values** (`start_voice.rs`): starter, light-off, avionics hum and fans, hydraulic pump. All
+  levels and pitches are estimated, except the 400 Hz of aircraft power (MIL-STD-704). The five switch sounds are made once
+  at launch (`switches.rs`). Wheels at taxi speed are 3.3 dB louder over the idling engine than without them.
+- **D-649: `sortie-render` uses `sortie-sim` in tests**, to check the routes against the base's real mesh. The game itself does
+  not get that dependency.

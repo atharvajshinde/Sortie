@@ -190,7 +190,6 @@ mod tests {
     fn each_kind_has_its_own_pitch() {
         let hz = |k| centre_hz(&synth_switch(k).samples);
         let [toggle, guard, knob, button, relay] = SwitchKind::ALL.map(hz);
-        println!("{toggle:.0} {guard:.0} {knob:.0} {button:.0} {relay:.0}");
         assert!(relay < 0.7 * button && button < 0.9 * guard);
         assert!(guard < 0.9 * toggle && knob < toggle);
     }

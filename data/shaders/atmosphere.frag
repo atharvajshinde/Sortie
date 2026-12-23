@@ -17,6 +17,11 @@ uniform float u_camera_y_m;        // camera altitude above sea level
 uniform vec4 u_murk;               // under bad-weather clouds: colour, extinction per metre
 uniform vec2 u_murk_top;           // height of its ceiling; 1 = camera below that, 0 above
 uniform sampler2D u_sky_table;     // left half: sky radiance, right: haze colour
+uniform vec3 u_beam_at;            // the player's landing or taxi light, camera-relative
+uniform vec3 u_beam_dir;           // unit vectors along its beam and to the right
+uniform vec3 u_beam_right;
+uniform vec4 u_beam_shape;         // strength at 1 m (0 = off), 1 / half width, 1 / half height, stray part
+uniform vec3 u_beam_color;         // what the brightest place gets
 
 const float SUN_ANGULAR_RADIUS_RAD = 0.00465; // ~0.27 deg, the real sun
 const vec2 SKY_TABLE = vec2(64.0, 128.0);     // TableSize::DEFAULT in sky_model.rs
@@ -111,4 +116,24 @@ float srgb_to_linear1(float c) {
 
 vec3 srgb_to_linear(vec3 c) {
     return vec3(srgb_to_linear1(c.r), srgb_to_linear1(c.g), srgb_to_linear1(c.b));
+}
+
+// Light of that lamp on a surface at `rel` with the normal `n`.
+vec3 lamp_light(vec3 rel, vec3 n) {
+    if (u_beam_shape.x <= 0.0) {
+        return vec3(0.0);
+    }
+    vec3 d = rel - u_beam_at;
+    float ahead = dot(d, u_beam_dir);
+    if (ahead < 0.05) {
+        return vec3(0.0);
+    }
+    // A tenth is left at the edge of the beam, as lamp makers count it.
+    vec2 off = vec2(dot(d, u_beam_right), dot(d, cross(u_beam_right, u_beam_dir)))
+        * u_beam_shape.yz / ahead;
+    float r2 = dot(d, d);
+    float lit = u_beam_shape.x * max(dot(n, -d), 0.0) / (sqrt(r2) * r2)
+        * (exp(-2.3 * dot(off, off)) + u_beam_shape.w * smoothstep(0.0, 0.7, ahead / sqrt(r2)));
+    // As the eye sees it: near ground does not outshine the far.
+    return u_beam_color * (lit / (1.0 + lit));
 }

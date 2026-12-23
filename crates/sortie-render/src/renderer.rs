@@ -6,6 +6,7 @@ use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
+use crate::air::luminance;
 use crate::aircraft::{AircraftGpu, AircraftPass};
 use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
@@ -15,6 +16,7 @@ use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::effects::{EffectLight, EffectsPass};
 use crate::hud;
 use crate::jet_lights::JetLightPass;
+use crate::lamp::Beam;
 use crate::lightning::Lightning;
 use crate::lit::{LitPass, view_projection};
 use crate::livery::{self, LiveryGpu, LiveryNumbers, LiveryPicture};
@@ -586,6 +588,16 @@ impl Renderer {
         light
     }
 
+    /// Turns the player's landing or taxi light on the ground.
+    fn light_the_ground(&self, scene: &mut Scene) {
+        let lamp = self.fleet.first().and_then(|a| a.lights.landing_lamp_m());
+        if let (Some(own), Some(lamp_m)) = (&scene.ramp.light, lamp) {
+            let l = &mut scene.palette.light;
+            let day = luminance(l.sun) * scene.view.sun_dir[1].max(0.0) + luminance(l.sky_ambient);
+            l.lamp = Beam::of(own, lamp_m, day);
+        }
+    }
+
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
@@ -626,6 +638,7 @@ impl Renderer {
             clouds.prepare(&self.gl, &scene, self.wait_for_sky)?;
         }
         let cloud_light = self.add_sky_effects(&mut scene);
+        self.light_the_ground(&mut scene);
         let scene = &scene;
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
@@ -865,6 +878,7 @@ impl Renderer {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
             hud::draw_guide(&mut self.overlay, width, height, hud_state);
             hud::draw_steering(&mut self.overlay, width, height, hud_state);
+            hud::draw_taxi_hint(&mut self.overlay, width, height, hud_state);
         }
         let flight = scene.cockpit.as_ref().map(|c| &c.hud);
         let panel_end = flight.or(scene.hud.as_ref()).map_or(0.0, |h| {
@@ -874,6 +888,7 @@ impl Renderer {
             hud::draw_guide(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_gaze(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_steering(&mut self.overlay, width, height, &cp_inst.hud);
+            hud::draw_taxi_hint(&mut self.overlay, width, height, &cp_inst.hud);
             if VisionPass::shows(cp_inst.g_effect) {
                 // The veil covers the HUD but not menus and messages.
                 self.overlay.draw(&self.gl, width, height)?;

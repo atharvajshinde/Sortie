@@ -174,11 +174,13 @@ pub enum ButtonAction {
     ShowScores,
     /// Write to the other players of an online game.
     Chat,
+    /// Landing light: taxi, landing, off.
+    TurnLight,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -209,6 +211,7 @@ impl ButtonAction {
         Self::ToggleAutoLook,
         Self::ShowScores,
         Self::Chat,
+        Self::TurnLight,
     ];
 
     /// Total number of discrete actions.
@@ -247,6 +250,7 @@ impl ButtonAction {
             Self::ToggleAutoLook => 27,
             Self::ShowScores => 28,
             Self::Chat => 29,
+            Self::TurnLight => 30,
         }
     }
 
@@ -283,6 +287,7 @@ impl ButtonAction {
             Self::ToggleAutoLook => "Auto look",
             Self::ShowScores => "Scores (hold)",
             Self::Chat => "Chat",
+            Self::TurnLight => "Taxi / landing light",
         }
     }
 }

@@ -99,6 +99,8 @@ pub struct AirLight {
     pub murk_top_m: f32,
     /// 1 for a camera below that, 0 above.
     pub under_murk: f32,
+    /// Beam of the player's own landing or taxi light.
+    pub lamp: crate::lamp::Beam,
 }
 
 impl Default for AirLight {
@@ -122,6 +124,7 @@ impl Default for AirLight {
             murk: [0.0; 4],
             murk_top_m: 0.0,
             under_murk: 0.0,
+            lamp: crate::lamp::Beam::default(),
         }
     }
 }
@@ -218,7 +221,7 @@ impl AirLight {
     }
 }
 
-fn luminance(c: Rgb) -> f32 {
+pub(crate) fn luminance(c: Rgb) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
@@ -607,6 +610,7 @@ impl AirState {
             murk: [0.0; 4],
             murk_top_m: 0.0,
             under_murk: 0.0,
+            lamp: crate::lamp::Beam::default(),
         };
         Ok(SkyPalette { light, ..*palette })
     }
