@@ -169,6 +169,9 @@ pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
     let shocks = 0.35 * (1.0 - (st.mach - 0.98).abs() / 0.05).max(0.0);
     Motion {
         felt_g: felt_g(st, seat_m),
+        agl_m: st.agl_m as f32,
+        firing: false,
+        released: false,
         bank_rad: st.euler_rad().2 as f32,
         roll_rate_rad_s: st.omega_body_rad_s.x as f32,
         buffet: ((deep * air).max(shocks) * flying) as f32,

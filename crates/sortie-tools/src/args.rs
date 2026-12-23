@@ -26,6 +26,9 @@ pub struct CockpitViewsArgs {
     pub test_picture: bool,
     /// Show what the pilot's body does instead of the seven directions.
     pub poses: bool,
+    /// Look towards the sun and along the horizon through canopy glass of
+    /// this strength instead.
+    pub glass: Option<f32>,
 }
 
 /// `jet-views` options.
@@ -153,7 +156,7 @@ Usage:
   sortie-tools shots   [RENDER OPTIONS]            Render every scene to PNG
   sortie-tools golden  [RENDER OPTIONS] [--update] Compare scenes with golden images
   sortie-tools cockpit-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
-                             [--test-picture] [--poses]  Render a cockpit (default f16c): forward,
+                             [--test-picture] [--poses] [--glass 0-3]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>] <POSE:VIEW>...
@@ -219,6 +222,7 @@ where
             let mut tier = QualityTier::High;
             let mut test_picture = false;
             let mut poses = false;
+            let mut glass = None;
             let mut aircraft = "f16c".to_owned();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
@@ -230,6 +234,15 @@ where
                     }
                     "--test-picture" => test_picture = true,
                     "--poses" => poses = true,
+                    "--glass" => {
+                        let v = it.next().ok_or("--glass needs a value")?;
+                        glass = Some(
+                            v.parse()
+                                .ok()
+                                .filter(|g| (0.0..=3.0).contains(g))
+                                .ok_or_else(|| format!("--glass expects 0 to 3, got `{v}`"))?,
+                        );
+                    }
                     "--aircraft" => {
                         aircraft = it.next().ok_or("--aircraft needs a value")?;
                     }
@@ -242,6 +255,7 @@ where
                 aircraft,
                 test_picture,
                 poses,
+                glass,
             }))
         }
         "jet-views" => {

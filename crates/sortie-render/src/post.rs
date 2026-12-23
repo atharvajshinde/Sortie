@@ -1,5 +1,5 @@
 //! Final image pass: FXAA on Medium and High, reduced 3D resolution with a
-//! sharpened upscale, and motion blur.
+//! sharpened upscale, motion blur, and the canopy's bending and glare.
 //!
 //! When a pass is active the 3D scene is drawn into an offscreen target
 //! (at a reduced size when the resolution scale is below 1), then one
@@ -16,8 +16,10 @@ use sortie_gl::{
 };
 
 use crate::atmosphere::QualityTier;
+use crate::canopy::{CanopyUniforms, CanopyView};
 use crate::lit::{FAR_PLANE_M, NEAR_PLANE_M};
 use crate::motion::{MAX_JETS, Motion};
+use crate::shaders;
 
 const FULLSCREEN_VERT: &str = include_str!("../../../data/shaders/fullscreen.vert");
 const POST_FRAG: &str = include_str!("../../../data/shaders/post.frag");
@@ -117,9 +119,9 @@ impl ScaleController {
 /// The final image pass and its offscreen target.
 #[derive(Debug)]
 pub struct PostPass {
-    plain: PostProgram,
-    /// Compiled when motion blur is first switched on.
-    blurred: Option<BlurProgram>,
+    /// By motion blur and canopy: `[plain, blurred, canopy, both]`. All but
+    /// the first are compiled by [`PostPass::prepare`] when first needed.
+    programs: [Option<PostProgram>; 4],
     vao: VertexArray,
     target: Option<RenderTarget>,
     controller: ScaleController,
@@ -132,37 +134,59 @@ pub struct PostPass {
 struct PostProgram {
     program: Program,
     u_scene: Uniform,
+    u_depth: Uniform,
     u_texel: Uniform,
     u_uv_scale: Uniform,
     u_mode: Uniform,
     u_sharpen: Uniform,
+    blur: Option<BlurUniforms>,
+    canopy: Option<CanopyUniforms>,
 }
 
 impl PostProgram {
-    fn new(gl: &Gl, label: &'static str, fragment: &str) -> Result<Self, GlError> {
+    fn new(gl: &Gl, blurred: bool, canopy: bool) -> Result<Self, GlError> {
+        let mut fragment = String::new();
+        if blurred {
+            fragment += &format!("#define MOTION_BLUR 1\n#define MAX_JETS {MAX_JETS}\n");
+        }
+        if canopy {
+            fragment += "#define CANOPY 1\n";
+            fragment += shaders::CANOPY_FRAG;
+        }
+        fragment += POST_FRAG;
         let program = gl.create_program(&ProgramDesc {
-            label,
-            vertex: FULLSCREEN_VERT,
-            fragment,
+            label: match (blurred, canopy) {
+                (false, false) => "post",
+                (true, false) => "post-motion-blur",
+                (false, true) => "post-canopy",
+                (true, true) => "post-canopy-motion-blur",
+            },
+            vertex: if canopy {
+                shaders::CANOPY_POST_VERT
+            } else {
+                FULLSCREEN_VERT
+            },
+            fragment: &fragment,
             attributes: &[],
             fragment_output: "frag_color",
         })?;
         Ok(Self {
             u_scene: program.uniform("u_scene"),
+            u_depth: program.uniform("u_depth"),
             u_texel: program.uniform("u_texel"),
             u_uv_scale: program.uniform("u_uv_scale"),
             u_mode: program.uniform("u_mode"),
             u_sharpen: program.uniform("u_sharpen"),
+            blur: blurred.then(|| BlurUniforms::new(&program)),
+            canopy: canopy.then(|| CanopyUniforms::new(&program)),
             program,
         })
     }
 }
 
-/// The final pass with motion blur, and the uniforms only it has.
+/// Uniforms that only the final pass with motion blur has.
 #[derive(Debug)]
-struct BlurProgram {
-    post: PostProgram,
-    u_depth: Uniform,
+struct BlurUniforms {
     u_planes: Uniform,
     u_tan_half_fov: Uniform,
     u_shutter: Uniform,
@@ -172,13 +196,9 @@ struct BlurProgram {
     u_jets: Vec<(Uniform, Uniform)>,
 }
 
-impl BlurProgram {
-    fn new(gl: &Gl) -> Result<Self, GlError> {
-        let fragment = format!("#define MOTION_BLUR 1\n#define MAX_JETS {MAX_JETS}\n{POST_FRAG}");
-        let post = PostProgram::new(gl, "post-motion-blur", &fragment)?;
-        let p = &post.program;
-        Ok(Self {
-            u_depth: p.uniform("u_depth"),
+impl BlurUniforms {
+    fn new(p: &Program) -> Self {
+        Self {
             u_planes: p.uniform("u_planes"),
             u_tan_half_fov: p.uniform("u_tan_half_fov"),
             u_shutter: p.uniform("u_shutter"),
@@ -193,14 +213,10 @@ impl BlurProgram {
                     )
                 })
                 .collect(),
-            post,
-        })
+        }
     }
 
-    fn apply(&self, target: &RenderTarget, m: &Motion, shutter: f32) -> Result<(), GlError> {
-        let p = &self.post.program;
-        target.bind_depth(1)?;
-        p.set_i32(&self.u_depth, 1);
+    fn apply(&self, p: &Program, m: &Motion, shutter: f32) {
         p.set_vec2(&self.u_planes, [NEAR_PLANE_M, FAR_PLANE_M]);
         p.set_vec2(&self.u_tan_half_fov, m.tan_half_fov);
         p.set_f32(&self.u_shutter, shutter);
@@ -211,7 +227,6 @@ impl BlurProgram {
             p.set_mat4(u_local, &local.to_cols_array());
             p.set_mat4(u_prev, &prev.to_cols_array());
         }
-        Ok(())
     }
 }
 
@@ -228,14 +243,25 @@ impl PostPass {
     /// Compiles the pass; the target is created on first use.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
         Ok(Self {
-            plain: PostProgram::new(gl, "post", POST_FRAG)?,
-            blurred: None,
+            programs: [Some(PostProgram::new(gl, false, false)?), None, None, None],
             vao: gl.create_empty_vertex_array()?,
             target: None,
             controller: ScaleController::default(),
             fixed_scale: None,
             active: None,
         })
+    }
+
+    /// Compiles what frames with this blur and canopy glass need, so that no
+    /// frame waits for it.
+    pub fn prepare(&mut self, gl: &Gl, blurred: bool, canopy: bool) -> Result<(), GlError> {
+        for i in 0..self.programs.len() {
+            let (b, c) = (i & 1 != 0, i & 2 != 0);
+            if (blurred || !b) && (canopy || !c) && self.programs[i].is_none() {
+                self.programs[i] = Some(PostProgram::new(gl, b, c)?);
+            }
+        }
+        Ok(())
     }
 
     /// Pins the 3D resolution scale (clamped to `MIN_FIXED_SCALE..=1`). With
@@ -309,13 +335,15 @@ impl PostPass {
     /// Ends the 3D part of the frame: writes the offscreen image to the
     /// caller's framebuffer at full size. Does nothing when `begin` drew
     /// straight to the output. `blur` is the frame's motion and how much of
-    /// the frame the shutter stays open for, `0..=1`.
-    pub fn end(
+    /// the frame the shutter stays open for, `0..=1`. Blur and `canopy` are
+    /// left out unless [`PostPass::prepare`] was called for them.
+    pub(crate) fn end(
         &mut self,
         gl: &Gl,
         width: u32,
         height: u32,
         blur: Option<(&Motion, f32)>,
+        canopy: Option<&CanopyView>,
     ) -> Result<(), GlError> {
         let (Some(a), Some(target)) = (self.active.take(), self.target.as_ref()) else {
             return Ok(());
@@ -325,15 +353,21 @@ impl PostPass {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::Disabled);
         gl.set_cull(CullMode::None);
-        if blur.is_some() && self.blurred.is_none() {
-            self.blurred = Some(BlurProgram::new(gl)?);
-        }
-        let blur = blur.zip(self.blurred.as_ref());
-        let post = blur.map_or(&self.plain, |(_, b)| &b.post);
+        let wanted = usize::from(blur.is_some()) + 2 * usize::from(canopy.is_some());
+        let Some(post) = self.programs[wanted].as_ref().or(self.programs[0].as_ref()) else {
+            return Ok(());
+        };
         let p = &post.program;
         p.bind();
-        if let Some(((motion, shutter), program)) = blur {
-            program.apply(target, motion, shutter)?;
+        if post.blur.is_some() || post.canopy.is_some() {
+            target.bind_depth(1)?;
+            p.set_i32(&post.u_depth, 1);
+        }
+        if let (Some((motion, shutter)), Some(u)) = (blur, &post.blur) {
+            u.apply(p, motion, shutter);
+        }
+        if let (Some(view), Some(u)) = (canopy, &post.canopy) {
+            u.apply(p, view);
         }
         target.color().bind(0)?;
         p.set_i32(&post.u_scene, 0);

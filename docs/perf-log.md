@@ -710,3 +710,16 @@ figures scattered up to eightfold, so these are the lowest of the runs. Read the
 
 - Peak triangles on Potato: 94,091 vivid, 94,169 realistic. One more draw call while vapour shows.
 - Not measured on llvmpipe or an Intel GPU, where the noise will weigh more.
+
+## Canopy glass (2026-12-23)
+
+Windows 11, GeForce RTX 4050 Laptop, 1280x720, F-16C cockpit scene, 900 frames, `cargo build` (the optimised development
+profile), sun in view, mean GPU time of three alternating runs each:
+
+| Quality | Glass off | Glass natural |
+|---|---|---|
+| High | 1.03 ms | 1.14 ms |
+| Potato | 0.47 ms | 0.45 ms |
+
+- Runs differ by up to 0.2 ms, so High costs about 0.1 ms more and Potato's veil is too cheap to show.
+- No draw is added on High, one on Potato. Not measured on llvmpipe or the Iris Xe: this computer has neither set up.

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
-use sortie_audio::{AudioFrameInput, SeekerAudioMode};
+use sortie_audio::{AudioFrameInput, PilotControls, SeekerAudioMode};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -52,6 +52,7 @@ use crate::drawn::Blend;
 use crate::effects_sim::{CombatEffects, Surface};
 use crate::film::{Film, Projector, Tick};
 use crate::input::apply_flight_axes;
+use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
@@ -725,6 +726,12 @@ impl FlightSession {
             engine_faded: self.engine_way.0,
             engine_shift: self.engine_way.1,
             boom_far: self.air.realistic && self.boom < FAR_BOOM,
+            pilot: if player.is_alive() {
+                self.body.sounds(st.pilot_g_effect as f32)
+            } else {
+                PilotControls::default()
+            },
+            head_yaw_rad: self.camera.head.yaw_rad(),
         }
     }
 
@@ -1232,6 +1239,7 @@ impl FlightSession {
             self.hud_mode,
             terrain,
         );
+        self.body.alarmed = !sight.missiles.is_empty();
         let touchdown_mps = if p_state.gear.weight_on_wheels {
             self.last_climb_mps.take().map_or(0.0, |c| (-c).max(0.0))
         } else {
@@ -1243,7 +1251,12 @@ impl FlightSession {
             .steering
             .view_to()
             .map(|v| frames::ned_to_render_vec(v).as_vec3());
-        let motion = scan::motion(&p_state, self.eye_point_local, touchdown_mps);
+        let motion = Motion {
+            firing: self.frame_events.player_gun_fired,
+            released: self.frame_events.player_missile_launched
+                || self.frame_events.player_bomb_dropped,
+            ..scan::motion(&p_state, self.eye_point_local, touchdown_mps)
+        };
         self.camera.look(&sight, &motion, dt_s);
         self.body.step(
             &Held {

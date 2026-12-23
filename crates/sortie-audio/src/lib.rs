@@ -21,8 +21,10 @@
 pub mod engine;
 pub mod jet;
 pub mod music;
+pub mod pilot_voice;
 pub mod player;
 pub mod synth;
 
 pub use engine::{AudioEngine, AudioFrameInput, AudioLevels, FighterMixer, SeekerAudioMode};
+pub use pilot_voice::PilotControls;
 pub use player::{MusicPlayer, MusicSettings, PlayState, RepeatMode};

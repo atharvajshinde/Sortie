@@ -359,6 +359,12 @@ fn settings_change_both_ways_and_restore() {
         press(&mut menu, &mut f, Keycode::Right);
         assert_eq!(f.settings.air_effects, expected);
     }
+    go_to(&mut menu, &mut f, "Canopy glass");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(
+        f.settings.canopy_glass,
+        crate::settings::CanopyGlass::Strong
+    );
     go_to(&mut menu, &mut f, "Frame rate limit");
     press(&mut menu, &mut f, Keycode::Left);
     assert_eq!(f.settings.fps_limit, Some(240));

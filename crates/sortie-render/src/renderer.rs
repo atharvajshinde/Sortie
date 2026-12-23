@@ -7,6 +7,7 @@ use sortie_terrain::Terrain;
 
 use crate::aircraft::{AircraftGpu, AircraftPass};
 use crate::atmosphere::QualityTier;
+use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::color::Rgba8;
 use crate::effects::EffectsPass;
@@ -102,6 +103,10 @@ pub struct Renderer {
     motion: crate::motion::MotionTracker,
     /// Part of the frame the shutter stays open; 0 turns motion blur off.
     shutter: f32,
+    canopy: CanopyTracker,
+    dazzle: DazzlePass,
+    /// Strength of the canopy's bending and glare; 0 leaves the glass out.
+    canopy_glass: f32,
     /// Frame time dynamic resolution aims for, in milliseconds.
     target_frame_ms: f32,
     aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
@@ -129,6 +134,7 @@ impl Renderer {
         let effects = EffectsPass::new(&gl)?;
         let overlay = Overlay::new(&gl)?;
         let post = crate::post::PostPass::new(&gl)?;
+        let dazzle = DazzlePass::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
         Ok(Self {
@@ -156,6 +162,9 @@ impl Renderer {
             post,
             motion: crate::motion::MotionTracker::default(),
             shutter: 0.0,
+            canopy: CanopyTracker::default(),
+            dazzle,
+            canopy_glass: 0.0,
             target_frame_ms: crate::post::TARGET_FRAME_MS,
             aircraft_shadow: None,
             profiler,
@@ -333,9 +342,23 @@ impl Renderer {
 
     /// Sets how long the shutter stays open, as a part of each frame: 0 is
     /// no motion blur, 0.5 what a film camera does. Not drawn on Potato.
-    pub fn set_motion_blur(&mut self, shutter: f32) {
+    pub fn set_motion_blur(&mut self, shutter: f32) -> Result<(), RenderError> {
         self.shutter = shutter.clamp(0.0, 1.0);
         self.motion.reset();
+        self.prepare_post()
+    }
+
+    /// Sets how strongly the canopy bends the view and glares in the sun:
+    /// 0 is no glass, 1 natural. Potato only gets a veil from the sun.
+    pub fn set_canopy_glass(&mut self, strength: f32) -> Result<(), RenderError> {
+        self.canopy_glass = strength.max(0.0);
+        self.prepare_post()
+    }
+
+    fn prepare_post(&mut self) -> Result<(), RenderError> {
+        Ok(self
+            .post
+            .prepare(&self.gl, self.shutter > 0.0, self.canopy_glass > 0.0)?)
     }
 
     /// Pins the 3D resolution scale. With `None` it adapts on Potato and is
@@ -612,16 +635,17 @@ impl Renderer {
         )?;
 
         let mut combiner_proj = None;
+        let mut hud_glass = None;
         if let Some(cp_inst) = &scene.cockpit
             && let Some(cp_gpu) = &self.hero_cockpit
         {
             self.cockpit_pass
                 .draw_glass(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
+            hud_glass = cp_gpu.project_hud_combiner_rect(view_proj, cp_inst, width, height);
             let boresight_rel = cp_inst.rotation * (Vec3::Z * 100.0);
             let clip = view_proj * boresight_rel.extend(1.0);
             if clip.w > 0.01
-                && let Some(rect) =
-                    cp_gpu.project_hud_combiner_rect(view_proj, cp_inst, width, height)
+                && let Some(rect) = hud_glass
             {
                 let ndc = clip.truncate() / clip.w;
                 let bx = (ndc.x * 0.5 + 0.5) * width as f32;
@@ -636,7 +660,21 @@ impl Renderer {
             None
         };
         let blur = motion.as_ref().map(|m| (m, self.shutter));
-        self.post.end(&self.gl, width, height, blur)?;
+        let canopy = self.canopy.advance(
+            scene,
+            &scene.palette,
+            self.hero_cockpit.as_ref().map_or("", |c| c.id.as_str()),
+            hud_glass,
+            [width, height],
+            self.canopy_glass,
+        );
+        // Potato's picture may be on the screen already.
+        let bends = self.tier != QualityTier::Potato;
+        let through = canopy.as_ref().filter(|_| bends);
+        self.post.end(&self.gl, width, height, blur, through)?;
+        if let Some(view) = canopy.filter(|_| !bends) {
+            self.dazzle.draw(&self.gl, width, height, &view)?;
+        }
 
         self.overlay.clear();
         if let Some((rect, boresight)) = combiner_proj

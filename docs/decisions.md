@@ -973,9 +973,30 @@ ban and source checks (`deny.toml`); `just` for task running.
 - **D-460: Hands and feet move the controls with the speed of an arm**, and the drawn stick, throttle and pedals move with
   them. The jet still answers the player's input at once. Under G the reach for the gear lever takes longer. The
   shoulders follow a look back late.
-- **D-461: The head sways, nods and tips under a sudden push**, up to 1.6 degrees of nod, then the neck takes it back. This
+- **D-461: The head sways, nods and tips under a sudden push**, then the neck takes it back (D-465). This
   follows the "camera shake" setting. With that at zero the view is steady and the body still moves, at 40%.
 - **D-462: The body has 15 joints instead of 11**: thighs and shins bend at the knee. It is still one draw, and the models
   are unchanged.
 - Spring rates of the trunk follow the resonances usual for seated people, about 4 to 5 Hz up and down and 1 to 2 Hz
   sideways (Griffin, Handbook of Human Vibration). How far everything moves is set by eye.
+
+## Cockpit feel (2026-12-23)
+
+Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or ear, not measured.
+
+- **D-463: The canopy bends the world in the final pass** (`canopy.frag`), on Medium and High. Each look is met with the
+  ellipsoid that all three cockpit models use, so the picture swims as the head moves. The shift is at most 0.6% of the
+  picture's height (1.3% on Strong), and zero inside the HUD glass, whose symbols are drawn later and would no longer
+  lie on their targets. The depth picture tells the cockpit apart, so it stays straight. The F-15C and F/A-18C have a
+  second pane ahead of the bow. Real canopies bend far less; this is made to be seen.
+- **D-464: The sun glares in the eye and in the glass**: a veil, a streak across the canopy and two ghost images. 24 depth
+  samples round the sun, taken in the vertex shader, tell how much of it shows, so frame and mountains hide it. That
+  is three times a frame, not once a pixel. Potato has no depth picture to read: its veil ignores the canopy frame
+  and mountains, and only the sill hides the sun.
+- **D-465: The head braces against G within 0.35 s.** What comes faster, a pull or a gust, nods and jolts it. Side forces, and
+  rolls that start or stop, push it over, by what the seat feels (D-459). Tremor of runway, burner and buffet is not in here but in the view's own.
+- **D-466: From the cockpit, speed widens the view from 170 to 400 m/s**, by 8 degrees near the ground and 4.4 high up. From 4 to 9 G it
+  narrows by up to 5.
+- **D-467: The pilot is heard** (`pilot_voice.rs`): the breath follows the body that is drawn, faster with G or a missile near.
+  Hearing dulls and the heart beats as sight fades. From inside, the gun is a buzz in the airframe. All synthesised.
+  `cargo run -p sortie-audio --example render_cockpit` writes a sample.

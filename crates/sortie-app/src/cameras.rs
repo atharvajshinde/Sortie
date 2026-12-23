@@ -34,6 +34,16 @@ const AIM_BUSY_RAD: f32 = 12.0 * std::f32::consts::PI / 180.0;
 const SPEED_FOV_DEG: f64 = 8.0;
 /// True airspeeds at which it starts to widen and is widest, m/s.
 const SPEED_FOV_RANGE_MPS: (f64, f64) = (120.0, 420.0);
+/// From the cockpit the view stays calm longer and then widens faster, and
+/// all the way only near the ground, below the first height and up to the
+/// second, metres.
+const COCKPIT_SPEED_FOV_MPS: (f64, f64) = (170.0, 400.0);
+const RUSHING_GROUND_M: (f32, f32) = (150.0, 1_500.0);
+const HIGH_UP_SHARE: f32 = 0.55;
+/// Hard G narrows it by up to this, between these load factors, over so long.
+const TUNNEL_DEG: f32 = 5.0;
+const TUNNEL_G: (f32, f32) = (4.0, 9.0);
+const TUNNEL_S: (f64, f64) = (0.5, 0.9);
 /// Farthest the chase camera drops back under acceleration, metres, and the
 /// acceleration that takes it there, m/s².
 const CHASE_DROP_BACK_M: f64 = 4.0;
@@ -101,6 +111,20 @@ impl CameraMode {
             _ => None,
         }
     }
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much speed widens the pilot's view, degrees at the default zoom.
+fn cockpit_widening_deg(speed_mps: f64, agl_m: f32) -> f32 {
+    let (lo, hi) = COCKPIT_SPEED_FOV_MPS;
+    let fast = smoothstep(((speed_mps - lo) / (hi - lo)) as f32);
+    let (low, high) = RUSHING_GROUND_M;
+    let near = 1.0 - smoothstep((agl_m - low) / (high - low));
+    SPEED_FOV_DEG as f32 * fast * (HIGH_UP_SHARE + (1.0 - HIGH_UP_SHARE) * near)
 }
 
 /// Output of one camera evaluation step, guaranteed above terrain.
@@ -193,6 +217,9 @@ pub struct CameraRig {
     accel_mps2: f64,
     /// Extra view angle from speed, degrees at the default zoom.
     speed_fov_deg: f64,
+    /// The same from the cockpit, less what hard G takes away.
+    cockpit_speed_fov_deg: f32,
+    tunnel_deg: f32,
     /// Smoothed chase camera position relative to the jet. Smoothing the
     /// offset rather than the world position keeps the distance independent
     /// of airspeed.
@@ -229,6 +256,8 @@ impl CameraRig {
             last_speed_mps: None,
             accel_mps2: 0.0,
             speed_fov_deg: 0.0,
+            cockpit_speed_fov_deg: 0.0,
+            tunnel_deg: 0.0,
             chase_offset_m,
             flyby_pos_m: jet_pos + chase_offset_m,
             flyby_seeded: false,
@@ -243,6 +272,7 @@ impl CameraRig {
         self.flyby_seeded = false;
         self.last_speed_mps = None;
         self.accel_mps2 = 0.0;
+        self.tunnel_deg = 0.0;
         self.head.settle();
         self.head.snap(Aim::REST);
         self.attention.reset();
@@ -274,6 +304,17 @@ impl CameraRig {
     /// [`Self::evaluate`].
     pub fn look(&mut self, sight: &Sight, motion: &Motion, dt_s: f64) {
         let dt = dt_s as f32;
+        let speed = self.last_speed_mps.unwrap_or(0.0);
+        self.cockpit_speed_fov_deg = cockpit_widening_deg(speed, motion.agl_m);
+        let (lo, hi) = TUNNEL_G;
+        let tunnel = TUNNEL_DEG * smoothstep((motion.felt_g.y - lo) / (hi - lo));
+        let takes_s = if tunnel > self.tunnel_deg {
+            TUNNEL_S.0
+        } else {
+            TUNNEL_S.1
+        };
+        self.tunnel_deg +=
+            (tunnel - self.tunnel_deg) * (1.0 - (-dt_s.max(0.0) / takes_s).exp()) as f32;
         let gaze = (self.head.yaw_rad(), self.head.pitch_rad());
         self.focus = match self.mode {
             // The player may look away from the target for a while.
@@ -306,10 +347,15 @@ impl CameraRig {
         self.head.step(aim, motion, dt);
     }
 
-    /// `zoom_deg` widened by speed, in radians. The widening shrinks with
-    /// the zoom, so a zoomed view stays zoomed.
+    /// `zoom_deg` widened by speed and narrowed by G, in radians. Both shrink
+    /// with the zoom, so a zoomed view stays zoomed.
     fn view_angle_rad(&self, zoom_deg: f32, default_deg: f32) -> f32 {
-        let extra = self.speed_fov_deg as f32 * self.reaction * (zoom_deg / default_deg);
+        let reacts_deg = if self.mode.is_cockpit() {
+            self.cockpit_speed_fov_deg - self.tunnel_deg
+        } else {
+            self.speed_fov_deg as f32
+        };
+        let extra = reacts_deg * self.reaction * (zoom_deg / default_deg);
         (zoom_deg + extra).to_radians()
     }
 
@@ -1285,5 +1331,23 @@ mod tests {
         let rigid = settle(0.0, 450.0, 10.0, 7.0, CameraMode::Cockpit);
         assert_eq!(rigid.head_offset_m, Vec3::ZERO);
         assert_eq!(rigid.vertical_fov_rad, COCKPIT_DEFAULT_FOV_DEG.to_radians());
+
+        let wide = |speed, nz| {
+            let p = settle(1.0, speed, 0.0, nz, CameraMode::Cockpit);
+            p.vertical_fov_rad.to_degrees() - COCKPIT_DEFAULT_FOV_DEG
+        };
+        assert_eq!(wide(160.0, 1.0), 0.0);
+        assert!((wide(160.0, 9.0) + TUNNEL_DEG).abs() < 0.1);
+        assert!(wide(450.0, 1.0) > 4.0 && wide(450.0, 9.0) < wide(450.0, 1.0));
+    }
+
+    #[test]
+    fn speed_is_felt_most_near_the_ground() {
+        assert_eq!(cockpit_widening_deg(150.0, 50.0), 0.0);
+        let (low, high) = (
+            cockpit_widening_deg(400.0, 50.0),
+            cockpit_widening_deg(400.0, 8_000.0),
+        );
+        assert!((low - 8.0).abs() < 1e-4 && high < 0.6 * low, "{low} {high}");
     }
 }

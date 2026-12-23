@@ -246,7 +246,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         });
         blur.shutter()
     };
-    renderer.set_motion_blur(shutter(&settings));
+    renderer.set_motion_blur(shutter(&settings))?;
+    let glass = |s: &Settings| opts.canopy_glass.unwrap_or(s.canopy_glass).strength();
+    renderer.set_canopy_glass(glass(&settings))?;
     let fps_limit = |s: &Settings| opts.fps_limit.or(s.fps_limit);
     renderer.set_frame_limit(fps_limit(&settings));
     let mut pacer = Pacer::default();
@@ -477,7 +479,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     renderer.set_render_scale(render_scale(s));
                 }
                 if s.motion_blur != applied.motion_blur {
-                    renderer.set_motion_blur(shutter(s));
+                    renderer.set_motion_blur(shutter(s))?;
+                }
+                if s.canopy_glass != applied.canopy_glass {
+                    renderer.set_canopy_glass(glass(s))?;
                 }
                 if s.fps_limit != applied.fps_limit {
                     renderer.set_frame_limit(fps_limit(s));

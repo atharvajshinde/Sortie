@@ -1202,6 +1202,12 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "Vapour, booms and wind. Realistic follows the moisture of the air and the speed of sound.",
         ),
         choice(
+            "Canopy glass",
+            s.canopy_glass.label(),
+            Act::Set(Field::CanopyGlass),
+            "The curved glass bends the world and glares in the sun. On Low quality it only glares.",
+        ),
+        choice(
             "Fullscreen",
             on_off(s.fullscreen),
             Act::Set(Field::Fullscreen),
@@ -1269,6 +1275,12 @@ fn sound(d: &MenuData<'_>) -> Vec<Row> {
             s.warnings_percent,
             Field::Warnings,
             "Cockpit alarms and the missile's seeker tone.",
+        ),
+        volume(
+            "Pilot",
+            s.pilot_percent,
+            Field::PilotSounds,
+            "Your breath, heartbeat and G-suit, heard in the cockpit.",
         ),
         link_with(
             "Music",

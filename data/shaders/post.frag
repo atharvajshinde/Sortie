@@ -5,7 +5,7 @@
 // contrast-limited sharpen, so dynamic resolution stays crisp. Mode 3:
 // anti-aliasing plus the High-tier grade. Modes 1 and 3 sharpen too when
 // the 3D resolution is reduced. MOTION_BLUR adds blur along the path each
-// pixel took since the last frame.
+// pixel took since the last frame. CANOPY looks through canopy.frag.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -15,8 +15,10 @@ uniform vec2 u_texel;     // 1 / scene size in pixels
 uniform vec2 u_uv_scale;  // part of the scene texture that holds the image
 uniform float u_mode;
 uniform float u_sharpen;  // 0..1, 0 at full resolution
+#if defined(MOTION_BLUR) || defined(CANOPY)
+uniform highp sampler2D u_depth;
+#endif
 #ifdef MOTION_BLUR
-uniform sampler2D u_depth;
 uniform vec2 u_planes;          // near and far clip distances, metres
 uniform vec2 u_tan_half_fov;
 uniform float u_shutter;        // part of the frame the shutter is open
@@ -84,9 +86,15 @@ vec3 sharpened(vec3 c, vec2 uv) {
     return clamp(sharp, lo, hi);
 }
 
+#if defined(MOTION_BLUR) || defined(CANOPY)
+float depth_at(vec2 uv) {
+    return texture(u_depth, min(uv, u_uv_scale - 0.5 * u_texel)).r;
+}
+#endif
+
 #ifdef MOTION_BLUR
 float view_distance(vec2 uv) {
-    float d = texture(u_depth, min(uv, u_uv_scale - 0.5 * u_texel)).r;
+    float d = depth_at(uv);
     return u_planes.x * u_planes.y / (u_planes.y - d * (u_planes.y - u_planes.x));
 }
 
@@ -159,6 +167,20 @@ vec3 grade(vec3 c) {
 
 void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
+#ifdef CANOPY
+    float outside = step(COCKPIT_DEPTH, depth_at(uv));
+    if (outside > 0.0) {
+        vec2 bent = clamp(uv + canopy_shift(v_ndc) * 0.5 * u_uv_scale, vec2(0.0), u_uv_scale);
+        // What the cockpit hides cannot be seen beside it, and anti-aliasing
+        // must not mix its edge in, so there the world is left as it is.
+        vec2 o = 1.6 * u_texel;
+        float nearest = min(min(depth_at(bent + o), depth_at(bent - o)),
+                            min(depth_at(bent + vec2(o.x, -o.y)), depth_at(bent + vec2(-o.x, o.y))));
+        if (nearest >= COCKPIT_DEPTH) {
+            uv = bent;
+        }
+    }
+#endif
     vec3 c;
     if (u_mode > 2.5) {
         c = fxaa(uv);
@@ -178,5 +200,8 @@ void main() {
     if (u_mode > 2.5) {
         c = grade(c);
     }
+#ifdef CANOPY
+    c = sun_glare(c, v_ndc, outside);
+#endif
     frag_color = vec4(c, 1.0);
 }

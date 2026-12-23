@@ -48,6 +48,53 @@ pub fn synth_vulcan_loop() -> SoundBuffer {
     make_looping(samples)
 }
 
+/// The cannon as the pilot has it: not a crack but a buzz through floor, seat
+/// and bones (0.5 s). The airframe passes the low harmonics of the firing rate.
+pub fn synth_gun_in_airframe_loop() -> SoundBuffer {
+    let n = (SAMPLE_RATE / 2) as usize;
+    let mut rng = SplitMix64::new(0x61A1_0C0C);
+    let (mut low, mut lower) = (0.0_f32, 0.0_f32);
+    let samples = (0..n)
+        .map(|i| {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            let round = (t * 100.0).fract();
+            let white = rng.next_f32() * 2.0 - 1.0;
+            low += (white - low) * 0.09;
+            lower += (low - lower) * 0.09;
+            // Barrels differ, so every sixth round falls a little harder. Six
+            // rounds do not fit the loop evenly; 50 / 3 Hz is near enough to
+            // 16 Hz, which does.
+            let turn = 1.0 + 0.18 * (TAU * 16.0 * t).sin();
+            let blow = (-round * 5.0).exp();
+            let hum = 0.42 * (TAU * 50.0 * t).sin()
+                + 0.50 * (TAU * 100.0 * t).sin()
+                + 0.30 * (TAU * 200.0 * t + 0.7).sin()
+                + 0.12 * (TAU * 400.0 * t + 1.9).sin();
+            ((hum + 5.0 * lower * blow) * turn * 0.62).clamp(-0.95, 0.95)
+        })
+        .collect();
+    make_looping(samples)
+}
+
+/// A sound as it comes through canopy and helmet: only what is below `hz`.
+pub fn muffled(sound: &SoundBuffer, hz: f32) -> SoundBuffer {
+    let a = 1.0 - (-TAU * hz / sound.sample_rate as f32).exp();
+    let (mut one, mut two) = (0.0_f32, 0.0_f32);
+    let samples: Vec<f32> = sound
+        .samples
+        .iter()
+        .map(|s| {
+            one += (s - one) * a;
+            two += (one - two) * a;
+            two
+        })
+        .collect();
+    SoundBuffer {
+        samples: Arc::from(samples),
+        ..sound.clone()
+    }
+}
+
 /// Synthesises the AIM-9 Sidewinder caged search growl loop (1.0 s).
 pub fn synth_seeker_growl_loop() -> SoundBuffer {
     let n = SAMPLE_RATE as usize;
@@ -318,6 +365,8 @@ mod tests {
             ("flare", synth_flare_pop()),
             ("explosion", synth_explosion()),
             ("bomb release", synth_bomb_release()),
+            ("gun in the airframe", synth_gun_in_airframe_loop()),
+            ("muffled launch", muffled(&synth_missile_launch(), 700.0)),
             ("gun hit", synth_gun_hit()),
             ("warning", synth_warning_beep()),
             ("sonic boom", synth_sonic_boom()),
