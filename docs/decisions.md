@@ -954,3 +954,6 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
   is what flying through it looks like. High does not ray-march the middle layer as first planned.
 - **D-466: High clouds take their sunlight at 9 km**, so they glow after sunset on the ground. They cast no shadows.
 - **D-467: Sky files may give `wind`, `cirrus` and `middle`** (cover from 0 to 1); left out, they are the usual ones.
+- **D-468: `sky-lapse` tells fast from sudden.** High clouds lose the last sunlight within minutes, up to 3.4 levels in 4 s,
+  evenly. A step may now also be up to 0.4 of the change over 24 s; an even change has a sixth. The check also found a
+  sky kept from before when the sun jumps, for example at a restart under another sky; that is fixed.

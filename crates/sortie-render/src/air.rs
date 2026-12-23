@@ -177,6 +177,8 @@ impl SunTable {
 
 /// The two tables either side of the sun. `t` is the share of the second.
 struct Blend<'a> {
+    /// Sun height that the keys count from.
+    origin_rad: f32,
     keys: [i32; 2],
     tables: [&'a SunTable; 2],
     t: f32,
@@ -267,6 +269,7 @@ impl SunTables {
             (None, None) => return None,
         };
         Some(Blend {
+            origin_rad: self.origin_rad,
             keys,
             tables: [a, b],
             t,
@@ -278,6 +281,7 @@ impl SunTables {
 #[derive(Debug, Clone, Copy)]
 struct Uploaded {
     altitude_m: f32,
+    origin_rad: f32,
     keys: [i32; 2],
     t: f32,
     exposure: f32,
@@ -292,6 +296,8 @@ impl Uploaded {
     /// than one display level.
     fn serves(&self, altitude_m: f32, blend: &Blend<'_>) -> bool {
         (self.altitude_m - altitude_m).abs() <= 5.0
+            // After a jump of the sun the same keys mean another sky.
+            && self.origin_rad == blend.origin_rad
             && self.keys == blend.keys
             && (self.t - blend.t).abs() <= 0.01
     }
@@ -386,6 +392,7 @@ impl AirState {
                 )?;
                 Uploaded {
                     altitude_m: altitude,
+                    origin_rad: blend.origin_rad,
                     keys: blend.keys,
                     t: blend.t,
                     exposure,
@@ -531,6 +538,28 @@ mod tests {
         let e = sky_irradiance(&vec![px; SIZE.azimuth * SIZE.elevation], 0.0);
         assert!((e[1] - PI).abs() < 0.05, "{e:?}");
         assert!((horizon_mean(&vec![px; SIZE.azimuth * SIZE.elevation])[0] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_jump_of_the_sun_needs_a_new_upload() {
+        let model = Arc::new(SkyModel::new(Air::CLEAN));
+        let mut tables = SunTables::default();
+        tables.follow(&model, 1.0, 0.8, true);
+        let noon = tables.blend(0.8).expect("a table");
+        let shown = Uploaded {
+            altitude_m: 0.0,
+            origin_rad: noon.origin_rad,
+            keys: noon.keys,
+            t: noon.t,
+            exposure: 1.0,
+            irradiance: [0.0; 3],
+            horizon: [0.0; 3],
+        };
+        assert!(shown.serves(0.0, &noon));
+        tables.follow(&model, 1.0, 0.0, true);
+        let sunset = tables.blend(0.0).expect("a table");
+        assert_eq!((shown.keys, shown.t), (sunset.keys, sunset.t));
+        assert!(!shown.serves(0.0, &sunset));
     }
 
     #[test]

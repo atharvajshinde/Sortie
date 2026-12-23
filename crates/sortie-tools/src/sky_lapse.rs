@@ -37,6 +37,10 @@ const LEAD_S: f64 = 480.0;
 /// Largest change of any block's mean over one short step, in display
 /// levels, that still counts as smooth.
 const MAX_STEP: f32 = 2.0;
+/// Share of the change over a whole frame that one short step may make up
+/// where the light changes faster than that. An even change has a sixth, a
+/// jump nearly all of it.
+const MAX_SHARE: f32 = 0.4;
 /// Pictures on the contact sheet.
 const SHEET_COLUMNS: usize = 5;
 const SHEET_ROWS: usize = 5;
@@ -180,6 +184,7 @@ pub fn run(a: &SkyViewsArgs) -> Result<bool, HarnessError> {
     }
 
     let mut worst: Option<(Change, [RgbaImage; 2])> = None;
+    let mut ok = true;
     for coarse in fastest(fast) {
         // A far-off sun first, so that nothing is left from the last replay.
         lapse.step(-4.0 * 3_600.0)?;
@@ -196,6 +201,7 @@ pub fn run(a: &SkyViewsArgs) -> Result<bool, HarnessError> {
                 worst = Some((c, [before, image]));
             }
         }
+        ok &= largest <= MAX_STEP.max(MAX_SHARE * coarse.levels);
         tracing::info!(
             "sun at {:.1} deg: {:.2} levels in {FRAME_S} s, at most {largest:.2} in {FINE_S} s",
             coarse.sun_deg,
@@ -208,9 +214,8 @@ pub fn run(a: &SkyViewsArgs) -> Result<bool, HarnessError> {
     for (image, when) in pictures.iter().zip(["before", "after"]) {
         capture::write_png(&r.out_dir.join(format!("lapse-{tier}-{when}.png")), image)?;
     }
-    let ok = worst.levels <= MAX_STEP;
     tracing::info!(
-        "{} {tier}: {frames} frames, then at most {:.2} levels in {FINE_S} s with the sun at {:.2} deg (limit {MAX_STEP}) -> {}",
+        "{} {tier}: {frames} frames, then at most {:.2} levels in {FINE_S} s with the sun at {:.2} deg (limit {MAX_STEP}, or {MAX_SHARE} of the change in {FRAME_S} s) -> {}",
         if ok { "smooth" } else { "JUMP" },
         worst.levels,
         worst.sun_deg,
