@@ -12,7 +12,7 @@
 //! to the eye than the world's. Its depth is squeezed in front of the world's.
 
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
-use sortie_assets::{AlphaMode, ControlSet, MaterialData, ModelAsset};
+use sortie_assets::{AlphaMode, Control, MaterialData, ModelAsset};
 use sortie_gl::{
     BlendMode, CubeTarget, CullMode, DepthMode, DepthTarget, Gl, GlError, Program, ProgramDesc,
     Texture2d, Uniform, VertexArray, Viewport,
@@ -202,14 +202,14 @@ impl CockpitGpu {
         })
     }
 
-    /// Adds the switches that `set` names. Without this call they are missing.
+    /// Adds the switches that `controls` names. Without this call they are missing.
     pub fn load_switches(
         &mut self,
         gl: &Gl,
         model: &ModelAsset,
-        set: &ControlSet,
+        controls: &[Control],
     ) -> Result<(), GlError> {
-        self.switches = Switches::upload(gl, model, set)?;
+        self.switches = Switches::upload(gl, model, controls)?;
         Ok(())
     }
 

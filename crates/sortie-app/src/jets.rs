@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_assets::{
-    AircraftAssetTier, ControlSet, load_cockpit, load_external_bundle, load_glb, load_pilot,
+    AircraftAssetTier, CockpitControls, Control, cockpit_controls, load_cockpit,
+    load_external_bundle, load_glb, load_pilot,
 };
 use sortie_render::stores::StorePart;
 use sortie_render::{QualityTier, Renderer};
@@ -106,9 +107,9 @@ pub fn load_jet(
     renderer.load_aircraft(&bundle, cockpit.as_ref(), tier)?;
     let fittings = match &cockpit {
         Some(model) => {
-            let set = ControlSet::load(&dir)?;
-            renderer.load_switches(model, &set)?;
-            Fittings::new(set, model)
+            let controls = load_controls(&dir)?;
+            renderer.load_switches(model, &controls)?;
+            Fittings::new(controls, model)
         }
         None => Fittings::default(),
     };
@@ -121,4 +122,13 @@ pub fn load_jet(
         eye: bundle.lods[0].empties.eye_point_cockpit,
         fittings: Arc::new(fittings),
     })
+}
+
+/// The switches of a cockpit; none if its model has only a fixed panel.
+fn load_controls(aircraft_dir: &Path) -> Result<Vec<Control>, AppError> {
+    if !aircraft_dir.join(cockpit_controls::FILE).is_file() {
+        return Ok(Vec::new());
+    }
+    let list = CockpitControls::load(aircraft_dir)?;
+    Ok(list.iter().cloned().collect())
 }

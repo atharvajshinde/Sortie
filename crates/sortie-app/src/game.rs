@@ -1681,8 +1681,11 @@ mod tests {
             std::env::temp_dir().join("sortie-no-such-folder"),
             &data,
             QualityTier::Potato,
-            ModelSize::measure(&bundle),
-            Vec3::ZERO,
+            LoadedJet {
+                size: crate::hangar::ModelSize::measure(&bundle),
+                eye: Vec3::ZERO,
+                fittings: Arc::default(),
+            },
         )
         .expect("game")
     }

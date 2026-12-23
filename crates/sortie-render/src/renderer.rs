@@ -1,7 +1,7 @@
 //! Frame orchestration.
 
 use glam::Vec3;
-use sortie_assets::{AircraftExternalBundle, ControlSet, ModelAsset};
+use sortie_assets::{AircraftExternalBundle, Control, ModelAsset};
 use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
@@ -244,10 +244,10 @@ impl Renderer {
     pub fn load_switches(
         &mut self,
         model: &ModelAsset,
-        set: &ControlSet,
+        controls: &[Control],
     ) -> Result<(), RenderError> {
         if let Some(cp) = &mut self.hero_cockpit {
-            cp.load_switches(&self.gl, model, set)?;
+            cp.load_switches(&self.gl, model, controls)?;
             self.gl.check_errors("switch upload")?;
         }
         Ok(())

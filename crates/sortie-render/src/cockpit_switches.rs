@@ -5,7 +5,7 @@
 //! stand, and are worked out again only when one moves.
 
 use glam::{Mat3, Mat4, Vec3};
-use sortie_assets::{Control, ControlSet, MeshVertex, ModelAsset};
+use sortie_assets::{Control, MeshVertex, ModelAsset};
 use sortie_gl::{Buffer, BufferKind, BufferUsage, Gl, GlError, IndexType, VertexArray};
 
 use crate::aircraft::MESH_ATTRIBUTES;
@@ -13,7 +13,7 @@ use crate::aircraft::MESH_ATTRIBUTES;
 /// The part of a control's shape that uses one material.
 #[derive(Debug)]
 struct Piece {
-    /// Place of the control in its [`ControlSet`].
+    /// Place of the control in the list.
     control: usize,
     /// Vertices as modelled, in the node's own frame.
     vertices: Vec<MeshVertex>,
@@ -41,18 +41,25 @@ pub(crate) struct Switches {
     controls: Vec<Control>,
     /// Node frames in cockpit root space.
     frames: Vec<Mat4>,
-    /// Place of each control as drawn, radians or metres.
+    /// Place of each control as drawn, radians or metres from its pose in
+    /// the model.
     places: Vec<f32>,
 }
 
 impl Switches {
-    /// Takes the nodes of `set` out of `model`. The gear lever is not one of
+    /// Takes the nodes of `controls` out of `model`. The gear lever is not one of
     /// them: the pilot's hand holds it, so it moves with the other controls.
-    pub(crate) fn upload(gl: &Gl, model: &ModelAsset, set: &ControlSet) -> Result<Self, GlError> {
+    pub(crate) fn upload(
+        gl: &Gl,
+        model: &ModelAsset,
+        controls: &[Control],
+    ) -> Result<Self, GlError> {
         let mut shapes: Vec<Shape> = Vec::new();
-        let mut frames = Vec::with_capacity(set.controls.len());
-        for (control, c) in set.controls.iter().enumerate() {
-            let node = model.find_node(&c.node()).filter(|_| is_switch(&c.node()));
+        let mut frames = Vec::with_capacity(controls.len());
+        for (control, c) in controls.iter().enumerate() {
+            let node = model
+                .find_node(&c.node_name())
+                .filter(|&n| is_switch(&model.nodes[n].name));
             frames.push(node.map_or(Mat4::IDENTITY, |n| model.rest_world_matrix(n)));
             for prim in node.iter().flat_map(|&n| &model.nodes[n].primitives) {
                 let at = match shapes.iter().position(|s| s.material == prim.material) {
@@ -65,14 +72,14 @@ impl Switches {
                 shapes[at].add(control, &prim.vertices, &prim.indices);
             }
         }
-        let places: Vec<f32> = set.controls.iter().map(|c| c.stops[0].1).collect();
+        let places: Vec<f32> = vec![0.0; controls.len()];
         let batches = shapes
             .into_iter()
             .map(|s| s.upload(gl, &frames))
             .collect::<Result<_, _>>()?;
         Ok(Self {
             batches,
-            controls: set.controls.clone(),
+            controls: controls.to_vec(),
             frames,
             places,
         })
@@ -98,7 +105,9 @@ impl Switches {
             for p in &b.pieces {
                 if moved.get(p.control) == Some(&true) {
                     let c = &self.controls[p.control];
-                    let to_root = self.frames[p.control] * c.movement(self.places[p.control]);
+                    let (slide, turn) = c.motion(self.places[p.control]);
+                    let to_root =
+                        self.frames[p.control] * Mat4::from_rotation_translation(turn, slide);
                     p.write(to_root, &mut b.bytes);
                     changed = true;
                 }

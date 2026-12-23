@@ -223,7 +223,7 @@ pub struct CockpitInstance {
     /// Live control deflection for stick/throttle/pedals/canopy.
     pub controls: CockpitControls,
     /// Place of each switch, radians or metres, in the order of the jet's
-    /// [`sortie_assets::ControlSet`]; those left out stay as they are.
+    /// [`sortie_assets::CockpitControls`]; those left out stay as they are.
     pub switches: Arc<[f32]>,
     /// How far the knob of the instrument lights is turned up, `0.0..=1.0`.
     pub panel_light: f32,

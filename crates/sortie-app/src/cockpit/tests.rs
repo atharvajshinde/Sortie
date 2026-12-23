@@ -37,22 +37,22 @@ fn panel() -> Arc<Fittings> {
         control(
             "fuel_cutoff",
             ControlKind::Lever,
-            &[("cut-off", 0.0), ("idle", 0.5)],
+            &[("cut off", 0.0), ("idle", 0.5)],
         ),
         control(
             "parking_brake",
             ControlKind::Toggle,
-            &[("on", 0.0), ("off", 0.6)],
+            &[("off", 0.0), ("set", 0.6)],
         ),
         control(
             "gear_handle",
             ControlKind::Lever,
-            &[("down", 0.0), ("up", 0.5)],
+            &[("up", -0.4), ("down", 0.4)],
         ),
         control(
             "canopy_switch",
             ControlKind::Toggle,
-            &[("open", 0.0), ("close", 0.6)],
+            &[("close", 0.0), ("open", 0.6)],
         ),
         toggle("master_arm"),
         Control {
@@ -60,7 +60,7 @@ fn panel() -> Arc<Fittings> {
             ..control(
                 "fcs_mode",
                 ControlKind::Toggle,
-                &[("norm", 0.0), ("backup", 0.6)],
+                &[("normal", 0.0), ("direct", 0.6)],
             )
         },
         Control {
@@ -68,7 +68,7 @@ fn panel() -> Arc<Fittings> {
             ..control(
                 "fcs_mode_guard",
                 ControlKind::Guard,
-                &[("shut", 0.0), ("open", 1.4)],
+                &[("closed", 0.0), ("open", 1.4)],
             )
         },
         toggle("lights_exterior"),
@@ -80,7 +80,7 @@ fn panel() -> Arc<Fittings> {
         control(
             "lights_panel",
             ControlKind::Knob,
-            &[("off", 0.0), ("dim", 1.0), ("bright", 2.0)],
+            &[("min", 0.0), ("max", 4.0)],
         ),
         button("caution_reset"),
         button("weapon_mode"),
@@ -88,6 +88,15 @@ fn panel() -> Arc<Fittings> {
         Control {
             simulated: false,
             ..toggle("ns_1")
+        },
+        Control {
+            simulated: false,
+            spring_back: true,
+            ..control(
+                "ns_2",
+                ControlKind::Toggle,
+                &[("middle", 0.0), ("up", -0.2), ("down", 0.2)],
+            )
         },
     ];
     controls.extend((1..=5).map(|k| button(&format!("osb_R_{k}"))));
@@ -100,12 +109,10 @@ fn panel() -> Arc<Fittings> {
             })
         })
         .collect::<Vec<_>>();
-    let set = ControlSet { controls };
-    set.check().expect("valid");
-    let mut fittings = Fittings { set, sites };
+    let mut fittings = Fittings { controls, sites };
     for k in 1..=5 {
         // Numbered from the right, as some jets do.
-        let i = fittings.set.find(&format!("osb_R_{k}")).expect("there");
+        let i = fittings.find(&format!("osb_R_{k}")).expect("there");
         fittings.sites[i] = Some(ControlSite {
             centre_m: Vec3::new(0.03 * k as f32 - 0.1, 0.1, 0.6),
             radius_m: 0.012,
@@ -129,7 +136,7 @@ impl Seat {
     }
 
     fn find(&self, id: &str) -> usize {
-        self.cockpit.fittings.set.find(id).expect("on the panel")
+        self.cockpit.fittings.find(id).expect("on the panel")
     }
 
     /// Points at a control where it is on the screen and pushes it.
@@ -163,19 +170,24 @@ impl Seat {
 }
 
 #[test]
-fn a_parked_panel_stands_as_the_model_is_made() {
+fn a_parked_panel_stands_where_a_crew_leaves_it() {
     let seat = Seat::new();
-    for (c, place) in seat
-        .cockpit
-        .fittings
-        .set
-        .controls
-        .iter()
-        .zip(&*seat.cockpit.shown())
-    {
-        if c.id != "lights_panel" {
-            assert_eq!(*place, c.stops[0].1, "{}", c.id);
-        }
+    let stands = |id: &str, stop: &str| {
+        let c = seat.cockpit.control(seat.find(id));
+        let at = c.stops.iter().find(|s| s.0 == stop).expect("a stop").1;
+        assert_eq!(seat.drawn(id), at, "{id}");
+    };
+    for (id, stop) in [
+        ("battery", "off"),
+        ("fuel_cutoff", "cut off"),
+        ("parking_brake", "set"),
+        ("gear_handle", "down"),
+        ("canopy_switch", "open"),
+        ("fcs_mode_guard", "closed"),
+        ("lights_panel", "max"),
+        ("ns_1", "off"),
+    ] {
+        stands(id, stop);
     }
 }
 
@@ -258,7 +270,10 @@ fn the_wheel_stops_at_the_ends_and_a_click_goes_round() {
     assert_eq!(seat.label("lights_landing"), "Taxi");
     assert_eq!(seat.cockpit.knob(Role::PanelLight), 1.0);
     seat.push("lights_panel", Push::Down);
-    assert_eq!(seat.cockpit.knob(Role::PanelLight), 0.5);
+    assert_eq!(seat.cockpit.knob(Role::PanelLight), 0.9);
+    assert_eq!(seat.label("lights_panel"), "90%");
+    seat.settle();
+    assert!((seat.drawn("lights_panel") - 3.6).abs() < 1e-5);
     assert_eq!(seat.cockpit.knob(Role::HudBrightness), 1.0, "no such knob");
 }
 
@@ -343,4 +358,51 @@ fn the_screens_test_themselves_when_power_comes() {
         seat.settle();
     }
     assert_eq!(seat.cockpit.booting(), None);
+}
+
+#[test]
+fn a_rocker_springs_back_from_both_sides() {
+    let mut seat = Seat::new();
+    for (push, side) in [(Push::Next, -1.0), (Push::Back, 1.0)] {
+        seat.push("ns_2", push);
+        for _ in 0..6 {
+            seat.cockpit
+                .step(&seat.places, PanelPower::Full, 1.0 / 60.0);
+        }
+        assert!(seat.drawn("ns_2") * side > 0.05, "{push:?}");
+        seat.settle();
+        assert_eq!(seat.drawn("ns_2"), 0.0);
+    }
+}
+
+/// The real lists: every control has its job, and every switch that sets
+/// something stands elsewhere once it is set.
+#[test]
+fn every_jets_list_is_understood() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+    let mut lists = 0;
+    for jet in crate::jets::JETS {
+        let dir = data.join(jet);
+        if !dir.join(sortie_assets::cockpit_controls::FILE).is_file() {
+            continue;
+        }
+        lists += 1;
+        let list = sortie_assets::CockpitControls::load(&dir).expect("valid");
+        for c in list.iter() {
+            let role = Role::of(c);
+            assert_eq!(
+                role == Role::Inert,
+                !c.simulated && c.kind != ControlKind::Guard,
+                "{jet}: {}",
+                c.id
+            );
+            let mut p = Places::parked();
+            let Some(on) = role.is_on(&p) else { continue };
+            let was = role.stop(c, &p);
+            role.switch(&mut p, !on);
+            p.cranking = p.switches.starter == StarterOrder::Start;
+            assert_ne!(role.stop(c, &p), was, "{jet}: {}", c.id);
+        }
+    }
+    assert!(lists > 0);
 }

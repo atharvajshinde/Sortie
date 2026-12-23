@@ -84,7 +84,11 @@ mod tests {
     fn the_light_switch_goes_round() {
         let mut l = LandingLight::default();
         let seen: Vec<_> = (0..3)
-            .map(|_| std::mem::replace(&mut l, l.next()))
+            .map(|_| {
+                let now = l;
+                l = l.next();
+                now
+            })
             .collect();
         assert_eq!(
             seen,

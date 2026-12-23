@@ -11,7 +11,7 @@ mod role;
 
 use std::sync::Arc;
 
-use sortie_assets::{Control, ControlKind, ControlSet, ControlSite, ModelAsset};
+use sortie_assets::{Control, ControlKind, ControlSite, ModelAsset};
 use sortie_core::ramp::SwitchKind;
 use sortie_render::avionics::{DisplayPage, PanelPower};
 use sortie_render::hud::HudMode;
@@ -45,21 +45,50 @@ const PAGE_ROW: [(&str, Option<DisplayPage>); 5] = [
 /// The controls of a jet and where they are, the same for every flight.
 #[derive(Debug, Clone, Default)]
 pub struct Fittings {
-    pub set: ControlSet,
+    pub controls: Vec<Control>,
     /// From the design eye point; `None` for a control the model lacks.
     pub sites: Vec<Option<ControlSite>>,
 }
 
 impl Fittings {
-    /// Finds the controls of `set` in the model of a cockpit.
-    pub fn new(set: ControlSet, model: &ModelAsset) -> Self {
+    /// Finds `controls` in the model of a cockpit.
+    pub fn new(controls: Vec<Control>, model: &ModelAsset) -> Self {
         let eye = model.empties.eye_point_cockpit;
-        let mut sites = set.sites(model);
-        for site in sites.iter_mut().flatten() {
-            site.centre_m -= eye;
+        let site = |c: &Control| {
+            let site = ControlSite::find(c, model)?;
+            Some(ControlSite {
+                centre_m: site.centre_m - eye,
+                ..site
+            })
+        };
+        Self {
+            sites: controls.iter().map(site).collect(),
+            controls,
         }
-        Self { set, sites }
     }
+
+    fn find(&self, id: &str) -> Option<usize> {
+        self.controls.iter().position(|c| c.id == id)
+    }
+}
+
+/// Places at which a control rests: its stops, or steps of a tenth for a knob
+/// that turns freely.
+fn rests(c: &Control) -> usize {
+    if c.kind == ControlKind::Knob && c.stops.len() == 2 {
+        11
+    } else {
+        c.stops.len()
+    }
+}
+
+/// How far a control is from its pose in the model at one of its rests.
+fn place(c: &Control, rest: usize) -> f32 {
+    if rests(c) == c.stops.len() {
+        return c.stops[rest].1;
+    }
+    let share = rest as f32 / (rests(c) - 1) as f32;
+    c.stops[0].1 + share * (c.stops[1].1 - c.stops[0].1)
 }
 
 /// One click or turn of the wheel.
@@ -96,12 +125,13 @@ pub struct Cockpit {
     roles: Vec<Role>,
     /// Page button in the row under its screen, per control.
     page_buttons: Vec<Option<usize>>,
-    /// Stops that only the cockpit knows.
+    /// Rests that only the cockpit knows.
     own: Vec<usize>,
     /// Where each control is drawn, on its way to its stop.
     shown: Vec<f32>,
-    /// Seconds each control still looks pressed.
-    pressed_s: Vec<f32>,
+    /// The stop each control that springs back was pushed to, and for how
+    /// many seconds it still looks so.
+    pressed: Vec<(usize, f32)>,
     /// The control under the mouse button, and for how long.
     held: Option<(usize, f32)>,
     hovered: Option<usize>,
@@ -126,13 +156,13 @@ impl Cockpit {
     /// The panel at the start of a flight, with every control in its place and
     /// every knob turned up.
     pub fn new(fittings: Arc<Fittings>, places: &Places) -> Self {
-        let controls = &fittings.set.controls;
+        let controls = &fittings.controls;
         let roles: Vec<Role> = controls.iter().map(Role::of).collect();
         let own = controls
             .iter()
             .zip(&roles)
             .map(|(c, r)| match r {
-                Role::PanelLight | Role::HudBrightness => c.stops.len() - 1,
+                Role::PanelLight | Role::HudBrightness => rests(c) - 1,
                 _ => 0,
             })
             .collect();
@@ -142,7 +172,7 @@ impl Cockpit {
             roles,
             own,
             shown: vec![0.0; count],
-            pressed_s: vec![0.0; count],
+            pressed: vec![(0, 0.0); count],
             held: None,
             hovered: None,
             pages: [None; 2],
@@ -169,7 +199,7 @@ impl Cockpit {
     }
 
     fn control(&self, i: usize) -> &Control {
-        &self.fittings.set.controls[i]
+        &self.fittings.controls[i]
     }
 
     fn stop(&self, i: usize, places: &Places) -> usize {
@@ -180,25 +210,24 @@ impl Cockpit {
 
     fn target(&self, i: usize, places: &Places) -> f32 {
         let c = self.control(i);
-        let down = self.pressed_s[i] > 0.0 || self.held.is_some_and(|h| h.0 == i);
-        let stop = if c.spring_back && self.roles[i] != Role::Starter {
-            usize::from(down)
-        } else {
-            self.stop(i, places)
-        };
-        c.stops[stop].1
+        if !c.spring_back || self.roles[i] == Role::Starter {
+            return place(c, self.stop(i, places));
+        }
+        let (stop, left_s) = self.pressed[i];
+        let down = left_s > 0.0 || self.held.is_some_and(|h| h.0 == i);
+        c.stops[if down { stop } else { 0 }].1
     }
 
     /// The cover over control `i`, if it is shut.
     fn shut_cover(&self, i: usize) -> Option<usize> {
-        let cover = self.fittings.set.find(self.control(i).guard.as_deref()?)?;
+        let cover = self.fittings.find(self.control(i).guard.as_deref()?)?;
         (self.own[cover] == 0).then_some(cover)
     }
 
     /// The switch under cover `i`.
     fn under(&self, i: usize) -> Option<usize> {
         let id = Some(self.control(i).id.as_str());
-        let mut controls = self.fittings.set.controls.iter();
+        let mut controls = self.fittings.controls.iter();
         controls.position(|c| c.guard.as_deref() == id)
     }
 
@@ -223,7 +252,8 @@ impl Cockpit {
             let (lo, hi) = places_of.fold((to, to), |(lo, hi), p| (lo.min(p), hi.max(p)));
             let most = (hi - lo) * dt_s / MOVE_S;
             self.shown[i] += (to - self.shown[i]).clamp(-most, most);
-            self.pressed_s[i] = (self.pressed_s[i] - dt_s).max(0.0);
+            let left_s = &mut self.pressed[i].1;
+            *left_s = (*left_s - dt_s).max(0.0);
         }
     }
 
@@ -275,8 +305,8 @@ impl Cockpit {
             return;
         }
         let before = (self.stop(i, places), *places);
-        let stops = self.control(i).stops.len();
-        let to = push.step(before.0, stops);
+        let rests = rests(self.control(i));
+        let to = push.step(before.0, rests);
         match role {
             Role::Weapon => places.step_weapon(push.forward()),
             Role::Flare => places.flare = true,
@@ -305,7 +335,7 @@ impl Cockpit {
                 }
             }
             _ => match role.is_on(places) {
-                Some(on) if to != before.0 || stops == 1 => role.switch(places, !on),
+                Some(on) if to != before.0 => role.switch(places, !on),
                 Some(_) => {}
                 None => self.own[i] = to,
             },
@@ -313,7 +343,9 @@ impl Cockpit {
         let c = self.control(i);
         let (kind, springs) = (c.kind, c.spring_back);
         if springs {
-            self.pressed_s[i] = PRESS_S;
+            // Some spring back from two sides.
+            let stop = if push.forward() { 1 } else { c.stops.len() - 1 };
+            self.pressed[i] = (stop, PRESS_S);
         }
         if springs || self.stop(i, places) != before.0 || *places != before.1 {
             self.moved.push(sound_of(kind));
@@ -347,12 +379,12 @@ impl Cockpit {
     pub fn key_moved(&mut self, role: Role) {
         if let Some(i) = self.roles.iter().position(|r| *r == role) {
             let kind = self.control(i).kind;
-            self.pressed_s[i] = PRESS_S;
+            self.pressed[i] = (1, PRESS_S);
             self.moved.push(sound_of(kind));
         }
     }
 
-    /// Where every control is drawn, in the order of the set.
+    /// Where every control is drawn, in the order of the list.
     pub fn shown(&self) -> Arc<[f32]> {
         self.shown.as_slice().into()
     }
@@ -393,7 +425,7 @@ impl Cockpit {
         let Some(i) = self.roles.iter().position(|r| *r == role) else {
             return 1.0;
         };
-        self.own[i] as f32 / (self.control(i).stops.len() - 1) as f32
+        self.own[i] as f32 / (rests(self.control(i)) - 1) as f32
     }
 
     /// Labels for the control under the pointer and for the one that is
@@ -451,6 +483,7 @@ impl Cockpit {
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
             Role::Flare => "Press to release one".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
+            _ if rests(c) != c.stops.len() => format!("{}%", 10 * self.own[i]),
             _ => sentence(&c.stops[self.stop(i, places)].0),
         }
     }

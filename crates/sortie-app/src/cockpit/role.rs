@@ -29,7 +29,7 @@ pub struct Places {
 }
 
 impl Places {
-    /// A parked jet. The models are made with every control in this place.
+    /// A parked jet.
     pub fn parked() -> Self {
         Self {
             switches: Switches::parked(),
@@ -89,12 +89,12 @@ pub enum Role {
 }
 
 /// Names of the stops at which something is on.
-const ON: [&str; 9] = [
-    "on", "arm", "armed", "down", "open", "direct", "set", "start", "run",
+const ON: [&str; 10] = [
+    "on", "arm", "armed", "down", "open", "direct", "set", "start", "run", "idle",
 ];
 /// And off.
 const OFF: [&str; 8] = [
-    "off", "safe", "up", "closed", "normal", "norm", "cutoff", "cut-off",
+    "off", "safe", "up", "close", "closed", "normal", "norm", "cut off",
 ];
 
 impl Role {
@@ -189,14 +189,7 @@ impl Role {
         let last = control.stops.len() - 1;
         if let Some(on) = self.is_on(p) {
             let names: &[&str] = if on { &ON } else { &OFF };
-            // Without a name that says so, the first stop is a parked jet's.
-            return Some(named(control, names).unwrap_or_else(|| {
-                if self.is_on(&Places::parked()) == Some(on) {
-                    0
-                } else {
-                    last
-                }
-            }));
+            return Some(named(control, names).unwrap_or(if on { last } else { 0 }));
         }
         let (names, order): (&[&str], usize) = match self {
             Self::LandingLight => match p.switches.landing_light {

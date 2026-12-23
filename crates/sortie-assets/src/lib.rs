@@ -7,14 +7,16 @@
 
 #![forbid(unsafe_code)]
 
-pub mod controls;
+pub mod cockpit_controls;
+mod control_sites;
 pub mod error;
 pub mod image_decode;
 pub mod liveries;
 pub mod loader;
 pub mod types;
 
-pub use controls::{Control, ControlKind, ControlSet, ControlSite};
+pub use cockpit_controls::{CockpitControls, Control, ControlKind};
+pub use control_sites::ControlSite;
 pub use error::AssetError;
 pub use liveries::{Liveries, Livery};
 pub use loader::{
