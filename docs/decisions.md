@@ -665,8 +665,8 @@ Design in `docs/reference-notes/network.md`.
 
 ## Start-up
 
-- **D-328: Sortie opens on black with "atharvajshinde studios"** (`studio.rs`), before the airshow. The game, the
-  opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s (4.1 s since D-497) and any key or button skips it. Launches that go straight to
+- **D-328: Sortie opens on black with a card** (`opening_card.rs`), before the airshow. The game, the
+  opening's map and its first picture load behind it, so the airshow follows directly, without a loading card. It lasts at least 2.9 s (3.8 s since D-498) and any key or button skips it. Launches that go straight to
   a flight, a menu page, a test scene, a recording or a benchmark do not show it.
 
 ## Mouse steering (2026-12-22)
@@ -1139,13 +1139,12 @@ Plan: `docs/airframe-flex-plan.md`. All sizes, pitches and loudnesses are estima
 
 ## Opening card (2026-12-23)
 
-- **D-497: The opening card also shows the GitHub, Open Source Initiative and Rust marks** (`sortie-render/src/title_card.rs`).
+- **D-497: The opening card shows the GitHub, Open Source Initiative and Rust marks** (`sortie-render/src/title_card.rs`).
   The marks fade in one by one, without captions. The marks are plain
   white, because their owners ask for them unaltered. The card now lasts at least 4.1 s, from 2.9 s; any key still skips it.
   `sortie-tools title-card` saves pictures of it.
-- **D-498: The studio has a logo**, an A with a dot in place of its crossbar over the name in Archivo, drawn by
-  `tools/marks/studio.py` into `docs/media/studio_{dark,light}.svg`. It is for every project of the studio, so it has one
-  colour and none of Sortie's shapes. The opening card shows it instead of the plain line of text.
+- **D-498: The studio's name is gone from the opening card**, which now shows only the three marks. A studio name did not
+  suit a free, open-source game. The card lasts at least 3.8 s.
 
 ## Performance (2026-12-23)
 

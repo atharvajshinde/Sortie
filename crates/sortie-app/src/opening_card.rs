@@ -1,5 +1,4 @@
-//! The studio's name and what the game is made with, on black, shown while
-//! the game loads.
+//! What the game is made with, on black, shown while the game loads.
 
 use std::time::{Duration, Instant};
 
@@ -51,14 +50,14 @@ pub struct Stage<'a> {
 
 /// The card between its two halves; the game loads in between.
 #[derive(Debug)]
-pub struct StudioCard {
+pub struct OpeningCard {
     card: TitleCard,
     /// When everything on it was in place.
     lit: Instant,
     skipped: bool,
 }
 
-impl StudioCard {
+impl OpeningCard {
     /// Brings the card in. `None` if the player closed the window.
     pub fn open(stage: &mut Stage<'_>) -> Result<Option<Self>, AppError> {
         let mut skipped = false;

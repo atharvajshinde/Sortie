@@ -1,5 +1,5 @@
-//! The opening card: the studio's logo, and below it the marks of where the
-//! game lives, its licence and its language, which fade in one by one.
+//! The opening card: the marks of where the game lives, its licence and its
+//! language, which fade in one by one.
 
 use crate::color::Rgba8;
 use crate::logo::{Logo, Mark};
@@ -7,14 +7,14 @@ use crate::overlay::Overlay;
 
 const MARKS: [Mark; 3] = [Mark::GitHub, Mark::OpenSource, Mark::Rust];
 
-const STUDIO_FADE_S: f32 = 0.7;
-const FIRST_MARK_S: f32 = 0.5;
+const FIRST_MARK_S: f32 = 0.2;
 const NEXT_MARK_S: f32 = 0.3;
 const MARK_FADE_S: f32 = 0.8;
 /// When everything is in place and nothing moves any more.
 pub const ARRIVAL_S: f32 = FIRST_MARK_S + 2.0 * NEXT_MARK_S + MARK_FADE_S;
 
-const WHITE: Rgba8 = Rgba8([236, 238, 240, 255]);
+/// The marks' owners ask for plain white on black.
+const WHITE: Rgba8 = Rgba8([255; 4]);
 
 /// The card's drawings, kept between frames for one window size.
 #[derive(Debug, Default)]
@@ -25,7 +25,6 @@ pub struct TitleCard {
 #[derive(Debug)]
 struct Drawn {
     mark_px: u32,
-    studio: Logo,
     marks: [Logo; 3],
 }
 
@@ -35,20 +34,14 @@ impl TitleCard {
         let (w, h) = (width as f32, height as f32);
         // Sized by the height, but never wider than the window.
         let unit = h.min(w * 0.72);
-        let mark_px = (unit * 0.12).round().max(8.0) as u32;
+        let mark_px = (unit * 0.16).round().max(8.0) as u32;
         let drawn = match self.drawn.take() {
             Some(d) if d.mark_px == mark_px => d,
             _ => Drawn {
                 mark_px,
-                studio: Logo::studio((unit * 0.32).round().max(20.0) as u32),
                 marks: MARKS.map(|mark| Logo::mark(mark, mark_px)),
             },
         };
-
-        let studio = &drawn.studio;
-        let left = (w - studio.width as f32) * 0.5;
-        let color = faded(WHITE, ease(time_s / STUDIO_FADE_S));
-        overlay.drawing(left, h * 0.5 - unit * 0.28, studio, color);
 
         let column = unit * 0.4;
         for (i, mark) in drawn.marks.iter().enumerate() {
@@ -59,9 +52,9 @@ impl TitleCard {
                 continue;
             }
             // Each settles upwards into place.
-            let y = h * 0.5 + unit * (0.13 + 0.015 * (1.0 - lit));
+            let y = (h - mark.height as f32) * 0.5 + unit * 0.015 * (1.0 - lit);
             let left = x - mark.width as f32 * 0.5;
-            overlay.drawing(left, y, mark, faded(Rgba8([255; 4]), lit));
+            overlay.drawing(left, y, mark, faded(WHITE, lit));
         }
         self.drawn = Some(drawn);
     }

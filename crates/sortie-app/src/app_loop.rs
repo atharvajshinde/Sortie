@@ -24,9 +24,9 @@ use crate::cli::Options;
 use crate::game::{Game, Io};
 use crate::jets::{DEFAULT_JET, JETS, load_jet};
 use crate::menu_pointer::{MenuInput, MenuPointer};
+use crate::opening_card::{self, Ending, OpeningCard};
 use crate::pacer::Pacer;
 use crate::settings::{MotionBlur, Settings};
-use crate::studio::{self, Ending, StudioCard};
 
 /// A renderer check without the game around it.
 struct TestRun {
@@ -270,8 +270,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut applied = settings.clone();
 
     let mut card = None;
-    if studio::wanted(opts) {
-        card = StudioCard::open(&mut studio::Stage {
+    if opening_card::wanted(opts) {
+        card = OpeningCard::open(&mut opening_card::Stage {
             window: &window,
             renderer: &mut renderer,
             events: &mut event_pump,
@@ -310,7 +310,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
 
     if let Some(card) = card {
         if let Mode::Game(g) = &mut mode {
-            // The studio card hides this load, so no loading card is shown.
+            // The opening card hides this load, so no loading card is shown.
             // The first picture is drawn unseen: it works out the sky, which
             // would hold up the opening just after its song starts.
             g.load_pending(&mut renderer)?;
@@ -326,7 +326,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             renderer.prepare_sky_cube(&scene)?;
             renderer.render(width, height, &scene)?;
         }
-        let ending = card.close(&mut studio::Stage {
+        let ending = card.close(&mut opening_card::Stage {
             window: &window,
             renderer: &mut renderer,
             events: &mut event_pump,

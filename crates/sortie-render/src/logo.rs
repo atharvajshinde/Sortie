@@ -40,9 +40,6 @@ impl Mark {
     }
 }
 
-/// The studio's logo, drawn by `tools/marks/studio.py`.
-const STUDIO: &str = include_str!("../../../docs/media/studio_dark.svg");
-const STUDIO_VIEW: [f32; 2] = [400.0, 200.0];
 /// The `viewBox` of every mark.
 const MARK_VIEW: [f32; 2] = [100.0, 100.0];
 /// A drawing at one height, in a single colour: a logo or a mark.
@@ -62,11 +59,6 @@ impl Logo {
     /// Draws `mark` `height` pixels high.
     pub fn mark(mark: Mark, height: u32) -> Self {
         Self::from_shapes(vec![paths(mark.svg()).concat()], MARK_VIEW, height)
-    }
-
-    /// Draws the studio's logo `height` pixels high.
-    pub fn studio(height: u32) -> Self {
-        Self::from_shapes(vec![paths(STUDIO).concat()], STUDIO_VIEW, height)
     }
 
     fn from_shapes(shapes: Vec<Vec<Vec<Point>>>, view: [f32; 2], height: u32) -> Self {
@@ -314,15 +306,6 @@ mod tests {
             assert_eq!(alpha_at(&drawn, ink.0, ink.1), 255, "{mark:?} ink");
             assert_eq!(alpha_at(&drawn, gap.0, gap.1), 0, "{mark:?} gap");
         }
-    }
-
-    #[test]
-    fn the_studio_logo_is_drawn_with_its_dot() {
-        let logo = Logo::studio(200);
-        assert_eq!((logo.width, logo.height), (400, 200));
-        assert_eq!(alpha_at(&logo, 200, 83), 255, "dot");
-        assert_eq!(alpha_at(&logo, 200, 62), 0, "between dot and legs");
-        assert_eq!(alpha_at(&logo, 200, 20), 255, "top of the A");
     }
 
     #[test]
