@@ -26,7 +26,7 @@ for id in f16c f15c fa18c f22a f35a; do
     script cockpit_twins.py --jet "$id" --out-dir "$out" --tier both
   fi
   script pilot_f16c.py --jet "$id" --out-dir "$out" --tier both
-  cp "$out/${id}"_pilot_{high,potato}.glb "data/aircraft/$id/"
+  cp "$out/${id}"_pilot_{high,potato}.glb "$out/cockpit_controls.ron" "data/aircraft/$id/"
   for tier in high potato; do
     target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit --lod0 130000
   done
