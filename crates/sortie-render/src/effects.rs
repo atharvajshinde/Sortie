@@ -1,7 +1,7 @@
 //! Batched 3D combat and atmospheric effects: tracers, missile smoke, flares,
-//! fire/damage smoke, explosions and contrails.
+//! fire/damage smoke, explosions, contrails and vapour.
 //!
-//! Renders in at most **2 draw calls** per frame (1 alpha-blended smoke/contrail
+//! Renders in at most **2 draw calls** per frame, 3 with turbulent vapour (1 alpha-blended smoke/contrail
 //! batch + 1 additive-blended incandescent tracer/flare/explosion batch) with
 //! **0 bytes of texture memory** (analytic soft radial shader) and zero steady-
 //! state heap allocations, staying well inside the Potato tier budget.
@@ -15,15 +15,23 @@ use sortie_gl::{
 use crate::atmosphere::QualityTier;
 use crate::camera::CameraBasis;
 use crate::color::Rgba8;
+use crate::sky::SkyPalette;
+use crate::vapor::{VaporLight, VaporMesh};
 
 pub(crate) const EFFECTS_VERT: &str = include_str!("../../../data/shaders/effects.vert");
 pub(crate) const EFFECTS_FRAG: &str = include_str!("../../../data/shaders/effects.frag");
 
+pub(crate) const VAPOR_VERT: &str = include_str!("../../../data/shaders/vapor.vert");
+pub(crate) const VAPOR_FRAG: &str = include_str!("../../../data/shaders/vapor.frag");
+
 const ATTR_POSITION: u32 = 0;
 const ATTR_UV: u32 = 1;
 const ATTR_COLOR: u32 = 2;
+const ATTR_FLOW: u32 = 3;
 /// `a_position` (3×f32) + `a_uv` (2×f32) + `a_color` (4×u8) = 24 bytes.
 const STRIDE: usize = 24;
+/// Turbulent vapour adds `a_flow` (4×f32).
+const VAPOR_STRIDE: usize = STRIDE + 16;
 
 /// Camera-relative incandescent tracer ribbon streak.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,6 +82,8 @@ pub struct EffectScene {
     pub particles: Vec<BillboardParticle>,
     /// Contrails and lightning, the most important first.
     pub ribbons: Vec<Ribbon>,
+    /// Condensation, contrails and streaks of air.
+    pub vapor: VaporMesh,
 }
 
 impl Ribbon {
@@ -85,7 +95,10 @@ impl Ribbon {
 impl EffectScene {
     /// True when there are no effects to render this frame.
     pub fn is_empty(&self) -> bool {
-        self.tracers.is_empty() && self.particles.is_empty() && self.ribbons.is_empty()
+        self.tracers.is_empty()
+            && self.particles.is_empty()
+            && self.ribbons.is_empty()
+            && self.vapor.is_empty()
     }
 }
 
@@ -136,7 +149,118 @@ pub fn max_ribbons_for_tier(tier: QualityTier) -> usize {
     }
 }
 
-/// GPU pass drawing all batched 3D effects in up to 2 draw calls.
+/// Maximum triangles of vapour per frame by quality tier.
+pub fn max_vapor_triangles_for_tier(tier: QualityTier) -> usize {
+    match tier {
+        QualityTier::Potato => 900,
+        QualityTier::Medium => 4_000,
+        QualityTier::High => 8_000,
+    }
+}
+
+/// Program and buffers of turbulent vapour.
+#[derive(Debug)]
+struct TurbulentPass {
+    program: Program,
+    u_view_proj: Uniform,
+    u_sun_dir: Uniform,
+    u_glow: Uniform,
+    u_fine: Uniform,
+    vbo: Buffer,
+    vao: VertexArray,
+    verts: Vec<u8>,
+}
+
+impl TurbulentPass {
+    fn new(gl: &Gl) -> Result<Self, GlError> {
+        let program = gl.create_program(&ProgramDesc {
+            label: "vapor",
+            vertex: VAPOR_VERT,
+            fragment: VAPOR_FRAG,
+            attributes: &[
+                (ATTR_POSITION, "a_position"),
+                (ATTR_UV, "a_uv"),
+                (ATTR_COLOR, "a_color"),
+                (ATTR_FLOW, "a_flow"),
+            ],
+            fragment_output: "frag_color",
+        })?;
+        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
+        let [position, uv, color] = COMMON_ATTRIBUTES;
+        let flow = VertexAttribute {
+            location: ATTR_FLOW,
+            components: 4,
+            kind: AttribKind::F32,
+            offset: STRIDE,
+        };
+        let vao = gl.create_vertex_array(&vbo, None, VAPOR_STRIDE, &[position, uv, color, flow])?;
+        Ok(Self {
+            u_view_proj: program.uniform("u_view_proj"),
+            u_sun_dir: program.uniform("u_sun_dir"),
+            u_glow: program.uniform("u_glow"),
+            u_fine: program.uniform("u_fine"),
+            program,
+            vbo,
+            vao,
+            verts: Vec::new(),
+        })
+    }
+
+    /// Draws `mesh`, with depth and culling set by the caller.
+    fn draw(
+        &mut self,
+        gl: &Gl,
+        mesh: &VaporMesh,
+        light: &VaporLight,
+        sun_dir: [f32; 3],
+        view_proj: Mat4,
+        tier: QualityTier,
+    ) -> Result<(), GlError> {
+        self.verts.clear();
+        let max_vertices = max_vapor_triangles_for_tier(tier) * 3;
+        for v in mesh.vertices.iter().take(max_vertices) {
+            push_vertex(&mut self.verts, v.pos_rel_m, v.uv, light.color(v));
+            for f in v.flow {
+                self.verts.extend_from_slice(&f.to_ne_bytes());
+            }
+        }
+        self.program
+            .set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        self.program.set_vec3(&self.u_sun_dir, sun_dir);
+        self.program.set_vec3(&self.u_glow, light.glow());
+        let fine = tier != QualityTier::Potato;
+        self.program
+            .set_f32(&self.u_fine, f32::from(u8::from(fine)));
+        self.program.bind();
+        self.vbo.upload(&self.verts)?;
+        gl.set_blend(BlendMode::Alpha);
+        gl.draw_triangles(&self.vao, 0, self.verts.len() / VAPOR_STRIDE)
+    }
+}
+
+/// Position, disc and colour, the same in both kinds of vertex.
+const COMMON_ATTRIBUTES: [VertexAttribute; 3] = [
+    VertexAttribute {
+        location: ATTR_POSITION,
+        components: 3,
+        kind: AttribKind::F32,
+        offset: 0,
+    },
+    VertexAttribute {
+        location: ATTR_UV,
+        components: 2,
+        kind: AttribKind::F32,
+        offset: 12,
+    },
+    VertexAttribute {
+        location: ATTR_COLOR,
+        components: 4,
+        kind: AttribKind::U8Norm,
+        offset: 20,
+    },
+];
+
+/// GPU pass drawing all batched 3D effects in up to 3 draw calls.
 #[derive(Debug)]
 pub struct EffectsPass {
     program: Program,
@@ -147,6 +271,7 @@ pub struct EffectsPass {
     additive_verts: Vec<u8>,
     /// Distance ahead, and which particle or, after those, ribbon it is.
     sorted_alpha: Vec<(f32, usize)>,
+    turbulent: TurbulentPass,
 }
 
 impl EffectsPass {
@@ -164,31 +289,7 @@ impl EffectsPass {
             fragment_output: "frag_color",
         })?;
         let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
-        let vao = gl.create_vertex_array(
-            &vbo,
-            None,
-            STRIDE,
-            &[
-                VertexAttribute {
-                    location: ATTR_POSITION,
-                    components: 3,
-                    kind: AttribKind::F32,
-                    offset: 0,
-                },
-                VertexAttribute {
-                    location: ATTR_UV,
-                    components: 2,
-                    kind: AttribKind::F32,
-                    offset: 12,
-                },
-                VertexAttribute {
-                    location: ATTR_COLOR,
-                    components: 4,
-                    kind: AttribKind::U8Norm,
-                    offset: 20,
-                },
-            ],
-        )?;
+        let vao = gl.create_vertex_array(&vbo, None, STRIDE, &COMMON_ATTRIBUTES)?;
         Ok(Self {
             u_view_proj: program.uniform("u_view_proj"),
             program,
@@ -197,17 +298,21 @@ impl EffectsPass {
             alpha_verts: Vec::with_capacity(STRIDE * 6 * 512),
             additive_verts: Vec::with_capacity(STRIDE * 6 * 512),
             sorted_alpha: Vec::with_capacity(512),
+            turbulent: TurbulentPass::new(gl)?,
         })
     }
 
     /// Batches and renders `effects` using `camera` and `view_proj`. `seen` is
     /// how much of a place the clouds before it let through: they are drawn
     /// already and leave no depth.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         gl: &Gl,
         effects: &EffectScene,
         camera: &CameraBasis,
+        sun_dir: [f32; 3],
+        palette: &SkyPalette,
         view_proj: Mat4,
         tier: QualityTier,
         light: &EffectLight<'_>,
@@ -281,6 +386,15 @@ impl EffectsPass {
             push_billboard(&mut self.alpha_verts, &p, cam_right, cam_up);
         }
 
+        // Vapour hugs the jets, so it goes over the smoke unsorted.
+        let light = VaporLight::new(&palette.light);
+        let max_v = max_vapor_triangles_for_tier(tier) * 3;
+        if !effects.vapor.turbulent {
+            for v in effects.vapor.vertices.iter().take(max_v) {
+                push_vertex(&mut self.alpha_verts, v.pos_rel_m, v.uv, light.color(v));
+            }
+        }
+
         // Append incandescent tracer streaks into the additive batch.
         for tr in effects.tracers.iter().take(max_t) {
             let color = fade(tr.color, seen(tr.end_rel_m));
@@ -293,12 +407,19 @@ impl EffectsPass {
             .set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
         self.program.bind();
 
-        // Pass 1: Alpha-blended smoke, contrails and dark explosion clouds.
+        // Pass 1: Alpha-blended smoke, dark explosion clouds and vapour.
         let alpha_vcount = self.alpha_verts.len() / STRIDE;
         if alpha_vcount > 0 {
             self.vbo.upload(&self.alpha_verts)?;
             gl.set_blend(BlendMode::Alpha);
             gl.draw_triangles(&self.vao, 0, alpha_vcount)?;
+        }
+
+        if effects.vapor.turbulent {
+            let mesh = &effects.vapor;
+            self.turbulent
+                .draw(gl, mesh, &light, sun_dir, view_proj, tier)?;
+            self.program.bind();
         }
 
         // Pass 2: Additive tracers, flares, rocket flames and explosion cores.
@@ -409,13 +530,15 @@ mod tests {
 
     #[test]
     fn potato_caps_stay_well_within_budget() {
-        // (500 alpha + 500 add + 180 tracers + 400 ribbons) * 2 tris = 3,160 tris, 2 draw calls.
+        // Max Potato effects: (500 alpha + 500 add + 180 tracers + 400 ribbons)
+        // * 2 tris + 900 of vapour = 4,060 tris, 2 draw calls.
         let max_tris = (max_particles_for_tier(QualityTier::Potato) * 2
             + max_tracers_for_tier(QualityTier::Potato)
             + max_ribbons_for_tier(QualityTier::Potato))
-            * 2;
+            * 2
+            + max_vapor_triangles_for_tier(QualityTier::Potato);
         assert!(
-            max_tris < 3_500,
+            max_tris < 4_500,
             "unexpectedly heavy Potato effect cap: {max_tris}"
         );
     }

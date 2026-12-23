@@ -49,6 +49,11 @@ const TUNNEL_S: (f64, f64) = (0.5, 0.9);
 const CHASE_DROP_BACK_M: f64 = 4.0;
 const CHASE_DROP_BACK_AT_MPS2: f64 = 10.0;
 
+/// How fast the trembling after a sonic boom dies away, 1/s, and its size at
+/// the start as a share of the view's height.
+const JOLT_FADE_PER_S: f32 = 5.0;
+const JOLT_VIEW_SHARE: f32 = 0.014;
+
 /// World height the flyby camera tries to fit in the frame around the jet, metres.
 const FLYBY_FRAMED_HEIGHT_M: f64 = 34.0;
 
@@ -225,6 +230,8 @@ pub struct CameraRig {
     flyby_seeded: bool,
     /// Alternates left/right flyby side (`+1` or `-1`).
     flyby_side: f64,
+    /// What is left of a sonic boom's blow, `0..=1`, and the seconds since it.
+    jolt: (f32, f32),
 }
 
 impl CameraRig {
@@ -255,6 +262,7 @@ impl CameraRig {
             flyby_pos_m: jet_pos + chase_offset_m,
             flyby_seeded: false,
             flyby_side: 1.0,
+            jolt: (0.0, 0.0),
         }
     }
 
@@ -299,7 +307,7 @@ impl CameraRig {
         let speed = self.last_speed_mps.unwrap_or(0.0);
         self.cockpit_speed_fov_deg = cockpit_widening_deg(speed, motion.agl_m);
         let (lo, hi) = TUNNEL_G;
-        let tunnel = TUNNEL_DEG * smoothstep((motion.nz_g - lo) / (hi - lo));
+        let tunnel = TUNNEL_DEG * smoothstep((motion.felt_g.y - lo) / (hi - lo));
         let takes_s = if tunnel > self.tunnel_deg {
             TUNNEL_S.0
         } else {
@@ -336,11 +344,7 @@ impl CameraRig {
             .or(self.own_look)
             .or(circle.map(|(_, aim)| aim))
             .unwrap_or(Aim::REST);
-        let motion = Motion {
-            accel_mps2: self.accel_mps2 as f32,
-            ..*motion
-        };
-        self.head.step(aim, &motion, dt);
+        self.head.step(aim, motion, dt);
     }
 
     /// `zoom_deg` widened by speed and narrowed by G, in radians. Both shrink
@@ -499,6 +503,40 @@ impl CameraRig {
             }
             CameraMode::Flyby | CameraMode::FreeFly => {}
         }
+    }
+
+    /// A blow of air strikes the camera, `0..=1`.
+    pub fn strike(&mut self, strength: f32) {
+        if strength > self.jolt.0 {
+            self.jolt = (strength.min(1.0), 0.0);
+        }
+    }
+
+    /// Lets the view tremble after [`Self::strike`]. Call once per frame.
+    pub fn tremble(&mut self, pose: &mut CameraPose, dt_s: f64) {
+        let (strength, time_s) = &mut self.jolt;
+        *strength *= (-JOLT_FADE_PER_S * dt_s as f32).exp();
+        *time_s += dt_s as f32;
+        if *strength < 0.01 {
+            *strength = 0.0;
+            return;
+        }
+        // A narrow view magnifies the shaking, so it follows the angle seen.
+        let size = JOLT_VIEW_SHARE * pose.vertical_fov_rad * *strength * self.reaction;
+        let t = *time_s;
+        let up_down = size * (t * 71.0).cos();
+        let sideways = 0.6 * size * (t * 53.0 + 0.8).sin();
+        let (right, up, forward) = (
+            Vec3::from(pose.basis.right),
+            Vec3::from(pose.basis.up),
+            Vec3::from(pose.basis.forward),
+        );
+        let turn = Quat::from_axis_angle(right, up_down) * Quat::from_axis_angle(up, sideways);
+        pose.basis = CameraBasis {
+            right: (turn * right).to_array(),
+            up: (turn * up).to_array(),
+            forward: (turn * forward).to_array(),
+        };
     }
 
     /// Forward, up and right for the chase camera, and how far they are the
@@ -916,6 +954,37 @@ mod tests {
     }
 
     #[test]
+    fn a_boom_shakes_the_view_for_a_moment() {
+        let start = DVec3::new(0.0, 3_000.0, 0.0);
+        let mut rig = CameraRig::new(CameraMode::Chase, start, DVec3::NEG_Z);
+        let calm = rig.evaluate(
+            start,
+            DVec3::NEG_Z * 340.0,
+            Quat::IDENTITY,
+            level_basis(),
+            Vec3::ZERO,
+            &|_, _| 0.0,
+            0.0,
+        );
+        let off = |rig: &mut CameraRig| {
+            let mut pose = calm;
+            rig.tremble(&mut pose, 1.0 / 60.0);
+            Vec3::from(pose.basis.forward).distance(Vec3::from(calm.basis.forward))
+        };
+        assert_eq!(off(&mut rig), 0.0);
+        rig.strike(1.0);
+        let first: f32 = (0..6).map(|_| off(&mut rig)).fold(0.0, f32::max);
+        assert!((0.004..0.03).contains(&first), "{first}");
+        for _ in 0..120 {
+            off(&mut rig);
+        }
+        assert_eq!(off(&mut rig), 0.0);
+        rig.reaction = 0.0;
+        rig.strike(1.0);
+        assert!(off(&mut rig) < 1e-6, "the setting turns it off");
+    }
+
+    #[test]
     fn free_camera_faces_the_jet_it_is_placed_near() {
         let mut cam = FreeCamera::default_start();
         let from = DVec3::new(10.0, 1020.0, 40.0);
@@ -1226,7 +1295,7 @@ mod tests {
             for k in 0..240 {
                 rig.react(speed0 + accel * dt * f64::from(k), dt);
                 let motion = Motion {
-                    nz_g: nz as f32,
+                    felt_g: Vec3::Y * nz as f32,
                     ..Motion::default()
                 };
                 rig.look(&sight(DVec3::new(0.0, 3000.0, 0.0), None), &motion, dt);

@@ -8,6 +8,7 @@ use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_gl::{GlWindow, WindowConfig};
+use sortie_input::sdl_devices::scancode_name;
 use sortie_input::{InputConfig, InputMapper, SdlInputHub};
 use sortie_render::QualityTier;
 use sortie_render::Renderer;
@@ -149,6 +150,9 @@ fn open_game(
         game.start(launch, renderer)?;
         if opts.combat_demo {
             game.setup_combat_demo();
+        }
+        if let Some([mach, agl_m]) = opts.start_at {
+            game.start_at(mach, agl_m);
         }
         if let Some([right, up]) = opts.aim {
             game.point_aim(right.to_radians(), up.to_radians());
@@ -417,7 +421,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 inputs.push(MenuInput::Key(key));
             }
             if let Some(code) = Scancode::from_keycode(key) {
-                snap.keys_down.insert(code.name().to_owned());
+                let name = scancode_name(code).unwrap_or_else(|| code.name());
+                snap.keys_down.insert(name.to_owned());
             }
         }
         let (width, height) = window.drawable_size();

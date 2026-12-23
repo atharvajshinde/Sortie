@@ -24,6 +24,7 @@ use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
+use crate::airflow::Airflow;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
@@ -38,7 +39,7 @@ use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
 use crate::session::{FlightSession, sky_palette};
-use crate::settings::{LastFlight, Settings};
+use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
 
 /// A flight to start, once its map is loaded.
@@ -137,6 +138,8 @@ pub struct Game {
     /// Height at which free flight begins, instead of the map's own, metres.
     altitude_m: Option<f64>,
     sun_rate: f64,
+    /// Air effects from the command line, instead of the setting.
+    air_effects: Option<AirEffects>,
     /// Save settings, controls and the logbook. Off for fixed-length runs,
     /// so a screenshot never changes the player's files.
     persist: bool,
@@ -211,6 +214,7 @@ impl Game {
             weather: opts.weather,
             altitude_m: opts.altitude_m,
             sun_rate: opts.sun_rate,
+            air_effects: opts.air_effects,
             tier,
             hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
             spec,
@@ -324,6 +328,7 @@ impl Game {
         if self.tier == QualityTier::Potato {
             session.parked_detail_m = 28.0;
             session.parked_range_m = 1_500.0;
+            session.air = Airflow::simple().over(session.air.climate);
         }
         let sky = match (&self.sky, launch) {
             (Some(name), _) => name,
@@ -577,6 +582,14 @@ impl Game {
     pub fn setup_combat_demo(&mut self) {
         if let Some(f) = &mut self.flight {
             f.session.setup_combat_demo();
+        }
+    }
+
+    /// Puts the jet at this Mach number and height above the ground, for
+    /// screenshots.
+    pub fn start_at(&mut self, mach: f64, agl_m: f64) {
+        if let (Some(f), Some((_, terrain))) = (&mut self.flight, &self.terrain) {
+            f.session.start_at(mach, agl_m, terrain);
         }
     }
 
@@ -1296,6 +1309,8 @@ impl Game {
             let shake = f32::from(self.settings.camera_shake_percent) / 100.0;
             f.session.g_vision = self.settings.pilot.g_vision;
             f.session.show_body = self.settings.pilot.show_body;
+            let air = self.air_effects.unwrap_or(self.settings.air_effects);
+            f.session.air.realistic = air == AirEffects::Realistic;
             let rig = &mut f.session.camera;
             rig.reaction = shake;
             rig.head.feel = self.settings.pilot.feel(shake);

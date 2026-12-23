@@ -82,6 +82,32 @@ impl MotionBlur {
     }
 }
 
+/// Vapour, booms and streaming air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AirEffects {
+    /// Easy to see and hear, whatever the weather.
+    #[default]
+    Vivid,
+    /// Only what the moisture of the air and the speed of sound allow.
+    Realistic,
+}
+
+impl AirEffects {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Vivid => Self::Realistic,
+            Self::Realistic => Self::Vivid,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vivid => "Vivid",
+            Self::Realistic => "Realistic",
+        }
+    }
+}
+
 /// How strongly the canopy bends the view and glares in the sun.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CanopyGlass {
@@ -305,6 +331,7 @@ pub struct Settings {
     /// on the others.
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
+    pub air_effects: AirEffects,
     pub canopy_glass: CanopyGlass,
     pub sky_effects: SkyEffects,
     /// Most frames per second; `None` for no limit.
@@ -342,6 +369,7 @@ impl Default for Settings {
             quality: Quality::Automatic,
             resolution_percent: None,
             motion_blur: MotionBlur::default(),
+            air_effects: AirEffects::default(),
             canopy_glass: CanopyGlass::default(),
             sky_effects: SkyEffects::default(),
             fps_limit: None,
@@ -417,6 +445,7 @@ impl Settings {
         self.quality = d.quality;
         self.resolution_percent = d.resolution_percent;
         self.motion_blur = d.motion_blur;
+        self.air_effects = d.air_effects;
         self.canopy_glass = d.canopy_glass;
         self.sky_effects = d.sky_effects;
         self.fps_limit = d.fps_limit;

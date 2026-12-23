@@ -58,6 +58,7 @@ pub mod terrain;
 pub mod texcomp;
 pub mod ui;
 pub mod ui_overlay;
+pub mod vapor;
 pub mod vision;
 mod worker;
 

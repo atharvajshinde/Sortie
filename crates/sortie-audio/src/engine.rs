@@ -48,6 +48,26 @@ pub struct AudioFrameInput {
     pub trigger_release: bool,
     /// One-shot trigger: a round of the player's struck something.
     pub trigger_hit: bool,
+    /// Loudness of a sonic boom that arrives in this frame, 0 for none.
+    pub sonic_boom: f32,
+    /// The jet flies ahead of its own sound: nothing of it is heard yet.
+    pub engine_unheard: bool,
+    /// How much the air tears at the jet, `0.0..=1.0`.
+    pub rush: f32,
+    /// Rumble of the wheels on the ground, `0.0..=1.0`.
+    pub wheels: f32,
+    /// The wheels are off the pavement.
+    pub soft_ground: bool,
+    /// Loudness of a slab joint struck in this frame, 0 for none.
+    pub slab_joint: f32,
+    /// Loudness of a touchdown in this frame, 0 for none.
+    pub touchdown: f32,
+    /// Loss of the engine's loudness on the way to the listener, `0.0..=1.0`.
+    pub engine_faded: f32,
+    /// Change of its pitch as the jet comes or goes, 0 for none.
+    pub engine_shift: f32,
+    /// The boom has come far: longer, and without its sharp edges.
+    pub boom_far: bool,
     /// The pilot's body, heard only in the cockpit.
     pub pilot: PilotControls,
     /// Turn of the pilot's head, radians, `+` right.
@@ -170,6 +190,11 @@ pub struct FighterMixer {
     thunder_near_sfx: SoundBuffer,
     thunder_far_sfx: SoundBuffer,
     hit_sfx: SoundBuffer,
+    boom_sfx: SoundBuffer,
+    far_boom_sfx: SoundBuffer,
+    thud_sfx: SoundBuffer,
+    joint_sfx: SoundBuffer,
+    touchdown_sfx: SoundBuffer,
     hit_cooldown_s: f32,
     warning_sfx: SoundBuffer,
     one_shots: Vec<OneShotVoice>,
@@ -211,6 +236,11 @@ impl FighterMixer {
             thunder_near_sfx: synth::synth_thunder_near(),
             thunder_far_sfx: synth::synth_thunder_far(),
             hit_sfx: synth::synth_gun_hit(),
+            boom_sfx: synth::synth_sonic_boom(),
+            far_boom_sfx: synth::synth_far_boom(),
+            thud_sfx: synth::synth_mach_thud(),
+            joint_sfx: synth::synth_slab_joint(),
+            touchdown_sfx: synth::synth_touchdown(),
             hit_cooldown_s: 0.0,
             warning_sfx: synth::synth_warning_beep(),
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
@@ -232,12 +262,17 @@ impl FighterMixer {
             !input.paused && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
         );
         self.jet.set(JetControls {
-            audible: !input.paused,
+            audible: !input.paused && !input.engine_unheard,
             in_cockpit: input.in_cockpit,
             running: input.engine_running,
             n2: input.rpm_frac,
             afterburner: input.afterburner,
             cas_mps: input.cas_mps,
+            rush: input.rush,
+            wheels: input.wheels,
+            soft_ground: input.soft_ground,
+            faded: input.engine_faded,
+            shift: input.engine_shift,
         });
         let aboard = input.in_cockpit && !input.paused;
         self.pilot.set(input.pilot, aboard);
@@ -317,6 +352,31 @@ impl FighterMixer {
             }
             let rumble = (0.25 + 0.9 * near) * (1.0 - 0.5 * crack);
             self.spawn_one_shot(self.thunder_far_sfx.clone(), rumble * level);
+        }
+        if input.sonic_boom > 0.0 {
+            let (sound, level) = if input.in_cockpit {
+                (&self.thud_sfx, 0.55)
+            } else if input.boom_far {
+                (&self.far_boom_sfx, 1.6)
+            } else {
+                (&self.boom_sfx, 1.0)
+            };
+            self.spawn_one_shot(
+                sound.clone(),
+                level * input.sonic_boom.min(1.0) * self.levels.engine,
+            );
+        }
+        for (sound, level) in [
+            (&self.joint_sfx, 0.5 * input.slab_joint),
+            (&self.touchdown_sfx, 0.9 * input.touchdown),
+        ] {
+            if level > 0.0 {
+                self.one_shots.push(OneShotVoice {
+                    buf: sound.clone(),
+                    phase: 0.0,
+                    gain: level.min(1.0) * self.levels.engine,
+                });
+            }
         }
         // Rounds land up to a hundred a second; a rattle says enough.
         self.hit_cooldown_s = (self.hit_cooldown_s - dt_s).max(0.0);
@@ -559,10 +619,34 @@ mod tests {
                 trigger_explosion: true,
                 trigger_release: true,
                 trigger_hit: true,
+                sonic_boom: 1.0,
+                rush: 1.0,
                 ..AudioFrameInput::default()
             },
             1.0 / 60.0,
         );
+    }
+
+    #[test]
+    fn a_boom_breaks_the_silence_of_a_jet_that_outruns_its_sound() {
+        let mut mixer = FighterMixer::new(44_100, 2);
+        let mut buf = vec![0.0_f32; 8_820];
+        let mut hear = |engine_unheard, sonic_boom| {
+            let input = AudioFrameInput {
+                engine_running: true,
+                rpm_frac: 1.0,
+                engine_unheard,
+                sonic_boom,
+                ..AudioFrameInput::default()
+            };
+            mixer.apply_frame(&input, 0.1);
+            mixer.mix(&mut buf);
+            rms(&buf)
+        };
+        assert!(hear(true, 0.0) < 1e-3);
+        assert!(hear(true, 1.0) > 0.1);
+        assert!((0..30).map(|_| hear(true, 0.0)).last() < Some(1e-3));
+        assert!(hear(false, 0.0) > 0.02);
     }
 
     #[test]
@@ -634,6 +718,8 @@ mod tests {
                 trigger_explosion: true,
                 trigger_release: true,
                 trigger_hit: true,
+                sonic_boom: 1.0,
+                rush: 1.0,
                 ..AudioFrameInput::default()
             },
             1.0 / 60.0,

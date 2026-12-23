@@ -2,6 +2,7 @@
 
 use glam::{DVec3, Vec3};
 use sortie_render::hud::HudMode;
+use sortie_sim::GRAVITY_MPS2;
 use sortie_sim::aircraft::AircraftState;
 use sortie_sim::combat::CombatWorld;
 use sortie_sim::frames;
@@ -135,25 +136,76 @@ fn touchdown_point(terrain: &Terrain, eye_m: DVec3) -> Option<DVec3> {
         .map(|(p, _)| p)
 }
 
-/// What the jet does to the pilot's head. `touchdown_mps` is the descent rate
-/// if the wheels touched since the last frame.
-pub fn motion(st: &AircraftState, touchdown_mps: f64) -> Motion {
+/// Hardest push the pilot is shown to feel, G. A crash is far beyond it.
+const FELT_LIMIT_G: f64 = 12.0;
+
+/// What the seat at `seat_m` pushes the pilot with, G in cockpit space. The
+/// seat is far ahead of the centre of gravity and above it, so it also swings
+/// round when the jet pitches, yaws or starts to roll.
+fn felt_g(st: &AircraftState, seat_m: Vec3) -> Vec3 {
+    // Cockpit space is left, up, forward; the simulation's body axes are
+    // forward, right, down.
+    let seat = DVec3::new(seat_m.z.into(), (-seat_m.x).into(), (-seat_m.y).into());
+    let turning = st.omega_body_rad_s;
+    let swing = st.angular_accel_rad_s2.cross(seat) + turning.cross(turning.cross(seat));
+    let f = (st.specific_force_mps2 + swing) / GRAVITY_MPS2;
+    DVec3::new(-f.y, -f.z, f.x)
+        .clamp_length_max(FELT_LIMIT_G)
+        .as_vec3()
+}
+
+/// What the jet does to the pilot, who sits at `seat_m` from the centre of
+/// gravity in cockpit space. `touchdown_mps` is the descent rate if the wheels
+/// touched since the last frame.
+pub fn motion(st: &AircraftState, seat_m: Vec3, touchdown_mps: f64) -> Motion {
     // Buffet starts near 15 degrees and grows evenly with the angle (NASA
     // TP-1538, appendix C); more air makes it stronger. Full strength at the
     // 25 degree limit is estimated.
     let deep = ((st.alpha_rad.to_degrees() - 15.0) / 10.0).clamp(0.0, 1.0);
     let air = (st.cas_mps / 130.0).clamp(0.0, 1.0);
     let flying = if st.gear.weight_on_wheels { 0.0 } else { 1.0 };
+    // Shocks wander over the wings just below Mach 1 (strength estimated).
+    let shocks = 0.35 * (1.0 - (st.mach - 0.98).abs() / 0.05).max(0.0);
     Motion {
-        nz_g: st.nz_g as f32,
-        ny_g: st.ny_g as f32,
-        accel_mps2: 0.0,
+        felt_g: felt_g(st, seat_m),
         agl_m: st.agl_m as f32,
         firing: false,
         released: false,
         bank_rad: st.euler_rad().2 as f32,
         roll_rate_rad_s: st.omega_body_rad_s.x as f32,
-        buffet: (deep * air * flying) as f32,
+        buffet: ((deep * air).max(shocks) * flying) as f32,
         touchdown_mps: touchdown_mps as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sortie_sim::aircraft::AircraftSpec;
+
+    use super::*;
+
+    fn level() -> AircraftState {
+        let jet = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/aircraft/f16c/aircraft.ron"
+        );
+        let spec = AircraftSpec::load(std::path::Path::new(jet)).expect("f16c");
+        AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5)
+    }
+
+    #[test]
+    fn the_seat_pushes_up_when_level_and_swings_when_the_jet_starts_to_roll() {
+        let seat = Vec3::new(0.0, 0.8, 4.5);
+        let mut st = level();
+        assert!(felt_g(&st, seat).abs_diff_eq(Vec3::Y, 1e-3));
+        // Rolling right carries a head above the axis to the right.
+        st.angular_accel_rad_s2 = DVec3::new(8.0, 0.0, 0.0);
+        assert!(felt_g(&st, seat).x < -0.5, "{}", felt_g(&st, seat));
+        // Pitching up lifts a seat ahead of the wings.
+        st.angular_accel_rad_s2 = DVec3::new(0.0, 2.0, 0.0);
+        assert!(felt_g(&st, seat).y > 1.8, "{}", felt_g(&st, seat));
+        st.angular_accel_rad_s2 = DVec3::ZERO;
+        st.specific_force_mps2.x = GRAVITY_MPS2;
+        assert!(felt_g(&st, seat).z > 0.99);
     }
 }

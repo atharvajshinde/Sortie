@@ -35,6 +35,17 @@ pub struct JetControls {
     /// Afterburner level, 0..=1.
     pub afterburner: f32,
     pub cas_mps: f32,
+    /// How much the air tears at the jet, 0..=1: near Mach 1, in hard
+    /// turns and at the stall.
+    pub rush: f32,
+    /// Rumble of the wheels on the ground, 0..=1.
+    pub wheels: f32,
+    /// The wheels are off the pavement.
+    pub soft_ground: bool,
+    /// Loss of loudness on the way to the listener, 0..=1.
+    pub faded: f32,
+    /// Change of pitch as the jet comes or goes: 0 none, 0.5 half as high again.
+    pub shift: f32,
 }
 
 /// Two-pole state-variable filter, stable while its frequency moves.
@@ -73,6 +84,7 @@ struct Ear {
     cabin: Filter,
     airflow: Filter,
     vent: Filter,
+    wheels: Filter,
 }
 
 /// Values recomputed every [`CONTROL_SAMPLES`].
@@ -89,6 +101,9 @@ struct Levels {
     crackle: f32,
     crackle_chance: f32,
     airflow: f32,
+    wheels: f32,
+    /// Unevenness of the airflow.
+    gusty: f32,
 }
 
 /// One continuously running engine voice.
@@ -167,6 +182,10 @@ impl JetVoice {
         self.now.afterburner +=
             (self.target.afterburner.clamp(0.0, 1.0) - self.now.afterburner) * a;
         self.now.cas_mps += (self.target.cas_mps.max(0.0) - self.now.cas_mps) * a;
+        self.now.rush += (self.target.rush.clamp(0.0, 1.0) - self.now.rush) * a * 0.3;
+        self.now.wheels += (self.target.wheels.clamp(0.0, 1.0) - self.now.wheels) * a;
+        self.now.faded += (self.target.faded.clamp(0.0, 1.0) - self.now.faded) * a;
+        self.now.shift += (self.target.shift.clamp(-0.6, 1.5) - self.now.shift) * a;
         self.burn += (f32::from(u8::from(self.target.running)) - self.burn) * a * 0.2;
         self.cockpit += (f32::from(u8::from(self.target.in_cockpit)) - self.cockpit) * a;
         self.drift += (self.noise() - self.drift) * (dt * 6.0);
@@ -176,7 +195,7 @@ impl JetVoice {
         let ab = self.now.afterburner;
         if ab > 0.04 && !self.lit {
             self.lit = true;
-            self.thump = 1.0;
+            self.thump = 1.6;
             self.thump_phase = 0.0;
         } else if ab < 0.01 {
             self.lit = false;
@@ -193,23 +212,26 @@ impl JetVoice {
         };
         let wobble = 1.0 + 0.02 * self.drift;
         let q = (self.now.cas_mps / 300.0).powi(2).min(1.6);
-        let fan_hz = FAN_MAX_HZ * fan_speed * wobble;
+        let pitch = 1.0 + self.now.shift;
+        let fan_hz = FAN_MAX_HZ * fan_speed * wobble * pitch;
         self.levels = Levels {
             fan_step: fan_hz / self.rate,
-            core_step: CORE_MAX_HZ * CORE_BLADES * n2 * wobble / self.rate,
+            core_step: CORE_MAX_HZ * CORE_BLADES * n2 * wobble * pitch / self.rate,
             fan: (0.016 + 0.029 * power) * windmill.powi(2) * (1.0 - 0.45 * thrust),
             core_whine: 0.022 * windmill.powi(2),
             buzz: 0.10 * ((power - 0.55) / 0.45).clamp(0.0, 1.0),
-            roar: self.burn * (0.16 + 0.95 * thrust + 0.55 * ab),
+            roar: self.burn * (0.16 + 0.95 * thrust + 0.80 * ab),
             core_noise: self.burn * (0.11 + 0.15 * power),
-            combustion: self.burn * 1.5 * ab,
-            crackle: self.burn * (0.10 * thrust.powi(3) + 0.65 * ab),
+            combustion: self.burn * 2.3 * ab,
+            crackle: self.burn * (0.10 * thrust.powi(3) + 0.95 * ab),
             crackle_chance: (25.0 + 110.0 * ab) / self.rate,
-            airflow: q,
+            airflow: q * (1.0 + 0.9 * self.now.rush),
+            wheels: 0.9 * self.now.wheels,
+            gusty: 0.8 + 4.5 * self.now.rush,
         };
 
         // Jet mixing noise peaks near 0.2 x exhaust speed / nozzle diameter.
-        let peak_hz = 85.0 + 150.0 * thrust - 70.0 * ab;
+        let peak_hz = (85.0 + 150.0 * thrust - 70.0 * ab) * pitch;
         for ear in &mut self.ears {
             ear.roar.tune(peak_hz, 0.45, self.rate);
             ear.roar_high.tune(peak_hz * 5.0, 0.4, self.rate);
@@ -219,6 +241,13 @@ impl JetVoice {
             ear.cabin.tune(150.0, 0.6, self.rate);
             ear.airflow.tune(260.0 + 520.0 * q, 0.45, self.rate);
             ear.vent.tune(1900.0, 0.5, self.rate);
+            // Tyres hum higher with speed; earth only rumbles.
+            let wheels_hz = if self.target.soft_ground {
+                48.0
+            } else {
+                60.0 + 65.0 * self.now.wheels
+            };
+            ear.wheels.tune(wheels_hz, 0.5, self.rate);
         }
     }
 
@@ -268,6 +297,8 @@ impl JetVoice {
         let rough = self.rough.run(rough_in).1;
         let turbulence = 1.0 + 0.9 * self.swell + 5.0 * self.now.afterburner * rough;
 
+        let gust = (1.0 + 0.35 * self.swell + l.gusty * rough).max(0.1);
+
         // Crackle: sudden compressions with a slower recovery.
         self.shock *= self.shock_decay;
         if self.rng.next_f32() < l.crackle_chance {
@@ -289,15 +320,19 @@ impl JetVoice {
             let combustion = l.combustion * turbulence * ear.combustion.run(white).1;
             let core = l.core_noise * ear.core.run(white).1;
             let jet = ear.roar_top.run(roar + combustion).0 + self.shock + thump;
-            let air = l.airflow * ear.airflow.run(white).1;
+            let air = l.airflow * gust * ear.airflow.run(white).1;
 
-            let outside = 0.62 * (jet + core + tones) + 0.25 * air;
+            let wheels = l.wheels * gust * ear.wheels.run(white).1;
+
+            let outside = 0.62 * (jet + core + tones) + 0.25 * air + 0.35 * wheels;
             // Inside, the airframe passes the lows; air and vents mask the rest.
-            let cabin = 0.50 * ear.cabin.run(jet).0
+            let cabin = 0.68 * ear.cabin.run(jet).0
+                + wheels
                 + 0.10 * tones
                 + 0.85 * air
                 + 0.055 * ear.vent.run(white).1;
-            *sample = self.master * (outside + (cabin - outside) * self.cockpit);
+            *sample =
+                self.master * (1.0 - self.now.faded) * (outside + (cabin - outside) * self.cockpit);
         }
         out
     }
@@ -363,6 +398,38 @@ mod tests {
         let n = RATE as usize * 2;
         let same: f32 = (0..n).map(|i| s[i] * s[i + n]).sum::<f32>() / n as f32;
         assert!(same.abs() < 0.3 * moment(&s, 2));
+    }
+
+    #[test]
+    fn torn_air_is_louder_and_less_even() {
+        let gliding = |rush| JetControls {
+            audible: true,
+            in_cockpit: true,
+            cas_mps: 280.0,
+            rush,
+            ..JetControls::default()
+        };
+        let (calm, torn) = (render(gliding(0.0), 4.0), render(gliding(1.0), 4.0));
+        let level = |s: &[f32]| moment(s, 2).sqrt();
+        assert!(level(&torn) > 1.5 * level(&calm));
+        // Loudness of each 10 ms against the mean: how much it flutters.
+        let flutter = |s: &[f32]| {
+            let parts: Vec<f32> = s.chunks(441).map(level).collect();
+            let mean = moment(&parts, 1);
+            (moment(&parts, 2) - mean * mean).max(0.0).sqrt() / mean
+        };
+        assert!(flutter(&torn) > 1.2 * flutter(&calm));
+    }
+
+    #[test]
+    fn wheels_rumble_in_the_cockpit() {
+        let taxi = |wheels| JetControls {
+            in_cockpit: true,
+            wheels,
+            ..flying(0.7, 0.0)
+        };
+        let level = |c| moment(&render(c, 3.0), 2).sqrt();
+        assert!(level(taxi(1.0)) > 1.5 * level(taxi(0.0)));
     }
 
     #[test]

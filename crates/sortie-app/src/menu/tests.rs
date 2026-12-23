@@ -353,6 +353,13 @@ fn settings_change_both_ways_and_restore() {
     go_to(&mut menu, &mut f, "Motion blur");
     press(&mut menu, &mut f, Keycode::Right);
     assert_eq!(f.settings.motion_blur, crate::settings::MotionBlur::Full);
+    use crate::settings::AirEffects;
+    assert_eq!(f.settings.air_effects, AirEffects::Vivid);
+    go_to(&mut menu, &mut f, "Air effects");
+    for expected in [AirEffects::Realistic, AirEffects::Vivid] {
+        press(&mut menu, &mut f, Keycode::Right);
+        assert_eq!(f.settings.air_effects, expected);
+    }
     go_to(&mut menu, &mut f, "Canopy glass");
     press(&mut menu, &mut f, Keycode::Right);
     assert_eq!(
