@@ -428,10 +428,17 @@ impl Lobby {
         }
     }
 
-    /// The map is loaded: asks for an aircraft in `world`.
-    pub fn loaded(&mut self, world: &mut sortie_sim::combat::CombatWorld, fleet: Fleet) {
+    /// The map is loaded: asks for an aircraft in `world`, painted in
+    /// `livery`.
+    pub fn loaded(
+        &mut self,
+        world: &mut sortie_sim::combat::CombatWorld,
+        fleet: Fleet,
+        livery: &str,
+    ) {
         let now = self.now_s();
         if let Some(c) = self.client() {
+            c.wear(livery);
             c.loaded(world, fleet, now);
         }
         self.message.clear();

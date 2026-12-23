@@ -507,6 +507,14 @@ fn jet_choice(d: &MenuData<'_>, help: &str) -> Row {
     choice("Jet", name.to_owned(), Act::Aircraft, help)
 }
 
+fn livery_choice(d: &MenuData<'_>, help: &str) -> Row {
+    let now = d.settings.livery(&d.spec.id);
+    let all = d.liveries;
+    let worn = all.find(now).or_else(|| all.iter().next());
+    let name = worn.map_or("Standard", |l| &l.name);
+    choice("Livery", name, Act::Livery, help)
+}
+
 fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let s = &d.settings.online;
     let mut rows = Vec::new();
@@ -525,6 +533,7 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
             d,
             "The jet you join with. Everybody carries two AIM-9Ms and the gun.",
         ),
+        livery_choice(d, "The paint that the other players see."),
         link(
             "Host a game",
             Page::OnlineHost,
@@ -1030,6 +1039,10 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
         rows.insert(
             0,
             jet_choice(d, "The jet you fly, and your wingmen with you."),
+        );
+        rows.insert(
+            1,
+            livery_choice(d, "The paint of this jet. Your squadron matches it."),
         );
     }
     // Not over a flight, whose map it could unload.

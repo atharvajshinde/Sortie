@@ -10,6 +10,7 @@ mod pages;
 use std::net::SocketAddr;
 
 use sdl2::keyboard::Keycode;
+use sortie_assets::Liveries;
 use sortie_audio::{AudioEngine, MusicPlayer};
 use sortie_core::sky_effects::{SkyEffect, SkyEffects};
 use sortie_core::sky_state::Weather;
@@ -137,6 +138,7 @@ enum Act {
     Map,
     /// Change the jet.
     Aircraft,
+    Livery,
     /// Change what hangs on the jet.
     Loadout,
     Set(Field),
@@ -287,6 +289,8 @@ pub struct MenuData<'a> {
     pub progress: &'a Progress,
     pub spec: &'a AircraftSpec,
     pub stores: &'a StoresSpec,
+    /// Liveries of the jet.
+    pub liveries: &'a Liveries,
     pub devices: &'a [String],
     pub snap: &'a InputSnapshot,
     pub tier: QualityTier,
@@ -783,6 +787,15 @@ impl Menu {
                 let i = all.iter().position(|j| j == now).unwrap_or(0) as i16;
                 let next = (i + step).rem_euclid(all.len() as i16) as usize;
                 d.settings.aircraft = all[next].to_owned();
+            }
+            Act::Livery => {
+                let all: Vec<&str> = d.liveries.iter().map(|l| l.id.as_str()).collect();
+                let now = d.settings.livery(&d.spec.id);
+                let i = all.iter().position(|l| *l == now).unwrap_or(0) as i16;
+                let next = (i + step).rem_euclid(all.len() as i16) as usize;
+                d.settings
+                    .liveries
+                    .insert(d.spec.id.clone(), all[next].to_owned());
             }
             Act::Loadout => {
                 let all = &d.stores.loadouts;

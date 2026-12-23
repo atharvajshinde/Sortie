@@ -195,6 +195,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if !interactive {
         settings.reset_graphics();
         settings.loadout = Settings::default().loadout;
+        settings.liveries.clear();
         settings.aircraft = Settings::default().aircraft;
     }
     if let Some(id) = &opts.aircraft {
@@ -206,6 +207,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             settings.aircraft
         );
         settings.aircraft = DEFAULT_JET.to_owned();
+    }
+    if let Some(id) = &opts.livery {
+        let jet = settings.aircraft.clone();
+        settings.liveries.insert(jet, id.clone());
     }
     let mut window = GlWindow::create(
         &video,

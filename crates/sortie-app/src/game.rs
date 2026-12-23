@@ -1,10 +1,12 @@
 //! The game behind the window: menus, the jet preview, the loaded map and
 //! the flight in progress.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
+use sortie_assets::liveries::{DISPLAY, STANDARD};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::night::NightSky;
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
@@ -14,7 +16,7 @@ use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
-use sortie_script::desc::MissionEntry;
+use sortie_script::desc::{EnemySpawn, MissionEntry};
 use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missions};
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
@@ -41,6 +43,7 @@ use crate::pilot::AutoLook;
 use crate::session::{FlightSession, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
+use crate::wardrobe::{Dress, Squad, Wardrobe};
 
 /// A flight to start, once its map is loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +92,8 @@ struct Aside {
 /// The airshow in progress.
 struct Airshow {
     show: Show,
+    /// Number of the jets' livery in the renderer.
+    livery: u8,
     /// Page to show when it ends.
     back_to: Page,
     /// Track it is flown to, and whether that has been started.
@@ -163,6 +168,9 @@ pub struct Game {
     pending: Option<Pending>,
     airshow: Option<Airshow>,
     lobby: Lobby,
+    wardrobe: Wardrobe,
+    /// What the jet in the Hangar wears until the next picture is there.
+    hangar_livery: String,
     /// Menu page to open once an online game begins, for screenshots.
     pub page_online: Option<String>,
     /// The score board is shown while its key is held.
@@ -195,6 +203,12 @@ impl Game {
         if stores.find(&settings.loadout).is_none() {
             tracing::warn!("unknown loadout `{}`; using the default", settings.loadout);
             settings.loadout = Settings::default().loadout;
+        }
+        let wardrobe = Wardrobe::load(data_dir)?;
+        let livery = settings.livery(&spec.id);
+        if wardrobe.known(&spec.id, livery) != livery {
+            tracing::warn!("unknown livery `{livery}`; using the standard paint");
+            settings.liveries.remove(&spec.id);
         }
         let maps = maps::discover(data_dir);
         let logbook = Logbook::load(&config_dir);
@@ -240,6 +254,8 @@ impl Game {
             pending: None,
             airshow: None,
             lobby: Lobby::default(),
+            wardrobe,
+            hangar_livery: STANDARD.to_owned(),
             page_online: None,
             show_scores: false,
             song_wait_s: None,
@@ -260,9 +276,93 @@ impl Game {
         self.stores = StoresSpec::load(&jet.join("stores.ron"))?;
         let (size, eye) = load_jet(&self.data_dir, &self.spec.id, renderer, self.tier, true)?;
         self.eye_point_local = eye;
+        STANDARD.clone_into(&mut self.hangar_livery);
         self.hangar = Hangar::new(size, self.spec.aero.wingspan_m as f32);
         tracing::info!("changed to `{}`", self.spec.name);
         Ok(())
+    }
+
+    /// The liveries of a flight that is about to begin.
+    fn squad_for(&self, launch: Launch) -> Squad {
+        let desc = launch.mission().and_then(|i| self.missions.get(i));
+        let own = self.settings.livery(&self.spec.id);
+        let livery = desc.and_then(|m| m.desc.livery.as_deref()).unwrap_or(own);
+        self.wardrobe.squad(&self.spec.id, livery)
+    }
+
+    /// Everything a mission can bring into the air, later groups included.
+    fn mission_dresses(&self, launch: Launch, squad: &Squad) -> Vec<Dress> {
+        let mission = launch.mission().and_then(|i| self.missions.get(i));
+        let enemies = mission.map_or(&[][..], |m| &m.desc.enemies);
+        let of = |e: &EnemySpawn| {
+            let jet = e.aircraft.as_ref().unwrap_or(&self.spec.id);
+            (
+                jet.clone(),
+                squad.other(0, e.friendly, e.livery.as_deref()).to_owned(),
+            )
+        };
+        enemies.iter().map(of).collect()
+    }
+
+    /// Keeps the liveries in use on the GPU. Pictures that turn up while
+    /// something is on the screen are decoded beside the game.
+    fn dress(&mut self, renderer: &mut Renderer) {
+        if self.airshow.is_some() {
+            return;
+        }
+        let Some(launch) = self.flight.as_ref().map(|f| f.launch) else {
+            return self.dress_hangar(renderer);
+        };
+        if launch == Launch::Online {
+            let mut worn = BTreeMap::new();
+            let mut wanted = Vec::new();
+            if let Some(c) = self.lobby.client() {
+                for (id, jet, livery) in c.liveries() {
+                    worn.insert(id, livery.to_owned());
+                    if let Some(jet) = JETS.get(usize::from(jet)) {
+                        wanted.push(((*jet).to_owned(), livery.to_owned()));
+                    }
+                }
+            }
+            if let Some(f) = &mut self.flight {
+                f.session.squad.online = Some(worn);
+                wanted.extend(f.session.dresses());
+            }
+            self.wardrobe.want(wanted, renderer);
+        } else if let Some(f) = &self.flight {
+            let mut wanted = self.mission_dresses(launch, &f.session.squad);
+            wanted.extend(f.session.dresses());
+            self.wardrobe.want(wanted, renderer);
+        }
+        if self.persist {
+            self.wardrobe.poll(renderer);
+        } else {
+            self.wardrobe.settle(renderer);
+        }
+        if let Some(f) = &mut self.flight {
+            f.session.squad.numbers = renderer.livery_numbers();
+        }
+    }
+
+    /// The jet in the Hangar keeps its paint until the next one is there.
+    fn dress_hangar(&mut self, renderer: &mut Renderer) {
+        let jet = &self.spec.id;
+        let chosen = self
+            .wardrobe
+            .known(jet, self.settings.livery(jet))
+            .to_owned();
+        let old = (jet.clone(), self.hangar_livery.clone());
+        self.wardrobe
+            .want([(jet.clone(), chosen.clone()), old], renderer);
+        if self.persist {
+            self.wardrobe.poll(renderer);
+        } else {
+            self.wardrobe.settle(renderer);
+        }
+        if self.wardrobe.is_settled() {
+            self.hangar_livery = chosen;
+        }
+        self.hangar.livery = renderer.livery_numbers().of(jet, &self.hangar_livery);
     }
 
     /// The flight asked for on the command line, or free flight.
@@ -304,6 +404,13 @@ impl Game {
         let map = self.map_of(launch).ok_or(AppError::MissingDataDir)?;
         self.load_map(map, renderer)?;
         self.load_company(launch, renderer)?;
+        let squad = self.squad_for(launch);
+        let mut wanted = self.mission_dresses(launch, &squad);
+        for livery in [&squad.player, &squad.wingmen] {
+            wanted.push((self.spec.id.clone(), livery.clone()));
+        }
+        self.wardrobe.want(wanted, renderer);
+        self.wardrobe.settle(renderer);
         let Some((_, terrain)) = &self.terrain else {
             return Err(AppError::MissingDataDir);
         };
@@ -324,6 +431,8 @@ impl Game {
             ),
         };
         session.models = renderer.aircraft_ids().map(str::to_owned).collect();
+        session.squad = squad;
+        session.squad.numbers = renderer.livery_numbers();
         session.set_loadout(loadout);
         if self.tier == QualityTier::Potato {
             session.parked_detail_m = 28.0;
@@ -366,8 +475,9 @@ impl Game {
             }
             Launch::Online => {
                 session.start_online(terrain);
+                let fleet = Fleet::load(&self.data_dir)?;
                 self.lobby
-                    .loaded(&mut session.world, Fleet::load(&self.data_dir)?);
+                    .loaded(&mut session.world, fleet, &session.squad.player);
                 Recorder::new("Online", true, map_name)
             }
             Launch::Free { .. } => {
@@ -435,8 +545,14 @@ impl Game {
         let sky = self.weather.map_or(sky, |w| sky.in_weather(w));
         let clock = sky.at(terrain.desc.location);
         let sun = clock.sun(0.0);
+        let jet = &self.spec.id;
+        self.wardrobe
+            .want([(jet.clone(), DISPLAY.to_owned())], renderer);
+        self.wardrobe.settle(renderer);
+        let livery = renderer.livery_numbers().of(jet, DISPLAY);
         self.airshow = Some(Airshow {
             show: Show::new(centre, frozen),
+            livery,
             back_to: Page::Hangar,
             track,
             started: false,
@@ -548,6 +664,7 @@ impl Game {
             clouds: a.clouds,
             night: a.night,
             tier: self.tier,
+            livery: a.livery,
             ground_m: &|x, z| terrain.height_at(x, z),
         };
         let mut scene = a.show.scene(&stage, width, height);
@@ -723,7 +840,9 @@ impl Game {
                 self.menu.open(Page::Online);
             }
         }
-        self.change_jet(renderer)
+        self.change_jet(renderer)?;
+        self.dress(renderer);
+        Ok(())
     }
 
     fn leave_flight(&mut self) {
@@ -836,6 +955,7 @@ impl Game {
             progress: &self.progress,
             spec: &self.spec,
             stores: &self.stores,
+            liveries: self.wardrobe.of(&self.spec.id),
             devices: io.devices,
             snap: io.snap,
             tier: self.tier,
@@ -1582,6 +1702,7 @@ mod tests {
             game.menu.close();
             game.airshow = Some(Airshow {
                 show: Show::new(DVec3::ZERO, Some(f64::from(beat))),
+                livery: 0,
                 back_to: if beat % 2 == 0 {
                     Page::Hangar
                 } else {

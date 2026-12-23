@@ -1,8 +1,10 @@
 //! Player settings, saved in `settings.ron` in the config folder.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sortie_assets::liveries::STANDARD;
 use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
@@ -361,6 +363,9 @@ pub struct Settings {
     pub aircraft: String,
     /// Loadout id from the aircraft's `stores.ron`.
     pub loadout: String,
+    /// Livery id by jet, from its `liveries.ron`. A jet that is not here wears
+    /// the standard paint.
+    pub liveries: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -393,6 +398,7 @@ impl Default for Settings {
             last_flight: None,
             aircraft: crate::jets::DEFAULT_JET.to_owned(),
             loadout: "dogfight".to_owned(),
+            liveries: BTreeMap::new(),
         }
     }
 }
@@ -417,6 +423,11 @@ impl Settings {
 
     fn path(config_dir: &Path) -> PathBuf {
         config_dir.join(FILE)
+    }
+
+    /// The livery chosen for a jet.
+    pub fn livery(&self, jet: &str) -> &str {
+        self.liveries.get(jet).map_or(STANDARD, String::as_str)
     }
 
     fn clamped(mut self) -> Self {

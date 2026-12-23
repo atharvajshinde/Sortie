@@ -62,6 +62,7 @@ use crate::range::{Range, cover_at};
 use crate::steering::Steering;
 use crate::thunder::Thunder;
 use crate::tremor::{Forces, Heard, Tremor};
+use crate::wardrobe::{Dress, Squad};
 
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
@@ -186,6 +187,8 @@ pub struct FlightSession {
     film: Option<Film>,
     /// Kinds of jet the renderer has, in its order; the player's is first.
     pub models: Vec<String>,
+    /// What the jets wear.
+    pub squad: Squad,
     /// A film flies this session instead of the player.
     pub projector: Option<Projector>,
 }
@@ -283,6 +286,7 @@ impl FlightSession {
             server_hit: false,
             film: None,
             models: Vec::new(),
+            squad: Squad::default(),
             projector: None,
         };
         session.equip();
@@ -1210,10 +1214,31 @@ impl FlightSession {
     }
 
     /// The jets on the apron, on their wheels, near enough to matter.
+    /// The livery of an aircraft of this flight.
+    fn livery_of(&self, ac: &CombatAircraft) -> &str {
+        if ac.is_player {
+            return &self.squad.player;
+        }
+        let named = self.mission.as_ref().and_then(|m| m.livery_of(ac.id));
+        self.squad.other(ac.id, ac.friendly, named)
+    }
+
+    /// The liveries in the air at this moment, and on the apron.
+    pub fn dresses(&self) -> impl Iterator<Item = Dress> {
+        let of = |ac: &CombatAircraft| (ac.airframe.spec.id.clone(), self.livery_of(ac).to_owned());
+        let own = &self.world.airframe.spec.id;
+        let parked = self
+            .parked
+            .first()
+            .map(|_| (own.clone(), self.squad.wingmen.clone()));
+        self.world.aircraft.iter().map(of).chain(parked)
+    }
+
     fn parked_instances(&self, cam_pos: DVec3) -> Vec<AircraftInstance> {
         let spec = &self.world.airframe.spec;
         // Struts pressed a little; the shadow comes with the scenery.
         const SQUAT_M: f64 = 0.06;
+        let livery = self.squad.numbers.of(&spec.id, &self.squad.wingmen);
         let height_m = spec.gear.main_l.contact_body_m[2] - SQUAT_M;
         let mut out = Vec::new();
         for (k, jet) in self.parked.iter().enumerate() {
@@ -1232,7 +1257,7 @@ impl FlightSession {
             let att = frames::quat_from_euler_ned(jet.heading_rad, 0.0, 0.0);
             out.push(AircraftInstance {
                 model: 0,
-                livery: 0,
+                livery,
                 position_rel_m: rel,
                 rotation: frames::sim_quat_to_render_gltf(att),
                 anim: AircraftAnim {
@@ -1820,7 +1845,7 @@ impl FlightSession {
                 let kind = &ac.airframe.spec.id;
                 list.push(AircraftInstance {
                     model: self.models.iter().position(|m| m == kind).unwrap_or(0) as u8,
-                    livery: 0,
+                    livery: self.squad.numbers.of(kind, self.livery_of(ac)),
                     position_rel_m: rel,
                     rotation: frames::sim_quat_to_render_gltf(drawn.att),
                     anim,

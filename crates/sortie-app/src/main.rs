@@ -41,6 +41,7 @@ mod store;
 mod studio;
 mod thunder;
 mod tremor;
+mod wardrobe;
 
 use std::process::ExitCode;
 
