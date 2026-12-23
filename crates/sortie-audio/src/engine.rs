@@ -213,6 +213,11 @@ impl FighterMixer {
         }
     }
 
+    /// Sets the volume of each group of sounds.
+    pub fn set_levels(&mut self, levels: AudioLevels) {
+        self.levels = levels;
+    }
+
     /// Updates target loop gains/rates and triggers one-shot effects for one game frame.
     pub fn apply_frame(&mut self, input: &AudioFrameInput, dt_s: f32) {
         // Music gives way to sounds the pilot must hear. It plays on in menus.
@@ -474,7 +479,7 @@ impl AudioEngine {
     /// Sets the volume of each group of sounds.
     pub fn set_levels(&mut self, levels: AudioLevels) {
         if let Some(dev) = &mut self.device {
-            dev.lock().levels = levels;
+            dev.lock().set_levels(levels);
         }
     }
 

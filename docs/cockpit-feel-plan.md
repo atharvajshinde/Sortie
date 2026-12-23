@@ -3,7 +3,7 @@
 How to make the first-person view feel like sitting in a fighter: a body under load, glass between the eye and the
 world, and the sounds of a cockpit.
 
-Status: 2026-12-23. Waiting for review; nothing is built yet.
+Status: 2026-12-23. Approved and built (D-458 to D-462). Feel and sound still to be judged by a player.
 
 ## 1. Where we are
 

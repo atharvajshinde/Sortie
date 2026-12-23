@@ -917,3 +917,24 @@ ban and source checks (`deny.toml`); `just` for task running.
   right hand holds the centre stick, and the right shoulder comes 4 cm forward to reach it (an estimate). Name tag and
   kneeboard name the jet; its fuel and angle of attack are those in `aircraft.ron`. The F-16C's body stays as it was.
   Each costs 34,930 triangles on High and 5,248 on Potato, and one draw.
+
+## Cockpit feel (2026-12-23)
+
+Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or ear, not measured.
+
+- **D-458: The canopy bends the world in the final pass** (`canopy.frag`), on Medium and High. Each look is met with the
+  ellipsoid that all three cockpit models use, so the picture swims as the head moves. The shift is at most 0.6% of the
+  picture's height (1.3% on Strong), and zero inside the HUD glass, whose symbols are drawn later and would no longer
+  lie on their targets. The depth picture tells the cockpit apart, so it stays straight. The F-15C and F/A-18C have a
+  second pane ahead of the bow. Real canopies bend far less; this is made to be seen.
+- **D-459: The sun glares in the eye and in the glass**: a veil, a streak across the canopy and two ghost images. 24 depth
+  samples round the sun, taken in the vertex shader, tell how much of it shows, so frame and mountains hide it. That
+  is three times a frame, not once a pixel. Potato has no depth picture to read: its veil ignores the canopy frame
+  and mountains, and only the sill hides the sun.
+- **D-460: The head braces against G within 0.35 s.** What comes faster, a pull or a gust, nods and jolts it. Side forces, and
+  rolls that start or stop, push it over. Tremor of runway, burner and buffet is not in here but in the view's own.
+- **D-461: From the cockpit, speed widens the view from 170 to 400 m/s**, by 8 degrees near the ground and 4.4 high up. From 4 to 9 G it
+  narrows by up to 5.
+- **D-462: The pilot is heard** (`pilot_voice.rs`): the breath follows the body that is drawn, faster with G or a missile near.
+  Hearing dulls and the heart beats as sight fades. From inside, the gun is a buzz in the airframe. All synthesised.
+  `cargo run -p sortie-audio --example render_cockpit` writes a sample.
