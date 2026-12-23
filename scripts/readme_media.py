@@ -13,6 +13,7 @@ text is converted to outlines, because GitHub shows an SVG without its fonts.
 """
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,11 @@ PARALLEL = 2
 SHOW = "--frames 3 --show-beat"
 # Dusk for the test scenes, which take a sun position and not a sky.
 DUSK = "--sun 300,-2.5"
+# A cold F-15C on its stand, and the pilot looks down at the switches.
+STAND = "--aircraft f15c --parked --fixed-step"
+SWITCHES = f"{STAND} --keys '+10,Keypad 2*25,+3,Keypad 3*20' --frames 80"
+# The same jet after its automatic start, which takes 43 s.
+STARTED = f"{STAND} --no-vsync --keys +10,I --frames 2800"
 
 # Twice the size at which a page shows them, for sharp pictures on dense screens.
 # name: (window size, crop or None, final size, arguments by day, at dusk)
@@ -88,6 +94,8 @@ SHOTS = {
     "airbase": ("3200x1800", None, "2400x1350",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
+    "switches": ("3200x1800", None, "2400x1350", f"{SWITCHES} --sky noon", f"{SWITCHES} --sky golden_hour"),
+    "stand": ("2560x1440", None, "2400x1350", f"{STARTED} --sky morning", f"{STARTED} --sky dusk"),
     "hangar": ("3200x1800", None, "2400x1350",
                "--open-screen hangar/loadout --frames 20", "--open-screen hangar/loadout --frames 20"),
     "potato": ("2560x1440", None, "2400x1350",
@@ -196,7 +204,7 @@ def shoot(job):
     else:
         window, crop, size, day, dusk = SHOTS[name]
         args = day if theme == "light" else dusk
-    args = args.split()
+    args = shlex.split(args)
     if "--tier" not in args:
         args += ["--tier", "high"]
     with tempfile.TemporaryDirectory() as tmp:

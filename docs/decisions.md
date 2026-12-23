@@ -1269,6 +1269,12 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
 - **D-612: The open canopy leaves the windscreen glass behind.** The cockpit models have both in one mesh. The renderer cuts it
   along the lean of the bow when it loads the model (`split_canopy` in `sortie-render/src/cockpit.rs`). The canopy also
   turned the wrong way, down through the pilot; a test now checks that it rises in all five jets.
+- **D-613: A parked jet starts with its weapons safe**, like the switch in the model. Every other start stays armed.
+- **D-614: The pilot's own switches for lamp and chocks drive the ground work.** The ground branch had a second state for each and
+  the key `I` for the lamp; both are gone.
+
+## Cockpit controls: what was built (2026-12-23)
+
 - **D-621: No shadow is baked under a moving part.** While the shadows are baked, levers stand 45 mm and covers 60 mm clear of
   the panel. The game's own shadow map still shades them where they stand. Covers are hollow, with a bat switch
   underneath, and the inside is baked as when it is open.
@@ -1284,7 +1290,7 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
 - **D-624: Keys of a display are numbered clockwise from the left end of the top row**, as in public descriptions of the F-16C.
   On the F-15C, `osb_L` is the radar scope and `osb_R` the armament display, both on the left. On the F-22A, `osb_R` is the large
   display in the middle.
-- **D-625: The renderer is unchanged.** It draws a node it does not know at its place in the model
+- **D-625: The models did not need a change of the renderer** (D-605 draws them as one batch since). It drew a node it does not know at its place in the model
   (`crates/sortie-render/src/cockpit.rs`, `node_matrix`), so all controls appear at rest. Each costs a draw call until
   resting ones are drawn as one batch; numbers in `docs/perf-log.md`. All of them use the materials of `cockpit_tub`.
 - **D-626: `ctl_ns_` switches are nodes on Potato too.** The largest Potato cockpit has 23,025 triangles of 35,000 allowed, so

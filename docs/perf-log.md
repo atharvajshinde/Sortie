@@ -937,3 +937,27 @@ under 350 triangles; crew and chocks added about 410 in the cockpit view.
 The lamp's light is worked out in the fragment shaders and costs one comparison when it is off. Frame cost on the runway, two
 runs each of 150 frames, Potato: noon 58.7 and 62.6 ms before, 61.0 and 60.7 ms after; starlight (lamp lit) 59.6 and 58.7 ms
 before, 58.1 and 59.1 ms after. The runs differ more among themselves than before from after. Not measured on a real GPU.
+
+## Working switches drawn as one batch (2026-12-23)
+
+Intel Iris Xe (ADL GT2), 1280x720, cockpit of the F-16C on the runway, 900 frames, last 240 counted. "Before" is commit 093f1fe.
+Two runs each, in turns, **while another job compiled on the same PC**, so the times are upper limits and not a comparison.
+
+| Tier | Draws before | after | Triangles before | after | Frame before | after | GPU before | after |
+|---|---|---|---|---|---|---|---|---|
+| Potato | 87 | 88 | 140,066 | 140,974 | 5.8, 7.3 ms | 7.0, 7.5 ms | 4.2, 4.9 ms | 5.0, 5.0 ms |
+| High | 203 | 205 | 485,991 | 489,195 | 7.9, 11.9 ms | 12.7, 13.0 ms | 6.3, 9.1 ms | 9.7, 9.9 ms |
+
+The switches no longer cost a draw call each: the 169 to 200 extra ones in the table above are one or two.
+
+Potato, looking ahead from the stand with line and crew (limits: 150 draws, 150,000 triangles):
+
+| Jet | Draws | Triangles |
+|---|---|---|
+| F-15C | 103 | 149,776 |
+| F-16C | 99 | 149,950 |
+| F/A-18C | 95 | 148,265 |
+| F-22A | 89 | 145,198 |
+| F-35A | 92 | 141,311 |
+
+The F-16C was 144 over before the taxi line got points every 4 m in turns and 32 m on straights. Only 50 are left.

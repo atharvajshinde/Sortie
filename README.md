@@ -36,9 +36,10 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire | Moving exhaust nozzles on the F-15C and F/A-18C |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
+| **Cold start and taxi**: battery to generator by hand or by one key, ground crew, and a line to the runway | Both engines of a twin start together |
 | **Campaign**: the nine fights in a row with five aircraft to lose | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries each for the F-16C, F-15C and F/A-18C, and moving parts | Liveries for the F-22A and F-35A. A download for Linux: you build it yourself for now |
@@ -144,6 +145,22 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
   <img src="docs/media/f35a_cockpit_light.jpg" width="400" alt="View from the F-35A cockpit, with one wide display and no HUD glass" />
 </picture>
 <br><sub>The F-35A cockpit. It has one wide display, and its HUD symbols are in the helmet.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/switches_dark.jpg">
+  <img src="docs/media/switches_light.jpg" width="400" alt="Looking down at the consoles of the F-15C, with an orange ring round the battery switch" />
+</picture>
+<br><sub>A cold F-15C. The ring marks the switch that is due.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/stand_dark.jpg">
+  <img src="docs/media/stand_light.jpg" width="400" alt="View from the F-15C on the apron, with a crew member and a blue line that leads to the runway" />
+</picture>
+<br><sub>Started, with the crew waving the jet on to the line.</sub>
 </td>
 </tr>
 <tr>
@@ -266,6 +283,19 @@ the landing:
    turn.
 5. Press `G` to lower the gear, touch down below 160 knots and hold `K` to brake.
 
+**Cold start** begins on the apron with everything off. A card names the next step and a ring marks its switch:
+
+1. Battery on.
+2. Starter on. Wait for 20% rpm.
+3. Fuel on. Wait for idle.
+4. Generator on. The screens test themselves and come up.
+5. Exterior lights on, canopy shut, taxi light on. The ground crew pulls the chocks.
+6. Release the parking brake. Follow the blue line to the runway below 15 m/s, and slower in turns.
+
+`I` does all of it but the brake. Fuel too early gives a hung start: cut it and crank again. The steps follow real jets,
+but most of the times are estimates ([sources](docs/reference-notes/cold-start.md)). For free flight choose
+**Start parked and cold**.
+
 **Watch the flight** in the pause menu and after a mission shows it again from any camera, faster, slower or stopped.
 
 Press `H` in flight for key hints. In free flight `R` starts again in the air and `T` on the runway;
@@ -300,11 +330,17 @@ cargo run --release -p sortie-net --bin sortie-server
 | `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
-| `I` | Taxi light, landing light, off | | |
+| `I` | Start a cold jet by itself | `Z` | Parking brake |
+| `0` | Taxi light, landing light, off | `O` | Canopy, on the ground |
+| `Alt` | Pointer for the switches, while held or after a tap | `C` or middle mouse | Look round in the cockpit |
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
 | Mouse | Fly to the white circle | Click | Fire the cannon |
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
+
+**Every switch in the cockpit can be clicked.** Left click moves it on, right click back, and the wheel turns knobs. Click a
+red cover first to open it. A label names the switch and says so if it does nothing. The buttons under each screen
+choose its page. Online the switches for starting the jet stay as they are.
 
 You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
