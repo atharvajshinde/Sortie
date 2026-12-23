@@ -41,7 +41,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **17 missions**: seven training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Campaign**: the nine fights in a row with five jets | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
-| **Hangar** with four loadouts and moving parts | A download for Linux: you build it yourself for now |
+| **Hangar** with four loadouts, five liveries for each jet and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |

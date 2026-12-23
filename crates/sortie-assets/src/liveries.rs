@@ -92,8 +92,14 @@ impl Liveries {
             ));
         }
         for (i, l) in list.iter().enumerate() {
-            if l.id.is_empty() || l.id.len() > MAX_LIVERY_ID {
-                return Err(format!("livery id `{}` is empty or too long", l.id));
+            // Other characters do not pass the network.
+            let plain =
+                |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_';
+            if l.id.is_empty() || l.id.len() > MAX_LIVERY_ID || !l.id.bytes().all(plain) {
+                return Err(format!(
+                    "livery id `{}` is not 1 to {MAX_LIVERY_ID} of a-z 0-9 - _",
+                    l.id
+                ));
             }
             if list[..i].iter().any(|other| other.id == l.id) {
                 return Err(format!("livery `{}` is listed twice", l.id));
@@ -169,9 +175,10 @@ mod tests {
         assert!(bad(r#"(liveries:[(id:"a",name:"A")])"#).contains("first livery"));
         assert!(bad(&format!("(liveries:[{std},{std}])")).contains("twice"));
         assert!(bad(&format!("(liveries:[{std},(id:\"a\",name:\"A\")])")).contains("picture"));
-        let long =
-            format!("(liveries:[{std},(id:\"abcdefghijklmnopq\",name:\"A\",picture:Some(\"x\"))])");
-        assert!(bad(&long).contains("too long"));
+        for id in ["", "abcdefghijklmnopq", "Pink", "a b"] {
+            let text = format!("(liveries:[{std},(id:\"{id}\",name:\"A\",picture:Some(\"x\"))])");
+            assert!(bad(&text).contains("a-z"), "{id}");
+        }
         let lost = format!(
             "(liveries:[{std},(id:\"a\",name:\"A\",picture:Some(\"x\"),wingmen:Some(\"b\"))])"
         );

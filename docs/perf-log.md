@@ -784,3 +784,27 @@ Windows 11, GeForce RTX 4050 Laptop, 1280x720, 500 frames, release build, median
 
 - The cost is smaller than the scatter between runs (up to 0.2 ms). No draw or triangle is added.
 - Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
+
+## Liveries (2026-12-23)
+
+Linux, Mesa llvmpipe (LLVM 20), 1280x720, `sortie-tools jet-views --formation`: 16 jets of one kind.
+
+| Quality | Jet | Liveries | Draw calls | Triangles | Textures |
+|---|---|---|---|---|---|
+| Potato | F-16C | 1 | 72 | 130,765 | 72.6 MB |
+| Potato | F-16C | 5 | 72 | 130,765 | 78.0 MB |
+| Potato | F/A-18C | 5 | 81 | 128,985 | 78.0 MB |
+| Medium | F-16C | 1 | 101 | 211,061 | 288.7 MB |
+| Medium | F-16C | 5 | 101 | 211,061 | 310.0 MB |
+| High | F-16C | 1 | 112 | 243,867 | 335.6 MB |
+| High | F-16C | 5 | 112 | 243,867 | 420.9 MB |
+| High | F-15C | 5 | 121 | 234,978 | 420.9 MB |
+
+- A livery adds no draw call: the jets were one call each before, and still are. It only changes which picture is bound.
+- One added livery takes 1.3 MB on Potato, 5.3 MB on Medium (both compressed) and 21.3 MB on High.
+- An online game hosted on Potato with all three jets loaded: 99.1 MB before, 103.1 MB with three added liveries in use. All
+  twelve at once would be 115 MB by calculation, under the limit of 128 MB. A GPU without block compression takes at most
+  four added ones, 21 MB, which is 120 MB.
+- Game data: 278.8 MB before, 239.4 MB without the unused pictures of the far models, 274.4 MB with the 24 livery
+  pictures (35.0 MB).
+- Not measured: frame time on a real GPU.
