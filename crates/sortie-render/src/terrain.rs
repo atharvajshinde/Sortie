@@ -452,8 +452,9 @@ struct ProgramSet {
 impl ProgramSet {
     fn new(gl: &Gl, labels: [&'static str; 4], defines: &str) -> Result<Self, GlError> {
         let [plain, shadowed, rich, rich_aircraft] = labels;
+        let layout = sortie_core::airfield::glsl();
         let program = |label, extra: &str| {
-            let fragment = format!("{defines}{extra}{}", shaders::TERRAIN_FRAG);
+            let fragment = format!("{defines}{extra}{layout}{}", shaders::TERRAIN_FRAG);
             TerrainProgram::new(gl, label, &fragment)
         };
         Ok(Self {

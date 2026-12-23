@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod airfield;
 pub mod clouds;
 pub mod frame_stats;
 pub mod logging;

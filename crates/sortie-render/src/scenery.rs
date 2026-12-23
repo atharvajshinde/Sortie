@@ -1,7 +1,9 @@
 //! Static scenery: the airbase buildings beside the first airfield's apron
 //! with their ground shadows, trees where the land-use map says forest
-//! (`forest`), and small things on open ground (`clutter`).
+//! (`forest`), small things on open ground (`clutter`), and the detail of the
+//! base that is only drawn close up (`close`).
 
+pub(crate) mod close;
 mod clutter;
 mod forest;
 
@@ -467,6 +469,7 @@ pub struct SceneryLayer {
     u_view_proj: Uniform,
     u_origin_rel_m: Uniform,
     u_mode: Uniform,
+    u_fade_end_m: Uniform,
     buildings: Batch,
     shadows: Batch,
     footprints: Vec<Footprint>,
@@ -477,6 +480,7 @@ pub struct SceneryLayer {
     range: Vec<RangeProp>,
     silhouettes: Vec<[DVec2; 3]>,
     shadow_sun: Option<[f32; 3]>,
+    close: Option<close::CloseLayer>,
     forest: forest::Forest,
     clutter: clutter::ClutterLayer,
 }
@@ -500,13 +504,20 @@ impl SceneryLayer {
         let mut footprints = Vec::new();
         let mut silhouettes = Vec::new();
         let mut base_mesh = Vec::new();
+        let mut close = None;
         if let Some(af) = terrain.desc.airfields.first() {
-            let base = build_airbase(terrain, af);
+            let base = build_airbase(terrain, af, tier);
             buildings.set(
                 &base.mesh,
                 DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
             )?;
             base_mesh = base.mesh;
+            close = Some(close::CloseLayer::new(
+                gl,
+                &base.close,
+                buildings.origin,
+                tier,
+            )?);
             footprints = base.footprints;
             silhouettes = base.silhouettes;
         }
@@ -525,6 +536,7 @@ impl SceneryLayer {
             u_view_proj: program.uniform("u_view_proj"),
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
             u_mode: program.uniform("u_mode"),
+            u_fade_end_m: program.uniform("u_fade_end_m"),
             program,
             buildings,
             shadows,
@@ -534,6 +546,7 @@ impl SceneryLayer {
             footprints,
             silhouettes,
             shadow_sun: None,
+            close,
             forest: forest::Forest::new(gl, tier)?,
             clutter: clutter::ClutterLayer::new(gl, terrain, tier)?,
         })
@@ -603,6 +616,13 @@ impl SceneryLayer {
         p.set_f32(&self.u_mode, 0.0);
         p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
         gl.draw_triangles(&self.buildings.vao, 0, self.buildings.count)?;
+        if let Some(close) = &self.close {
+            p.set_f32(&self.u_fade_end_m, close.range_m());
+            close.draw(gl, cam, || {
+                p.set_vec3(&self.u_origin_rel_m, rel(close.batch()));
+            })?;
+            p.set_f32(&self.u_fade_end_m, 0.0);
+        }
         gl.set_cull(CullMode::Back);
         Ok(())
     }

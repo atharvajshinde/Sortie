@@ -80,19 +80,13 @@ pub struct Pavement {
 
 impl Pavement {
     /// Whether a point lies on the runway, its shoulders, the taxiway, the
-    /// connectors or the apron. The layout is the one that `terrain.frag` draws.
+    /// connectors or the apron.
     pub fn covers(&self, x_m: f64, z_m: f64) -> bool {
         let (s, c) = self.heading_rad.sin_cos();
         let (dx, dz) = (x_m - self.centre_m[0], z_m - self.centre_m[1]);
         let across = dx * c + dz * s;
-        let along = (dx * s - dz * c).abs();
-        let runway = across.abs() <= self.half_width_m + 7.0 && along <= self.half_length_m + 7.0;
-        let taxiway = (across - 125.0).abs() <= 12.0 && along <= self.half_length_m;
-        // Pads and roads go on behind the apron.
-        let apron = (135.0..=400.0).contains(&across) && along <= 320.0;
-        let connector = (0.0..=135.0).contains(&across)
-            && (along <= 14.0 || (along - 0.96 * self.half_length_m).abs() <= 14.0);
-        runway || taxiway || apron || connector
+        let along = dx * s - dz * c;
+        sortie_core::airfield::paved(across, along, self.half_length_m, self.half_width_m)
     }
 }
 

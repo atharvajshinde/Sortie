@@ -2,9 +2,9 @@
 //! signs and windsock (D-292).
 //!
 //! Everything is laid out in runway space (metres): `across` to the right of
-//! the runway heading, `along` it, from the runway's midpoint. The pavement,
-//! roads and markings underneath are painted by `terrain.frag`, so positions
-//! here and the constants there must agree.
+//! the runway heading, `along` it, from the runway's midpoint. Shared positions
+//! are in `sortie_core::airfield`. The pavement, roads and markings underneath
+//! are painted by `terrain.frag`, so other positions must agree with it.
 
 use std::f64::consts::{PI, TAU};
 
@@ -12,15 +12,11 @@ use glam::{DVec2, DVec3, Vec2, Vec3};
 use sortie_terrain::Terrain;
 use sortie_terrain::desc::AirfieldDesc;
 
-use crate::scenery::{Finish, Mesh};
+use sortie_core::airfield::{PARKED_STANDS, TAXI_OFFSET_M, stand_m};
 
-/// Distance of the parking stands' centres from the runway centreline.
-const STAND_ACROSS_M: f64 = 186.0;
-/// Spacing of the stands; they lie at 1, 2 and 3 times it on both sides of
-/// the apron's middle (`STAND_M` in `terrain.frag`).
-const STAND_M: f64 = 22.0;
-/// Stands with a jet on them.
-const PARKED: [f64; 4] = [-3.0, -2.0, 1.0, 3.0];
+use crate::atmosphere::QualityTier;
+use crate::scenery::close::ClosePart;
+use crate::scenery::{Finish, Mesh};
 
 /// A building footprint in runway space and its height, for its shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +35,8 @@ pub(crate) struct Airbase {
     pub(crate) footprints: Vec<Footprint>,
     /// Outline of the parked jets as triangles that do not overlap.
     pub(crate) silhouettes: Vec<[DVec2; 3]>,
+    /// Detail that is only drawn close up.
+    pub(crate) close: Vec<ClosePart>,
 }
 
 /// A jet standing on the apron.
@@ -53,8 +51,9 @@ pub struct ParkedJet {
 /// Jets parked on the apron, noses to the taxiway.
 pub fn parked_jets(af: &AirfieldDesc) -> [ParkedJet; 4] {
     let frame = Frame::new(af);
-    PARKED.map(|stand| {
-        let p = frame.xz(STAND_ACROSS_M, stand * STAND_M);
+    PARKED_STANDS.map(|stand| {
+        let (across, along) = stand_m(stand);
+        let p = frame.xz(across, along);
         ParkedJet {
             ground_m: DVec3::new(af.center_x_m + p.x, af.elevation_m, af.center_z_m + p.y),
             heading_rad: af.heading_deg.to_radians() - 0.5 * PI,
@@ -162,9 +161,51 @@ struct Base<'a> {
     center: DVec3,
     footprints: Vec<Footprint>,
     silhouettes: Vec<[DVec2; 3]>,
+    close: Vec<ClosePart>,
+    tier: QualityTier,
 }
 
 impl Base<'_> {
+    /// Builds something about `(across, along)` that is only drawn close up.
+    /// Its triangles do not count against the base seen from the air.
+    fn close_up(&mut self, at: (f64, f64), build: impl FnOnce(&mut Self)) {
+        let far = std::mem::replace(&mut self.mesh, Mesh::new());
+        build(self);
+        let near = std::mem::replace(&mut self.mesh, far);
+        self.close.push(ClosePart {
+            at_m: self.p(at.0, at.1, self.ground(at.0, at.1)),
+            bytes: near.bytes,
+        });
+    }
+
+    /// Sides of a round thing seen from a few metres.
+    fn sides(&self) -> usize {
+        match self.tier {
+            QualityTier::Potato => 6,
+            QualityTier::Medium => 10,
+            QualityTier::High => 16,
+        }
+    }
+
+    /// Round bar or drum from `a` to `b` with flat ends.
+    fn tube(&mut self, a: Vec3, b: Vec3, radius_m: f32, color: [u8; 4]) {
+        let axis = (b - a).normalize_or_zero();
+        let u = axis.any_orthonormal_vector() * radius_m;
+        let v = axis.cross(u);
+        let n = self.sides();
+        self.mesh.inside = (a + b) * 0.5;
+        let rim = |k: usize| {
+            let t = std::f32::consts::TAU * k as f32 / n as f32;
+            u * t.cos() + v * t.sin()
+        };
+        for k in 0..n {
+            let (p, q) = (rim(k), rim(k + 1));
+            self.mesh.quad(a + p, a + q, b + q, b + p, color);
+            self.mesh.triangle(a, a + p, a + q, color);
+            self.mesh.triangle(b, b + p, b + q, color);
+        }
+    }
+
     /// Local ground height (relative to the airfield) under a runway point.
     fn ground(&self, across: f64, along: f64) -> f64 {
         let p = self.frame.xz(across, along);
@@ -568,7 +609,7 @@ struct Door {
 }
 
 /// Builds the airbase of `af` with the runway furniture.
-pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc) -> Airbase {
+pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc, tier: QualityTier) -> Airbase {
     let mut b = Base {
         mesh: Mesh::new(),
         frame: Frame::new(af),
@@ -576,6 +617,8 @@ pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc) -> Airbase {
         center: DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
         footprints: Vec::new(),
         silhouettes: Vec::new(),
+        close: Vec::new(),
+        tier,
     };
     flight_line(&mut b);
     tower(&mut b);
@@ -586,6 +629,7 @@ pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc) -> Airbase {
         mesh: b.mesh.bytes,
         footprints: b.footprints,
         silhouettes: b.silhouettes,
+        close: b.close,
     }
 }
 
@@ -641,9 +685,40 @@ fn flight_line(b: &mut Base<'_>) {
     for along in [-200.0, -78.0, 78.0, 200.0] {
         b.floodlight(219.0, along);
     }
-    for stand in PARKED {
-        b.jet_silhouette(STAND_ACROSS_M, stand * STAND_M);
+    for stand in PARKED_STANDS {
+        let (across, along) = stand_m(stand);
+        b.jet_silhouette(across, along);
+        fire_bottle(b, across - 7.5, along + 6.5);
     }
+}
+
+/// Wheeled fire bottle beside a stand, handle away from the jet.
+fn fire_bottle(b: &mut Base<'_>, across: f64, along: f64) {
+    b.close_up((across, along), |b| {
+        let g = b.ground(across, along);
+        let at = |b: &Base<'_>, a: f64, l: f64, y: f64| b.p(across + a, along + l, g + y);
+        // Tank, neck and valve.
+        let (foot, top) = (at(b, 0.0, 0.0, 0.16), at(b, 0.0, 0.0, 1.12));
+        b.tube(foot, top, 0.17, RED);
+        b.tube(top, at(b, 0.0, 0.0, 1.24), 0.07, STEEL);
+        // Two wheels on an axle behind the tank.
+        for s in [-1.0, 1.0] {
+            let (i, o) = (at(b, s * 0.22, 0.12, 0.2), at(b, s * 0.31, 0.12, 0.2));
+            b.tube(i, o, 0.2, BLACK);
+            let (low, high) = (at(b, s * 0.19, 0.12, 0.2), at(b, s * 0.19, 0.3, 1.3));
+            b.tube(low, high, 0.018, STEEL);
+        }
+        let (l, r) = (at(b, -0.19, 0.3, 1.3), at(b, 0.19, 0.3, 1.3));
+        b.tube(l, r, 0.018, STEEL);
+        // Hose coiled on its front, and the nozzle.
+        for k in 0..3 {
+            let y = 0.62 + 0.07 * f64::from(k);
+            let (l, r) = (at(b, -0.19, -0.19, y), at(b, 0.19, -0.19, y));
+            b.tube(l, r, 0.022, BLACK);
+        }
+        let (l, r) = (at(b, 0.21, -0.12, 0.5), at(b, 0.21, -0.12, 0.95));
+        b.tube(l, r, 0.03, BLACK);
+    });
 }
 
 /// Control tower: base building, shaft, glazed cab, gallery and aerials.
@@ -907,7 +982,7 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
                 &[-13.5]
             };
             for off in sides {
-                let at = b.p(125.0 + off, along, 0.4);
+                let at = b.p(TAXI_OFFSET_M + off, along, 0.4);
                 b.mesh.lamp(at, Vec3::Y, LAMP_BLUE, Finish::Lamp);
             }
         }
@@ -1016,6 +1091,7 @@ fn windsock(b: &mut Base<'_>, across: f64, along: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scenery::close;
 
     fn sierra() -> Terrain {
         Terrain::load(std::path::Path::new(concat!(
@@ -1029,7 +1105,7 @@ mod tests {
     fn airbase_fits_the_potato_budget_and_leaves_the_pavement_clear() {
         let t = sierra();
         let af = t.desc.airfields.first().expect("airfield");
-        let base = build_airbase(&t, af);
+        let base = build_airbase(&t, af, QualityTier::Potato);
         let tris = base.mesh.len() / 28 / 3;
         assert!((3_000..12_000).contains(&tris), "{tris} triangles");
         let frame = Frame::new(af);
@@ -1044,10 +1120,32 @@ mod tests {
     }
 
     #[test]
+    fn close_detail_fits_its_budget_near_any_stand() {
+        let t = sierra();
+        let af = t.desc.airfields.first().expect("airfield");
+        for (tier, most) in [
+            (QualityTier::Potato, 5_000),
+            (QualityTier::Medium, 60_000),
+            (QualityTier::High, 200_000),
+        ] {
+            let base = build_airbase(&t, af, tier);
+            for stand in -3..=3 {
+                let (across, along) = stand_m(stand);
+                let xz = Frame::new(af).xz(across, along);
+                let eye = Vec3::new(xz.x as f32, 2.0, xz.y as f32);
+                let near = |p: &&ClosePart| p.at_m.distance(eye) < close::range_m(tier);
+                let bytes: usize = base.close.iter().filter(near).map(|p| p.bytes.len()).sum();
+                let tris = bytes / 28 / 3;
+                assert!(tris > 0 && tris <= most, "{tier:?}, stand {stand}: {tris}");
+            }
+        }
+    }
+
+    #[test]
     fn nothing_solid_stands_on_the_runway() {
         let t = sierra();
         let af = t.desc.airfields.first().expect("airfield");
-        let base = build_airbase(&t, af);
+        let base = build_airbase(&t, af, QualityTier::Potato);
         let frame = Frame::new(af);
         for v in base.mesh.chunks(28) {
             let f = |k: usize| f32::from_ne_bytes([v[k], v[k + 1], v[k + 2], v[k + 3]]);

@@ -12,6 +12,8 @@ out vec4 frag_color;
 
 uniform sampler2D u_trees;
 uniform float u_mode;
+// Things only drawn close up dissolve before this distance; 0 for the rest.
+uniform float u_fade_end_m;
 
 // Coverage of repeating lines `w` wide every `period`, averaged over the
 // pixel so they fade out with distance instead of shimmering.
@@ -71,6 +73,12 @@ float finish_surface(inout vec3 albedo, vec2 uv, vec2 fw) {
 void main() {
     float dist = length(v_rel_pos);
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
+    if (u_fade_end_m > 0.0) {
+        float gone = smoothstep(0.75 * u_fade_end_m, u_fade_end_m, dist);
+        if (fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))) < gone) {
+            discard;
+        }
+    }
     if (u_mode > 1.5) {
         float t = haze_transmittance(dist, view_dir.y * dist);
         frag_color = vec4(0.0, 0.0, 0.0, v_color.a * t);

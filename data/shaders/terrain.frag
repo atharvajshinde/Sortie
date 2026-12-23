@@ -50,19 +50,8 @@ const float DETAIL_FAR_M = 11000.0;
 const float WATER_F0 = 0.02;
 
 const float AIRFIELD_FAR_M = 5000.0;
-// Layout of the taxiway and apron painted into the macro albedo by
-// scripts/fetch_terrain.py (paint_airbase); the two must agree.
-const float TAXI_OFFSET_M = 125.0;
-const float TAXI_HALF_M = 12.0;
-const float CONNECTOR_HALF_M = 14.0;
-const float APRON_HALF_LEN_M = 320.0;
-const float APRON_NEAR_M = 135.0;
-const float APRON_FAR_M = 215.0;
-// Parking stands and the base's grounds; crates/sortie-render/src/airbase.rs
-// puts the jets and buildings on them.
-const float STAND_M = 22.0;
-const float STAND_ACROSS_M = 186.0;
-const float BASE_FAR_M = 446.0;
+// TAXI_OFFSET_M, APRON_NEAR_M, STAND_M and the rest of the base's layout are
+// put in front of this file from crates/sortie-core/src/airfield.rs.
 
 // Exact box filter of the band [lo, hi] over a pixel footprint fw: a
 // one-pixel edge up close, and the true covered fraction when the band is
@@ -323,7 +312,7 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         cover *= max(on_rwy, 1.0 - smoothstep(-1.5, 1.5, ragged));
         if (lp.x > half_w) {
             // Where the connectors meet the runway edge.
-            float conn_y = 0.48 * u_rwy_size.x;
+            float conn_y = CONNECTOR_AT_LENGTH * u_rwy_size.x;
             float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
                 * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
                       band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
@@ -336,7 +325,7 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         cover = grounds.a;
     } else {
         // Taxiway, connectors and apron in concrete with expansion joints.
-        float conn_y = 0.48 * u_rwy_size.x;
+        float conn_y = CONNECTOR_AT_LENGTH * u_rwy_size.x;
         float taxi = rect(lp, vec2(TAXI_OFFSET_M - TAXI_HALF_M, -half_len), vec2(TAXI_OFFSET_M + TAXI_HALF_M, half_len), fw);
         float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
             * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
