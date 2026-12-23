@@ -57,7 +57,7 @@ fn control_views(
         if let Some(cockpit) = &mut frame.cockpit {
             cockpit.pilot = None;
             cockpit.head_offset_m = Vec3::from_array(head_m);
-            cockpit.controls.gear_lever_down = stop % 2 == 1;
+            cockpit.controls.gear_lever_down = stop == 0;
             frame.view.camera = head_camera(cockpit.rotation, yaw, pitch);
             let flat = name.starts_with("console") || name.starts_with("aux");
             let (sun_yaw, sun_pitch) = if flat { CONSOLE_SUN } else { PANEL_SUN };
