@@ -16,6 +16,7 @@ use sortie_terrain::lod::{
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::clouds::GroundShade;
 use crate::color::Srgb8;
 use crate::scene::Scene;
 use crate::shaders;
@@ -506,8 +507,11 @@ struct TerrainProgram {
     u_surface_texels: Uniform,
     u_detail_strength: Uniform,
     u_camera_alt_m: Uniform,
-    u_cloud_shadow: Uniform,
-    u_cloud_shadow_rect: Uniform,
+    u_clouds: Uniform,
+    u_clouds_rect: Uniform,
+    u_clouds_ray: Uniform,
+    u_sun_map: Uniform,
+    u_sun_map_rect: Uniform,
     u_core_macro: Uniform,
     u_core_surface: Uniform,
     u_core_surface_texels: Uniform,
@@ -578,8 +582,11 @@ impl TerrainProgram {
             u_surface_texels: program.uniform("u_surface_texels"),
             u_detail_strength: program.uniform("u_detail_strength"),
             u_camera_alt_m: program.uniform("u_camera_alt_m"),
-            u_cloud_shadow: program.uniform("u_cloud_shadow"),
-            u_cloud_shadow_rect: program.uniform("u_cloud_shadow_rect"),
+            u_clouds: program.uniform("u_clouds"),
+            u_clouds_rect: program.uniform("u_clouds_rect"),
+            u_clouds_ray: program.uniform("u_clouds_ray"),
+            u_sun_map: program.uniform("u_sun_map"),
+            u_sun_map_rect: program.uniform("u_sun_map_rect"),
             u_core_macro: program.uniform("u_core_macro"),
             u_core_surface: program.uniform("u_core_surface"),
             u_core_surface_texels: program.uniform("u_core_surface_texels"),
@@ -608,25 +615,23 @@ impl TerrainPass {
         view_proj: Mat4,
         sky_cube: &CubeTarget,
     ) -> Result<(), GlError> {
-        self.draw_with_cloud_shadow(gl, terrain, scene, view_proj, sky_cube, None)
+        self.draw_with_shade(gl, terrain, scene, view_proj, sky_cube, None)
     }
 
-    /// As [`Self::draw`], darkening sunlight with `cloud_shadow` (a map
-    /// over a world rectangle `[origin_x, origin_z, 1/extent_m, 0]`, 1 = full sun)
-    /// when given.
-    pub fn draw_with_cloud_shadow(
+    /// As [`Self::draw`], darkening sunlight with `shade` when given.
+    pub fn draw_with_shade(
         &self,
         gl: &Gl,
         terrain: &mut TerrainGpu,
         scene: &Scene,
         view_proj: Mat4,
         sky_cube: &CubeTarget,
-        cloud_shadow: Option<(&Texture2d, [f32; 4])>,
+        shade: Option<&GroundShade<'_>>,
     ) -> Result<(), GlError> {
-        self.draw_with_shadows(gl, terrain, scene, view_proj, sky_cube, cloud_shadow, None)
+        self.draw_with_shadows(gl, terrain, scene, view_proj, sky_cube, shade, None)
     }
 
-    /// As [`Self::draw_with_cloud_shadow`], also darkening sunlight under
+    /// As [`Self::draw_with_shade`], also darkening sunlight under
     /// the aircraft whose mask is given (only together with cloud shadows).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_with_shadows(
@@ -636,10 +641,10 @@ impl TerrainPass {
         scene: &Scene,
         view_proj: Mat4,
         sky_cube: &CubeTarget,
-        cloud_shadow: Option<(&Texture2d, [f32; 4])>,
+        shade: Option<&GroundShade<'_>>,
         aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
     ) -> Result<(), GlError> {
-        let aircraft_shadow = aircraft_shadow.filter(|_| cloud_shadow.is_some());
+        let aircraft_shadow = aircraft_shadow.filter(|_| shade.is_some());
         let camera_pos_m = scene.camera_pos_m;
         let frustum = Frustum::from_view_proj(view_proj);
         let mut visible = |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m);
@@ -709,11 +714,9 @@ impl TerrainPass {
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::Back);
 
-        let tp = self.single.pick(
-            terrain.tier,
-            cloud_shadow.is_some(),
-            aircraft_shadow.is_some(),
-        );
+        let tp = self
+            .single
+            .pick(terrain.tier, shade.is_some(), aircraft_shadow.is_some());
 
         if !terrain.core_draws.is_empty() || !terrain.outer_draws.is_empty() {
             bind_common_uniforms(
@@ -722,7 +725,7 @@ impl TerrainPass {
                 scene,
                 view_proj,
                 sky_cube,
-                cloud_shadow,
+                shade,
                 aircraft_shadow,
             )?;
 
@@ -764,18 +767,16 @@ impl TerrainPass {
         if !terrain.straddle_draws.is_empty()
             && let Some(outer) = &terrain.outer_tex
         {
-            let tp_dual = self.dual.pick(
-                terrain.tier,
-                cloud_shadow.is_some(),
-                aircraft_shadow.is_some(),
-            );
+            let tp_dual = self
+                .dual
+                .pick(terrain.tier, shade.is_some(), aircraft_shadow.is_some());
             bind_common_uniforms(
                 tp_dual,
                 terrain,
                 scene,
                 view_proj,
                 sky_cube,
-                cloud_shadow,
+                shade,
                 aircraft_shadow,
             )?;
             outer.macro_tex.bind(0)?;
@@ -823,7 +824,7 @@ fn bind_common_uniforms(
     scene: &Scene,
     view_proj: Mat4,
     sky_cube: &CubeTarget,
-    cloud_shadow: Option<(&Texture2d, [f32; 4])>,
+    shade: Option<&GroundShade<'_>>,
     aircraft_shadow: Option<(&Texture2d, crate::sun_shadow::ShadowFrame)>,
 ) -> Result<(), GlError> {
     let camera_pos_m = scene.camera_pos_m;
@@ -861,10 +862,16 @@ fn bind_common_uniforms(
     p.set_i32(&tp.u_surface, 1);
     p.set_i32(&tp.u_detail, 2);
     p.set_i32(&tp.u_sky_cube, 3);
-    if let Some((tex, rect)) = cloud_shadow {
-        tex.bind(4)?;
-        p.set_i32(&tp.u_cloud_shadow, 4);
-        p.set_vec4(&tp.u_cloud_shadow_rect, rect);
+    if let Some(shade) = shade {
+        shade.clouds.bind(4)?;
+        p.set_i32(&tp.u_clouds, 4);
+        p.set_vec4(&tp.u_clouds_rect, shade.rect);
+        p.set_vec3(&tp.u_clouds_ray, shade.ray);
+        if let Some((tex, rect)) = shade.mountains {
+            tex.bind(8)?;
+            p.set_i32(&tp.u_sun_map, 8);
+            p.set_vec4(&tp.u_sun_map_rect, rect);
+        }
     }
     if let Some((tex, f)) = aircraft_shadow {
         tex.bind(5)?;

@@ -10,6 +10,7 @@ use glam::{DVec3, Mat3, Quat};
 use sortie_render::QualityTier;
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance};
 use sortie_render::camera::CameraBasis;
+use sortie_render::clouds::CloudWeather;
 use sortie_render::color::Rgba8;
 use sortie_render::effects::{BillboardParticle, EffectScene, max_particles_for_tier};
 use sortie_render::scene::Scene;
@@ -275,6 +276,7 @@ pub enum Song {
 pub struct Stage<'a> {
     pub palette: SkyPalette,
     pub sun_dir: [f32; 3],
+    pub clouds: CloudWeather,
     pub tier: QualityTier,
     pub ground_m: &'a dyn Fn(f64, f64) -> f64,
 }
@@ -627,6 +629,7 @@ impl Show {
             effects: self.effects(beat, eye, stage.tier),
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
+            clouds: stage.clouds,
             studio: None,
             time_s: (beat * BEAT_S) as f32,
         }

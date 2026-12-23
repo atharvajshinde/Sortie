@@ -414,6 +414,7 @@ impl Hangar {
             effects: EffectScene::default(),
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
+            clouds: sortie_render::clouds::CloudWeather::default(),
             studio: Some(Studio {
                 paper,
                 ink,

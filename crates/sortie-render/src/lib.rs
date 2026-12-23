@@ -24,6 +24,7 @@ mod cockpit_glass;
 pub mod color;
 pub mod effects;
 pub mod font;
+pub mod high_clouds;
 pub mod hud;
 pub mod jet_lights;
 pub mod lit;

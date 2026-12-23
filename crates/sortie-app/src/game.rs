@@ -9,6 +9,7 @@ use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_net::fleet::Fleet;
+use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
@@ -93,6 +94,7 @@ struct Airshow {
     started: bool,
     sun_dir: [f32; 3],
     haze: f32,
+    clouds: CloudWeather,
 }
 
 /// What waits for its map.
@@ -415,6 +417,7 @@ impl Game {
                 sun.elevation_rad as f32,
             ),
             haze: sky.haze as f32,
+            clouds: CloudWeather::new(&sky, 0.0),
         });
         tracing::info!("airshow started");
         self.menu.close();
@@ -513,6 +516,7 @@ impl Game {
         let stage = Stage {
             palette: sky_palette(terrain, a.haze),
             sun_dir: a.sun_dir,
+            clouds: a.clouds,
             tier: self.tier,
             ground_m: &|x, z| terrain.height_at(x, z),
         };
@@ -1545,6 +1549,7 @@ mod tests {
                 started: false,
                 sun_dir: [0.0, 1.0, 0.0],
                 haze: 1.0,
+                clouds: CloudWeather::default(),
             });
             assert!(game.skip_show());
             assert!(game.airshow.is_none());

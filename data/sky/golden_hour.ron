@@ -3,4 +3,6 @@ SkyState(
     date: (year: 2026, month: 6, day: 21),
     time: SunAt(elevation_deg: 10.0, half: Evening),
     haze: 1.4,
+    cirrus: 0.6,
+    middle: 0.35,
 )

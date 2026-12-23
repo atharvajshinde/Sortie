@@ -830,6 +830,7 @@ impl FreeCamera {
             effects: sortie_render::effects::EffectScene::default(),
             ui_overlay: None,
             ordnance: sortie_render::scene::Ordnance::default(),
+            clouds: sortie_render::clouds::CloudWeather::default(),
             studio: None,
             time_s: 0.0,
         }

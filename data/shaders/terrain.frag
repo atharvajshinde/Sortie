@@ -17,8 +17,13 @@ uniform float u_surface_texels; // surface texels per side (one per height sampl
 uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
-uniform sampler2D u_cloud_shadow; // 1 = full sun, now (r) and one sun step on (g)
-uniform vec4 u_cloud_shadow_rect; // origin_x, origin_z, 1 / extent_m, blend from r to g
+uniform sampler2D u_clouds; // r: how high the clouds reach, repeating
+uniform vec4 u_clouds_rect; // origin_x, origin_z, 1 / side_m, shadow strength
+uniform vec3 u_clouds_ray;  // x and z towards the sun per metre up, height that casts the shadow
+#ifdef RICH
+uniform sampler2D u_sun_map; // 1 = past the mountains, now (r) and one sun step on (g)
+uniform vec4 u_sun_map_rect; // origin_x, origin_z, 1 / extent_m, blend from r to g
+#endif
 #endif
 #ifdef DUAL_MAPS
 uniform sampler2D u_core_macro;      // core sRGB satellite albedo + material alpha
@@ -562,12 +567,18 @@ void main() {
     // the shared matte model, so slopes facing away from the sun fall into
     // blue shade the way they do in clear mountain air.
 #ifdef CLOUD_SHADOWS
-    vec2 cs_uv = (v_world_xz - u_cloud_shadow_rect.xy) * u_cloud_shadow_rect.z;
-    vec2 cs_d = abs(cs_uv - vec2(0.5));
-    float cs_edge = 1.0 - smoothstep(0.40, 0.50, max(cs_d.x, cs_d.y));
-    vec2 cs_two = texture(u_cloud_shadow, clamp(cs_uv, vec2(0.0), vec2(1.0))).rg;
-    float cs_val = mix(cs_two.r, cs_two.g, u_cloud_shadow_rect.w);
-    key_occ *= mix(1.0, cs_val, cs_edge);
+    // Where the sunlight to this spot comes through the cloud layer.
+    float cs_up = max(u_clouds_ray.z - (v_rel_pos.y + u_camera_alt_m), 0.0);
+    vec2 cs_at = v_world_xz + u_clouds_ray.xy * cs_up - u_clouds_rect.xy;
+    float cs_top = texture(u_clouds, cs_at * u_clouds_rect.z).r;
+    key_occ *= 1.0 - u_clouds_rect.w * smoothstep(0.22, 0.60, cs_top);
+#ifdef RICH
+    vec2 sm_uv = (v_world_xz - u_sun_map_rect.xy) * u_sun_map_rect.z;
+    vec2 sm_d = abs(sm_uv - vec2(0.5));
+    vec2 sm_two = texture(u_sun_map, clamp(sm_uv, vec2(0.0), vec2(1.0))).rg;
+    key_occ *= mix(mix(sm_two.r, sm_two.g, u_sun_map_rect.w), 1.0,
+                   smoothstep(0.40, 0.50, max(sm_d.x, sm_d.y)));
+#endif
 #endif
 #ifdef AIRCRAFT_SHADOW
     key_occ *= aircraft_sun(v_rel_pos);

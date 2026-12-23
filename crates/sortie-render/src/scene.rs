@@ -12,6 +12,7 @@ use crate::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitIn
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
 use crate::camera::{CameraBasis, direction};
+use crate::clouds::CloudWeather;
 use crate::color::Rgba8;
 use crate::effects::EffectScene;
 use crate::hud::HudState;
@@ -66,6 +67,8 @@ pub struct Scene {
     pub ordnance: Ordnance,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
+    /// Cloud layers and how far the wind has carried them.
+    pub clouds: CloudWeather,
     /// Draws the aircraft on a plain sheet instead of in the world.
     pub studio: Option<Studio>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
@@ -196,6 +199,7 @@ impl TestScene {
                 effects: EffectScene::default(),
                 ui_overlay: None,
                 ordnance: Ordnance::default(),
+                clouds: CloudWeather::default(),
                 studio: None,
                 time_s,
             },
@@ -228,6 +232,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    clouds: CloudWeather::default(),
                     studio: None,
                     time_s,
                 }
@@ -261,6 +266,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    clouds: CloudWeather::default(),
                     studio: None,
                     time_s,
                 }
@@ -342,6 +348,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    clouds: CloudWeather::default(),
                     studio: None,
                     time_s,
                 }
@@ -424,6 +431,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    clouds: CloudWeather::default(),
                     studio: None,
                     time_s,
                 }
@@ -510,6 +518,7 @@ impl TestScene {
                     effects: EffectScene::default(),
                     ui_overlay: None,
                     ordnance: Ordnance::default(),
+                    clouds: CloudWeather::default(),
                     studio: None,
                     time_s,
                 }

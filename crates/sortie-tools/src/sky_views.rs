@@ -67,7 +67,10 @@ pub fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
 pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
     let mut harness = Harness::new(r.api, r.width, r.height)?;
-    let base = TestScene::Terrain.frame(r.time_s, r.width, r.height);
+    let mut base = TestScene::Terrain.frame(r.time_s, r.width, r.height);
+    if let Some([cirrus, middle]) = a.cover {
+        (base.clouds.cirrus, base.clouds.middle) = (cirrus, middle);
+    }
     let (tile_w, tile_h) = (r.width as usize, r.height as usize);
     let columns = HEIGHTS_M.len() * LOOKS.len();
     let width = column_x(columns - 1, tile_w) + tile_w;
@@ -81,10 +84,14 @@ pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
     for (row, sun_deg) in SUN_ELEVATIONS_DEG.into_iter().enumerate() {
         for (group, height_m) in HEIGHTS_M.into_iter().enumerate() {
             for (look, (look_name, from_sun_deg)) in LOOKS.into_iter().enumerate() {
+                let view = format!("sun{sun_deg}-{height_m}m-{look_name}");
+                if !a.only.is_empty() && !a.only.iter().any(|o| view.contains(o.as_str())) {
+                    continue;
+                }
                 let mut frame = base.clone();
                 place(&mut frame, sun_deg, height_m, from_sun_deg);
                 let tile = harness.render_frame(TestScene::Terrain, a.tier, &frame)?;
-                let name = format!("{tier}/sun{sun_deg}-{height_m}m-{look_name}.png");
+                let name = format!("{tier}/{view}.png");
                 capture::write_png(&r.out_dir.join(name), &tile)?;
                 let col = group * LOOKS.len() + look;
                 blit(
@@ -95,6 +102,9 @@ pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
                 );
             }
         }
+    }
+    if !a.only.is_empty() {
+        return Ok(());
     }
     let path = r.out_dir.join(format!("sky-{tier}.png"));
     capture::write_png(&path, &sheet)?;

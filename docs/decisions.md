@@ -938,3 +938,19 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-462: The pilot is heard** (`pilot_voice.rs`): the breath follows the body that is drawn, faster with G or a missile near.
   Hearing dulls and the heart beats as sight fades. From inside, the gun is a buzz in the airframe. All synthesised.
   `cargo run -p sortie-audio --example render_cockpit` writes a sample.
+
+## High clouds and wind (sky plan S3, 2026-12-23)
+
+- **D-463: The cumulus field repeats beyond its edges and drifts as a whole.** Billboards, ray march and shadows all work in
+  the field's own frame and share one offset, `CloudWeather::drift_m`. The field's side is the map plus 14 km on each
+  side, so its copies stay far apart. Wind keeps to real time even when `--sun-rate` speeds up the day.
+- **D-464: The terrain shader looks up cloud shadows along the sunlight**, in a map of the clouds from above, instead of in
+  a baked shadow map. Sun and wind can move without a bake, the shadows reach the whole map on High too (replaces
+  D-235's window and that limit of D-280), and Medium needs no worker thread for them. High keeps a baked map for mountain
+  shadows and pays one more texture fetch per terrain pixel.
+- **D-465: Cirrus and altocumulus are two curved sheets**, drawn as real geometry so that the depth test hides them behind
+  terrain and jets at no cost. Three slow waves, each bending the next, decide where a sheet is thick, so the 512² texture
+  shows no repeat and every tier has the same clouds. A sheet thins out within 350 m of the camera's height, which
+  is what flying through it looks like. High does not ray-march the middle layer as first planned.
+- **D-466: High clouds take their sunlight at 9 km**, so they glow after sunset on the ground. They cast no shadows.
+- **D-467: Sky files may give `wind`, `cirrus` and `middle`** (cover from 0 to 1); left out, they are the usual ones.

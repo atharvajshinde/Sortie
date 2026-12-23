@@ -41,6 +41,9 @@ pub const PLAIN_FLAT_M: f32 = 85_000.0;
 /// Altitude for daylight on the ground when setting the exposure.
 const EXPOSURE_ALTITUDE_M: f32 = 1_500.0;
 
+/// Altitude at which the sunlight on the high clouds is taken.
+const HIGH_CLOUD_M: f32 = 9_000.0;
+
 /// Light and air of one frame, in scene units (linear, exposed).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AirLight {
@@ -49,6 +52,8 @@ pub struct AirLight {
     /// Colour of the sun's disc and glare from the camera's altitude, which
     /// still sees the sun after it has set on the ground.
     pub disc: Rgb,
+    /// Sunlight on the high clouds, which keep it after sunset.
+    pub high_sun: Rgb,
     /// Light from the upper hemisphere.
     pub sky_ambient: Rgb,
     /// Light bounced up from the ground.
@@ -70,6 +75,7 @@ impl Default for AirLight {
         Self {
             sun: [0.0; 3],
             disc: [0.0; 3],
+            high_sun: [0.0; 3],
             sky_ambient: NIGHT_GLOW,
             ground_ambient: [0.0; 3],
             horizon: NIGHT_GLOW,
@@ -403,6 +409,7 @@ impl AirState {
         let light = AirLight {
             sun,
             disc: lit(model.sun_transmittance(altitude, mu_sun)),
+            high_sun: lit(model.sun_transmittance(HIGH_CLOUD_M, mu_sun)),
             sky_ambient,
             ground_ambient: std::array::from_fn(|i| ground[i] * (sun[i] * up + sky_ambient[i])),
             horizon: roll_off(glow(sky.horizon, PI * SKY_GAIN)),

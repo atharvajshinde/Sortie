@@ -1,15 +1,17 @@
 //! Fair-weather cumulus: camera-facing puff billboards grouped into
-//! clusters and drawn back to front in one alpha-blended call, plus a baked
-//! cloud-shadow map that the terrain shader darkens its sunlight with on
-//! Medium and High.
+//! clusters and drawn back to front in one alpha-blended call, plus a map of
+//! them that the terrain shader looks up along the sunlight for cloud shadows
+//! on Medium and High.
 //!
 //! The layer sits above the highest terrain on the map, so puffs never cut
-//! into a mountain. The shadow map follows the sun ([`crate::sun_map`]); the
-//! clouds themselves do not move.
+//! into a mountain. The field repeats itself beyond its edges and drifts with
+//! the wind as a whole: everything here is laid out in the field's own frame,
+//! which [`CloudWeather::drift_m`] shifts against the world.
 
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec3};
+use sortie_core::sky_state::SkyState;
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
     GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
@@ -18,10 +20,11 @@ use sortie_gl::{
 use sortie_terrain::Terrain;
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
-use crate::cloud_volume::{CloudVolume, bake_sun_map};
+use crate::cloud_volume::{CloudTops, CloudVolume, bake_sun_map};
 use crate::color::Srgb8;
+use crate::high_clouds::{HighClouds, Sheet};
 use crate::scene::Scene;
-use crate::sun_map::{Bake, SunMap, low_sun_fade};
+use crate::sun_map::{SunMap, low_sun_fade};
 
 const CLOUD_VERT: &str = include_str!("../../../data/shaders/cloud.vert");
 const CLOUD_FRAG: &str = concat!(
@@ -39,15 +42,59 @@ const STRIDE: usize = 24;
 const PUFFS_PER_CLUSTER: usize = 12;
 /// Side of one puff tile in the 2 x 2 density atlas, in texels.
 const PUFF_TILE: u32 = 128;
-/// Side of the cloud-shadow map over the terrain, in texels.
-pub const SHADOW_SIZE: u32 = 256;
-/// Maximum world side length of the camera-centred cloud-shadow window, in
-/// metres (keeps 160 m/texel sharpness on maps larger than 41 km).
-const SHADOW_MAX_EXTENT_M: f64 = 40_960.0;
-/// Snap interval for the camera-centred cloud-shadow window, in metres.
-const SHADOW_SNAP_M: f64 = 4_096.0;
+/// Side of the map of clouds in texels, for shadows on Medium. High uses
+/// the finer one of [`CloudVolume`].
+const COVER_SIZE: usize = 1024;
+/// Height above the cloud base that casts the shadow, in metres.
+const SHADOW_HEIGHT_M: f64 = 150.0;
 /// Conservative upper bound on a cluster's horizontal radius (half_w * stretch + puff r).
 const MAX_CLUSTER_REACH_M: f64 = 4_500.0;
+
+/// The day's clouds, as one frame needs them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudWeather {
+    /// How far the wind has carried the low clouds, metres in x and z.
+    pub drift_m: DVec2,
+    /// Unit vector the wind blows towards, x and z.
+    pub wind_dir: DVec2,
+    /// Share of the sky under cirrus, 0 to 1.
+    pub cirrus: f32,
+    /// Share of the sky under the middle layer, 0 to 1.
+    pub middle: f32,
+}
+
+impl CloudWeather {
+    /// The clouds of `sky`, `elapsed_s` seconds into the flight.
+    pub fn new(sky: &SkyState, elapsed_s: f64) -> Self {
+        let wind_dir = DVec2::from_array(sky.wind.towards());
+        Self {
+            drift_m: wind_dir * sky.wind.speed_mps * elapsed_s,
+            wind_dir,
+            cirrus: sky.cirrus as f32,
+            middle: sky.middle as f32,
+        }
+    }
+}
+
+impl Default for CloudWeather {
+    fn default() -> Self {
+        Self::new(&SkyState::default(), 0.0)
+    }
+}
+
+/// What dims the sun on the ground.
+#[derive(Debug, Clone, Copy)]
+pub struct GroundShade<'a> {
+    /// Map of the clouds from above (red: how high they reach), repeating.
+    pub clouds: &'a Texture2d,
+    /// World corner of that map in x and z, 1 / its side, shadow strength.
+    pub rect: [f32; 4],
+    /// Way along the sunlight in x and z per metre of height, and the height
+    /// that casts the shadow.
+    pub ray: [f32; 3],
+    /// High only: sunlight past the mountains, see [`SunMap::current`].
+    pub mountains: Option<(&'a Texture2d, [f32; 4])>,
+}
 
 /// How the cloud field is laid out over a map.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,7 +109,8 @@ pub struct CloudSettings {
     pub base_clearance_m: f64,
     /// Depth of the layer from base to the tallest tops, in metres.
     pub thickness_m: f64,
-    /// How far the field reaches beyond the map edge, in metres.
+    /// How far the field reaches beyond the map edge before it repeats, in
+    /// metres.
     pub margin_m: f64,
     /// Seed for the deterministic layout.
     pub seed: u64,
@@ -197,28 +245,26 @@ impl CloudField {
         }
     }
 
-    /// Calls `f(puff_index)` for every puff in grid cells intersecting
-    /// `[min_xz, max_xz]` expanded by `MAX_CLUSTER_REACH_M`.
-    fn for_each_in_rect(&self, min_xz: DVec2, max_xz: DVec2, mut f: impl FnMut(usize)) {
-        if self.grid_cells <= 0 || self.cell_ranges.is_empty() {
-            for i in 0..self.puffs.len() {
-                f(i);
-            }
-            return;
-        }
+    /// Corner of the field and the side after which it repeats, in metres.
+    pub fn tile_m(&self) -> (DVec2, f64) {
+        (self.grid_origin, self.grid_cells as f64 * self.grid_cell_m)
+    }
+
+    /// Calls `f(puff_index, shift)` for every puff in grid cells intersecting
+    /// `[min_xz, max_xz]` expanded by `MAX_CLUSTER_REACH_M`. `shift` moves the
+    /// puff to the copy of the field that is meant.
+    fn for_each_in_rect(&self, min_xz: DVec2, max_xz: DVec2, mut f: impl FnMut(usize, DVec2)) {
         let pad = DVec2::splat(MAX_CLUSTER_REACH_M);
-        let lo = (min_xz - pad - self.grid_origin) / self.grid_cell_m;
-        let hi = (max_xz + pad - self.grid_origin) / self.grid_cell_m;
-        let ix0 = (lo.x.floor() as i64).max(0);
-        let ix1 = (hi.x.floor() as i64).min(self.grid_cells - 1);
-        let iz0 = (lo.y.floor() as i64).max(0);
-        let iz1 = (hi.y.floor() as i64).min(self.grid_cells - 1);
-        for iz in iz0..=iz1 {
-            let row = (iz * self.grid_cells) as usize;
-            for ix in ix0..=ix1 {
-                let (start, count) = self.cell_ranges[row + ix as usize];
+        let lo = ((min_xz - pad - self.grid_origin) / self.grid_cell_m).floor();
+        let hi = ((max_xz + pad - self.grid_origin) / self.grid_cell_m).floor();
+        let n = self.grid_cells;
+        for iz in lo.y as i64..=hi.y as i64 {
+            for ix in lo.x as i64..=hi.x as i64 {
+                let (wx, wz) = (ix.rem_euclid(n), iz.rem_euclid(n));
+                let (start, count) = self.cell_ranges[(wz * n + wx) as usize];
+                let shift = DVec2::new((ix - wx) as f64, (iz - wz) as f64) * self.grid_cell_m;
                 for i in start..start + count {
-                    f(i as usize);
+                    f(i as usize, shift);
                 }
             }
         }
@@ -321,84 +367,6 @@ fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Bakes the cloud-shadow map (R8, `size` square, 255 = full sun) over the
-/// map at `origin` with side `extent`, for a sun towards `sun_dir`. Each
-/// puff is projected along the sunlight onto `ground_m[i]`, the terrain
-/// height under it, and splatted as a soft disc a little wider than the
-/// puff; two box blurs merge a cluster's discs into one soft shadow.
-pub fn bake_shadow(
-    field: &CloudField,
-    ground_m: &[f64],
-    sun_dir: Vec3,
-    origin: DVec2,
-    extent: f64,
-    size: u32,
-) -> Vec<u8> {
-    let n = size as usize;
-    let mut acc = vec![0.0f32; n * n];
-    let strength = low_sun_fade(sun_dir.y);
-    if strength > 0.0 {
-        let texel = extent / f64::from(size);
-        let slope = DVec2::new(f64::from(sun_dir.x), f64::from(sun_dir.z)) / f64::from(sun_dir.y);
-        // Only puffs whose projected shadow can land in [origin, origin + extent]
-        // need to be visited.
-        let max_up = (field.top_m - (-500.0)).max(0.0);
-        let shift = slope * max_up;
-        let query_min = origin + shift.min(DVec2::ZERO);
-        let query_max = origin + DVec2::splat(extent) + shift.max(DVec2::ZERO);
-        field.for_each_in_rect(query_min, query_max, |idx| {
-            let p = &field.puffs[idx];
-            let g = ground_m[idx];
-            let up = (p.center_m.y - g).max(0.0);
-            let hit = DVec2::new(p.center_m.x, p.center_m.z) - slope * up;
-            let c = (hit - origin) / texel;
-            let r = p.radius_m * 1.3 / texel;
-            let (i0, i1) = ((c.x - r).floor() as i64, (c.x + r).ceil() as i64);
-            let (j0, j1) = ((c.y - r).floor() as i64, (c.y + r).ceil() as i64);
-            if i1 < 0 || j1 < 0 || i0 >= n as i64 || j0 >= n as i64 {
-                return;
-            }
-            for j in j0.max(0)..=j1.min(n as i64 - 1) {
-                for i in i0.max(0)..=i1.min(n as i64 - 1) {
-                    let dx = (i as f64 + 0.5 - c.x) / r;
-                    let dz = (j as f64 + 0.5 - c.y) / r;
-                    let q = 1.0 - (dx * dx + dz * dz);
-                    if q > 0.0 {
-                        acc[j as usize * n + i as usize] += (q * 0.9) as f32;
-                    }
-                }
-            }
-        });
-        for _ in 0..2 {
-            acc = box_blur(&acc, n);
-        }
-    }
-    acc.iter()
-        .map(|&a| ((1.0 - 0.6 * strength * a.clamp(0.0, 1.0)) * 255.0).round() as u8)
-        .collect()
-}
-
-fn box_blur(src: &[f32], n: usize) -> Vec<f32> {
-    let mut out = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let mut s = 0.0;
-            let mut w = 0.0;
-            for dj in -1i64..=1 {
-                for di in -1i64..=1 {
-                    let (x, z) = (i as i64 + di, j as i64 + dj);
-                    if (0..n as i64).contains(&x) && (0..n as i64).contains(&z) {
-                        s += src[z as usize * n + x as usize];
-                        w += 1.0;
-                    }
-                }
-            }
-            out[j * n + i] = s / w;
-        }
-    }
-    out
-}
-
 /// Puffs drawn per cluster on `tier`.
 fn puff_limit(tier: QualityTier) -> u8 {
     match tier {
@@ -420,7 +388,7 @@ fn max_distance_m(tier: QualityTier) -> f32 {
 /// GPU cloud layer for one map.
 #[derive(Debug)]
 pub struct CloudLayer {
-    field: Arc<CloudField>,
+    field: CloudField,
     ground_linear: [f32; 3],
     program: Program,
     atmo: AtmosphereUniforms,
@@ -432,15 +400,18 @@ pub struct CloudLayer {
     vbo: Buffer,
     vao: VertexArray,
     atlas: Texture2d,
-    /// Sunlight on the ground (Medium and High), and its window's side.
+    /// Medium: the map of clouds that casts their shadows.
+    cover: Option<Texture2d>,
+    /// High: sunlight on the ground past the mountains.
     sun_map: Option<SunMap>,
-    shadow_extent_m: f64,
-    /// Corner of the window where it does not follow the camera.
-    fixed_origin_m: Option<DVec2>,
-    order: Vec<(f32, u32)>,
+    /// Its north-west corner.
+    sun_map_origin_m: DVec2,
+    /// Distance, puff, and its centre from the camera.
+    order: Vec<(f32, u32, Vec3)>,
     verts: Vec<u8>,
     /// High tier: ray-marched clouds.
     volume: Option<CloudVolume>,
+    sheets: HighClouds,
 }
 
 impl CloudLayer {
@@ -454,19 +425,6 @@ impl CloudLayer {
             terrain.max_m(),
             &CloudSettings::default(),
         );
-        let base = terrain.desc.base_level_m;
-        let ground_m: Vec<f64> = field
-            .puffs
-            .iter()
-            .map(|p| {
-                if terrain.contains(p.center_m.x, p.center_m.z) {
-                    terrain.height_at(p.center_m.x, p.center_m.z)
-                } else {
-                    base
-                }
-            })
-            .collect();
-
         let program = gl.create_program(&ProgramDesc {
             label: "clouds",
             vertex: CLOUD_VERT,
@@ -514,15 +472,22 @@ impl CloudLayer {
             anisotropy: 1.0,
             data: Some(&atlas_bytes),
         })?;
-        let volume = if tier == QualityTier::High {
-            let margin = CloudSettings::default().margin_m;
-            let v = CloudVolume::new(
-                gl,
-                &field,
-                origin_m - DVec2::splat(margin),
-                extent_m + 2.0 * margin,
-            )?;
-            Some(v)
+        let volume = match tier {
+            QualityTier::High => Some(CloudVolume::new(gl, &field)?),
+            _ => None,
+        };
+        let cover = if tier == QualityTier::Medium {
+            let (origin, side) = field.tile_m();
+            let texels = CloudTops::new(&field, origin, side, COVER_SIZE).cover_texels();
+            Some(gl.create_texture_2d(&TextureDesc {
+                width: COVER_SIZE as u32,
+                height: COVER_SIZE as u32,
+                format: TextureFormat::R8,
+                filter: Filter::Linear,
+                wrap: Wrap::Repeat,
+                anisotropy: 1.0,
+                data: Some(&texels),
+            })?)
         } else {
             None
         };
@@ -536,36 +501,14 @@ impl CloudLayer {
             field.base_m,
             field.top_m
         );
-        let field = Arc::new(field);
-        let (fixed_origin_m, shadow_extent_m, size, bake): (_, _, _, Bake) = match &volume {
-            Some(v) => {
-                let (hf, tops) = (terrain.heightfield.clone(), v.tops());
-                let base_m = field.base_m;
-                (
-                    // The sun map stays on the terrain core. Its texels are
-                    // centred on the height samples, so its rect reaches half
-                    // a sample beyond them on every side.
-                    Some(hf.origin_m() - DVec2::splat(hf.spacing_m() * 0.5)),
-                    hf.extent_m() + hf.spacing_m(),
-                    hf.size(),
-                    Arc::new(move |sun, _| bake_sun_map(&hf, sun, &tops, base_m)),
-                )
-            }
-            None => {
-                let extent = extent_m.min(SHADOW_MAX_EXTENT_M);
-                let field = field.clone();
-                (
-                    (extent_m <= SHADOW_MAX_EXTENT_M + 1.0).then_some(origin_m),
-                    extent,
-                    SHADOW_SIZE,
-                    Arc::new(move |sun, origin| {
-                        bake_shadow(&field, &ground_m, sun, origin, extent, SHADOW_SIZE)
-                    }),
-                )
-            }
-        };
-        let sun_map =
-            (tier != QualityTier::Potato).then(|| SunMap::new(size, shadow_extent_m, bake));
+        // Its texels are centred on the height samples.
+        let sun_map = (tier == QualityTier::High).then(|| {
+            let hf = terrain.heightfield.clone();
+            let (size, extent) = (hf.size(), hf.extent_m() + hf.spacing_m());
+            SunMap::new(size, extent, Arc::new(move |sun, _| bake_sun_map(&hf, sun)))
+        });
+        let hf = &terrain.heightfield;
+        let sun_map_origin_m = hf.origin_m() - DVec2::splat(hf.spacing_m() * 0.5);
         Ok(Self {
             ground_linear: Srgb8::new(dp[0], dp[1], dp[2]).to_linear(),
             atmo: AtmosphereUniforms::new(&program),
@@ -578,9 +521,10 @@ impl CloudLayer {
             vbo,
             vao,
             atlas,
+            cover,
             sun_map,
-            shadow_extent_m,
-            fixed_origin_m,
+            sun_map_origin_m,
+            sheets: HighClouds::new(gl, tier, field.top_m)?,
             order: Vec::with_capacity(visible_cap),
             verts: Vec::with_capacity(visible_cap * 6 * STRIDE),
             volume,
@@ -588,35 +532,76 @@ impl CloudLayer {
         })
     }
 
-    /// The generated field.
-    pub fn field(&self) -> &CloudField {
-        &self.field
-    }
-
-    /// Keeps the map of sunlight on the ground up to date with the sun and
-    /// the camera (Medium and High only). `wait` finishes background work
-    /// first, for repeatable images.
+    /// Keeps the map of sunlight past the mountains up to date with the sun
+    /// (High only). `wait` finishes background work first, for repeatable
+    /// images.
     pub fn prepare(&mut self, gl: &Gl, scene: &Scene, wait: bool) -> Result<(), GlError> {
         let Some(map) = &mut self.sun_map else {
             return Ok(());
         };
-        let origin = self.fixed_origin_m.unwrap_or_else(|| {
-            let cam = DVec2::new(scene.camera_pos_m.x, scene.camera_pos_m.z);
-            (cam / SHADOW_SNAP_M).round() * SHADOW_SNAP_M - DVec2::splat(self.shadow_extent_m * 0.5)
-        });
-        map.update(gl, Vec3::from_array(scene.view.sun_dir), origin, wait)
+        let sun = Vec3::from_array(scene.view.sun_dir);
+        map.update(gl, sun, self.sun_map_origin_m, wait)
     }
 
-    /// The map of sunlight on the ground and its world rect (see
-    /// [`SunMap::current`]). On High it also holds mountain shadows and
-    /// covers the terrain core, one texel per height sample.
-    pub fn shadow(&self) -> Option<(&Texture2d, [f32; 4])> {
-        self.sun_map.as_ref().and_then(SunMap::current)
+    /// What dims the sun on the ground in `scene`: nothing on Potato.
+    pub fn shade(&self, scene: &Scene) -> Option<GroundShade<'_>> {
+        let (clouds, mountains, strength) = match (&self.volume, &self.sun_map) {
+            (Some(v), Some(map)) => (v.tops(), Some(map.current()?), 0.72),
+            _ => (self.cover.as_ref()?, None, 0.60),
+        };
+        let (origin, side) = self.field.tile_m();
+        // Whole copies of the field make no difference; near the world's
+        // origin single precision is at its best.
+        let drift = scene.clouds.drift_m;
+        let corner = origin + drift - (drift / side).round() * side;
+        let [sx, sy, sz] = scene.view.sun_dir;
+        // Lower suns cast no cloud shadows (`low_sun_fade`).
+        let up = sy.max(0.05);
+        Some(GroundShade {
+            clouds,
+            rect: [
+                corner.x as f32,
+                corner.y as f32,
+                (1.0 / side) as f32,
+                strength * low_sun_fade(sy),
+            ],
+            ray: [
+                sx / up,
+                sz / up,
+                (self.field.base_m + SHADOW_HEIGHT_M) as f32,
+            ],
+            mountains,
+        })
     }
 
-    /// Draws the clouds: a ray-marched volume on High, otherwise the visible
-    /// puffs back to front. Call after the sky.
+    /// Draws every cloud layer, the farthest from the camera's height first.
+    /// Call after the sky.
     pub fn draw(
+        &mut self,
+        gl: &Gl,
+        scene: &Scene,
+        view_proj: Mat4,
+        tier: QualityTier,
+    ) -> Result<(), GlError> {
+        let away = |height_m: f64| (height_m - scene.camera_pos_m.y).abs();
+        let low = away(0.5 * (self.field.base_m + self.field.top_m));
+        let mut sheets = [Sheet::Middle, Sheet::Cirrus].map(|s| (away(self.sheets.height_m(s)), s));
+        sheets.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, s) in sheets.iter().filter(|(d, _)| *d >= low) {
+            self.sheets
+                .draw(gl, scene, view_proj, self.ground_linear, *s)?;
+        }
+        self.draw_low(gl, scene, view_proj, tier)?;
+        for (_, s) in sheets.iter().filter(|(d, _)| *d < low) {
+            self.sheets
+                .draw(gl, scene, view_proj, self.ground_linear, *s)?;
+        }
+        Ok(())
+    }
+
+    /// The cumulus: a ray-marched volume on High, otherwise the visible puffs
+    /// back to front.
+    fn draw_low(
         &mut self,
         gl: &Gl,
         scene: &Scene,
@@ -632,7 +617,9 @@ impl CloudLayer {
                 [self.field.base_m as f32, self.field.top_m as f32],
             );
         }
-        let cam = scene.camera_pos_m;
+        // The camera in the frame of the drifting field.
+        let drift = scene.clouds.drift_m;
+        let cam = scene.camera_pos_m - DVec3::new(drift.x, 0.0, drift.y);
         let right = Vec3::from_array(scene.view.camera.right);
         let up = Vec3::from_array(scene.view.camera.up);
         let fwd = Vec3::from_array(scene.view.camera.forward);
@@ -644,18 +631,18 @@ impl CloudLayer {
         let reach = DVec2::splat(f64::from(max_d) + 1500.0);
         let field = &self.field;
         let order = &mut self.order;
-        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i| {
+        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i, shift| {
             let p = &field.puffs[i];
             if p.rank >= limit {
                 return;
             }
-            let rel = (p.center_m - cam).as_vec3();
+            let rel = (p.center_m + DVec3::new(shift.x, 0.0, shift.y) - cam).as_vec3();
             let r = p.radius_m as f32;
             let d = rel.length();
             if d > max_d + r || rel.dot(fwd) < -r {
                 return;
             }
-            order.push((d, i as u32));
+            order.push((d, i as u32, rel));
         });
         if self.order.is_empty() {
             return Ok(());
@@ -663,7 +650,7 @@ impl CloudLayer {
         self.order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
         self.verts.clear();
-        for &(d, i) in &self.order {
+        for &(d, i, rel) in &self.order {
             let p = &self.field.puffs[i as usize];
             let r = p.radius_m as f32;
             // Fade out when the camera flies into a puff, and towards the
@@ -673,7 +660,6 @@ impl CloudLayer {
             if fade <= 0.0 {
                 continue;
             }
-            let rel = (p.center_m - cam).as_vec3();
             let params = [
                 (p.tile % 2) * 255,
                 (p.tile / 2) * 255,
@@ -792,43 +778,12 @@ mod tests {
     }
 
     #[test]
-    fn shadow_falls_down_sun_and_is_clear_without_sun() {
-        let field = CloudField {
-            puffs: vec![Puff {
-                center_m: DVec3::new(0.0, 5000.0, 0.0),
-                radius_m: 800.0,
-                tile: 0,
-                rank: 0,
-            }],
-            base_m: 4800.0,
-            top_m: 5900.0,
-            grid_origin: DVec2::ZERO,
-            grid_cell_m: 6500.0,
-            grid_cells: 0,
-            cell_ranges: Vec::new(),
-        };
-        let ground = [1000.0];
-        let origin = DVec2::splat(-20_000.0);
-        // Sun 45 degrees up in the +X direction: the shadow lands 4 km to -X.
-        let sun = Vec3::new(1.0, 1.0, 0.0).normalize();
-        let map = bake_shadow(&field, &ground, sun, origin, 40_000.0, 400);
-        let at = |x: f64, z: f64| {
-            let i = ((x + 20_000.0) / 100.0) as usize;
-            let j = ((z + 20_000.0) / 100.0) as usize;
-            map[j * 400 + i]
-        };
-        assert!(at(-4000.0, 0.0) < 200, "{}", at(-4000.0, 0.0));
-        assert_eq!(at(4000.0, 0.0), 255);
-        assert_eq!(at(0.0, 10_000.0), 255);
-        let night = bake_shadow(
-            &field,
-            &ground,
-            Vec3::new(0.0, -1.0, 0.0),
-            origin,
-            40_000.0,
-            400,
-        );
-        assert!(night.iter().all(|&v| v == 255));
+    fn wind_carries_the_clouds_along() {
+        let sky = SkyState::default();
+        let w = CloudWeather::new(&sky, 100.0);
+        assert_eq!(CloudWeather::new(&sky, 0.0).drift_m, DVec2::ZERO);
+        assert!((w.drift_m.length() - 100.0 * sky.wind.speed_mps).abs() < 1e-6);
+        assert!(w.drift_m.dot(w.wind_dir) > 0.0);
     }
 
     #[test]
@@ -841,27 +796,42 @@ mod tests {
         );
         let cam = DVec3::new(12_345.0, 3_000.0, -23_456.0);
         let max_d = max_distance_m(QualityTier::Potato);
-        let mut grid_hits = Vec::new();
-        let cam_xz = DVec2::new(cam.x, cam.z);
+        let (_, side) = field.tile_m();
         let reach = DVec2::splat(f64::from(max_d) + 1500.0);
-        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i| {
-            let p = &field.puffs[i];
-            if (p.center_m - cam).length() <= f64::from(max_d) + p.radius_m {
-                grid_hits.push(i);
+        // In the middle, over the seam between two copies, and far outside.
+        for cam in [
+            cam,
+            DVec3::new(-95_000.0, 3_000.0, 80_000.0),
+            cam + side * 3.0,
+        ] {
+            let cam = DVec3::new(cam.x, 3_000.0, cam.z);
+            let cam_xz = DVec2::new(cam.x, cam.z);
+            let near = |p: DVec3, r: f64| (p - cam).length() <= f64::from(max_d) + r;
+            let mut grid_hits = Vec::new();
+            field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |i, shift| {
+                let p = &field.puffs[i];
+                if near(p.center_m + DVec3::new(shift.x, 0.0, shift.y), p.radius_m) {
+                    grid_hits.push(i);
+                }
+            });
+            let mut brute = Vec::new();
+            for (i, p) in field.puffs.iter().enumerate() {
+                // The copy nearest to the camera; the reach is under half a side.
+                let to = DVec2::new(p.center_m.x, p.center_m.z) - cam_xz;
+                let to = to - (to / side).round() * side;
+                let at = DVec3::new(cam.x + to.x, p.center_m.y, cam.z + to.y);
+                if near(at, p.radius_m) {
+                    brute.push(i);
+                }
             }
-        });
-        let brute: Vec<usize> = field
-            .puffs
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| (p.center_m - cam).length() <= f64::from(max_d) + p.radius_m)
-            .map(|(i, _)| i)
-            .collect();
-        grid_hits.sort_unstable();
-        assert_eq!(grid_hits, brute);
+            grid_hits.sort_unstable();
+            assert!(!brute.is_empty());
+            assert_eq!(grid_hits, brute);
+        }
+        let cam_xz = DVec2::new(cam.x, cam.z);
         // Grid visits only a small fraction of the full 164 km field.
         let mut visited = 0usize;
-        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |_| visited += 1);
+        field.for_each_in_rect(cam_xz - reach, cam_xz + reach, |_, _| visited += 1);
         assert!(
             visited < field.puffs.len() / 3,
             "grid visited {visited} of {} puffs",

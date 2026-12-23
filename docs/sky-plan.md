@@ -4,7 +4,8 @@ The plan for the best sky Sortie can draw within its hardware rules: OpenGL 3.1 
 targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets the limits, `docs/art-bible.md`
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
-Status on 2026-12-22: S0 and S1 are built on `sky-overhaul`. Still open: timings on a quiet machine and on an integrated GPU.
+Status on 2026-12-23: S0, S1 and S2 are built. S3 is built on `sky-high-clouds`; its frame times, contact sheets and
+golden images are still to be done. Still open from before: timings on an integrated GPU.
 
 ## 1. The target
 
@@ -77,9 +78,9 @@ not from their code. A new note, `docs/reference-notes/sky.md`, records this.
 | Sky colour | table, or a per-frame fit to it if fetches prove slow | table | table |
 | Haze | RGB, colour per vertex if needed | RGB per pixel | RGB per pixel + shafts of light |
 | Cumulus | billboards | billboards, more puffs | ray-marched, half resolution + reprojection |
-| Middle layer | flat textured sheet | sheet with sun shading | ray-marched |
-| Cirrus | one texture fetch | two fetches, drifting | two fetches + halo and sun dogs |
-| Cloud shadows | overall dimming only | on terrain | on terrain, jets and cockpit |
+| Middle layer | flat textured sheet | sheet with sun shading | as Medium (D-465); ray-marched in S4 if it is missed |
+| Cirrus | one texture fetch, drifting | two fetches, drifting | two fetches + halo and sun dogs |
+| Cloud shadows | none yet (overall dimming in S4) | on terrain, from the cumulus | on terrain; jets and cockpit in S4 |
 | Night | bright stars, moon disc | all stars, moon phase | + Milky Way, moonlit clouds |
 
 **Cost limits for the whole plan, against the build before S1.** These are targets, not measurements.

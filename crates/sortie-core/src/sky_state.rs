@@ -45,6 +45,32 @@ pub enum StartTime {
     Noon,
 }
 
+/// Wind at the height of the low clouds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Wind {
+    /// Compass direction it blows from, in degrees.
+    pub from_deg: f64,
+    pub speed_mps: f64,
+}
+
+impl Default for Wind {
+    /// A light westerly.
+    fn default() -> Self {
+        Self {
+            from_deg: 265.0,
+            speed_mps: 9.0,
+        }
+    }
+}
+
+impl Wind {
+    /// Unit vector it blows towards: x east, z south, as in the world.
+    pub fn towards(&self) -> [f64; 2] {
+        let from = self.from_deg.to_radians();
+        [-from.sin(), from.cos()]
+    }
+}
+
 /// A day and its air.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SkyState {
@@ -53,10 +79,26 @@ pub struct SkyState {
     /// Amount of haze against what is usual for the map.
     #[serde(default = "usual_haze")]
     pub haze: f64,
+    #[serde(default)]
+    pub wind: Wind,
+    /// Share of the sky under cirrus, 0 to 1.
+    #[serde(default = "usual_cirrus")]
+    pub cirrus: f64,
+    /// Share of the sky under the middle layer (altocumulus), 0 to 1.
+    #[serde(default = "usual_middle")]
+    pub middle: f64,
 }
 
 fn usual_haze() -> f64 {
     1.0
+}
+
+fn usual_cirrus() -> f64 {
+    0.45
+}
+
+fn usual_middle() -> f64 {
+    0.25
 }
 
 impl Default for SkyState {
@@ -72,7 +114,10 @@ impl Default for SkyState {
                 elevation_deg: 30.0,
                 half: HalfDay::Morning,
             },
-            haze: 1.0,
+            haze: usual_haze(),
+            wind: Wind::default(),
+            cirrus: usual_cirrus(),
+            middle: usual_middle(),
         }
     }
 }
@@ -100,6 +145,15 @@ impl SkyState {
         }
         if !(0.1..=20.0).contains(&self.haze) {
             return Err("haze must be from 0.1 to 20");
+        }
+        if !(0.0..=60.0).contains(&self.wind.speed_mps) || !self.wind.from_deg.is_finite() {
+            return Err("wind must be from 0 to 60 m/s");
+        }
+        if ![self.cirrus, self.middle]
+            .iter()
+            .all(|c| (0.0..=1.0).contains(c))
+        {
+            return Err("cloud layers must cover from 0 to 1");
         }
         match self.time {
             StartTime::Clock { hour, minute } if hour > 23 || minute > 59 => Err("no such time"),
@@ -213,6 +267,21 @@ mod tests {
     }
 
     #[test]
+    fn wind_blows_away_from_where_it_comes_from() {
+        let towards = |from_deg| {
+            Wind {
+                from_deg,
+                speed_mps: 1.0,
+            }
+            .towards()
+            .map(|v| v.round())
+        };
+        // From the west: to the east. From the north: to the south.
+        assert_eq!(towards(270.0), [1.0, 0.0]);
+        assert_eq!(towards(0.0), [0.0, 1.0]);
+    }
+
+    #[test]
     fn noon_is_the_top_of_the_day() {
         let noon = SkyState {
             time: StartTime::Noon,
@@ -275,6 +344,15 @@ mod tests {
         };
         for bad in [
             SkyState { haze: 0.0, ..ok },
+            SkyState { cirrus: 1.1, ..ok },
+            SkyState { middle: -0.1, ..ok },
+            SkyState {
+                wind: Wind {
+                    speed_mps: 90.0,
+                    ..ok.wind
+                },
+                ..ok
+            },
             SkyState {
                 haze: f64::NAN,
                 ..ok

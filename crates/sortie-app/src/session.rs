@@ -16,6 +16,7 @@ use sortie_render::avionics::{
     SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
+use sortie_render::clouds::CloudWeather;
 use sortie_render::hud::{
     FUNNEL_POINTS, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMissileCue, HudMode,
     HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
@@ -104,6 +105,10 @@ pub struct FlightSession {
     eye_point_local: Vec3,
     time_s: f32,
     sky: SkyClock,
+    /// The day, for its wind and clouds.
+    day: SkyState,
+    /// Seconds the wind has blown. Unlike the sun it keeps to real time.
+    wind_s: f64,
     /// Haze against what is usual for the map.
     haze: f32,
     /// Seconds of the day since the flight began.
@@ -208,6 +213,8 @@ impl FlightSession {
             eye_point_local,
             time_s: 0.0,
             sky: SkyState::default().at(terrain.desc.location),
+            day: SkyState::default(),
+            wind_s: 0.0,
             haze: 1.0,
             sky_elapsed_s: 0.0,
             sun_rate: 1.0,
@@ -358,6 +365,8 @@ impl FlightSession {
     /// how fast the day then passes, 1 being real time.
     pub fn set_sky(&mut self, sky: &SkyState, terrain: &Terrain, sun_rate: f64) {
         self.sky = sky.at(terrain.desc.location);
+        self.day = *sky;
+        self.wind_s = 0.0;
         self.haze = sky.haze as f32;
         self.sky_elapsed_s = 0.0;
         self.sun_rate = sun_rate;
@@ -826,6 +835,7 @@ impl FlightSession {
         let pace = server.as_ref().map_or(1.0, |c| c.time_scale());
         self.time_s += clamped_dt as f32;
         self.sky_elapsed_s += clamped_dt * self.sun_rate;
+        self.wind_s += clamped_dt;
         self.accumulator_s = (self.accumulator_s + clamped_dt * pace).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
@@ -1117,6 +1127,7 @@ impl FlightSession {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = self.sun_dir();
         let palette = sky_palette(terrain, self.haze);
+        let clouds = CloudWeather::new(&self.day, self.wind_s);
 
         let blend = self.blend();
         let player = self.world.player();
@@ -1589,6 +1600,7 @@ impl FlightSession {
                 .effects
                 .build_effect_scene(&self.world, blend, sc.camera_pos_m);
             sc.ordnance = ordnance(sc.camera_pos_m);
+            sc.clouds = clouds;
             sc.hud = Some(hud);
             sc.time_s = self.time_s;
             return sc;
@@ -1638,6 +1650,7 @@ impl FlightSession {
                 effects,
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
+                clouds,
                 studio: None,
                 time_s: self.time_s,
             }
@@ -1660,6 +1673,7 @@ impl FlightSession {
                 effects,
                 ui_overlay: None,
                 ordnance: ordnance(pose.pos_m),
+                clouds,
                 studio: None,
                 time_s: self.time_s,
             }

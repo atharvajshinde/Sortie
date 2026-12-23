@@ -54,6 +54,10 @@ pub struct JetViewsArgs {
 pub struct SkyViewsArgs {
     pub render: RenderArgs,
     pub tier: QualityTier,
+    /// Draw only the views whose names contain one of these, without a sheet.
+    pub only: Vec<String>,
+    /// Cover of the cirrus and the middle layer, 0 to 1, if not the usual.
+    pub cover: Option<[f32; 2]>,
 }
 
 /// `golden` options.
@@ -164,10 +168,12 @@ Usage:
                                                    gear-half:nose-gear (a wrong name lists them all)
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
                                                    drift from the full one
-  sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high]
+  sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high] [--only <VIEW>]...
+                             [--cover <CIRRUS,MIDDLE>]
                                                    Contact sheet of the sky. Rows: sun at 60, 30,
                                                    10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
-                                                   and 15 km, each towards, across and away from it
+                                                   and 15 km, each towards, across and away from it.
+                                                   --only sun10-3000m-towards draws just that one
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
@@ -315,6 +321,8 @@ where
             let lapse = name == "sky-lapse";
             let (render, extra) = parse_render(&rest, "target/sky")?;
             let mut tier = QualityTier::High;
+            let mut only = Vec::new();
+            let mut cover = None;
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -323,10 +331,26 @@ where
                         tier = QualityTier::from_name(&v)
                             .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
                     }
+                    "--only" if !lapse => only.push(it.next().ok_or("--only needs a value")?),
+                    "--cover" if !lapse => {
+                        let v = it.next().ok_or("--cover needs a value")?;
+                        let parts: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                        cover = match parts[..] {
+                            [c, m] if (0.0..=1.0).contains(&c) && (0.0..=1.0).contains(&m) => {
+                                Some([c, m])
+                            }
+                            _ => return Err(format!("--cover expects two shares, got `{v}`")),
+                        };
+                    }
                     other => return Err(format!("unknown argument `{other}`")),
                 }
             }
-            let args = SkyViewsArgs { render, tier };
+            let args = SkyViewsArgs {
+                render,
+                tier,
+                only,
+                cover,
+            };
             Ok(if lapse {
                 Command::SkyLapse(args)
             } else {
@@ -636,6 +660,10 @@ mod tests {
         assert_eq!(s.render.out_dir, PathBuf::from("target/sky"));
         assert!(p(&["sky-views", "--tier", "ultra"]).is_err());
         assert!(matches!(p(&["sky-lapse"]), Ok(Command::SkyLapse(_))));
+        assert!(p(&["sky-views", "--only", "sun10"]).is_ok());
+        assert!(p(&["sky-lapse", "--only", "sun10"]).is_err());
+        assert!(p(&["sky-views", "--cover", "0.5,1"]).is_ok());
+        assert!(p(&["sky-views", "--cover", "0.5,2"]).is_err());
     }
 
     #[test]

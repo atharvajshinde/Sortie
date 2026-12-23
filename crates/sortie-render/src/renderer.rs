@@ -520,14 +520,14 @@ impl Renderer {
             if let Some(clouds) = &mut self.clouds {
                 clouds.prepare(&self.gl, scene, self.wait_for_sky)?;
             }
-            let cloud_shadow = self.clouds.as_ref().and_then(|c| c.shadow());
+            let shade = self.clouds.as_ref().and_then(|c| c.shade(scene));
             self.terrain_pass.draw_with_shadows(
                 &self.gl,
                 terrain_gpu,
                 scene,
                 view_proj,
                 &self.sky_cube,
-                cloud_shadow,
+                shade.as_ref(),
                 self.aircraft_shadow.as_ref().and_then(|s| s.frame()),
             )?;
             if let Some(scenery) = &mut self.scenery {
