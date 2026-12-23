@@ -1075,6 +1075,7 @@ impl AircraftPass {
         view_proj: Mat4,
         sky_cube: &CubeTarget,
         self_shadow: Option<(&DepthTarget, ShadowFrame)>,
+        sunlight: &dyn Fn(Vec3) -> f32,
     ) -> Result<(), GlError> {
         if instances.is_empty() {
             return Ok(());
@@ -1165,6 +1166,12 @@ impl AircraftPass {
             if !use_potato {
                 pbr.program
                     .set_f32(&pbr.u_shadow_on, if shadowed { 1.0 } else { 0.0 });
+            }
+            let share = sunlight(inst.position_rel_m);
+            if use_potato {
+                potato.atmo.shade(&potato.program, palette, share);
+            } else {
+                pbr.atmo.shade(&pbr.program, palette, share);
             }
 
             if let Some(rig) = &aircraft.rig {
@@ -1314,6 +1321,7 @@ impl AircraftPass {
     /// Adds the afterburner plumes. Call after the sky and clouds, which
     /// would paint over them because plumes write no depth, and after
     /// [`AircraftPass::draw_external`], which chose the LODs.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_plumes(
         &self,
         gl: &Gl,
@@ -1322,6 +1330,7 @@ impl AircraftPass {
         tier: QualityTier,
         view_proj: Mat4,
         time_s: f32,
+        seen: &dyn Fn(Vec3) -> f32,
     ) -> Result<(), GlError> {
         let hinged = aircraft.rig.is_some();
         let steps = match tier {
@@ -1333,6 +1342,10 @@ impl AircraftPass {
         for (i, inst) in of_model(instances, model) {
             let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
             if ab <= 0.02 {
+                continue;
+            }
+            let seen = seen(inst.position_rel_m);
+            if seen <= 0.02 {
                 continue;
             }
             let lod = inst
@@ -1354,7 +1367,7 @@ impl AircraftPass {
                 started = true;
             }
             let (radius_m, length_m) = plume_size_m(hinged, inst.anim.nozzle_open, ab);
-            self.plume_prog.set_f32(&self.plume_u_intensity, ab);
+            self.plume_prog.set_f32(&self.plume_u_intensity, ab * seen);
             self.plume_prog
                 .set_f32(&self.plume_u_length, length_m / radius_m);
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);

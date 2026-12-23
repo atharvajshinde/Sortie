@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use sortie_core::sky_state::Weather;
 use sortie_net::browse::{self, Browser, Found};
 use sortie_net::client::{Client, News, Phase};
 use sortie_net::fleet::Fleet;
@@ -53,6 +54,7 @@ pub struct OnlineSettings {
     pub map: String,
     /// File name of the sky to host, without its ending.
     pub sky: String,
+    pub weather: Weather,
     #[serde(with = "ModeDef")]
     pub mode: Mode,
     pub bots: u8,
@@ -67,6 +69,7 @@ impl Default for OnlineSettings {
             address: String::new(),
             map: "sierra".to_owned(),
             sky: "noon".to_owned(),
+            weather: Weather::default(),
             mode: Mode::FreeForAll,
             bots: 4,
             score: 10,
@@ -83,6 +86,16 @@ impl OnlineSettings {
         ("golden_hour", "Golden hour"),
         ("dusk", "Dusk"),
     ];
+    /// Low clouds offered, from the best weather to the worst.
+    pub fn weather_label(weather: Weather) -> &'static str {
+        match weather {
+            Weather::Clear => "Clear",
+            Weather::Scattered => "Scattered clouds",
+            Weather::Broken => "Broken clouds",
+            Weather::Overcast => "Overcast",
+            Weather::Storm => "Storm",
+        }
+    }
     /// Most AI pilots offered.
     pub const MAX_BOTS: u8 = 16;
     /// Kills to win that are offered.
@@ -246,6 +259,7 @@ impl Lobby {
         let map = MapInfo {
             theatre: s.map.clone(),
             sky: s.sky.clone(),
+            weather: s.weather,
             mode: s.mode,
             score_limit: s.score,
             seed: random_u64(),
@@ -594,6 +608,7 @@ mod tests {
         let mut map = MapInfo {
             theatre: "sierra".to_owned(),
             sky: "noon".to_owned(),
+            weather: Weather::default(),
             mode: Mode::FreeForAll,
             score_limit: 10,
             seed: 0,

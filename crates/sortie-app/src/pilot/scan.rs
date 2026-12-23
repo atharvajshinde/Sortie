@@ -6,7 +6,6 @@ use sortie_sim::aircraft::AircraftState;
 use sortie_sim::combat::CombatWorld;
 use sortie_sim::frames;
 use sortie_sim::missile::MissileTrack;
-use sortie_sim::sensors::has_terrain_los;
 use sortie_terrain::Terrain;
 
 use super::attention::{Flying, SEE_JET_M, Sight};
@@ -59,7 +58,7 @@ pub fn sight(
                 return None;
             }
             let to_it = rel / distance_m;
-            let clear = has_terrain_los(st.pos_ned_m, drawn.pos_ned_m, &ground);
+            let clear = world.clouds.let_see(st.pos_ned_m, drawn.pos_ned_m, &ground);
             aiming_gun |= clear
                 && hud_mode == HudMode::Gun
                 && distance_m < GUN_RANGE_M
@@ -85,7 +84,7 @@ pub fn sight(
                 id: m.id,
                 pos_m: frames::ned_to_render_pos(at),
                 vel_mps: frames::ned_to_render_vec(m.vel_ned_mps),
-                clear: has_terrain_los(st.pos_ned_m, at, &ground),
+                clear: world.clouds.let_see(st.pos_ned_m, at, &ground),
                 attacking: true,
                 locked: false,
             }

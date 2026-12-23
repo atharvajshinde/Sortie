@@ -32,6 +32,7 @@ use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUE
 use sortie_sim::airframe::Airframe;
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::bombs::predict_impact;
+use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
@@ -107,8 +108,8 @@ pub struct FlightSession {
     sky: SkyClock,
     /// The day, for its wind and clouds.
     day: SkyState,
-    /// Seconds the wind has blown. Unlike the sun it keeps to real time.
-    wind_s: f64,
+    /// Its low clouds at the start of a flight.
+    clouds: Clouds,
     /// Haze against what is usual for the map.
     haze: f32,
     /// Seconds of the day since the flight began.
@@ -214,7 +215,7 @@ impl FlightSession {
             time_s: 0.0,
             sky: SkyState::default().at(terrain.desc.location),
             day: SkyState::default(),
-            wind_s: 0.0,
+            clouds: Clouds::default(),
             haze: 1.0,
             sky_elapsed_s: 0.0,
             sun_rate: 1.0,
@@ -250,6 +251,7 @@ impl FlightSession {
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
         self.world.pavements.clone_from(&self.pavements);
+        self.world.clouds.clone_from(&self.clouds);
         if self.online {
             self.equip_online();
             return;
@@ -366,7 +368,8 @@ impl FlightSession {
     pub fn set_sky(&mut self, sky: &SkyState, terrain: &Terrain, sun_rate: f64) {
         self.sky = sky.at(terrain.desc.location);
         self.day = *sky;
-        self.wind_s = 0.0;
+        self.clouds = sortie_net::host::clouds(terrain, sky.weather, sky.wind);
+        self.world.clouds.clone_from(&self.clouds);
         self.haze = sky.haze as f32;
         self.sky_elapsed_s = 0.0;
         self.sun_rate = sun_rate;
@@ -835,7 +838,6 @@ impl FlightSession {
         let pace = server.as_ref().map_or(1.0, |c| c.time_scale());
         self.time_s += clamped_dt as f32;
         self.sky_elapsed_s += clamped_dt * self.sun_rate;
-        self.wind_s += clamped_dt;
         self.accumulator_s = (self.accumulator_s + clamped_dt * pace).min(0.1);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
@@ -1127,7 +1129,11 @@ impl FlightSession {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = self.sun_dir();
         let palette = sky_palette(terrain, self.haze);
-        let clouds = CloudWeather::new(&self.day, self.wind_s);
+        // Where the simulation has them, so what looks hidden is.
+        let clouds = CloudWeather {
+            drift_m: self.world.clouds.drift_m(),
+            ..CloudWeather::new(&self.day, 0.0)
+        };
 
         let blend = self.blend();
         let player = self.world.player();

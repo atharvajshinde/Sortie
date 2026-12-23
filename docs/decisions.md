@@ -960,3 +960,27 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-469: Cumulus billboards are wider than high** (2.0 on Potato, 1.7 on Medium) and sit closer to the base, so that the
   few puffs of a cluster close up into one flat-bottomed cloud instead of separate balls. First part of S4. No more
   puffs are drawn, but each covers more pixels; the cost is not measured yet.
+
+## Cumulus, weather and hiding in cloud (sky plan S4, 2026-12-23)
+
+- **D-470: Clouds hide from eyes and from heat seekers, not from radar.** Computer pilots' sight, their spotting of missiles,
+  AIM-9 seekers and the player's own padlock need a line with less than three optical depths of cloud on it. Radar, the
+  radar warning receiver and AIM-120s work through cloud, as they nearly do in reality. This settles the last-but-one
+  risk of the sky plan.
+- **D-471: One cloud layout for picture and simulation** (`sortie_core::clouds`). A seed for each weather decides where every puff
+  is. The renderer draws them; the simulation asks a 1024² map of tops made from the same puffs. Clouds drift with the
+  world's own wind clock, so server and players agree. `sortie-core` now uses `glam`, already in the workspace, because
+  positions are vectors. The simulation leaves out the fine noise at the edges, so within some tens of metres of an edge
+  picture and simulation may differ.
+- **D-472: Five weathers** (`Weather`): clear, scattered, broken, overcast and storm. Each sets low clouds, high clouds, haze,
+  wind and the light below the clouds together. A mission may name one with `weather`; the shipped missions name none
+  and stay scattered. `--weather` overrides it. Free flight has rows for time of day and clouds, hosting one for clouds.
+- **D-473: Network protocol 4.** The map message carries the weather in 3 bits, since everybody must be hidden by the same clouds.
+  Older versions are refused with the usual message.
+- **D-474: High marches clouds at half resolution without history.** Colour is joined at full size with a depth test against the
+  mean distance of the cloud. Reprojection was planned; without it nothing can smear behind a jet in a fast roll.
+- **D-475: On Potato and Medium a closed deck is a curved sheet**, one for the underside and one for the top, instead of tens of
+  thousands of billboards. High marches it like every other cloud.
+- **D-476: Inside a cloud, Potato and Medium draw veils** at a few distances that thicken with the cloud around the camera; High
+  gets the same from its march. Wisps pass the canopy on every tier. Jets and cockpit lose sunlight in the shadow of a
+  cloud. Particles, tracers, plumes and lights, which are drawn after the clouds, fade by the cloud in front of them.

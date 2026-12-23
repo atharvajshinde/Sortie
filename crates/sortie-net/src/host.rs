@@ -9,8 +9,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use sortie_core::sky_state::{Weather, Wind};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::SimError;
+use sortie_sim::clouds::Clouds;
 use sortie_sim::gear::Pavement;
 use sortie_terrain::{AirfieldDesc, Terrain, TerrainError};
 
@@ -83,6 +85,12 @@ pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
     terrain.desc.airfields.iter().map(hard).collect()
 }
 
+/// The low clouds over a map, for everybody who flies there in this weather.
+pub fn clouds(terrain: &Terrain, weather: Weather, wind: Wind) -> Clouds {
+    let (corner, side) = (terrain.origin_m(), terrain.extent_m());
+    Clouds::over(corner, side, terrain.max_m(), weather, wind)
+}
+
 /// Loads the world and opens the port.
 pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError> {
     let content = game_content(data, &options.map.theatre)?;
@@ -93,6 +101,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         what: format!("opening UDP port {}", options.port),
         source,
     })?;
+    let weather = options.map.weather;
     let middle = terrain.desc.free_flight;
     let config = ServerConfig {
         name: options.name.clone(),
@@ -103,6 +112,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         arena: (middle.x_m, middle.z_m),
         bytes_per_s: BYTES_PER_S,
         pavements: pavements(&terrain),
+        clouds: clouds(&terrain, weather, weather.wind()),
     };
     let ground = Box::new(move |x, z| terrain.height_at(x, z));
     Ok(Server::new(config, fleet, ground, socket))

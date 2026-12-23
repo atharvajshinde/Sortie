@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use glam::DVec3;
+use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
 use sortie_net::host::{HostOptions, Hosted, game_content};
 use sortie_net::protocol::{MapInfo, Mode};
@@ -33,6 +34,7 @@ fn two_players_meet_on_a_hosted_server() {
         map: MapInfo {
             theatre: "vale".to_owned(),
             sky: "noon".to_owned(),
+            weather: Weather::default(),
             mode: Mode::FreeForAll,
             score_limit: 0,
             seed: 1,

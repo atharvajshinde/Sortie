@@ -17,7 +17,8 @@ uniform float u_surface_texels; // surface texels per side (one per height sampl
 uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
-uniform sampler2D u_clouds; // r: how high the clouds reach, repeating
+uniform sampler2D u_clouds; // r: root of how high the clouds reach, repeating
+uniform float u_clouds_depth_m; // height that the map stores as 1
 uniform vec4 u_clouds_rect; // origin_x, origin_z, 1 / side_m, shadow strength
 uniform vec3 u_clouds_ray;  // x and z towards the sun per metre up, height that casts the shadow
 #ifdef RICH
@@ -571,7 +572,10 @@ void main() {
     float cs_up = max(u_clouds_ray.z - (v_rel_pos.y + u_camera_alt_m), 0.0);
     vec2 cs_at = v_world_xz + u_clouds_ray.xy * cs_up - u_clouds_rect.xy;
     float cs_top = texture(u_clouds, cs_at * u_clouds_rect.z).r;
-    key_occ *= 1.0 - u_clouds_rect.w * smoothstep(0.22, 0.60, cs_top);
+    cs_top *= cs_top * u_clouds_depth_m;
+    // Hardly anything comes through a towering cloud.
+    float cs_dark = mix(u_clouds_rect.w, min(1.3 * u_clouds_rect.w, 1.0), smoothstep(800.0, 2500.0, cs_top));
+    key_occ *= 1.0 - cs_dark * smoothstep(240.0, 660.0, cs_top);
 #ifdef RICH
     vec2 sm_uv = (v_world_xz - u_sun_map_rect.xy) * u_sun_map_rect.z;
     vec2 sm_d = abs(sm_uv - vec2(0.5));

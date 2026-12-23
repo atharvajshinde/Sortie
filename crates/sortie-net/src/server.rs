@@ -8,6 +8,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
+use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
@@ -48,6 +49,8 @@ pub struct ServerConfig {
     pub bytes_per_s: f64,
     /// Hard ground of the airfields.
     pub pavements: Vec<Pavement>,
+    /// What hides jets from the AI pilots and from heat seekers.
+    pub clouds: Clouds,
 }
 
 /// Ticks a command may arrive early.
@@ -210,6 +213,7 @@ impl<T: Transport> Server<T> {
         let mut world = CombatWorld::without_player(Arc::clone(fleet.get(0)), config.map.seed);
         world.wind = config.map.air();
         world.pavements = std::mem::take(&mut config.pavements);
+        world.clouds = std::mem::take(&mut config.clouds);
         let mut server = Self {
             world,
             fleet,

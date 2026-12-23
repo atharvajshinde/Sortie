@@ -155,7 +155,7 @@ impl Billows {
 
 /// The repeating detail texture, `size` square RGBA8: R cirrus fibres that
 /// run along u, G altocumulus cells, B soft patches.
-fn detail_tile(size: usize) -> Vec<u8> {
+pub(crate) fn detail_tile(size: usize) -> Vec<u8> {
     let bend = Octaves::new(2, 3, 2, 11);
     let fibres = Octaves::new(3, 16, 5, 21);
     let patches = Octaves::new(4, 5, 4, 31);
@@ -181,7 +181,7 @@ fn detail_tile(size: usize) -> Vec<u8> {
 }
 
 /// The disc as triangles: x and z in metres.
-fn disc() -> Vec<[f32; 2]> {
+pub(crate) fn disc() -> Vec<[f32; 2]> {
     let at = |r: f32, s: usize| {
         let (sin, cos) = ((s % SECTORS) as f32 / SECTORS as f32 * TAU as f32).sin_cos();
         [r * cos, r * sin]
@@ -272,6 +272,14 @@ impl Pattern {
     }
 }
 
+/// Heights of the middle sheet and the cirrus over lower clouds that reach
+/// `low_top_m`.
+fn heights_over(low_top_m: f64) -> [f64; 2] {
+    let middle_m = (low_top_m + 900.0).max(6_800.0);
+    // Thunderclouds end where the cirrus is, not below it.
+    [middle_m, (middle_m + 2_500.0).clamp(10_000.0, 13_500.0)]
+}
+
 /// How much of a sheet shows to a camera `rel_m` below or above it.
 fn presence(rel_m: f64) -> f32 {
     let t = (rel_m.abs() / HALF_DEPTH_M).min(1.0);
@@ -333,7 +341,6 @@ impl HighClouds {
             anisotropy: tier.terrain_anisotropy(),
             data: Some(&detail_tile(TILE_SIZE)),
         })?;
-        let middle_m = (low_top_m + 900.0).max(6_800.0);
         Ok(Self {
             middle: SheetProgram::new(gl, "middle-clouds", middle)?,
             cirrus: SheetProgram::new(gl, "cirrus", cirrus)?,
@@ -341,8 +348,13 @@ impl HighClouds {
             vao,
             _vbo: vbo,
             vertices: vertices.len(),
-            heights_m: [middle_m, (middle_m + 2_500.0).max(10_000.0)],
+            heights_m: heights_over(low_top_m),
         })
+    }
+
+    /// Lifts the sheets over low clouds that reach `low_top_m`.
+    pub fn lie_over(&mut self, low_top_m: f64) {
+        self.heights_m = heights_over(low_top_m);
     }
 
     /// Height of `sheet` above sea level in metres.

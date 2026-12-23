@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
-use sortie_core::sky_state::{DEFAULT_SKY, SkyState};
+use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_net::fleet::Fleet;
 use sortie_render::clouds::CloudWeather;
@@ -130,6 +130,8 @@ pub struct Game {
     data_dir: PathBuf,
     /// Sky from the command line, instead of the flight's own.
     sky: Option<String>,
+    /// The same for the low clouds.
+    weather: Option<Weather>,
     sun_rate: f64,
     /// Save settings, controls and the logbook. Off for fixed-length runs,
     /// so a screenshot never changes the player's files.
@@ -202,6 +204,7 @@ impl Game {
             config_dir,
             data_dir: data_dir.to_owned(),
             sky: opts.sky.clone(),
+            weather: opts.weather,
             sun_rate: opts.sun_rate,
             tier,
             hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
@@ -323,13 +326,23 @@ impl Game {
                 self.missions.get(i).map_or(DEFAULT_SKY, |m| &m.desc.sky)
             }
             (None, Launch::Online) => self.lobby.map().map_or(DEFAULT_SKY, |m| &m.sky),
-            (None, Launch::Free { .. }) => DEFAULT_SKY,
+            (None, Launch::Free { .. }) => &self.settings.free_sky,
+        };
+        let weather = match launch {
+            // Everybody has to be hidden by the same clouds.
+            Launch::Online => self.lobby.map().map(|m| m.weather),
+            _ if self.weather.is_some() => self.weather,
+            Launch::Mission(i) | Launch::Campaign(i) => {
+                self.missions.get(i).and_then(|m| m.desc.weather)
+            }
+            Launch::Free { .. } => Some(self.settings.free_weather),
         };
         let sky = SkyState::load(&self.data_dir, sky).or_else(|e| {
             // Another player's server may use a sky this copy lacks.
             tracing::warn!("sky `{sky}`: {e}");
             SkyState::load(&self.data_dir, DEFAULT_SKY)
         })?;
+        let sky = weather.map_or(sky, |w| sky.in_weather(w));
         session.set_sky(&sky, terrain, self.sun_rate);
         let recorder = match launch {
             Launch::Mission(i) | Launch::Campaign(i) => {
@@ -406,6 +419,7 @@ impl Game {
             DVec3::new(a.center_x_m, a.elevation_m, a.center_z_m)
         });
         let sky = SkyState::load(&self.data_dir, self.sky.as_deref().unwrap_or(SHOW_SKY))?;
+        let sky = self.weather.map_or(sky, |w| sky.in_weather(w));
         let sun = sky.at(terrain.desc.location).sun(0.0);
         self.airshow = Some(Airshow {
             show: Show::new(centre, frozen),

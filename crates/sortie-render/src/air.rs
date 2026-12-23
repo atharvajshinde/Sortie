@@ -87,6 +87,24 @@ impl Default for AirLight {
     }
 }
 
+impl AirLight {
+    /// The light where only `sunlight` of the sun gets past the clouds. The
+    /// blue from the sky goes with it; the cloud's own grey takes its place.
+    pub fn under_cloud(&self, sunlight: f32) -> Self {
+        let lost = 1.0 - sunlight.clamp(0.0, 1.0);
+        let grey = luminance(self.sky_ambient);
+        let from_cloud = 0.10 * lost * luminance(self.sun);
+        Self {
+            sun: self.sun.map(|c| c * (1.0 - lost)),
+            sky_ambient: self
+                .sky_ambient
+                .map(|c| (c + (grey - c) * 0.7 * lost) * (1.0 - 0.35 * lost) + from_cloud),
+            ground_ambient: self.ground_ambient.map(|c| c * (1.0 - 0.6 * lost)),
+            ..*self
+        }
+    }
+}
+
 fn luminance(c: Rgb) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -475,6 +493,22 @@ fn encode_slice(slice: &[SkyTexel], exposure: f32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cloud_takes_the_sun_and_the_blue() {
+        let day = AirLight {
+            sun: [1.0, 0.95, 0.9],
+            sky_ambient: [0.1, 0.2, 0.4],
+            ground_ambient: [0.1; 3],
+            ..AirLight::default()
+        };
+        assert_eq!(day.under_cloud(1.0), day);
+        let dull = day.under_cloud(0.1);
+        assert!(dull.sun[0] < 0.11);
+        let blueness = |c: Rgb| c[2] / c[0];
+        assert!(blueness(dull.sky_ambient) < 0.6 * blueness(day.sky_ambient));
+        assert!(luminance(dull.sky_ambient) > 0.5 * luminance(day.sky_ambient));
+    }
 
     #[test]
     fn half_floats_round_trip() {

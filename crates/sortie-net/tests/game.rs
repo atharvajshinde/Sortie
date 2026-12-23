@@ -7,7 +7,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
+use sortie_core::sky_state::Weather;
 use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
 use sortie_net::fleet::{Fleet, JETS};
@@ -17,6 +18,7 @@ use sortie_net::server::{Server, ServerConfig};
 use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftState, ControlInputs};
+use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::wind::WindLevel;
 
@@ -36,6 +38,7 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
         map: MapInfo {
             theatre: "sierra".to_owned(),
             sky: "noon".to_owned(),
+            weather: Weather::default(),
             mode,
             score_limit: 0,
             seed: 9,
@@ -47,6 +50,7 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
         pavements: Vec::new(),
+        clouds: Default::default(),
     }
 }
 
@@ -312,6 +316,32 @@ fn other_files_are_refused_and_so_is_one_player_too_many() {
         .filter(|s| *s.client.phase() == Phase::Ended(Refusal::Full))
         .count();
     assert_eq!((g.server.players(), full), (2, 1));
+}
+
+#[test]
+fn everybody_is_hidden_by_the_same_clouds() {
+    let sky = || {
+        let w = Weather::Storm;
+        Clouds::over(DVec2::splat(-20_000.0), 40_000.0, 1_000.0, w, w.wind())
+    };
+    let mut set = config(Mode::FreeForAll, 0);
+    set.map.weather = Weather::Storm;
+    set.clouds = sky();
+    let mut game = Game::new(set, &[LinkProfile::LAN]);
+    // The server has been up for a while before the second player joins.
+    game.run(20.0, |_, _, _| Default::default());
+    game.join(LinkProfile::LAN, 77);
+    for seat in &mut game.seats {
+        seat.world.clouds = sky();
+    }
+    game.run(5.0, |_, _, _| Default::default());
+    let there = game.server.world().clouds.drift_m();
+    assert!(there.length() > 400.0, "{there}");
+    for seat in &game.seats {
+        let here = seat.world.clouds.drift_m();
+        // A client is a few ticks ahead; the wind moves 18 m a second.
+        assert!((here - there).length() < 6.0, "{here} {there}");
+    }
 }
 
 #[test]

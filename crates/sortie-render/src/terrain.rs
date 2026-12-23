@@ -510,6 +510,7 @@ struct TerrainProgram {
     u_clouds: Uniform,
     u_clouds_rect: Uniform,
     u_clouds_ray: Uniform,
+    u_clouds_depth_m: Uniform,
     u_sun_map: Uniform,
     u_sun_map_rect: Uniform,
     u_core_macro: Uniform,
@@ -585,6 +586,7 @@ impl TerrainProgram {
             u_clouds: program.uniform("u_clouds"),
             u_clouds_rect: program.uniform("u_clouds_rect"),
             u_clouds_ray: program.uniform("u_clouds_ray"),
+            u_clouds_depth_m: program.uniform("u_clouds_depth_m"),
             u_sun_map: program.uniform("u_sun_map"),
             u_sun_map_rect: program.uniform("u_sun_map_rect"),
             u_core_macro: program.uniform("u_core_macro"),
@@ -867,6 +869,7 @@ fn bind_common_uniforms(
         p.set_i32(&tp.u_clouds, 4);
         p.set_vec4(&tp.u_clouds_rect, shade.rect);
         p.set_vec3(&tp.u_clouds_ray, shade.ray);
+        p.set_f32(&tp.u_clouds_depth_m, shade.depth_m);
         if let Some((tex, rect)) = shade.mountains {
             tex.bind(8)?;
             p.set_i32(&tp.u_sun_map, 8);

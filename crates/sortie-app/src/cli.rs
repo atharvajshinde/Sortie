@@ -1,5 +1,6 @@
 //! Command-line options.
 
+use sortie_core::sky_state::Weather;
 use std::path::PathBuf;
 
 use sdl2::keyboard::Keycode;
@@ -43,6 +44,8 @@ pub struct Options {
     pub sun: Option<[f32; 2]>,
     /// Sky to fly under, by file name in `data/sky/`, instead of the mission's.
     pub sky: Option<String>,
+    /// Low clouds to fly under instead of the mission's.
+    pub weather: Option<Weather>,
     /// How many times faster than real time the sun moves.
     pub sun_rate: f64,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
@@ -105,6 +108,7 @@ impl Default for Options {
             view: None,
             sun: None,
             sky: None,
+            weather: None,
             sun_rate: 1.0,
             camera: None,
             open_screen: None,
@@ -176,6 +180,7 @@ Options:
   --view <X,ALT,Z,HDG,PITCH>   Free-fly camera start pose in metres and degrees
   --sun <AZIMUTH,ELEVATION>    Sun position in degrees (default: the scene's own)
   --sky <NAME>                 Day and time: dawn, morning, noon, golden_hour, dusk (default: the mission's own)
+  --weather <NAME>             Low clouds: clear, scattered, broken, overcast, storm (default: the mission's own)
   --sun-rate <X>               Speed of the sun, 0 to 1000 times real time (default: 1)
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-menu                  Open the main menu on launch
@@ -359,6 +364,11 @@ where
                 opts.sun = Some(parsed);
             }
             "--sky" => opts.sky = Some(value("--sky")?),
+            "--weather" => {
+                let v = value("--weather")?;
+                let w = Weather::named(&v).ok_or_else(|| format!("no weather `{v}`"))?;
+                opts.weather = Some(w);
+            }
             "--aim" => {
                 let v = value("--aim")?;
                 let parsed = v
@@ -536,6 +546,9 @@ mod tests {
         let o = run(&["--sky", "dusk", "--sun-rate", "60"]).expect("valid");
         assert_eq!((o.sky.as_deref(), o.sun_rate), (Some("dusk"), 60.0));
         assert_eq!(run(&[]).expect("valid").sun_rate, 1.0);
+        let o = run(&["--weather", "storm"]).expect("valid");
+        assert_eq!(o.weather, Some(Weather::Storm));
+        assert!(run(&["--weather", "hail"]).is_err());
         for bad in ["-1", "fast", "NaN", "5000"] {
             assert!(run(&["--sun-rate", bad]).is_err(), "{bad}");
         }

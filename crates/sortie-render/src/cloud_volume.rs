@@ -1,19 +1,19 @@
-//! High-tier volumetric clouds, the map of cloud tops, and mountain shadows.
+//! High-tier volumetric clouds and mountain shadows.
 //!
-//! The shape comes from the same [`CloudField`] the puff billboards use, so
-//! every tier has its clouds in the same places. It is flattened into a map
-//! of cloud-top heights that the shader ray-marches together with a tiling
-//! noise volume.
+//! The shape comes from the same map of cloud tops that tells the simulation
+//! what a cloud hides. The shader marches rays through it together with a
+//! tiling noise volume, at half the resolution of the picture. No earlier
+//! frame is used, so nothing can smear behind a jet or in a fast roll.
 
 use glam::{DVec2, Mat4, Vec3};
+use sortie_core::clouds::{CloudField, CloudMap};
 use sortie_gl::{
-    BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, Texture2d,
-    Texture3d, TextureDesc, TextureFormat, Uniform, VertexArray, Wrap,
+    BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, RenderTarget,
+    Texture2d, Texture3d, TextureDesc, TextureFormat, Uniform, VertexArray, Viewport, Wrap,
 };
 use sortie_terrain::Heightfield;
 
 use crate::atmosphere::AtmosphereUniforms;
-use crate::clouds::CloudField;
 use crate::scene::Scene;
 use crate::shaders;
 
@@ -23,6 +23,8 @@ const FRAG: &str = concat!(
     include_str!("../../../data/shaders/cloud_volume.frag"),
 );
 
+const JOIN_FRAG: &str = include_str!("../../../data/shaders/cloud_join.frag");
+
 /// Side of the cloud-top map in texels (about 94 m each over Sierra).
 const TOPS_SIZE: usize = 2048;
 /// Side of the noise volume in texels.
@@ -30,106 +32,74 @@ const NOISE_SIZE: usize = 96;
 /// Distance the skip channel stores as 1; the shader has the same constant.
 const SKIP_MAX_M: f32 = 4000.0;
 
-/// Cloud tops over a square region that repeats beyond its edges.
-#[derive(Debug, Clone)]
-pub struct CloudTops {
-    /// Top height over the layer depth, `0..=1`, row by row.
-    values: Vec<f32>,
-    size: usize,
-    extent_m: f64,
+/// Cloud tops as bytes, over the depth of the layer. The root keeps low clouds
+/// fine under a tall storm; the shaders square it.
+pub(crate) fn encode_tops(map: &CloudMap) -> impl Iterator<Item = u8> + '_ {
+    let depth = (map.top_m - map.base_m) as f32;
+    map.tops_m
+        .iter()
+        .map(move |t| ((t / depth).clamp(0.0, 1.0).sqrt() * 255.0).round() as u8)
 }
 
-impl CloudTops {
-    /// Flattens `field` over the square at `origin_m` with side `extent_m`.
-    pub fn new(field: &CloudField, origin_m: DVec2, extent_m: f64, size: usize) -> Self {
-        let mut values = vec![0.0f32; size * size];
-        let texel = extent_m / size as f64;
-        let depth = field.top_m - field.base_m;
-        let wrap = |k: i64| k.rem_euclid(size as i64) as usize;
-        for p in &field.puffs {
-            // Wider than the billboard: the noise eats the rim.
-            let r = p.radius_m * 1.7;
-            let c = (DVec2::new(p.center_m.x, p.center_m.z) - origin_m) / texel;
-            let rt = r / texel;
-            for j in (c.y - rt).floor() as i64..=(c.y + rt).ceil() as i64 {
-                for i in (c.x - rt).floor() as i64..=(c.x + rt).ceil() as i64 {
-                    let d = DVec2::new(i as f64 + 0.5, j as f64 + 0.5).distance(c) * texel;
-                    if d >= r {
-                        continue;
-                    }
-                    let rim = 1.0 - (d / r).powi(2);
-                    let top = (p.center_m.y - field.base_m + p.radius_m * 0.9) / depth;
-                    // Overlapping puffs add up softly, so a cluster is one
-                    // mound with the tallest part where they crowd.
-                    let v = (top * 0.72 * rim.powf(0.8)).min(0.95) as f32;
-                    let cell = &mut values[wrap(j) * size + wrap(i)];
-                    *cell = cell.max(v) + 0.22 * cell.min(v) * (1.0 - cell.max(v));
-                }
-            }
-        }
-        Self {
-            values,
-            size,
-            extent_m,
-        }
-    }
-
-    /// Texels for the shader: R the top, G the horizontal distance to the
-    /// nearest cloud over [`SKIP_MAX_M`], rounded down so a ray never
-    /// jumps past an edge.
-    fn texels(&self) -> Vec<u8> {
-        let n = self.size;
-        let texel = (self.extent_m / n as f64) as f32;
-        let mut dist: Vec<f32> = self
-            .values
-            .iter()
-            .map(|&v| if v > 0.0 { 0.0 } else { f32::MAX })
-            .collect();
-        // Two-pass chamfer distance transform. The 0.92 undoes its worst
-        // overestimate of the true distance.
-        let diagonal = std::f32::consts::SQRT_2;
-        let mut relax = |i: usize, j: usize, ahead: bool| {
-            let (left, right) = ((i + n - 1) % n, (i + 1) % n);
-            let (side, row) = if ahead {
-                (right, (j + 1) % n)
+/// Texels for the shader: R the top, G the horizontal distance to the nearest
+/// cloud over [`SKIP_MAX_M`], rounded down so a ray never jumps past an edge,
+/// B the anvils.
+fn texels(map: &CloudMap) -> Vec<u8> {
+    let n = map.size;
+    let texel = (map.tile_m().1 / n as f64) as f32;
+    let anvil = |i: usize| map.anvils.get(i).copied().unwrap_or(0.0);
+    let mut dist: Vec<f32> = map
+        .tops_m
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            if v > 0.0 || anvil(i) > 0.0 {
+                0.0
             } else {
-                (left, (j + n - 1) % n)
-            };
-            let near = dist[j * n + side].min(dist[row * n + i]) + 1.0;
-            let corner = dist[row * n + left].min(dist[row * n + right]) + diagonal;
-            let cell = &mut dist[j * n + i];
-            *cell = cell.min(near).min(corner);
-        };
-        // Twice, so that distances also cross the edge where it repeats.
-        for _ in 0..2 {
-            for j in 0..n {
-                for i in 0..n {
-                    relax(i, j, false);
-                }
+                f32::MAX
             }
-            for j in (0..n).rev() {
-                for i in (0..n).rev() {
-                    relax(i, j, true);
-                }
+        })
+        .collect();
+    // Two-pass chamfer distance transform. The 0.92 undoes its worst
+    // overestimate of the true distance.
+    let diagonal = std::f32::consts::SQRT_2;
+    let mut relax = |i: usize, j: usize, ahead: bool| {
+        let (left, right) = ((i + n - 1) % n, (i + 1) % n);
+        let (side, row) = if ahead {
+            (right, (j + 1) % n)
+        } else {
+            (left, (j + n - 1) % n)
+        };
+        let near = dist[j * n + side].min(dist[row * n + i]) + 1.0;
+        let corner = dist[row * n + left].min(dist[row * n + right]) + diagonal;
+        let cell = &mut dist[j * n + i];
+        *cell = cell.min(near).min(corner);
+    };
+    // Twice, so that distances also cross the edge where it repeats.
+    for _ in 0..2 {
+        for j in 0..n {
+            for i in 0..n {
+                relax(i, j, false);
             }
         }
-        self.values
-            .iter()
-            .zip(&dist)
-            .flat_map(|(&v, &d)| {
-                let far = (d * 0.92 * texel / SKIP_MAX_M).min(1.0);
-                [(v * 255.0).round() as u8, (far * 255.0) as u8, 0, 255]
-            })
-            .collect()
+        for j in (0..n).rev() {
+            for i in (0..n).rev() {
+                relax(i, j, true);
+            }
+        }
     }
-
-    /// The tops alone, one byte each.
-    pub fn cover_texels(&self) -> Vec<u8> {
-        self.values
-            .iter()
-            .map(|&v| (v * 255.0).round() as u8)
-            .collect()
-    }
+    encode_tops(map)
+        .enumerate()
+        .flat_map(|(i, top)| {
+            let far = (dist[i] * 0.92 * texel / SKIP_MAX_M).min(1.0);
+            [
+                top,
+                (far * 255.0) as u8,
+                (anvil(i) * 255.0).round() as u8,
+                255,
+            ]
+        })
+        .collect()
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
@@ -265,6 +235,13 @@ pub struct CloudVolume {
     map: (DVec2, f64),
     tops_tex: Texture2d,
     noise: Texture3d,
+    /// The clouds at half resolution: colour times cover, cover, and in the
+    /// depth how far they are.
+    half: Option<RenderTarget>,
+    join: Program,
+    u_join_clouds: Uniform,
+    u_join_depth: Uniform,
+    u_join_texel: Uniform,
     u_tan_half_fov: Uniform,
     u_cam_right: Uniform,
     u_cam_up: Uniform,
@@ -273,6 +250,7 @@ pub struct CloudVolume {
     u_cam_xz: Uniform,
     u_map: Uniform,
     u_layer_m: Uniform,
+    u_gloom: Uniform,
     u_tops: Uniform,
     u_noise: Uniform,
 }
@@ -287,24 +265,25 @@ impl CloudVolume {
             attributes: &[],
             fragment_output: "frag_color",
         })?;
-        let map = field.tile_m();
-        let bytes = CloudTops::new(field, map.0, map.1, TOPS_SIZE).texels();
-        let tops_tex = gl.create_texture_2d(&TextureDesc {
-            width: TOPS_SIZE as u32,
-            height: TOPS_SIZE as u32,
-            format: TextureFormat::Rgba8,
-            filter: Filter::Linear,
-            wrap: Wrap::Repeat,
-            anisotropy: 1.0,
-            data: Some(&bytes),
+        let join = gl.create_program(&ProgramDesc {
+            label: "cloud-join",
+            vertex: shaders::FULLSCREEN_VERT,
+            fragment: JOIN_FRAG,
+            attributes: &[],
+            fragment_output: "frag_color",
         })?;
         let noise = gl.create_texture_3d(NOISE_SIZE as u32, &noise_volume(NOISE_SIZE))?;
         Ok(Self {
             atmo: AtmosphereUniforms::new(&program),
             vao: gl.create_empty_vertex_array()?,
-            map,
-            tops_tex,
+            map: field.tile_m(),
+            tops_tex: tops_texture(gl, field)?,
             noise,
+            half: None,
+            u_join_clouds: join.uniform("u_clouds"),
+            u_join_depth: join.uniform("u_depth"),
+            u_join_texel: join.uniform("u_texel"),
+            join,
             u_tan_half_fov: program.uniform("u_tan_half_fov"),
             u_cam_right: program.uniform("u_cam_right"),
             u_cam_up: program.uniform("u_cam_up"),
@@ -313,10 +292,18 @@ impl CloudVolume {
             u_cam_xz: program.uniform("u_cam_xz"),
             u_map: program.uniform("u_map"),
             u_layer_m: program.uniform("u_layer_m"),
+            u_gloom: program.uniform("u_gloom"),
             u_tops: program.uniform("u_tops"),
             u_noise: program.uniform("u_noise"),
             program,
         })
+    }
+
+    /// Takes the clouds of another weather.
+    pub fn replace(&mut self, gl: &Gl, field: &CloudField) -> Result<(), GlError> {
+        self.map = field.tile_m();
+        self.tops_tex = tops_texture(gl, field)?;
+        Ok(())
     }
 
     /// The cloud-top map, for shadows.
@@ -324,15 +311,29 @@ impl CloudVolume {
         &self.tops_tex
     }
 
-    /// Draws the layer over the finished opaque scene and sky.
+    /// Draws the layer over the finished opaque scene and sky, a picture of
+    /// `size` pixels.
     pub fn draw(
-        &self,
+        &mut self,
         gl: &Gl,
         scene: &Scene,
         view_proj: Mat4,
         ground_linear: [f32; 3],
         layer_m: [f32; 2],
+        size: (u32, u32),
     ) -> Result<(), GlError> {
+        let (w, h) = (size.0.div_ceil(2), size.1.div_ceil(2));
+        let output = gl.current_target();
+        let fits = |t: &RenderTarget| (t.width(), t.height()) == (w, h);
+        let half = match self.half.take().filter(fits) {
+            Some(t) => t,
+            None => gl.create_render_target(w, h)?,
+        };
+        gl.bind_render_target(Some(&half));
+        gl.set_viewport(Viewport::full(w, h))?;
+        gl.clear_frame([0.0; 4]);
+        let half = &*self.half.insert(half);
+
         let p = &self.program;
         let view = &scene.view;
         p.bind();
@@ -349,74 +350,91 @@ impl CloudVolume {
         let (o, side) = self.map;
         p.set_vec3(&self.u_map, [o.x as f32, o.y as f32, side as f32]);
         p.set_vec2(&self.u_layer_m, layer_m);
+        p.set_f32(&self.u_gloom, scene.clouds.weather.light_below());
         self.tops_tex.bind(0)?;
         self.noise.bind(1)?;
         p.set_i32(&self.u_tops, 0);
         p.set_i32(&self.u_noise, 1);
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        gl.set_cull(CullMode::None);
+        gl.draw_triangles(&self.vao, 0, 3)?;
+
+        // The march knows nothing of terrain or jets, so the half-size
+        // picture holds no edges of theirs: the full-size depth test cuts
+        // the clouds cleanly.
+        gl.restore_target(output);
+        gl.set_viewport(Viewport::full(size.0, size.1))?;
+        let p = &self.join;
+        p.bind();
+        half.color().bind(0)?;
+        half.bind_depth(1)?;
+        p.set_i32(&self.u_join_clouds, 0);
+        p.set_i32(&self.u_join_depth, 1);
+        p.set_vec2(&self.u_join_texel, [1.0 / w as f32, 1.0 / h as f32]);
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::TestOnly);
-        gl.set_cull(CullMode::None);
         gl.draw_triangles(&self.vao, 0, 3)
     }
+}
+
+fn tops_texture(gl: &Gl, field: &CloudField) -> Result<Texture2d, GlError> {
+    gl.create_texture_2d(&TextureDesc {
+        width: TOPS_SIZE as u32,
+        height: TOPS_SIZE as u32,
+        format: TextureFormat::Rgba8,
+        filter: Filter::Linear,
+        wrap: Wrap::Repeat,
+        anisotropy: 1.0,
+        data: Some(&texels(&CloudMap::new(field, TOPS_SIZE))),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clouds::Puff;
-    use glam::DVec3;
-
-    fn one_puff() -> CloudField {
-        CloudField::ungridded(
-            vec![Puff {
-                center_m: DVec3::new(0.0, 5200.0, 0.0),
-                radius_m: 800.0,
-                tile: 0,
-                rank: 0,
-            }],
-            4800.0,
-            5900.0,
-        )
-    }
+    use sortie_core::clouds::CloudSettings;
+    use sortie_core::sky_state::Weather;
 
     #[test]
-    fn tops_peak_over_the_puff_and_vanish_away_from_it() {
-        let t = CloudTops::new(&one_puff(), DVec2::splat(-10_000.0), 20_000.0, 256);
-        let at = |x: f64| {
-            let i = ((x + 10_000.0) / 20_000.0 * 256.0).rem_euclid(256.0) as usize;
-            t.values[128 * 256 + i]
-        };
-        assert!(at(0.0) > 0.6);
-        // The skip distance is zero on the cloud and never too long.
-        let texels = t.texels();
-        let skip = |x: f64| {
-            let i = ((x + 10_000.0) / 20_000.0 * 256.0) as usize;
-            f64::from(texels[(128 * 256 + i) * 4 + 1]) / 255.0 * f64::from(SKIP_MAX_M)
-        };
-        assert_eq!(skip(0.0), 0.0);
-        assert!(
-            (1200.0..=1650.0).contains(&skip(3_000.0)),
-            "{}",
-            skip(3_000.0)
-        );
-        assert_eq!(at(3_000.0), 0.0);
-    }
-
-    #[test]
-    fn a_cloud_on_the_border_carries_on_at_the_other_side() {
-        let size = 256;
-        let middle = CloudTops::new(&one_puff(), DVec2::splat(-10_000.0), 20_000.0, size);
-        let border = CloudTops::new(&one_puff(), DVec2::ZERO, 20_000.0, size);
-        let (a, b) = (middle.texels(), border.texels());
-        // The same picture, half a side further on in both directions.
-        for (j, i) in [(128, 128), (128, 140), (120, 100), (3, 250), (0, 0)] {
-            let k = ((j + 128) % size) * size + (i + 128) % size;
-            let (want, got) = (&a[(j * size + i) * 4..][..2], &b[k * 4..][..2]);
-            assert!(
-                want.iter().zip(got).all(|(x, y)| x.abs_diff(*y) <= 1),
-                "{j} {i}"
-            );
+    fn a_ray_never_jumps_over_a_cloud() {
+        for w in [Weather::Scattered, Weather::Storm] {
+            let s = CloudSettings::of(w);
+            let field = CloudField::generate(DVec2::splat(-20_000.0), 40_000.0, 1_000.0, &s);
+            let n = 256;
+            let map = CloudMap::new(&field, n);
+            let bytes = texels(&map);
+            let cloudy: Vec<bool> = (0..n * n)
+                .map(|i| map.tops_m[i] > 0.0 || map.anvils.get(i).is_some_and(|a| *a > 0.0))
+                .collect();
+            let texel = map.tile_m().1 / n as f64;
+            for from in (0..n * n).step_by(97) {
+                let skip = f64::from(bytes[from * 4 + 1]) / 255.0 * f64::from(SKIP_MAX_M);
+                assert!(!cloudy[from] || skip == 0.0);
+                let (i, j) = ((from % n) as f64, (from / n) as f64);
+                let wrap = |d: f64| d - (d / n as f64).round() * n as f64;
+                let nearest = (0..n * n)
+                    .filter(|k| cloudy[*k])
+                    .map(|k| wrap((k % n) as f64 - i).hypot(wrap((k / n) as f64 - j)))
+                    .fold(f64::MAX, f64::min);
+                assert!(skip <= nearest * texel + 1.0, "{w:?}: {skip} m");
+            }
         }
+    }
+
+    /// The simulation reckons with a fixed share that the noise eats.
+    #[test]
+    fn the_noise_eats_as_much_as_the_simulation_thinks() {
+        let v = noise_volume(48);
+        let (mut broad, mut fine) = (0.0, 0.0);
+        for t in v.as_chunks::<4>().0 {
+            broad += f64::from(t[0]) / 255.0;
+            fine += f64::from(t[1]) / 255.0;
+        }
+        let n = (v.len() / 4) as f64;
+        // As in `density` of the shader, above the shreds at the base.
+        let eaten = 1.25 * (0.72 - (broad / n - 0.20 * (1.0 - fine / n)));
+        assert!((eaten - 0.34).abs() < 0.12, "{eaten}");
     }
 
     #[test]

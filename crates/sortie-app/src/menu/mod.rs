@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 
 use sdl2::keyboard::Keycode;
 use sortie_audio::{AudioEngine, MusicPlayer};
+use sortie_core::sky_state::Weather;
 use sortie_input::{InputConfig, InputSnapshot};
 use sortie_render::QualityTier;
 use sortie_render::ui_overlay::{Place, UiItem, UiPage};
@@ -140,6 +141,10 @@ enum Act {
     /// Type text into this row.
     Type(TextField),
     Host(HostField),
+    /// Change the time of day of free flight.
+    FreeSky,
+    /// Change the clouds of free flight.
+    FreeWeather,
     Bind(BindTarget),
     Calibrate(usize, Calibrate),
     DefaultControls,
@@ -161,6 +166,7 @@ pub enum TextField {
 enum HostField {
     Map,
     Sky,
+    Weather,
     Mode,
     Bots,
     Score,
@@ -779,6 +785,8 @@ impl Menu {
             }
             Act::Set(f) => step_field(d.settings, *f, step, wrap),
             Act::Host(f) => step_host(*f, step, d),
+            Act::FreeSky => step_sky(&mut d.settings.free_sky, step),
+            Act::FreeWeather => step_weather(&mut d.settings.free_weather, step),
             Act::Calibrate(axis, what) => {
                 let default = sortie_input::AxisAction::ALL[*axis].default_calibration();
                 if let Some(c) = calibration(d.config, *axis) {
@@ -803,12 +811,27 @@ impl Menu {
     }
 }
 
+/// Index of the choice `step` places from `now`, going round.
+fn next<T: PartialEq>(all: &[T], now: &T, step: i16) -> Option<usize> {
+    let i = all.iter().position(|a| a == now).unwrap_or(0) as i16;
+    (!all.is_empty()).then(|| (i + step).rem_euclid(all.len() as i16) as usize)
+}
+
+fn step_sky(sky: &mut String, step: i16) {
+    let ids = OnlineSettings::SKIES.map(|s| s.0);
+    if let Some(i) = next(&ids, &sky.as_str(), step) {
+        *sky = ids[i].to_owned();
+    }
+}
+
+fn step_weather(weather: &mut Weather, step: i16) {
+    if let Some(i) = next(&Weather::ALL, weather, step) {
+        *weather = Weather::ALL[i];
+    }
+}
+
 fn step_host(field: HostField, step: i16, d: &mut MenuData<'_>) {
     use sortie_net::protocol::Mode;
-    fn next<T: PartialEq>(all: &[T], now: &T, step: i16) -> Option<usize> {
-        let i = all.iter().position(|a| a == now).unwrap_or(0) as i16;
-        (!all.is_empty()).then(|| (i + step).rem_euclid(all.len() as i16) as usize)
-    }
     let s = &mut d.settings.online;
     match field {
         HostField::Map => {
@@ -817,12 +840,8 @@ fn step_host(field: HostField, step: i16, d: &mut MenuData<'_>) {
                 s.map = ids[i].clone();
             }
         }
-        HostField::Sky => {
-            let ids = OnlineSettings::SKIES.map(|s| s.0);
-            if let Some(i) = next(&ids, &s.sky.as_str(), step) {
-                s.sky = ids[i].to_owned();
-            }
-        }
+        HostField::Sky => step_sky(&mut s.sky, step),
+        HostField::Weather => step_weather(&mut s.weather, step),
         HostField::Mode => {
             if let Some(i) = next(&Mode::ALL, &s.mode, step) {
                 s.mode = Mode::ALL[i];

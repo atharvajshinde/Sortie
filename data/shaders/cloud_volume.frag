@@ -1,9 +1,9 @@
-// High-tier volumetric cumulus. A full-screen ray march through the cloud
-// layer: a map of cloud tops (baked from the same puffs the lower tiers
-// draw) gives the shape, a tiling noise volume carves billows out of it, and
-// a short second march towards the sun gives self-shadowing. The depth of
-// the first cloud met is written out, so terrain and aircraft in front hide
-// the cloud and those behind are covered.
+// High-tier volumetric low clouds. A full-screen ray march through the cloud
+// layer: a map of cloud tops, the same that tells the simulation what a cloud
+// hides, gives the shape, a tiling noise volume carves billows out of it, and
+// a short second march towards the sun gives self-shadowing. Drawn at half
+// size and put into the frame by cloud_join.frag, which needs to know how far
+// away the cloud is: that is written as depth.
 
 #if SORTIE_GLES
 precision mediump sampler3D;
@@ -20,37 +20,59 @@ uniform mat4 u_view_proj;
 uniform vec2 u_cam_xz;         // camera world x, z
 uniform vec3 u_map;            // cloud map origin x, z and side, metres
 uniform vec2 u_layer_m;        // cloud base and top heights, metres MSL
-uniform sampler2D u_tops;      // r cloud top over the layer depth, g distance to cloud
+uniform float u_gloom;         // daylight left below the clouds
+uniform sampler2D u_tops;      // r root of cloud top over the layer depth, g distance to cloud, b anvil
 uniform sampler3D u_noise;     // r broad billows, g fine billows
 
 const float MAX_DIST_M = 60000.0;
-const float EXTINCTION = 0.016; // per metre at full density
+const float EXTINCTION = 0.016; // per metre at full density; as in clouds.rs
 const float SKIP_MAX_M = 4000.0; // distance stored as 1 in u_tops.g
+const float RIM_M = 730.0;       // depth over which a cloud closes up; clouds.rs
+const float ANVIL_M = 1300.0;    // depth of the anvils; clouds.rs
 const int MAX_STEPS = 200;
 
-vec2 map_at(vec2 world_xz) {
-    return textureLod(u_tops, (world_xz - u_map.xy) / u_map.z, 0.0).rg;
+// Cloud top above the base in metres, distance to the nearest cloud over
+// SKIP_MAX_M, thickness of the anvil.
+vec3 map_at(vec2 world_xz) {
+    vec3 m = textureLod(u_tops, (world_xz - u_map.xy) / u_map.z, 0.0).rgb;
+    m.r *= m.r * (u_layer_m.y - u_layer_m.x);
+    return m;
 }
 
-// Cloud density 0..1 at `p` (world x, height MSL, world z), given the top
+// Cloud density 0..1 at `p` (world x, height MSL, world z), given the map
 // there. `lod` picks the noise mip, so far clouds do not shimmer.
-float density(vec3 p, float top, float lod, bool fine) {
-    float h = (p.y - u_layer_m.x) / (u_layer_m.y - u_layer_m.x);
+float density(vec3 p, vec3 map, float lod, bool fine) {
+    float y = p.y - u_layer_m.x;
     // Zero at the smooth outline, rising inwards: what the noise carves.
-    float body = min((top - h) * 1.5, 1.0) * smoothstep(-0.02, 0.10, h);
-    if (body <= 0.0 || h <= 0.0) {
+    float body = min((map.r - y) / RIM_M, 1.0) * smoothstep(-22.0, 110.0, y);
+    // The flat ice on top of a storm, combed by the wind.
+    float below_top = u_layer_m.y - p.y;
+    float ice = 0.0;
+    if (map.b > 0.0 && below_top < ANVIL_M) {
+        // Thick in the middle, a wedge towards the rim.
+        ice = clamp(min(below_top, ANVIL_M * sqrt(map.b) - below_top) / 350.0, 0.0, 1.0);
+    }
+    if ((body <= 0.0 && ice <= 0.0) || y <= 0.0 || below_top <= 0.0) {
         return 0.0;
     }
     float n = textureLod(u_noise, p / 2300.0, lod).r;
+    float slab = 0.0;
+    if (ice > 0.0) {
+        float comb = textureLod(u_noise, p / vec3(9000.0, 5000.0, 4000.0), lod).r;
+        slab = 0.6 * smoothstep(0.15, 0.60, ice - 0.8 * (0.62 - comb));
+    }
+    if (body <= 0.0) {
+        return slab;
+    }
     if (fine) {
         // Rounded billows on top, wispier shreds towards the base.
         float f = textureLod(u_noise, p / 520.0, lod + 0.5).g;
-        n -= 0.20 * mix(f, 1.0 - f, clamp(h * 5.0, 0.0, 1.0));
+        n -= 0.20 * mix(f, 1.0 - f, clamp(y / 220.0, 0.0, 1.0));
     } else {
         n -= 0.10;
     }
     float d = body - 1.25 * (0.72 - n);
-    return smoothstep(0.0, 0.22, d) * smoothstep(0.0, 0.12, body);
+    return max(slab, smoothstep(0.0, 0.22, d) * smoothstep(0.0, 0.12, body));
 }
 
 // Optical depth from `p` towards the sun, with steps that lengthen.
@@ -60,7 +82,7 @@ float sun_depth(vec3 p, float lod) {
     float t = 0.0;
     for (int i = 0; i < 5; i++) {
         vec3 q = p + u_sun_dir * (t + 0.5 * s);
-        tau += density(q, map_at(q.xz).r, lod, i < 2) * s;
+        tau += density(q, map_at(q.xz), lod, i < 2) * s;
         t += s;
         s *= 1.9;
     }
@@ -91,6 +113,7 @@ void main() {
     float trans = 1.0;
     vec3 sum = vec3(0.0);
     float first = -1.0;
+    float careful = 0.0; // no long jumps before this distance
     float weight = 0.0;
     float mean_t = 0.0;
     float stride = 1.0;
@@ -99,7 +122,7 @@ void main() {
             break;
         }
         vec3 p = origin + d * t;
-        vec2 map = map_at(p.xz);
+        vec3 map = map_at(p.xz);
         // Clear air: jump to the nearest possible cloud.
         float clear_m = map.g * SKIP_MAX_M;
         if (clear_m > 160.0) {
@@ -110,15 +133,30 @@ void main() {
         // Fine steps where light changes fast; longer once little of what
         // lies ahead can still be seen.
         float ds = max(24.0, t * 0.0024) * (1.0 + 2.0 * (1.0 - trans));
-        float h = (p.y - u_layer_m.x) / (u_layer_m.y - u_layer_m.x);
-        if (h > map.r + 0.02) {
-            // Above the local top: no density here, so stride on.
-            t += ds * 2.0;
+        float y = p.y - u_layer_m.x;
+        bool in_ice = map.b > 0.0 && u_layer_m.y - p.y < ANVIL_M;
+        if (y > map.r + 22.0 && !in_ice) {
+            // Above the local top: no density here, so stride on, the longer
+            // the higher. If that ends inside a cloud, go back and look for
+            // its edge.
+            float leap = max(ds * 2.0, 0.6 * (y - map.r));
+            if (t < careful) {
+                leap = ds * 2.0;
+            }
+            if (leap > ds * 4.0) {
+                vec3 to = p + d * leap;
+                vec3 there = map_at(to.xz);
+                if (to.y - u_layer_m.x < there.r + 22.0 || there.b > 0.0) {
+                    careful = t + leap;
+                    leap = ds * 2.0;
+                }
+            }
+            t += leap;
             continue;
         }
         vec3 q = p + d * ds * jitter * stride;
         float lod = log2(max(t / 14000.0, 1.0));
-        float dens = density(q, map_at(q.xz).r, lod, true);
+        float dens = density(q, map_at(q.xz), lod, true);
         if (dens > 0.004 && stride > 1.6) {
             // A long stride met cloud: step back and find its edge.
             t -= ds * stride;
@@ -134,10 +172,13 @@ void main() {
             // Three decay rates stand in for multiple scattering; dense
             // cores also darken slightly where light has not built up yet.
             float lit = 0.52 * exp(-tau) + 0.30 * exp(-0.30 * tau) + 0.18 * exp(-0.07 * tau);
-            float hc = clamp(h, 0.0, 1.0);
+            // Little light from the sky reaches deep under a tall cloud.
+            float hc = clamp(y / 1100.0, 0.0, 1.0);
+            float gloom = 1.0 - 0.55 * smoothstep(900.0, 3000.0, map.r - y);
             vec3 light = u_sun_color * lit * (0.94 + 1.1 * silver)
-                + u_sky_ambient * mix(0.40, 0.80, hc)
+                + u_sky_ambient * mix(0.40, 0.80, hc) * gloom
                 + u_ground_ambient * 0.55 * (1.0 - hc);
+            light *= mix(u_gloom, 1.0, smoothstep(600.0, 3500.0, y));
             float step_trans = exp(-dens * EXTINCTION * ds);
             float a = trans * (1.0 - step_trans);
             sum += light * a;
@@ -156,7 +197,9 @@ void main() {
     }
     vec3 c = apply_aerial(sum / weight * 0.88, d, mean_t / weight);
     float a = weight * (1.0 - smoothstep(0.7 * MAX_DIST_M, 0.97 * MAX_DIST_M, first));
-    vec4 clip = u_view_proj * vec4(d * max(first, 1.0), 1.0);
-    gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-    frag_color = vec4(encode_output(c).rgb, a);
+    // Its middle rather than its first shred: from inside a cloud, what is
+    // near enough to be seen stays in front.
+    vec4 clip = u_view_proj * vec4(d * max(mean_t / weight, 1.0), 1.0);
+    gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.99999);
+    frag_color = vec4(encode_output(c).rgb * a, a);
 }

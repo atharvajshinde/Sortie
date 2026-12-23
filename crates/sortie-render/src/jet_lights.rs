@@ -178,7 +178,7 @@ impl JetLightPass {
         camera: &CameraBasis,
         view_proj: Mat4,
         time_s: f32,
-        transmittance: impl Fn(f32) -> f32,
+        transmittance: impl Fn(Vec3) -> f32,
     ) -> Result<(), GlError> {
         self.verts.clear();
         let (right, up) = (Vec3::from(camera.right), Vec3::from(camera.up));
@@ -201,7 +201,7 @@ impl JetLightPass {
                 // Pulled towards the eye so its own lens does not cut it.
                 let centre = pos * (1.0 - (0.10 / dist).min(0.5));
                 let radius = g.radius_m.max(MIN_ANGLE_RAD * dist);
-                let alpha = g.level * transmittance(dist);
+                let alpha = g.level * transmittance(pos);
                 push_glow(
                     &mut self.verts,
                     centre,

@@ -5,6 +5,7 @@
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 
+use sortie_core::sky_state::Weather;
 use sortie_net::host::{self, HostOptions};
 use sortie_net::protocol::{DEFAULT_PORT, MAX_PLAYERS, MapInfo, Mode};
 use sortie_net::random_u64;
@@ -19,6 +20,8 @@ Usage: sortie-server [options]
   --port <number>    UDP port (default: 47600)
   --map <folder>     map in data/terrain (default: sierra)
   --sky <name>       time of day in data/sky (default: noon)
+  --weather <name>   clear, scattered, broken, overcast or storm
+                     (default: scattered)
   --mode <mode>      ffa, teams or duel (default: ffa)
   --players <n>      places for people, 1 to 16 (default: 10)
   --ai <n>           AI pilots, 0 to 24 (default: 4)
@@ -35,6 +38,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
         map: MapInfo {
             theatre: "sierra".to_owned(),
             sky: "noon".to_owned(),
+            weather: Weather::default(),
             mode: Mode::FreeForAll,
             score_limit: 10,
             seed: random_u64(),
@@ -59,6 +63,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
             "--name" => o.name = value,
             "--map" => o.map.theatre = value,
             "--sky" => o.map.sky = value,
+            "--weather" => {
+                o.map.weather =
+                    Weather::named(&value).ok_or_else(|| format!("unknown weather `{value}`"))?;
+            }
             "--port" => o.port = number(&flag, &value, u16::MAX)?,
             "--players" => o.places = number(&flag, &value, MAX_PLAYERS as u16)?.max(1) as u8,
             "--ai" => o.bots = number(&flag, &value, 24)? as u8,

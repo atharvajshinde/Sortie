@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
+use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
 use sortie_net::packet::{Header, MAX_DATAGRAM, PADDED, Packet, Refusal};
 use sortie_net::protocol::{
@@ -24,6 +25,7 @@ fn map() -> MapInfo {
     MapInfo {
         theatre: "sierra".to_owned(),
         sky: "golden_hour".to_owned(),
+        weather: Weather::Storm,
         mode: Mode::Teams,
         score_limit: 10,
         seed: u64::MAX,
@@ -224,6 +226,7 @@ fn a_game_survives_damaged_packets() {
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
         pavements: Vec::new(),
+        clouds: Default::default(),
     };
     let end = |i| net.endpoint(at(i), LinkProfile::LAN);
     let mut server = Server::new(config, spec.clone(), Box::new(|_, _| 0.0), end(1));

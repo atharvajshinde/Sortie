@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use sortie_core::sky_state::Weather;
 use sortie_gl::ApiRequest;
 use sortie_render::QualityTier;
 
@@ -58,6 +59,10 @@ pub struct SkyViewsArgs {
     pub only: Vec<String>,
     /// Cover of the cirrus and the middle layer, 0 to 1, if not the usual.
     pub cover: Option<[f32; 2]>,
+    /// Low clouds; the usual ones if empty.
+    pub weathers: Vec<Weather>,
+    /// Altitudes in metres instead of those of the sheet.
+    pub heights_m: Vec<f64>,
 }
 
 /// `golden` options.
@@ -169,11 +174,13 @@ Usage:
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
                                                    drift from the full one
   sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high] [--only <VIEW>]...
-                             [--cover <CIRRUS,MIDDLE>]
+                             [--cover <CIRRUS,MIDDLE>] [--weather <NAME>]... [--height <M>]...
                                                    Contact sheet of the sky. Rows: sun at 60, 30,
                                                    10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
                                                    and 15 km, each towards, across and away from it.
-                                                   --only sun10-3000m-towards draws just that one
+                                                   --only sun10-3000m-towards draws just that one,
+                                                   --weather clear, scattered, broken, overcast,
+                                                   storm or all; --height looks from elsewhere
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
@@ -323,6 +330,8 @@ where
             let mut tier = QualityTier::High;
             let mut only = Vec::new();
             let mut cover = None;
+            let mut weathers = Vec::new();
+            let mut heights_m = Vec::new();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -332,6 +341,20 @@ where
                             .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
                     }
                     "--only" if !lapse => only.push(it.next().ok_or("--only needs a value")?),
+                    "--weather" if !lapse => {
+                        let v = it.next().ok_or("--weather needs a value")?;
+                        match Weather::named(&v) {
+                            Some(w) => weathers.push(w),
+                            None if v == "all" => weathers.extend(Weather::ALL),
+                            None => return Err(format!("no weather `{v}`")),
+                        }
+                    }
+                    "--height" if !lapse => {
+                        let v = it.next().ok_or("--height needs a value")?;
+                        let h: Option<f64> = v.parse().ok();
+                        let h = h.filter(|h| (0.0..=30_000.0).contains(h));
+                        heights_m.push(h.ok_or_else(|| format!("no height `{v}`"))?);
+                    }
                     "--cover" if !lapse => {
                         let v = it.next().ok_or("--cover needs a value")?;
                         let parts: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -350,6 +373,8 @@ where
                 tier,
                 only,
                 cover,
+                weathers,
+                heights_m,
             };
             Ok(if lapse {
                 Command::SkyLapse(args)
@@ -664,6 +689,8 @@ mod tests {
         assert!(p(&["sky-lapse", "--only", "sun10"]).is_err());
         assert!(p(&["sky-views", "--cover", "0.5,1"]).is_ok());
         assert!(p(&["sky-views", "--cover", "0.5,2"]).is_err());
+        assert!(p(&["sky-views", "--weather", "all", "--height", "5200"]).is_ok());
+        assert!(p(&["sky-views", "--weather", "hail"]).is_err());
     }
 
     #[test]

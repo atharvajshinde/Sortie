@@ -576,10 +576,14 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     rows
 }
 
+fn sky_label(sky: &str) -> &str {
+    let known = OnlineSettings::SKIES.iter().find(|k| k.0 == sky);
+    known.map_or(sky, |k| k.1)
+}
+
 fn online_host(d: &MenuData<'_>) -> Vec<Row> {
     let s = &d.settings.online;
     let map = d.maps.iter().find(|m| m.id == s.map);
-    let sky = OnlineSettings::SKIES.iter().find(|k| k.0 == s.sky);
     let set = |f| Act::Host(f);
     let mut rows = vec![
         choice(
@@ -590,9 +594,15 @@ fn online_host(d: &MenuData<'_>) -> Vec<Row> {
         ),
         choice(
             "Time of day",
-            sky.map_or(s.sky.as_str(), |k| k.1),
+            sky_label(&s.sky),
             set(HostField::Sky),
             "The sun moves on from there while you play.",
+        ),
+        choice(
+            "Clouds",
+            OnlineSettings::weather_label(s.weather),
+            set(HostField::Weather),
+            "They hide jets from eyes and heat seekers, not from radar.",
         ),
         choice(
             "Rules",
@@ -724,6 +734,19 @@ fn free_flight(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
             "Parked at the end of the runway, ready for take-off.",
         ));
     }
+    rows.push(heading("Sky"));
+    rows.push(choice(
+        "Time of day",
+        sky_label(&d.settings.free_sky),
+        Act::FreeSky,
+        "The sun moves on from there while you fly.",
+    ));
+    rows.push(choice(
+        "Clouds",
+        OnlineSettings::weather_label(d.settings.free_weather),
+        Act::FreeWeather,
+        "They hide jets from eyes and heat seekers, not from radar.",
+    ));
     rows.push(heading("This map"));
     rows.push(fact(
         "Airfield",

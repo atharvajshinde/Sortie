@@ -4,8 +4,9 @@ The plan for the best sky Sortie can draw within its hardware rules: OpenGL 3.1 
 targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets the limits, `docs/art-bible.md`
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
-Status on 2026-12-23: S0, S1 and S2 are built. S3 is built on `sky-high-clouds`; its
-frame times and golden images are still to be done. S4 has begun with the billboard shapes (D-469). Still open from before: timings on an integrated GPU.
+Status on 2026-12-23: S0, S1 and S2 are built. S3 and S4 are built on `sky-high-clouds`; their frame times and
+golden images are still to be done, so S4 has not yet shown that High meets its time limits. Still open from
+before: timings on an integrated GPU.
 
 ## 1. The target
 
@@ -77,10 +78,10 @@ not from their code. A new note, `docs/reference-notes/sky.md`, records this.
 |---|---|---|---|
 | Sky colour | table, or a per-frame fit to it if fetches prove slow | table | table |
 | Haze | RGB, colour per vertex if needed | RGB per pixel | RGB per pixel + shafts of light |
-| Cumulus | billboards | billboards, more puffs | ray-marched, half resolution + reprojection |
+| Cumulus | billboards | billboards, more puffs | ray-marched at half resolution, no history (D-474) |
 | Middle layer | flat textured sheet | sheet with sun shading | as Medium (D-465); ray-marched in S4 if it is missed |
 | Cirrus | one texture fetch, drifting | two fetches, drifting | two fetches + halo and sun dogs |
-| Cloud shadows | none yet (overall dimming in S4) | on terrain, from the cumulus | on terrain; jets and cockpit in S4 |
+| Cloud shadows | overall dimming by their cover | on terrain, jets and cockpit | on terrain, jets and cockpit |
 | Night | bright stars, moon disc | all stars, moon phase | + Milky Way, moonlit clouds |
 
 **Cost limits for the whole plan, against the build before S1.** These are targets, not measurements.
@@ -151,7 +152,7 @@ or visible texture repeat. Potato stays within budget.
 - Species: small fair-weather puffs, congestus towers, stratocumulus decks, and cumulonimbus with an anvil.
   Sizes and spacing vary, with clusters, streets and gaps.
 - Weather presets: clear, scattered, broken, overcast, storm. Each sets layers, haze, wind and light together.
-- High: half-resolution march with reprojection and a depth-aware upsample, so jets keep clean outlines. The
+- High: half-resolution march without history (D-474) and a depth-aware upsample, so jets keep clean outlines. The
   time saved pays for softer detail and better light in the cores.
 - Medium and Potato: more puff shapes in the atlas and the same species silhouettes.
 - Flying through cloud: whiteout that thickens smoothly, wisps passing the canopy, and jets and cockpit that
@@ -198,7 +199,7 @@ and time-of-day items in M8 are delivered by S2, S4 and S5.
 | A correct sky is less attractive than the painted one | Compare contact sheets side by side; use the per-theatre adjustment and exposure, not changed physics |
 | New air changes the look of everything already tuned | Expected. Terrain, jet and cockpit shots are reviewed in S1 and goldens are updated once, on purpose |
 | Reprojected clouds smear at fighter roll rates | Reject history by depth and motion. If it still shows, use half resolution without history |
-| Clouds hide enemies from the player but not from the AI | Clouds are seeded data the sim can query. The AI and seeker rules are a separate decision, to be made before S4 ships broken or overcast skies in combat missions |
+| Clouds hide enemies from the player but not from the AI | Settled in S4: the simulation uses the same clouds, which hide from eyes and heat seekers but not from radar (D-470, D-471) |
 | High is tuned on a fast laptop GPU | No High sign-off without an integrated GPU timing |
 
 ## 8. Not planned

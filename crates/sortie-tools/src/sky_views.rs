@@ -2,9 +2,11 @@
 //! contact sheet, for judging sky work by eye (docs/sky-plan.md, S0).
 
 use glam::DVec3;
+use sortie_core::sky_state::{SkyState, Weather};
 use sortie_gl::RgbaImage;
 use sortie_render::camera::{CameraBasis, direction};
 use sortie_render::capture;
+use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::{Scene, TestScene};
 
 use crate::args::SkyViewsArgs;
@@ -63,16 +65,41 @@ pub fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
     }
 }
 
-/// Renders `<out>/sky-<tier>.png`, and every tile on its own beside it.
+/// Renders `<out>/sky-<tier>.png`, and every tile on its own beside it. With
+/// weathers given, one sheet for each, named after it.
 pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
     let mut harness = Harness::new(r.api, r.width, r.height)?;
+    if a.weathers.is_empty() {
+        return sheet(a, &mut harness, None);
+    }
+    a.weathers
+        .iter()
+        .try_for_each(|w| sheet(a, &mut harness, Some(*w)))
+}
+
+fn sheet(
+    a: &SkyViewsArgs,
+    harness: &mut Harness,
+    weather: Option<Weather>,
+) -> Result<(), HarnessError> {
+    let r = &a.render;
     let mut base = TestScene::Terrain.frame(r.time_s, r.width, r.height);
+    if let Some(w) = weather {
+        let day = SkyState::default().in_weather(w);
+        base.clouds = CloudWeather::new(&day, 0.0);
+        base.palette.haze_density_per_m *= day.haze as f32;
+    }
+    let heights_m: &[f64] = if a.heights_m.is_empty() {
+        &HEIGHTS_M
+    } else {
+        &a.heights_m
+    };
     if let Some([cirrus, middle]) = a.cover {
         (base.clouds.cirrus, base.clouds.middle) = (cirrus, middle);
     }
     let (tile_w, tile_h) = (r.width as usize, r.height as usize);
-    let columns = HEIGHTS_M.len() * LOOKS.len();
+    let columns = heights_m.len() * LOOKS.len();
     let width = column_x(columns - 1, tile_w) + tile_w;
     let height = SUN_ELEVATIONS_DEG.len() * (tile_h + GAP_PX) - GAP_PX;
     let mut sheet = RgbaImage {
@@ -80,9 +107,12 @@ pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
         height: height as u32,
         pixels: vec![0; width * height * 4],
     };
-    let tier = a.tier.name();
+    let tier = match weather {
+        Some(w) => format!("{}-{}", a.tier.name(), w.name()),
+        None => a.tier.name().to_owned(),
+    };
     for (row, sun_deg) in SUN_ELEVATIONS_DEG.into_iter().enumerate() {
-        for (group, height_m) in HEIGHTS_M.into_iter().enumerate() {
+        for (group, height_m) in heights_m.iter().copied().enumerate() {
             for (look, (look_name, from_sun_deg)) in LOOKS.into_iter().enumerate() {
                 let view = format!("sun{sun_deg}-{height_m}m-{look_name}");
                 if !a.only.is_empty() && !a.only.iter().any(|o| view.contains(o.as_str())) {

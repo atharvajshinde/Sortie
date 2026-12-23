@@ -148,7 +148,9 @@ impl EffectsPass {
         })
     }
 
-    /// Batches and renders `effects` using `camera` and `view_proj`.
+    /// Batches and renders `effects` using `camera` and `view_proj`. `seen` is
+    /// how much of a place the clouds before it let through: they are drawn
+    /// already and leave no depth.
     pub fn draw(
         &mut self,
         gl: &Gl,
@@ -156,6 +158,7 @@ impl EffectsPass {
         camera: &CameraBasis,
         view_proj: Mat4,
         tier: QualityTier,
+        seen: &dyn Fn(Vec3) -> f32,
     ) -> Result<(), GlError> {
         if effects.is_empty() {
             return Ok(());
@@ -181,6 +184,7 @@ impl EffectsPass {
             }
             if p.additive {
                 if add_count < max_p {
+                    let p = &veiled(p, seen);
                     push_billboard(&mut self.additive_verts, p, cam_right, cam_up);
                     add_count += 1;
                 }
@@ -193,7 +197,7 @@ impl EffectsPass {
         for &(_, idx) in &self.sorted_alpha {
             push_billboard(
                 &mut self.alpha_verts,
-                &effects.particles[idx],
+                &veiled(&effects.particles[idx], seen),
                 cam_right,
                 cam_up,
             );
@@ -201,7 +205,8 @@ impl EffectsPass {
 
         // Append incandescent tracer streaks into the additive batch.
         for tr in effects.tracers.iter().take(max_t) {
-            push_tracer(&mut self.additive_verts, tr);
+            let color = fade(tr.color, seen(tr.end_rel_m));
+            push_tracer(&mut self.additive_verts, &TracerStreak { color, ..*tr });
         }
 
         gl.set_depth(DepthMode::TestOnly);
@@ -227,6 +232,18 @@ impl EffectsPass {
         }
 
         Ok(())
+    }
+}
+
+fn fade(color: Rgba8, seen: f32) -> Rgba8 {
+    let [r, g, b, a] = color.0;
+    Rgba8([r, g, b, (f32::from(a) * seen).round() as u8])
+}
+
+fn veiled(p: &BillboardParticle, seen: &dyn Fn(Vec3) -> f32) -> BillboardParticle {
+    BillboardParticle {
+        color: fade(p.color, seen(p.pos_rel_m)),
+        ..*p
     }
 }
 

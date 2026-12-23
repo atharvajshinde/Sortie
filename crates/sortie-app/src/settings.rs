@@ -7,6 +7,7 @@ use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
 
+use sortie_core::sky_state::{DEFAULT_SKY, Weather};
 use sortie_sim::wind::WindLevel;
 
 use crate::online::OnlineSettings;
@@ -323,6 +324,9 @@ pub struct Settings {
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
     pub online: OnlineSettings,
+    /// Day of free flight: a file name in `data/sky/`, without its ending.
+    pub free_sky: String,
+    pub free_weather: Weather,
     pub last_flight: Option<LastFlight>,
     /// Folder name of the jet, one of [`crate::jets::JETS`].
     pub aircraft: String,
@@ -353,6 +357,8 @@ impl Default for Settings {
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
             online: OnlineSettings::default(),
+            free_sky: DEFAULT_SKY.to_owned(),
+            free_weather: Weather::default(),
             last_flight: None,
             aircraft: crate::jets::DEFAULT_JET.to_owned(),
             loadout: "dogfight".to_owned(),

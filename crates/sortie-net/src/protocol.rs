@@ -2,6 +2,7 @@
 //! [`crate::command`] and [`crate::snapshot`].
 
 use glam::DVec3;
+use sortie_core::sky_state::Weather;
 use sortie_sim::wind::{Wind, WindLevel};
 
 use crate::fleet::JET_BITS;
@@ -12,7 +13,7 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.
@@ -91,6 +92,8 @@ pub struct MapInfo {
     pub theatre: String,
     /// File in `data/sky`, without its ending.
     pub sky: String,
+    /// The low clouds, which hide jets.
+    pub weather: Weather,
     /// Rules of the game.
     pub mode: Mode,
     /// Shots that end a round.
@@ -110,6 +113,8 @@ impl MapInfo {
     pub(crate) fn write(&self, w: &mut BitWriter) {
         w.text(&self.theatre, MAX_ID);
         w.text(&self.sky, MAX_ID);
+        let i = Weather::ALL.iter().position(|k| *k == self.weather);
+        w.uint(i.unwrap_or(0) as u64, 3);
         self.mode.write(w);
         w.uint(u64::from(self.score_limit), 16);
         w.uint(self.seed, 64);
@@ -130,6 +135,9 @@ impl MapInfo {
         Ok(Self {
             theatre: id(r)?,
             sky: id(r)?,
+            weather: *Weather::ALL
+                .get(r.uint(3)? as usize)
+                .ok_or(WireError::Invalid("weather"))?,
             mode: Mode::read(r)?,
             score_limit: r.u16(16)?,
             seed: r.uint(64)?,

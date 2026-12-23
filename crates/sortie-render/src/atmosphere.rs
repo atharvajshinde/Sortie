@@ -168,6 +168,15 @@ impl AtmosphereUniforms {
         );
         program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
     }
+
+    /// Lights what follows as where only `share` of the sunlight gets past
+    /// the clouds. The program must be bound.
+    pub fn shade(&self, program: &Program, palette: &SkyPalette, share: f32) {
+        let l = palette.light.under_cloud(share);
+        program.set_vec3(&self.u_sun_color, l.sun);
+        program.set_vec3(&self.u_sky_ambient, l.sky_ambient);
+        program.set_vec3(&self.u_ground_ambient, l.ground_ambient);
+    }
 }
 
 #[cfg(test)]

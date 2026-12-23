@@ -503,10 +503,32 @@ impl Renderer {
             self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
         }
 
+        if scene.show_terrain
+            && let Some(clouds) = &mut self.clouds
+        {
+            clouds.prepare(&self.gl, scene, self.wait_for_sky)?;
+        }
+        let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
+        let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
+        let here = SkyPalette {
+            light: scene.palette.light.under_cloud(sunlight(Vec3::ZERO)),
+            ..scene.palette
+        };
+        let duller = clouds
+            .map(|c| c.light_on_ground())
+            .filter(|share| *share < 1.0)
+            .map(|share| Scene {
+                palette: SkyPalette {
+                    light: scene.palette.light.under_cloud(share),
+                    ..scene.palette
+                },
+                ..scene.clone()
+            });
+        let on_ground = duller.as_ref().unwrap_or(scene);
         let view_proj = view_projection(&scene.view);
         let cockpit_light = CockpitLight {
             view: &scene.view,
-            palette: &scene.palette,
+            palette: &here,
             ground_linear: plain_albedo,
             view_proj,
             sky_cube: &self.sky_cube,
@@ -517,14 +539,11 @@ impl Renderer {
         if scene.show_terrain
             && let Some(terrain_gpu) = &mut self.terrain_gpu
         {
-            if let Some(clouds) = &mut self.clouds {
-                clouds.prepare(&self.gl, scene, self.wait_for_sky)?;
-            }
-            let shade = self.clouds.as_ref().and_then(|c| c.shade(scene));
+            let shade = clouds.and_then(|c| c.shade(scene));
             self.terrain_pass.draw_with_shadows(
                 &self.gl,
                 terrain_gpu,
-                scene,
+                on_ground,
                 view_proj,
                 &self.sky_cube,
                 shade.as_ref(),
@@ -532,7 +551,7 @@ impl Renderer {
             )?;
             if let Some(scenery) = &mut self.scenery {
                 scenery.prepare(scene)?;
-                scenery.draw(&self.gl, scene, view_proj)?;
+                scenery.draw(&self.gl, on_ground, view_proj)?;
             }
         }
 
@@ -566,6 +585,7 @@ impl Renderer {
                 view_proj,
                 &self.sky_cube,
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
+                &sunlight,
             )?;
         }
 
@@ -588,8 +608,10 @@ impl Renderer {
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
         {
-            clouds.draw(&self.gl, scene, view_proj, self.tier)?;
+            clouds.draw(&self.gl, scene, view_proj, (rw, rh))?;
         }
+        let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
+        let sight = |rel: Vec3| clouds.map_or(1.0, |c| c.sight(scene, rel));
         for (ac, k) in self.fleet.iter().zip(0..) {
             self.aircraft_pass.draw_plumes(
                 &self.gl,
@@ -598,6 +620,7 @@ impl Renderer {
                 self.tier,
                 view_proj,
                 scene.time_s,
+                &sight,
             )?;
             self.aircraft_pass.draw_glass(
                 &self.gl,
@@ -621,7 +644,7 @@ impl Renderer {
                 &scene.view.camera,
                 view_proj,
                 scene.time_s,
-                |dist_m| (-haze * dist_m).exp(),
+                |rel| (-haze * rel.length()).exp() * sight(rel),
             )?;
         }
         self.effects.draw(
@@ -630,6 +653,7 @@ impl Renderer {
             &scene.view.camera,
             view_proj,
             self.tier,
+            &sight,
         )?;
 
         let mut combiner_proj = None;
