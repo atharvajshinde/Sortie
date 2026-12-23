@@ -1233,3 +1233,11 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
   pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 7:
   versions 5 (bay doors) and 6 (liveries) were made on two branches, and the game has both.
+
+## Cockpit controls that move (2026-12-23)
+
+- **D-620: Every switch in a cockpit is a node of its own, listed in `cockpit_controls.ron`.** The nodes are called `ctl_<id>`
+  (`gear_handle` keeps its old name) and have their origin at the real hinge or shaft. The scripts in `tools/blender` write the
+  list of each jet while they build the panels, and `sortie-assets` reads and checks it. Values of the stops count from the
+  pose in the model, so the first stop is 0 and a turn by the value is all the game has to do. The gear handle alone
+  stands midway in the model, as before. Switches without a function are `ctl_ns_<number>`.
