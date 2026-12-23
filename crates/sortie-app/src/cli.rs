@@ -185,7 +185,6 @@ Options:
   --join <ADDRESS>             Join the online game at this address
   --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
-                               (the AIM-120Cs cannot be fired yet)
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose

@@ -57,6 +57,9 @@ pub struct EnemySpawn {
     pub flares: u16,
     /// AIM-9 count carried by this aircraft.
     pub aim9_count: u8,
+    /// AIM-120 count carried by this aircraft.
+    #[serde(default)]
+    pub aim120_count: u8,
     /// Group it belongs to. Group 0 is there from the start; the others come
     /// when the script returns `deploy = <group>`.
     #[serde(default)]

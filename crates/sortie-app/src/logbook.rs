@@ -162,7 +162,9 @@ impl Recorder {
                     .capacity_rounds
                     .saturating_sub(p.gun.rounds_left),
             );
-        e.missiles_fired = missiles + u32::from(p.aim9_carried.saturating_sub(p.aim9_count));
+        e.missiles_fired = missiles
+            + u32::from(p.aim9_carried.saturating_sub(p.aim9_count))
+            + u32::from(p.aim120_carried.saturating_sub(p.aim120_count));
         e.fuel_left_kg = p.state.fuel_kg;
         let lost = p.damage.destroyed || p.state.gear.crashed;
         e.aircraft_lost = lost || self.lost_before;

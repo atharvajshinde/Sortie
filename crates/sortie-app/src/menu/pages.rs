@@ -936,21 +936,17 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let mut rows = vec![
         fact("Gun", format!("M61A1, {} rounds", gun.capacity_rounds)),
         fact(
-            "Missiles",
+            "Heat-seeking",
             format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),
         ),
     ];
+    let radar = hung.count(StoreKind::Aim120c);
+    if radar > 0 {
+        rows.push(fact("Radar-guided", format!("{radar} × AIM-120C")));
+    }
     let bombs = hung.count(StoreKind::Mk82);
     if bombs > 0 {
         rows.push(fact("Bombs", format!("{bombs} × Mk 82")));
-    }
-    // These have weight and drag, but the jet has no way to fire them yet.
-    let inert = hung.count(StoreKind::Aim120c);
-    if inert > 0 {
-        rows.push(warning(
-            "Cannot be fired yet",
-            format!("{inert} × AIM-120C"),
-        ));
     }
     rows.extend([
         fact("Flares", format!("{}", START_FLARES)),

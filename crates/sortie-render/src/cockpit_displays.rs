@@ -258,23 +258,33 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
             c.line(p.0, p.1, q.0, q.1, 1.4, DIM);
         }
     }
-    // In the order they are fired: wingtips first, right before left.
+    // In the order they are fired: wingtips first, right before left. An
+    // AIM-120 hangs where the third and fourth AIM-9 would.
     let xs = [204.0, 52.0, 184.0, 72.0, 164.0, 92.0];
-    let carried = s.aim9_carried.max(s.aim9_count);
-    let on = usize::from(carried - s.aim9_count)..usize::from(carried);
     let aim9 = s.selected == SelectedWeapon::Aim9;
-    for (i, x) in xs.iter().enumerate() {
-        let loaded = on.contains(&i);
-        let col = match (loaded, aim9) {
-            (true, true) => WHITE,
-            (true, false) => GREEN,
-            _ => DIM,
-        };
-        c.line(*x, 104.0, *x, 134.0, if loaded { 3.0 } else { 1.2 }, col);
-        if loaded {
-            c.line(x - 4.0, 134.0, x + 4.0, 134.0, 2.0, col);
-            c.line(x - 3.0, 110.0, x + 3.0, 110.0, 2.0, col);
+    let aim120 = s.selected == SelectedWeapon::Aim120;
+    let missiles = |c: &mut Canvas, xs: &[f32], carried: u8, count: u8, selected: bool| {
+        let carried = carried.max(count);
+        let on = usize::from(carried - count)..usize::from(carried);
+        for (i, x) in xs.iter().enumerate() {
+            let loaded = on.contains(&i);
+            let col = match (loaded, selected) {
+                (true, true) => WHITE,
+                (true, false) => GREEN,
+                _ => DIM,
+            };
+            c.line(*x, 104.0, *x, 134.0, if loaded { 3.0 } else { 1.2 }, col);
+            if loaded {
+                c.line(x - 4.0, 134.0, x + 4.0, 134.0, 2.0, col);
+                c.line(x - 3.0, 110.0, x + 3.0, 110.0, 2.0, col);
+            }
         }
+    };
+    if s.aim120_carried > 0 {
+        missiles(c, &xs[..2], s.aim9_carried, s.aim9_count, aim9);
+        missiles(c, &xs[2..4], s.aim120_carried, s.aim120_count, aim120);
+    } else {
+        missiles(c, &xs, s.aim9_carried, s.aim9_count, aim9);
     }
     let row = |c: &mut Canvas, y: f32, on: bool, text: &str| {
         c.text(24.0, y, 12.0, if on { WHITE } else { GREEN }, text);
@@ -296,9 +306,22 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
             c.line(x, 132.0, x, 146.0, 3.0, if bomb { WHITE } else { GREEN });
         }
     }
+    if s.aim120_carried > 0 {
+        let text = format!("{} AIM-120", s.aim120_count);
+        c.text(
+            148.0,
+            228.0,
+            12.0,
+            if aim120 { WHITE } else { GREEN },
+            &text,
+        );
+        if aim120 {
+            c.rect(142.0, 213.0, 100.0, 20.0, WHITE);
+        }
+    }
     c.text(148.0, 176.0, 11.0, GREEN, &format!("FLR {:3}", s.flares));
     c.text(148.0, 202.0, 11.0, GREEN, &format!("CHF {:3}", s.chaff));
-    let (text, col) = match (s.master_arm, aim9 && s.seeker_lock) {
+    let (text, col) = match (s.master_arm, (aim9 || aim120) && s.seeker_lock) {
         (true, true) => ("LOCK", RED),
         (true, false) => ("ARM", AMBER),
         (false, _) => ("SAFE", GREEN),

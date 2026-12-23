@@ -24,6 +24,9 @@ use sortie_terrain::Terrain;
 /// Where the bombs hang, body metres.
 const RACK: DVec3 = DVec3::new(-0.1, 0.15, 1.2);
 
+/// Where an AIM-120 hangs, body metres.
+const PYLON: DVec3 = DVec3::new(-0.8, 3.3, 0.5);
+
 /// Flights of each mission, unless `FLIGHTS` asks for more to balance one.
 const TRIES: usize = 4;
 
@@ -82,6 +85,7 @@ fn play(
     let loadout = e.desc.loadout.as_deref().unwrap_or("dogfight");
     let hung = StoresState::new(&stores, stores.find(loadout).expect("loadout"));
     world.player_mut().aim9_count = hung.count(StoreKind::Aim9m);
+    world.player_mut().aim120_count = hung.count(StoreKind::Aim120c);
     let mut pilot = AiPilot::new(world.player().state.pos_ned_m);
     pilot.skill = Skill::Ace;
     let mut f = Flight {
@@ -129,6 +133,8 @@ fn fight(
         target_pos_ned: enemy.map(|e| e.state.pos_ned_m),
         target_vel_ned: enemy.map(|e| e.state.vel_ned_mps),
         incoming_missile_pos_ned: threat.map(|m| m.pos_ned_m),
+        radar_missile_pos_ned: f.world.heard_missile(PLAYER_ID),
+        aim120_ready: missiles && enemy.is_some_and(|e| f.world.good_aim120_shot(me, e, &ground)),
         seeker: f.world.player_seeker(lock, true, &ground),
         gun_aim_ned: enemy.and_then(|e| {
             let target = GunTarget {
@@ -151,6 +157,7 @@ fn fight(
         master_arm: true,
         fire_gun: order.weapons.fire_gun,
         fire_missile: order.weapons.fire_missile,
+        fire_aim120: order.weapons.fire_aim120.then_some(PYLON),
         deploy_flare: order.weapons.deploy_flare,
         locked_target_id: lock,
         ..PlayerCombatCommands::default()
@@ -415,6 +422,16 @@ fn outnumbered() {
 #[test]
 fn escort() {
     dogfight("14_escort", 600.0, true, 1);
+}
+
+#[test]
+fn radar_missiles() {
+    dogfight("15_radar_missiles", 600.0, true, TRIES);
+}
+
+#[test]
+fn long_range() {
+    dogfight("16_long_range", 600.0, true, 1);
 }
 
 #[test]

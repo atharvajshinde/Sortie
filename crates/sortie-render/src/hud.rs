@@ -21,19 +21,22 @@ pub enum HudMode {
     Gun,
     /// Air-to-air short-range IR missile mode (AIM-9 seeker + DLZ).
     Aim9,
+    /// Radar missile mode (AIM-120 launch zone).
+    Aim120,
     /// Bombing mode (continuously computed impact point).
     Bomb,
 }
 
 impl HudMode {
-    /// Cycles `Nav -> Gun -> Aim9 -> Bomb -> Nav`, without bombs if the jet
-    /// has none.
-    pub fn next(self, bombs: bool) -> Self {
+    /// Cycles `Nav -> Gun -> Aim9 -> Aim120 -> Bomb -> Nav`, without the last
+    /// two if the jet took off without them.
+    pub fn next(self, aim120s: bool, bombs: bool) -> Self {
         match self {
             Self::Nav => Self::Gun,
             Self::Gun => Self::Aim9,
-            Self::Aim9 if bombs => Self::Bomb,
-            Self::Aim9 | Self::Bomb => Self::Nav,
+            Self::Aim9 if aim120s => Self::Aim120,
+            Self::Aim9 | Self::Aim120 if bombs => Self::Bomb,
+            Self::Aim9 | Self::Aim120 | Self::Bomb => Self::Nav,
         }
     }
 
@@ -43,6 +46,7 @@ impl HudMode {
             Self::Nav => "NAV",
             Self::Gun => "EEGS",
             Self::Aim9 => "SRM",
+            Self::Aim120 => "MRM",
             Self::Bomb => "CCIP",
         }
     }
@@ -164,9 +168,9 @@ pub struct HudSteerpoint {
     pub label: SteerName,
 }
 
-/// AIM-9 Sidewinder seeker and Dynamic Launch Zone telemetry.
+/// Seeker and launch zone of the selected missile.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct HudAim9Cue {
+pub struct HudMissileCue {
     /// Seeker azimuth offset from boresight in radians (`+` right).
     pub seeker_az_rad: f32,
     /// Seeker elevation offset from boresight in radians (`+` up).
@@ -265,7 +269,7 @@ pub struct HudState {
     pub show_symbology: bool,
     /// Show compact flight-controls legend at bottom right.
     pub show_help: bool,
-    /// Active F-16 HUD mode (`NAV`, `EEGS`, `SRM`).
+    /// Active F-16 HUD mode (`NAV`, `EEGS`, `SRM`, `MRM`, `CCIP`).
     pub mode: HudMode,
     /// Master Arm switch (`true` = ARM, `false` = SAFE).
     pub master_arm: bool,
@@ -273,14 +277,19 @@ pub struct HudState {
     pub gun_rounds: u16,
     /// AIM-9 missiles remaining.
     pub aim9_count: u8,
+    /// AIM-120 missiles remaining.
+    pub aim120_count: u8,
+    /// Last AIM-120 on its way: whether its own seeker is on, and the seconds
+    /// until then, or until it arrives.
+    pub aim120_clock: Option<(bool, f32)>,
     /// Flares remaining.
     pub flares: u16,
     /// Locked real target cue (`None` if no target locked).
     pub target: Option<HudTargetCue>,
     /// Navigation steerpoint cue (`None` if none active).
     pub steerpoint: Option<HudSteerpoint>,
-    /// AIM-9 seeker and DLZ cue.
-    pub aim9: HudAim9Cue,
+    /// Seeker and launch zone of the selected missile.
+    pub missile: HudMissileCue,
     /// Where the gun points in views from outside, normalized screen `(u, v)`.
     pub gun_cross_uv: Option<[f32; 2]>,
     /// Gunsight funnel, near end first.
@@ -374,10 +383,12 @@ impl Default for HudState {
             master_arm: true,
             gun_rounds: 511,
             aim9_count: 2,
+            aim120_count: 0,
+            aim120_clock: None,
             flares: 30,
             target: None,
             steerpoint: None,
-            aim9: HudAim9Cue::default(),
+            missile: HudMissileCue::default(),
             gun_cross_uv: None,
             funnel: [None; FUNNEL_POINTS],
             bomb: HudBomb::default(),
@@ -594,6 +605,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         HudMode::Nav => "NAV".to_owned(),
         HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
         HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
+        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
         HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
     };
     hud_text(
@@ -717,12 +729,71 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     draw_help_box(overlay, width, height, h);
 }
 
+/// Launch zone of the selected missile: a bar on the right side of the HUD
+/// with the target's range on it, and the time of the last AIM-120 below.
+fn draw_launch_zone(
+    overlay: &mut Overlay,
+    text_px: f32,
+    cx: f32,
+    cy: f32,
+    [bx0, by0, bx1, by1]: [f32; 4],
+    h: &HudState,
+) {
+    // Dynamic Launch Zone (DLZ) vertical bar on the right side of the HUD.
+    let dlz_x = (bx1 - 24.0).min(cx + (bx1 - bx0) * 0.21);
+    let dlz_h = (by1 - by0).min(180.0) * 0.55;
+    let dlz_y0 = cy - dlz_h * 0.5;
+    if let Some((seeker_on, seconds)) = h.aim120_clock.filter(|_| h.mode == HudMode::Aim120) {
+        // A: until its own seeker is on. T: until it arrives.
+        let text = format!("{} {seconds:.0}", if seeker_on { "T" } else { "A" });
+        hud_text_centre(
+            overlay,
+            dlz_x,
+            dlz_y0 + dlz_h + 6.0,
+            text_px,
+            HUD_GREEN,
+            &text,
+        );
+    }
+    if let Some(tgt) = &h.target
+        && h.missile.r_max_m > 100.0
+    {
+        let scale_max = (h.missile.r_max_m * 1.25).max(1000.0);
+        let y_of = |r: f32| dlz_y0 + dlz_h * (1.0 - (r / scale_max).clamp(0.0, 1.0));
+        let y_rmax = y_of(h.missile.r_max_m);
+        let y_rne = y_of(h.missile.r_ne_m);
+        let y_rmin = y_of(h.missile.r_min_m);
+        let y_tgt = y_of(tgt.range_m);
+
+        // Vertical range rail
+        overlay.rect(dlz_x, dlz_y0, 2.0, dlz_h, HUD_DIM);
+        // Rmax tick
+        overlay.rect(dlz_x - 8.0, y_rmax, 10.0, 2.0, HUD_GREEN);
+        // No-escape zone box (Rne..Rmin)
+        let ne_h = (y_rmin - y_rne).max(2.0);
+        overlay.rect(dlz_x - 8.0, y_rne, 8.0, 2.0, HUD_GREEN);
+        overlay.rect(dlz_x - 8.0, y_rmin, 8.0, 2.0, HUD_GREEN);
+        overlay.rect(dlz_x - 8.0, y_rne, 2.0, ne_h, HUD_GREEN);
+        // Live target range caret
+        let caret_col = if h.missile.in_shoot_zone {
+            HUD_AB
+        } else {
+            HUD_GREEN
+        };
+        overlay.rect(dlz_x - 14.0, y_tgt - 2.0, 10.0, 4.0, caret_col);
+    }
+}
+
 /// What the HUD tells the pilot about firing now.
 fn weapon_cue(h: &HudState) -> Option<&'static str> {
     let shoot = match h.mode {
         HudMode::Nav => false,
         HudMode::Gun => h.gun_rounds > 0 && h.target.is_some_and(|t| t.gun_hits),
-        HudMode::Aim9 => h.aim9.in_shoot_zone && h.aim9_count > 0,
+        HudMode::Aim9 => h.missile.in_shoot_zone && h.aim9_count > 0,
+        HudMode::Aim120 if h.aim120_count > 0 && h.target.is_none() => {
+            return Some("NO LOCK");
+        }
+        HudMode::Aim120 => h.missile.in_shoot_zone && h.aim120_count > 0,
         HudMode::Bomb => {
             let low = h.bomb.count > 0 && h.bomb.fall_s > 0.0 && !h.bomb.arms;
             return low.then_some("TOO LOW");
@@ -1062,6 +1133,7 @@ pub fn draw_cockpit_hud(
         HudMode::Nav => "NAV".to_owned(),
         HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
         HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
+        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
         HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
     };
     let bottom = (ly1 - lh).max(ly0 + 2.0);
@@ -1339,48 +1411,27 @@ fn draw_mode_symbology(
         }
         HudMode::Aim9 => {
             // Caged/uncaged AIM-9 IR seeker diamond + outer FOV circle (2.5 deg cone).
-            let sx = cx + h.aim9.seeker_az_rad * px_per_rad;
-            let sy = cy - h.aim9.seeker_el_rad * px_per_rad;
+            let sx = cx + h.missile.seeker_az_rad * px_per_rad;
+            let sy = cy - h.missile.seeker_el_rad * px_per_rad;
             let cone_r = (2.5f32.to_radians() * px_per_rad).clamp(14.0, 44.0);
             if inside(cx, cy) {
                 draw_reticle_ring(overlay, cx, cy, cone_r, HUD_DIM);
             }
             if inside(sx, sy) {
-                let col = if h.aim9.locked { HUD_AB } else { HUD_GREEN };
-                draw_diamond(overlay, sx, sy, if h.aim9.locked { 9.0 } else { 6.0 }, col);
+                let col = if h.missile.locked { HUD_AB } else { HUD_GREEN };
+                draw_diamond(
+                    overlay,
+                    sx,
+                    sy,
+                    if h.missile.locked { 9.0 } else { 6.0 },
+                    col,
+                );
                 overlay.rect(sx - 1.5, sy - 1.5, 3.0, 3.0, col);
             }
-            // Dynamic Launch Zone (DLZ) vertical bar on the right side of the HUD.
-            if let Some(tgt) = &h.target
-                && h.aim9.r_max_m > 100.0
-            {
-                let dlz_x = (bx1 - 24.0).min(cx + (bx1 - bx0) * 0.21);
-                let dlz_h = (by1 - by0).min(180.0) * 0.55;
-                let dlz_y0 = cy - dlz_h * 0.5;
-                let scale_max = (h.aim9.r_max_m * 1.25).max(1000.0);
-                let y_of = |r: f32| dlz_y0 + dlz_h * (1.0 - (r / scale_max).clamp(0.0, 1.0));
-                let y_rmax = y_of(h.aim9.r_max_m);
-                let y_rne = y_of(h.aim9.r_ne_m);
-                let y_rmin = y_of(h.aim9.r_min_m);
-                let y_tgt = y_of(tgt.range_m);
-
-                // Vertical range rail
-                overlay.rect(dlz_x, dlz_y0, 2.0, dlz_h, HUD_DIM);
-                // Rmax tick
-                overlay.rect(dlz_x - 8.0, y_rmax, 10.0, 2.0, HUD_GREEN);
-                // No-escape zone box (Rne..Rmin)
-                let ne_h = (y_rmin - y_rne).max(2.0);
-                overlay.rect(dlz_x - 8.0, y_rne, 8.0, 2.0, HUD_GREEN);
-                overlay.rect(dlz_x - 8.0, y_rmin, 8.0, 2.0, HUD_GREEN);
-                overlay.rect(dlz_x - 8.0, y_rne, 2.0, ne_h, HUD_GREEN);
-                // Live target range caret
-                let caret_col = if h.aim9.in_shoot_zone {
-                    HUD_AB
-                } else {
-                    HUD_GREEN
-                };
-                overlay.rect(dlz_x - 14.0, y_tgt - 2.0, 10.0, 4.0, caret_col);
-            }
+            draw_launch_zone(overlay, text_px, cx, cy, bounds, h);
+        }
+        HudMode::Aim120 => {
+            draw_launch_zone(overlay, text_px, cx, cy, bounds, h);
         }
         HudMode::Bomb => {
             let Some([u, v]) = h.bomb.impact_uv.filter(|_| h.bomb.count > 0) else {
@@ -1564,20 +1615,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_weapon_key_skips_bombs_a_jet_does_not_have() {
-        let run = |bombs| {
+    fn the_weapon_key_skips_what_a_jet_does_not_have() {
+        let run = |aim120s, bombs| {
             let mut mode = HudMode::Nav;
             let mut seen = vec![mode];
             loop {
-                mode = mode.next(bombs);
+                mode = mode.next(aim120s, bombs);
                 if mode == HudMode::Nav {
                     return seen;
                 }
                 seen.push(mode);
             }
         };
-        assert_eq!(run(false), [HudMode::Nav, HudMode::Gun, HudMode::Aim9]);
-        assert_eq!(run(true).last(), Some(&HudMode::Bomb));
+        let always = [HudMode::Nav, HudMode::Gun, HudMode::Aim9];
+        assert_eq!(run(false, false), always);
+        assert_eq!(run(false, true).last(), Some(&HudMode::Bomb));
+        assert_eq!(run(true, false).last(), Some(&HudMode::Aim120));
+        assert_eq!(run(true, true).len(), 5);
     }
 
     #[test]

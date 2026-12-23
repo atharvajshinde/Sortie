@@ -17,8 +17,8 @@ use sortie_render::avionics::{
 };
 use sortie_render::camera::direction;
 use sortie_render::hud::{
-    FUNNEL_POINTS, HudAim9Cue, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMode, HudState,
-    HudSteering, HudSteerpoint, HudTargetCue, SteerName,
+    FUNNEL_POINTS, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudMissileCue, HudMode,
+    HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
 };
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -128,6 +128,7 @@ pub struct FlightSession {
     bomb_demo: Option<u8>,
     pending_fire_gun: bool,
     pending_fire_missile: bool,
+    pending_fire_aim120: bool,
     pending_deploy_flare: bool,
     pending_drop_bomb: bool,
     /// Rounds the gunsight imagines, for its funnel.
@@ -220,6 +221,7 @@ impl FlightSession {
             bomb_demo: None,
             pending_fire_gun: false,
             pending_fire_missile: false,
+            pending_fire_aim120: false,
             pending_deploy_flare: false,
             pending_drop_bomb: false,
             gun_trace: GunTrace::default(),
@@ -246,10 +248,13 @@ impl FlightSession {
         }
         self.stores = StoresState::new(&self.stores_spec, self.loadout);
         let aim9s = self.stores.count(StoreKind::Aim9m);
+        let aim120s = self.stores.count(StoreKind::Aim120c);
         let spec = self.world.airframe.spec.clone();
         let player = self.world.player_mut();
         player.aim9_count = aim9s;
         player.aim9_carried = aim9s;
+        player.aim120_count = aim120s;
+        player.aim120_carried = aim120s;
         self.stores.apply(&spec, &mut player.state);
         // A mission's own targets stay first in the list.
         self.world.ground_targets.extend(self.range.targets());
@@ -257,9 +262,7 @@ impl FlightSession {
         self.bomb_result = None;
         self.pending_drop_bomb = false;
         self.bomb_demo = None;
-        if !self.carries_bombs() && self.hud_mode == HudMode::Bomb {
-            self.hud_mode = HudMode::Nav;
-        }
+        self.drop_missing_mode();
     }
 
     /// The server flies every jet with the wingtip pair and no other stores,
@@ -271,14 +274,43 @@ impl FlightSession {
         self.bomb_result = None;
         self.bomb_demo = None;
         self.demo_pilot = None;
-        if self.hud_mode == HudMode::Bomb {
+        self.drop_missing_mode();
+    }
+
+    /// Leaves the mode of a weapon that this jet does not carry.
+    fn drop_missing_mode(&mut self) {
+        let missing = match self.hud_mode {
+            HudMode::Aim120 => !self.carries(StoreKind::Aim120c),
+            HudMode::Bomb => !self.carries(StoreKind::Mk82),
+            HudMode::Nav | HudMode::Gun | HudMode::Aim9 => false,
+        };
+        if missing {
             self.hud_mode = HudMode::Nav;
         }
     }
 
-    /// Whether the jet took off with bombs.
-    pub fn carries_bombs(&self) -> bool {
-        self.stores.count(StoreKind::Mk82) + self.stores.used(StoreKind::Mk82) > 0
+    /// Whether the jet took off with this store.
+    fn carries(&self, kind: StoreKind) -> bool {
+        self.stores.count(kind) + self.stores.used(kind) > 0
+    }
+
+    /// Selects the next weapon the jet took off with.
+    pub fn next_weapon(&mut self) {
+        let (aim120s, bombs) = (
+            self.carries(StoreKind::Aim120c),
+            self.carries(StoreKind::Mk82),
+        );
+        self.hud_mode = self.hud_mode.next(aim120s, bombs);
+    }
+
+    /// Where the next AIM-120 hangs, if one was asked for. It stays there if
+    /// the world does not let it go.
+    fn next_aim120(&mut self) -> Option<DVec3> {
+        if !std::mem::take(&mut self.pending_fire_aim120) {
+            return None;
+        }
+        let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Aim120c;
+        self.stores.slots().iter().find(hung).map(|s| s.pos_body_m)
     }
 
     /// Lets the next bomb go, if one was asked for and can be: returns where
@@ -305,8 +337,12 @@ impl FlightSession {
             self.stores.limit(StoreKind::Aim9m, left);
             return;
         }
-        if self.stores.count(StoreKind::Aim9m) > left {
+        let radar_left = self.world.player().aim120_count;
+        if self.stores.count(StoreKind::Aim9m) > left
+            || self.stores.count(StoreKind::Aim120c) > radar_left
+        {
             self.stores.limit(StoreKind::Aim9m, left);
+            self.stores.limit(StoreKind::Aim120c, radar_left);
             let spec = self.world.airframe.spec.clone();
             self.stores.apply(&spec, &mut self.world.player_mut().state);
         }
@@ -463,6 +499,8 @@ impl FlightSession {
             target_pos_ned: enemy.map(|a| a.state.pos_ned_m),
             target_vel_ned: enemy.map(|a| a.state.vel_ned_mps),
             incoming_missile_pos_ned: None,
+            radar_missile_pos_ned: None,
+            aim120_ready: false,
             seeker: SeekerStatus::default(),
             gun_aim_ned: enemy.and_then(|a| {
                 let target = GunTarget {
@@ -571,6 +609,7 @@ impl FlightSession {
         self.inputs.yaw = 0.0;
         self.pending_fire_gun = false;
         self.pending_fire_missile = false;
+        self.pending_fire_aim120 = false;
         self.pending_deploy_flare = false;
     }
 
@@ -736,10 +775,10 @@ impl FlightSession {
         apply_flight_axes(frame, &mut self.inputs);
         self.pending_fire_gun = frame.is_held(ButtonAction::FireGun);
         if frame.just_pressed(ButtonAction::FireMissile) {
-            if self.hud_mode == HudMode::Bomb {
-                self.pending_drop_bomb = true;
-            } else {
-                self.pending_fire_missile = true;
+            match self.hud_mode {
+                HudMode::Bomb => self.pending_drop_bomb = true,
+                HudMode::Aim120 => self.pending_fire_aim120 = true,
+                HudMode::Nav | HudMode::Gun | HudMode::Aim9 => self.pending_fire_missile = true,
             }
         }
         if frame.just_pressed(ButtonAction::DeployFlare) {
@@ -929,6 +968,7 @@ impl FlightSession {
             master_arm: self.master_arm,
             fire_gun: self.pending_fire_gun,
             fire_missile: std::mem::take(&mut self.pending_fire_missile),
+            fire_aim120: self.next_aim120(),
             deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
             drop_bomb: self.release_bomb(),
             locked_target_id: self.locked_target_id,
@@ -1322,14 +1362,21 @@ impl FlightSession {
             });
 
         let nose = DVec3::from(jet_basis.2.map(f64::from));
-        let aim9_cue = HudAim9Cue {
+        let radar_mode = self.hud_mode == HudMode::Aim120;
+        let (zone, shoot) = if radar_mode {
+            self.world
+                .player_aim120_zone(self.locked_target_id, self.master_arm)
+        } else {
+            (seeker.dlz, seeker.in_shoot_zone)
+        };
+        let missile_cue = HudMissileCue {
             seeker_az_rad: seeker.seeker_az_rad as f32,
             seeker_el_rad: seeker.seeker_el_rad as f32,
             locked: seeker.locked_target_id.is_some(),
-            in_shoot_zone: seeker.in_shoot_zone,
-            r_max_m: seeker.dlz.r_max_m as f32,
-            r_ne_m: seeker.dlz.r_ne_m as f32,
-            r_min_m: seeker.dlz.r_min_m as f32,
+            in_shoot_zone: shoot,
+            r_max_m: zone.r_max_m as f32,
+            r_ne_m: zone.r_ne_m as f32,
+            r_min_m: zone.r_min_m as f32,
         };
 
         let hud = HudState {
@@ -1364,10 +1411,12 @@ impl FlightSession {
             master_arm: self.master_arm,
             gun_rounds: player.gun.rounds_left,
             aim9_count: player.aim9_count,
+            aim120_count: player.aim120_count,
+            aim120_clock: (self.world.player_aim120_clock()).map(|(on, s)| (on, s as f32)),
             flares: player.flares_left,
             target: hud_target,
             steerpoint,
-            aim9: aim9_cue,
+            missile: missile_cue,
             gun_cross_uv: (!self.camera.mode.is_cockpit())
                 .then(|| {
                     let muzzle = DVec3::from_array(self.world.gun_spec.muzzle_body_m);
@@ -1421,13 +1470,20 @@ impl FlightSession {
                     HudMode::Nav => SelectedWeapon::None,
                     HudMode::Gun => SelectedWeapon::Gun,
                     HudMode::Aim9 => SelectedWeapon::Aim9,
+                    HudMode::Aim120 => SelectedWeapon::Aim120,
                     HudMode::Bomb => SelectedWeapon::Bomb,
                 },
                 gun_rounds: player.gun.rounds_left,
                 aim9_count: player.aim9_count,
                 aim9_carried: player.aim9_carried,
+                aim120_count: player.aim120_count,
+                aim120_carried: player.aim120_carried,
                 bombs: bombs_left,
-                seeker_lock: seeker.locked_target_id.is_some(),
+                seeker_lock: if radar_mode {
+                    self.locked_target_id.is_some()
+                } else {
+                    seeker.locked_target_id.is_some()
+                },
                 flares: player.flares_left,
                 chaff: player.chaff_left,
             },

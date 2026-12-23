@@ -284,6 +284,8 @@ impl MissionRuntime {
                 ac.flares_left = e.flares;
                 ac.aim9_count = e.aim9_count;
                 ac.aim9_carried = e.aim9_count;
+                ac.aim120_count = e.aim120_count;
+                ac.aim120_carried = e.aim120_count;
                 if let Some(n) = e.rounds {
                     ac.gun.rounds_left = n;
                 }
@@ -401,11 +403,17 @@ impl MissionRuntime {
             .iter()
             .filter(|m| m.track == MissileTrack::Aircraft(PLAYER_ID));
         pt.set("missiles_inbound", inbound.count())?;
+        let heard = world.missiles.iter().filter(|m| m.is_heard_by(PLAYER_ID));
+        pt.set("radar_missiles_inbound", heard.count())?;
         pt.set("fuel_kg", p.state.fuel_kg)?;
         pt.set("gun_rounds", p.gun.rounds_left)?;
         pt.set("aim9_count", p.aim9_count)?;
+        pt.set("aim120_count", p.aim120_count)?;
         pt.set("kills", world.player_kills)?;
         pt.set("hits", world.player_hits)?;
+        let mine = (world.missiles.iter())
+            .filter(|m| m.shooter_id == PLAYER_ID && m.track != MissileTrack::Lost);
+        ctx.set("missiles_flying", mine.count())?;
         ctx.set("player", pt)?;
 
         let mut enemies_alive = 0u32;

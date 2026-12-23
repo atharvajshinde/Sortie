@@ -178,6 +178,8 @@ fn test_picture(real: AvionicsState) -> AvionicsState {
         gun_rounds: 511,
         aim9_count: 2,
         aim9_carried: 2,
+        aim120_count: 1,
+        aim120_carried: 2,
         bombs: 0,
         seeker_lock: true,
         flares: 30,

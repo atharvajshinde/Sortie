@@ -1413,7 +1413,7 @@ fn apply_switches(fl: &mut FlightSession, actions: &ActionFrame) {
         };
     }
     if pressed(ButtonAction::CycleWeapon) {
-        fl.hud_mode = fl.hud_mode.next(fl.carries_bombs());
+        fl.next_weapon();
     }
     if pressed(ButtonAction::ToggleMasterArm) {
         fl.master_arm = !fl.master_arm;

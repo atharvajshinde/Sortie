@@ -859,6 +859,7 @@ impl<T: Transport> Server<T> {
                     master_arm: cmd.master_arm(),
                     fire_gun: gun,
                     fire_missile: missile,
+                    fire_aim120: None,
                     deploy_flare: flare,
                     drop_bomb: None,
                     locked_target_id: Some(u32::from(cmd.lock)).filter(|id| *id != 0),

@@ -74,6 +74,8 @@ pub enum SelectedWeapon {
     Gun,
     /// AIM-9 infrared missile.
     Aim9,
+    /// AIM-120 radar missile.
+    Aim120,
     /// Mk 82 bomb.
     Bomb,
 }
@@ -91,9 +93,13 @@ pub struct StoresReadout {
     pub aim9_count: u8,
     /// AIM-9s at the start of the sortie.
     pub aim9_carried: u8,
+    /// AIM-120 missiles left.
+    pub aim120_count: u8,
+    /// AIM-120s at the start of the sortie.
+    pub aim120_carried: u8,
     /// Mk 82 bombs left.
     pub bombs: u8,
-    /// True when the selected missile's seeker sees a target.
+    /// True when the selected missile has a target to go for.
     pub seeker_lock: bool,
     /// Flares left.
     pub flares: u16,

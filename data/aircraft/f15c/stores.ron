@@ -54,7 +54,7 @@ StoresSpec(
         ),
         (
             id: "intercept",
-            name: "2 × AIM-9M, 2 × AIM-120C. The AIM-120Cs cannot be fired yet.",
+            name: "2 × AIM-9M, 2 × AIM-120C",
             mounts: [
                 (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
                 (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),
