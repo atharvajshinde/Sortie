@@ -10,6 +10,7 @@ use sortie_gl::{DrawStats, Gl, GlError, GpuTimer, ShaderDialect};
 use crate::color::Rgba8;
 use crate::font::Face;
 use crate::overlay::Overlay;
+use crate::sections::{Section, SectionClock};
 
 /// The first frames also count what loading draws, so they set no peak.
 const START_FRAMES: u32 = 10;
@@ -72,6 +73,8 @@ pub struct Profiler {
     context_line: String,
     /// Reused per-line formatting buffer.
     line: String,
+    /// Times of the parts of the frame.
+    pub sections: SectionClock,
     /// Whether the panel is drawn.
     pub visible: bool,
 }
@@ -112,13 +115,17 @@ impl Profiler {
             texture_bytes: 0,
             context_line,
             line: String::with_capacity(128),
+            sections: SectionClock::new(gl, HISTORY),
             visible: true,
         })
     }
 
-    /// Starts GPU timing for this frame. Call before the first draw.
+    /// Starts GPU timing for this frame. Call before the first draw; further
+    /// calls in the same frame do nothing.
     pub fn begin_gpu_frame(&mut self) {
-        if let Some(t) = &mut self.gpu_timer {
+        if self.sections.splits_gpu() {
+            self.sections.begin_gpu();
+        } else if let Some(t) = &mut self.gpu_timer {
             t.begin();
         }
     }
@@ -126,6 +133,10 @@ impl Profiler {
     /// Ends GPU timing for this frame. Call after the last draw, before
     /// presenting.
     pub fn end_gpu_frame(&mut self) {
+        self.sections.end_gpu();
+        if self.sections.splits_gpu() {
+            return;
+        }
         if let Some(t) = &mut self.gpu_timer {
             t.end();
             t.collect();
@@ -301,6 +312,44 @@ impl Profiler {
         y += line_h + 4.0 * s;
 
         self.draw_graph(overlay, x, y, graph_w, graph_h, s);
+        self.draw_sections(overlay, [margin, 2.0 * margin + panel_h], pad, size, col);
+    }
+
+    /// Mean processor and graphics time of each part of the frame.
+    fn draw_sections(
+        &mut self,
+        overlay: &mut Overlay,
+        [left, top]: [f32; 2],
+        pad: f32,
+        size: f32,
+        col: f32,
+    ) {
+        let line_h = (size * 1.2).round();
+        let rows = Section::ALL.len() as f32 + 1.0;
+        let width = 32.0 * col + 2.0 * pad;
+        overlay.rect(left, top, width, rows * line_h + 2.0 * pad, PANEL);
+        let (x, mut y) = (left + pad, top + pad);
+        overlay.text(
+            x,
+            y,
+            Face::Mono,
+            size,
+            TITLE,
+            "mean ms          CPU      GPU",
+        );
+        for &section in Section::ALL {
+            y += line_h;
+            let (cpu, gpu) = self.sections.mean(section);
+            self.line.clear();
+            let _ = write!(self.line, "{:7.2}", ms(cpu));
+            match gpu {
+                Some(d) => {
+                    let _ = write!(self.line, "  {:7.2}", ms(d));
+                }
+                None => self.line.push_str("        -"),
+            }
+            self.row(overlay, x, y, 14.0 * col, size, section.label());
+        }
     }
 
     fn row(&mut self, overlay: &mut Overlay, x: f32, y: f32, label_w: f32, size: f32, label: &str) {

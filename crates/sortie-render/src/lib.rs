@@ -49,6 +49,7 @@ mod renderer;
 pub mod rig;
 pub mod scene;
 pub mod scenery;
+pub mod sections;
 mod shaders;
 pub mod sky;
 pub mod sky_model;

@@ -13,7 +13,7 @@ use crate::context::Gl;
 use crate::error::GlError;
 
 /// `GL_GPU_DISJOINT_EXT` from `EXT_disjoint_timer_query` (not in glow's list).
-const GPU_DISJOINT_EXT: u32 = 0x8FBB;
+pub(crate) const GPU_DISJOINT_EXT: u32 = 0x8FBB;
 
 /// Number of queries in flight; enough to cover typical driver latency.
 const RING: usize = 4;
@@ -21,7 +21,7 @@ const RING: usize = 4;
 /// Results longer than this are driver garbage (Mesa llvmpipe, for one,
 /// returns a raw timestamp for a query begun before its first scene) and are
 /// discarded. A real frame never takes a second of GPU time.
-const MAX_PLAUSIBLE_NS: u64 = 1_000_000_000;
+pub(crate) const MAX_PLAUSIBLE_NS: u64 = 1_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {

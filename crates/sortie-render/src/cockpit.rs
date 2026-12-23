@@ -241,6 +241,12 @@ impl CockpitGpu {
             })
     }
 
+    /// Repaints the display whose turn it is. Call before
+    /// [`CockpitPass::prepare`].
+    pub fn paint_displays(&mut self, inst: &CockpitInstance) -> Result<(), GlError> {
+        self.displays.update(&inst.hud, &inst.avionics)
+    }
+
     /// Makes the next frame repaint every display at once instead of one per
     /// frame. Used for captures of a single frame.
     pub fn refresh_displays(&mut self) {
@@ -621,7 +627,7 @@ impl CockpitPass {
         })
     }
 
-    /// Off-screen work of a frame: repaints a display, then draws the sun
+    /// Off-screen work of a frame: draws the sun
     /// shadow map and, when it is due, the cockpit as the canopy reflects it.
     /// Leaves the default framebuffer bound, so call it before binding the
     /// frame's own target.
@@ -632,7 +638,6 @@ impl CockpitPass {
         inst: &CockpitInstance,
         light: &CockpitLight<'_>,
     ) -> Result<(), GlError> {
-        cockpit.displays.update(&inst.hud, &inst.avionics)?;
         self.draw_shadow(gl, cockpit, inst, light.view.sun_dir)?;
         let sun = Vec3::from_array(light.view.sun_dir);
         let due = cockpit

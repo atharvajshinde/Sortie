@@ -26,6 +26,8 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
     /// Print a timing summary to stdout on exit.
     pub bench: bool,
+    /// Every frame moves the game on by 1/60 s, however long it took.
+    pub fixed_step: bool,
     /// Explicit verification scene (`None` = playable F-16C flight mode!).
     pub scene: Option<TestScene>,
     /// Start parked on Sierra Range AFB Runway 34 instead of airborne.
@@ -107,6 +109,7 @@ impl Default for Options {
             frames: None,
             screenshot: None,
             bench: false,
+            fixed_step: false,
             scene: None,
             runway: false,
             tier: None,
@@ -224,6 +227,7 @@ Options:
   --sky-effects <all|none|LIST>  Any of shafts,glory,contrails,lightning,rain,drops (default: the saved setting)
   --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
+  --fixed-step                 Move the game on by 1/60 s each frame, so that two runs fly the same
   -h, --help                   Show this help
   -V, --version                Show the version
 
@@ -308,6 +312,7 @@ where
             }
             "--screenshot" => opts.screenshot = Some(PathBuf::from(value("--screenshot")?)),
             "--bench" => opts.bench = true,
+            "--fixed-step" => opts.fixed_step = true,
             "--render-scale" => {
                 let v = value("--render-scale")?;
                 opts.render_scale = Some(match v.as_str() {

@@ -24,6 +24,7 @@ use crate::night::NightPass;
 use crate::overlay::Overlay;
 use crate::profiler::Profiler;
 use crate::scene::Scene;
+use crate::sections::Section;
 use crate::sky::{SKY_CUBE_SIZE, SkyPalette, SkyPass};
 use crate::terrain::{TerrainGpu, TerrainPass};
 use crate::vision::VisionPass;
@@ -396,6 +397,8 @@ impl Renderer {
     /// bakes the 64² sky environment cubemap if the light, air or terrain
     /// changed, and draws the cockpit's displays, sun shadow map and reflection.
     pub fn prepare_sky_cube(&mut self, scene: &Scene) -> Result<(), RenderError> {
+        self.profiler.begin_gpu_frame();
+        self.profiler.sections.enter(Section::SkyCube);
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
@@ -435,8 +438,12 @@ impl Renderer {
                 view_proj: view_projection(&scene.view),
                 sky_cube: &self.sky_cube,
             };
+            self.profiler.sections.enter(Section::Displays);
+            cp.paint_displays(inst)?;
+            self.profiler.sections.enter(Section::CockpitLight);
             self.cockpit_pass.prepare(&self.gl, cp, inst, &light)?;
         }
+        self.profiler.sections.enter(Section::JetShadow);
         if let Some(shadow) = &mut self.aircraft_shadow {
             shadow.prepare(&self.gl, &self.fleet, scene, self.tier)?;
         }
@@ -556,6 +563,7 @@ impl Renderer {
         let mut scene = self.in_its_light(scene, plain_albedo, plain_y_m)?;
 
         self.profiler.begin_gpu_frame();
+        self.profiler.sections.enter(Section::CloudPrepare);
         let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
         self.gl.set_viewport(Viewport::full(rw, rh))?;
         if let Some(studio) = &scene.studio {
@@ -583,6 +591,7 @@ impl Renderer {
         {
             clouds.prepare(&self.gl, &scene, self.wait_for_sky)?;
         }
+        self.profiler.sections.enter(Section::Terrain);
         let cloud_light = self.add_sky_effects(&mut scene);
         let scene = &scene;
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
@@ -627,7 +636,9 @@ impl Renderer {
                 self.aircraft_shadow.as_ref().and_then(|s| s.frame()),
             )?;
             if let Some(scenery) = &mut self.scenery {
+                self.profiler.sections.enter(Section::SceneryPrepare);
                 scenery.prepare(scene)?;
+                self.profiler.sections.enter(Section::Scenery);
                 scenery.draw(&self.gl, on_ground, view_proj)?;
             }
         }
@@ -643,6 +654,7 @@ impl Renderer {
             self.lit.draw(&self.gl, &self.test_mesh, instance)?;
         }
 
+        self.profiler.sections.enter(Section::Jets);
         for (ac, k) in self.fleet.iter().zip(0..) {
             // Only the player's jet drops bombs.
             let bombs: &[_] = if k == 0 { &scene.ordnance.bombs } else { &[] };
@@ -666,6 +678,7 @@ impl Renderer {
             )?;
         }
 
+        self.profiler.sections.enter(Section::Cockpit);
         if let Some(cp_inst) = &scene.cockpit
             && let Some(cp_gpu) = &self.hero_cockpit
         {
@@ -673,6 +686,7 @@ impl Renderer {
                 .draw_opaque(&self.gl, cp_gpu, cp_inst, self.tier, &cockpit_light)?;
         }
 
+        self.profiler.sections.enter(Section::Sky);
         if scene.studio.is_none() {
             self.sky.draw(
                 &self.gl,
@@ -685,6 +699,7 @@ impl Renderer {
                 night.draw(&self.gl, scene, view_proj, sun_dir, (rw, rh))?;
             }
         }
+        self.profiler.sections.enter(Section::Clouds);
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
         {
@@ -698,6 +713,7 @@ impl Renderer {
             };
             clouds.draw(&self.gl, &frame)?;
         }
+        self.profiler.sections.enter(Section::Effects);
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sight = |rel: Vec3| clouds.map_or(1.0, |c| c.sight(scene, rel));
         for (ac, k) in self.fleet.iter().zip(0..) {
@@ -751,6 +767,7 @@ impl Renderer {
             },
         )?;
 
+        self.profiler.sections.enter(Section::Glass);
         let mut combiner_proj = None;
         let mut hud_glass = None;
         if let Some(cp_inst) = &scene.cockpit
@@ -771,6 +788,7 @@ impl Renderer {
             }
         }
 
+        self.profiler.sections.enter(Section::Post);
         let motion = if self.shutter > 0.0 && self.tier != QualityTier::Potato {
             self.motion.advance(scene)
         } else {
@@ -796,6 +814,7 @@ impl Renderer {
             self.dazzle.draw(&self.gl, width, height, &view)?;
         }
 
+        self.profiler.sections.enter(Section::Overlay);
         self.overlay.clear();
         if let Some((rect, boresight)) = combiner_proj
             && let Some(cp_inst) = &scene.cockpit

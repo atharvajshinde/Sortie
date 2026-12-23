@@ -14,10 +14,11 @@ use sortie_render::QualityTier;
 use sortie_render::Renderer;
 use sortie_render::capture;
 use sortie_render::scene::{Scene, TestScene};
+use sortie_render::sections::Section;
 use sortie_terrain::Terrain;
 
 use crate::AppError;
-use crate::bench::{log_summary, print_bench};
+use crate::bench::{log_summary, print_bench, print_sections};
 use crate::cameras::FreeCamera;
 use crate::cli::Options;
 use crate::game::{Game, Io};
@@ -175,6 +176,8 @@ fn open_game(
 
 /// Game time between two pictures of `--record`, however long they take.
 const RECORD_STEP_S: f64 = 1.0 / 30.0;
+/// Game time between two frames of `--fixed-step`.
+const FIXED_STEP_S: f64 = 1.0 / 60.0;
 
 /// Runs the application until exit or `--frames` limit.
 pub fn run(opts: &Options) -> Result<(), AppError> {
@@ -228,6 +231,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut renderer = Renderer::new(window.gl().clone())?;
     // The profiler is a developer tool: hidden unless asked for.
     renderer.profiler.visible = opts.profiler && !opts.no_profiler;
+    if opts.bench {
+        renderer.profiler.sections.keep_all();
+    }
     let render_scale = |s: &Settings| {
         opts.render_scale.unwrap_or(if interactive {
             s.resolution_percent.map(|p| f32::from(p) / 100.0)
@@ -333,10 +339,15 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     'main: loop {
         let waited = pacer.wait(fps_limit(&applied));
         let start = Instant::now();
+        let measured = opts.bench || renderer.profiler.visible;
+        renderer.profiler.sections.start_frame(measured);
+        renderer.profiler.sections.enter(Section::Events);
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
         let dt_s = if opts.record.is_some() {
             RECORD_STEP_S
+        } else if opts.fixed_step {
+            FIXED_STEP_S
         } else {
             interval.map_or(1.0 / 60.0, |d| d.as_secs_f64().min(0.1))
         };
@@ -426,6 +437,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         }
         let (width, height) = window.drawable_size();
+        renderer.profiler.sections.enter(Section::Simulation);
         let mut scene = match &mut mode {
             Mode::Test(t) => t.frame(
                 opts,
@@ -493,6 +505,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     renderer.set_frame_limit(fps_limit(s));
                 }
                 applied.clone_from(s);
+                renderer.profiler.sections.enter(Section::Scene);
                 let mut io = Io {
                     config: &mut mapper.config,
                     music: &mut music,
@@ -529,6 +542,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         );
         renderer.prepare_sky_cube(&scene)?;
         renderer.render(width, height, &scene)?;
+        renderer.profiler.sections.enter(Section::Finish);
         frame += 1;
         let last_frame = opts.frames.is_some_and(|n| frame >= n);
 
@@ -550,7 +564,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 path.display()
             );
         }
+        renderer.profiler.sections.enter(Section::Swap);
         window.swap();
+        renderer.profiler.sections.end_frame();
         if let Some(interval) = interval {
             renderer.record_frame(cpu, interval, waited);
         }
@@ -565,6 +581,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         log_summary(&summary, frame, elapsed);
         if opts.bench {
             print_bench(&summary, &renderer, &window, opts, tier, frame, elapsed);
+            print_sections(&renderer.profiler.sections);
         }
     }
 
