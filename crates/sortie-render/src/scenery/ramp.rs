@@ -24,6 +24,10 @@ const LINE_ALPHA: f32 = 0.50;
 /// The line fades in and out over these distances, metres.
 const FADE_IN_M: (f32, f32) = (3.0, 14.0);
 const FADE_OUT_M: f32 = 70.0;
+/// Longest piece of the line on a straight, metres, and the cosine of the
+/// smallest bend that counts as a turn, about one degree.
+const STRAIGHT_STEP_M: f64 = 16.0;
+const STRAIGHT_COS: f64 = 0.9998;
 /// Marks are drawn this much nearer to the eye than the ground they lie on.
 /// That moves nothing on the screen and wins the depth test.
 const NEARER: f32 = 0.992;
@@ -99,9 +103,37 @@ fn pulled_m(state: CrewState, for_s: f32) -> f32 {
     }
 }
 
+/// The points a line needs: close together in turns and where it fades in,
+/// `STRAIGHT_STEP_M` apart on straights.
+fn thinned(points: &[DVec3]) -> Vec<DVec3> {
+    let mut kept: Vec<DVec3> = Vec::with_capacity(points.len());
+    let mut way_m = 0.0;
+    for (i, &p) in points.iter().enumerate() {
+        way_m += p.distance(points[i.saturating_sub(1)]);
+        let needed = match (kept.last(), points.get(i + 1)) {
+            (Some(&last), Some(&next)) => {
+                let turns = (p - last)
+                    .normalize_or_zero()
+                    .dot((next - p).normalize_or_zero());
+                way_m < f64::from(FADE_IN_M.1) + 2.0
+                    || turns < STRAIGHT_COS
+                    || next.distance(last) > STRAIGHT_STEP_M
+            }
+            _ => true,
+        };
+        if needed {
+            kept.push(p);
+        }
+    }
+    kept
+}
+
 /// A band along `points` with soft edges.
 fn taxi_line(mesh: &mut Mesh, points: &[DVec3], eye: DVec3, colour: [u8; 3]) {
-    let rel: Vec<Vec3> = points.iter().map(|p| (*p - eye).as_vec3()).collect();
+    let rel: Vec<Vec3> = thinned(points)
+        .iter()
+        .map(|p| (*p - eye).as_vec3())
+        .collect();
     let mut way = vec![0.0; rel.len()];
     for i in 1..rel.len() {
         way[i] = way[i - 1] + rel[i].distance(rel[i - 1]);
@@ -217,7 +249,7 @@ mod tests {
         let mut m = Mesh::new();
         taxi_line(&mut m, &points, DVec3::new(0.0, 103.0, 5.0), LINE);
         let tris = m.bytes.len() / STRIDE / 3;
-        assert!((1_200..1_600).contains(&tris), "{tris}");
+        assert!((120..350).contains(&tris), "{tris}");
         assert_eq!(alphas(&m).next(), Some(0));
         assert_eq!(alphas(&m).last(), Some(0));
         let most = alphas(&m).max().expect("vertices");

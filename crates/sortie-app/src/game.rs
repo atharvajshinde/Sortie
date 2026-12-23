@@ -435,7 +435,7 @@ impl Game {
         session.squad.numbers = renderer.livery_numbers();
         session.set_loadout(loadout);
         if self.tier == QualityTier::Potato {
-            session.parked_detail_m = 28.0;
+            session.parked_detail_m = 20.0;
             session.parked_range_m = 1_500.0;
             session.air = Airflow::simple().over(session.air.climate);
         }

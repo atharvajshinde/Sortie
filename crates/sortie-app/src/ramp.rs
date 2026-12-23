@@ -383,6 +383,8 @@ mod tests {
         assert_eq!(ramp.sounding(), Some(SwitchKind::Toggle));
         ramp.step(&spec, &jet, false, 0.01);
         assert_eq!(ramp.sounding(), None);
+        assert_eq!(ramp.turn_light(), "TAXI LIGHT");
+        assert_eq!(ramp.turn_light(), "LANDING LIGHT");
     }
 
     #[test]

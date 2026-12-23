@@ -5,6 +5,7 @@ use std::path::Path;
 
 use glam::{DVec3, Vec3};
 use sortie_assets::liveries::STANDARD;
+use sortie_core::ramp::LandingLight;
 use sortie_render::aircraft::AircraftAnim;
 use sortie_render::camera::CameraBasis;
 use sortie_render::capture;
@@ -79,6 +80,7 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         gear_nose_deploy: deploy,
         gear_main_l_deploy: deploy,
         gear_main_r_deploy: deploy,
+        landing_light: LandingLight::Landing,
         ..clean
     };
     // The limits of data/aircraft/f16c/aircraft.ron.
