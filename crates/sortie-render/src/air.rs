@@ -264,8 +264,8 @@ fn sky_irradiance(slice: &[SkyTexel], horizon_mu: f32) -> Rgb {
         let row = &slice[e * SIZE.azimuth..(e + 1) * SIZE.azimuth];
         for (z, px) in row.iter().enumerate() {
             let width = sky_model::azimuth_share(z, SIZE.azimuth);
-            for c in 0..3 {
-                sum[c] += px.radiance[c] * ring * width;
+            for (sum, radiance) in sum.iter_mut().zip(px.radiance) {
+                *sum += radiance * ring * width;
             }
         }
     }
@@ -277,8 +277,8 @@ fn horizon_mean(slice: &[SkyTexel]) -> Rgb {
     let row = &slice[SIZE.elevation / 2 * SIZE.azimuth..][..SIZE.azimuth];
     let mut sum = [0.0; 3];
     for (z, px) in row.iter().enumerate() {
-        for c in 0..3 {
-            sum[c] += px.haze[c] * sky_model::azimuth_share(z, SIZE.azimuth);
+        for (sum, haze) in sum.iter_mut().zip(px.haze) {
+            *sum += haze * sky_model::azimuth_share(z, SIZE.azimuth);
         }
     }
     sum
