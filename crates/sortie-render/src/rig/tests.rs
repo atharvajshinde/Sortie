@@ -16,9 +16,17 @@ fn jet_of(id: &str) -> (ModelAsset, Rig) {
     (model, rig)
 }
 
-/// The jets with two engines, and how far their wheels hang below the centre
-/// of gravity.
-const TWINS: [(&str, f32); 2] = [("f15c", 2.30), ("fa18c", 2.05)];
+/// The jets with twin fins, and how far their wheels hang below the centre of
+/// gravity.
+const TWINS: [(&str, f32); 4] = [
+    ("f15c", 2.30),
+    ("fa18c", 2.05),
+    ("f22a", 2.05),
+    ("f35a", 1.95),
+];
+
+/// Those that carry their weapons inside and brake with their other surfaces.
+const STEALTH: [&str; 2] = ["f22a", "f35a"];
 
 fn gear_down() -> AircraftAnim {
     AircraftAnim {
@@ -414,27 +422,40 @@ fn twins_surfaces_move_the_way_the_simulation_means() {
             stabilator_l_rad: 0.2,
             stabilator_r_rad: 0.2,
             rudder_rad: 0.2,
-            airbrake_l_rad: 0.5,
-            airbrake_r_rad: 0.5,
             ..rest
         };
+        let surfaces: &[&str] = if id == "f35a" {
+            &["flaperon", "stabilator"]
+        } else {
+            &["flaperon", "flap", "stabilator"]
+        };
         for side in ["L", "R"] {
-            for name in ["flaperon", "flap", "stabilator"] {
+            for name in surfaces {
                 let d = shift(both, &format!("{name}_{side}"));
                 assert!(d.y < -0.05, "{id}: {name}_{side} moves {d}");
             }
             let d = shift(both, &format!("rudder_{side}"));
             assert!(d.x > 0.05, "{id}: rudder_{side} moves {d}");
         }
-        assert!(shift(both, "airbrake").y > 0.3, "{id}: airbrake opens up");
         // Rolling moves the ailerons and leaves the flaps alone.
         let roll = AircraftAnim {
             flaperon_l_rad: 0.2,
             flaperon_r_rad: -0.2,
             ..rest
         };
-        assert!(shift(roll, "flap_L").length() < 1e-4);
         assert!(shift(roll, "flaperon_L").y < -0.05 && shift(roll, "flaperon_R").y > 0.05);
+        if surfaces.contains(&"flap") {
+            assert!(shift(roll, "flap_L").length() < 1e-4);
+        }
+        if STEALTH.contains(&id) {
+            continue;
+        }
+        let brakes = AircraftAnim {
+            airbrake_l_rad: 0.5,
+            airbrake_r_rad: 0.5,
+            ..rest
+        };
+        assert!(shift(brakes, "airbrake").y > 0.3, "{id}: airbrake opens up");
         let hook = AircraftAnim {
             tailhook_deploy: 1.0,
             ..rest
@@ -481,5 +502,95 @@ fn twins_stand_on_their_wheels_and_fold_them_away() {
         let axle = |name: &str| node(&model, &rig, &up, name).x_axis.y.abs();
         assert!(axle("gear_main_L_wheel") > 0.8 && axle("gear_main_R_wheel") > 0.8);
         assert!(axle("gear_nose_wheel") < 0.2);
+    }
+}
+
+#[test]
+fn stealth_jets_brake_with_their_rudders() {
+    for id in STEALTH {
+        let (model, rig) = jet_of(id);
+        let rest = gear_down();
+        let brakes = AircraftAnim {
+            airbrake_l_rad: 1.0,
+            airbrake_r_rad: 1.0,
+            ..rest
+        };
+        let shift = |name: &str| {
+            tail_end(&points(&model, &rig, &brakes, name))
+                - tail_end(&points(&model, &rig, &rest, name))
+        };
+        // Port is +X: both trailing edges swing outward.
+        assert!(shift("rudder_L").x > 0.05, "{id}: {}", shift("rudder_L"));
+        assert!(shift("rudder_R").x < -0.05, "{id}: {}", shift("rudder_R"));
+    }
+}
+
+#[test]
+fn bay_doors_open_downward_or_outward_and_only_for_their_own_bay() {
+    for (id, pairs) in [("f22a", &["side", "main"][..]), ("f35a", &["main"][..])] {
+        let (model, rig) = jet_of(id);
+        let rest = AircraftAnim::default();
+        let moved = |a: &AircraftAnim, name: &str| {
+            points(&model, &rig, a, name)
+                .iter()
+                .zip(points(&model, &rig, &rest, name))
+                .map(|(p, q)| p.distance(q))
+                .fold(0.0, f32::max)
+        };
+        for pair in pairs {
+            let open = |side: f32, main: f32| AircraftAnim {
+                bay_side_open: side,
+                bay_main_open: main,
+                ..rest
+            };
+            let (own, other) = if *pair == "side" {
+                (open(1.0, 0.0), open(0.0, 1.0))
+            } else {
+                (open(0.0, 1.0), open(1.0, 0.0))
+            };
+            let doors: Vec<&str> = model
+                .nodes
+                .iter()
+                .filter(|n| n.name.starts_with(&format!("bay_{pair}_")) && !n.primitives.is_empty())
+                .map(|n| n.name.as_str())
+                .collect();
+            assert_eq!(doors.len(), 4, "{id}: {pair} doors {doors:?}");
+            for door in doors {
+                assert!(moved(&own, door) > 0.1, "{id}: {door} stays shut");
+                assert!(moved(&other, door) < 1e-4, "{id}: {door} opens too");
+            }
+        }
+    }
+}
+
+#[test]
+fn raptor_nozzles_turn_with_the_thrust() {
+    let (model, rig) = jet_of("f22a");
+    let rest = AircraftAnim::default();
+    let up = AircraftAnim {
+        nozzle_vector_rad: 0.2,
+        ..rest
+    };
+    let flaps: Vec<&str> = model
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| {
+            matches!(rig.nodes[*i].motion, Motion::NozzleFlap(_)) && !n.primitives.is_empty()
+        })
+        .map(|(_, n)| n.name.as_str())
+        .collect();
+    assert_eq!(flaps.len(), 4, "{flaps:?}");
+    let lift = |name: &str| {
+        (tail_end(&points(&model, &rig, &up, name)) - tail_end(&points(&model, &rig, &rest, name)))
+            .y
+    };
+    // All four swing the same way, by about as much.
+    let lifts: Vec<f32> = flaps.iter().map(|f| lift(f)).collect();
+    for l in &lifts {
+        assert!(
+            l.abs() > 0.05 && (l / lifts[0] - 1.0).abs() < 0.5,
+            "{flaps:?} {lifts:?}"
+        );
     }
 }

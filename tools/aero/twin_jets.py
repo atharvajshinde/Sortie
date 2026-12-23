@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes data/aircraft/{f15c,fa18c}/aircraft.ron.
+"""Writes data/aircraft/{f15c,fa18c,f22a,f35a}/aircraft.ron.
 
 F/A-18C: the aerodynamics are the published fits to NASA's F/A-18 HARV data in
 Chakraborty, Seiler and Balas, "Applications of Linear and Nonlinear Robustness
@@ -14,10 +14,19 @@ NASA CR-186019. No coefficient tables were found that one may read, so its
 curves are estimates: a stable, tailed delta of aspect ratio 3 that trims to
 about 33 degrees and loses the grip of its fins near 30.
 
+F-22A and F-35A: weights, sizes, thrust and speeds are published. No table of
+coefficients or inertias was found for either, so all their curves are
+estimates like the F-15C's, shaped by the wing's sweep and aspect ratio and set
+so that the jets reach the published figures. Inertias are scaled from the
+F-15's and F/A-18's by mass and size. The limit on the angle of attack is the
+game's own: the real jets go to 50 degrees and beyond, where nothing public
+says how they handle.
+
 All effects of Mach number are estimates, set so that the jets reach their
 published speeds. Run from the repository root after changing anything here.
 """
 import math
+import os
 
 SLUG_FT2 = 1.35582
 
@@ -156,6 +165,111 @@ def eagle():
     )
 
 
+def separation(lift, k, lost):
+    """Drag past `k` CL^2: the share `lost` of the leading edge's pull is gone."""
+    out = []
+    for a, y in lift:
+        if a < 75:
+            full = y * math.tan(math.radians(a)) - k * y * y
+            out.append((a, max(full, 0.0) * lost.get(a, 1.0)))
+    return out + [(75, 2.05), (90, 2.10), (135, 1.0), (180, 0.1)]
+
+
+def around(lift):
+    """The lift curve for every direction of the wind."""
+    return [(-180, 0.0), (-135, 0.8), (-90, 0.0)] + [p for p in odd(lift, 0.8) if p[0] > -90] + [(135, -0.8), (180, 0.0)]
+
+
+def scaled(inertia, mass, span, length):
+    """Inertias of a jet that is this many times as heavy, wide and long."""
+    x, y, z = inertia
+    return [x * mass * span**2, y * mass * length**2, z * mass * length**2]
+
+
+def raptor():
+    lift = [(0, 0.0), (5, 0.29), (10, 0.60), (15, 0.90), (20, 1.16), (25, 1.37), (30, 1.52), (35, 1.58), (40, 1.55), (50, 1.36), (60, 1.08), (75, 0.55), (90, 0.0)]
+    k = 0.140
+    j = eagle()
+    j.update(
+        id="f22a", name="F-22A Raptor",
+        sources=[
+            "USAF fact sheet: weight 43,340 lb, internal fuel 18,000 lb, span 44 ft 6 in, Mach 2 class, supercruise above Mach 1.5",
+            "Lockheed Martin F-22 product card FG15-1758: wing area 840 sq ft, engines in the 35,000 lb class",
+            "Aerodynamic curves and inertias: estimates, see tools/aero/twin_jets.py",
+        ],
+        empty=19659.0, fuel=8165.0, stores=400.0,
+        inertia=scaled(eagle()["inertia"], 24140 / 20412, 13.56 / 13.05, 18.92 / 19.43), ixz=-600 * SLUG_FT2,
+        ref_mass=24140.0, mass_source="Weights: USAF fact sheet. Inertia: scaled from the F-15's by mass and size",
+        area=78.04, span=13.56, chord=6.73,
+        cl=around(lift), cd_sep=separation(lift, k, {0: 0, 5: 0, 10: 0.20, 15: 0.40, 20: 0.65, 25: 0.85}),
+        cd0=[(0, 0.0158), (0.7, 0.0161), (0.85, 0.0178), (0.95, 0.0290), (1.05, 0.0440), (1.2, 0.0450), (1.5, 0.0340), (1.8, 0.0300), (2.0, 0.0315), (2.5, 0.0400)],
+        k=[(0, k), (0.8, 0.145), (1.05, 0.21), (1.4, 0.28), (2.0, 0.36), (2.5, 0.42)],
+        cm=[(-180, 0.0), (-90, 0.8), (-20, 0.10), (0, 0.010), (10, -0.030), (20, -0.090), (30, -0.200), (40, -0.350), (60, -0.640), (90, -0.900), (135, -0.5), (180, 0.0)],
+        cl_lef=0.10, cl_flap=0.30, gains=(0.08, 0.065, 0.36), roll_gains=(0.34, 0.50, 0.55),
+        surfaces=(25, 20, 30, 30, 30),
+        # No airbrake of its own: this is what rudders and ailerons turned
+        # against each other are taken to give.
+        drags=(0.050, 0.026, 0.030, 0.60),
+        count=2, engine="2 × Pratt & Whitney F119-PW-100",
+        engine_source="Lockheed Martin product card: 35,000 lbf class with afterburner, each; both together here. Dry thrust of 26,000 lbf each: estimate",
+        thrust=(6000.0, 231300.0, 311400.0), spool=(1.8, 0.8, 1.1, 0.30), tsfc=(2.2e-5, 5.4e-5, 0.32),
+        dry=[(0, 1.0), (0.3, 0.95), (0.7, 0.99), (0.9, 1.02), (1.2, 1.03), (1.6, 1.22), (2.0, 1.20), (2.5, 0.9)],
+        ab=[(0, 1.0), (0.3, 0.98), (0.7, 1.28), (0.9, 1.38), (1.2, 1.38), (1.6, 1.70), (2.0, 1.80), (2.5, 1.20)],
+        vectoring=dict(limit=20.0, arm=5.75, rate=40.0, fade=(9000.0, 20000.0),
+                       source="Pratt & Whitney: up to 20 degrees up or down, by the flight computer. Arm: measured on the model. Rate and the air pressures between which it fades: estimates"),
+        trim=-9.5, g=(9.0, -3.0), aoa=27.5, roll=220.0, alpha_gains=(0.0, 1.8, 0.8), full_g=16500.0,
+        wheels=((5.28, 2.05), (-0.80, 1.62, 2.05)), belly=1.00, load=19659.0,
+        vne=411.5, mach_limit=2.05,
+        targets=(405.0, 590.0, 315.0, 59.0, 330.0, 64.0),
+        target_source="Mach 2 at height: USAF, Mach 2 class. 62,000 ft/min: often printed, not official. Speed at sea level, rotation and take-off roll: estimates. Stall: the lift above at the limit of 27.5 degrees",
+    )
+    return j
+
+
+def lightning():
+    lift = [(0, 0.0), (5, 0.375), (10, 0.76), (15, 1.08), (20, 1.30), (25, 1.42), (30, 1.48), (35, 1.51), (40, 1.46), (50, 1.28), (60, 1.03), (75, 0.55), (90, 0.0)]
+    k = 0.135
+    j = eagle()
+    j.update(
+        id="f35a", name="F-35A Lightning II",
+        sources=[
+            "Lockheed Martin F-35A product card FG15-1280: size, wing area 460 sq ft, fuel 18,250 lb, 9 g, Mach 1.6, thrust",
+            "Lockheed Martin F-35 variants page: 29,300 lb empty",
+            "Aerodynamic curves and inertias: estimates, see tools/aero/twin_jets.py",
+        ],
+        empty=13290.0, fuel=8278.0, stores=400.0,
+        inertia=scaled(hornet()["inertia"], 17829 / 14363, 10.7 / 11.43, 15.7 / 17.07), ixz=-1000 * SLUG_FT2,
+        ref_mass=17829.0, mass_source="Weights: Lockheed Martin. Inertia: scaled from the F/A-18's by mass and size",
+        area=42.7, span=10.7, chord=4.47,
+        cl=around(lift), cd_sep=separation(lift, k, {0: 0, 5: 0, 10: 0.0, 15: 0.12, 20: 0.50, 25: 0.9}),
+        cd0=[(0, 0.0200), (0.7, 0.0204), (0.85, 0.0230), (0.95, 0.0380), (1.05, 0.0560), (1.2, 0.0560), (1.5, 0.0490), (1.6, 0.0480), (1.8, 0.0520), (2.0, 0.0560)],
+        k=[(0, k), (0.8, 0.142), (1.05, 0.18), (1.4, 0.27), (2.0, 0.36)],
+        mach_cl=[(0, 1.0), (0.85, 1.07), (1.05, 1.03), (1.4, 0.88), (2.0, 0.68)],
+        cm=[(-180, 0.0), (-90, 0.8), (-20, 0.10), (0, 0.010), (10, -0.030), (20, -0.100), (30, -0.220), (40, -0.420), (60, -0.780), (90, -0.950), (135, -0.5), (180, 0.0)],
+        # Large tails for the wing: a fifth stronger than the F-15's when the wing flies.
+        up=[(-20, 0.34), (0, 0.35), (20, 0.32), (30, 0.26), (45, 0.16), (60, 0.10), (90, 0.05)],
+        down=[(-20, -0.19), (0, -0.20), (20, -0.20), (30, -0.19), (45, -0.17), (60, -0.13), (90, -0.06)],
+        cl_lef=0.10, cl_flap=0.32,
+        # Canted fins and a wide body: it keeps pointing into the wind when slow.
+        cnb=[(-20, 0.13), (0, 0.14), (15, 0.12), (25, 0.08), (30, 0.05), (35, 0.03), (45, 0.02), (60, 0.0), (90, 0.0)],
+        cnr=[(-20, -0.38), (0, -0.38), (30, -0.48), (60, -0.40), (90, -0.20)],
+        gains=(0.04, 0.038, 0.35), roll_gains=(0.15, 0.6, 0.3),
+        surfaces=(25, 25, 30, 30, 30),
+        drags=(0.055, 0.032, 0.035, 0.60),
+        count=1, engine="Pratt & Whitney F135-PW-100",
+        engine_source="Lockheed Martin product card: 25,000 lbf dry and 40,000 lbf with afterburner",
+        thrust=(3800.0, 111200.0, 177900.0), spool=(2.0, 0.9, 1.3, 0.35), tsfc=(2.3e-5, 5.4e-5, 0.20),
+        dry=[(0, 1.0), (0.3, 0.94), (0.7, 0.96), (0.9, 0.98), (1.2, 1.04), (1.6, 1.02), (2.0, 0.70)],
+        ab=[(0, 1.0), (0.3, 0.96), (0.7, 1.06), (0.9, 1.12), (1.2, 1.40), (1.6, 1.90), (2.0, 1.20)],
+        trim=-16.0, g=(9.0, -3.0), aoa=27.5, roll=220.0, alpha_gains=(0.0, 1.6, 0.8), full_g=17800.0,
+        wheels=((5.15, 1.95), (-0.75, 1.72, 1.95)), belly=1.02, load=13290.0,
+        vne=360.0, mach_limit=1.6,
+        targets=(360.0, 472.0, 203.0, 69.0, 480.0, 74.0),
+        target_source="Mach 1.6: Lockheed Martin. 700 knots at sea level: Edwards AFB, F-35 pushes the envelope (2012). 40,000 ft/min: often printed, not official. Rotation and take-off roll: estimates. Stall: the lift above at the limit of 27.5 degrees",
+    )
+    return j
+
+
 def strut(name, x, y, z, stroke, spring, damp, steer):
     return f"""StrutSpec(
             name: "{name}",
@@ -170,6 +284,21 @@ def strut(name, x, y, z, stroke, spring, damp, steer):
             steerable: {str(steer).lower()},
             braked: {str(not steer).lower()},
         )"""
+
+
+def vectoring(v):
+    if v is None:
+        return ""
+    return f"""        vectoring: Some(VectoringSpec(
+            max_deg: {v['limit']},
+            arm_m: {v['arm']},
+            rate_deg_s: {v['rate']},
+            full_below_pa: {v['fade'][0]},
+            none_above_pa: {v['fade'][1]},
+            source: "{v['source']}",
+            estimated: true,
+        )),
+"""
 
 
 def write(j):
@@ -240,7 +369,7 @@ AircraftSpec(
     engine: EngineSpec(
         name: "{j['engine']}",
         source: "{j['engine_source']}",
-        count: 2,
+        count: {j.get('count', 2)},
         idle_thrust_sl_n: {j['thrust'][0]},
         mil_thrust_sl_n: {j['thrust'][1]},
         ab_thrust_sl_n: {j['thrust'][2]},
@@ -253,11 +382,11 @@ AircraftSpec(
         tsfc_mil_kg_per_ns: {j['tsfc'][0]},
         tsfc_ab_kg_per_ns: {j['tsfc'][1]},
         idle_fuel_flow_kg_s: {j['tsfc'][2]},
-        // Two engines of this size, estimated from the F-16's.
+        // {'One engine' if j.get('count') == 1 else 'Two engines'} of this size, estimated from the F-16's.
         angular_momentum_kg_m2_s: {j['thrust'][2] / 129400.0 * 216.9:.1f},
         mach_dry_table: {t['dry']},
         mach_ab_table: {t['ab']},
-    ),
+{vectoring(j.get('vectoring'))}    ),
     fbw: FbwSpec(
         max_g_pos: {j['g'][0]},
         max_g_neg: {j['g'][1]},
@@ -306,9 +435,12 @@ AircraftSpec(
     ),
 )
 """
+    os.makedirs(f"data/aircraft/{j['id']}", exist_ok=True)
     with open(f"data/aircraft/{j['id']}/aircraft.ron", "w") as f:
         f.write(out)
 
 
 write(hornet())
 write(eagle())
+write(raptor())
+write(lightning())

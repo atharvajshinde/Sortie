@@ -9,7 +9,7 @@ uniform vec4 u_bones[168]; // 56 parts, three rows each
 // [1] tailplane root x, 1 / length, fin root y, 1 / height
 // [2] rise of the left and right wingtip, their twist
 // [3] rise of the tailplanes' tips, shift of the fins' tips
-// [4] least x of a fin
+// [4] least x of a fin, how far the front of the tail runs aft per metre outboard
 uniform vec4 u_flex[5];
 
 vec3 bone_dir(vec3 d) {
@@ -37,7 +37,7 @@ void flex(inout vec3 p, inout vec3 n) {
     float s_out = abs(p.x);
     vec2 slope = vec2(0.0); // of the surface, along x and z
     float rise = 0.0;
-    if (p.z > u_flex[0].w) {
+    if (p.z > u_flex[0].w - u_flex[4].y * max(s_out - u_flex[1].x, 0.0)) {
         float s = max((s_out - u_flex[0].x) * u_flex[0].y, 0.0);
         vec2 beam = mix(u_flex[2].y, u_flex[2].x, port) * cantilever(s);
         float twist = mix(u_flex[2].w, u_flex[2].z, port) * min(s, 1.0) * min(4.0 * s, 1.0);

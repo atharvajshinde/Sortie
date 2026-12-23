@@ -27,10 +27,11 @@ pub enum Part {
     Tailhook,
     Nozzle,
     Afterburner,
+    Bays,
 }
 
 impl Part {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Gear,
         Self::Canopy,
         Self::Airbrake,
@@ -41,6 +42,7 @@ impl Part {
         Self::Tailhook,
         Self::Nozzle,
         Self::Afterburner,
+        Self::Bays,
     ];
 
     pub fn label(self) -> &'static str {
@@ -55,6 +57,7 @@ impl Part {
             Self::Tailhook => "Tailhook",
             Self::Nozzle => "Exhaust nozzle",
             Self::Afterburner => "Afterburner",
+            Self::Bays => "Weapon bays",
         }
     }
 
@@ -62,7 +65,7 @@ impl Part {
     pub fn positions(self) -> [&'static str; 2] {
         match self {
             Self::Gear | Self::Tailhook => ["Up", "Down"],
-            Self::Canopy | Self::Airbrake => ["Closed", "Open"],
+            Self::Canopy | Self::Airbrake | Self::Bays => ["Closed", "Open"],
             Self::Flaperons | Self::LeadingEdge => ["Up", "Down"],
             Self::Stabilators => ["Level", "Nose up"],
             Self::Rudder => ["Centre", "Left"],
@@ -75,8 +78,10 @@ impl Part {
     pub fn help(self) -> &'static str {
         match self {
             Self::Gear => "Three wheels that fold into the belly after take-off.",
-            Self::Canopy => "One clear bubble that hinges at the back.",
-            Self::Airbrake => "Split panels beside the nozzle that open to slow the jet.",
+            Self::Canopy => "The clear cover over the pilot tips up on a hinge.",
+            Self::Airbrake => {
+                "Panels that open to slow the jet. Jets without them swing both rudders outward."
+            }
             Self::Flaperons => "Flaps and ailerons in one: they add lift and roll the jet.",
             Self::LeadingEdge => "The front of the wing droops to hold lift in tight turns.",
             Self::Stabilators => "The whole tailplane turns to pitch the jet and help it roll.",
@@ -84,6 +89,9 @@ impl Part {
             Self::Tailhook => "Catches a cable across the runway in an emergency.",
             Self::Nozzle => "Opens for the afterburner and at idle, and narrows in between.",
             Self::Afterburner => "Burns extra fuel in the exhaust for about 70% more thrust.",
+            Self::Bays => {
+                "Missiles ride inside the body, and the doors open for a moment to let one go."
+            }
         }
     }
 
@@ -99,6 +107,9 @@ pub struct ModelSize {
     max: Vec3,
     /// Height of the ground under the extended wheels.
     ground_y: f32,
+    /// Whether it has a tailhook and weapon bays that move.
+    hook: bool,
+    bays: bool,
 }
 
 impl ModelSize {
@@ -128,6 +139,8 @@ impl ModelSize {
             min,
             max,
             ground_y: if ground_y < f32::MAX { ground_y } else { min.y },
+            hook: model.find_node("tailhook").is_some(),
+            bays: model.nodes.iter().any(|n| n.name.starts_with("bay_main_")),
         }
     }
 
@@ -301,6 +314,15 @@ impl Hangar {
         self.room = self.target_room;
     }
 
+    /// Whether this jet has such a part.
+    pub fn has(&self, part: Part) -> bool {
+        match part {
+            Part::Tailhook => self.size.hook,
+            Part::Bays => self.size.bays,
+            _ => true,
+        }
+    }
+
     fn anim(&self) -> AircraftAnim {
         let at = |p: Part| {
             let t = self.travel[p.index()];
@@ -324,6 +346,8 @@ impl Hangar {
             tailhook_deploy: at(Part::Tailhook),
             nozzle_open: at(Part::Nozzle),
             afterburner_plume: at(Part::Afterburner),
+            bay_side_open: at(Part::Bays),
+            bay_main_open: at(Part::Bays),
             loadout: self.loadout,
             ..AircraftAnim::default()
         }
@@ -544,6 +568,8 @@ mod tests {
             min: Vec3::new(-4.9, -1.9, -7.0),
             max: Vec3::new(4.9, 3.0, 8.0),
             ground_y: -1.9,
+            hook: true,
+            bays: false,
         };
         Hangar::new(size, 9.45)
     }

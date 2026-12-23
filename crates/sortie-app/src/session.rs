@@ -32,6 +32,7 @@ use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUE
 use sortie_sim::airframe::Airframe;
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::atmosphere::AtmosphereSample;
+use sortie_sim::bays::Bay;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatAircraft, CombatTickEvents, CombatWorld, PlayerCombatCommands};
@@ -370,6 +371,14 @@ impl FlightSession {
         let wanted = std::mem::take(&mut self.pending_drop_bomb);
         let player = self.world.player();
         if !wanted || !self.master_arm || !player.is_alive() || player.state.gear.weight_on_wheels {
+            return None;
+        }
+        if self.stores_spec.bays.is_some()
+            && self.stores.count(StoreKind::Mk82) > 0
+            && !self.world.player_mut().state.bays.ready(Bay::Main)
+        {
+            // It leaves as soon as the doors are open.
+            self.pending_drop_bomb = true;
             return None;
         }
         let slot = self.stores.release(StoreKind::Mk82)?;
@@ -1816,6 +1825,10 @@ impl FlightSession {
                     anim.loadout = 1;
                     anim.stores_gone = (1 << tips_empty) - 1;
                 }
+                if ac.airframe.bays.is_some() && anim.bay_side_open + anim.bay_main_open <= 0.0 {
+                    // Nothing to see behind shut doors.
+                    anim.loadout = 0;
+                }
                 let kind = &ac.airframe.spec.id;
                 list.push(AircraftInstance {
                     model: self.models.iter().position(|m| m == kind).unwrap_or(0) as u8,
@@ -2098,6 +2111,9 @@ pub fn to_render_anim(
         nozzle_open: a.nozzle_open,
         afterburner_plume: a.afterburner_plume,
         tailhook_deploy: a.tailhook_deploy,
+        nozzle_vector_rad: a.nozzle_vector_rad,
+        bay_side_open: a.bay_side_open,
+        bay_main_open: a.bay_main_open,
         ..AircraftAnim::default()
     }
 }

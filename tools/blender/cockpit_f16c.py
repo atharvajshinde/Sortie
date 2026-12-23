@@ -258,6 +258,8 @@ class Cockpit:
         self.high = high
         self.live_quads = []
         self.plain = {}
+        # False for a jet whose helmet shows what others have on the HUD.
+        self.hud_glass = True
 
     def live(self, m, w, h, cell, span=1):
         """Quad showing `cell` of the live lamp and counter texture."""
@@ -1387,7 +1389,7 @@ def export(c: Cockpit, maps, out: Path) -> None:
         uvs += uv
         faces += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
     simple("indicators", verts, uvs, faces, display, np.eye(4))
-    glass = flat_material("mat_hud_combiner", (0.16, 0.60, 0.40, 0.07), 0.05, True)
+    glass = flat_material("mat_hud_combiner", (0.16, 0.60, 0.40, 0.07 if c.hud_glass else 0.002), 0.05, True)
     for name, m, w, h in c.plain["quads"]:
         q = [(sx * w / 2 * MM, sy * h / 2 * MM, 0) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         simple(name, q, [(0, 0), (1, 0), (1, 1), (0, 1)], [(0, 1, 2), (0, 2, 3)], glass if name == "hud_combiner" else display, m)

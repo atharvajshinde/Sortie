@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the exteriors and cockpits of the three jets in Blender 5 and bakes them into data/aircraft/.
+# Builds the exteriors and cockpits of the five jets in Blender 5 and bakes them into data/aircraft/.
 #
-# First download the three CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
+# First download the five CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
 #   cargo build --release -p sortie-tools
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,13 +13,15 @@ script() { blender --background --python-exit-code 3 --python "tools/blender/$1"
 
 python3 tools/blender/fetch_assets.py
 
-for id in f16c f15c fa18c; do
+for id in f16c f15c fa18c f22a f35a; do
   echo "=== $id ==="
   out="assets/prepared/$id"
   source="$RAW/$id/mgg8/source"
   mkdir -p "$out"
   if [[ "$id" == f16c ]]; then
     script cockpit_f16c.py --out-dir "$out" --tier both
+  elif [[ "$id" == f22a || "$id" == f35a ]]; then
+    script cockpit_stealth.py --jet "$id" --out-dir "$out" --tier both
   else
     script cockpit_twins.py --jet "$id" --out-dir "$out" --tier both
   fi
@@ -34,10 +36,15 @@ for id in f16c f15c fa18c; do
     script f16c_external.py --input "$source/general-dynamics-f-16-fighting-falcon.glb" \
       --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
   else
-    # Blender cannot read the compression of these two downloads.
+    # Blender cannot read the compression of these four downloads.
+    exterior=twin_jets_external.py
     download=("$source"/mcdonnell-douglas-*.glb)
+    if [[ "$id" == f22a || "$id" == f35a ]]; then
+      exterior=stealth_jets_external.py
+      download=("$source"/lockheed-martin-*.glb)
+    fi
     python3 tools/blender/unpack_glb.py "${download[0]}" "$source/unpacked.glb"
-    script twin_jets_external.py --jet "$id" --input "$source/unpacked.glb" \
+    script "$exterior" --jet "$id" --input "$source/unpacked.glb" \
       --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
   fi
   for tier in high potato; do

@@ -784,3 +784,19 @@ Windows 11, GeForce RTX 4050 Laptop, 1280x720, 500 frames, release build, median
 
 - The cost is smaller than the scatter between runs (up to 0.2 ms). No draw or triangle is added.
 - Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
+
+## F-22A and F-35A (2026-12-23)
+
+Model sizes, from `verify_glb_budget.py`. All pass their budgets.
+
+| Model | High | Potato | Far 1 | Far 2 | Far 3 |
+|---|---|---|---|---|---|
+| F-22A, triangles | 36,278 | 20,817 | 7,571 | 1,993 | 337 |
+| F-35A, triangles | 38,027 | 20,927 | 7,513 | 1,996 | 340 |
+| F-22A cockpit, triangles | 42,116 | 17,111 | | | |
+| F-35A cockpit, triangles | 35,805 | 12,886 | | | |
+
+- Sixteen jets on Potato come to 57,510 triangles for the F-22A and about the same for the F-35A, of 150,000 allowed.
+- Moving parts: 51 on the F-22A and 41 on the F-35A, of 56 the shader can take.
+- `data/aircraft/f22a` is 47 MB and `f35a` 45 MB. The older three are 54 to 58 MB.
+- Frame time was not measured: this work was done on a cloud computer without a graphics card.

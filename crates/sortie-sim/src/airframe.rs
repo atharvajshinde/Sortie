@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::SimError;
 use crate::aircraft::AircraftSpec;
+use crate::bays::BaySpec;
 use crate::gun::{HitVolume, hit_volumes};
 use crate::stores::StoresSpec;
 
@@ -21,6 +22,8 @@ pub struct Airframe {
     pub rail_half_span_m: f64,
     /// Whether the picture of the jet has that pair already.
     pub pair_in_model: bool,
+    /// Bays that hold its missiles, if it has any.
+    pub bays: Option<BaySpec>,
     /// Where rounds and fragments can hit it.
     pub hit_volumes: Vec<HitVolume>,
 }
@@ -37,6 +40,7 @@ impl Airframe {
         Self {
             rail_half_span_m: stores.pair_pos_m.0,
             pair_in_model: stores.pair_in_model,
+            bays: stores.bays,
             ..Self::from(spec)
         }
     }
@@ -47,6 +51,7 @@ impl From<AircraftSpec> for Airframe {
         Self {
             rail_half_span_m: WINGTIP_RAIL_M,
             pair_in_model: true,
+            bays: None,
             hit_volumes: hit_volumes(spec.aero.wingspan_m),
             spec,
         }

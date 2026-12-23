@@ -397,9 +397,10 @@ def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal
     ao_full = np.asarray(Image.fromarray(ao).resize((size, size), Image.BILINEAR))
     occ = np.clip(ao_full[mask], 0, 1)
     # Moving parts must not carry shadows from one pose into another.
-    free = np.concatenate([np.full(len(q.p), q.node.startswith(("flaperon", "lef", "stab", "rudder", "gear_door"))) for q in uniq])[own]
+    free = np.concatenate([np.full(len(q.p), q.node.startswith(("flaperon", "lef", "stab", "rudder", "gear_door", "bay_"))) for q in uniq])[own]
     occ = np.where(free & skin, 0.75 + 0.25 * occ, occ)
-    occ = np.where(flush, np.maximum(occ, 0.82), occ)
+    # `flush` is the least light on each texel.
+    occ = np.maximum(occ, flush)
     log("occlusion baked")
 
     def full(v, default=None):
@@ -544,7 +545,7 @@ def paint(m, src, uniq, scale, size, others, preview, log, font):
     rough = np.clip(rough + 0.2 * seam, 0.06, 1)
     log("colour painted")
 
-    flush = tx.any("fus", "aft") & (z < -3.2) & (Nn[:, 1] > -0.2)
+    flush = 0.82 * (tx.any("fus", "aft") & (z < -3.2) & (Nn[:, 1] > -0.2))
     # The rear shells cross at a grazing angle; no crevice shadow along that line.
     return finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, flush)
 

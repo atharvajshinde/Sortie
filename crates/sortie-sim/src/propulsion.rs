@@ -1,6 +1,7 @@
 //! Modern low-bypass afterburning turbofan jet propulsion model
 //! (`docs/reference-notes/jet-propulsion.md`, Decision D-042).
 
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::atmosphere::AtmosphereSample;
@@ -47,6 +48,38 @@ pub struct EngineSpec {
     pub mach_dry_table: Table1D,
     /// Mach ram-effect thrust multiplier for afterburner augmentation.
     pub mach_ab_table: Table1D,
+    /// Nozzles that swing the thrust up and down; most jets have none.
+    #[serde(default)]
+    pub vectoring: Option<VectoringSpec>,
+}
+
+/// Exhaust nozzles that turn in pitch and help the tail.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VectoringSpec {
+    /// Farthest the thrust turns either way, degrees.
+    pub max_deg: f64,
+    /// How far the nozzles lie behind the centre of gravity, metres.
+    pub arm_m: f64,
+    /// Fastest movement, deg/s.
+    pub rate_deg_s: f64,
+    /// Below this dynamic pressure the nozzles use their whole travel, Pa.
+    pub full_below_pa: f64,
+    /// Above this one the tail alone is enough and they stay straight, Pa.
+    pub none_above_pa: f64,
+    /// Data source citation.
+    pub source: String,
+    /// True if any value is an estimate.
+    pub estimated: bool,
+}
+
+impl VectoringSpec {
+    /// Where the flight computer wants the thrust, radians, positive for nose
+    /// up: it follows the tail, given as a share of its travel (positive nose
+    /// down), and leaves the work to it at high speed.
+    fn target_rad(&self, tail_share: f64, qbar_pa: f64) -> f64 {
+        let fade = (self.none_above_pa - qbar_pa) / (self.none_above_pa - self.full_below_pa);
+        -self.max_deg.to_radians() * tail_share.clamp(-1.0, 1.0) * fade.clamp(0.0, 1.0)
+    }
 }
 
 impl EngineSpec {
@@ -63,6 +96,14 @@ impl EngineSpec {
         }
         if !(0.4..=0.95).contains(&self.mil_detent) {
             return Err(format!("mil_detent {} out of range", self.mil_detent));
+        }
+        if let Some(v) = &self.vectoring
+            && !((0.0..=45.0).contains(&v.max_deg)
+                && v.arm_m > 0.0
+                && v.rate_deg_s > 0.0
+                && v.none_above_pa > v.full_below_pa)
+        {
+            return Err("invalid thrust vectoring".to_owned());
         }
         self.mach_dry_table.validate("mach_dry_table")?;
         self.mach_ab_table.validate("mach_ab_table")?;
@@ -102,6 +143,8 @@ pub struct EngineState {
     pub health: f64,
     /// True if engine is running (has fuel and health > 0.05).
     pub running: bool,
+    /// How far the nozzles turn the thrust, radians, positive for nose up.
+    pub vector_rad: f64,
 }
 
 impl EngineState {
@@ -124,7 +167,38 @@ impl EngineState {
             egt_c: egt_from_state(spec, n2, ab_cmd),
             health: 1.0,
             running: true,
+            vector_rad: 0.0,
         }
+    }
+
+    /// Swings the nozzles, if they can: `tail_share` is the tail's place in
+    /// its travel, positive nose down.
+    pub fn step_vectoring(
+        &mut self,
+        spec: &EngineSpec,
+        tail_share: f64,
+        qbar_pa: f64,
+        on_ground: bool,
+        dt_s: f64,
+    ) {
+        let Some(v) = &spec.vectoring else { return };
+        let target = if on_ground || !self.running {
+            0.0
+        } else {
+            v.target_rad(tail_share, qbar_pa)
+        };
+        let most = v.rate_deg_s.to_radians() * dt_s;
+        self.vector_rad += (target - self.vector_rad).clamp(-most, most);
+    }
+
+    /// Thrust in body FRD axes, and its moment about the centre of gravity.
+    pub fn thrust_body(&self, spec: &EngineSpec) -> (DVec3, DVec3) {
+        let Some(v) = &spec.vectoring else {
+            return (DVec3::new(self.thrust_n, 0.0, 0.0), DVec3::ZERO);
+        };
+        let (s, c) = self.vector_rad.sin_cos();
+        let force = DVec3::new(c, 0.0, s) * self.thrust_n;
+        (force, DVec3::new(0.0, v.arm_m * force.z, 0.0))
     }
 
     /// Advances spool dynamics and computes net thrust and fuel burn for one step.
@@ -257,7 +331,38 @@ mod tests {
                 (1.9, 1.72),
                 (2.2, 1.58),
             ]),
+            vectoring: None,
         }
+    }
+
+    #[test]
+    fn vectored_thrust_helps_the_tail_when_slow_and_rests_when_fast() {
+        let mut spec = f110_spec();
+        let mut eng = EngineState::at_throttle(&spec, 1.0);
+        eng.thrust_n = 100_000.0;
+        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 1.0);
+        assert_eq!(eng.thrust_body(&spec).1, DVec3::ZERO);
+
+        spec.vectoring = Some(VectoringSpec {
+            max_deg: 20.0,
+            arm_m: 5.0,
+            rate_deg_s: 40.0,
+            full_below_pa: 9_000.0,
+            none_above_pa: 20_000.0,
+            source: "test".to_owned(),
+            estimated: true,
+        });
+        assert!(spec.validate().is_ok());
+        // Tail fully nose up: the thrust pushes the back down.
+        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 0.1);
+        assert!((eng.vector_rad.to_degrees() - 4.0).abs() < 1e-9);
+        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 1.0);
+        let (force, moment) = eng.thrust_body(&spec);
+        assert!((eng.vector_rad.to_degrees() - 20.0).abs() < 1e-9);
+        assert!((force.length() - 100_000.0).abs() < 1e-6);
+        assert!(force.z > 0.0 && (moment.y - 5.0 * force.z).abs() < 1e-6);
+        eng.step_vectoring(&spec, -1.0, 40_000.0, false, 1.0);
+        assert_eq!(eng.vector_rad, 0.0);
     }
 
     #[test]

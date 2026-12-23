@@ -51,7 +51,7 @@ JETS = {
                   bay=dict(x0=1.00, x1=1.46, z0=-2.32, z1=-0.52, depth=0.46), brace=V(1.30, 1.66, -1.45)),
         nose=dict(pivot=V(0, 1.66, 3.42), end=V(0, 0.28, 3.13), wheels=[V(0, 0.28, 3.13)], radius=0.28, width=0.17, stow=V(0, 0.03, 1.0),
                   bay=dict(x0=-0.20, x1=0.20, z0=3.20, z1=5.10, depth=0.40), brace=V(0, 1.66, 4.25), doors=1),
-        nozzles=[V(0.675, 2.28, -8.37), V(-0.675, 2.28, -8.37)], bore=0.44, duct=0.42,
+        nozzles=[V(0.675, 2.28, -8.37), V(-0.675, 2.28, -8.37)], bore=0.44, duct_front=3.3,
         hook=(V(0, 1.62, -6.60), V(0, 1.80, -8.05)), hook_drop=-32.0,
         tip=None,
     ),
@@ -63,7 +63,7 @@ JETS = {
                   bay=dict(x0=0.52, x1=1.00, z0=-3.72, z1=-1.95, depth=0.42), brace=V(0.75, 1.50, -2.95)),
         nose=dict(pivot=V(0, 1.50, 3.10), end=V(0, 0.28, 2.97), wheels=[V(0.15, 0.28, 2.97), V(-0.15, 0.28, 2.97)], radius=0.28, width=0.17, stow=V(0, 0.03, 1.0),
                   bay=dict(x0=-0.25, x1=0.25, z0=2.85, z1=4.68, depth=0.36), brace=V(0, 1.50, 2.30), doors=2),
-        nozzles=[V(0.47, 1.94, -8.02), V(-0.47, 1.94, -8.02)], bore=0.33, duct=0.32,
+        nozzles=[V(0.47, 1.94, -8.02), V(-0.47, 1.94, -8.02)], bore=0.33, duct_front=-0.1,
         hook=(V(0, 1.42, -5.90), V(0, 1.36, -7.55)), hook_drop=-34.0,
         tip=V(5.86, 1.965, -4.12),
     ),
@@ -802,9 +802,9 @@ def far_pieces(j, level):
                 out.append(q)
         log("LOD3 shells: " + ", ".join(f"{k[0]} {len(q.p)}/{n}" for q, (_, k, n) in zip(out, j.shells)))
         return out
-    # The F-15C's one-piece wing falls apart at this size, so a thinned solid
+    # These one-piece wings fall apart at this size, so a thinned solid
     # stands in for it, as on the farthest model.
-    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name == "f15c" else []
+    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name in ("f15c", "f35a") else []
     for q in solid:
         # Its corners all lie on sharp edges, whose normals would streak it.
         face = np.cross(q.p[:, 1] - q.p[:, 0], q.p[:, 2] - q.p[:, 0])
@@ -830,6 +830,28 @@ def far_pieces(j, level):
     if stuck:
         log(f"LOD{level}, hard to thin: " + ", ".join(stuck))
     return solid + [q for _, _, q in out]
+
+
+def save_all(j, args, look):
+    """Paints the model in the colours of the module `look` and writes it with
+    all its levels of detail."""
+    m = j.m
+    counts = {}
+    for p in m.pieces:
+        counts[p.mat[0]] = counts.get(p.mat[0], 0) + len(p.p)
+    log(f"{sum(counts.values())} triangles: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda i: -i[1])))
+
+    size = 1024 if args.preview else 2048
+    uniq, scale = fx.atlas_layout(m, size)
+    maps = look.paint(j, uniq, scale, size, args.preview, log, fx.FONT)
+    save = lambda tag, images, pieces: fx.export(m, os.path.join(args.out_dir, f"{args.jet}_{tag}.glb"), images, pieces, look.SCRIPT)  # noqa: E731
+    save("high_master", {k: fx.png(maps[k]) for k in ("albedo", "orm", "normal")}, far_pieces(j, "high"))
+    save("potato_master", {"albedo": fx.png(maps["potato"])}, far_pieces(j, "potato"))
+    for level in (1, 2, 3):
+        far = far_pieces(j, level)
+        log(f"LOD{level}: {sum(len(p.p) for p in far)} triangles")
+        for tier in ("high", "potato"):
+            save(f"{tier}_master_lod{level}", {}, far)
 
 
 def main() -> None:
@@ -861,24 +883,9 @@ def main() -> None:
     if j.d["tip"] is not None:
         tip_missiles(j)
     lamps(j)
-    counts = {}
-    for p in m.pieces:
-        counts[p.mat[0]] = counts.get(p.mat[0], 0) + len(p.p)
-    log(f"{sum(counts.values())} triangles: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda i: -i[1])))
-
     import twin_jets_paint
 
-    size = 1024 if args.preview else 2048
-    uniq, scale = fx.atlas_layout(m, size)
-    maps = twin_jets_paint.paint(j, uniq, scale, size, args.preview, log, fx.FONT)
-    save = lambda tag, images, pieces: fx.export(m, os.path.join(args.out_dir, f"{args.jet}_{tag}.glb"), images, pieces, "twin_jets_external.py")  # noqa: E731
-    save("high_master", {k: fx.png(maps[k]) for k in ("albedo", "orm", "normal")}, far_pieces(j, "high"))
-    save("potato_master", {"albedo": fx.png(maps["potato"])}, far_pieces(j, "potato"))
-    for level in (1, 2, 3):
-        far = far_pieces(j, level)
-        log(f"LOD{level}: {sum(len(p.p) for p in far)} triangles")
-        for tier in ("high", "potato"):
-            save(f"{tier}_master_lod{level}", {}, far)
+    save_all(j, args, twin_jets_paint)
 
 
 if __name__ == "__main__":

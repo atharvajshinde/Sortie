@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::aero::{self, AeroOutput, AeroSpec, SurfaceDeflections, SurfaceHealth};
 use crate::animation::AircraftAnimationState;
 use crate::atmosphere::AtmosphereSample;
+use crate::bays::BayDoors;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
@@ -208,6 +209,8 @@ pub struct AircraftState {
     pub health: SurfaceHealth,
     /// Canopy opening `0.0..=1.0`.
     pub canopy_open: f64,
+    /// Weapon bay doors, on a jet that has some.
+    pub bays: BayDoors,
     /// Tailhook deployment `0.0..=1.0`.
     pub tailhook_deploy: f64,
     /// Latest normal load factor `nz` in G (`+1.0` = level 1 G flight).
@@ -267,6 +270,7 @@ impl AircraftState {
             gear: GearState::retracted(),
             health: SurfaceHealth::default(),
             canopy_open: 0.0,
+            bays: BayDoors::default(),
             tailhook_deploy: 0.0,
             nz_g: 1.0,
             specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
@@ -321,6 +325,7 @@ impl AircraftState {
             gear: GearState::deployed(),
             health: SurfaceHealth::default(),
             canopy_open: 0.0,
+            bays: BayDoors::default(),
             tailhook_deploy: 0.0,
             nz_g: 1.0,
             specific_force_mps2: DVec3::new(0.0, 0.0, -GRAVITY_MPS2),
@@ -403,6 +408,9 @@ impl AircraftState {
             canopy_open: self.canopy_open as f32,
             nozzle_open: self.engine.nozzle_open as f32,
             afterburner_plume: self.engine.afterburner as f32,
+            nozzle_vector_rad: self.engine.vector_rad as f32,
+            bay_side_open: self.bays.open[0] as f32,
+            bay_main_open: self.bays.open[1] as f32,
             tailhook_deploy: self.tailhook_deploy as f32,
         }
     }
@@ -495,6 +503,13 @@ pub fn step_aircraft<F>(
         dt_s,
     );
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
+    state.engine.step_vectoring(
+        &spec.engine,
+        surfaces.stabilator_rad / spec.aero.max_stabilator_rad,
+        qbar,
+        state.gear.weight_on_wheels,
+        dt_s,
+    );
 
     // 3. Evaluate aerodynamics.
     let aero_out = aero::evaluate(
@@ -543,7 +558,7 @@ pub fn step_aircraft<F>(
 
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);
-    let thrust_body = DVec3::new(state.engine.thrust_n, 0.0, 0.0);
+    let (thrust_body, thrust_moment) = state.engine.thrust_body(&spec.engine);
     // Bolt-on stores drag against the airflow; the airframe's own table has
     // the wingtip missiles.
     let stores_drag_n_per_mps = 0.5
@@ -567,7 +582,7 @@ pub fn step_aircraft<F>(
     //    I * omega_dot = M - omega x (I * omega)
     let mass_scale = mass / spec.mass.inertia_ref_mass_kg;
     let i_diag = DVec3::from_array(spec.mass.inertia_kg_m2) * mass_scale;
-    let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm;
+    let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm + thrust_moment;
     let w = state.omega_body_rad_s;
     let ixz = spec.mass.inertia_xz_kg_m2 * mass_scale;
     // The turning engine is a gyroscope along the nose.
@@ -666,7 +681,7 @@ fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {
 #[cfg(test)]
 pub(crate) fn test_jets() -> Vec<AircraftSpec> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-    ["f16c", "f15c", "fa18c"]
+    ["f16c", "f15c", "fa18c", "f22a", "f35a"]
         .iter()
         .map(|id| AircraftSpec::load(&dir.join(id).join("aircraft.ron")).expect("spec"))
         .collect()

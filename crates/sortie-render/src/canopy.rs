@@ -142,7 +142,11 @@ impl CanopyTracker {
             tan_half_fov: Vec2::new(tan * scene.view.aspect, tan),
             hud: hud_px.map_or([0.0, 0.0, -10.0, -10.0], |r| to_ndc(r, size)),
             strength,
-            bow_m: if aircraft == "f16c" { NO_BOW_M } else { BOW_M },
+            bow_m: if matches!(aircraft, "f16c" | "f22a") {
+                NO_BOW_M
+            } else {
+                BOW_M
+            },
             sun_cam,
             sun_glass: on_glass(sun_hit),
             glare,

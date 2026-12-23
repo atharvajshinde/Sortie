@@ -9,6 +9,7 @@ real aircraft. The squadron markings are invented.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -25,6 +26,8 @@ SCHEME = {
     "fa18c": dict(light=(122, 130, 137), dark=(122, 130, 137), below=(152, 158, 162), radome=(138, 144, 149)),
 }
 INK = (66, 72, 77)
+RADOME = {"f15c": 7.72, "fa18c": 6.85}
+SCRIPT = "twin_jets_external.py"
 
 
 def star(height, colour=INK):
@@ -81,6 +84,11 @@ def markings(j, tpm):
     t.image(star(0.72 if f15 else 0.55), g((x, 0, z)), 700, UP, ("wing",))
     t.image(star(0.72 if f15 else 0.55), g((-x, 0, z)), 700, DN, ("wing",))
     return t.out
+
+
+def least_light(tx):
+    """Lower limit of the baked occlusion; none here."""
+    return np.zeros(len(tx.p), np.float32)
 
 
 def panels(j):
@@ -182,7 +190,7 @@ def hardware(j, tx, col, rough, metal, H, px, n4, n30):
     col *= (1 - 0.10 * s * (1 - rib))[:, None]
     # The intake falls into darkness towards the engine face.
     s = tx.any("duct")
-    front = j.at((0, 0, 3.3 if j.name == "f15c" else -0.1))[2]
+    front = j.at((0, 0, j.d["duct_front"]))[2]
     col[s] *= (0.04 + 0.86 * step(-2.6, 0.0, z[s] - front))[:, None]
     for c in j.d["nozzles"]:
         c = j.at(c)
@@ -255,19 +263,21 @@ def weather(j, tx, col, rough, metal, noise):
     return skin
 
 
-def paint(j, uniq, scale, size, preview, log, font):
+def paint(j, uniq, scale, size, preview, log, font, look=None):
+    """`look` is the module that has the colours, panels and markings."""
     import f16c_external as fx
 
+    look = look or sys.modules[__name__]
     m = j.m
     j.font = font
-    j.radome = j.at((0, 0, 7.72 if j.name == "f15c" else 6.85))[2]
+    j.radome = j.at((0, 0, look.RADOME[j.name]))[2]
     tx, own, w, px, mask, names, (p, n, uv, edge) = fp.sample(uniq, scale, size)
     log(f"{len(own)} texels painted at {scale * size:.0f} per metre")
     col, rough, metal, wear = fp.base_colours(tx, names)
     H = np.zeros(len(own), np.float32)
     noise = tuple(ak.value_noise(tx.p * f, s).astype(np.float32) for f, s in ((1.4, 1), (5.0, 2), (38.0, 3)))
-    camouflage(j, tx, col, rough)
-    line, rivet = fp.panel_lines(tx, panels(j), px)
+    look.camouflage(j, tx, col, rough)
+    line, rivet = fp.panel_lines(tx, look.panels(j), px)
     fp.edge_lines(line, p, edge, own, w, px)
     s = np.nonzero(tx.any("fus"))[0]
     line[s] = np.maximum(line[s], np.clip((0.004 + px[s] * 0.5 - np.abs(tx.p[s, 2] - j.radome)) / px[s], 0, 1))
@@ -277,7 +287,7 @@ def paint(j, uniq, scale, size, preview, log, font):
     col *= (1 - hard * wear * step(0.52, 0.85, ak.value_noise(tx.p * 17.0, 41).astype(np.float32)) * 0.45)[:, None]
     hardware(j, tx, col, rough, metal, H, px, noise[1], noise[2])
     fp.cockpit(m, tx, col, rough)
-    for d in markings(j, scale * size):
+    for d in look.markings(j, scale * size):
         d.apply(tx, col, rough)
     seam = skin * line
     col *= (1 - 0.62 * seam)[:, None]
@@ -285,4 +295,4 @@ def paint(j, uniq, scale, size, preview, log, font):
     rough = np.clip(rough + 0.2 * seam, 0.06, 1)
     log("colour painted")
     others = [fx.rest_points(m, q) for q in m.pieces if q.source is not None]
-    return fp.finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, np.zeros(len(own), bool))
+    return fp.finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, look.least_light(tx))

@@ -147,10 +147,12 @@ impl CockpitGpu {
                     node.local_scale,
                     parent_rest,
                 )?;
-                let blended = prim
-                    .material
-                    .and_then(|m| materials.get(m))
-                    .is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
+                let material = prim.material.and_then(|m| materials.get(m));
+                let blended = material.is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
+                if blended && material.is_some_and(|m| m.base_color_factor[3] < 0.01) {
+                    // The pane that only bounds the symbols of a helmet.
+                    continue;
+                }
                 if CockpitDisplays::is_display(&node.name) {
                     displays_prims.push(gpu);
                 } else if blended {

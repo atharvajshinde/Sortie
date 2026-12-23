@@ -101,9 +101,9 @@ mod tests {
     }
 
     #[test]
-    fn loads_f15c_and_fa18c_potato_bundles() {
+    fn loads_the_other_jets_potato_bundles() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for id in ["f15c", "fa18c"] {
+        for id in ["f15c", "fa18c", "f22a", "f35a"] {
             let bundle = load_external_bundle(&base.join(id), id, AircraftAssetTier::Potato)
                 .expect("bundle loads");
             assert!(bundle.lods[0].total_triangles > 5_000);

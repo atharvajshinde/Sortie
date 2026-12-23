@@ -208,7 +208,7 @@ Options:
   --mission <ID>               Launch directly into a mission: a folder name in data/missions, e.g. 02_intercept
   --host                       Host an online game with the rules set in the menu, and play in it
   --join <ADDRESS>             Join the online game at this address
-  --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c
+  --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c, f22a, f35a
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles

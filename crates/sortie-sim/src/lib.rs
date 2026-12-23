@@ -21,6 +21,7 @@ pub mod aircraft;
 pub mod airframe;
 pub mod animation;
 pub mod atmosphere;
+pub mod bays;
 pub mod bombs;
 pub mod clouds;
 pub mod combat;

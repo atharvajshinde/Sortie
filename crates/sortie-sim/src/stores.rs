@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SimError;
 use crate::aircraft::{AircraftSpec, AircraftState};
+use crate::bays::BaySpec;
 
 /// A weapon that can hang on a station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -104,6 +105,9 @@ pub struct StoresSpec {
     pub pair_pos_m: (f64, f64, f64),
     /// Whether the aircraft model has that pair already.
     pub pair_in_model: bool,
+    /// Bays inside the body that hold every store; most jets have none.
+    #[serde(default)]
+    pub bays: Option<BaySpec>,
     /// Stations.
     pub hardpoints: Vec<Hardpoint>,
     /// Store data.
