@@ -32,6 +32,7 @@ pub mod ground;
 pub mod gun;
 pub mod missile;
 pub mod propulsion;
+pub mod radar_missile;
 pub mod remote;
 pub mod sensors;
 pub mod stores;

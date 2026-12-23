@@ -24,9 +24,10 @@ use crate::gun::{
     step_projectiles,
 };
 use crate::missile::{
-    ActiveMissile, Aim9Spec, Flare, IrAircraftSource, MissileDetonation, SeekerStatus,
-    evaluate_seeker, step_flares, step_missiles,
+    ActiveMissile, Dlz, Flare, IrAircraftSource, MissileDetonation, MissileScene, MissileSpec,
+    MissileTrack, SeekerStatus, evaluate_seeker, step_flares, step_missiles,
 };
+use crate::radar_missile::{SEEKER_RANGE_M, launch_zone};
 use crate::remote::{PoseHistory, Remote};
 use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
@@ -65,6 +66,10 @@ pub struct CombatAircraft {
     pub aim9_count: u8,
     /// AIM-9 missiles at the start of the sortie.
     pub aim9_carried: u8,
+    /// Remaining AIM-120 missiles.
+    pub aim120_count: u8,
+    /// AIM-120 missiles at the start of the sortie.
+    pub aim120_carried: u8,
     /// Remaining IR flares.
     pub flares_left: u16,
     /// Remaining chaff bundles.
@@ -112,6 +117,17 @@ impl CombatAircraft {
         }
     }
 
+    /// What a radar sees of it.
+    pub fn sensor_target(&self) -> SensorTarget {
+        SensorTarget {
+            id: self.id,
+            pos_ned_m: self.state.pos_ned_m,
+            vel_ned_mps: self.state.vel_ned_mps,
+            friendly: self.friendly,
+            alive: self.is_alive(),
+        }
+    }
+
     /// IR heat source representation for AIM-9 seekers.
     pub fn ir_source(&self) -> IrAircraftSource {
         IrAircraftSource {
@@ -135,6 +151,9 @@ pub struct PlayerCombatCommands {
     pub fire_gun: bool,
     /// Launch one AIM-9 this tick.
     pub fire_missile: bool,
+    /// Launch one AIM-120 this tick from this place on the jet, body FRD
+    /// metres. It needs a target that is locked and on the radar.
+    pub fire_aim120: Option<DVec3>,
     /// Dispense one IR flare this tick.
     pub deploy_flare: bool,
     /// Drop one bomb this tick from this place on the jet, body FRD metres.
@@ -167,6 +186,26 @@ impl ExplosionKind {
         }
     }
 }
+
+/// What one aircraft fires in one tick.
+#[derive(Debug, Clone, Copy, Default)]
+struct FireOrder {
+    idx: usize,
+    gun: bool,
+    aim9: bool,
+    aim9_target: Option<u32>,
+    /// Where on the jet it leaves from, body FRD metres.
+    aim120: Option<DVec3>,
+    aim120_target: Option<u32>,
+    flare: bool,
+}
+
+/// Starboard pylon of the computer's jets, body FRD metres; near enough for
+/// all three kinds.
+const AI_PYLON_BODY_M: DVec3 = DVec3::new(-0.8, 3.3, 0.5);
+
+/// Share of an AIM-120's reach at which the computer fires it.
+const AI_REACH_SHARE: f64 = 0.7;
 
 /// How one bomb did.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -213,7 +252,7 @@ pub struct RwrThreatSim {
 pub struct CombatTickEvents {
     /// True if player's cannon fired at least one round this tick.
     pub player_gun_fired: bool,
-    /// True if player launched an AIM-9 this tick.
+    /// True if player launched a missile this tick.
     pub player_missile_launched: bool,
     /// True if player dispensed a flare this tick.
     pub player_flare_deployed: bool,
@@ -242,7 +281,9 @@ pub struct CombatWorld {
     /// Cannon specification.
     pub gun_spec: GunSpec,
     /// AIM-9 specification.
-    pub aim9_spec: Aim9Spec,
+    pub aim9_spec: MissileSpec,
+    /// AIM-120 specification.
+    pub aim120_spec: MissileSpec,
     /// Bomb specification.
     pub bomb_spec: BombSpec,
     /// Falling bombs.
@@ -253,7 +294,7 @@ pub struct CombatWorld {
     pub aircraft: Vec<CombatAircraft>,
     /// Live cannon projectiles.
     pub projectiles: Vec<Projectile>,
-    /// Live AIM-9 missiles.
+    /// Missiles in the air.
     pub missiles: Vec<ActiveMissile>,
     /// Live burning IR flares.
     pub flares: Vec<Flare>,
@@ -290,7 +331,7 @@ impl CombatWorld {
     pub fn new(airframe: impl Into<Arc<Airframe>>, player_state: AircraftState, seed: u64) -> Self {
         let airframe = airframe.into();
         let gun_spec = GunSpec::m61a1_f16c();
-        let aim9_spec = Aim9Spec::aim9m();
+        let aim9_spec = MissileSpec::aim9m();
         let player_pose = BodyPose {
             id: PLAYER_ID,
             pos_ned_m: player_state.pos_ned_m,
@@ -309,6 +350,8 @@ impl CombatWorld {
             gun: GunState::new(&gun_spec, seed ^ 0xA11CE),
             aim9_count: START_AIM9,
             aim9_carried: START_AIM9,
+            aim120_count: 0,
+            aim120_carried: 0,
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -323,6 +366,7 @@ impl CombatWorld {
             airframe,
             gun_spec,
             aim9_spec,
+            aim120_spec: MissileSpec::aim120c(),
             bomb_spec: BombSpec::mk82(),
             bombs: Vec::new(),
             ground_targets: Vec::new(),
@@ -389,6 +433,8 @@ impl CombatWorld {
             gun: GunState::new(&self.gun_spec, seed),
             aim9_count: START_AIM9,
             aim9_carried: START_AIM9,
+            aim120_count: 0,
+            aim120_carried: 0,
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -458,13 +504,7 @@ impl CombatWorld {
             .aircraft
             .iter()
             .filter(|a| a.id != PLAYER_ID)
-            .map(|a| SensorTarget {
-                id: a.id,
-                pos_ned_m: a.state.pos_ned_m,
-                vel_ned_mps: a.state.vel_ned_mps,
-                friendly: a.friendly,
-                alive: a.is_alive(),
-            })
+            .map(CombatAircraft::sensor_target)
             .collect();
         scan_radar(
             p.state.pos_ned_m,
@@ -507,9 +547,100 @@ impl CombatWorld {
         )
     }
 
+    /// Whether the radar of `own` sees `target` now.
+    fn radar_sees<F>(own: &CombatAircraft, target: &CombatAircraft, ground_height_m: &F) -> bool
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let st = &own.state;
+        let one = [target.sensor_target()];
+        let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
+        let range = DEFAULT_RADAR_RANGE_M;
+        own.is_alive() && !scan_radar(pos, vel, att, &one, None, range, ground_height_m).is_empty()
+    }
+
+    /// Launch zone of an AIM-120 from `own` against `target`, and whether the
+    /// target is inside it.
+    fn aim120_zone(&self, own: &AircraftState, target: &AircraftState) -> (Dlz, bool) {
+        let rel = target.pos_ned_m - own.pos_ned_m;
+        let range = rel.length().max(1.0);
+        let closure = -(target.vel_ned_mps - own.vel_ned_mps).dot(rel / range);
+        // It climbs or dives to the target, so the air halfway counts.
+        let altitude_m = -0.5 * (own.pos_ned_m.z + target.pos_ned_m.z);
+        let speed = own.vel_ned_mps.length();
+        let zone = launch_zone(&self.aim120_spec, altitude_m, speed, closure);
+        (zone, (zone.r_min_m..=zone.r_max_m).contains(&range))
+    }
+
+    /// Whether `own` has an AIM-120 and `target` is on its radar, well inside
+    /// the missile's reach.
+    pub fn good_aim120_shot<F>(
+        &self,
+        own: &CombatAircraft,
+        target: &CombatAircraft,
+        ground_height_m: &F,
+    ) -> bool
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        if own.aim120_count == 0 {
+            return false;
+        }
+        let (zone, _) = self.aim120_zone(&own.state, &target.state);
+        let range = (target.state.pos_ned_m - own.state.pos_ned_m).length();
+        range > zone.r_min_m
+            && range < AI_REACH_SHARE * zone.r_max_m
+            && Self::radar_sees(own, target, ground_height_m)
+    }
+
+    /// The nearest radar missile whose seeker the warning receiver of this
+    /// aircraft hears, NED metres.
+    pub fn heard_missile(&self, aircraft_id: u32) -> Option<DVec3> {
+        let own = self.aircraft_by_id(aircraft_id)?.state.pos_ned_m;
+        let far = |p: &DVec3| (*p - own).length_squared();
+        self.missiles
+            .iter()
+            .filter(|m| m.is_heard_by(aircraft_id))
+            .map(|m| m.pos_ned_m)
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Launch zone of the player's AIM-120s against the locked target, and
+    /// whether to shoot now.
+    pub fn player_aim120_zone(&self, locked_id: Option<u32>, master_arm: bool) -> (Dlz, bool) {
+        let p = self.player();
+        let target = locked_id.and_then(|id| self.aircraft_by_id(id));
+        let Some(t) = target.filter(|t| t.is_alive() && p.aim120_count > 0) else {
+            return (Dlz::default(), false);
+        };
+        let (zone, inside) = self.aim120_zone(&p.state, &t.state);
+        (zone, inside && master_arm)
+    }
+
+    /// The player's newest AIM-120 on its way: whether its own seeker is on,
+    /// and the seconds until then, or until it arrives.
+    pub fn player_aim120_clock(&self) -> Option<(bool, f64)> {
+        let mine = |m: &&ActiveMissile| m.shooter_id == PLAYER_ID && m.track != MissileTrack::Lost;
+        let (m, g) = self
+            .missiles
+            .iter()
+            .filter(mine)
+            .filter_map(|m| Some((m, m.radar?)))
+            .next_back()?;
+        let rel = g.believed_pos_ned_m - m.pos_ned_m;
+        let range = rel.length().max(1.0);
+        let closing = (m.vel_ned_mps - g.believed_vel_ned_mps).dot(rel / range);
+        let to_go = if g.active {
+            range
+        } else {
+            range - SEEKER_RANGE_M
+        };
+        Some((g.active, to_go.max(0.0) / closing.max(50.0)))
+    }
+
     /// Computes live RWR threats heard by the player from hostile radar emitters
-    /// with unobstructed terrain LOS. Passive IR missiles (AIM-9) emit no radar
-    /// and therefore do not trigger RWR launch warnings.
+    /// with unobstructed terrain LOS, and from the seekers of AIM-120s. Passive
+    /// IR missiles (AIM-9) emit no radar and do not trigger launch warnings.
     pub fn player_rwr_threats<F>(&self, ground_height_m: &F) -> Vec<RwrThreatSim>
     where
         F: Fn(f64, f64) -> f64,
@@ -517,6 +648,15 @@ impl CombatWorld {
         let p = self.player();
         let att_inv = p.state.att.conjugate();
         let mut out = Vec::new();
+        // First, because the display has room for only so many.
+        for m in self.missiles.iter().filter(|m| m.is_heard_by(PLAYER_ID)) {
+            let rel = att_inv * (m.pos_ned_m - p.state.pos_ned_m);
+            out.push(RwrThreatSim {
+                azimuth_rad: rel.y.atan2(rel.x),
+                strength: (1.0 - rel.length() / SEEKER_RANGE_M).clamp(0.3, 0.95),
+                level: 2,
+            });
+        }
         for a in &self.aircraft {
             if a.friendly || !a.is_alive() {
                 continue;
@@ -621,8 +761,7 @@ impl CombatWorld {
         }
 
         // Collect decisions & step every aircraft through the real 6-DOF flight model.
-        let mut fire_orders: Vec<(usize, bool, bool, bool, Option<u32>)> =
-            Vec::with_capacity(self.aircraft.len());
+        let mut fire_orders: Vec<FireOrder> = Vec::with_capacity(self.aircraft.len());
 
         for idx in 0..self.aircraft.len() {
             let ac_id = self.aircraft[idx].id;
@@ -634,7 +773,11 @@ impl CombatWorld {
             if let Remote::Puppet(p) = self.aircraft[idx].remote {
                 self.aircraft[idx].state = p.next;
                 if alive {
-                    fire_orders.push((idx, p.firing, false, false, None));
+                    fire_orders.push(FireOrder {
+                        idx,
+                        gun: p.firing,
+                        ..FireOrder::default()
+                    });
                 } else {
                     self.aircraft[idx].destroyed_age_s += dt_s;
                 }
@@ -690,13 +833,15 @@ impl CombatWorld {
                     ground_height_m,
                 );
                 // Honest IR guidance: AIM-9 only tracks a target actually locked by its IR seeker.
-                fire_orders.push((
+                fire_orders.push(FireOrder {
                     idx,
-                    cmds.master_arm && cmds.fire_gun,
-                    cmds.master_arm && cmds.fire_missile,
-                    cmds.deploy_flare,
-                    seeker.locked_target_id,
-                ));
+                    gun: cmds.master_arm && cmds.fire_gun,
+                    aim9: cmds.master_arm && cmds.fire_missile,
+                    aim9_target: seeker.locked_target_id,
+                    aim120: cmds.fire_aim120.filter(|_| cmds.master_arm),
+                    aim120_target: cmds.locked_target_id,
+                    flare: cmds.deploy_flare,
+                });
             } else {
                 // Honest AI sensing: forward radar scan + 6 km visual sphere, both terrain-LOS masked.
                 let own_friendly = self.aircraft[idx].friendly;
@@ -713,13 +858,7 @@ impl CombatWorld {
                             && other.is_alive()
                             && other.state.agl_m >= 80.0
                     })
-                    .map(|other| SensorTarget {
-                        id: other.id,
-                        pos_ned_m: other.state.pos_ned_m,
-                        vel_ned_mps: other.state.vel_ned_mps,
-                        friendly: other.friendly,
-                        alive: true,
-                    })
+                    .map(CombatAircraft::sensor_target)
                     .collect();
                 let radar_seen = scan_radar(
                     own_pos,
@@ -762,6 +901,13 @@ impl CombatWorld {
                     })
                     .map(|m| m.pos_ned_m);
 
+                let heard_missile = self.heard_missile(ac_id).filter(|_| !drone);
+                let aim120_ready = nearest_enemy
+                    .and_then(|(id, _, _)| self.aircraft_by_id(id))
+                    .is_some_and(|t| {
+                        self.good_aim120_shot(&self.aircraft[idx], t, ground_height_m)
+                    });
+
                 let seeker = evaluate_seeker(
                     &self.aim9_spec,
                     ac_id,
@@ -779,6 +925,8 @@ impl CombatWorld {
                     target_pos_ned: nearest_enemy.map(|(_, p, _)| p),
                     target_vel_ned: nearest_enemy.map(|(_, _, v)| v),
                     incoming_missile_pos_ned: incoming_missile,
+                    radar_missile_pos_ned: heard_missile,
+                    aim120_ready,
                     seeker,
                     // It does not see the target's turn coming, so turning is a defence.
                     gun_aim_ned: nearest_enemy
@@ -823,26 +971,39 @@ impl CombatWorld {
                         ground_height_m,
                         dt_s,
                     );
-                    fire_orders.push((
+                    let left = f64::from(self.aircraft[idx].aim120_count % 2) * 2.0 - 1.0;
+                    fire_orders.push(FireOrder {
                         idx,
-                        d.weapons.fire_gun,
-                        d.weapons.fire_missile,
-                        d.weapons.deploy_flare,
-                        seeker.locked_target_id,
-                    ));
+                        gun: d.weapons.fire_gun,
+                        aim9: d.weapons.fire_missile,
+                        aim9_target: seeker.locked_target_id,
+                        aim120: d
+                            .weapons
+                            .fire_aim120
+                            .then_some(AI_PYLON_BODY_M * DVec3::new(1.0, -left, 1.0)),
+                        aim120_target: nearest_enemy.map(|(id, _, _)| id),
+                        flare: d.weapons.deploy_flare,
+                    });
                 }
             }
         }
 
-        // Execute gun fire, AIM-9 launches and flare dispensing.
-        for (idx, fire_gun, fire_missile, deploy_flare, target_id) in fire_orders {
+        // Execute gun fire, missile launches and flare dispensing.
+        for order in fire_orders {
+            let FireOrder { idx, .. } = order;
+            if !self.follower
+                && let Some(from) = order.aim120
+            {
+                let fired = self.launch_aim120(idx, from, order.aim120_target, ground_height_m);
+                events.player_missile_launched |= fired && self.aircraft[idx].is_player;
+            }
             let ac = &mut self.aircraft[idx];
             let pose_start = ac.prev_pose;
             let pose_end = ac.pose();
             let (emitted, recoil_n) = step_gun_fire(
                 &self.gun_spec,
                 &mut ac.gun,
-                fire_gun,
+                order.gun,
                 pose_start,
                 pose_end,
                 &mut self.next_proj_id,
@@ -856,7 +1017,7 @@ impl CombatWorld {
             if ac.is_player && emitted > 0 {
                 events.player_gun_fired = true;
             }
-            if fire_missile && !self.follower && ac.aim9_count > 0 {
+            if order.aim9 && !self.follower && ac.aim9_count > 0 {
                 ac.aim9_count -= 1;
                 let rail_side = ac.next_rail_side;
                 ac.next_rail_side = -ac.next_rail_side;
@@ -864,7 +1025,7 @@ impl CombatWorld {
                 self.missiles.push(ActiveMissile::launch(
                     self.next_missile_id,
                     ac.id,
-                    target_id,
+                    order.aim9_target,
                     ac.state.pos_ned_m,
                     ac.state.vel_ned_mps,
                     ac.state.att,
@@ -876,7 +1037,7 @@ impl CombatWorld {
                     events.player_missile_launched = true;
                 }
             }
-            if deploy_flare && !self.follower && ac.flares_left > 0 {
+            if order.flare && !self.follower && ac.flares_left > 0 {
                 ac.flares_left -= 1;
                 self.flares.push(Flare::dispense(
                     self.next_flare_id,
@@ -945,18 +1106,33 @@ impl CombatWorld {
         }
         events.gun_hits = gun_hits;
 
-        // Step flares & AIM-9 missiles.
+        // Step flares & missiles.
         step_flares(&mut self.flares, &air, ground_height_m, dt_s);
         let ir_post: Vec<IrAircraftSource> = self
             .aircraft
             .iter()
             .map(CombatAircraft::ir_source)
             .collect();
+        let links: Vec<(u32, u32)> = self
+            .missiles
+            .iter()
+            .filter_map(|m| Some((m.shooter_id, m.radar.filter(|g| !g.active)?.target_id)))
+            .filter(|&(shooter, target)| {
+                let pair = self
+                    .aircraft_by_id(shooter)
+                    .zip(self.aircraft_by_id(target));
+                pair.is_some_and(|(a, b)| Self::radar_sees(a, b, ground_height_m))
+            })
+            .collect();
         let dets = step_missiles(
-            &self.aim9_spec,
+            &MissileScene {
+                aim9: &self.aim9_spec,
+                aim120: &self.aim120_spec,
+                targets: &ir_post,
+                flares: &self.flares,
+                links: &links,
+            },
             &mut self.missiles,
-            &ir_post,
-            &self.flares,
             &air,
             ground_height_m,
             dt_s,
@@ -978,7 +1154,7 @@ impl CombatWorld {
                     let was_alive = ac.is_alive();
                     if let Some(exp) = apply_missile_blast(
                         dist,
-                        self.aim9_spec.blast_radius_m,
+                        det.blast_radius_m,
                         &mut ac.state,
                         &mut ac.damage,
                         &mut self.rng,
@@ -1016,6 +1192,41 @@ impl CombatWorld {
 
         self.age_explosions(dt_s);
         events
+    }
+
+    /// Fires an AIM-120 from this place on aircraft `idx`, if it has one and
+    /// its radar sees the target.
+    fn launch_aim120<F>(
+        &mut self,
+        idx: usize,
+        from_body_m: DVec3,
+        target_id: Option<u32>,
+        ground_height_m: &F,
+    ) -> bool
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let own = &self.aircraft[idx];
+        let target = target_id.and_then(|id| self.aircraft_by_id(id));
+        let Some(target) = target.filter(|t| {
+            own.aim120_count > 0
+                && !own.state.gear.weight_on_wheels
+                && t.id != own.id
+                && Self::radar_sees(own, t, ground_height_m)
+        }) else {
+            return false;
+        };
+        let st = &own.state;
+        self.missiles.push(ActiveMissile::launch_radar(
+            self.next_missile_id,
+            own.id,
+            &target.ir_source(),
+            from_body_m,
+            (st.pos_ned_m, st.vel_ned_mps, st.att),
+        ));
+        self.next_missile_id += 1;
+        self.aircraft[idx].aim120_count -= 1;
+        true
     }
 
     /// Ages visual explosion records.
@@ -1322,6 +1533,7 @@ mod tests {
                     master_arm: true,
                     fire_gun: step < 40,
                     fire_missile: step == 5,
+                    fire_aim120: None,
                     deploy_flare: false,
                     drop_bomb: None,
                     locked_target_id: Some(bandit_id),
@@ -1565,6 +1777,7 @@ mod tests {
             master_arm: true,
             fire_gun: false,
             fire_missile: true,
+            fire_aim120: None,
             deploy_flare: false,
             drop_bomb: None,
             locked_target_id: Some(bandit_id),

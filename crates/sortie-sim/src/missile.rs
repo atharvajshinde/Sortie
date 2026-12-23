@@ -1,10 +1,11 @@
-//! AIM-9M Sidewinder short-range infrared air-to-air missile and IR flare countermeasures.
+//! Air-to-air missiles in flight, the AIM-9M's infrared seeker, and flares.
+//! The AIM-120C's radar guidance is in [`crate::radar_missile`].
 //!
 //! Published data citations (USAF AIM-9M Fact Sheet / Raytheon public figures):
 //! * Launch mass: 85.3 kg; diameter: 0.127 m (5 in); WDU-17/B warhead: 9.4 kg.
 //! * All-aspect InSb IR seeker with ±40 deg uncaged gimbal limit, 2.5 deg caged IFOV cone.
 //! * Maximum lateral maneuverability: ~35 G.
-//! * Estimated parameters (`estimated = true` in [`Aim9Spec`]):
+//! * Estimated parameters (`estimated = true` in [`MissileSpec`]):
 //!   Mk 36 propellant mass (27.3 kg), burn time (5.2 s), average thrust (12.0 kN),
 //!   Mach drag polar, induced-drag factor, PN navigation constant (N = 4.0),
 //!   fuze arm delay (0.6 s), proximity trigger radius (9.0 m), and IR flare decay curve.
@@ -17,6 +18,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
+use crate::radar_missile::RadarGuide;
 use crate::sensors::has_terrain_los;
 use crate::table::Table1D;
 
@@ -32,9 +34,9 @@ pub enum SeekerTone {
     Lock,
 }
 
-/// Static specification of an IR-guided short-range missile.
+/// Static specification of an air-to-air missile.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Aim9Spec {
+pub struct MissileSpec {
     /// Designation.
     pub name: String,
     /// Primary published citation.
@@ -75,7 +77,7 @@ pub struct Aim9Spec {
     pub cd0_mach: Table1D,
 }
 
-impl Aim9Spec {
+impl MissileSpec {
     /// Standard USAF AIM-9M Sidewinder specification.
     pub fn aim9m() -> Self {
         Self {
@@ -108,6 +110,49 @@ impl Aim9Spec {
                 (3.50, 0.40),
             ]),
         }
+    }
+
+    /// AIM-120C. Mass, size and warhead are published; the rest is estimated.
+    pub fn aim120c() -> Self {
+        Self {
+            name: "AIM-120C AMRAAM".to_owned(),
+            source: "Published AIM-120C figures: 356 lb (161.5 kg), 7 in (0.178 m), 40 lb warhead"
+                .to_owned(),
+            estimated: true,
+            launch_mass_kg: 161.5,
+            burnout_mass_kg: 110.0,
+            diameter_m: 0.178,
+            burn_time_s: 8.0,
+            thrust_n: 15_000.0,
+            max_flight_time_s: 80.0,
+            min_speed_mps: 250.0,
+            pn_gain: 4.0,
+            max_g: 30.0,
+            // It has no use for a pilot's aim: the radar points it.
+            caged_cone_rad: 0.0,
+            gimbal_limit_rad: 70.0f64.to_radians(),
+            guidance_delay_s: 0.5,
+            fuze_arm_delay_s: 1.5,
+            fuze_radius_m: 10.0,
+            blast_radius_m: 22.0,
+            cd0_mach: Table1D::new(vec![
+                (0.0, 0.30),
+                (0.80, 0.33),
+                (1.05, 0.66),
+                (1.25, 0.62),
+                (1.80, 0.48),
+                (2.50, 0.38),
+                (3.50, 0.31),
+                (4.50, 0.27),
+            ]),
+        }
+    }
+
+    /// Mass `age_s` after launch, kg: the propellant burns evenly.
+    #[inline]
+    pub fn mass_kg(&self, age_s: f64) -> f64 {
+        let burnt = (age_s / self.burn_time_s.max(0.1)).clamp(0.0, 1.0);
+        self.launch_mass_kg - (self.launch_mass_kg - self.burnout_mass_kg) * burnt
     }
 
     /// Reference cross-sectional area in m^2.
@@ -245,23 +290,26 @@ where
     flares.truncate(keep);
 }
 
-/// Dynamic Launch Zone ranges for the HUD.
+/// Launch zone of a missile: from how far it reaches the target.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Aim9Dlz {
+pub struct Dlz {
+    /// If the target flies on as it does now, metres.
     pub r_max_m: f64,
+    /// If the target turns and runs, metres.
     pub r_ne_m: f64,
+    /// Any closer is too close, metres.
     pub r_min_m: f64,
 }
 
 /// Computes an approximate AIM-9M Dynamic Launch Zone from shooter altitude, speed and closure.
-pub fn compute_dlz(altitude_m: f64, shooter_tas_mps: f64, closure_mps: f64) -> Aim9Dlz {
+pub fn compute_dlz(altitude_m: f64, shooter_tas_mps: f64, closure_mps: f64) -> Dlz {
     let atmo = AtmosphereSample::at_altitude(altitude_m);
     let alt_boost = (1.0 / atmo.density_ratio().clamp(0.25, 1.0)).powf(0.35);
     let speed_boost = (shooter_tas_mps / 250.0).clamp(0.65, 1.6);
     let closure_factor = (1.0 + closure_mps / 500.0).clamp(0.45, 1.75);
     let r_max_m = (7_500.0 * alt_boost * speed_boost * closure_factor).clamp(2_500.0, 16_000.0);
     let r_ne_m = (r_max_m * 0.48).clamp(1_200.0, r_max_m * 0.65);
-    Aim9Dlz {
+    Dlz {
         r_max_m,
         r_ne_m,
         r_min_m: 450.0,
@@ -282,14 +330,14 @@ pub struct SeekerStatus {
     /// True if locked and inside launch parameters.
     pub in_shoot_zone: bool,
     /// Computed DLZ for the locked/designated target.
-    pub dlz: Aim9Dlz,
+    pub dlz: Dlz,
 }
 
 /// Evaluates the rail-mounted AIM-9 seeker against real aircraft (and optionally
 /// uncages onto `designated_id` within gimbal limits) with terrain LOS masking.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_seeker<F>(
-    spec: &Aim9Spec,
+    spec: &MissileSpec,
     own_id: u32,
     own_pos_ned: DVec3,
     own_vel_ned: DVec3,
@@ -382,7 +430,7 @@ where
     }
 }
 
-/// Active target tracked by an airborne AIM-9 seeker.
+/// What a missile in flight follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissileTrack {
     /// Tracking aircraft entity id.
@@ -393,15 +441,17 @@ pub enum MissileTrack {
     Lost,
 }
 
-/// One live AIM-9 missile in flight.
+/// One missile in flight.
 #[derive(Debug, Clone)]
 pub struct ActiveMissile {
     /// Unique missile id.
     pub id: u64,
     /// Launching aircraft entity id.
     pub shooter_id: u32,
-    /// Current tracked IR source.
+    /// What it follows.
     pub track: MissileTrack,
+    /// Radar guidance of an AIM-120C; an AIM-9 has none.
+    pub radar: Option<RadarGuide>,
     /// Previous tick position in NED metres.
     pub prev_pos_ned_m: DVec3,
     /// Current position in NED metres.
@@ -441,6 +491,7 @@ impl ActiveMissile {
             id,
             shooter_id,
             track: target_id.map_or(MissileTrack::Lost, MissileTrack::Aircraft),
+            radar: None,
             prev_pos_ned_m: pos,
             pos_ned_m: pos,
             vel_ned_mps: shooter_vel_ned + rail_kick,
@@ -450,6 +501,30 @@ impl ActiveMissile {
             rng: SplitMix64::new(seed),
             decoy_check_accum_s: 0.0,
         }
+    }
+
+    /// Launches an AIM-120C at `target` from `at_body_m` on the jet.
+    pub fn launch_radar(
+        id: u64,
+        shooter_id: u32,
+        target: &IrAircraftSource,
+        at_body_m: DVec3,
+        (pos_ned, vel_ned, att): (DVec3, DVec3, DQuat),
+    ) -> Self {
+        let pos = pos_ned + att * at_body_m;
+        // Off the rail and a little down, clear of the wing.
+        let kick = att * DVec3::new(15.0, 0.0, 3.0);
+        let mut m = Self::launch(id, shooter_id, Some(target.id), pos, vel_ned, att, 0.0, id);
+        m.pos_ned_m = pos;
+        m.prev_pos_ned_m = pos;
+        m.vel_ned_mps = vel_ned + kick;
+        m.radar = Some(RadarGuide::new(target));
+        m
+    }
+
+    /// Its own radar is on and follows this aircraft, which can hear it.
+    pub fn is_heard_by(&self, aircraft_id: u32) -> bool {
+        self.track == MissileTrack::Aircraft(aircraft_id) && self.radar.is_some_and(|g| g.active)
     }
 }
 
@@ -462,18 +537,34 @@ pub struct MissileDetonation {
     pub shooter_id: u32,
     /// Detonation world position in NED metres.
     pub pos_ned_m: DVec3,
+    /// Reach of its blast in metres.
+    pub blast_radius_m: f64,
     /// Struck aircraft id and closest distance in metres (`None` = terrain/self-destruct miss).
     pub hit_target: Option<(u32, f64)>,
 }
 
-/// Advances all active AIM-9 missiles by `dt_s`, applying rocket thrust, Mach +
+/// What the missiles in the air can meet and see.
+#[derive(Debug, Clone, Copy)]
+pub struct MissileScene<'a> {
+    /// AIM-9M.
+    pub aim9: &'a MissileSpec,
+    /// AIM-120C.
+    pub aim120: &'a MissileSpec,
+    /// Every aircraft.
+    pub targets: &'a [IrAircraftSource],
+    /// Burning flares.
+    pub flares: &'a [Flare],
+    /// Shooter and target of each pair in which the shooter's radar sees the
+    /// target.
+    pub links: &'a [(u32, u32)],
+}
+
+/// Advances all missiles by `dt_s`, applying rocket thrust, Mach +
 /// induced drag, flare decoy checks, 3D proportional navigation, and swept CPA
 /// proximity-fuze detonation.
 pub fn step_missiles<F, W>(
-    spec: &Aim9Spec,
+    scene: &MissileScene<'_>,
     missiles: &mut Vec<ActiveMissile>,
-    targets: &[IrAircraftSource],
-    flares: &[Flare],
     wind_ned_mps: &W,
     ground_height_m: &F,
     dt_s: f64,
@@ -482,19 +573,23 @@ where
     F: Fn(f64, f64) -> f64,
     W: Fn(DVec3) -> DVec3,
 {
+    let (targets, flares) = (scene.targets, scene.flares);
     let mut detonations = Vec::new();
-    let area = spec.ref_area_m2();
     let mut keep = 0usize;
 
     for i in 0..missiles.len() {
         let mut m = missiles[i].clone();
+        let spec = if m.radar.is_some() {
+            scene.aim120
+        } else {
+            scene.aim9
+        };
+        let area = spec.ref_area_m2();
         m.prev_pos_ned_m = m.pos_ned_m;
         m.age_s += dt_s;
         m.motor_burning = m.age_s <= spec.burn_time_s;
 
-        // Current mass linearly depletes during boost burn.
-        let burn_frac = (m.age_s / spec.burn_time_s.max(0.1)).clamp(0.0, 1.0);
-        let mass = spec.launch_mass_kg - (spec.launch_mass_kg - spec.burnout_mass_kg) * burn_frac;
+        let mass = spec.mass_kg(m.age_s);
 
         let speed = m.vel_ned_mps.length().max(1.0);
         let fwd = m.vel_ned_mps / speed;
@@ -507,6 +602,7 @@ where
         // 1. Check flare seduction periodically (10 Hz) when tracking an aircraft.
         m.decoy_check_accum_s += dt_s;
         if let MissileTrack::Aircraft(tid) = m.track
+            && m.radar.is_none()
             && m.decoy_check_accum_s >= 0.10
         {
             m.decoy_check_accum_s -= 0.10;
@@ -540,6 +636,14 @@ where
 
         // 2. Resolve tracked target position & velocity, enforcing IR range, terrain LOS & gimbal limits.
         let tracked_kinematics: Option<(DVec3, DVec3)> = match m.track {
+            MissileTrack::Aircraft(tid) if m.radar.is_some() => {
+                let target = targets.iter().find(|t| t.id == tid && t.alive);
+                let linked = scene.links.contains(&(m.shooter_id, tid));
+                m.radar.as_mut().and_then(|g| {
+                    g.look(m.pos_ned_m, target, linked, ground_height_m, dt_s)
+                        .then_some((g.believed_pos_ned_m, g.believed_vel_ned_mps))
+                })
+            }
             MissileTrack::Aircraft(tid) => targets
                 .iter()
                 .find(|t| t.id == tid && t.alive)
@@ -635,6 +739,7 @@ where
                     missile_id: m.id,
                     shooter_id: m.shooter_id,
                     pos_ned_m: det_pos,
+                    blast_radius_m: spec.blast_radius_m,
                     hit_target: Some((tid, dist)),
                 });
                 detonated = true;
@@ -655,6 +760,7 @@ where
                 missile_id: m.id,
                 shooter_id: m.shooter_id,
                 pos_ned_m: m.pos_ned_m,
+                blast_radius_m: spec.blast_radius_m,
                 hit_target: None,
             });
             continue;
@@ -689,9 +795,23 @@ mod tests {
 
     use crate::SIM_DT_S;
 
+    fn scene<'a>(
+        aim9: &'a MissileSpec,
+        targets: &'a [IrAircraftSource],
+        flares: &'a [Flare],
+    ) -> MissileScene<'a> {
+        MissileScene {
+            aim9,
+            aim120: aim9,
+            targets,
+            flares,
+            links: &[],
+        }
+    }
+
     #[test]
     fn seeker_locks_in_cone_and_rejects_outside_cone() {
-        let spec = Aim9Spec::aim9m();
+        let spec = MissileSpec::aim9m();
         let own_pos = DVec3::new(0.0, 0.0, -3000.0);
         let own_vel = DVec3::new(250.0, 0.0, 0.0);
         let own_att = DQuat::IDENTITY;
@@ -770,7 +890,7 @@ mod tests {
 
     #[test]
     fn aim9_hits_maneuvering_target_with_pn_and_proximity_fuse() {
-        let spec = Aim9Spec::aim9m();
+        let spec = MissileSpec::aim9m();
         let mut tgt = IrAircraftSource {
             id: 2,
             pos_ned_m: DVec3::new(2200.0, 150.0, -3500.0),
@@ -806,7 +926,13 @@ mod tests {
             if let Some(m) = missiles.first() {
                 peak_speed = peak_speed.max(m.vel_ned_mps.length());
             }
-            let dets = step_missiles(&spec, &mut missiles, &[tgt], &[], &still, &ground, SIM_DT_S);
+            let dets = step_missiles(
+                &scene(&spec, &[tgt], &[]),
+                &mut missiles,
+                &still,
+                &ground,
+                SIM_DT_S,
+            );
             if let Some(d) = dets.into_iter().next() {
                 hit = d.hit_target;
                 break;
@@ -823,7 +949,7 @@ mod tests {
 
     #[test]
     fn aim9_misses_out_of_gimbal_and_extreme_range_target() {
-        let spec = Aim9Spec::aim9m();
+        let spec = MissileSpec::aim9m();
         let ground = |_: f64, _: f64| 0.0;
 
         // Target 70 deg off boresight (outside ±40 deg gimbal) -> loses lock and misses.
@@ -849,10 +975,8 @@ mod tests {
         let mut hit = None;
         for _ in 0..(30 * 120) {
             let dets = step_missiles(
-                &spec,
+                &scene(&spec, &[tgt_gimbal], &[]),
                 &mut missiles,
-                &[tgt_gimbal],
-                &[],
                 &still,
                 &ground,
                 SIM_DT_S,
@@ -871,7 +995,7 @@ mod tests {
 
     #[test]
     fn flares_decoy_incoming_aim9_when_defender_cuts_ab_and_breaks() {
-        let spec = Aim9Spec::aim9m();
+        let spec = MissileSpec::aim9m();
         let ground = |_: f64, _: f64| 0.0;
         let mut rng = SplitMix64::new(99);
         let mut tgt = IrAircraftSource {
@@ -918,10 +1042,8 @@ mod tests {
 
             step_flares(&mut flares, &still, &ground, SIM_DT_S);
             let dets = step_missiles(
-                &spec,
+                &scene(&spec, &[tgt], &flares),
                 &mut missiles,
-                &[tgt],
-                &flares,
                 &still,
                 &ground,
                 SIM_DT_S,

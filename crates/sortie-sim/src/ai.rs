@@ -34,6 +34,11 @@ pub struct AiSituation {
     pub target_vel_ned: Option<DVec3>,
     /// Nearest incoming missile position in NED metres (`None` if none threatening).
     pub incoming_missile_pos_ned: Option<DVec3>,
+    /// Nearest radar missile whose seeker the warning receiver hears, NED
+    /// metres.
+    pub radar_missile_pos_ned: Option<DVec3>,
+    /// It has an AIM-120 and a good shot with it.
+    pub aim120_ready: bool,
     /// Live AIM-9 seeker readout for this AI's rail-mounted missiles.
     pub seeker: SeekerStatus,
     /// Where to point the gun to hit the target if it flies straight on, NED
@@ -54,6 +59,8 @@ pub struct AiWeaponOrders {
     pub fire_gun: bool,
     /// Launch one AIM-9 missile.
     pub fire_missile: bool,
+    /// Launch one AIM-120 missile.
+    pub fire_aim120: bool,
     /// Dispense one IR flare.
     pub deploy_flare: bool,
 }
@@ -162,6 +169,8 @@ pub struct AiPilot {
 /// a burst.
 const HIT_HALF_SIZE_M: f64 = 4.0;
 const BURST_S: f64 = 0.5;
+/// Time to see what one AIM-120 does before firing the next.
+const AIM120_REST_S: f64 = 14.0;
 /// Speed of an aircraft on its way somewhere; slow, for a damaged jet.
 const TRANSIT_MPS: f64 = 165.0;
 
@@ -248,6 +257,18 @@ impl AiPilot {
             let perp = to_m.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::Y) * self.evade_side;
             let break_pt = own.pos_ned_m + perp * 2_000.0 + DVec3::new(0.0, 0.0, -250.0);
             (AiTactic::Evade, break_pt, 230.0, false)
+        } else if let Some(m_pos) = sit.radar_missile_pos_ned {
+            // Fly across its beam, the way that takes less turning, and down:
+            // there its seeker cannot tell the jet from the ground.
+            let to_m = (m_pos - own.pos_ned_m).try_normalize().unwrap_or(DVec3::X);
+            let across = to_m.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::Y);
+            let side = if across.dot(own.vel_ned_mps) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let notch = own.pos_ned_m + across * side * 3_000.0 + DVec3::Z * 500.0;
+            (AiTactic::Evade, notch, 260.0, true)
         } else if rear_threat {
             if ((self.clock_s * 0.2) as i64) % 2 == 0 {
                 self.evade_side = 1.0;
@@ -305,6 +326,10 @@ impl AiPilot {
                 let target_spd = if range < 700.0 { 195.0 } else { 240.0 };
                 (AiTactic::Attack, aim, target_spd, range > 900.0)
             } else {
+                if sit.aim120_ready && self.missile_cooldown_s <= 0.0 {
+                    weapons.fire_aim120 = true;
+                    self.missile_cooldown_s = AIM120_REST_S;
+                }
                 let lead_t = (range / 450.0).min(6.0);
                 let aim = tp + tv * lead_t;
                 (AiTactic::Intercept, aim, 270.0, true)
@@ -485,6 +510,8 @@ mod tests {
                     target_pos_ned: Some(tgt_pos),
                     target_vel_ned: Some(tgt_vel),
                     incoming_missile_pos_ned: None,
+                    radar_missile_pos_ned: None,
+                    aim120_ready: false,
                     seeker: SeekerStatus::default(),
                     gun_aim_ned: None,
                     gun_rounds: 511,
@@ -531,6 +558,8 @@ mod tests {
                 target_pos_ned: Some(DVec3::new(-3000.0, 0.0, -3000.0)),
                 target_vel_ned: Some(DVec3::new(230.0, 0.0, 0.0)),
                 incoming_missile_pos_ned: Some(DVec3::new(-1800.0, 100.0, -3000.0)),
+                radar_missile_pos_ned: None,
+                aim120_ready: false,
                 seeker: SeekerStatus::default(),
                 gun_aim_ned: None,
                 gun_rounds: 511,
@@ -567,6 +596,8 @@ mod tests {
                 target_pos_ned: None,
                 target_vel_ned: None,
                 incoming_missile_pos_ned: None,
+                radar_missile_pos_ned: None,
+                aim120_ready: false,
                 seeker: SeekerStatus::default(),
                 gun_aim_ned: None,
                 gun_rounds: 511,
