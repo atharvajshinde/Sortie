@@ -321,7 +321,9 @@ pub struct HudState {
     pub units: HudUnits,
     /// Symbol brightness, 0.4 to 1.
     pub brightness: f32,
-    /// Dark status cards instead of light ones.
+    /// Show the flight data at the top right.
+    pub show_panel: bool,
+    /// Dark cards instead of light ones.
     pub night_cards: bool,
     /// Whether the corner says which key shows the flight keys.
     pub show_hints: bool,
@@ -414,6 +416,7 @@ impl Default for HudState {
             gaze: None,
             steering: None,
             brightness: 1.0,
+            show_panel: true,
             night_cards: false,
             show_hints: true,
         }
@@ -434,6 +437,9 @@ const HUD_FRIEND: Rgba8 = Rgba8([110, 200, 255, 240]);
 /// snow without the boxed look of a panel.
 const HUD_HALO: Rgba8 = Rgba8([0, 18, 8, 150]);
 
+/// Backing of the flight data panel: the world shows through it.
+const PANEL_GLASS: Rgba8 = Rgba8([4, 14, 12, 105]);
+
 /// HUD text: B612 Mono, so figures keep their place as they change.
 fn hud_text(o: &mut Overlay, x: f32, y: f32, size: f32, color: Rgba8, text: &str) -> f32 {
     o.text_halo(x, y, Face::Mono, size, color, HUD_HALO, 1.2, text)
@@ -452,8 +458,8 @@ fn hud_text_centre(o: &mut Overlay, cx: f32, y: f32, size: f32, color: Rgba8, te
 }
 
 /// Appends the fighter HUD to `overlay` for a `width` x `height` viewport.
-/// Green is HUD symbology; the systems readout and key help at the bottom
-/// corners are printed cards, because they are not part of the HUD.
+/// Green is HUD symbology; the key help at the bottom corner is a printed
+/// card, because it is not part of the HUD.
 pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let w = width as f32;
     let ht = height as f32;
@@ -475,7 +481,6 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
             overlay.set_opacity(h.brightness);
         }
         overlay.set_opacity(1.0);
-        draw_systems_panel(overlay, w, ht, h);
         draw_help_box(overlay, width, height, h);
         return;
     }
@@ -621,13 +626,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     );
     y += line * 1.5;
     let arm_col = if h.master_arm { HUD_GREEN } else { HUD_AB };
-    let wpn = match h.mode {
-        HudMode::Nav => "NAV".to_owned(),
-        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
-        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
-        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
-        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
-    };
+    let wpn = weapon_text(h);
     hud_text(
         overlay,
         left_x,
@@ -743,9 +742,8 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         hud_text_centre(overlay, cx, ht * 0.16, body, HUD_GREEN, &r.text());
     }
 
-    // 9. External-view cards, which are not part of the HUD.
+    // 9. Key card, which is not part of the HUD.
     overlay.set_opacity(1.0);
-    draw_systems_panel(overlay, w, ht, h);
     draw_help_box(overlay, width, height, h);
 }
 
@@ -894,119 +892,117 @@ fn draw_heading_tape(overlay: &mut Overlay, cx: f32, y: f32, s: f32, h: &HudStat
     }
 }
 
-/// One cell of the status strip.
-struct StatusCell {
-    label: &'static str,
-    value: String,
-    caution: bool,
+/// The selected weapon and how much of it is left.
+fn weapon_text(h: &HudState) -> String {
+    match h.mode {
+        HudMode::Nav => "NAV".to_owned(),
+        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
+        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
+        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
+        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
+    }
 }
 
-/// Bottom-left status strip for external views: a printed card with one cell
-/// per system, and the throttle lever as a scale bar along its top edge.
-fn draw_systems_panel(overlay: &mut Overlay, w: f32, ht: f32, h: &HudState) {
-    use crate::ui::{Painter, Rect};
-    let mut p = Painter::new(overlay, w as u32, ht as u32, h.night_cards);
-    let (m, t, u) = (p.m, p.t, p.m.unit);
-    let ab = h.afterburner > 0.05;
-    let gear = if h.gear_deploy > 0.9 {
-        "Down"
-    } else if h.gear_deploy < 0.1 {
-        "Up"
+/// Flight data at the top right of every view, on see-through dark glass. Its
+/// text is drawn at the screen's own resolution, so it stays readable where
+/// the cockpit's displays do not. Returns the height at which it ends.
+pub fn draw_flight_panel(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) -> f32 {
+    if !h.show_panel {
+        return 0.0;
+    }
+    let (w, ht) = (width as f32, height as f32);
+    // By width too, to stay clear of the heading tape on narrow screens.
+    let s = (ht / 720.0).min(w / 960.0).clamp(0.75, 4.0);
+    let (big, body, small) = ((25.0 * s).round(), (16.0 * s).round(), (13.0 * s).round());
+    let (pad, col, line) = (9.0 * s, 98.0 * s, 20.0 * s);
+    let pw = (3.0 * col + pad).round();
+    let ph = (pad * 1.6 + small * 1.2 + big * 1.25 + 3.0 * line).round();
+    let x0 = (w - 14.0 * s - pw).round();
+    let y0 = (14.0 * s).round();
+    overlay.set_opacity(1.0);
+    overlay.rect(x0, y0, pw, ph, PANEL_GLASS);
+    overlay.set_opacity(h.brightness);
+    let left = |i: usize| x0 + pad + col * i as f32;
+
+    let low = h.agl_m < 120.0 && h.gear_deploy < 0.5;
+    let (altitude, unit) = h.units.altitude(h.altitude_m);
+    let mut y = y0 + pad * 0.8;
+    let heading = h.heading_deg.round().rem_euclid(360.0);
+    for (i, (label, value)) in [
+        ("SPD KT".to_owned(), format!("{:.0}", h.cas_kt.max(0.0))),
+        (format!("ALT {unit}"), format!("{altitude:.0}")),
+        ("HDG".to_owned(), format!("{heading:03.0}")),
+    ]
+    .iter()
+    .enumerate()
+    {
+        hud_text(overlay, left(i), y, small, HUD_GREEN, label);
+        hud_text(overlay, left(i), y + small * 1.2, big, HUD_GREEN, value);
+    }
+    y += small * 1.2 + big * 1.25;
+
+    let g_col = if h.nz_g > 7.5 || h.nz_g < -1.5 {
+        HUD_WARN
     } else {
-        "Moving"
+        HUD_GREEN
     };
-    let cell = |label, value: String, caution| StatusCell {
-        label,
-        value,
-        caution,
+    let power = if h.afterburner > 0.05 {
+        (format!("AB {:.0}%", h.afterburner * 100.0), HUD_AB)
+    } else {
+        (format!("THR {:.0}%", h.throttle * 100.0), HUD_GREEN)
     };
-    let mut cells = vec![
-        cell("View", title_case(h.camera_label), false),
-        cell("Throttle", format!("{:3.0}%", h.throttle * 100.0), false),
-        cell(
-            "Burner",
-            if ab {
-                format!("{:3.0}%", h.afterburner * 100.0)
+    let fuel_col = if h.fuel_kg < 480.0 {
+        HUD_WARN
+    } else {
+        HUD_GREEN
+    };
+    let gear = if h.gear_deploy > 0.9 {
+        ("GEAR DN", HUD_GREEN)
+    } else if h.gear_deploy < 0.1 {
+        ("GEAR UP", HUD_GREEN)
+    } else {
+        ("GEAR ..", HUD_AB)
+    };
+    // Last cell: what is out of the ordinary, or the flares.
+    let last = if !h.fbw_normal {
+        ("FLCS DIR".to_owned(), HUD_AB)
+    } else if h.airbrake > 0.02 {
+        (format!("BRK {:.0}%", h.airbrake * 100.0), HUD_AB)
+    } else {
+        (format!("FLR {:02}", h.flares), HUD_GREEN)
+    };
+    let rows = [
+        [
+            (format!("M {:.2}", h.mach), HUD_GREEN),
+            (
+                format!("R {:.0}", h.units.altitude(h.agl_m).0),
+                if low { HUD_WARN } else { HUD_GREEN },
+            ),
+            (format!("G {:+.1}", h.nz_g), g_col),
+        ],
+        [
+            power,
+            (h.units.fuel(h.fuel_kg).to_uppercase(), fuel_col),
+            (gear.0.to_owned(), gear.1),
+        ],
+        [
+            (weapon_text(h), HUD_GREEN),
+            if h.master_arm {
+                ("ARM".to_owned(), HUD_GREEN)
             } else {
-                "Off".to_owned()
+                ("SAFE".to_owned(), HUD_AB)
             },
-            false,
-        ),
-        cell("Fuel", h.units.fuel(h.fuel_kg), h.fuel_kg < 480.0),
-        cell("Gear", gear.to_owned(), false),
+            last,
+        ],
     ];
-    if h.airbrake > 0.02 {
-        cells.push(cell(
-            "Airbrake",
-            format!("{:.0}%", h.airbrake * 100.0),
-            false,
-        ));
-    }
-    if !h.fbw_normal {
-        cells.push(cell("FLCS", "Direct".to_owned(), true));
-    }
-
-    // Fixed cell widths, so the strip does not twitch as figures change.
-    let cell_w = (19.5 * u).round();
-    let bar_h = (1.5 * u).round();
-    let strip_h = (10.5 * u).round() + bar_h;
-    let r = Rect::new(
-        (5.0 * u).round(),
-        (ht - 5.0 * u - strip_h).round(),
-        cell_w * cells.len() as f32,
-        strip_h,
-    );
-    p.card(r);
-    // Dry thrust in ink up to 75% of the lever, afterburner in magenta.
-    let lever = h.throttle.clamp(0.0, 1.0);
-    let dry = r.w * lever.min(0.75);
-    p.overlay.rect(r.x, r.y, dry, bar_h, t.ink);
-    if lever > 0.75 {
-        p.overlay
-            .rect(r.x + dry, r.y, r.w * (lever - 0.75), bar_h, t.accent);
-    }
-    let detent = (r.x + r.w * 0.75).round();
-    p.overlay.rect(detent, r.y, m.line, bar_h, t.ink);
-    p.ink_rule(r.x, r.y + bar_h, r.w);
-
-    let caption = (m.small * 0.85).round();
-    let top = r.y + bar_h;
-    for (i, c) in cells.iter().enumerate() {
-        let x = r.x + cell_w * i as f32;
-        if i > 0 {
-            p.overlay.rect(x, top, m.line, r.h - bar_h - m.line, t.rule);
+    for row in &rows {
+        for (i, (text, color)) in row.iter().enumerate() {
+            hud_text(overlay, left(i), y, body, *color, text);
         }
-        let ix = x + 2.0 * u;
-        let iw = cell_w - 2.5 * u;
-        p.label(
-            Rect::new(ix, top + u, iw, 4.0 * u),
-            Face::Ui,
-            caption,
-            t.dim,
-            c.label,
-        );
-        let color = if c.caution { t.caution } else { t.ink };
-        p.label(
-            Rect::new(ix, top + 5.0 * u, iw, 4.5 * u),
-            Face::UiMedium,
-            m.small,
-            color,
-            &c.value,
-        );
+        y += line;
     }
-}
-
-/// `"CHASE"` -> `"Chase"`, for camera labels written in capitals.
-fn title_case(label: &str) -> String {
-    let mut out = String::with_capacity(label.len());
-    for (i, ch) in label.chars().enumerate() {
-        if i == 0 {
-            out.extend(ch.to_uppercase());
-        } else {
-            out.extend(ch.to_lowercase());
-        }
-    }
-    out
+    overlay.set_opacity(1.0);
+    y0 + ph
 }
 
 /// A centred notice card (after a crash).
@@ -1149,13 +1145,7 @@ pub fn draw_cockpit_hud(
             h.units.altitude(h.altitude_m).0.clamp(0.0, 99_999.0)
         ),
     );
-    let mode_tag = match h.mode {
-        HudMode::Nav => "NAV".to_owned(),
-        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
-        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
-        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
-        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
-    };
+    let mode_tag = weapon_text(h);
     let bottom = (ly1 - lh).max(ly0 + 2.0);
     hud_text(
         overlay,

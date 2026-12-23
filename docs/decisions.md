@@ -1004,3 +1004,8 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-480: The website is one static page in `website/`**, without a framework, tracker or outside font. The game
   takes its pictures and video; the colours are those of the game's dusk, with Archivo (OFL) for lettering. MIT is named first because it is the shorter licence; Apache-2.0
   stays the alternative. See `docs/website-plan.md`.
+
+- **D-490: Flight data at the top right of every view, on see-through dark glass** (`draw_flight_panel`). The cockpit's HUD
+  and displays are too small to read on small or low-resolution screens; this is drawn at the screen's own resolution.
+  It replaces the white status strip at the bottom left of the outside views, and adds no draw call. Menus hide it, and
+  the music notice sits below it. The name of the view, which the strip had, is gone.

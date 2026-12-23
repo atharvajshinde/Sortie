@@ -693,6 +693,10 @@ impl Renderer {
             hud::draw_guide(&mut self.overlay, width, height, hud_state);
             hud::draw_steering(&mut self.overlay, width, height, hud_state);
         }
+        let flight = scene.cockpit.as_ref().map(|c| &c.hud);
+        let panel_end = flight.or(scene.hud.as_ref()).map_or(0.0, |h| {
+            hud::draw_flight_panel(&mut self.overlay, width, height, h)
+        });
         if let Some(cp_inst) = &scene.cockpit {
             hud::draw_guide(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_gaze(&mut self.overlay, width, height, &cp_inst.hud);
@@ -706,7 +710,7 @@ impl Renderer {
             }
         }
         if let Some(ui) = &scene.ui_overlay {
-            crate::ui_overlay::draw(&mut self.overlay, width, height, ui);
+            crate::ui_overlay::draw(&mut self.overlay, width, height, panel_end, ui);
         }
         self.profiler.draw(&mut self.overlay, height);
         self.overlay.draw(&self.gl, width, height)?;
