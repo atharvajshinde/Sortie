@@ -56,6 +56,7 @@ impl BayDoors {
 pub struct Waiting {
     aim9: bool,
     aim120: Option<DVec3>,
+    bomb: Option<DVec3>,
 }
 
 impl Waiting {
@@ -80,6 +81,25 @@ impl Waiting {
             self.aim120 = None;
         }
         (go9, go120)
+    }
+
+    /// Takes a bomb drop ordered this tick and returns it once the main bay
+    /// doors are open.
+    pub fn pass_bomb(
+        &mut self,
+        spec: Option<&BaySpec>,
+        doors: &mut BayDoors,
+        bomb: Option<DVec3>,
+    ) -> Option<DVec3> {
+        if spec.is_none() {
+            return bomb;
+        }
+        self.bomb = bomb.or(self.bomb);
+        let go = self.bomb.filter(|_| doors.ready(Bay::Main));
+        if go.is_some() {
+            self.bomb = None;
+        }
+        go
     }
 }
 

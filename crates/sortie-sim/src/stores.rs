@@ -327,6 +327,14 @@ impl StoresState {
         bits.fold(0, |m, (i, s)| m | (u32::from(!s.loaded) << i))
     }
 
+    /// Marks each slot loaded or empty according to `mask` (bit `i` set means
+    /// slot `i` has left).
+    pub fn set_gone_mask(&mut self, mask: u32) {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            slot.loaded = (mask >> i) & 1 == 0;
+        }
+    }
+
     /// Gives `state` the mass and drag of what is on now.
     pub fn apply(&self, spec: &AircraftSpec, state: &mut AircraftState) {
         state.stores_mass_kg = spec.mass.default_stores_mass_kg + self.extra_mass_kg();

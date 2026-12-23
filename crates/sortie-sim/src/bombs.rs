@@ -66,6 +66,8 @@ impl BombSpec {
 /// One falling bomb.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bomb {
+    /// Deterministic id assigned by the world.
+    pub id: u64,
     /// Aircraft that dropped it.
     pub shooter_id: u32,
     /// Position in NED metres.
@@ -89,12 +91,19 @@ impl Bomb {
         att: DQuat,
     ) -> Self {
         Self {
+            id: 0,
             shooter_id,
             pos_ned_m: pos_ned_m + att * store_body_m,
             vel_ned_mps: spec.release_velocity(vel_ned_mps, att),
             att,
             age_s: 0.0,
         }
+    }
+
+    /// Attaches a world id to a released bomb.
+    pub fn with_id(mut self, id: u64) -> Self {
+        self.id = id;
+        self
     }
 }
 

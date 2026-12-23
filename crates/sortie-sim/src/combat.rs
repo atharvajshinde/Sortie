@@ -35,6 +35,7 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
+use crate::stores::{StoreKind, StoresState};
 use crate::wind::Wind;
 
 /// AIM-9M missiles aboard at the start of a flight.
@@ -72,6 +73,8 @@ pub struct CombatAircraft {
     pub aim120_count: u8,
     /// AIM-120 missiles at the start of the sortie.
     pub aim120_carried: u8,
+    /// Stores carried on stations or in weapon bays.
+    pub stores: StoresState,
     /// Remaining IR flares.
     pub flares_left: u16,
     /// Remaining chaff bundles.
@@ -99,6 +102,33 @@ impl CombatAircraft {
     #[inline]
     pub fn is_alive(&self) -> bool {
         !self.damage.destroyed
+    }
+
+    /// Equips loadout `loadout` from this airframe's `stores.ron`, updating
+    /// missile counts, mass and carried drag. Returns false if `loadout` is
+    /// not valid for this jet.
+    pub fn equip_loadout(&mut self, loadout: usize) -> bool {
+        let stores = match &self.airframe.stores {
+            Some(spec) => {
+                if loadout >= spec.loadouts.len() {
+                    return false;
+                }
+                StoresState::new(spec, loadout)
+            }
+            None => {
+                if loadout != 0 {
+                    return false;
+                }
+                StoresState::default()
+            }
+        };
+        self.aim9_count = stores.count(StoreKind::Aim9m);
+        self.aim9_carried = self.aim9_count;
+        self.aim120_count = stores.count(StoreKind::Aim120c);
+        self.aim120_carried = self.aim120_count;
+        stores.apply(&self.airframe.spec, &mut self.state);
+        self.stores = stores;
+        true
     }
 
     /// Current pose snapshot for ballistics.
@@ -201,6 +231,8 @@ struct FireOrder {
     /// Where on the jet it leaves from, body FRD metres.
     aim120: Option<DVec3>,
     aim120_target: Option<u32>,
+    /// Bomb drop position on the jet, body FRD metres.
+    bomb: Option<DVec3>,
     flare: bool,
 }
 
@@ -272,6 +304,8 @@ pub struct CombatTickEvents {
     pub player_bomb_dropped: bool,
     /// Bombs that landed.
     pub bomb_results: Vec<BombResult>,
+    /// Aircraft caught in a bomb blast: `(shooter_id, target_id, blast_pos_ned_m)`.
+    pub bomb_hits: Vec<(u32, u32, DVec3)>,
     /// Missile detonations / expiries.
     pub missile_detonations: Vec<MissileDetonation>,
     /// Aircraft/ordnance explosions spawned this tick.
@@ -325,11 +359,12 @@ pub struct CombatWorld {
     pub player_kills: u32,
     /// Total hits landed by the player.
     pub player_hits: u32,
-    /// Next unique entity / projectile / missile / flare id.
+    /// Next unique entity / projectile / missile / flare / bomb id.
     next_aircraft_id: u32,
     next_proj_id: u64,
     next_missile_id: u64,
     next_flare_id: u64,
+    next_bomb_id: u64,
     /// Set once another machine takes part.
     keeps_history: bool,
     rng: SplitMix64,
@@ -361,6 +396,7 @@ impl CombatWorld {
             aim9_carried: START_AIM9,
             aim120_count: 0,
             aim120_carried: 0,
+            stores: StoresState::default(),
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -397,6 +433,7 @@ impl CombatWorld {
             next_proj_id: 1,
             next_missile_id: 1,
             next_flare_id: 1,
+            next_bomb_id: 1,
             keeps_history: false,
             rng: SplitMix64::new(seed),
         }
@@ -446,6 +483,7 @@ impl CombatWorld {
             aim9_carried: START_AIM9,
             aim120_count: 0,
             aim120_carried: 0,
+            stores: StoresState::default(),
             flares_left: START_FLARES,
             chaff_left: 30,
             damage: DamageState::default(),
@@ -855,6 +893,7 @@ impl CombatWorld {
                     aim9_target: seeker.locked_target_id,
                     aim120: cmds.fire_aim120.filter(|_| cmds.master_arm),
                     aim120_target: cmds.locked_target_id,
+                    bomb: cmds.drop_bomb.filter(|_| cmds.master_arm),
                     flare: cmds.deploy_flare,
                 });
             } else {
@@ -1004,6 +1043,7 @@ impl CombatWorld {
                             .fire_aim120
                             .then_some(pylon * DVec3::new(1.0, -left, 1.0)),
                         aim120_target: nearest_enemy.map(|(id, _, _)| id),
+                        bomb: None,
                         flare: d.weapons.deploy_flare,
                     });
                 }
@@ -1022,9 +1062,18 @@ impl CombatWorld {
                     .aim120
                     .filter(|_| ac.aim120_count > 0 && order.aim120_target.is_some()),
             );
+            let bomb = ac.waiting.pass_bomb(
+                ac.airframe.bays.as_ref(),
+                &mut ac.state.bays,
+                order.bomb.filter(|_| {
+                    !matches!(ac.remote, Remote::Pilot(_))
+                        || (!ac.state.gear.weight_on_wheels && ac.stores.count(StoreKind::Mk82) > 0)
+                }),
+            );
             let order = FireOrder {
                 aim9,
                 aim120,
+                bomb,
                 ..order
             };
             ac.state.bays.step(dt_s);
@@ -1056,6 +1105,10 @@ impl CombatWorld {
             }
             if order.aim9 && !self.follower && ac.aim9_count > 0 {
                 ac.aim9_count -= 1;
+                if matches!(ac.remote, Remote::Pilot(_)) {
+                    ac.stores.release(StoreKind::Aim9m);
+                    ac.stores.apply(&ac.airframe.spec, &mut ac.state);
+                }
                 let rail_side = ac.next_rail_side;
                 ac.next_rail_side = -ac.next_rail_side;
                 let seed = self.rng.next_u64();
@@ -1074,6 +1127,28 @@ impl CombatWorld {
                     events.player_missile_launched = true;
                 }
             }
+            if let Some(at) = order.bomb
+                && !self.follower
+            {
+                let allowed = if matches!(ac.remote, Remote::Pilot(_)) {
+                    !ac.state.gear.weight_on_wheels && ac.stores.release(StoreKind::Mk82).is_some()
+                } else {
+                    true
+                };
+                if allowed {
+                    if matches!(ac.remote, Remote::Pilot(_)) {
+                        ac.stores.apply(&ac.airframe.spec, &mut ac.state);
+                    }
+                    let (pos, vel, att) = (ac.state.pos_ned_m, ac.state.vel_ned_mps, ac.state.att);
+                    let bomb = Bomb::release(&self.bomb_spec, ac.id, at, pos, vel, att)
+                        .with_id(self.next_bomb_id);
+                    self.next_bomb_id += 1;
+                    self.bombs.push(bomb);
+                    if ac.is_player {
+                        events.player_bomb_dropped = true;
+                    }
+                }
+            }
             if order.flare && !self.follower && ac.flares_left > 0 {
                 ac.flares_left -= 1;
                 self.flares.push(Flare::dispense(
@@ -1089,17 +1164,6 @@ impl CombatWorld {
                     events.player_flare_deployed = true;
                 }
             }
-        }
-
-        if let Some(at) = player_cmds.drop_bomb
-            && player_cmds.master_arm
-            && self.player().is_alive()
-        {
-            let st = &self.player().state;
-            let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
-            let bomb = Bomb::release(&self.bomb_spec, PLAYER_ID, at, pos, vel, att);
-            self.bombs.push(bomb);
-            events.player_bomb_dropped = true;
         }
 
         // Step projectiles and resolve swept hits against all live aircraft.
@@ -1263,7 +1327,12 @@ impl CombatWorld {
             (st.pos_ned_m, st.vel_ned_mps, st.att),
         ));
         self.next_missile_id += 1;
-        self.aircraft[idx].aim120_count -= 1;
+        let ac = &mut self.aircraft[idx];
+        ac.aim120_count -= 1;
+        if matches!(ac.remote, Remote::Pilot(_)) {
+            ac.stores.release(StoreKind::Aim120c);
+            ac.stores.apply(&ac.airframe.spec, &mut ac.state);
+        }
         true
     }
 
@@ -1437,7 +1506,14 @@ impl CombatWorld {
                 }
                 for i in 0..self.aircraft.len() {
                     let ac = &mut self.aircraft[i];
+                    if !ac.is_alive() {
+                        continue;
+                    }
                     let d = (ac.state.pos_ned_m - impact.pos_ned_m).length();
+                    if d > radius {
+                        continue;
+                    }
+                    let target_id = ac.id;
                     let blown = apply_missile_blast(
                         d,
                         radius,
@@ -1445,6 +1521,9 @@ impl CombatWorld {
                         &mut ac.damage,
                         &mut self.rng,
                     );
+                    events
+                        .bomb_hits
+                        .push((impact.shooter_id, target_id, impact.pos_ned_m));
                     if let Some(exp) = blown {
                         if impact.shooter_id == PLAYER_ID && !ac.friendly {
                             self.player_kills += 1;
