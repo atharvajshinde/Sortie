@@ -11,6 +11,7 @@ mod bench;
 mod cameras;
 mod campaign;
 mod cli;
+mod contrails;
 mod crash;
 mod drawn;
 mod effects_sim;
@@ -34,6 +35,7 @@ mod show;
 mod steering;
 mod store;
 mod studio;
+mod thunder;
 
 use std::process::ExitCode;
 

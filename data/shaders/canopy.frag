@@ -11,6 +11,7 @@ uniform vec3 u_bend;           // most shift as a part of the height, waviness, 
 uniform vec3 u_sun_cam;        // towards the sun, camera axes
 uniform vec2 u_sun_glass;      // where the sun's light meets the glass
 uniform vec3 u_glare;          // colour times strength, 0 without sun
+uniform vec3 u_drops;          // water: amount, how fast it streams, way it ran
 
 flat in float v_sun_seen;      // part of the sun that nothing hides
 
@@ -77,6 +78,53 @@ vec2 canopy_shift(vec2 ndc) {
     // Never more than the limit, reached softly. NDC spans 2 over the height.
     vec2 heights = shift * 0.5 * vec2(u_glass_tan.x / u_glass_tan.y, 1.0);
     return share * shift / (1.0 + length(heights) / u_bend.x);
+}
+
+vec3 drop_noise(vec2 cell) {
+    vec3 p = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+// Drops in a lattice of `cell` metres that has crept `run` metres aft: xy how
+// they tilt the glass, z how much of the pixel they cover.
+vec3 drops_in(vec2 q, vec2 cell, float run, float share) {
+    vec2 g = vec2(q.x, q.y + run) / cell;
+    vec2 id = floor(g);
+    // The pattern has to repeat with the way the water ran (canopy.rs).
+    id.y = mod(id.y, floor(5.76 / cell.y + 0.5));
+    vec3 n = drop_noise(id);
+    if (n.z > share) {
+        return vec3(0.0);
+    }
+    float size = 0.45 + 0.55 * n.z / max(share, 1e-3);
+    vec2 v = (fract(g) - 0.5 - 0.22 * (n.xy - 0.5)) / (0.36 * size);
+    // A tail towards the front, where the drop came from.
+    v.x *= 1.0 + 0.5 * max(v.y, 0.0);
+    float r2 = dot(v, v);
+    return r2 >= 1.0 ? vec3(0.0) : vec3(v, 1.0) * smoothstep(1.0, 0.55, r2);
+}
+
+// All water at `ndc`: xy shift of the picture in NDC, z cover.
+vec3 canopy_drops(vec2 ndc) {
+    if (u_drops.x <= 0.01) {
+        return vec3(0.0);
+    }
+    vec2 q = on_glass(canopy_hit(normalize(u_to_cockpit * vec3(ndc * u_glass_tan, 1.0))));
+    // Wind draws the drops out into short streaks.
+    float drawn = floor(1.0 + 3.0 * u_drops.y + 0.5);
+    float share = 0.55 * u_drops.x;
+    vec3 a = drops_in(q, vec2(0.0100, 0.0120 * drawn), u_drops.z, share);
+    vec3 b = drops_in(q + 0.37, vec2(0.0055, 0.0064 * drawn), 0.0, 0.8 * share);
+    vec3 water = a.z > 0.0 ? a : b;
+    // A drop is a small lens: it shows the world turned over.
+    return vec3(-0.050 * water.xy, water.z);
+}
+
+// Drops have a dark rim at the bottom and a glint of the sky at the top.
+vec3 on_drops(vec3 c, vec3 water) {
+    float up = -water.y * 20.0;
+    return c * (1.0 + water.z * 0.16 * clamp(up, -1.0, 1.0)) + 0.035 * water.z;
 }
 
 // Glare of the sun over `c`: a veil in the eye, over everything, and a streak

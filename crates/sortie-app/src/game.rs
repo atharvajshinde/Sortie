@@ -134,6 +134,8 @@ pub struct Game {
     sky: Option<String>,
     /// The same for the low clouds.
     weather: Option<Weather>,
+    /// Height at which free flight begins, instead of the map's own, metres.
+    altitude_m: Option<f64>,
     sun_rate: f64,
     /// Save settings, controls and the logbook. Off for fixed-length runs,
     /// so a screenshot never changes the player's files.
@@ -207,6 +209,7 @@ impl Game {
             data_dir: data_dir.to_owned(),
             sky: opts.sky.clone(),
             weather: opts.weather,
+            altitude_m: opts.altitude_m,
             sun_rate: opts.sun_rate,
             tier,
             hangar: Hangar::new(size, spec.aero.wingspan_m as f32),
@@ -393,7 +396,10 @@ impl Game {
         if self.terrain.as_ref().map(|(i, _)| *i) != Some(map) {
             self.terrain = None;
             self.flight = None;
-            let t = Terrain::load(&self.maps[map].dir)?;
+            let mut t = Terrain::load(&self.maps[map].dir)?;
+            if let Some(m) = self.altitude_m {
+                t.desc.free_flight.altitude_m = m;
+            }
             renderer.load_terrain(&t, self.tier)?;
             self.terrain = Some((map, t));
         }
@@ -1345,10 +1351,11 @@ impl Game {
                 // notice is enough.
                 ui.toast = io.music.notice().map(str::to_owned);
             }
-            io.audio.update(
-                &f.session.audio_frame((menu_open && !online) || stopped),
-                dt_s as f32,
-            );
+            let mut heard = f.session.audio_frame((menu_open && !online) || stopped);
+            if !self.settings.sky_effects.lightning {
+                heard.thunder = None;
+            }
+            io.audio.update(&heard, dt_s as f32);
             scene
         } else {
             let page = self.menu.page().unwrap_or(Page::Main);

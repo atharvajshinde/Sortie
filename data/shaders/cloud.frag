@@ -22,7 +22,7 @@ void main() {
     if (v_near > 0.5) {
         // The even cloud round the camera glows from all sides.
         vec3 inside = u_sun_color * 0.55 * u_near_sun + u_sky_ambient * 0.60;
-        frag_color = vec4(encode_output(inside * u_gloom).rgb, v_fade);
+        frag_color = vec4(encode_output(inside * u_gloom + lamp_light(vec3(0.0))).rgb, v_fade);
         return;
     }
     float r2 = dot(v_corner, v_corner);
@@ -62,6 +62,7 @@ void main() {
         + u_sky_ambient * mix(0.55, 0.9, h)
         + u_ground_ambient * 0.3 * (1.0 - h);
     light *= mix(u_gloom, 1.0, smoothstep(250.0, 1500.0, y - u_layer_m.x));
-    vec3 c = apply_aerial(light * 0.82, view_dir, dist);
+    light = with_glory(light * 0.82, view_dir, v_rel_pos) + lamp_light(v_rel_pos);
+    vec3 c = apply_aerial(light, view_dir, dist);
     frag_color = vec4(encode_output(c).rgb, a);
 }

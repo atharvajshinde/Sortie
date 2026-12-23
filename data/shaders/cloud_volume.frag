@@ -179,6 +179,7 @@ void main() {
                 + u_sky_ambient * mix(0.40, 0.80, hc) * gloom
                 + u_ground_ambient * 0.55 * (1.0 - hc);
             light *= mix(u_gloom, 1.0, smoothstep(250.0, 1500.0, y));
+            light += lamp_light(q - origin);
             float step_trans = exp(-dens * EXTINCTION * ds);
             float a = trans * (1.0 - step_trans);
             sum += light * a;
@@ -195,11 +196,12 @@ void main() {
     if (weight < 0.004) {
         discard;
     }
-    vec3 c = apply_aerial(sum / weight * 0.88, d, mean_t / weight);
+    float dist = mean_t / weight;
+    vec3 c = apply_aerial(with_glory(sum / weight * 0.88, d, d * dist), d, dist);
     float a = weight * (1.0 - smoothstep(0.7 * MAX_DIST_M, 0.97 * MAX_DIST_M, first));
     // Its middle rather than its first shred: from inside a cloud, what is
     // near enough to be seen stays in front.
-    vec4 clip = u_view_proj * vec4(d * max(mean_t / weight, 1.0), 1.0);
+    vec4 clip = u_view_proj * vec4(d * max(dist, 1.0), 1.0);
     gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.99999);
     frag_color = vec4(encode_output(c).rgb * a, a);
 }

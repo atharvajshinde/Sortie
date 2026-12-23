@@ -11,7 +11,6 @@ use sortie_gl::{
 
 use crate::scene::Scene;
 use crate::shaders;
-use crate::sky::SkyPalette;
 
 /// The bubble every cockpit model has (`tools/blender/cockpit_f16c.py`), from
 /// the design eye point in cockpit axes: half an ellipsoid on the sill.
@@ -32,6 +31,17 @@ const WAVE_RAD: f32 = 0.0065;
 /// Seconds the eye takes to be dazzled, and to recover.
 const DAZZLED_S: f32 = 0.12;
 const RECOVERS_S: f32 = 0.9;
+/// Seconds a canopy takes to get wet in heavy rain, and to blow dry.
+const WETS_S: f32 = 1.2;
+const DRIES_S: f32 = 4.0;
+/// Airspeed at which drops start to run aft, and at which they all stream,
+/// knots.
+const RUNS_KT: [f32; 2] = [40.0, 260.0];
+/// Fastest that water creeps along the glass, m/s.
+const CREEP_MPS: f32 = 0.9;
+/// The pattern of the drops repeats after this way, metres: a whole number of
+/// the shader's cells, whether these are 1, 2, 3 or 4 times as long.
+const RUN_REPEATS_M: f32 = 5.76;
 /// A longer step than this is a cut.
 const CUT_S: f32 = 0.5;
 
@@ -50,6 +60,18 @@ pub(crate) struct CanopyView {
     sun_cam: Vec3,
     sun_glass: Vec2,
     glare: Vec3,
+    drops: Drops,
+}
+
+/// Water on the outside of the glass.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Drops {
+    /// How much there is, `0..=1`.
+    amount: f32,
+    /// How fast the air drives it aft, `0..=1`.
+    drive: f32,
+    /// Way it has run aft, metres, within [`RUN_REPEATS_M`].
+    run_m: f32,
 }
 
 /// Follows the pilot's eye from frame to frame.
@@ -57,29 +79,37 @@ pub(crate) struct CanopyView {
 pub(crate) struct CanopyTracker {
     /// How dazzled the eye is, `0..=1`, and the time of the last frame.
     dazzle: Option<(f32, f32)>,
+    /// The water, and the time of the last frame.
+    drops: (Drops, f32),
 }
 
 impl CanopyTracker {
     /// The next frame's view, or `None` outside a cockpit or with the glass
-    /// off. `hud_px` is the HUD glass as `[min_x, min_y, max_x, max_y]`.
+    /// off and dry. `hud_px` is the HUD glass as `[min_x, min_y, max_x, max_y]`,
+    /// and `wet` how hard it rains on the canopy, `0..=1`.
     pub(crate) fn advance(
         &mut self,
         scene: &Scene,
-        palette: &SkyPalette,
         aircraft: &str,
         hud_px: Option<[f32; 4]>,
         size: [u32; 2],
         strength: f32,
+        wet: f32,
     ) -> Option<CanopyView> {
         // An open canopy is out of the way.
         let shut = scene.cockpit.as_ref().map_or(0.0, |c| {
             1.0 - (c.controls.canopy_open * 4.0).clamp(0.0, 1.0)
         });
         let strength = strength.clamp(0.0, MAX_STRENGTH) * shut;
-        let (Some(cockpit), true) = (&scene.cockpit, strength > 0.0) else {
-            self.dazzle = None;
+        let Some(cockpit) = &scene.cockpit else {
+            *self = Self::default();
             return None;
         };
+        let drops = self.water(scene.time_s, wet * shut, cockpit.hud.cas_kt);
+        if strength <= 0.0 && drops.amount <= 0.01 {
+            self.dazzle = None;
+            return None;
+        }
         let b = &scene.view.camera;
         let camera = Mat3::from_cols(Vec3::from(b.right), Vec3::from(b.up), Vec3::from(b.forward));
         let to_cockpit = Mat3::from_quat(cockpit.rotation.inverse()) * camera;
@@ -99,7 +129,7 @@ impl CanopyTracker {
         };
         self.dazzle = Some((dazzle, now));
 
-        let sun = Vec3::from(palette.light.sun);
+        let sun = Vec3::from(scene.palette.light.sun);
         let level = sun.max_element();
         let glare = if level > 1e-4 && scene.view.sun_dir[1] > -0.02 {
             sun / level * smoothstep(0.02, 0.7, level) * dazzle * strength.min(1.4)
@@ -116,7 +146,31 @@ impl CanopyTracker {
             sun_cam,
             sun_glass: on_glass(sun_hit),
             glare,
+            drops,
         })
+    }
+
+    /// Moves the water on the glass on to the time `now`.
+    fn water(&mut self, now: f32, wet: f32, cas_kt: f32) -> Drops {
+        let (was, at) = self.drops;
+        let dt = now - at;
+        let drive = smoothstep(RUNS_KT[0], RUNS_KT[1], cas_kt);
+        let drops = if (0.0..CUT_S).contains(&dt) {
+            let takes_s = if wet > was.amount { WETS_S } else { DRIES_S };
+            Drops {
+                amount: was.amount + (wet - was.amount) * (1.0 - (-dt / takes_s).exp()),
+                drive,
+                run_m: (was.run_m + CREEP_MPS * drive * dt).rem_euclid(RUN_REPEATS_M),
+            }
+        } else {
+            Drops {
+                amount: wet,
+                drive,
+                run_m: was.run_m,
+            }
+        };
+        self.drops = (drops, now);
+        drops
     }
 }
 
@@ -160,6 +214,7 @@ pub(crate) struct CanopyUniforms {
     sun_cam: Uniform,
     sun_glass: Uniform,
     glare: Uniform,
+    drops: Uniform,
 }
 
 impl CanopyUniforms {
@@ -173,6 +228,7 @@ impl CanopyUniforms {
             sun_cam: p.uniform("u_sun_cam"),
             sun_glass: p.uniform("u_sun_glass"),
             glare: p.uniform("u_glare"),
+            drops: p.uniform("u_drops"),
         }
     }
 
@@ -183,11 +239,18 @@ impl CanopyUniforms {
         p.set_vec4(&self.hud, v.hud);
         p.set_vec3(
             &self.bend,
-            [MOST_SHIFT * v.strength, WAVE_RAD * v.strength, v.bow_m],
+            // The shader divides by the first.
+            [
+                (MOST_SHIFT * v.strength).max(1e-6),
+                WAVE_RAD * v.strength,
+                v.bow_m,
+            ],
         );
         p.set_vec3(&self.sun_cam, v.sun_cam.to_array());
         p.set_vec2(&self.sun_glass, v.sun_glass.to_array());
         p.set_vec3(&self.glare, v.glare.to_array());
+        let d = v.drops;
+        p.set_vec3(&self.drops, [d.amount, d.drive, d.run_m]);
     }
 }
 
@@ -264,7 +327,26 @@ mod tests {
     }
 
     fn view(t: &mut CanopyTracker, s: &Scene, strength: f32) -> Option<CanopyView> {
-        t.advance(s, &s.palette, "f16c", None, SIZE, strength)
+        t.advance(s, "f16c", None, SIZE, strength, 0.0)
+    }
+
+    #[test]
+    fn rain_wets_the_glass_and_the_wind_dries_it() {
+        let mut t = CanopyTracker::default();
+        let mut s = looking_at_the_sun();
+        let mut amount = |s: &mut Scene, wet: f32, seconds: f32| {
+            let mut last = None;
+            for _ in 0..(seconds * 20.0) as usize {
+                s.time_s += 0.05;
+                last = t.advance(s, "f16c", None, SIZE, 0.0, wet);
+            }
+            last.map_or(0.0, |v| v.drops.amount)
+        };
+        assert_eq!(amount(&mut s, 0.0, 1.0), 0.0);
+        // The drops show even with the glass itself switched off.
+        assert!(amount(&mut s, 1.0, 5.0) > 0.9);
+        assert!(amount(&mut s, 0.0, 2.0) > 0.4);
+        assert_eq!(amount(&mut s, 0.0, 30.0), 0.0);
     }
 
     #[test]

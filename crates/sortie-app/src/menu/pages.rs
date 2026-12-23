@@ -15,6 +15,8 @@ use super::{
     Act, BindTarget, CURVE, Calibrate, Command, Field, HostField, MAX_DEADZONE, Menu, MenuData,
     MusicRow, Page, Row, TextField,
 };
+use sortie_core::sky_effects::SkyEffect;
+
 use crate::campaign::{Progress, Standing};
 use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
@@ -139,6 +141,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::LogEntry(_) => "Flight",
         Page::Settings => "Settings",
         Page::Graphics => "Graphics",
+        Page::SkyEffects => "Sky effects",
         Page::Sound => "Sound",
         Page::Music => "Music",
         Page::Controls => "Controls",
@@ -173,6 +176,7 @@ pub(super) fn place(page: Page) -> Place {
         }
         Page::Online | Page::Chat => Place::Wide,
         Page::Graphics
+        | Page::SkyEffects
         | Page::Sound
         | Page::Music
         | Page::ControlsFlight
@@ -211,6 +215,7 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "logbook/entry" => vec![P::Main, P::Logbook, P::LogEntry(0)],
         "settings" => vec![P::Main, P::Settings],
         "settings/graphics" => vec![P::Main, P::Settings, P::Graphics],
+        "settings/graphics/sky" => vec![P::Main, P::Settings, P::Graphics, P::SkyEffects],
         "settings/sound" => vec![P::Main, P::Settings, P::Sound],
         "settings/sound/music" => vec![P::Main, P::Settings, P::Sound, P::Music],
         "settings/controls" => vec![P::Main, P::Settings, P::Controls],
@@ -308,6 +313,7 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
         },
         Page::Settings => settings(),
         Page::Graphics => graphics(d),
+        Page::SkyEffects => sky_effects(d),
         Page::Sound => sound(d),
         Page::Music => {
             tag = state_label(d.music.state()).to_owned();
@@ -1224,6 +1230,11 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             Act::Set(Field::CanopyGlass),
             "The curved glass bends the world and glares in the sun. On Low quality it only glares.",
         ),
+        link(
+            "Sky effects",
+            Page::SkyEffects,
+            "Lightning, rain, contrails and other touches, each on its own.",
+        ),
         choice(
             "Fullscreen",
             on_off(s.fullscreen),
@@ -1254,6 +1265,44 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
         rows.insert(2, warning("Restart needed", "To change quality"));
     }
     rows.push(defaults(Field::DefaultGraphics));
+    rows
+}
+
+fn sky_effects(d: &MenuData<'_>) -> Vec<Row> {
+    let on = &d.settings.sky_effects;
+    let entry = |e: SkyEffect| {
+        let (label, help) = match e {
+            SkyEffect::Shafts => (
+                "Shafts of light",
+                "Sunbeams under broken cloud. High quality only.",
+            ),
+            SkyEffect::Glory => (
+                "Glory",
+                "Your jet's shadow on a cloud below, ringed with colour. Medium and High quality only.",
+            ),
+            SkyEffect::Contrails => (
+                "Contrails",
+                "White trails in cold air, longest near ice clouds.",
+            ),
+            SkyEffect::Lightning => (
+                "Lightning and thunder",
+                "Flashes in storm clouds. Turn it off if flashing light troubles you.",
+            ),
+            SkyEffect::Rain => ("Rain", "Grey curtains of rain under storm clouds."),
+            SkyEffect::Drops => (
+                "Drops on the canopy",
+                "Water on the glass in rain and cloud. Medium and High quality only.",
+            ),
+        };
+        choice(
+            label,
+            on_off(on.has(e)),
+            Act::Set(Field::SkyEffect(e)),
+            help,
+        )
+    };
+    let mut rows: Vec<Row> = SkyEffect::ALL.into_iter().map(entry).collect();
+    rows.push(defaults(Field::DefaultSkyEffects));
     rows
 }
 

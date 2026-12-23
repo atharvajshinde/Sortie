@@ -9,6 +9,7 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3};
 use sortie_core::clouds::{CloudField, CloudMap, CloudSettings, HIDING_DEPTH};
 use sortie_core::sky_state::{Weather, Wind};
+use sortie_core::storms::Storms;
 
 use crate::sensors::has_terrain_los;
 
@@ -21,6 +22,8 @@ pub struct Clouds {
     drift_mps: DVec2,
     /// How far they have drifted, metres in x and z.
     drift_m: DVec2,
+    /// Time on their clock, seconds.
+    time_s: f64,
 }
 
 impl Clouds {
@@ -40,12 +43,24 @@ impl Clouds {
             map: Some(Arc::new(CloudMap::new(&field, CloudMap::SIZE))),
             drift_mps: DVec2::from_array(wind.towards()) * wind.speed_mps,
             drift_m: DVec2::ZERO,
+            time_s: 0.0,
         }
     }
 
     /// Moves them to where they are `time_s` into the game.
     pub fn drift_to(&mut self, time_s: f64) {
         self.drift_m = self.drift_mps * time_s;
+        self.time_s = time_s;
+    }
+
+    /// Time on their clock, by which lightning strikes, seconds.
+    pub fn time_s(&self) -> f64 {
+        self.time_s
+    }
+
+    /// The thunderclouds, in the frame that drifts by [`Self::drift_m`].
+    pub fn storms(&self) -> Option<&Storms> {
+        self.map.as_deref().map(|m| &m.storms)
     }
 
     /// How far they have drifted, metres in render x and z.

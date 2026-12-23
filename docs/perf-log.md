@@ -694,3 +694,21 @@ profile), sun in view, mean GPU time of three alternating runs each:
 
 - Runs differ by up to 0.2 ms, so High costs about 0.1 ms more and Potato's veil is too cheap to show.
 - No draw is added on High, one on Potato. Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
+
+## Finishing touches of the sky (S6, 2026-12-23)
+
+Windows 11, GeForce RTX 4050 Laptop, 1920x1080, optimised development profile, last 240 of 300 frames, mean GPU time.
+Runs marked * shared the computer with other work and differ by up to 0.7 ms, so they only show that nothing is expensive.
+
+| Effect, on High | Scene | Off | On | Extra draws |
+|---|---|---|---|---|
+| Shafts | broken, 3,500 m, chase, 2 runs | 2.23, 2.39 ms | 2.53, 2.46 ms | 2 |
+| Drops | inside overcast, cockpit, 2 runs | 2.07, 2.06 ms | 2.11, 2.24 ms | 0 |
+| Lightning, no flash guaranteed in view | storm, 4,500 m, chase, 1 run | 2.05 ms | 2.01 ms | 0 |
+| Rain | same | 2.05 ms | 1.94 ms | 1 |
+| Contrails, too low for one to form | same | 2.05 ms | 1.92 ms | 0 |
+| Glory* | above overcast, chase, 2 runs | 4.52, 4.63 ms | 4.44, 5.03 ms | 0 |
+
+- All six in the storm add 2 to 3 draws on High and 1 on Medium and Potato. The time on Medium and Potato* is lost in the noise.
+- With none of them, High is already over its 2.0 ms for a chase view: 2.2 ms in broken cloud and 4.5 ms just above overcast.
+- Not measured: a contrail or a flash filling the view, llvmpipe and the Iris Xe. This computer has neither of the last two set up.

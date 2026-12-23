@@ -8,6 +8,7 @@ use std::sync::Arc;
 use sortie_core::night::NightSky;
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
+use crate::color::linear_to_srgb;
 use crate::sky::{SkyPalette, SkyView};
 use crate::sky_model::{
     self, Air, EARTH_RADIUS_M, RAYLEIGH_PER_M, RAYLEIGH_SCALE_HEIGHT_M, Rgb, SkyModel, SkyTexel,
@@ -176,6 +177,13 @@ impl AirLight {
             let light = 0.5 * self.sun[i] + self.sky_ambient[i];
             let shown = (light / 0.42).clamp(0.0, 1.0).powf(0.62);
             1.0 + (shown - 1.0) * self.night
+        })
+    }
+
+    /// Colour of thin cloud in this light, as displayed.
+    pub fn cloud_tint(&self) -> Rgb {
+        std::array::from_fn(|i| {
+            linear_to_srgb((0.55 * self.sun[i] + 0.65 * self.sky_ambient[i]).clamp(0.0, 1.0))
         })
     }
 

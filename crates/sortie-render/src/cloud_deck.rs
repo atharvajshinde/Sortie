@@ -2,7 +2,7 @@
 //! Drawn as billboards it would cover every pixel of the sky ten times over.
 //! High marches through it with the other low clouds.
 
-use glam::{DVec2, Mat4};
+use glam::DVec2;
 use sortie_core::clouds::{CloudField, CloudMap, PuffKind};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
@@ -11,12 +11,14 @@ use sortie_gl::{
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::cloud_light::CloudLightUniforms;
+use crate::clouds::CloudFrame;
 use crate::high_clouds::{detail_tile, disc};
-use crate::scene::Scene;
 
 const FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/cloud_light.frag"),
     include_str!("../../../data/shaders/cloud_deck.frag"),
 );
 /// Side of the texture with the deck's lumps, in texels.
@@ -36,6 +38,7 @@ const FULL_M: f32 = 900.0;
 pub struct CloudDeck {
     program: Program,
     atmo: AtmosphereUniforms,
+    light: CloudLightUniforms,
     vao: VertexArray,
     _vbo: Buffer,
     vertices: usize,
@@ -112,6 +115,7 @@ impl CloudDeck {
         })?;
         Ok(Some(Self {
             atmo: AtmosphereUniforms::new(&program),
+            light: CloudLightUniforms::new(&program),
             vao,
             _vbo: vbo,
             vertices: vertices.len(),
@@ -140,16 +144,17 @@ impl CloudDeck {
     pub fn draw(
         &self,
         gl: &Gl,
-        scene: &Scene,
-        view_proj: Mat4,
+        frame: &CloudFrame<'_>,
         ground_linear: [f32; 3],
     ) -> Result<(), GlError> {
+        let scene = frame.scene;
         let sheets = seen_at(scene.camera_pos_m.y - self.base_m);
         let p = &self.program;
         p.bind();
         self.atmo
             .apply(p, &scene.view, &scene.palette, ground_linear);
-        p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        self.light.apply(p, frame.light);
+        p.set_mat4(&self.u_view_proj, &frame.view_proj.to_cols_array());
         // The camera on the map, and among the lumps, both as fractions.
         let cam = DVec2::new(scene.camera_pos_m.x, scene.camera_pos_m.z) - scene.clouds.drift_m;
         let (corner, side) = self.map;

@@ -180,6 +180,9 @@ again and land at night on every tier. The cockpit is readable without washing o
 - Rain shafts under storms, and drops streaming over the canopy.
 - One authored sky per theatre as each theatre arrives in M8.
 
+Built on 2026-12-23 but for the skies of theatres that do not exist yet (D-500 to D-509). Still to be done:
+llvmpipe and integrated GPU times, and golden images.
+
 *Accept:* each effect can be switched off separately, has its own timing, and survives the question "would
 anyone miss it?". Any that does not is removed.
 

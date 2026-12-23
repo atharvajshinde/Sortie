@@ -48,5 +48,6 @@ void main() {
         light = u_sun_color * (0.52 + 0.6 * relief) * mix(0.75, 1.0, lump)
             + u_sky_ambient * 0.75;
     }
-    frag_color = vec4(encode_output(apply_aerial(light * 0.85, d, dist)).rgb, a);
+    light = with_glory(light * 0.85, d, v_rel_pos) + lamp_light(v_rel_pos);
+    frag_color = vec4(encode_output(apply_aerial(light, d, dist)).rgb, a);
 }

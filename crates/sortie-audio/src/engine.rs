@@ -52,6 +52,9 @@ pub struct AudioFrameInput {
     pub pilot: PilotControls,
     /// Turn of the pilot's head, radians, `+` right.
     pub head_yaw_rad: f32,
+    /// Thunder that arrives now: how near its lightning was, 0 at the edge of
+    /// hearing to 1.
+    pub thunder: Option<f32>,
 }
 
 struct LoopVoice {
@@ -164,6 +167,8 @@ pub struct FighterMixer {
     flare_sfx: SoundBuffer,
     explosion_sfx: SoundBuffer,
     release_sfx: SoundBuffer,
+    thunder_near_sfx: SoundBuffer,
+    thunder_far_sfx: SoundBuffer,
     hit_sfx: SoundBuffer,
     hit_cooldown_s: f32,
     warning_sfx: SoundBuffer,
@@ -203,6 +208,8 @@ impl FighterMixer {
             flare_sfx: synth::synth_flare_pop(),
             explosion_sfx: synth::synth_explosion(),
             release_sfx: synth::synth_bomb_release(),
+            thunder_near_sfx: synth::synth_thunder_near(),
+            thunder_far_sfx: synth::synth_thunder_far(),
             hit_sfx: synth::synth_gun_hit(),
             hit_cooldown_s: 0.0,
             warning_sfx: synth::synth_warning_beep(),
@@ -300,6 +307,16 @@ impl FighterMixer {
 
         if input.trigger_release {
             self.spawn_one_shot(self.release_sfx.clone(), 0.75 * self.levels.weapons);
+        }
+        if let Some(near) = input.thunder {
+            // Air takes the crack out of thunder within a few kilometres.
+            let crack = ((near - 0.65) / 0.35).clamp(0.0, 1.0);
+            let level = ext_scale * self.levels.engine;
+            if crack > 0.0 {
+                self.spawn_one_shot(self.thunder_near_sfx.clone(), 1.1 * crack * level);
+            }
+            let rumble = (0.25 + 0.9 * near) * (1.0 - 0.5 * crack);
+            self.spawn_one_shot(self.thunder_far_sfx.clone(), rumble * level);
         }
         // Rounds land up to a hundred a second; a rattle says enough.
         self.hit_cooldown_s = (self.hit_cooldown_s - dt_s).max(0.0);

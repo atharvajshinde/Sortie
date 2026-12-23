@@ -245,6 +245,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     renderer.set_motion_blur(shutter(&settings))?;
     let glass = |s: &Settings| opts.canopy_glass.unwrap_or(s.canopy_glass).strength();
     renderer.set_canopy_glass(glass(&settings))?;
+    let sky_effects = |s: &Settings| opts.sky_effects.unwrap_or(s.sky_effects);
+    renderer.set_sky_effects(sky_effects(&settings))?;
     let fps_limit = |s: &Settings| opts.fps_limit.or(s.fps_limit);
     renderer.set_frame_limit(fps_limit(&settings));
     let mut pacer = Pacer::default();
@@ -478,6 +480,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 }
                 if s.canopy_glass != applied.canopy_glass {
                     renderer.set_canopy_glass(glass(s))?;
+                }
+                if s.sky_effects != applied.sky_effects {
+                    renderer.set_sky_effects(sky_effects(s))?;
                 }
                 if s.fps_limit != applied.fps_limit {
                     renderer.set_frame_limit(fps_limit(s));

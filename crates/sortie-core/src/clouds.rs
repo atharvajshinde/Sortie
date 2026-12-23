@@ -15,6 +15,7 @@ use glam::{DVec2, DVec3};
 
 use crate::rng::{SplitMix64, hash2, hash2_unit};
 use crate::sky_state::Weather;
+use crate::storms::{StormCell, Storms};
 
 /// Kinds of low cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -217,6 +218,8 @@ pub struct CloudField {
     pub base_m: f64,
     /// Highest tops, metres MSL.
     pub top_m: f64,
+    /// Its thunderclouds.
+    pub storms: Storms,
     /// Grid north-west corner.
     origin: DVec2,
     /// Grid cell spacing in metres.
@@ -239,6 +242,7 @@ impl CloudField {
             puffs: Vec::new(),
             base_m: s.min_base_m.max(terrain_max_m + s.base_clearance_m),
             top_m: 0.0,
+            storms: Storms::default(),
             origin: lo,
             cell_m: s.cell_m,
             cells,
@@ -256,6 +260,12 @@ impl CloudField {
             .map(|(k, _)| k.build().dome_m.1)
             .fold(0.0, f64::max);
         field.top_m = field.base_m + tallest + 150.0;
+        field.storms = Storms {
+            cells: Vec::new(),
+            side_m: cells as f64 * s.cell_m,
+            base_m: field.base_m,
+            top_m: field.top_m,
+        };
         for iz in 0..cells {
             for ix in 0..cells {
                 let start = field.puffs.len() as u32;
@@ -337,6 +347,10 @@ impl CloudField {
         if !storm {
             return;
         }
+        self.storms.cells.push(StormCell {
+            at_m: c,
+            half_width_m: half_w,
+        });
         for k in 0..ANVIL_PUFFS {
             // The wind high up draws the ice out to one side.
             let (a, share) = (rng.next_f64() * TAU, rng.next_f64().sqrt());
@@ -439,6 +453,8 @@ pub struct CloudMap {
     pub base_m: f64,
     /// Top of the layer, metres MSL.
     pub top_m: f64,
+    /// The thunderclouds among them.
+    pub storms: Storms,
     origin: DVec2,
     side_m: f64,
 }
@@ -511,6 +527,7 @@ impl CloudMap {
             size,
             base_m: field.base_m,
             top_m: field.top_m,
+            storms: field.storms.clone(),
             origin,
             side_m,
         }
@@ -674,6 +691,7 @@ mod tests {
             }],
             base_m: 4800.0,
             top_m: 5900.0,
+            storms: Storms::default(),
             origin: DVec2::splat(-10_000.0),
             cell_m: 20_000.0,
             cells: 1,

@@ -5,7 +5,7 @@
 //! tiling noise volume, at half the resolution of the picture. No earlier
 //! frame is used, so nothing can smear behind a jet or in a fast roll.
 
-use glam::{DVec2, Mat4, Vec3};
+use glam::{DVec2, Vec3};
 use sortie_core::clouds::{CloudField, CloudMap};
 use sortie_gl::{
     BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, RenderTarget,
@@ -14,13 +14,14 @@ use sortie_gl::{
 use sortie_terrain::Heightfield;
 
 use crate::atmosphere::AtmosphereUniforms;
-use crate::clouds::light_among;
-use crate::scene::Scene;
+use crate::cloud_light::CloudLightUniforms;
+use crate::clouds::{CloudFrame, light_among};
 use crate::shaders;
 
 const FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/cloud_light.frag"),
     include_str!("../../../data/shaders/cloud_volume.frag"),
 );
 
@@ -231,6 +232,7 @@ impl Cells {
 pub struct CloudVolume {
     program: Program,
     atmo: AtmosphereUniforms,
+    light: CloudLightUniforms,
     vao: VertexArray,
     /// Corner of the map in the field's own frame, and its side.
     map: (DVec2, f64),
@@ -276,6 +278,7 @@ impl CloudVolume {
         let noise = gl.create_texture_3d(NOISE_SIZE as u32, &noise_volume(NOISE_SIZE))?;
         Ok(Self {
             atmo: AtmosphereUniforms::new(&program),
+            light: CloudLightUniforms::new(&program),
             vao: gl.create_empty_vertex_array()?,
             map: field.tile_m(),
             tops_tex: tops_texture(gl, field)?,
@@ -312,17 +315,15 @@ impl CloudVolume {
         &self.tops_tex
     }
 
-    /// Draws the layer over the finished opaque scene and sky, a picture of
-    /// `size` pixels.
+    /// Draws the layer over the finished opaque scene and sky.
     pub fn draw(
         &mut self,
         gl: &Gl,
-        scene: &Scene,
-        view_proj: Mat4,
+        frame: &CloudFrame<'_>,
         ground_linear: [f32; 3],
         layer_m: [f32; 2],
-        size: (u32, u32),
     ) -> Result<(), GlError> {
+        let (scene, size) = (frame.scene, frame.size);
         let (w, h) = (size.0.div_ceil(2), size.1.div_ceil(2));
         let output = gl.current_target();
         let fits = |t: &RenderTarget| (t.width(), t.height()) == (w, h);
@@ -339,12 +340,13 @@ impl CloudVolume {
         let view = &scene.view;
         p.bind();
         self.atmo.apply(p, view, &scene.palette, ground_linear);
+        self.light.apply(p, frame.light);
         let tan_v = (view.vertical_fov_rad * 0.5).tan();
         p.set_vec2(&self.u_tan_half_fov, [tan_v * view.aspect, tan_v]);
         p.set_vec3(&self.u_cam_right, view.camera.right);
         p.set_vec3(&self.u_cam_up, view.camera.up);
         p.set_vec3(&self.u_cam_forward, view.camera.forward);
-        p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        p.set_mat4(&self.u_view_proj, &frame.view_proj.to_cols_array());
         // The camera in the frame of the drifting field.
         let cam = DVec2::new(scene.camera_pos_m.x, scene.camera_pos_m.z) - scene.clouds.drift_m;
         p.set_vec2(&self.u_cam_xz, cam.as_vec2().to_array());

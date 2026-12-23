@@ -13,34 +13,34 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3, Mat4, Vec3};
 use sortie_core::clouds::{CloudField, CloudMap, CloudSettings, EXTINCTION_PER_M, Puff, PuffKind};
 use sortie_core::rng::{SplitMix64, hash2, hash2_unit};
+use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::{SkyState, Weather};
+use sortie_core::storms::Storms;
 use sortie_gl::{
-    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
-    GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
-    VertexAttribute, Wrap,
+    Filter, Gl, GlError, Program, RenderTarget, Texture2d, TextureDesc, TextureFormat, Uniform,
+    Wrap,
 };
 use sortie_terrain::Terrain;
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cloud_deck::CloudDeck;
+use crate::cloud_light::{CloudLight, CloudLightUniforms};
+use crate::cloud_quads::{CloudQuads, Look};
 use crate::cloud_volume::{CloudVolume, bake_sun_map, encode_tops};
 use crate::color::Srgb8;
 use crate::high_clouds::{HighClouds, Sheet};
+use crate::light_shafts::{LightShafts, ShaftClouds};
+use crate::rain::RainPass;
 use crate::scene::Scene;
 use crate::sun_map::{SunMap, low_sun_fade};
 
-const CLOUD_VERT: &str = include_str!("../../../data/shaders/cloud.vert");
 const CLOUD_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/cloud_light.frag"),
     include_str!("../../../data/shaders/cloud.frag"),
 );
 
-const ATTR_POSITION: u32 = 0;
-const ATTR_CORNER: u32 = 1;
-const ATTR_PARAMS: u32 = 2;
-/// Bytes per vertex: position (3 x f32), corner (2 x f32), params (4 x u8).
-const STRIDE: usize = 24;
 /// Side of one puff tile in the density atlas, in texels.
 const PUFF_TILE: u32 = 128;
 /// Tiles in the atlas: pictures of a kind across, kinds down.
@@ -61,6 +61,8 @@ pub struct CloudWeather {
     pub middle: f32,
     /// Which low clouds there are.
     pub weather: Weather,
+    /// Time on the clouds' clock, by which lightning strikes, seconds.
+    pub time_s: f64,
 }
 
 impl CloudWeather {
@@ -73,6 +75,7 @@ impl CloudWeather {
             cirrus: sky.cirrus as f32,
             middle: sky.middle as f32,
             weather: sky.weather,
+            time_s: elapsed_s,
         }
     }
 }
@@ -81,6 +84,21 @@ impl Default for CloudWeather {
     fn default() -> Self {
         Self::new(&SkyState::default(), 0.0)
     }
+}
+
+/// How one frame draws the clouds.
+#[derive(Debug, Clone, Copy)]
+pub struct CloudFrame<'a> {
+    pub scene: &'a Scene,
+    pub view_proj: Mat4,
+    /// Size of the picture in pixels.
+    pub size: (u32, u32),
+    /// Lamps in the clouds, and the jet's shadow on them.
+    pub light: &'a CloudLight,
+    pub effects: SkyEffects,
+    /// The target drawn into, if it is not the window: its depth is that of
+    /// the solid scene.
+    pub opaque: Option<&'a RenderTarget>,
 }
 
 /// Share of the daylight on the lower parts of the clouds as seen from
@@ -185,7 +203,7 @@ pub fn puff_atlas(tile: u32) -> Vec<u8> {
     out
 }
 
-fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+pub(crate) fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -240,10 +258,13 @@ pub struct CloudLayer {
     tier: QualityTier,
     /// Corner, side and highest point of the map underneath, metres.
     ground: (DVec2, f64, f64),
+    /// Height of the plain round the map, metres.
+    plain_m: f64,
     low: LowClouds,
     ground_linear: [f32; 3],
     program: Program,
     atmo: AtmosphereUniforms,
+    light: CloudLightUniforms,
     u_view_proj: Uniform,
     u_puffs: Uniform,
     u_cam_right: Uniform,
@@ -251,8 +272,10 @@ pub struct CloudLayer {
     u_layer_m: Uniform,
     u_near_sun: Uniform,
     u_gloom: Uniform,
-    vbo: Buffer,
-    vao: VertexArray,
+    quads: CloudQuads,
+    rain: RainPass,
+    /// High: shafts of light under them.
+    shafts: Option<LightShafts>,
     atlas: Texture2d,
     /// High: sunlight on the ground past the mountains.
     sun_map: Option<SunMap>,
@@ -260,7 +283,6 @@ pub struct CloudLayer {
     sun_map_origin_m: DVec2,
     /// Distance, puff, and its centre from the camera.
     order: Vec<(f32, u32, Vec3)>,
-    verts: Vec<u8>,
     /// High tier: the ray march of the low clouds.
     volume: Option<CloudVolume>,
     sheets: HighClouds,
@@ -349,43 +371,7 @@ impl CloudLayer {
     pub fn new(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
         let ground = (terrain.origin_m(), terrain.extent_m(), terrain.max_m());
         let low = LowClouds::new(gl, Weather::default(), ground, tier)?;
-        let program = gl.create_program(&ProgramDesc {
-            label: "clouds",
-            vertex: CLOUD_VERT,
-            fragment: CLOUD_FRAG,
-            attributes: &[
-                (ATTR_POSITION, "a_position"),
-                (ATTR_CORNER, "a_corner"),
-                (ATTR_PARAMS, "a_params"),
-            ],
-            fragment_output: "frag_color",
-        })?;
-        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
-        let vao = gl.create_vertex_array(
-            &vbo,
-            None,
-            STRIDE,
-            &[
-                VertexAttribute {
-                    location: ATTR_POSITION,
-                    components: 3,
-                    kind: AttribKind::F32,
-                    offset: 0,
-                },
-                VertexAttribute {
-                    location: ATTR_CORNER,
-                    components: 2,
-                    kind: AttribKind::F32,
-                    offset: 12,
-                },
-                VertexAttribute {
-                    location: ATTR_PARAMS,
-                    components: 4,
-                    kind: AttribKind::U8Norm,
-                    offset: 20,
-                },
-            ],
-        )?;
+        let program = CloudQuads::program(gl, "clouds", CLOUD_FRAG)?;
         let atlas_bytes = puff_atlas(PUFF_TILE);
         let atlas = gl.create_texture_2d(&TextureDesc {
             width: PUFF_TILE * ATLAS.0,
@@ -412,6 +398,7 @@ impl CloudLayer {
         Ok(Self {
             ground_linear: Srgb8::new(dp[0], dp[1], dp[2]).to_linear(),
             atmo: AtmosphereUniforms::new(&program),
+            light: CloudLightUniforms::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_puffs: program.uniform("u_puffs"),
             u_cam_right: program.uniform("u_cam_right"),
@@ -420,17 +407,21 @@ impl CloudLayer {
             u_near_sun: program.uniform("u_near_sun"),
             u_gloom: program.uniform("u_gloom"),
             program,
-            vbo,
-            vao,
+            quads: CloudQuads::new(gl)?,
+            rain: RainPass::new(gl)?,
+            shafts: match tier {
+                QualityTier::High => Some(LightShafts::new(gl)?),
+                _ => None,
+            },
             atlas,
             sun_map,
             sun_map_origin_m,
             sheets: HighClouds::new(gl, tier, low.field.top_m)?,
             order: Vec::new(),
-            verts: Vec::new(),
             volume,
             tier,
             ground,
+            plain_m: terrain.desc.base_level_m,
             low,
         })
     }
@@ -478,6 +469,28 @@ impl CloudLayer {
         let tau = self.low.map.depth_between(eye, eye + rel_m.as_dvec3(), 6.0);
         // What the eye cannot make out any more is gone.
         if tau >= 6.0 { 0.0 } else { (-tau).exp() as f32 }
+    }
+
+    /// The thunderclouds of the day, in the drifting frame of the clouds.
+    pub fn storms(&self) -> &Storms {
+        &self.low.map.storms
+    }
+
+    /// Height of the plain round the map, metres.
+    pub fn plain_m(&self) -> f64 {
+        self.plain_m
+    }
+
+    /// How hard it rains round the camera, 0 to 1.
+    pub fn rain(&self, scene: &Scene) -> f64 {
+        self.storms()
+            .rain_at(self.low.at(scene, scene.camera_pos_m))
+    }
+
+    /// How wet a canopy gets where the camera is, 0 to 1: from rain, and less
+    /// from the drops of a cloud.
+    pub fn wetness(&self, scene: &Scene) -> f32 {
+        self.rain(scene).max(0.45 * self.round_camera(scene)) as f32
     }
 
     /// Thickness of the cloud round the camera, 0 to 1.
@@ -531,13 +544,8 @@ impl CloudLayer {
 
     /// Draws every cloud layer, the farthest from the camera's height first.
     /// Call after the sky.
-    pub fn draw(
-        &mut self,
-        gl: &Gl,
-        scene: &Scene,
-        view_proj: Mat4,
-        size: (u32, u32),
-    ) -> Result<(), GlError> {
+    pub fn draw(&mut self, gl: &Gl, frame: &CloudFrame<'_>) -> Result<(), GlError> {
+        let (scene, view_proj) = (frame.scene, frame.view_proj);
         let away = |height_m: f64| (height_m - scene.camera_pos_m.y).abs();
         let low = away(0.5 * (self.low.field.base_m + self.low.field.top_m));
         let mut sheets = [Sheet::Middle, Sheet::Cirrus].map(|s| (away(self.sheets.height_m(s)), s));
@@ -546,7 +554,15 @@ impl CloudLayer {
             self.sheets
                 .draw(gl, scene, view_proj, self.ground_linear, *s)?;
         }
-        self.draw_low(gl, scene, view_proj, size)?;
+        // Rain and shafts of light lie under the clouds.
+        let under = scene.camera_pos_m.y < self.low.field.base_m;
+        if !under {
+            self.draw_beneath(gl, frame)?;
+        }
+        self.draw_low(gl, frame)?;
+        if under {
+            self.draw_beneath(gl, frame)?;
+        }
         for (_, s) in sheets.iter().filter(|(d, _)| *d < low) {
             self.sheets
                 .draw(gl, scene, view_proj, self.ground_linear, *s)?;
@@ -554,37 +570,59 @@ impl CloudLayer {
         Ok(())
     }
 
+    /// What the low clouds do to the air beneath them.
+    fn draw_beneath(&mut self, gl: &Gl, frame: &CloudFrame<'_>) -> Result<(), GlError> {
+        let scene = frame.scene;
+        if frame.effects.rain {
+            self.rain.draw(
+                gl,
+                &mut self.quads,
+                scene,
+                &self.low.map.storms,
+                (self.low.at(scene, scene.camera_pos_m), self.plain_m),
+                (frame.view_proj, self.ground_linear),
+            )?;
+        }
+        if frame.effects.shafts
+            && let (Some(shafts), Some(volume), Some(opaque)) =
+                (&mut self.shafts, &self.volume, frame.opaque)
+        {
+            let clouds = ShaftClouds {
+                tops: volume.tops(),
+                map: self.low.field.tile_m(),
+                base_m: self.low.field.base_m,
+                cover: self.low.cover,
+            };
+            shafts.draw(gl, scene, clouds, opaque, self.ground_linear, frame.size)?;
+        }
+        Ok(())
+    }
+
     /// The low clouds: a ray-marched volume on High, otherwise the deck and
     /// the visible puffs back to front. Then the cloud round the camera.
-    fn draw_low(
-        &mut self,
-        gl: &Gl,
-        scene: &Scene,
-        view_proj: Mat4,
-        size: (u32, u32),
-    ) -> Result<(), GlError> {
+    fn draw_low(&mut self, gl: &Gl, frame: &CloudFrame<'_>) -> Result<(), GlError> {
+        let scene = frame.scene;
         let round = self.round_camera(scene);
         let layer_m = [self.low.field.base_m as f32, self.low.field.top_m as f32];
-        self.verts.clear();
         if let Some(volume) = &mut self.volume {
-            volume.draw(gl, scene, view_proj, self.ground_linear, layer_m, size)?;
+            volume.draw(gl, frame, self.ground_linear, layer_m)?;
         } else {
             // Seen from below, the deck hides the towers that stand on it.
             let under = scene.camera_pos_m.y < self.low.field.base_m;
             if !under && let Some(deck) = &self.low.deck {
-                deck.draw(gl, scene, view_proj, self.ground_linear)?;
+                deck.draw(gl, frame, self.ground_linear)?;
             }
             self.add_puffs(scene);
             if under {
-                self.flush(gl, scene, view_proj, layer_m)?;
+                self.flush(gl, frame, layer_m)?;
             }
             if under && let Some(deck) = &self.low.deck {
-                deck.draw(gl, scene, view_proj, self.ground_linear)?;
+                deck.draw(gl, frame, self.ground_linear)?;
             }
             self.add_veils(scene, round);
         }
         self.add_wisps(scene, round);
-        self.flush(gl, scene, view_proj, layer_m)
+        self.flush(gl, frame, layer_m)
     }
 
     /// The visible puffs, the farthest first.
@@ -636,7 +674,8 @@ impl CloudLayer {
                 fade: fade * strength,
                 near: false,
             };
-            push_quad(&mut self.verts, scene, rel, [r * wide, r, half_h], look);
+            self.quads
+                .push_facing(&scene.view.camera, rel, [r * wide, r, half_h], look);
         }
     }
 
@@ -658,7 +697,8 @@ impl CloudLayer {
                 fade: 1.0 - (-through).exp() as f32,
                 near: true,
             };
-            push_quad(&mut self.verts, scene, fwd * at, [r; 3], look);
+            self.quads
+                .push_facing(&scene.view.camera, fwd * at, [r; 3], look);
         }
     }
 
@@ -700,30 +740,23 @@ impl CloudLayer {
                 fade,
                 near: false,
             };
-            push_quad(&mut self.verts, scene, rel, [r * 1.8, r, r], look);
+            self.quads
+                .push_facing(&scene.view.camera, rel, [r * 1.8, r, r], look);
         }
     }
 
     /// Draws the quads collected so far.
-    fn flush(
-        &mut self,
-        gl: &Gl,
-        scene: &Scene,
-        view_proj: Mat4,
-        layer_m: [f32; 2],
-    ) -> Result<(), GlError> {
-        let count = self.verts.len() / STRIDE;
-        if count == 0 {
+    fn flush(&mut self, gl: &Gl, frame: &CloudFrame<'_>, layer_m: [f32; 2]) -> Result<(), GlError> {
+        if self.quads.is_empty() {
             return Ok(());
         }
-        self.vbo.upload(&self.verts)?;
-        self.verts.clear();
-
+        let scene = frame.scene;
         let p = &self.program;
         p.bind();
         self.atmo
             .apply(p, &scene.view, &scene.palette, self.ground_linear);
-        p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        self.light.apply(p, frame.light);
+        p.set_mat4(&self.u_view_proj, &frame.view_proj.to_cols_array());
         p.set_vec3(&self.u_cam_right, scene.view.camera.right);
         p.set_vec3(&self.u_cam_up, scene.view.camera.up);
         p.set_vec2(&self.u_layer_m, layer_m);
@@ -733,11 +766,7 @@ impl CloudLayer {
         p.set_f32(&self.u_gloom, light_among(scene.clouds.weather, above_m));
         self.atlas.bind(0)?;
         p.set_i32(&self.u_puffs, 0);
-        gl.set_blend(BlendMode::Alpha);
-        gl.set_depth(DepthMode::TestOnly);
-        gl.set_cull(CullMode::None);
-        gl.draw_triangles(&self.vao, 0, count)?;
-        Ok(())
+        self.quads.draw(gl)
     }
 }
 
@@ -748,53 +777,6 @@ const WISP_CELL_M: f64 = 32.0;
 const WISP_CELLS: i64 = 3;
 /// Wisps show up to here, metres; within the searched cells.
 const WISP_REACH_M: f32 = 95.0;
-
-/// What a quad shows.
-#[derive(Debug, Clone, Copy)]
-struct Look {
-    /// Column and row in the atlas.
-    tile: [u8; 2],
-    /// Strength, 0 to 1.
-    fade: f32,
-    /// Part of the even cloud round the camera.
-    near: bool,
-}
-
-/// Adds a quad that faces the camera at `rel` from it. Its half sizes are
-/// across the picture, along the ground and straight up, metres.
-fn push_quad(
-    verts: &mut Vec<u8>,
-    scene: &Scene,
-    rel: Vec3,
-    [wide, long, high]: [f32; 3],
-    look: Look,
-) {
-    let right = Vec3::from_array(scene.view.camera.right);
-    let up = Vec3::from_array(scene.view.camera.up);
-    // A flat puff shows its full width from above and little from the side.
-    let half = |v: Vec3, flat: f32| (flat * v.x.hypot(v.z)).hypot(high * v.y);
-    let (across, along) = (half(right, wide), half(up, long));
-    let params = [
-        look.tile[0],
-        look.tile[1],
-        (look.fade.clamp(0.0, 1.0) * 255.0).round() as u8,
-        if look.near { 255 } else { 0 },
-    ];
-    for (cx, cy) in [
-        (-1.0, -1.0),
-        (1.0, -1.0),
-        (1.0, 1.0),
-        (-1.0, -1.0),
-        (1.0, 1.0),
-        (-1.0, 1.0),
-    ] {
-        let pos = rel + right * (cx * across) + up * (cy * along);
-        for f in [pos.x, pos.y, pos.z, cx, cy] {
-            verts.extend_from_slice(&f.to_ne_bytes());
-        }
-        verts.extend_from_slice(&params);
-    }
-}
 
 fn smoothstep32(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
