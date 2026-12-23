@@ -1231,5 +1231,5 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   between flights.
 - **D-584: Online, everybody sees the livery each pilot chose.** The client sends the id when it is ready, and the
   server's roster lists each id once and refers to it by number, so that a full roster still fits one message. Computer
-  pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 6; version 5 belongs to the branch with the
-  F-22A and F-35A.
+  pilots wear `aggressor`, or `standard` on the blue team. The protocol is version 7:
+  versions 5 (bay doors) and 6 (liveries) were made on two branches, and the game has both.
