@@ -31,6 +31,7 @@ use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
 use crate::film::Projector;
+use crate::films::{self, FilmMeta, SavedFilm};
 use crate::hangar::{Hangar, ModelSize};
 use crate::jets::{JETS, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
@@ -76,11 +77,17 @@ struct Flight {
     launch: Launch,
     recorder: Recorder,
     logged: bool,
+    film_meta: Option<FilmMeta>,
+    film_saved: bool,
 }
 
 /// The flight that waits while its film is shown.
 struct Aside {
-    flight: Flight,
+    flight: Option<Flight>,
+    /// Index into `Game::films` when watching a film saved on disk.
+    saved_film: Option<usize>,
+    /// Settings to restore once a saved film ends.
+    restore_settings: Option<Settings>,
     /// Page to go back to.
     page: Page,
     /// The film stands still.
@@ -113,6 +120,8 @@ enum Next {
     Show(usize, Page),
     /// The film of the flight, from its beginning.
     Film,
+    /// A saved film from disk, by index in `Game::films`.
+    SavedFilm(usize),
 }
 
 /// Where a launch has got to.
@@ -157,6 +166,8 @@ pub struct Game {
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
     logbook: Logbook,
+    films: Vec<SavedFilm>,
+    film_message: Option<String>,
     campaign: Option<CampaignDesc>,
     progress: Progress,
     hangar: Hangar,
@@ -212,6 +223,12 @@ impl Game {
         }
         let maps = maps::discover(data_dir);
         let logbook = Logbook::load(&config_dir);
+        let persist = opts.frames.is_none();
+        let films = if persist {
+            films::list(&config_dir, data_dir)
+        } else {
+            Vec::new()
+        };
         let missions = discover_missions(data_dir)?;
         let campaign = CampaignDesc::load(data_dir, &missions)?;
         let progress = Progress::load(&config_dir);
@@ -219,7 +236,7 @@ impl Game {
         menu.select_map(&maps, HOME_MAP);
         Ok(Self {
             menu,
-            persist: opts.frames.is_none(),
+            persist,
             saved: settings.clone(),
             settings,
             config_dir,
@@ -248,6 +265,8 @@ impl Game {
             progress,
             maps,
             logbook,
+            films,
+            film_message: None,
             terrain: None,
             flight: None,
             aside: None,
@@ -456,14 +475,22 @@ impl Game {
             }
             Launch::Free { .. } => Some(self.settings.free_weather),
         };
+        let sky_id = sky.to_owned();
         let sky = SkyState::load(&self.data_dir, sky).or_else(|e| {
             // Another player's server may use a sky this copy lacks.
             tracing::warn!("sky `{sky}`: {e}");
             SkyState::load(&self.data_dir, DEFAULT_SKY)
         })?;
         let sky = weather.map_or(sky, |w| sky.in_weather(w));
+        let flight_weather = sky.weather;
         session.set_sky(&sky, terrain, self.sun_rate);
-        let recorder = match launch {
+        let loadout_id = self
+            .stores
+            .loadouts
+            .get(loadout)
+            .map_or_else(|| self.settings.loadout.clone(), |l| l.id.clone());
+        let livery_id = session.squad.player.clone();
+        let (recorder, film_meta) = match launch {
             Launch::Mission(i) | Launch::Campaign(i) => {
                 let entry = self.missions.get(i).ok_or(AppError::MissingDataDir)?;
                 session.start_mission(i, entry, terrain)?;
@@ -471,7 +498,26 @@ impl Game {
                 if matches!(launch, Launch::Mission(_)) {
                     self.settings.last_flight = Some(LastFlight::Mission(entry.desc.id.clone()));
                 }
-                Recorder::new(&entry.desc.title, false, map_name)
+                let meta = FilmMeta {
+                    title: entry.desc.title.clone(),
+                    map_id: map_id.clone(),
+                    map_name: map_name.clone(),
+                    mission_id: Some(entry.desc.id.clone()),
+                    runway: false,
+                    aircraft_id: self.spec.id.clone(),
+                    loadout_id: entry
+                        .desc
+                        .loadout
+                        .clone()
+                        .unwrap_or_else(|| loadout_id.clone()),
+                    livery_id,
+                    sky: sky_id,
+                    weather: flight_weather,
+                };
+                (
+                    Recorder::new(&entry.desc.title, false, map_name),
+                    Some(meta),
+                )
             }
             Launch::Online => {
                 session.start_online(terrain);
@@ -482,7 +528,7 @@ impl Game {
                     loadout as u8,
                     &session.squad.player,
                 );
-                Recorder::new("Online", true, map_name)
+                (Recorder::new("Online", true, map_name), None)
             }
             Launch::Free { .. } => {
                 session.start_free_flight(terrain);
@@ -493,14 +539,29 @@ impl Game {
                     map: map_id.clone(),
                     runway,
                 });
-                Recorder::new("Free flight", true, map_name)
+                let meta = FilmMeta {
+                    title: "Free flight".to_owned(),
+                    map_id: map_id.clone(),
+                    map_name: map_name.clone(),
+                    mission_id: None,
+                    runway,
+                    aircraft_id: self.spec.id.clone(),
+                    loadout_id,
+                    livery_id,
+                    sky: sky_id,
+                    weather: flight_weather,
+                };
+                (Recorder::new("Free flight", true, map_name), Some(meta))
             }
         };
+        self.film_message = None;
         self.flight = Some(Flight {
             session,
             launch,
             recorder,
             logged: false,
+            film_meta,
+            film_saved: false,
         });
         self.menu.close();
         if launch == Launch::Online
@@ -868,6 +929,7 @@ impl Game {
             Some(p) if p.shown => match p.next {
                 Next::Launch(l) => self.start(l, renderer),
                 Next::Film => self.start_film(renderer),
+                Next::SavedFilm(i) => self.start_saved_film(i, renderer),
                 Next::Show(track, back_to) => {
                     self.start_show(Some(track), None, renderer)?;
                     if let Some(a) = &mut self.airshow {
@@ -944,6 +1006,7 @@ impl Game {
                 record: f.recorder.finish(outcome(s), message(s)),
                 campaign: matches!(f.launch, Launch::Campaign(_)),
                 film: s.has_film(),
+                film_saved: f.film_saved,
             }
         });
         let mut data = MenuData {
@@ -955,6 +1018,8 @@ impl Game {
             missions: &self.missions,
             maps: &self.maps,
             logbook: &self.logbook,
+            films: &self.films,
+            film_message: self.film_message.as_deref(),
             campaign: self.campaign.as_ref(),
             progress: &self.progress,
             spec: &self.spec,
@@ -1029,6 +1094,15 @@ impl Game {
             }
             self.change_jet(renderer)?;
             if self.menu.page() != before {
+                if self.menu.page() == Some(Page::Films) && self.persist {
+                    self.films = films::list(&self.config_dir, &self.data_dir);
+                }
+                if !matches!(
+                    self.menu.page(),
+                    Some(Page::Films | Page::FilmEntry(_) | Page::Debrief)
+                ) {
+                    self.film_message = None;
+                }
                 self.save_settings();
             }
         }
@@ -1083,6 +1157,9 @@ impl Game {
                 self.menu.close();
             }
             Command::Watch => self.start_film(renderer)?,
+            Command::SaveFilm => self.save_current_film(),
+            Command::WatchSavedFilm(i) => self.request_saved_film(i, renderer)?,
+            Command::DeleteFilm(i) => self.delete_saved_film(i),
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
                 if let Some(c) = self.lobby.client() {
@@ -1216,6 +1293,10 @@ impl Game {
             // A new jet is a new flight in the logbook.
             flight.recorder = flight.recorder.restarted();
             flight.logged = false;
+            flight.film_saved = false;
+            if let Some(m) = &mut flight.film_meta {
+                m.runway = to_runway;
+            }
             if to_runway {
                 flight.session.reset_runway(terrain);
             } else {
@@ -1272,9 +1353,174 @@ impl Game {
         }
     }
 
+    /// Saves the current flight's film to disk from the debrief screen.
+    fn save_current_film(&mut self) {
+        let Some(f) = &mut self.flight else { return };
+        if f.film_saved {
+            return;
+        }
+        let (Some(meta), Some(film)) = (&f.film_meta, f.session.film()) else {
+            return;
+        };
+        let entry = f.recorder.finish(outcome(&f.session), message(&f.session));
+        match films::save(
+            &self.config_dir,
+            &self.data_dir,
+            meta,
+            entry.outcome,
+            entry.kills,
+            entry.aircraft_lost,
+            film,
+        ) {
+            Ok(path) => {
+                tracing::info!("saved film to {}", path.display());
+                f.film_saved = true;
+                self.film_message = None;
+                if self.persist {
+                    self.films = films::list(&self.config_dir, &self.data_dir);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("cannot save film: {e}");
+                self.film_message = Some(e.to_string());
+            }
+        }
+    }
+
+    /// Starts a saved film, loading its map behind a loading card if needed.
+    fn request_saved_film(&mut self, i: usize, renderer: &mut Renderer) -> Result<(), AppError> {
+        let Some(entry) = self.films.get(i) else {
+            return Ok(());
+        };
+        let Some(header) = &entry.header else {
+            self.film_message = entry.problem.clone();
+            return Ok(());
+        };
+        if let Some(why) = &entry.problem {
+            self.film_message = Some(why.clone());
+            return Ok(());
+        }
+        let Some(map) = self.maps.iter().position(|m| m.id == header.map_id) else {
+            self.film_message = Some(format!(
+                "This film's map (`{}`) is no longer installed.",
+                header.map_id
+            ));
+            return Ok(());
+        };
+        if self.terrain.as_ref().map(|(m, _)| *m) == Some(map) {
+            self.start_saved_film(i, renderer)
+        } else {
+            self.load_behind_card(Next::SavedFilm(i), map);
+            Ok(())
+        }
+    }
+
+    /// Loads a saved film from disk and replays it with its original aircraft,
+    /// loadout, livery, sky and weather.
+    fn start_saved_film(&mut self, i: usize, renderer: &mut Renderer) -> Result<(), AppError> {
+        let Some(entry) = self.films.get(i).cloned() else {
+            return Ok(());
+        };
+        let (header, film) = match films::load(&entry.path, &self.data_dir) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                self.film_message = Some(e.to_string());
+                self.menu.show(Page::Main);
+                self.menu.open(Page::Films);
+                return Ok(());
+            }
+        };
+        let launch = if let Some(mid) = &header.mission_id {
+            match self.missions.iter().position(|m| m.desc.id == *mid) {
+                Some(idx) => Launch::Mission(idx),
+                None => {
+                    self.film_message = Some(format!(
+                        "This film's mission (`{mid}`) is no longer installed."
+                    ));
+                    self.menu.show(Page::Main);
+                    self.menu.open(Page::Films);
+                    return Ok(());
+                }
+            }
+        } else {
+            match self.maps.iter().position(|m| m.id == header.map_id) {
+                Some(map) => Launch::Free {
+                    map,
+                    runway: header.runway,
+                },
+                None => {
+                    self.film_message = Some(format!(
+                        "This film's map (`{}`) is no longer installed.",
+                        header.map_id
+                    ));
+                    self.menu.show(Page::Main);
+                    self.menu.open(Page::Films);
+                    return Ok(());
+                }
+            }
+        };
+        let prev_settings = self
+            .aside
+            .take()
+            .and_then(|a| a.restore_settings)
+            .unwrap_or_else(|| self.settings.clone());
+        self.flight = None;
+        self.settings.aircraft = header.aircraft_id.clone();
+        self.settings.loadout = header.loadout_id.clone();
+        self.settings
+            .liveries
+            .insert(header.aircraft_id.clone(), header.livery_id.clone());
+        self.settings.free_sky = header.sky.clone();
+        self.settings.free_weather = header.weather;
+        self.change_jet(renderer)?;
+        let last_flight = prev_settings.last_flight.clone();
+        let started = self.start(launch, renderer);
+        self.settings.last_flight = last_flight;
+        if let Err(e) = started {
+            self.settings = prev_settings;
+            return Err(e);
+        }
+        if let Some(f) = &mut self.flight {
+            f.logged = true;
+            f.session.show_film(film);
+            f.session.camera.mode = CameraMode::Chase;
+        }
+        self.aside = Some(Aside {
+            flight: None,
+            saved_film: Some(i),
+            restore_settings: Some(prev_settings),
+            page: Page::Films,
+            stopped: false,
+            speed: FILM_NORMAL,
+        });
+        Ok(())
+    }
+
+    /// Deletes a saved film from disk and refreshes the list.
+    fn delete_saved_film(&mut self, i: usize) {
+        let Some(entry) = self.films.get(i).cloned() else {
+            return;
+        };
+        match films::delete(&self.config_dir, &entry.path) {
+            Ok(()) => {
+                self.film_message = None;
+                self.films = films::list(&self.config_dir, &self.data_dir);
+                self.menu.show(Page::Main);
+                self.menu.open(Page::Films);
+            }
+            Err(e) => {
+                tracing::warn!("cannot delete film {}: {e}", entry.path.display());
+                self.film_message = Some(e.to_string());
+            }
+        }
+    }
+
     /// Shows the film of the current flight, which waits meanwhile, or the
     /// film on screen again from its beginning.
     fn start_film(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
+        if let Some(i) = self.aside.as_ref().and_then(|a| a.saved_film) {
+            return self.start_saved_film(i, renderer);
+        }
         let (mut aside, film) = if let Some(a) = self.aside.take() {
             let film = self.flight.take().and_then(|mut f| f.session.take_film());
             (a, film)
@@ -1284,7 +1530,9 @@ impl Game {
             };
             let film = flight.session.take_film();
             let aside = Aside {
-                flight,
+                flight: Some(flight),
+                saved_film: None,
+                restore_settings: None,
                 page: self.menu.page().unwrap_or(Page::Pause),
                 stopped: false,
                 speed: FILM_NORMAL,
@@ -1292,16 +1540,16 @@ impl Game {
             (aside, film)
         };
         let Some(film) = film else {
-            self.flight = Some(aside.flight);
+            self.flight = aside.flight;
             return Ok(());
         };
-        let launch = match aside.flight.launch {
-            Launch::Mission(i) | Launch::Campaign(i) => Launch::Mission(i),
-            Launch::Free { map, .. } => Launch::Free {
+        let launch = match aside.flight.as_ref().map(|f| f.launch) {
+            Some(Launch::Mission(i) | Launch::Campaign(i)) => Launch::Mission(i),
+            Some(Launch::Free { map, .. }) => Launch::Free {
                 map,
                 runway: film.runway,
             },
-            Launch::Online => Launch::Online,
+            Some(Launch::Online) | None => Launch::Online,
         };
         // Watching is not flying: "Fly again" keeps its meaning.
         let last_flight = self.settings.last_flight.clone();
@@ -1320,14 +1568,23 @@ impl Game {
 
     /// Goes back from the film to the flight, if one is shown.
     fn end_film(&mut self) {
-        let Some(mut a) = self.aside.take() else {
+        let Some(a) = self.aside.take() else {
             return;
         };
-        if let Some(film) = self.flight.take().and_then(|mut f| f.session.take_film()) {
-            a.flight.session.put_film(film);
+        if let Some(mut flight) = a.flight {
+            if let Some(film) = self.flight.take().and_then(|mut f| f.session.take_film()) {
+                flight.session.put_film(film);
+            }
+            self.flight = Some(flight);
+            self.menu.show(a.page);
+        } else {
+            self.flight = None;
+            if let Some(prev) = a.restore_settings {
+                self.settings = prev;
+            }
+            self.menu.show(Page::Main);
+            self.menu.open(a.page);
         }
-        self.flight = Some(a.flight);
-        self.menu.show(a.page);
     }
 
     /// Shows one frame of the film.

@@ -1249,3 +1249,17 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   including AIM-120Cs and Mk 82s.
 - **D-643: `Page::Online` exposes a `Loadout` selector right below `Jet`.** It shares the Hangar's `settings.loadout`
   value, so picking a loadout in either place carries directly into online play.
+
+## Films kept on disk (2026-12-23)
+
+- **D-644: Films are saved under `<config_dir>/films/*.film` with an exact binary tick stream.** This replaces D-428.
+  Each file starts with magic `SRTIFILM`, a `u16` format version (`1`), a bounded UTF-8 RON header (flight metadata,
+  aircraft, loadout, livery, sky, weather, program version, program fingerprint, and FNV-1a data fingerprint over the
+  map, aircraft, stores, and mission/script files), an exact IEEE-754 little-endian stream of wind changes and 120 Hz
+  ticks (rejecting non-finite numbers and unknown enum tags), and a trailing 64-bit FNV-1a checksum over the whole file.
+  Writes are atomic (`store::save_bytes` via `.tmp` + rename). Any version, program or data mismatch, truncation or bit
+  flip is refused with a plain-English error and never panics.
+- **D-645: Save from Debrief; list, watch and delete under Main → Films.** Saving from `Page::Debrief` stores the film
+  once per flight. `Page::Films` lists saved films newest-first, marks incompatible or damaged files clearly so they
+  cannot be launched while still letting the player delete them, and replays compatible films with their recorded
+  aircraft, loadout, livery, sky and weather before restoring the player's own settings afterwards.

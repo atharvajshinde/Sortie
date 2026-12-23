@@ -1179,6 +1179,11 @@ impl FlightSession {
         self.film.as_ref().is_some_and(|f| !f.is_empty())
     }
 
+    /// Borrows the recorded film of this flight, if any.
+    pub fn film(&self) -> Option<&Film> {
+        self.film.as_ref().filter(|f| !f.is_empty())
+    }
+
     /// Takes the film out, from the camera or the projector.
     pub fn take_film(&mut self) -> Option<Film> {
         self.film

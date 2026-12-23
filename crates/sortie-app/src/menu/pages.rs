@@ -18,6 +18,7 @@ use super::{
 use sortie_core::sky_effects::SkyEffect;
 
 use crate::campaign::{Progress, Standing};
+use crate::films::SavedFilm;
 use crate::hangar::Part;
 use crate::logbook::{Entry, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
@@ -139,6 +140,8 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::HangarParts => "Moving parts",
         Page::Logbook => "Logbook",
         Page::LogEntry(_) => "Flight",
+        Page::Films => "Films",
+        Page::FilmEntry(_) => "Film",
         Page::Settings => "Settings",
         Page::Graphics => "Graphics",
         Page::SkyEffects => "Sky effects",
@@ -188,7 +191,8 @@ pub(super) fn place(page: Page) -> Place {
         | Page::Pilot
         | Page::PilotLook
         | Page::Credits
-        | Page::Logbook => Place::Wide,
+        | Page::Logbook
+        | Page::Films => Place::Wide,
         _ => Place::Left,
     }
 }
@@ -213,6 +217,8 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "hangar/parts" => vec![P::Main, P::Hangar, P::HangarParts],
         "logbook" => vec![P::Main, P::Logbook],
         "logbook/entry" => vec![P::Main, P::Logbook, P::LogEntry(0)],
+        "films" => vec![P::Main, P::Films],
+        "films/entry" => vec![P::Main, P::Films, P::FilmEntry(0)],
         "settings" => vec![P::Main, P::Settings],
         "settings/graphics" => vec![P::Main, P::Settings, P::Graphics],
         "settings/graphics/sky" => vec![P::Main, P::Settings, P::Graphics, P::SkyEffects],
@@ -311,6 +317,16 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
             }
             None => vec![text("This flight is no longer in the logbook.")],
         },
+        Page::Films => films_list(d),
+        Page::FilmEntry(i) => match d.films.get(i) {
+            Some(f) => {
+                if let Some(h) = &f.header {
+                    tag = date_label(h.date_unix_s);
+                }
+                film_entry(i, f, d)
+            }
+            None => vec![text("This film is no longer on disk.")],
+        },
         Page::Settings => settings(),
         Page::Graphics => graphics(d),
         Page::SkyEffects => sky_effects(d),
@@ -372,6 +388,10 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
             .entries
             .get(i)
             .map_or_else(|| "Flight".to_owned(), |e| e.title.clone()),
+        Page::FilmEntry(i) => d
+            .films
+            .get(i)
+            .map_or_else(|| "Film".to_owned(), |f| f.title().to_owned()),
         Page::Debrief => match d.flight.as_ref().map(|f| f.record.outcome) {
             Some(Outcome::Completed) => "Mission completed".to_owned(),
             Some(Outcome::Failed) => "Mission failed".to_owned(),
@@ -432,6 +452,7 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
             "Choose your jet and look over its weapons and moving parts.",
         ),
         link("Logbook", Page::Logbook, "Your flights, hours and results."),
+        link("Films", Page::Films, "Watch or delete saved flights."),
         link(
             "Settings",
             Page::Settings,
@@ -1162,6 +1183,71 @@ fn logbook(d: &MenuData<'_>) -> Vec<Row> {
             "",
         ));
     }
+    rows
+}
+
+fn films_list(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(msg) = d.film_message {
+        rows.push(text(msg.to_owned()));
+    }
+    if d.films.is_empty() {
+        rows.push(text(
+            "No saved films yet. Save a flight from its debrief to watch it later.",
+        ));
+        return rows;
+    }
+    rows.push(heading("Saved films, newest first"));
+    for (i, f) in d.films.iter().enumerate() {
+        let detail = match (&f.header, &f.problem) {
+            (Some(h), None) => format!(
+                "{}   {}",
+                duration_label(h.duration_s),
+                date_label(h.date_unix_s)
+            ),
+            (Some(h), Some(_)) => format!("Cannot play   {}", date_label(h.date_unix_s)),
+            (None, _) => "Damaged file".to_owned(),
+        };
+        let help = f
+            .problem
+            .as_deref()
+            .unwrap_or("Open to watch or delete this film.");
+        rows.push(link_with(f.title(), detail, Page::FilmEntry(i), help));
+    }
+    rows
+}
+
+fn film_entry(i: usize, f: &SavedFilm, d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(msg) = d.film_message {
+        rows.push(text(msg.to_owned()));
+    }
+    if let Some(why) = &f.problem {
+        rows.push(warning("Status", "Cannot play"));
+        rows.push(text(why.clone()));
+    }
+    if let Some(h) = &f.header {
+        rows.extend([
+            fact("Map", &h.map_name),
+            fact("Jet", h.aircraft_id.to_uppercase()),
+            fact("Loadout", sentence_case(&h.loadout_id)),
+            fact("Length", duration_label(h.duration_s)),
+            fact("Result", h.outcome.label()),
+            fact("Kills", format!("{}", h.kills)),
+        ]);
+        if f.is_playable() {
+            rows.push(primary(
+                "Watch film",
+                Act::Do(Command::WatchSavedFilm(i)),
+                "Replay this flight from the beginning.",
+            ));
+        }
+    }
+    rows.push(action(
+        "Delete film",
+        Act::Do(Command::DeleteFilm(i)),
+        "Remove this saved film from disk.",
+    ));
     rows
 }
 
@@ -2124,6 +2210,18 @@ fn debrief(d: &MenuData<'_>) -> Vec<Row> {
     }
     if f.film {
         rows.push(action("Watch the flight", Act::Do(Command::Watch), ""));
+        if f.film_saved {
+            rows.push(fact("Film", "Saved"));
+        } else {
+            rows.push(action(
+                "Save film",
+                Act::Do(Command::SaveFilm),
+                "Keep this flight on disk so you can watch it later under Films.",
+            ));
+        }
+    }
+    if let Some(msg) = d.film_message {
+        rows.push(text(msg.to_owned()));
     }
     rows.extend([
         link("Details", Page::DebriefDetails, ""),

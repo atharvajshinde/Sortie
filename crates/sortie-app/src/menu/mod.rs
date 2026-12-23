@@ -23,6 +23,7 @@ use sortie_sim::stores::StoresSpec;
 use sortie_sim::wind::WindLevel;
 
 use crate::campaign::Progress;
+use crate::films::SavedFilm;
 use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
@@ -63,6 +64,10 @@ pub enum Page {
     Logbook,
     /// One logged flight, by index.
     LogEntry(usize),
+    /// Saved flight films on disk.
+    Films,
+    /// One saved film, by index.
+    FilmEntry(usize),
     Settings,
     Graphics,
     SkyEffects,
@@ -121,6 +126,12 @@ pub enum Command {
     Say(String),
     /// The film of this flight.
     Watch,
+    /// Save the current flight's film to disk.
+    SaveFilm,
+    /// Watch a saved film from disk, by index.
+    WatchSavedFilm(usize),
+    /// Delete a saved film from disk, by index.
+    DeleteFilm(usize),
     Resume,
     Restart,
     LeaveFlight,
@@ -273,6 +284,8 @@ pub struct FlightInfo {
     pub campaign: bool,
     /// There is a film of it to watch.
     pub film: bool,
+    /// This flight's film has already been saved to disk.
+    pub film_saved: bool,
 }
 
 /// Everything the pages read and change.
@@ -285,6 +298,8 @@ pub struct MenuData<'a> {
     pub missions: &'a [MissionEntry],
     pub maps: &'a [MapInfo],
     pub logbook: &'a Logbook,
+    pub films: &'a [SavedFilm],
+    pub film_message: Option<&'a str>,
     pub campaign: Option<&'a CampaignDesc>,
     pub progress: &'a Progress,
     pub spec: &'a AircraftSpec,
