@@ -113,6 +113,11 @@ pub struct CloudSettings {
     pub min_base_m: f64,
     /// Gap between the highest terrain and the cloud base, in metres.
     pub base_clearance_m: f64,
+    /// Highest cloud base, metres MSL: bad weather hides the peaks.
+    pub max_base_m: f64,
+    /// How much higher the base is in some places than in others, metres; at
+    /// most [`BASE_RISE_M`].
+    pub ragged_m: f64,
     /// How far the field reaches beyond the map edge before it repeats, in
     /// metres.
     pub margin_m: f64,
@@ -121,16 +126,25 @@ pub struct CloudSettings {
 }
 
 impl CloudSettings {
+    /// Lowest cloud base over a map that is `terrain_max_m` high, metres MSL.
+    pub fn base_over(&self, terrain_max_m: f64) -> f64 {
+        (terrain_max_m + self.base_clearance_m)
+            .min(self.max_base_m)
+            .max(self.min_base_m)
+    }
+
     /// The low clouds of `weather`.
     pub fn of(weather: Weather) -> Self {
         let usual = Self {
             cell_m: 6500.0,
-            coverage: 0.6,
+            coverage: 0.66,
             patchy: 0.35,
             mix: [0.35, 0.58, 0.07, 0.0, 0.0],
             deck: false,
             min_base_m: 3500.0,
             base_clearance_m: 350.0,
+            max_base_m: f64::INFINITY,
+            ragged_m: 140.0,
             margin_m: 14_000.0,
             seed: 0x5eed_c10d,
         };
@@ -148,6 +162,7 @@ impl CloudSettings {
                 patchy: 0.20,
                 mix: [0.0, 0.6, 0.25, 0.15, 0.0],
                 min_base_m: 2800.0,
+                ragged_m: 260.0,
                 ..usual
             },
             Weather::Overcast => Self {
@@ -156,6 +171,8 @@ impl CloudSettings {
                 patchy: 0.0,
                 deck: true,
                 min_base_m: 2200.0,
+                max_base_m: 3200.0,
+                ragged_m: 320.0,
                 ..usual
             },
             Weather::Storm => Self {
@@ -165,6 +182,8 @@ impl CloudSettings {
                 mix: [0.0, 0.45, 0.45, 0.0, 0.10],
                 deck: true,
                 min_base_m: 1900.0,
+                max_base_m: 2700.0,
+                ragged_m: 550.0,
                 ..usual
             },
         }
@@ -213,10 +232,12 @@ const ANVIL_PUFFS: u8 = 14;
 pub struct CloudField {
     /// All puffs, cluster by cluster.
     pub puffs: Vec<Puff>,
-    /// Flat cloud base, metres MSL.
+    /// Lowest cloud base, metres MSL.
     pub base_m: f64,
     /// Highest tops, metres MSL.
     pub top_m: f64,
+    /// How far the base rises above that in places, metres.
+    pub ragged_m: f64,
     /// Grid north-west corner.
     origin: DVec2,
     /// Grid cell spacing in metres.
@@ -237,8 +258,9 @@ impl CloudField {
         let cells = ((extent + 2.0 * s.margin_m) / s.cell_m).ceil() as i64;
         let mut field = Self {
             puffs: Vec::new(),
-            base_m: s.min_base_m.max(terrain_max_m + s.base_clearance_m),
+            base_m: s.base_over(terrain_max_m),
             top_m: 0.0,
+            ragged_m: s.ragged_m,
             origin: lo,
             cell_m: s.cell_m,
             cells,
@@ -255,7 +277,7 @@ impl CloudField {
             })
             .map(|(k, _)| k.build().dome_m.1)
             .fold(0.0, f64::max);
-        field.top_m = field.base_m + tallest + 150.0;
+        field.top_m = field.base_m + tallest + s.ragged_m + 150.0;
         for iz in 0..cells {
             for ix in 0..cells {
                 let start = field.puffs.len() as u32;
@@ -414,6 +436,13 @@ pub const EXTINCTION_PER_M: f64 = 0.016;
 /// Depth over which a cloud closes up below its outline, metres; also in the
 /// shader.
 const RIM_M: f64 = 730.0;
+/// Highest rise of the base, metres, which the texture stores as 1; also in
+/// the shader.
+pub const BASE_RISE_M: f64 = 600.0;
+/// Heights against the base between which a cloud begins; also in the shader.
+const FLOOR_M: (f64, f64) = (-40.0, 230.0);
+/// Sizes of the bulges of the base, metres, and their shares.
+const BULGES: [(f64, f64); 3] = [(7_000.0, 0.5), (2_600.0, 0.32), (900.0, 0.18)];
 /// What the billows eat of a cloud on average; in the shader it is noise.
 const EATEN: f64 = 0.34;
 /// Optical depth through which nothing can be made out: 5% of the contrast
@@ -425,17 +454,60 @@ fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Farthest that an outline is bent, metres, times two.
+const BEND_M: f64 = 1_900.0;
+
+/// Height of the base over its lowest place, `0..=1`, on a grid of `n`² that
+/// repeats after `side_m`.
+fn bulges(n: usize, side_m: f64, seed: u64) -> Vec<f32> {
+    let mut out = vec![0.0f32; n * n];
+    for (k, (size_m, share)) in BULGES.into_iter().enumerate() {
+        let across = (side_m / size_m).round().max(1.0);
+        let corner = |x: f64, z: f64| {
+            let (i, j) = ((x % across) as i64, (z % across) as i64);
+            f64::from(hash2_unit(seed + k as u64, i, j))
+        };
+        for (at, v) in out.iter_mut().enumerate() {
+            let p = DVec2::new((at % n) as f64, (at / n) as f64) * (across / n as f64);
+            let c = p.floor();
+            let t = p - c;
+            let t = t * t * (DVec2::splat(3.0) - 2.0 * t);
+            let near = corner(c.x, c.y) * (1.0 - t.x) + corner(c.x + 1.0, c.y) * t.x;
+            let far = corner(c.x, c.y + 1.0) * (1.0 - t.x) + corner(c.x + 1.0, c.y + 1.0) * t.x;
+            *v += ((near + (far - near) * t.y) * share) as f32;
+        }
+    }
+    out
+}
+
+/// A value of a grid of `n`² that repeats, `g` cells from its corner.
+fn blend(values: &[f32], n: usize, g: DVec2) -> f64 {
+    let n = n as i64;
+    let g = g - 0.5;
+    let (i, j) = (g.x.floor() as i64, g.y.floor() as i64);
+    let f = g - g.floor();
+    let at = |i: i64, j: i64| {
+        let k = j.rem_euclid(n) * n + i.rem_euclid(n);
+        f64::from(values.get(k as usize).copied().unwrap_or(0.0))
+    };
+    let near = at(i, j) + (at(i + 1, j) - at(i, j)) * f.x;
+    let far = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * f.x;
+    near + (far - near) * f.y
+}
+
 /// Map of the clouds from above: how high they reach and where the anvils
 /// are. It repeats beyond its edges.
 #[derive(Clone, PartialEq)]
 pub struct CloudMap {
-    /// Cloud tops above the base, metres, row by row.
+    /// Cloud tops above `base_m`, metres, row by row.
     pub tops_m: Vec<f32>,
+    /// Where the clouds begin above `base_m`, metres.
+    pub floors_m: Vec<f32>,
     /// Thickness of the anvil, `0..=1`; empty where the weather has none.
     pub anvils: Vec<f32>,
     /// Texels per side.
     pub size: usize,
-    /// Cloud base, metres MSL.
+    /// Lowest cloud base, metres MSL.
     pub base_m: f64,
     /// Top of the layer, metres MSL.
     pub top_m: f64,
@@ -505,8 +577,40 @@ impl CloudMap {
                 }
             }
         }
+        let coarse = size.min(512);
+        // No cloud is round: big swellings bend every outline.
+        let bend = [0xBE2Du64, 0xBE3D].map(|seed| bulges(coarse, side_m, seed));
+        let bent = |values: &[f32]| -> Vec<f32> {
+            let texel_of = |i: usize| DVec2::new((i % size) as f64, (i / size) as f64) + 0.5;
+            (0..values.len())
+                .map(|i| {
+                    let g = texel_of(i);
+                    let at = g * (coarse as f64 / size as f64);
+                    let [x, z] = [0, 1].map(|k| blend(&bend[k], coarse, at) - 0.5);
+                    blend(values, size, g + DVec2::new(x, z) * (BEND_M / texel)) as f32
+                })
+                .collect()
+        };
+        let (mut tops_m, anvils) = (bent(&tops_m), bent(&anvils));
+        // Under a thundercloud the base hangs lowest.
+        let rises = bulges(coarse, side_m, 0xBA5E);
+        let floors_m = (0..size * size)
+            .map(|i| {
+                let g = DVec2::new((i % size) as f64, (i / size) as f64) + 0.5;
+                let rise = blend(&rises, coarse, g * (coarse as f64 / size as f64));
+                let hangs = smoothstep(1_800.0, 4_200.0, f64::from(tops_m[i]));
+                (field.ragged_m * rise * (1.0 - hangs)) as f32
+            })
+            .collect::<Vec<f32>>();
+        // The clouds keep their thickness.
+        for (top, floor) in tops_m.iter_mut().zip(&floors_m) {
+            if *top > 0.0 {
+                *top += floor;
+            }
+        }
         Self {
             tops_m,
+            floors_m,
             anvils,
             size,
             base_m: field.base_m,
@@ -522,28 +626,19 @@ impl CloudMap {
     }
 
     fn sample(&self, values: &[f32], xz: DVec2) -> f64 {
-        let n = self.size as i64;
-        let g = (xz - self.origin) / self.side_m * n as f64 - 0.5;
-        let (i, j) = (g.x.floor() as i64, g.y.floor() as i64);
-        let f = g - g.floor();
-        let at = |i: i64, j: i64| {
-            let k = j.rem_euclid(n) * n + i.rem_euclid(n);
-            f64::from(values.get(k as usize).copied().unwrap_or(0.0))
-        };
-        let near = at(i, j) + (at(i + 1, j) - at(i, j)) * f.x;
-        let far = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * f.x;
-        near + (far - near) * f.y
+        let g = (xz - self.origin) / self.side_m * self.size as f64;
+        blend(values, self.size, g)
     }
 
     /// Thickness of the cloud at a place in the field's frame: 0 is clear
     /// air, 1 the densest.
     pub fn density(&self, at: DVec3) -> f64 {
-        if at.y <= self.base_m - 30.0 || at.y >= self.top_m {
+        if at.y <= self.base_m + FLOOR_M.0 || at.y >= self.top_m {
             return 0.0;
         }
         let xz = DVec2::new(at.x, at.z);
         let y = at.y - self.base_m;
-        let floor = smoothstep(-22.0, 110.0, y);
+        let floor = smoothstep(FLOOR_M.0, FLOOR_M.1, y - self.sample(&self.floors_m, xz));
         let body = ((self.sample(&self.tops_m, xz) - y) / RIM_M).clamp(0.0, 1.0) * floor;
         let heap = smoothstep(0.0, 0.22, body - EATEN);
         let below_top = self.top_m - at.y;
@@ -563,7 +658,7 @@ impl CloudMap {
         const STEP_M: f64 = 70.0;
         const MOST: f64 = 200.0;
         // Only the part inside the layer.
-        let (lo, hi) = (self.base_m - 30.0, self.top_m);
+        let (lo, hi) = (self.base_m + FLOOR_M.0, self.top_m);
         let rise = b.y - a.y;
         let (mut t0, mut t1) = (0.0f64, 1.0f64);
         if rise.abs() < 1e-6 {
@@ -639,7 +734,11 @@ mod tests {
         for w in Weather::ALL {
             let (lo, side, _) = MAP;
             let f = CloudField::generate(DVec2::splat(lo), side, 4440.0, &CloudSettings::of(w));
-            assert!(f.base_m >= 4440.0 + 350.0 - 1e-9);
+            // Only bad weather comes down on the peaks.
+            let low = matches!(w, Weather::Overcast | Weather::Storm);
+            assert_eq!(f.base_m < 4440.0, low, "{w:?}");
+            assert!((1900.0..=4440.0 + 350.0).contains(&f.base_m));
+            assert!(f.ragged_m <= BASE_RISE_M);
             for p in &f.puffs {
                 assert!(p.center_m.y >= f.base_m && p.center_m.y <= f.top_m, "{p:?}");
                 assert!(p.tile < 4 && p.rank < p.of, "{p:?}");
@@ -661,6 +760,23 @@ mod tests {
     }
 
     #[test]
+    fn no_two_places_of_a_storm_have_the_same_ceiling() {
+        let m = map(Weather::Storm);
+        let (lo, hi) = m
+            .floors_m
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+        assert!(lo < 60.0 && hi > 350.0, "{lo} to {hi}");
+        // It rises and falls gently, over the seam of the map too.
+        for i in 0..m.size {
+            let (a, b) = (m.floors_m[i], m.floors_m[i + m.size]);
+            assert!((a - b).abs() < 160.0);
+            let far = m.floors_m[i + (m.size - 1) * m.size];
+            assert!((a - far).abs() < 160.0);
+        }
+    }
+
+    #[test]
     fn a_cloud_hides_what_is_behind_it_and_nothing_beside_it() {
         let f = CloudField {
             puffs: vec![Puff {
@@ -674,6 +790,7 @@ mod tests {
             }],
             base_m: 4800.0,
             top_m: 5900.0,
+            ragged_m: 0.0,
             origin: DVec2::splat(-10_000.0),
             cell_m: 20_000.0,
             cells: 1,

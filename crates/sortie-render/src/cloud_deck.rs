@@ -59,6 +59,7 @@ impl CloudDeck {
     /// The rolls of `field`, or `None` if it has none.
     pub fn new(gl: &Gl, field: &CloudField, tier: QualityTier) -> Result<Option<Self>, GlError> {
         let mut rolls = field.clone();
+        rolls.ragged_m = 0.0; // the sheet is even
         rolls.puffs.retain(|p| p.kind == PuffKind::Roll);
         if rolls.puffs.is_empty() {
             return Ok(None);

@@ -79,9 +79,11 @@ void main() {
         float disc = 1.0 - smoothstep(SUN_ANGULAR_RADIUS_RAD - sun_aa,
                                       SUN_ANGULAR_RADIUS_RAD + sun_aa, sun_angle);
         c += u_disc_color * 6.0 * disc * u_sun_disc;
+        c = mix(c, through_murk(c, d, 200000.0), u_murk_top.y);
     } else {
         vec3 ground = light_matte(u_plain_albedo, vec3(0.0, 1.0, 0.0), 1.0, 1.0);
-        c = fade_into_air(ground, d, air_transmittance(dist, -height));
+        c = through_murk(ground, d, dist);
+        c = fade_into_air(c, d, air_transmittance(dist, -height));
     }
 
     frag_color = encode_output(c);

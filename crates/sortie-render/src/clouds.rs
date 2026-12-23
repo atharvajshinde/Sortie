@@ -21,6 +21,7 @@ use sortie_gl::{
 };
 use sortie_terrain::Terrain;
 
+use crate::air::AirLight;
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cloud_deck::CloudDeck;
 use crate::cloud_volume::{CloudVolume, bake_sun_map, encode_tops};
@@ -53,6 +54,8 @@ const SHADOW_HEIGHT_M: f64 = 150.0;
 pub struct CloudWeather {
     /// How far the wind has carried the low clouds, metres in x and z.
     pub drift_m: DVec2,
+    /// How far their billows have risen meanwhile, metres.
+    pub churn_m: f64,
     /// Unit vector the wind blows towards, x and z.
     pub wind_dir: DVec2,
     /// Share of the sky under cirrus, 0 to 1.
@@ -69,6 +72,7 @@ impl CloudWeather {
         let wind_dir = DVec2::from_array(sky.wind.towards());
         Self {
             drift_m: wind_dir * sky.wind.speed_mps * elapsed_s,
+            churn_m: sky.weather.churn_mps() * elapsed_s,
             wind_dir,
             cirrus: sky.cirrus as f32,
             middle: sky.middle as f32,
@@ -90,6 +94,19 @@ pub(crate) fn light_among(weather: Weather, above_m: f64) -> f32 {
     let t = ((above_m - 100.0) / 420.0).clamp(0.0, 1.0) as f32;
     let below = weather.light_below();
     below + (1.0 - below) * t * t * (3.0 - 2.0 * t)
+}
+
+/// `light` in the thick air under the clouds of `weather`, whose base is at
+/// `base_m`, for a camera at `eye_m`. Clear weather changes nothing.
+pub(crate) fn in_murk(light: &AirLight, weather: Weather, base_m: f64, eye_m: f64) -> AirLight {
+    let per_m = weather.murk_per_m() as f32;
+    if per_m <= 0.0 {
+        return *light;
+    }
+    let below = weather.light_below();
+    let lit = (light_among(weather, eye_m - base_m) - below) / (1.0 - below);
+    let ceiling_m = base_m + 0.5 * CloudSettings::of(weather).ragged_m;
+    light.with_murk(per_m, ceiling_m as f32, below, lit)
 }
 
 /// What dims the sun on the ground.
@@ -288,6 +305,7 @@ impl LowClouds {
         (corner, side, highest_m): (DVec2, f64, f64),
         tier: QualityTier,
     ) -> Result<Self, GlError> {
+        let start = std::time::Instant::now();
         let settings = CloudSettings::of(weather);
         let field = CloudField::generate(corner, side, highest_m, &settings);
         let map = CloudMap::new(&field, CloudMap::SIZE);
@@ -309,11 +327,12 @@ impl LowClouds {
             _ => CloudDeck::new(gl, &field, tier)?,
         };
         tracing::info!(
-            "clouds: {}, {} puffs, base {:.0} m, tops {:.0} m",
+            "clouds: {}, {} puffs, base {:.0} m, tops {:.0} m, laid out in {} ms",
             weather.name(),
             field.puffs.len(),
             field.base_m,
-            field.top_m
+            field.top_m,
+            start.elapsed().as_millis()
         );
         Ok(Self {
             weather,
@@ -334,7 +353,12 @@ impl LowClouds {
 
 /// Share of a map that is under thick cloud.
 fn cover(map: &CloudMap) -> f32 {
-    let thick = map.tops_m.iter().filter(|t| **t > 400.0).count();
+    let thick = map
+        .tops_m
+        .iter()
+        .zip(&map.floors_m)
+        .filter(|(top, floor)| *top - *floor > 400.0)
+        .count();
     thick as f32 / map.tops_m.len().max(1) as f32
 }
 
@@ -446,6 +470,12 @@ impl CloudLayer {
         }
         self.sheets.lie_over(self.low.field.top_m);
         Ok(())
+    }
+
+    /// Lowest base of the clouds of `weather` over this map, metres MSL.
+    pub fn base_m(&self, weather: Weather) -> f64 {
+        let s = CloudSettings::of(weather);
+        s.base_over(self.ground.2)
     }
 
     /// Share of the daylight that reaches open ground, apart from the

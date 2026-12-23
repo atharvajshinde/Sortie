@@ -1000,3 +1000,15 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-481: The Milky Way is procedural and on High only**, placed by the true galactic axes.
 - **D-482: Smoke takes the colour of the light at night.** By day and at dusk its colours stay as they were chosen.
 - **D-483: Two new skies**, `moonlight` and `starlight`, can be chosen in free flight and when hosting.
+
+## Clouds without a level, and a storm that looks like one (2026-12-23)
+
+- **D-484: Cloud bases differ from place to place**, by up to 550 m in a storm, and hang lowest under thunderclouds. The
+  map that hides jets holds the same heights (`CloudMap::floors_m`), and `base_m` is the lowest. Outlines are bent by
+  noise in that map, so the picture and what hides a jet still agree. The deck of Medium and Potato stays an even sheet.
+- **D-485: Overcast and storm may hide the peaks.** Their bases are capped at 3,200 m and 2,700 m. Other weather still
+  clears the highest terrain by 350 m.
+- **D-486: Thick air hangs under a closed ceiling** (`u_murk` in `atmosphere.frag`): half the contrast is gone after about
+  9 km in a storm (estimated). It thickens near the ceiling, so slopes fade into the cloud on every tier.
+- **D-487: Billows churn on High** by moving the noise that carves them, faster in worse weather (estimated). The map only
+  drifts, so hiding is the same for everyone online.

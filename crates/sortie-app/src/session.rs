@@ -1131,9 +1131,11 @@ impl FlightSession {
         let night = self.sky.night(self.sky_elapsed_s);
         let palette = sky_palette(terrain, self.haze);
         // Where the simulation has them, so what looks hidden is.
+        let drift_m = self.world.clouds.drift_m();
+        let drifted_s = drift_m.length() / self.day.wind.speed_mps.max(0.1);
         let clouds = CloudWeather {
-            drift_m: self.world.clouds.drift_m(),
-            ..CloudWeather::new(&self.day, 0.0)
+            drift_m,
+            ..CloudWeather::new(&self.day, drifted_s)
         };
 
         let blend = self.blend();

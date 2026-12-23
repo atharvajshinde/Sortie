@@ -120,7 +120,26 @@ impl Weather {
         match self {
             Self::Clear | Self::Scattered | Self::Broken => 1.0,
             Self::Overcast => 0.85,
-            Self::Storm => 0.45,
+            Self::Storm => 0.36,
+        }
+    }
+
+    /// Extinction of the thick air under its clouds, per metre (estimated).
+    pub fn murk_per_m(self) -> f64 {
+        match self {
+            Self::Clear | Self::Scattered | Self::Broken => 0.0,
+            Self::Overcast => 1.0 / 32_000.0,
+            Self::Storm => 1.0 / 13_000.0,
+        }
+    }
+
+    /// How fast the billows of its clouds rise and roll, m/s (estimated).
+    pub fn churn_mps(self) -> f64 {
+        match self {
+            Self::Clear => 0.8,
+            Self::Scattered | Self::Overcast => 1.5,
+            Self::Broken => 2.5,
+            Self::Storm => 7.0,
         }
     }
 

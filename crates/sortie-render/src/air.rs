@@ -92,6 +92,12 @@ pub struct AirLight {
     pub faintest_star: f32,
     /// 0 by day and at dusk, 1 once the night is complete.
     pub night: f32,
+    /// Murk under bad-weather clouds: colour, extinction per metre.
+    pub murk: [f32; 4],
+    /// Height of the ceiling that it hangs from, metres MSL.
+    pub murk_top_m: f32,
+    /// 1 for a camera below that, 0 above.
+    pub under_murk: f32,
 }
 
 impl Default for AirLight {
@@ -112,6 +118,9 @@ impl Default for AirLight {
             moon: [0.0; 3],
             faintest_star: f32::NEG_INFINITY,
             night: 0.0,
+            murk: [0.0; 4],
+            murk_top_m: 0.0,
+            under_murk: 0.0,
         }
     }
 }
@@ -165,6 +174,21 @@ impl AirLight {
                 .sky_ambient
                 .map(|c| (c + (grey - c) * 0.7 * lost) * (1.0 - 0.35 * lost) + from_cloud),
             ground_ambient: self.ground_ambient.map(|c| c * (1.0 - 0.6 * lost)),
+            ..*self
+        }
+    }
+
+    /// The same light in the thick air under a closed ceiling at `top_m`,
+    /// which lets `left` of the daylight through. `lit` is 0 for a camera
+    /// below it and 1 above, where the mist shines like the clouds.
+    pub fn with_murk(&self, per_m: f32, top_m: f32, left: f32, lit: f32) -> Self {
+        let grey = left * (0.14 * luminance(self.sun) + 0.72 * luminance(self.sky_ambient));
+        let bright = 0.36 * luminance(self.sun) + 0.62 * luminance(self.sky_ambient);
+        let v = grey + (bright - grey) * lit;
+        Self {
+            murk: [0.87 * v, 0.99 * v, 1.13 * v, per_m],
+            murk_top_m: top_m,
+            under_murk: 1.0 - lit,
             ..*self
         }
     }
@@ -572,6 +596,9 @@ impl AirState {
                 .map(|t| t * moon_level),
             faintest_star: faintest_star(mu_sun, moonlight),
             night: dark,
+            murk: [0.0; 4],
+            murk_top_m: 0.0,
+            under_murk: 0.0,
         };
         Ok(SkyPalette { light, ..*palette })
     }

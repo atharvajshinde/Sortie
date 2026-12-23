@@ -86,6 +86,7 @@ impl Clouds {
         );
         let mut map = CloudMap::new(&field, size);
         map.tops_m.fill((top_m - base_m) as f32 + 300.0);
+        map.floors_m.fill(0.0);
         (map.base_m, map.top_m) = (base_m, top_m);
         Self {
             map: Some(Arc::new(map)),

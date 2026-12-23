@@ -5,8 +5,8 @@
 //! tiling noise volume, at half the resolution of the picture. No earlier
 //! frame is used, so nothing can smear behind a jet or in a fast roll.
 
-use glam::{DVec2, Mat4, Vec3};
-use sortie_core::clouds::{CloudField, CloudMap};
+use glam::{DVec2, DVec3, Mat4, Vec3};
+use sortie_core::clouds::{BASE_RISE_M, CloudField, CloudMap};
 use sortie_gl::{
     BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, RenderTarget,
     Texture2d, Texture3d, TextureDesc, TextureFormat, Uniform, VertexArray, Viewport, Wrap,
@@ -32,6 +32,9 @@ const TOPS_SIZE: usize = 2048;
 const NOISE_SIZE: usize = 96;
 /// Distance the skip channel stores as 1; the shader has the same constant.
 const SKIP_MAX_M: f32 = 4000.0;
+/// Sizes over which broad and fine billows repeat, metres; as in the shader.
+const BROAD_M: f64 = 2300.0;
+const FINE_M: f64 = 520.0;
 
 /// Cloud tops as bytes, over the depth of the layer. The root keeps low clouds
 /// fine under a tall storm; the shaders square it.
@@ -44,7 +47,7 @@ pub(crate) fn encode_tops(map: &CloudMap) -> impl Iterator<Item = u8> + '_ {
 
 /// Texels for the shader: R the top, G the horizontal distance to the nearest
 /// cloud over [`SKIP_MAX_M`], rounded down so a ray never jumps past an edge,
-/// B the anvils.
+/// B the anvils, A where the clouds begin.
 fn texels(map: &CloudMap) -> Vec<u8> {
     let n = map.size;
     let texel = (map.tile_m().1 / n as f64) as f32;
@@ -97,7 +100,7 @@ fn texels(map: &CloudMap) -> Vec<u8> {
                 top,
                 (far * 255.0) as u8,
                 (anvil(i) * 255.0).round() as u8,
-                255,
+                (f64::from(map.floors_m[i]) / BASE_RISE_M * 255.0).round() as u8,
             ]
         })
         .collect()
@@ -252,6 +255,9 @@ pub struct CloudVolume {
     u_map: Uniform,
     u_layer_m: Uniform,
     u_gloom: Uniform,
+    u_roll: Uniform,
+    u_fine_roll: Uniform,
+    u_shred: Uniform,
     u_tops: Uniform,
     u_noise: Uniform,
 }
@@ -294,6 +300,9 @@ impl CloudVolume {
             u_map: program.uniform("u_map"),
             u_layer_m: program.uniform("u_layer_m"),
             u_gloom: program.uniform("u_gloom"),
+            u_roll: program.uniform("u_roll"),
+            u_fine_roll: program.uniform("u_fine_roll"),
+            u_shred: program.uniform("u_shred"),
             u_tops: program.uniform("u_tops"),
             u_noise: program.uniform("u_noise"),
             program,
@@ -353,6 +362,13 @@ impl CloudVolume {
         p.set_vec2(&self.u_layer_m, layer_m);
         let above_m = scene.camera_pos_m.y - f64::from(layer_m[0]);
         p.set_f32(&self.u_gloom, light_among(scene.clouds.weather, above_m));
+        // The two sizes of billows part ways, so that shapes change; shreds
+        // under the base run ahead with the wind.
+        let (wind, churn_m) = (scene.clouds.wind_dir, scene.clouds.churn_m);
+        let [roll, fine_roll, shred] = rolls(wind, churn_m);
+        p.set_vec3(&self.u_roll, roll);
+        p.set_vec3(&self.u_fine_roll, fine_roll);
+        p.set_vec3(&self.u_shred, shred);
         self.tops_tex.bind(0)?;
         self.noise.bind(1)?;
         p.set_i32(&self.u_tops, 0);
@@ -380,6 +396,21 @@ impl CloudVolume {
     }
 }
 
+/// How far broad billows, fine billows and the shreds under the base have
+/// moved within a cloud, as shares of the noise that they come from. It
+/// repeats, so whole parts are dropped and precision holds on long flights.
+fn rolls(wind_dir: DVec2, churn_m: f64) -> [[f32; 3]; 3] {
+    let moved = |along: f64, up: f64, size_m: f64| {
+        let way = DVec3::new(wind_dir.x * along, up, wind_dir.y * along) * churn_m / size_m;
+        (way - way.floor()).as_vec3().to_array()
+    };
+    [
+        moved(0.35, 0.8, BROAD_M),
+        moved(-0.25, 1.0, FINE_M),
+        moved(2.2, -0.3, FINE_M),
+    ]
+}
+
 fn tops_texture(gl: &Gl, field: &CloudField) -> Result<Texture2d, GlError> {
     gl.create_texture_2d(&TextureDesc {
         width: TOPS_SIZE as u32,
@@ -397,6 +428,22 @@ mod tests {
     use super::*;
     use sortie_core::clouds::CloudSettings;
     use sortie_core::sky_state::Weather;
+
+    #[test]
+    fn billows_roll_on_without_a_jump() {
+        let wind = DVec2::new(0.6, 0.8);
+        for s in 0..20_000 {
+            let at = |t: f64| rolls(wind, 7.0 * t);
+            let (a, b) = (at(f64::from(s)), at(f64::from(s) + 0.02));
+            for (a, b) in a.iter().flatten().zip(b.iter().flatten()) {
+                assert!((0.0..=1.0).contains(a));
+                // Where it repeats, 1 is the same place as 0.
+                let step = (a - b).abs();
+                assert!(step.min(1.0 - step) < 0.001, "{a} to {b}");
+            }
+        }
+        assert_ne!(rolls(wind, 100.0), rolls(wind, 0.0));
+    }
 
     #[test]
     fn a_ray_never_jumps_over_a_cloud() {

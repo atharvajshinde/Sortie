@@ -32,7 +32,8 @@ void main() {
     vec4 puff = texture(u_puffs, (v_corner * 0.5 + 0.5 + v_tile) / vec2(4.0, 2.0));
     float dens = puff.r;
     float y = v_rel_pos.y + u_camera_y_m;
-    float base = smoothstep(u_layer_m.x - 40.0, u_layer_m.x + 160.0, y);
+    // Lumpy and frayed, not cut off on a level.
+    float base = smoothstep(-90.0, 260.0, y - u_layer_m.x + 420.0 * (dens - 0.5));
     float a = smoothstep(0.12, 0.62, dens) * base * v_fade;
     if (a < 0.004) {
         discard;
@@ -59,7 +60,7 @@ void main() {
     float mu8 = mu2 * mu2 * mu2 * mu2;
     float silver = mu8 * mu8 * (1.0 - smoothstep(0.2, 0.8, dens)) * 0.45;
     vec3 light = u_sun_color * (wrap * self_shadow + silver)
-        + u_sky_ambient * mix(0.55, 0.9, h)
+        + mix(sky_under_cloud(u_gloom), u_sky_ambient, h) * mix(0.55, 0.9, h)
         + u_ground_ambient * 0.3 * (1.0 - h);
     light *= mix(u_gloom, 1.0, smoothstep(250.0, 1500.0, y - u_layer_m.x));
     vec3 c = apply_aerial(light * 0.82, view_dir, dist);

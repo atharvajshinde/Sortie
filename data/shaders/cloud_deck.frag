@@ -41,7 +41,7 @@ void main() {
         // From below: what is left of the light, more where it is thin.
         float left = mix(0.42, 0.10, smoothstep(0.35, 0.95, body));
         light = u_sun_color * left * (1.0 + 0.4 * relief)
-            + u_sky_ambient * mix(0.62, 0.34, smoothstep(0.35, 0.95, body))
+            + sky_under_cloud(u_gloom) * mix(0.62, 0.34, smoothstep(0.35, 0.95, body))
             + u_ground_ambient * 0.35;
         light *= u_gloom;
     } else {

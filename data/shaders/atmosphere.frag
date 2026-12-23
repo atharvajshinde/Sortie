@@ -14,6 +14,8 @@ uniform float u_haze_per_m;        // extinction by haze at the camera
 uniform vec2 u_inv_scale_height;   // 1 / e-folding height: clean air, haze
 uniform float u_horizon_y;         // sine of the visible horizon's elevation
 uniform float u_camera_y_m;        // camera altitude above sea level
+uniform vec4 u_murk;               // under bad-weather clouds: colour, extinction per metre
+uniform vec2 u_murk_top;           // height of its ceiling; 1 = camera below that, 0 above
 uniform sampler2D u_sky_table;     // left half: sky radiance, right: haze colour
 
 const float SUN_ANGULAR_RADIUS_RAD = 0.00465; // ~0.27 deg, the real sun
@@ -59,12 +61,41 @@ float haze_transmittance(float dist, float dy) {
 
 // A surface seen through air that lets `t` of its light pass.
 vec3 fade_into_air(vec3 surface, vec3 view_dir, vec3 t) {
-    return mix(sky_fetch(sky_coord(view_dir), 1.0), surface, t);
+    // Under a closed ceiling no sun shines on the haze.
+    vec3 haze = mix(sky_fetch(sky_coord(view_dir), 1.0), u_murk.rgb, u_murk_top.y);
+    return mix(haze, surface, t);
+}
+
+// Optical depth of murk from sea level to height `y`, straight up. The last
+// stretch below the ceiling and the first above it is mist, so hillsides
+// fade into the cloud.
+float murk_column(float y) {
+    return u_murk.w * (min(y, u_murk_top.x)
+        + 9.0 * clamp(y - u_murk_top.x + 300.0, 0.0, 700.0));
+}
+
+// What the murk under a closed sky leaves of colour `c`, seen over `dist`.
+vec3 through_murk(vec3 c, vec3 view_dir, float dist) {
+    if (u_murk.w <= 0.0) {
+        return c;
+    }
+    float dy = view_dir.y * dist;
+    dy = abs(dy) < 1.0 ? 1.0 : dy;
+    float tau = dist * (murk_column(u_camera_y_m + dy) - murk_column(u_camera_y_m)) / dy;
+    return mix(u_murk.rgb, c, exp(-tau));
+}
+
+// Light from the sky under clouds that let `left` of it through: greyer.
+vec3 sky_under_cloud(float left) {
+    float grey = dot(u_sky_ambient, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(0.88, 1.0, 1.12) * grey, u_sky_ambient, left);
 }
 
 // Aerial perspective for a surface `dist` metres away along `view_dir`.
 vec3 apply_aerial(vec3 surface, vec3 view_dir, float dist) {
-    return fade_into_air(surface, view_dir, air_transmittance(dist, view_dir.y * dist));
+    // Seen from above, the murk lies at the far end of the way.
+    vec3 c = through_murk(surface, view_dir, dist);
+    return fade_into_air(c, view_dir, air_transmittance(dist, view_dir.y * dist));
 }
 
 // Matte surface under the warm key and the cool-sky / warm-ground ambient.

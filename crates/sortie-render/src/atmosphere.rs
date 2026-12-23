@@ -112,6 +112,8 @@ pub struct AtmosphereUniforms {
     u_haze_scale_height_m: Uniform,
     u_camera_y_m: Uniform,
     u_sky_table: Uniform,
+    u_murk: Uniform,
+    u_murk_top: Uniform,
 }
 
 impl AtmosphereUniforms {
@@ -132,6 +134,8 @@ impl AtmosphereUniforms {
             u_haze_scale_height_m: program.uniform("u_haze_scale_height_m"),
             u_camera_y_m: program.uniform("u_camera_y_m"),
             u_sky_table: program.uniform("u_sky_table"),
+            u_murk: program.uniform("u_murk"),
+            u_murk_top: program.uniform("u_murk_top"),
         }
     }
 
@@ -159,11 +163,17 @@ impl AtmosphereUniforms {
         program.set_f32(&self.u_camera_y_m, view.camera_altitude_m);
         program.set_i32(&self.u_sky_table, SKY_TABLE_UNIT as i32);
         // aircraft_potato.vert hazes per vertex with one density and colour.
-        program.set_vec3(&self.u_horizon, l.horizon);
+        let [r, g, b, murk_per_m] = l.murk;
+        let murky = murk_per_m > 0.0 && view.camera_altitude_m < l.murk_top_m;
+        let horizon = if murky { [r, g, b] } else { l.horizon };
+        program.set_vec3(&self.u_horizon, horizon);
+        let murk = if murky { murk_per_m } else { 0.0 };
         program.set_f32(
             &self.u_haze_density_per_m,
-            palette.haze_density_per_m + RAYLEIGH_PER_M[1],
+            palette.haze_density_per_m + RAYLEIGH_PER_M[1] + murk,
         );
+        program.set_vec4(&self.u_murk, l.murk);
+        program.set_vec2(&self.u_murk_top, [l.murk_top_m, l.under_murk]);
         program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
     }
 

@@ -8,6 +8,7 @@ use sortie_terrain::Terrain;
 use crate::aircraft::{AircraftGpu, AircraftPass};
 use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
+use crate::clouds::in_murk;
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::color::Rgba8;
 use crate::effects::{EffectLight, EffectsPass};
@@ -49,6 +50,7 @@ struct SkyCubeKey {
     plain_albedo: [f32; 3],
     plain_y_m: f32,
     altitude_step: i32,
+    weather: sortie_core::sky_state::Weather,
 }
 
 /// The light a sky cubemap was baked in.
@@ -392,6 +394,7 @@ impl Renderer {
             plain_albedo,
             plain_y_m,
             altitude_step: (scene.view.camera_altitude_m / SKY_CUBE_STEP_M).round() as i32,
+            weather: scene.clouds.weather,
         };
         let scene = &self.in_its_light(scene, plain_albedo, plain_y_m)?;
         let palette = scene.palette;
@@ -478,6 +481,12 @@ impl Renderer {
             plain_y_m,
             self.wait_for_sky,
         )?;
+        let mut palette = palette;
+        if let Some(c) = self.clouds.as_ref().filter(|_| scene.show_terrain) {
+            let weather = scene.clouds.weather;
+            let eye_m = f64::from(scene.view.camera_altitude_m);
+            palette.light = in_murk(&palette.light, weather, c.base_m(weather), eye_m);
+        }
         let mut lit = Scene {
             palette,
             ..scene.clone()
