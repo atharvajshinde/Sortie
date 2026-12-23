@@ -26,7 +26,7 @@ const FADE_IN_M: (f32, f32) = (3.0, 14.0);
 const FADE_OUT_M: f32 = 70.0;
 /// Longest piece of the line on a straight, metres, and the cosine of the
 /// smallest bend that counts as a turn, about one degree.
-const STRAIGHT_STEP_M: f64 = 16.0;
+const STRAIGHT_STEP_M: f64 = 32.0;
 const STRAIGHT_COS: f64 = 0.9998;
 /// Marks are drawn this much nearer to the eye than the ground they lie on.
 /// That moves nothing on the screen and wins the depth test.

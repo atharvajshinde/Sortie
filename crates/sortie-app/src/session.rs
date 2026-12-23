@@ -876,6 +876,8 @@ impl FlightSession {
             ..start.inputs()
         };
         self.checklist = start == StartPlace::Parked;
+        // Nobody arms a jet that stands among others.
+        self.master_arm = start != StartPlace::Parked;
         self.auto_start_s = None;
         self.pointer_key = TapHold::default();
         self.cockpit.restart(&self.places());

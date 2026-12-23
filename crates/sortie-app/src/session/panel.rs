@@ -351,6 +351,7 @@ mod tests {
     fn from_cold_to_the_air(jet: &str) {
         let (terrain, mut s) = mission_in(jet, "02_cold_start");
         assert_eq!(s.panel_power(), PanelPower::Dark);
+        assert!(!s.master_arm, "{jet}: safe on the stand");
         assert_eq!(s.due(), Some(Task::Battery));
 
         press(&mut s, ButtonAction::AutoStart);

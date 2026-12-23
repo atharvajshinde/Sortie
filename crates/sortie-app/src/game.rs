@@ -1631,7 +1631,8 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
     let mut lines = vec![due.hint.clone()];
     if let Some(way) = due.look {
         let look = key(ButtonAction::FreeLook).unwrap_or_default();
-        lines.push(format!("Look {way}: hold {look} and move the mouse."));
+        let look = look.replace(", ", " or ");
+        lines.push(format!("Look {way} with {look}."));
     } else if due.in_reach {
         lines.push("Click the control with the ring.".to_owned());
     } else if due.task == Task::ParkingBrake

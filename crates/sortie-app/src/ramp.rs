@@ -19,7 +19,7 @@ const LOST_M: f64 = 30.0;
 /// This much of the way is drawn.
 const SHOWN_M: f64 = 500.0;
 /// Distance between its points.
-const STEP_M: f64 = 2.0;
+const STEP_M: f64 = 4.0;
 /// Height of the line above the ground, metres.
 const LIFT_M: f64 = 0.02;
 /// The crew leaves the picture when the jet is this far away, metres.
@@ -295,12 +295,12 @@ mod tests {
         for way_m in [0.0, 31.0, 300.0, 1_200.0] {
             let jet = at(&mut ramp, &spec, way_m);
             let points = line(&ramp, &jet);
-            assert!(points.len() > 60, "{way_m}: {}", points.len());
+            assert!(points.len() > 30, "{way_m}: {}", points.len());
             let ahead =
                 (points[2] - jet.render_pos_m()).dot(frames::ned_to_render_vec(jet.att * DVec3::X));
             assert!((3.0..12.0).contains(&ahead), "{way_m}: {ahead}");
             for w in points.windows(2) {
-                assert!(w[0].distance(w[1]) < 2.1);
+                assert!(w[0].distance(w[1]) < STEP_M + 0.1);
             }
         }
         let jet = at(&mut ramp, &spec, 300.0);

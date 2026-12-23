@@ -985,12 +985,17 @@ pub fn draw_toast(p: &mut Painter<'_>, width: u32, below: f32, text: &str) {
 pub fn draw_control(p: &mut Painter<'_>, width: u32, height: u32, tag: &ControlTag) {
     let (w, h, m, u) = (width as f32, height as f32, p.m, p.m.unit);
     let (x, y) = (tag.at[0] * w, tag.at[1] * h);
-    let r = (tag.radius * h).max(1.8 * u);
-    let ring = if tag.wanted { p.t.caution } else { p.t.paper };
+    // The ring to look for is larger and heavier than the one of the pointer.
+    let (ring, least, line) = if tag.wanted {
+        (p.t.caution, 3.0 * u, 3.2 * m.line)
+    } else {
+        (p.t.paper, 1.8 * u, 1.6 * m.line)
+    };
+    let r = (tag.radius * h).max(least);
     // Dark under light, so it shows on any panel.
     p.overlay
-        .circle(x, y, r, 3.0 * m.line, Rgba8([0, 0, 0, 160]));
-    p.overlay.circle(x, y, r, 1.6 * m.line, ring);
+        .circle(x, y, r, line + 1.6 * m.line, Rgba8([0, 0, 0, 170]));
+    p.overlay.circle(x, y, r, line, ring);
     if tag.title.is_empty() {
         return;
     }
