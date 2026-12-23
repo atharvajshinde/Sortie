@@ -5,6 +5,7 @@ use sortie_gl::{ApiRequest, GlWindow, RenderTarget, RgbaImage, WindowConfig, Win
 use sortie_render::capture::CaptureError;
 use sortie_render::scene::{Scene, TestScene};
 use sortie_render::stores::StorePart;
+use sortie_render::title_card::TitleCard;
 use sortie_render::{QualityTier, RenderError, Renderer};
 use sortie_sim::stores::StoresSpec;
 use sortie_terrain::Terrain;
@@ -134,6 +135,21 @@ impl Harness {
     pub fn render(&mut self, scene: TestScene, time_s: f32) -> Result<RgbaImage, HarnessError> {
         let frame = scene.frame(time_s, self.width, self.height);
         self.render_frame(scene, scene.default_tier(), &frame)
+    }
+
+    /// Renders the opening card `time_s` after it began.
+    pub fn title_card(
+        &mut self,
+        card: &mut TitleCard,
+        time_s: f32,
+    ) -> Result<RgbaImage, HarnessError> {
+        let gl = self.renderer.gl().clone();
+        gl.bind_render_target(Some(&self.target));
+        self.renderer
+            .render_title_card(self.width, self.height, card, time_s, 1.0)?;
+        let image = gl.read_pixels_rgba(self.width, self.height)?;
+        gl.bind_render_target(None);
+        Ok(image)
     }
 
     /// Renders a (possibly changed) `frame` of `scene` at `tier`.

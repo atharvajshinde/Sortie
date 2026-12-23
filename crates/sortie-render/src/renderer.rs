@@ -12,9 +12,7 @@ use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cloud_light::CloudLight;
 use crate::clouds::{CloudFrame, in_murk};
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
-use crate::color::Rgba8;
 use crate::effects::{EffectLight, EffectsPass};
-use crate::font::Face;
 use crate::hud;
 use crate::jet_lights::JetLightPass;
 use crate::lightning::Lightning;
@@ -27,6 +25,7 @@ use crate::scene::Scene;
 use crate::sections::Section;
 use crate::sky::{SKY_CUBE_SIZE, SkyPalette, SkyPass};
 use crate::terrain::{TerrainGpu, TerrainPass};
+use crate::title_card::TitleCard;
 use crate::vision::VisionPass;
 
 /// Errors from the renderer.
@@ -450,34 +449,21 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draws one centred line on black into the window, with no scene behind
-    /// it. Needs nothing loaded.
+    /// Draws the opening card on black into the bound target, `time_s` after
+    /// it began. Needs nothing loaded.
     pub fn render_title_card(
         &mut self,
         width: u32,
         height: u32,
-        text: &str,
+        card: &mut TitleCard,
+        time_s: f32,
         opacity: f32,
     ) -> Result<(), RenderError> {
-        self.gl.bind_render_target(None);
         self.gl.set_viewport(Viewport::full(width, height))?;
         self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
-        let (w, h) = (width as f32, height as f32);
-        // Sized by the height, but never wider than most of the window.
-        let mut size_px = h * 0.06;
-        let text_w = self.overlay.text_width(Face::Ui, size_px, text);
-        size_px *= (w * 0.85 / text_w.max(1.0)).min(1.0);
-        let text_w = self.overlay.text_width(Face::Ui, size_px, text);
         self.overlay.clear();
         self.overlay.set_opacity(opacity);
-        self.overlay.text(
-            (w - text_w) * 0.5,
-            h * 0.5 - size_px * 0.6,
-            Face::Ui,
-            size_px,
-            Rgba8::new(236, 238, 240, 255),
-            text,
-        );
+        card.draw(&mut self.overlay, width, height, time_s);
         self.overlay.draw(&self.gl, width, height)?;
         Ok(())
     }

@@ -59,6 +59,7 @@ pub mod sun_map;
 pub mod sun_shadow;
 pub mod terrain;
 pub mod texcomp;
+pub mod title_card;
 pub mod ui;
 pub mod ui_overlay;
 pub mod vapor;

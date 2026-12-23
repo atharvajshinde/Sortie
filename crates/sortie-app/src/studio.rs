@@ -1,4 +1,5 @@
-//! The studio's name on black, shown while the game loads.
+//! The studio's name and what the game is made with, on black, shown while
+//! the game loads.
 
 use std::time::{Duration, Instant};
 
@@ -7,14 +8,13 @@ use sdl2::event::Event;
 use sortie_gl::GlWindow;
 use sortie_input::SdlInputHub;
 use sortie_render::Renderer;
+use sortie_render::title_card::{ARRIVAL_S, TitleCard, ease};
 
 use crate::AppError;
 use crate::cli::Options;
 use crate::pacer::Pacer;
 
-const NAME: &str = "atharvajshinde studios";
-const FADE_IN_S: f32 = 0.7;
-/// Shortest time at full brightness. Loading usually takes part of it.
+/// Shortest time the finished card stays. Loading usually takes part of it.
 const HOLD_S: f32 = 1.6;
 const FADE_OUT_S: f32 = 0.6;
 /// Keeps the card from running flat out where vsync is off.
@@ -52,44 +52,50 @@ pub struct Stage<'a> {
 /// The card between its two halves; the game loads in between.
 #[derive(Debug)]
 pub struct StudioCard {
-    /// When the name reached full brightness.
+    card: TitleCard,
+    /// When everything on it was in place.
     lit: Instant,
     skipped: bool,
 }
 
 impl StudioCard {
-    /// Fades the name in. `None` if the player closed the window.
+    /// Brings the card in. `None` if the player closed the window.
     pub fn open(stage: &mut Stage<'_>) -> Result<Option<Self>, AppError> {
         let mut skipped = false;
-        let ending = stage.play(FADE_IN_S, &mut skipped, |t| ease(t / FADE_IN_S))?;
+        let mut card = TitleCard::default();
+        let ending = stage.play(&mut card, ARRIVAL_S, &mut skipped, |t| (t, 1.0))?;
         if ending == Ending::Quit {
             return Ok(None);
         }
         // The last frame stays on screen during the load, so it must be a
         // finished one even after a skip.
-        stage.draw(1.0)?;
+        stage.draw(&mut card, ARRIVAL_S, 1.0)?;
         Ok(Some(Self {
+            card,
             lit: Instant::now(),
             skipped,
         }))
     }
 
-    /// Holds the name for the rest of its time, then fades it out.
+    /// Holds the card for the rest of its time, then fades it out.
     pub fn close(mut self, stage: &mut Stage<'_>) -> Result<Ending, AppError> {
         let left_s = (HOLD_S - self.lit.elapsed().as_secs_f32()).max(0.0);
-        stage.play(left_s + FADE_OUT_S, &mut self.skipped, |t| {
-            1.0 - ease((t - left_s) / FADE_OUT_S)
+        let length_s = left_s + FADE_OUT_S;
+        stage.play(&mut self.card, length_s, &mut self.skipped, |t| {
+            (ARRIVAL_S, 1.0 - ease((t - left_s) / FADE_OUT_S))
         })
     }
 }
 
 impl Stage<'_> {
     /// Draws frames for `length_s`, or until a key or button is pressed.
+    /// `moment` gives the card's own time and its opacity.
     fn play(
         &mut self,
+        card: &mut TitleCard,
         length_s: f32,
         skipped: &mut bool,
-        opacity: impl Fn(f32) -> f32,
+        moment: impl Fn(f32) -> (f32, f32),
     ) -> Result<Ending, AppError> {
         let mut pacer = Pacer::default();
         let started = Instant::now();
@@ -107,24 +113,20 @@ impl Stage<'_> {
                     _ => {}
                 }
             }
-            self.draw(opacity(started.elapsed().as_secs_f32()))?;
+            let (time_s, opacity) = moment(started.elapsed().as_secs_f32());
+            self.draw(card, time_s, opacity)?;
         }
         Ok(Ending::Done)
     }
 
-    fn draw(&mut self, opacity: f32) -> Result<(), AppError> {
+    fn draw(&mut self, card: &mut TitleCard, time_s: f32, opacity: f32) -> Result<(), AppError> {
         let (width, height) = self.window.drawable_size();
+        self.renderer.gl().bind_render_target(None);
         self.renderer
-            .render_title_card(width, height, NAME, opacity)?;
+            .render_title_card(width, height, card, time_s, opacity)?;
         self.window.swap();
         Ok(())
     }
-}
-
-/// 0 to 1 with a soft start and end; outside that range it stays put.
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
@@ -155,14 +157,5 @@ mod tests {
         for opts in others {
             assert!(!wanted(&opts), "{opts:?}");
         }
-    }
-
-    #[test]
-    fn the_fade_is_black_at_one_end_and_full_at_the_other() {
-        assert_eq!(ease(-1.0), 0.0);
-        assert_eq!(ease(0.0), 0.0);
-        assert_eq!(ease(1.0), 1.0);
-        assert_eq!(ease(2.0), 1.0);
-        assert!(ease(0.3) < ease(0.6));
     }
 }
