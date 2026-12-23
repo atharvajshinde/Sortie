@@ -147,6 +147,7 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
         Page::HangarParts,
         Page::LogEntry(0),
         Page::Music,
+        Page::SkyEffects,
         Page::ControlsOther,
         Page::CalibrationAxis(0),
         Page::Credits,
@@ -358,6 +359,15 @@ fn settings_change_both_ways_and_restore() {
         f.settings.canopy_glass,
         crate::settings::CanopyGlass::Strong
     );
+    menu.show(Page::SkyEffects);
+    go_to(&mut menu, &mut f, "Lightning and thunder");
+    press(&mut menu, &mut f, Keycode::Return);
+    let off = f.settings.sky_effects;
+    assert!(!off.lightning && off.rain && off.contrails);
+    go_to(&mut menu, &mut f, "Restore defaults");
+    press(&mut menu, &mut f, Keycode::Return);
+    assert!(f.settings.sky_effects.lightning);
+    menu.show(Page::Graphics);
     go_to(&mut menu, &mut f, "Frame rate limit");
     press(&mut menu, &mut f, Keycode::Left);
     assert_eq!(f.settings.fps_limit, Some(240));

@@ -1012,3 +1012,26 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
   9 km in a storm (estimated). It thickens near the ceiling, so slopes fade into the cloud on every tier.
 - **D-487: Billows churn on High** by moving the noise that carves them, faster in worse weather (estimated). The map only
   drifts, so hiding is the same for everyone online.
+
+## Finishing touches of the sky (sky plan S6, 2026-12-23)
+
+- **D-500: Every effect has its own switch** (`sortie_core::sky_effects`): Settings, Graphics, Sky effects, and `--sky-effects` in
+  the game and in `sky-views`, which also takes `--at X,Z`. All six are on by default. `--altitude` starts free flight higher up.
+- **D-501: Lightning is a fixed function of the cloud layout and the clouds' clock** (`sortie_core::storms`). Nothing is sent over the
+  network, and a film shows the same flashes again. A cell flashes about once in 17 s, 30% of them to the ground (estimated).
+- **D-502: Flashes are kept mild for eyes that flicker troubles.** One discharge has at most three strokes, at least 0.16 s apart, and
+  the land brightens only a little. Several storms can still flash together, so the menu names the switch as the way out.
+- **D-503: Lamps in clouds are shared** (`CloudLight`, `cloud_light.frag`): up to four places with radius and colour light the low
+  clouds on every tier. Lightning uses them; the light of an afterburner on cloud is meant to use them too.
+- **D-504: Thunder arrives at 329 m/s, from up to 15 km.** Within about 5 km it cracks, beyond that it only rumbles. It is worked out
+  from the same flashes each frame, so no list of pending sounds can go wrong.
+- **D-505: Contrails follow the Schmidt-Appleman criterion** (`sortie_sim::contrail`) instead of the 7,000 m rule. They last up to 150 s
+  in moist air and seconds in dry air. How moist the air is follows from the day's cirrus (estimated). They are ribbons in the draw
+  call that smoke already uses, and drift with the simulation's wind. The puffs at the wingtips above 4.5 g stay.
+- **D-506: Rain dims but never hides.** The computer's pilots do not know about rain, so it takes away far less sight than in nature.
+  Distant rain is three curtains a cell in one draw; around the camera the shared haze thickens instead.
+- **D-507: Drops on the canopy are computed in the final pass** and work with the canopy glass switched off. Potato has none, because it
+  has no offscreen picture to bend.
+- **D-508: Shafts are the difference from evenly lit haze**, marched at half size on High only. On average they change nothing, so the
+  shared air model stays right. Their strength is exaggerated (set by eye): in clean desert air true ones would hardly show.
+- **D-509: No new skies per theatre yet.** Sierra and Vale are the only maps. New theatres come with M8 and bring their sky with them.

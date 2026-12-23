@@ -169,8 +169,10 @@ void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
 #ifdef CANOPY
     float outside = step(COCKPIT_DEPTH, depth_at(uv));
+    vec3 water = vec3(0.0);
     if (outside > 0.0) {
-        vec2 bent = clamp(uv + canopy_shift(v_ndc) * 0.5 * u_uv_scale, vec2(0.0), u_uv_scale);
+        water = canopy_drops(v_ndc);
+        vec2 bent = clamp(uv + (canopy_shift(v_ndc) + water.xy) * 0.5 * u_uv_scale, vec2(0.0), u_uv_scale);
         // What the cockpit hides cannot be seen beside it, and anti-aliasing
         // must not mix its edge in, so there the world is left as it is.
         vec2 o = 1.6 * u_texel;
@@ -201,6 +203,7 @@ void main() {
         c = grade(c);
     }
 #ifdef CANOPY
+    c = on_drops(c, water);
     c = sun_glare(c, v_ndc, outside);
 #endif
     frag_color = vec4(c, 1.0);

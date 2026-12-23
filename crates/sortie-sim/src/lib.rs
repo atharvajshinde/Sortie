@@ -24,6 +24,7 @@ pub mod atmosphere;
 pub mod bombs;
 pub mod clouds;
 pub mod combat;
+pub mod contrail;
 pub mod damage;
 pub mod fbw;
 pub mod flight_test;

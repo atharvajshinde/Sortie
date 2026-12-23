@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 
 use sdl2::keyboard::Keycode;
 use sortie_audio::{AudioEngine, MusicPlayer};
+use sortie_core::sky_effects::{SkyEffect, SkyEffects};
 use sortie_core::sky_state::Weather;
 use sortie_input::{InputConfig, InputSnapshot};
 use sortie_render::QualityTier;
@@ -63,6 +64,7 @@ pub enum Page {
     LogEntry(usize),
     Settings,
     Graphics,
+    SkyEffects,
     Sound,
     Music,
     Controls,
@@ -182,6 +184,7 @@ enum Field {
     Resolution,
     MotionBlur,
     CanopyGlass,
+    SkyEffect(SkyEffect),
     Fullscreen,
     Vsync,
     FpsLimit,
@@ -220,6 +223,7 @@ enum Field {
     ShowBody,
     DefaultPilot,
     DefaultGraphics,
+    DefaultSkyEffects,
     DefaultSound,
     DefaultInterface,
 }
@@ -747,8 +751,12 @@ impl Menu {
     fn adjust(&mut self, act: &Act, step: i16, d: &mut MenuData<'_>) {
         let one_shot = matches!(
             act,
-            Act::Set(Field::DefaultGraphics | Field::DefaultSound | Field::DefaultInterface)
-                | Act::Calibrate(_, Calibrate::Default)
+            Act::Set(
+                Field::DefaultGraphics
+                    | Field::DefaultSkyEffects
+                    | Field::DefaultSound
+                    | Field::DefaultInterface
+            ) | Act::Calibrate(_, Calibrate::Default)
                 | Act::Music(
                     MusicRow::PlayPause
                         | MusicRow::Next
@@ -1056,6 +1064,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             let next = (i.unwrap_or(0) as i16 + step).rem_euclid(n);
             s.canopy_glass = CanopyGlass::ALL[next as usize];
         }
+        Field::SkyEffect(e) => s.sky_effects.set(e, !s.sky_effects.has(e)),
         Field::FpsLimit => {
             // No limit, then the list. A limit typed into the file counts as
             // the next one up.
@@ -1081,6 +1090,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
         Field::DefaultGraphics => s.reset_graphics(),
+        Field::DefaultSkyEffects => s.sky_effects = SkyEffects::default(),
         Field::DefaultSound => {
             s.master_percent = d.master_percent;
             s.engine_percent = d.engine_percent;

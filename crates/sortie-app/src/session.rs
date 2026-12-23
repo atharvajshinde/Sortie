@@ -55,6 +55,7 @@ use crate::pilot::body::Body;
 use crate::pilot::scan::{self, Own};
 use crate::range::{Range, cover_at};
 use crate::steering::Steering;
+use crate::thunder::Thunder;
 
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
@@ -82,6 +83,9 @@ pub struct FlightSession {
     pub show_help: bool,
     /// Visual smoke/contrail/fire/explosion particle trails.
     pub effects: CombatEffects,
+    thunder: Thunder,
+    /// Nearness of the thunder that arrived in the latest render frame.
+    thunder_now: Option<f32>,
     /// Most recent seeker audio tone (for audio engine).
     pub seeker_tone: SeekerTone,
     /// Accumulated player combat events from the latest render frame.
@@ -205,6 +209,8 @@ impl FlightSession {
             // Hidden at start: a small hint in the corner says H shows it.
             show_help: false,
             effects: CombatEffects::new(),
+            thunder: Thunder::default(),
+            thunder_now: None,
             seeker_tone: SeekerTone::Silent,
             frame_events: CombatTickEvents::default(),
             mission: None,
@@ -702,6 +708,7 @@ impl FlightSession {
                 PilotControls::default()
             },
             head_yaw_rad: self.camera.head.yaw_rad(),
+            thunder: self.thunder_now,
         }
     }
 
@@ -936,6 +943,19 @@ impl FlightSession {
             self.blend(),
             clamped_dt as f32,
         );
+        self.effects.update_contrails(
+            &self.world,
+            &ground,
+            self.day.cirrus,
+            self.blend(),
+            clamped_dt as f32,
+        );
+        let sky = &self.world.clouds;
+        let drift = DVec3::new(sky.drift_m().x, 0.0, sky.drift_m().y);
+        let ears = self.world.player().state.render_pos_m() - drift;
+        self.thunder_now = sky
+            .storms()
+            .and_then(|s| self.thunder.listen(s, sky.time_s(), ears));
         for ac in &self.world.aircraft {
             let st = &ac.state;
             self.wheels.entry(ac.id).or_default().step(
@@ -1135,6 +1155,7 @@ impl FlightSession {
         let drifted_s = drift_m.length() / self.day.wind.speed_mps.max(0.1);
         let clouds = CloudWeather {
             drift_m,
+            time_s: self.world.clouds.time_s(),
             ..CloudWeather::new(&self.day, drifted_s)
         };
 

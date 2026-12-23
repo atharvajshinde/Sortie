@@ -4,7 +4,7 @@ The plan for the best sky Sortie can draw within its hardware rules: OpenGL 3.1 
 targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets the limits, `docs/art-bible.md`
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
-Status on 2026-12-23: S0, S1 and S2 are built. S3 and S4 are built on `sky-high-clouds`, S5 mostly: the light of an
+Status on 2026-12-23: S0, S1 and S2 are built. S6 is built on `sky-finishing`. S3 and S4 are built on `sky-high-clouds`, S5 mostly: the light of an
 afterburner on nearby cloud and a flown night landing are missing. High meets its time limits on the
 RTX 4050 (`docs/perf-log.md`). Golden images, llvmpipe and integrated GPU times for S3 to S5 are still to be done.
 
@@ -179,6 +179,9 @@ again and land at night on every tier. The cockpit is readable without washing o
   replacing the fixed 7,000 m rule. Lightning inside storm clouds, with delayed thunder.
 - Rain shafts under storms, and drops streaming over the canopy.
 - One authored sky per theatre as each theatre arrives in M8.
+
+Built on 2026-12-23 but for the skies of theatres that do not exist yet (D-500 to D-509). Still to be done:
+llvmpipe and integrated GPU times, and golden images.
 
 *Accept:* each effect can be switched off separately, has its own timing, and survives the question "would
 anyone miss it?". Any that does not is removed.

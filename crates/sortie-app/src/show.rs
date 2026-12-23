@@ -532,6 +532,7 @@ impl Show {
             }
         }
         EffectScene {
+            ribbons: Vec::new(),
             tracers: Vec::new(),
             particles,
         }

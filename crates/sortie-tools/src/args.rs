@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::Weather;
 use sortie_gl::ApiRequest;
 use sortie_render::QualityTier;
@@ -65,6 +66,9 @@ pub struct SkyViewsArgs {
     pub skies: Vec<String>,
     /// Altitudes in metres instead of those of the sheet.
     pub heights_m: Vec<f64>,
+    /// Place to stand at, metres in x and z, instead of the usual one.
+    pub at_m: Option<[f64; 2]>,
+    pub effects: SkyEffects,
 }
 
 /// `golden` options.
@@ -177,7 +181,7 @@ Usage:
                                                    drift from the full one
   sortie-tools sky-views [RENDER OPTIONS] [--tier potato|medium|high] [--only <VIEW>]...
                              [--cover <CIRRUS,MIDDLE>] [--weather <NAME>]... [--height <M>]...
-                             [--sky <NAME>]...
+                             [--sky <NAME>]... [--at <X,Z>] [--sky-effects <all|none|LIST>]
                                                    Contact sheet of the sky. Rows: sun at 60, 30,
                                                    10, 2, -4 and -12 degrees. Columns: 0.5, 3, 9.5
                                                    and 15 km, each towards, across and away from it.
@@ -338,6 +342,8 @@ where
             let mut weathers = Vec::new();
             let mut heights_m = Vec::new();
             let mut skies = Vec::new();
+            let mut at_m = None;
+            let mut effects = SkyEffects::default();
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -345,6 +351,17 @@ where
                         let v = it.next().ok_or("--tier needs a value")?;
                         tier = QualityTier::from_name(&v)
                             .ok_or_else(|| format!("unknown --tier value `{v}`"))?;
+                    }
+                    "--at" if !lapse => {
+                        let v = it.next().ok_or("--at needs a value")?;
+                        let place = v.split_once(',').and_then(|(x, z)| {
+                            Some([x.parse::<f64>().ok()?, z.parse::<f64>().ok()?])
+                        });
+                        at_m = Some(place.ok_or_else(|| format!("--at expects X,Z, got `{v}`"))?);
+                    }
+                    "--sky-effects" => {
+                        let v = it.next().ok_or("--sky-effects needs a value")?;
+                        effects = SkyEffects::parse(&v)?;
                     }
                     "--only" if !lapse => only.push(it.next().ok_or("--only needs a value")?),
                     "--weather" if !lapse => {
@@ -383,6 +400,8 @@ where
                 weathers,
                 skies,
                 heights_m,
+                at_m,
+                effects,
             };
             Ok(if lapse {
                 Command::SkyLapse(args)

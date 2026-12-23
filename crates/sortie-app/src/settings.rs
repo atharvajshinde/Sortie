@@ -7,6 +7,7 @@ use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
 use sortie_render::hud::HudUnits;
 
+use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::{DEFAULT_SKY, Weather};
 use sortie_sim::wind::WindLevel;
 
@@ -305,6 +306,7 @@ pub struct Settings {
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
     pub canopy_glass: CanopyGlass,
+    pub sky_effects: SkyEffects,
     /// Most frames per second; `None` for no limit.
     pub fps_limit: Option<u16>,
     pub fullscreen: bool,
@@ -341,6 +343,7 @@ impl Default for Settings {
             resolution_percent: None,
             motion_blur: MotionBlur::default(),
             canopy_glass: CanopyGlass::default(),
+            sky_effects: SkyEffects::default(),
             fps_limit: None,
             fullscreen: false,
             vsync: true,
@@ -415,6 +418,7 @@ impl Settings {
         self.resolution_percent = d.resolution_percent;
         self.motion_blur = d.motion_blur;
         self.canopy_glass = d.canopy_glass;
+        self.sky_effects = d.sky_effects;
         self.fps_limit = d.fps_limit;
         self.fullscreen = d.fullscreen;
         self.vsync = d.vsync;

@@ -27,3 +27,13 @@ the wavelength law. The red and blue ozone values are **estimates** scaled from 
 - Exposure follows a fixed curve of sun height (`ADAPTATION`). Bright sky near the sun is rolled off below white.
 - The ground is flat for 85 km around the camera and curves only beyond that.
 - Haze is assumed to absorb 10% of what it removes from a ray (estimate).
+
+## Contrails, glory and thunder (S6)
+
+- Contrails: U. Schumann, "On conditions for contrail formation from aircraft exhausts", Meteorologische Zeitschrift 5 (1996),
+  4-23. Exhaust and air mix along a straight line of vapour pressure over temperature. A contrail forms if that line crosses
+  saturation over water, and lasts if the air is saturated over ice. An efficiency of 0.25 is an **estimate** for a fighter's engine.
+- Vapour pressures over water and ice: Magnus formula with the coefficients of Sonntag (1990).
+- Glory: rings lie where the square of the Bessel function J2 has its maxima, at 3.05, 6.71 and 9.97 divided by the droplet's
+  circumference in wavelengths. Sortie takes droplets of 7 micrometres. Strength and width of the rings are **estimates**.
+- Lightning rates, colours and the share that strikes the ground are **estimates**; see `sortie_core::storms`.

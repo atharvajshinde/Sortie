@@ -187,7 +187,7 @@ pub fn synth_gun_hit() -> SoundBuffer {
 }
 
 /// One-shot sound of `seconds` from time and white noise.
-fn struck(seed: u64, seconds: f32, at: impl Fn(f32, f32) -> f32) -> SoundBuffer {
+fn struck(seed: u64, seconds: f32, mut at: impl FnMut(f32, f32) -> f32) -> SoundBuffer {
     let n = (SAMPLE_RATE as f32 * seconds) as usize;
     let mut rng = SplitMix64::new(seed);
     let samples: Vec<f32> = (0..n)
@@ -201,6 +201,35 @@ fn struck(seed: u64, seconds: f32, at: impl Fn(f32, f32) -> f32) -> SoundBuffer 
         samples: Arc::from(samples),
         looping: false,
     }
+}
+
+/// Thunder close by: a tearing crack, then the roll of the longer parts of
+/// the bolt (4.5 s).
+pub fn synth_thunder_near() -> SoundBuffer {
+    let (mut low, mut deep) = (0.0_f32, 0.0_f32);
+    struck(0x7A11_0001, 4.5, move |t, white| {
+        low += (white - low) * 0.16;
+        deep += (low - deep) * 0.018;
+        let tear = (-t * 7.0).exp() * (0.6 + 0.4 * (TAU * 31.0 * t).sin());
+        let roll = (t * 9.0).min(1.0) * (-t * 0.95).exp() * swell(t);
+        0.75 * low * tear + 5.5 * deep * roll
+    })
+}
+
+/// Thunder from afar: only the low rumble is left, in slow swells (7 s).
+pub fn synth_thunder_far() -> SoundBuffer {
+    let (mut low, mut deep) = (0.0_f32, 0.0_f32);
+    struck(0x7A11_0002, 7.0, move |t, white| {
+        low += (white - low) * 0.030;
+        deep += (low - deep) * 0.015;
+        let shape = (t * 1.4).min(1.0) * (1.0 - t / 7.0).max(0.0).powf(1.4);
+        9.0 * deep * shape * swell(t)
+    })
+}
+
+/// How the roll of thunder comes and goes.
+fn swell(t: f32) -> f32 {
+    0.62 + 0.24 * (TAU * 0.9 * t + 0.8).sin() + 0.14 * (TAU * 2.3 * t).sin()
 }
 
 /// Synthesises a one-shot explosion boom & shockwave rumble (1.8 s).
@@ -283,6 +312,8 @@ mod tests {
             ("muffled launch", muffled(&synth_missile_launch(), 700.0)),
             ("gun hit", synth_gun_hit()),
             ("warning", synth_warning_beep()),
+            ("near thunder", synth_thunder_near()),
+            ("far thunder", synth_thunder_far()),
         ];
         for (name, buf) in sounds {
             assert!(!buf.samples.is_empty(), "{name} should have samples");

@@ -11,7 +11,9 @@ pub mod logging;
 pub mod night;
 pub mod paths;
 pub mod rng;
+pub mod sky_effects;
 pub mod sky_state;
+pub mod storms;
 pub mod sun;
 
 pub use frame_stats::FrameTimeHistory;

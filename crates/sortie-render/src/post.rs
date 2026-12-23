@@ -332,6 +332,11 @@ impl PostPass {
         Ok((w, h))
     }
 
+    /// The offscreen target of the frame begun last, if it has one.
+    pub fn target(&self) -> Option<&RenderTarget> {
+        self.target.as_ref().filter(|_| self.active.is_some())
+    }
+
     /// Ends the 3D part of the frame: writes the offscreen image to the
     /// caller's framebuffer at full size. Does nothing when `begin` drew
     /// straight to the output. `blur` is the frame's motion and how much of

@@ -8,6 +8,7 @@ use sortie_sim::aircraft::AircraftState;
 use sortie_sim::combat::{CombatTickEvents, CombatWorld, ExplosionKind};
 use sortie_sim::frames;
 
+use crate::contrails::{Contrails, Source};
 use crate::drawn::Blend;
 
 /// One persistent world-space smoke / vapor / fire puff.
@@ -28,6 +29,7 @@ struct SmokePuff {
 #[derive(Debug)]
 pub struct CombatEffects {
     puffs: Vec<SmokePuff>,
+    contrails: Contrails,
     emit_accum_s: f32,
     /// Time since wrecks on the ground last smoked.
     wreck_accum_s: f32,
@@ -54,6 +56,8 @@ struct Burst {
 const DUST: [u8; 3] = [168, 150, 124];
 const SPRAY: [u8; 3] = [226, 234, 238];
 const SOOT: [u8; 3] = [40, 38, 38];
+/// Where the exhaust leaves a jet, metres behind its middle.
+const NOZZLE_BEHIND_M: f32 = 7.0;
 /// Wrecks farther than this do not smoke, metres.
 const WRECK_SMOKE_M: f64 = 15_000.0;
 
@@ -68,6 +72,7 @@ impl CombatEffects {
     pub fn new() -> Self {
         Self {
             puffs: Vec::with_capacity(512),
+            contrails: Contrails::default(),
             emit_accum_s: 0.0,
             wreck_accum_s: 0.0,
             firing: Vec::new(),
@@ -78,8 +83,35 @@ impl CombatEffects {
     /// Clears all lingering trails (e.g. on mission restart).
     pub fn clear(&mut self) {
         self.puffs.clear();
+        self.contrails.clear();
         self.firing.clear();
         self.emit_accum_s = 0.0;
+    }
+
+    /// Moves the contrails on with the wind, and lets every jet leave one
+    /// where the air allows it. `cirrus` is the share of the sky under ice
+    /// clouds, which shows how moist the upper air is.
+    pub fn update_contrails(
+        &mut self,
+        world: &CombatWorld,
+        ground_height_m: &impl Fn(f64, f64) -> f64,
+        cirrus: f64,
+        blend: Blend,
+        dt_s: f32,
+    ) {
+        let sources = world.aircraft.iter().map(|ac| {
+            let drawn = blend.aircraft(ac);
+            let tail = frames::sim_quat_to_render_gltf(drawn.att) * (Vec3::NEG_Z * NOZZLE_BEHIND_M);
+            Source {
+                id: ac.id,
+                nozzle_m: drawn.render_pos_m() + tail.as_dvec3(),
+                drift_mps: frames::ned_to_render_vec(
+                    world.known_wind(drawn.pos_ned_m, ground_height_m),
+                ),
+                running: ac.is_alive() && ac.state.engine.running,
+            }
+        });
+        self.contrails.update(sources, cirrus, dt_s.clamp(0.0, 0.1));
     }
 
     /// Advances existing puffs and emits fresh ones from `world` and what
@@ -150,7 +182,7 @@ impl CombatEffects {
         }
         self.emit_accum_s = 0.0;
 
-        // 1. Aircraft damage smoke, engine fire, high-G wingtip vapor and high-altitude contrails.
+        // 1. Aircraft damage smoke, engine fire, and high-G wingtip vapor.
         for ac in &world.aircraft {
             let drawn = blend.aircraft(ac);
             let pos_r = drawn.render_pos_m();
@@ -198,8 +230,8 @@ impl CombatEffects {
                     additive: true,
                 });
             }
-            // High-altitude contrails (> 7,000 m) or high-G wingtip vapor (> 4.5 G).
-            if ac.is_alive() && (ac.state.altitude_m() > 7_000.0 || ac.state.nz_g.abs() > 4.5) {
+            // High-G wingtip vapor (> 4.5 G).
+            if ac.is_alive() && ac.state.nz_g.abs() > 4.5 {
                 for side in [-1.0_f32, 1.0_f32] {
                     let tip = pos_r + (rot * Vec3::new(4.7 * side, 0.0, -1.6)).as_dvec3();
                     self.push_puff(SmokePuff {
@@ -208,11 +240,7 @@ impl CombatEffects {
                         radius_m: 0.85,
                         grow_rate_mps: 1.5,
                         age_s: 0.0,
-                        lifetime_s: if ac.state.altitude_m() > 7_000.0 {
-                            4.5
-                        } else {
-                            0.85
-                        },
+                        lifetime_s: 0.85,
                         base_rgb: [236, 240, 246],
                         base_alpha: 115,
                         additive: false,
@@ -542,7 +570,7 @@ impl CombatEffects {
             });
         }
 
-        // 5. Persistent smoke / contrail / fire puffs (lowest priority if Potato cap trims).
+        // 5. Persistent smoke / vapor / fire puffs (lowest priority if Potato cap trims).
         for pf in &self.puffs {
             let rel = (pf.pos_render_m - camera_pos_m).as_vec3();
             let life_frac = (pf.age_s / pf.lifetime_s.max(0.01)).clamp(0.0, 1.0);
@@ -559,7 +587,11 @@ impl CombatEffects {
             });
         }
 
-        EffectScene { tracers, particles }
+        EffectScene {
+            tracers,
+            particles,
+            ribbons: self.contrails.ribbons(camera_pos_m),
+        }
     }
 }
 

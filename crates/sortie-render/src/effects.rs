@@ -51,6 +51,20 @@ pub struct BillboardParticle {
     pub additive: bool,
 }
 
+/// Piece of a flat band that faces the camera: a contrail between two of its
+/// points, or a stroke of lightning.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ribbon {
+    /// Its two ends, relative to the camera, metres.
+    pub ends_rel_m: [Vec3; 2],
+    /// From the middle to the edge at each end, metres.
+    pub sides_m: [Vec3; 2],
+    /// Colour at each end. That of a contrail is multiplied by the light on it.
+    pub colors: [Rgba8; 2],
+    /// Glows by itself.
+    pub additive: bool,
+}
+
 /// Per-frame 3D effects payload attached to [`crate::scene::Scene`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EffectScene {
@@ -58,12 +72,20 @@ pub struct EffectScene {
     pub tracers: Vec<TracerStreak>,
     /// Billboards (smoke, contrails, flares, fire, explosions).
     pub particles: Vec<BillboardParticle>,
+    /// Contrails and lightning, the most important first.
+    pub ribbons: Vec<Ribbon>,
+}
+
+impl Ribbon {
+    fn middle_rel_m(&self) -> Vec3 {
+        0.5 * (self.ends_rel_m[0] + self.ends_rel_m[1])
+    }
 }
 
 impl EffectScene {
     /// True when there are no effects to render this frame.
     pub fn is_empty(&self) -> bool {
-        self.tracers.is_empty() && self.particles.is_empty()
+        self.tracers.is_empty() && self.particles.is_empty() && self.ribbons.is_empty()
     }
 }
 
@@ -73,6 +95,10 @@ pub struct EffectLight<'a> {
     pub seen: &'a dyn Fn(Vec3) -> f32,
     /// Colour of the light on smoke, 1 by day; fire and tracers have their own.
     pub smoke_tint: [f32; 3],
+    /// Colour of a contrail in the light high up, as displayed.
+    pub contrail_tint: [f32; 3],
+    /// Share of light that the air lets through from a place.
+    pub air: &'a dyn Fn(Vec3) -> f32,
 }
 
 impl std::fmt::Debug for EffectLight<'_> {
@@ -101,6 +127,15 @@ pub fn max_tracers_for_tier(tier: QualityTier) -> usize {
     }
 }
 
+/// Most pieces of ribbon per frame by quality tier.
+pub fn max_ribbons_for_tier(tier: QualityTier) -> usize {
+    match tier {
+        QualityTier::Potato => 400,
+        QualityTier::Medium => 900,
+        QualityTier::High => 1_800,
+    }
+}
+
 /// GPU pass drawing all batched 3D effects in up to 2 draw calls.
 #[derive(Debug)]
 pub struct EffectsPass {
@@ -110,6 +145,7 @@ pub struct EffectsPass {
     vao: VertexArray,
     alpha_verts: Vec<u8>,
     additive_verts: Vec<u8>,
+    /// Distance ahead, and which particle or, after those, ribbon it is.
     sorted_alpha: Vec<(f32, usize)>,
 }
 
@@ -209,13 +245,39 @@ impl EffectsPass {
                 self.sorted_alpha.push((depth, idx));
             }
         }
+        let particles = effects.particles.len();
+        let ribbons = effects.ribbons.iter().take(max_ribbons_for_tier(tier));
+        for (idx, r) in ribbons.enumerate() {
+            let [a, b] = r.ends_rel_m.map(|p| p.dot(cam_fwd));
+            // The GPU clips what is partly behind the camera.
+            if a.max(b) < 0.25 {
+                continue;
+            }
+            if r.additive {
+                let shows = seen(r.middle_rel_m()) * (light.air)(r.middle_rel_m());
+                push_ribbon(
+                    &mut self.additive_verts,
+                    r,
+                    r.colors.map(|c| fade(c, shows)),
+                );
+            } else {
+                self.sorted_alpha.push((0.5 * (a + b), particles + idx));
+            }
+        }
         self.sorted_alpha
             .sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         for &(_, idx) in &self.sorted_alpha {
-            let mut p = veiled(&effects.particles[idx], seen);
-            for (c, tint) in p.color.0.iter_mut().zip(light.smoke_tint) {
-                *c = (f32::from(*c) * tint).round() as u8;
+            if let Some(i) = idx.checked_sub(particles) {
+                let r = &effects.ribbons[i];
+                let shows = seen(r.middle_rel_m()) * (light.air)(r.middle_rel_m());
+                let lit = r
+                    .colors
+                    .map(|c| fade(tinted(c, light.contrail_tint), shows));
+                push_ribbon(&mut self.alpha_verts, r, lit);
+                continue;
             }
+            let mut p = veiled(&effects.particles[idx], seen);
+            p.color = tinted(p.color, light.smoke_tint);
             push_billboard(&mut self.alpha_verts, &p, cam_right, cam_up);
         }
 
@@ -256,6 +318,13 @@ fn fade(color: Rgba8, seen: f32) -> Rgba8 {
     Rgba8([r, g, b, (f32::from(a) * seen).round() as u8])
 }
 
+fn tinted(mut color: Rgba8, tint: [f32; 3]) -> Rgba8 {
+    for (c, t) in color.0.iter_mut().zip(tint) {
+        *c = (f32::from(*c) * t).round() as u8;
+    }
+    color
+}
+
 fn veiled(p: &BillboardParticle, seen: &dyn Fn(Vec3) -> f32) -> BillboardParticle {
     BillboardParticle {
         color: fade(p.color, seen(p.pos_rel_m)),
@@ -284,6 +353,21 @@ fn push_billboard(buf: &mut Vec<u8>, p: &BillboardParticle, cam_right: Vec3, cam
     push_vertex(buf, p0, [-1.0, -1.0], c);
     push_vertex(buf, p2, [1.0, 1.0], c);
     push_vertex(buf, p3, [-1.0, 1.0], c);
+}
+
+/// Soft towards both edges, even along the middle.
+fn push_ribbon(buf: &mut Vec<u8>, r: &Ribbon, colors: [Rgba8; 2]) {
+    for (end, side) in [
+        (0, -1.0),
+        (0, 1.0),
+        (1, 1.0),
+        (0, -1.0),
+        (1, 1.0),
+        (1, -1.0),
+    ] {
+        let at = r.ends_rel_m[end] + r.sides_m[end] * side;
+        push_vertex(buf, at, [side, 0.0], colors[end]);
+    }
 }
 
 fn push_tracer(buf: &mut Vec<u8>, tr: &TracerStreak) {
@@ -325,12 +409,13 @@ mod tests {
 
     #[test]
     fn potato_caps_stay_well_within_budget() {
-        // Max Potato effects: (500 alpha + 500 add + 180 tracers) * 2 tris = 2,360 tris, 2 draw calls.
+        // (500 alpha + 500 add + 180 tracers + 400 ribbons) * 2 tris = 3,160 tris, 2 draw calls.
         let max_tris = (max_particles_for_tier(QualityTier::Potato) * 2
-            + max_tracers_for_tier(QualityTier::Potato))
+            + max_tracers_for_tier(QualityTier::Potato)
+            + max_ribbons_for_tier(QualityTier::Potato))
             * 2;
         assert!(
-            max_tris < 3_000,
+            max_tris < 3_500,
             "unexpectedly heavy Potato effect cap: {max_tris}"
         );
     }

@@ -1,5 +1,6 @@
 //! Command-line options.
 
+use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::Weather;
 use std::path::PathBuf;
 
@@ -46,6 +47,8 @@ pub struct Options {
     pub sky: Option<String>,
     /// Low clouds to fly under instead of the mission's.
     pub weather: Option<Weather>,
+    /// Height at which free flight begins, metres, instead of the map's own.
+    pub altitude_m: Option<f64>,
     /// How many times faster than real time the sun moves.
     pub sun_rate: f64,
     /// Initial camera view (`cockpit|chase|flyby|padlock|free`).
@@ -83,6 +86,8 @@ pub struct Options {
     pub motion_blur: Option<MotionBlur>,
     /// Bending and glare of the canopy; `None` follows the settings.
     pub canopy_glass: Option<CanopyGlass>,
+    /// Finishing touches of the sky to draw instead of the saved ones.
+    pub sky_effects: Option<SkyEffects>,
     /// Frame rate limit in place of the saved setting.
     pub fps_limit: Option<u16>,
 }
@@ -109,6 +114,7 @@ impl Default for Options {
             sun: None,
             sky: None,
             weather: None,
+            altitude_m: None,
             sun_rate: 1.0,
             camera: None,
             open_screen: None,
@@ -127,6 +133,7 @@ impl Default for Options {
             render_scale: None,
             motion_blur: None,
             canopy_glass: None,
+            sky_effects: None,
             fps_limit: None,
         }
     }
@@ -181,6 +188,7 @@ Options:
   --sun <AZIMUTH,ELEVATION>    Sun position in degrees (default: the scene's own)
   --sky <NAME>                 Day and time: dawn, morning, noon, golden_hour, dusk, moonlight, starlight (default: the mission's own)
   --weather <NAME>             Low clouds: clear, scattered, broken, overcast, storm (default: the mission's own)
+  --altitude <M>               Height at which free flight begins, 1000 to 15000 m (default: the map's own)
   --sun-rate <X>               Speed of the sun, 0 to 1000 times real time (default: 1)
   --camera <MODE>              Initial view: cockpit, chase, flyby, padlock, free
   --open-menu                  Open the main menu on launch
@@ -205,6 +213,7 @@ Options:
   --render-scale <0.4-1|auto>  3D resolution scale (default: the saved setting; 1 with --frames)
   --motion-blur <off|light|full>  Motion blur on Medium and High (default: the saved setting; off with --frames)
   --canopy-glass <off|natural|strong>  Bending and glare of the canopy (default: the saved setting)
+  --sky-effects <all|none|LIST>  Any of shafts,glory,contrails,lightning,rain,drops (default: the saved setting)
   --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   -h, --help                   Show this help
@@ -317,6 +326,9 @@ where
                     }
                 });
             }
+            "--sky-effects" => {
+                opts.sky_effects = Some(SkyEffects::parse(&value("--sky-effects")?)?);
+            }
             "--motion-blur" => {
                 opts.motion_blur = Some(match value("--motion-blur")?.as_str() {
                     "off" => MotionBlur::Off,
@@ -368,6 +380,13 @@ where
                 let v = value("--weather")?;
                 let w = Weather::named(&v).ok_or_else(|| format!("no weather `{v}`"))?;
                 opts.weather = Some(w);
+            }
+            "--altitude" => {
+                let v = value("--altitude")?;
+                let height = v.parse().ok().filter(|h| (1e3..=15e3).contains(h));
+                opts.altitude_m = Some(
+                    height.ok_or_else(|| format!("--altitude expects 1000 to 15000, got `{v}`"))?,
+                );
             }
             "--aim" => {
                 let v = value("--aim")?;
@@ -483,6 +502,12 @@ mod tests {
         let o = run(&["--canopy-glass", "strong"]).expect("valid");
         assert_eq!(o.canopy_glass, Some(CanopyGlass::Strong));
         assert!(run(&["--canopy-glass", "thick"]).is_err());
+        let o = run(&["--sky-effects", "rain,drops"]).expect("valid");
+        assert!(o.sky_effects.is_some_and(|e| e.rain && e.drops && !e.glory));
+        assert!(run(&["--sky-effects", "snow"]).is_err());
+        let o = run(&["--altitude", "10000"]).expect("valid");
+        assert_eq!(o.altitude_m, Some(10_000.0));
+        assert!(run(&["--altitude", "10"]).is_err());
         let o = run(&["--render-scale", "0.4"]).expect("valid");
         assert_eq!(o.render_scale, Some(Some(0.4)));
     }

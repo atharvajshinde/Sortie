@@ -2,19 +2,22 @@
 
 use glam::Vec3;
 use sortie_assets::{AircraftExternalBundle, ModelAsset};
+use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
 
 use crate::aircraft::{AircraftGpu, AircraftPass};
 use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
-use crate::clouds::in_murk;
+use crate::cloud_light::CloudLight;
+use crate::clouds::{CloudFrame, in_murk};
 use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::color::Rgba8;
 use crate::effects::{EffectLight, EffectsPass};
 use crate::font::Face;
 use crate::hud;
 use crate::jet_lights::JetLightPass;
+use crate::lightning::Lightning;
 use crate::lit::{LitPass, view_projection};
 use crate::mesh::{GpuMesh, MeshData};
 use crate::night::NightPass;
@@ -111,6 +114,7 @@ pub struct Renderer {
     dazzle: DazzlePass,
     /// Strength of the canopy's bending and glare; 0 leaves the glass out.
     canopy_glass: f32,
+    sky_effects: SkyEffects,
     /// Frame time dynamic resolution aims for, in milliseconds.
     target_frame_ms: f32,
     aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
@@ -170,6 +174,7 @@ impl Renderer {
             canopy: CanopyTracker::default(),
             dazzle,
             canopy_glass: 0.0,
+            sky_effects: SkyEffects::default(),
             target_frame_ms: crate::post::TARGET_FRAME_MS,
             aircraft_shadow: None,
             profiler,
@@ -361,10 +366,16 @@ impl Renderer {
         self.prepare_post()
     }
 
+    /// Chooses the finishing touches of the sky. Which of them a tier can
+    /// draw is another matter.
+    pub fn set_sky_effects(&mut self, effects: SkyEffects) -> Result<(), RenderError> {
+        self.sky_effects = effects;
+        self.prepare_post()
+    }
+
     fn prepare_post(&mut self) -> Result<(), RenderError> {
-        Ok(self
-            .post
-            .prepare(&self.gl, self.shutter > 0.0, self.canopy_glass > 0.0)?)
+        let canopy = self.canopy_glass > 0.0 || self.sky_effects.drops;
+        Ok(self.post.prepare(&self.gl, self.shutter > 0.0, canopy)?)
     }
 
     /// Pins the 3D resolution scale. With `None` it adapts on Potato and is
@@ -495,6 +506,45 @@ impl Renderer {
         Ok(lit)
     }
 
+    /// Adds this frame's lightning and the air of a downpour to `scene`.
+    /// Returns what lights and shades single places on the clouds.
+    fn add_sky_effects(&self, scene: &mut Scene) -> CloudLight {
+        let mut light = CloudLight::default();
+        if !self.sky_effects.contrails {
+            scene.effects.ribbons.clear();
+        }
+        let Some(clouds) = self.clouds.as_ref().filter(|_| scene.show_terrain) else {
+            return light;
+        };
+        if self.sky_effects.glory && self.tier != QualityTier::Potato {
+            light.add_glory(scene);
+        }
+        if self.sky_effects.lightning {
+            let now = Lightning::at(
+                clouds.storms(),
+                scene.clouds.time_s,
+                scene.clouds.drift_m,
+                scene.camera_pos_m,
+                clouds.plain_m(),
+            );
+            for (sky, flash) in scene.palette.light.sky_ambient.iter_mut().zip(now.on_land) {
+                *sky += flash;
+            }
+            light.lamps = now.lamps;
+            // Before the contrails, so that these cannot use up the budget.
+            scene.effects.ribbons.splice(0..0, now.ribbons);
+        }
+        if self.sky_effects.rain {
+            // The air round a camera in the rain is thicker.
+            let rain = clouds.rain(scene) as f32 * crate::rain::EXTINCTION_PER_M;
+            let p = &mut scene.palette;
+            p.light.haze_per_m += rain;
+            let height = scene.view.camera_altitude_m.max(0.0) / p.haze_scale_height_m;
+            p.haze_density_per_m += rain * height.exp();
+        }
+        light
+    }
+
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
@@ -503,7 +553,7 @@ impl Renderer {
             _ => (scene.palette.ground.to_linear(), 0.0),
         };
         let sun_dir = Vec3::from_array(scene.view.sun_dir);
-        let scene = &self.in_its_light(scene, plain_albedo, plain_y_m)?;
+        let mut scene = self.in_its_light(scene, plain_albedo, plain_y_m)?;
 
         self.profiler.begin_gpu_frame();
         let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
@@ -531,8 +581,10 @@ impl Renderer {
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
         {
-            clouds.prepare(&self.gl, scene, self.wait_for_sky)?;
+            clouds.prepare(&self.gl, &scene, self.wait_for_sky)?;
         }
+        let cloud_light = self.add_sky_effects(&mut scene);
+        let scene = &scene;
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
         let here = SkyPalette {
@@ -636,7 +688,15 @@ impl Renderer {
         if scene.show_terrain
             && let Some(clouds) = &mut self.clouds
         {
-            clouds.draw(&self.gl, scene, view_proj, (rw, rh))?;
+            let frame = CloudFrame {
+                scene,
+                view_proj,
+                size: (rw, rh),
+                light: &cloud_light,
+                effects: self.sky_effects,
+                opaque: self.post.target(),
+            };
+            clouds.draw(&self.gl, &frame)?;
         }
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sight = |rel: Vec3| clouds.map_or(1.0, |c| c.sight(scene, rel));
@@ -661,10 +721,10 @@ impl Renderer {
                 &self.sky_cube,
             )?;
         }
+        let haze = scene.palette.haze_density_per_m
+            * (-scene.view.camera_altitude_m.max(0.0) / scene.palette.haze_scale_height_m).exp();
+        let air = |rel: Vec3| (-haze * rel.length()).exp();
         if !scene.aircraft.is_empty() {
-            let haze = scene.palette.haze_density_per_m
-                * (-scene.view.camera_altitude_m.max(0.0) / scene.palette.haze_scale_height_m)
-                    .exp();
             self.jet_lights.draw(
                 &self.gl,
                 &self.fleet,
@@ -672,7 +732,7 @@ impl Renderer {
                 &scene.view.camera,
                 view_proj,
                 scene.time_s,
-                |rel| (-haze * rel.length()).exp() * sight(rel),
+                |rel| air(rel) * sight(rel),
             )?;
         }
         self.effects.draw(
@@ -684,6 +744,8 @@ impl Renderer {
             &EffectLight {
                 seen: &sight,
                 smoke_tint: scene.palette.light.smoke_tint(),
+                contrail_tint: scene.palette.light.cloud_tint(),
+                air: &air,
             },
         )?;
 
@@ -713,13 +775,16 @@ impl Renderer {
             None
         };
         let blur = motion.as_ref().map(|m| (m, self.shutter));
+        let wet = clouds
+            .filter(|_| self.sky_effects.drops)
+            .map_or(0.0, |c| c.wetness(scene));
         let canopy = self.canopy.advance(
             scene,
-            &scene.palette,
             self.hero_cockpit.as_ref().map_or("", |c| c.id.as_str()),
             hud_glass,
             [width, height],
             self.canopy_glass,
+            wet,
         );
         // Potato's picture may be on the screen already.
         let bends = self.tier != QualityTier::Potato;

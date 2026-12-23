@@ -120,12 +120,22 @@ pub fn blit(sheet: &mut RgbaImage, tile: &RgbaImage, x: usize, y: usize) {
 pub fn run(a: &SkyViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
     let mut harness = Harness::new(r.api, r.width, r.height)?;
+    harness.renderer().set_sky_effects(a.effects)?;
     if a.weathers.is_empty() {
         return sheet(a, &mut harness, None);
     }
     a.weathers
         .iter()
         .try_for_each(|w| sheet(a, &mut harness, Some(*w)))
+}
+
+/// The clouds of a day where they lie at its start, with the lightning of
+/// `time_s`.
+fn clouds_of(day: &SkyState, time_s: f32) -> CloudWeather {
+    CloudWeather {
+        time_s: f64::from(time_s),
+        ..CloudWeather::new(day, 0.0)
+    }
 }
 
 fn sheet(
@@ -137,7 +147,7 @@ fn sheet(
     let mut base = TestScene::Terrain.frame(r.time_s, r.width, r.height);
     if let Some(w) = weather {
         let day = SkyState::default().in_weather(w);
-        base.clouds = CloudWeather::new(&day, 0.0);
+        base.clouds = clouds_of(&day, r.time_s);
         base.palette.haze_density_per_m *= day.haze as f32;
     }
     let heights_m: &[f64] = if a.heights_m.is_empty() {
@@ -181,11 +191,14 @@ fn sheet(
                 let mut frame = base.clone();
                 if let Some(day) = &light.day {
                     let day = weather.map_or(*day, |w| day.in_weather(w));
-                    frame.clouds = CloudWeather::new(&day, 0.0);
+                    frame.clouds = clouds_of(&day, r.time_s);
                     frame.palette.haze_density_per_m =
                         SkyPalette::sierra().haze_density_per_m * day.haze as f32;
                 }
                 place(&mut frame, light, height_m, from_sun_deg);
+                if let Some([x, z]) = a.at_m {
+                    (frame.camera_pos_m.x, frame.camera_pos_m.z) = (x, z);
+                }
                 let tile = harness.render_frame(TestScene::Terrain, a.tier, &frame)?;
                 let name = format!("{tier}/{view}.png");
                 capture::write_png(&r.out_dir.join(name), &tile)?;
