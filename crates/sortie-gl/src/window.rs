@@ -57,19 +57,19 @@ struct Attempt {
     forward_compatible: bool,
 }
 
-const DESKTOP_31: Attempt = Attempt {
-    label: "OpenGL 3.1",
+const DESKTOP: Attempt = Attempt {
+    label: "OpenGL 3.3",
     profile: GLProfile::Core,
     major: 3,
-    minor: 1,
+    minor: 3,
     forward_compatible: false,
 };
-/// macOS (and some strict drivers) only expose 3.2+ core, forward-compatible.
-const DESKTOP_32_CORE: Attempt = Attempt {
-    label: "OpenGL 3.2 core (forward-compatible)",
+/// macOS (and some strict drivers) only have forward-compatible contexts.
+const DESKTOP_FORWARD: Attempt = Attempt {
+    label: "OpenGL 3.3 core (forward-compatible)",
     profile: GLProfile::Core,
     major: 3,
-    minor: 2,
+    minor: 3,
     forward_compatible: true,
 };
 const ES_30: Attempt = Attempt {
@@ -82,8 +82,8 @@ const ES_30: Attempt = Attempt {
 
 fn attempts(request: ApiRequest) -> &'static [Attempt] {
     match request {
-        ApiRequest::Auto => &[DESKTOP_31, DESKTOP_32_CORE, ES_30],
-        ApiRequest::Desktop => &[DESKTOP_31, DESKTOP_32_CORE],
+        ApiRequest::Auto => &[DESKTOP, DESKTOP_FORWARD, ES_30],
+        ApiRequest::Desktop => &[DESKTOP, DESKTOP_FORWARD],
         ApiRequest::Es => &[ES_30],
     }
 }
@@ -110,7 +110,7 @@ impl std::fmt::Debug for GlWindow {
 
 impl GlWindow {
     /// Creates the window and context, trying each API in the fallback chain
-    /// until one works and meets Sortie's minimum (GL 3.1 / GLES 3.0).
+    /// until one works and meets Sortie's minimum (GL 3.3 / GLES 3.0).
     pub fn create(video: &VideoSubsystem, config: &WindowConfig) -> Result<Self, WindowError> {
         let mut failures = String::new();
         for attempt in attempts(config.api) {

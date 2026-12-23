@@ -8,7 +8,7 @@
 **A free, open-source modern jet combat simulator for Linux, built to look good on slow computers.**
 
 [![Rust: 2024 edition](https://img.shields.io/badge/Rust-2024%20edition-a3265e?style=flat-square)](Cargo.toml)
-[![Graphics: OpenGL 3.1 or GLES 3.0](https://img.shields.io/badge/graphics-GL%203.1%20%7C%20GLES%203.0-4a5650?style=flat-square)](PLAN.md)
+[![Graphics: OpenGL 3.3 or GLES 3.0](https://img.shields.io/badge/graphics-GL%203.3%20%7C%20GLES%203.0-4a5650?style=flat-square)](PLAN.md)
 [![Flight model: 120 Hz](https://img.shields.io/badge/flight%20model-120%20Hz-4a5650?style=flat-square)](#proof)
 [![Status: early development](https://img.shields.io/badge/status-early%20development-923e00?style=flat-square)](#where-it-stands)
 [![Licence: MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-4a5650?style=flat-square)](#licence)

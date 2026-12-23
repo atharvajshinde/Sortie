@@ -1,6 +1,6 @@
 # SORTIE — Implementation Plan (PLAN.md)
 
-Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat (LAC), a spiritual successor with no compatibility requirement: Rust, OpenGL 3.1/GLES 3.0, built to look good and run at 60 fps on the worst systems, with highly detailed aircraft.
+Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat (LAC), a spiritual successor with no compatibility requirement: Rust, OpenGL 3.3/GLES 3.0, built to look good and run at 60 fps on the worst systems, with highly detailed aircraft.
 
 ---
 
@@ -27,7 +27,7 @@ Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat 
 | Why not C++ | Close second | Slightly more mature game-dev ecosystem, but a vibe-coded C++ codebase accumulates UB, ABI and build-system problems; Rust catches most at compile time. |
 | Why not C#/Java | Rejected | Runtime and GC overhead and a heavier install on the very machines we are targeting; worse for tight real-time loops and tiny binaries on a Pi. |
 | Windowing/input | **SDL2** | Best joystick/HOTAS/gamepad support (essential for flight sims), force feedback, hotplug, Wayland and X11, works everywhere. |
-| Graphics API | **OpenGL (GL 3.1 / GLES 3.0 common subset) via `glow`** | Runs on the widest range of old hardware and drivers: ancient Intel iGPUs, Mesa on Pi 4/5, and software rasterisers. Vulkan and wgpu exclude too many of the machines we care about. A thin renderer abstraction leaves room for a second backend later. |
+| Graphics API | **OpenGL (GL 3.3 / GLES 3.0 common subset) via `glow`** | Runs on the widest range of old hardware and drivers: ancient Intel iGPUs, Mesa on Pi 4/5, and software rasterisers. Vulkan and wgpu exclude too many of the machines we care about. A thin renderer abstraction leaves room for a second backend later. |
 | ECS | `hecs` | Tiny, fast, no scheduling framework to fight. |
 | Math | `glam` (f32 render, f64 sim positions) | SIMD, ubiquitous. |
 | Audio | `kira` | Positional audio, tweening, doppler-friendly, simple. |
@@ -126,7 +126,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 1. **Aerial perspective is the single biggest quality lever.** Per-pixel exponential height fog tinted by sun direction (Rayleigh-ish blue away from the sun, warm Mie glow toward it) computed analytically in the fragment shader. It costs almost nothing, hides draw-distance popping, and makes every scene look expensive.
 2. **Baked lighting wherever possible.** Terrain gets a baked macro colour plus baked directional shading and ambient occlusion into a per-tile texture. Aircraft get baked AO in vertex colours or the albedo. Static objects get baked vertex colours.
 3. **Terrain: geomipmapping with prebuilt index buffers per LOD level**, tile-based, heights baked into static VBOs (no vertex-texture-fetch, which is slow or absent on the worst GPUs), skirts to hide cracks, vertex-morphing attribute to avoid pops. Frustum and distance culling per tile. Texture: one baked macro-colour tile (e.g. 512²) plus one tiling detail texture blended by distance.
-4. **Trees, buildings, props via instancing** (when `ARB_instanced_arrays`/GL 3.1 instancing is available; batched static meshes otherwise). Trees are 3 LODs: low-poly mesh, crossed-quad billboards, and impostor sprites, with a single shared atlas.
+4. **Trees, buildings, props via instancing** (core in GL 3.3 and GLES 3.0, which is why 3.3 is the desktop minimum, D-512). Trees are crossed cards built in the vertex shader from 16 bytes each, in fixed tiles that are culled against the view. Buildings are one static mesh; clutter has its own tiles.
 5. **Sky:** analytic gradient from sun elevation (cheap Preetham/Hosek-style or lookup-table version), a sun disc and glare sprite, and a small baked sky **cubemap (64² per face) used for aircraft ambient and reflections**. This is the current sky; `docs/sky-plan.md` replaces the gradient with a physically based one and adds time of day, more cloud layers, weather and night.
 6. **Clouds** (Potato and Medium; High ray-marches them, D-164) are camera-facing billboard clusters with soft lighting baked from sun direction, sorted back to front on a distance budget, with fade near the camera.
 7. **Water:** a large single mesh around the coast with depth-tint from a baked shoreline distance map, a fresnel blend of sky colour and deep colour, and (Medium+) a scrolling normal map and sparkle.
@@ -142,7 +142,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 Crisp modern aviation realism: natural daylight colour with clean atmospheric depth, warm key light, cool shadows, long visible horizon haze, strong value contrast between tactical-grey/aggressor aircraft and background so jets read at distance, plus crisp contrails and incandescent afterburner plumes. Fixed palette per theatre (Temperate Europe, Desert/Arid, Mountain/Alpine, Maritime/Island, Winter) defined in `terrain.ron` and sky presets: sun colour, sky zenith/horizon colours, fog colour, terrain tints. No flat default skyboxes, no default-grey lighting, no unlit "test-looking" materials in any shipped scene. Every milestone with visuals ends with a **screenshot critique** against `docs/art-bible.md` and iterate.
 
 ### 5.5 Performance engineering
-- Built-in **profiler overlay**: CPU frame, sim, render-build, GL-submit, GPU time (via `GL_TIME_ELAPSED` query where available), draw calls, triangles, texture MB, entity counts.
+- Built-in **profiler overlay**: processor and GPU time (via `GL_TIME_ELAPSED` queries where available) of 21 parts of the frame, frame-time graph, draw calls, triangles, texture MB, entity counts.
 - **Budget asserts in debug builds** that log loudly when a tier's draw-call/triangle budget is exceeded.
 - `sortie-tools bench` runs scripted camera flythroughs per tier and writes results to `docs/perf-log.md`.
 - No per-frame heap allocation in hot paths (arena/scratch buffers reused). Verified with an allocation counter in tests.
@@ -289,7 +289,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 | Risk | Mitigation |
 |------|-----------|
 | Netcode complexity and cheating | Deterministic sim, server-authoritative hits, loss/jitter test harness from the start of M10 |
-| GL 3.1/GLES 3.0 limits constrain visuals | Budgets in §5; benchmarks from M1; every effect has a cheap fallback |
+| GL 3.3/GLES 3.0 limits constrain visuals | Budgets in §5; benchmarks from M1; every effect has a cheap fallback |
 | Detailed aircraft take too long to author | Source verified CC0/CC-BY artist-made `.glb`/`.gltf` models (hero-three first) and run them through an automated headless-Blender + `meshopt` optimisation/LOD/rigging pipeline (`sortie-tools bake` + `validate-model`) |
 | Flight model "feels wrong" despite passing numbers | Numeric gates plus real-pilot-style qualitative test flights logged per aircraft; tune derivatives, not just performance points |
 | Accidentally copying LAC code or assets | Rule in §1; notes in our own words; asset credits audit before release |
@@ -302,4 +302,4 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 1. Which three hero aircraft? → *Pivoted to modern jet era (D-004, D-051): **F-16C Fighting Falcon (Block 50)**, **F-15C Eagle**, and **F/A-18C Hornet**.*
 2. Project licence (default MIT OR Apache-2.0, valid because no LAC code is copied). → *MIT OR Apache-2.0 (D-002).*
 3. Flight-model parameters: derive from published NASA/USAF/aerodynamic data only. → *Confirmed; sources catalogued in `docs/reference-notes/hero-aircraft.md`.*
-4. Minimum supported GL version: desktop GL 3.1 / GLES 3.0 floor verified on hardware and llvmpipe.
+4. Minimum supported GL version: desktop GL 3.3 / GLES 3.0 floor (raised from 3.1 for instancing, D-512) verified on hardware and llvmpipe.

@@ -186,7 +186,7 @@ Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
   --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
-  --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.1, then GLES 3.0)
+  --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.3, then GLES 3.0)
   --size <WxH>                 Window size in pixels (default: 1280x720)
   --fullscreen                 Borderless fullscreen at desktop resolution
   --no-vsync                   Do not wait for vertical sync

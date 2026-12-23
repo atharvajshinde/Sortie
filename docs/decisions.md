@@ -1147,6 +1147,12 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   used to start after them, so older GPU numbers in the log are a little low. Potato's automatic resolution sees them too.
 - **D-511: The cockpit's solid parts are drawn first.** It has its own nearer depth range, but the order does not depend on that:
   the depth test gives the same picture in any order for solid things. Glass stays last.
+- **D-512: The desktop minimum is OpenGL 3.3, from 3.1.** Instanced arrays are core there. The user accepts losing graphics chips from
+  before about 2010; those with OpenGL ES 3.0 still run. Supersedes D-157's batch and D-021's versions.
+- **D-513: The forest stands in fixed tiles of 560 m** (`forest.rs`), 16 bytes a tree instead of 336 to 504, planted two tiles a frame,
+  200 m before they come into range. No worker thread: a tile costs too little to need one. The rebuild of the whole
+  forest every 300 m is gone, and tiles out of view are not drawn. Range and the third card now follow the camera, not the last
+  rebuild, so single trees at the edge of the range differ from before.
 - **D-514: Cloud rays that end behind something solid are not marched.** `cloud_hide.frag` finds the farthest depth in each tile of 8 x 8
   pixels. A ray is left out only if every pixel that could use it is nearer than where any neighbouring ray enters the
   cloud layer. Clouds beyond 22 km are drawn at a capped depth, so nothing beyond 15 km hides a ray. From inside the

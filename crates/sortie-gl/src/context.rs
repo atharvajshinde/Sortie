@@ -41,7 +41,7 @@ impl Gl {
     /// Wraps the SDL2 GL context that is current on this thread.
     ///
     /// Fails with [`GlError::ContextNotCurrent`] if `context` is not current,
-    /// and with [`GlError::UnsupportedVersion`] if it is older than GL 3.1 /
+    /// and with [`GlError::UnsupportedVersion`] if it is older than GL 3.3 /
     /// GLES 3.0.
     pub fn from_sdl(
         video: &sdl2::VideoSubsystem,

@@ -26,7 +26,7 @@ A player on a bad machine (10-year-old Intel iGPU, a Raspberry Pi 5, a Steam Dec
 
 - **Language: Rust (stable, edition 2021 or newer).** No web tech, no Electron, no WASM-first design, no scripting-language engine core.
 - **Window/input/gamepad/joystick/HOTAS: `sdl2`** (bundled feature, so builds work on any distro).
-- **Graphics: raw OpenGL through `glow`**, targeting the common subset of **desktop GL 3.1 and GLES 3.0**. Do **not** use wgpu or Vulkan as the primary path. Reason: the target is the worst hardware, and GL 3.1/GLES 3.0 reaches the most of it. Shaders are written once in a GLSL ES 3.00 dialect and given a version header at load time.
+- **Graphics: raw OpenGL through `glow`**, targeting the common subset of **desktop GL 3.3 and GLES 3.0**. Do **not** use wgpu or Vulkan as the primary path. Reason: the target is the worst hardware, and GL 3.3/GLES 3.0 reaches nearly all of it (D-512). Shaders are written once in a GLSL ES 3.00 dialect and given a version header at load time.
 - **Math: `glam`. ECS: `hecs`. Audio: `kira`. Model import: `gltf` crate. Mesh LOD generation: `meshopt`. Data files: `ron`/`toml` via `serde`. Mission scripting: Lua via `mlua` (vendored Lua 5.4).**
 - **Native model format is glTF 2.0 (`.glb`)**, with strict naming conventions for animated nodes (`PLAN.md §6`).
 - **Licence:** `MIT OR Apache-2.0` by default (the user may change it). Because nothing is copied from LAC, no copyleft code is inherited. Do not add GPL/AGPL dependencies. Third-party crate licences are tracked with `cargo-deny`.
@@ -57,7 +57,7 @@ I do not care how many tokens this takes. I care that the result is **beautiful,
 ## 6. Hard don'ts
 
 - Don't add dependencies casually. Every new crate gets a one-line justification in `docs/decisions.md`. No heavy engine frameworks (no Bevy).
-- Don't write GPU code that needs more than GL 3.1/GLES 3.0 in the default path. Optional higher-tier features must be feature-detected and fall back cleanly.
+- Don't write GPU code that needs more than GL 3.3/GLES 3.0 in the default path. Optional higher-tier features must be feature-detected and fall back cleanly.
 - Don't scatter `unsafe`. GL calls go through one thin, audited module.
 - Don't download or embed copyrighted models, textures or sounds.
 - Don't tune visuals on the dev GPU alone. The software-renderer run and the Potato profile are the reference.

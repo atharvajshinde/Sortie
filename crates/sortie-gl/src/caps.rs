@@ -79,7 +79,7 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// True when the context meets Sortie's minimum (GL 3.1 / GLES 3.0).
+    /// True when the context meets Sortie's minimum (GL 3.3 / GLES 3.0).
     pub fn meets_minimum(&self) -> bool {
         meets_minimum(self.api, self.major, self.minor)
     }
@@ -118,7 +118,7 @@ impl fmt::Display for Capabilities {
 /// Minimum-version rule shared by [`Capabilities::meets_minimum`] and tests.
 pub(crate) fn meets_minimum(api: Api, major: u32, minor: u32) -> bool {
     match api {
-        Api::Desktop => (major, minor) >= (3, 1),
+        Api::Desktop => (major, minor) >= (3, 3),
         Api::Es => (major, minor) >= (3, 0),
     }
 }
@@ -147,8 +147,8 @@ mod tests {
 
     #[test]
     fn minimum_versions() {
-        assert!(!meets_minimum(Api::Desktop, 3, 0));
-        assert!(meets_minimum(Api::Desktop, 3, 1));
+        assert!(!meets_minimum(Api::Desktop, 3, 2));
+        assert!(meets_minimum(Api::Desktop, 3, 3));
         assert!(meets_minimum(Api::Desktop, 4, 6));
         assert!(!meets_minimum(Api::Es, 2, 0));
         assert!(meets_minimum(Api::Es, 3, 0));

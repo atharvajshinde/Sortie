@@ -22,6 +22,8 @@ pub enum AttribKind {
     /// Unsigned 16-bit integers converted to float without normalising
     /// (`0.0..=65535.0`, exact), e.g. quantised heights.
     U16,
+    /// Signed 16-bit integers normalised to `-1.0..=1.0`, e.g. directions.
+    I16Norm,
 }
 
 impl AttribKind {
@@ -29,7 +31,7 @@ impl AttribKind {
         match self {
             Self::F32 => 4,
             Self::U8Norm | Self::I8Norm | Self::U8 => 1,
-            Self::U16 => 2,
+            Self::U16 | Self::I16Norm => 2,
         }
     }
 
@@ -40,6 +42,7 @@ impl AttribKind {
             Self::I8Norm => (glow::BYTE, true),
             Self::U8 => (glow::UNSIGNED_BYTE, false),
             Self::U16 => (glow::UNSIGNED_SHORT, false),
+            Self::I16Norm => (glow::SHORT, true),
         }
     }
 }
@@ -180,6 +183,26 @@ impl Gl {
         Ok(vao)
     }
 
+    /// Creates a vertex array that reads one `stride` of `instances` for each
+    /// copy drawn by [`Gl::draw_triangle_instances`]. The vertices of a copy
+    /// come from `gl_VertexID`.
+    pub fn create_instance_array(
+        &self,
+        instances: &Buffer,
+        stride: usize,
+        attributes: &[VertexAttribute],
+    ) -> Result<VertexArray, GlError> {
+        let vao = self.create_vertex_array(instances, None, stride, attributes)?;
+        self.bind_vertex_array_raw(Some(vao.raw));
+        for a in attributes {
+            // SAFETY: (current) (owned) the VAO is live and bound. Divisors
+            // are core in GL 3.3 and GLES 3.0, the least `meets_minimum`
+            // lets through.
+            unsafe { self.raw().vertex_attrib_divisor(a.location, 1) };
+        }
+        Ok(vao)
+    }
+
     /// Re-points one attribute of `vertex_array` at `buffer`, starting
     /// `base_offset` bytes in, with the given stride. Used to draw many
     /// blocks of one large vertex buffer with a shared index buffer, which
@@ -260,6 +283,32 @@ impl Gl {
         // *values*, never host memory.
         unsafe { self.raw().draw_arrays(glow::TRIANGLES, first_gl, count_gl) };
         self.add_stats(1, (vertex_count / 3) as u64);
+        Ok(())
+    }
+
+    /// Draws `instances` copies of `vertex_count` vertices as triangle lists,
+    /// with an array from [`Gl::create_instance_array`].
+    ///
+    /// The program must already be bound ([`crate::Program::bind`]).
+    pub fn draw_triangle_instances(
+        &self,
+        vertex_array: &VertexArray,
+        vertex_count: usize,
+        instances: usize,
+    ) -> Result<(), GlError> {
+        if vertex_count == 0 || instances == 0 {
+            return Ok(());
+        }
+        let count_gl = to_gl_i32("vertex count", vertex_count)?;
+        let instances_gl = to_gl_i32("instance count", instances)?;
+        self.bind_vertex_array_raw(Some(vertex_array.raw));
+        // SAFETY: (current) (owned) as in `draw_triangles`; instances past
+        // the end of the buffer read undefined values, never host memory.
+        unsafe {
+            self.raw()
+                .draw_arrays_instanced(glow::TRIANGLES, 0, count_gl, instances_gl)
+        };
+        self.add_stats(1, (vertex_count / 3 * instances) as u64);
         Ok(())
     }
 

@@ -5,7 +5,7 @@
 pub enum GlError {
     /// The running context is older than the minimum Sortie supports.
     #[error(
-        "unsupported GL version {found}; Sortie needs desktop OpenGL 3.1 or OpenGL ES 3.0 or newer"
+        "unsupported GL version {found}; Sortie needs desktop OpenGL 3.3 or OpenGL ES 3.0 or newer"
     )]
     UnsupportedVersion {
         /// The `GL_VERSION` string reported by the driver.

@@ -1,21 +1,14 @@
-//! Static scenery: conifers where the land-use map says forest, and the
-//! airbase buildings beside the first airfield's apron with their ground
-//! shadows.
-//!
-//! `sortie-gl` targets GL 3.1, which has no vertex attribute divisor, so
-//! instead of instancing the trees are batched: every tree in range is
-//! written into one vertex buffer around a batch origin, rebuilt only when
-//! the camera has moved [`TREE_REBUILD_M`] from it. Trees are two crossed
-//! alpha-tested cards (three within [`TREE_NEAR_M`] on Medium and High);
-//! beyond the tier's range the forest is the terrain's macro texture.
+//! Static scenery: the airbase buildings beside the first airfield's apron
+//! with their ground shadows, trees where the land-use map says forest
+//! (`forest`), and small things on open ground (`clutter`).
 
 mod clutter;
+mod forest;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3};
 use sortie_gl::{
-    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl,
-    GlError, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
-    VertexAttribute, Wrap,
+    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Gl, GlError,
+    Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
 };
 use sortie_terrain::Terrain;
 use sortie_terrain::heightfield::Heightfield;
@@ -42,68 +35,6 @@ const ATTR_UV: u32 = 3;
 /// Bytes per vertex: position (3 x f32), normal (4 x i8), colour (4 x u8),
 /// uv (2 x f32).
 const STRIDE: usize = 28;
-
-/// Camera travel that triggers a tree rebuild, in metres.
-pub const TREE_REBUILD_M: f64 = 300.0;
-/// Trees closer than this get a third card (Medium and High).
-pub const TREE_NEAR_M: f64 = 350.0;
-/// Spacing of the jittered grid trees are placed on, in metres.
-const TREE_SPACING_M: f64 = 14.0;
-/// Side of the coarse blocks used to skip treeless ground quickly.
-const BLOCK_M: f64 = 280.0;
-/// Steepest ground that holds trees (rise over run).
-const MAX_TREE_SLOPE: f64 = 0.9;
-/// Tree atlas: two silhouettes side by side, each this wide and twice as tall.
-const TREE_TILE: u32 = 64;
-
-/// Tree range and cap for a tier.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TreeBudget {
-    /// Farthest tree from the batch origin, in metres.
-    pub range_m: f64,
-    /// Most trees in one batch (nearest kept).
-    pub max_trees: usize,
-    /// Whether near trees get a third card.
-    pub near_cards: bool,
-}
-
-impl TreeBudget {
-    /// Budget for `tier`: Potato keeps trees to about 10k triangles.
-    pub fn for_tier(tier: QualityTier) -> Self {
-        match tier {
-            QualityTier::Potato => Self {
-                range_m: 1500.0,
-                max_trees: 2500,
-                near_cards: false,
-            },
-            QualityTier::Medium => Self {
-                range_m: 2500.0,
-                max_trees: 9000,
-                near_cards: true,
-            },
-            QualityTier::High => Self {
-                range_m: 3500.0,
-                max_trees: 22_000,
-                near_cards: true,
-            },
-        }
-    }
-}
-
-/// One placed tree.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Tree {
-    /// Foot of the trunk in world metres.
-    pub base_m: DVec3,
-    /// Height in metres.
-    pub height_m: f32,
-    /// Rotation about the vertical, radians.
-    pub yaw: f32,
-    /// Atlas silhouette, 0 or 1.
-    pub variant: u8,
-    /// Brightness tint, around 1.
-    pub tint: f32,
-}
 
 /// Small deterministic hash generator (SplitMix64) seeded per grid point.
 struct Rng(u64);
@@ -288,137 +219,6 @@ impl TreeGround {
     }
 }
 
-/// Trees within `budget.range_m` of `center` (nearest `max_trees` kept),
-/// placed on a jittered grid that does not depend on the camera, so the
-/// same tree stands in the same place in every batch.
-pub fn place_trees(ground: &TreeGround, center: DVec3, budget: &TreeBudget) -> Vec<Tree> {
-    let r = budget.range_m;
-    let mut out: Vec<(f64, Tree)> = Vec::new();
-    let b0 = ((center.x - r) / BLOCK_M).floor() as i64;
-    let b1 = ((center.x + r) / BLOCK_M).ceil() as i64;
-    let c0 = ((center.z - r) / BLOCK_M).floor() as i64;
-    let c1 = ((center.z + r) / BLOCK_M).ceil() as i64;
-    let per_block = (BLOCK_M / TREE_SPACING_M).round() as i64;
-    for bz in c0..c1 {
-        for bx in b0..b1 {
-            let (x0, z0) = (bx as f64 * BLOCK_M, bz as f64 * BLOCK_M);
-            // Nearest point of the block to the centre.
-            let nx = center.x.clamp(x0, x0 + BLOCK_M);
-            let nz = center.z.clamp(z0, z0 + BLOCK_M);
-            if (nx - center.x).hypot(nz - center.z) > r {
-                continue;
-            }
-            // Skip blocks with no woodland at their centre or corners.
-            let probes = [
-                (0.5, 0.5),
-                (0.05, 0.05),
-                (0.95, 0.05),
-                (0.05, 0.95),
-                (0.95, 0.95),
-            ];
-            if !probes
-                .iter()
-                .any(|&(u, v)| ground.wooded(x0 + u * BLOCK_M, z0 + v * BLOCK_M))
-            {
-                continue;
-            }
-            for k in 0..per_block {
-                for i in 0..per_block {
-                    let gx = bx * per_block + i;
-                    let gz = bz * per_block + k;
-                    let mut rng = Rng::new(0x7ee5, gx, gz);
-                    // Open stands: not every grid point holds a tree.
-                    if rng.next() > 0.7 {
-                        continue;
-                    }
-                    let x = (gx as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
-                    let z = (gz as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
-                    let d = (x - center.x).hypot(z - center.z);
-                    if d > r || !ground.contains(x, z) || !ground.wooded(x, z) {
-                        continue;
-                    }
-                    let h = ground.height_at(x, z);
-                    let sx = ground.height_at(x + 6.0, z) - ground.height_at(x - 6.0, z);
-                    let sz = ground.height_at(x, z + 6.0) - ground.height_at(x, z - 6.0);
-                    if (sx.hypot(sz) / 12.0) > MAX_TREE_SLOPE {
-                        continue;
-                    }
-                    let height_m =
-                        (11.0 + 17.0 * rng.next() * rng.next() + 4.0 * rng.next()) as f32;
-                    out.push((
-                        d,
-                        Tree {
-                            base_m: DVec3::new(x, h - 0.3, z),
-                            height_m,
-                            yaw: (rng.next() * std::f64::consts::PI) as f32,
-                            variant: u8::from(rng.next() > 0.5),
-                            tint: (0.82 + 0.3 * rng.next()) as f32,
-                        },
-                    ));
-                }
-            }
-        }
-    }
-    if out.len() > budget.max_trees {
-        out.select_nth_unstable_by(budget.max_trees, |a, b| a.0.total_cmp(&b.0));
-        out.truncate(budget.max_trees);
-    }
-    out.into_iter().map(|(_, t)| t).collect()
-}
-
-/// Tree atlas (sRGB RGBA, `2 * tile` wide, `2 * tile` tall): two conifer
-/// silhouettes with whorled, ragged crowns, darker inside, a short trunk.
-pub fn tree_atlas(tile: u32) -> Vec<u8> {
-    let (w, h) = (tile * 2, tile * 2);
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    for v in 0..2u32 {
-        let whorls = if v == 0 { 9.0 } else { 7.0 };
-        let crown_base = if v == 0 { 0.10 } else { 0.16 };
-        let mut rng = Rng::new(0x7ee5_a71a, i64::from(v), 0);
-        let jag: Vec<f64> = (0..64).map(|_| rng.next()).collect();
-        for j in 0..h {
-            // Row 0 is the bottom of the tree (t = 0 at the uv origin).
-            let y = (f64::from(j) + 0.5) / f64::from(h);
-            for i in 0..tile {
-                let x = (f64::from(i) + 0.5) / f64::from(tile) - 0.5;
-                let mut a = 0.0;
-                let mut shade = 0.0;
-                let mut rgb = [0.0; 3];
-                if y > crown_base {
-                    let t = (y - crown_base) / (1.0 - crown_base);
-                    let whorl = (t * whorls).fract();
-                    let k = ((t * 63.0) as usize).min(63);
-                    let half =
-                        0.46 * (1.0 - t).powf(0.95) * (0.62 + 0.38 * whorl) * (0.85 + 0.3 * jag[k]);
-                    if x.abs() < half {
-                        let inner = 1.0 - x.abs() / half.max(1e-6);
-                        // Gaps between branches let light through.
-                        let hole = ((x * 97.0 + y * 61.0 + f64::from(v) * 13.0).sin() * 0.5 + 0.5)
-                            > 0.86
-                            && inner < 0.6;
-                        if !hole {
-                            a = 1.0;
-                            shade = 0.72 + 0.28 * whorl - 0.18 * inner;
-                            rgb = [0.25, 0.33, 0.22];
-                        }
-                    }
-                }
-                if a == 0.0 && y < crown_base + 0.12 && x.abs() < 0.035 {
-                    a = 1.0;
-                    shade = 0.8;
-                    rgb = [0.33, 0.25, 0.19];
-                }
-                let o = ((j * w + v * tile + i) * 4) as usize;
-                for c in 0..3 {
-                    out[o + c] = ((rgb[c] * shade).clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
-                out[o + 3] = (a * 255.0) as u8;
-            }
-        }
-    }
-    out
-}
-
 /// Surface treatments the scenery shader draws from metre coordinates, sent
 /// in the spare byte of the normal. The numbers must match `scenery.frag`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,37 +396,6 @@ fn convex_hull(points: &[DVec2]) -> Vec<DVec2> {
     lower
 }
 
-/// Writes tree cards around `origin` (batch space = world minus origin).
-fn tree_mesh(trees: &[Tree], origin: DVec3, budget: &TreeBudget) -> Vec<u8> {
-    let mut mesh = Mesh::new();
-    for t in trees {
-        let base = (t.base_m - origin).as_vec3();
-        let near = budget.near_cards && (t.base_m - origin).length() < TREE_NEAR_M;
-        let cards = if near { 3 } else { 2 };
-        let half_w = t.height_m * 0.34;
-        let u0 = f32::from(t.variant) * 0.5;
-        let tint = (186.0 * t.tint).clamp(0.0, 255.0) as u8;
-        let color = [tint, tint, tint, 255];
-        for c in 0..cards {
-            let a = t.yaw + std::f32::consts::PI * c as f32 / cards as f32;
-            let dir = Vec3::new(a.cos(), 0.0, a.sin());
-            let n = Vec3::new(-dir.z, 0.35, dir.x).normalize();
-            let (l, r) = (base - dir * half_w, base + dir * half_w);
-            let up = Vec3::Y * t.height_m;
-            let quad = [
-                (l, Vec2::new(u0, 0.0)),
-                (r, Vec2::new(u0 + 0.5, 0.0)),
-                (r + up, Vec2::new(u0 + 0.5, 1.0)),
-                (l + up, Vec2::new(u0, 1.0)),
-            ];
-            for k in [0, 1, 2, 0, 2, 3] {
-                mesh.vertex(quad[k].0, n, color, quad[k].1);
-            }
-        }
-    }
-    mesh.bytes
-}
-
 /// One vertex buffer with its draw count and batch origin.
 #[derive(Debug)]
 struct Batch {
@@ -692,16 +461,12 @@ impl Batch {
 #[derive(Debug)]
 pub struct SceneryLayer {
     ground: TreeGround,
-    budget: TreeBudget,
     ground_linear: [f32; 3],
     program: Program,
     atmo: AtmosphereUniforms,
     u_view_proj: Uniform,
     u_origin_rel_m: Uniform,
-    u_trees: Uniform,
     u_mode: Uniform,
-    atlas: Texture2d,
-    trees: Batch,
     buildings: Batch,
     shadows: Batch,
     footprints: Vec<Footprint>,
@@ -712,8 +477,7 @@ pub struct SceneryLayer {
     range: Vec<RangeProp>,
     silhouettes: Vec<[DVec2; 3]>,
     shadow_sun: Option<[f32; 3]>,
-    tree_center: Option<DVec3>,
-    tree_count: usize,
+    forest: forest::Forest,
     clutter: clutter::ClutterLayer,
 }
 
@@ -731,16 +495,6 @@ impl SceneryLayer {
                 (ATTR_UV, "a_uv"),
             ],
             fragment_output: "frag_color",
-        })?;
-        let atlas_bytes = tree_atlas(TREE_TILE);
-        let atlas = gl.create_texture_2d(&TextureDesc {
-            width: TREE_TILE * 2,
-            height: TREE_TILE * 2,
-            format: TextureFormat::Srgba8,
-            filter: Filter::Trilinear,
-            wrap: Wrap::Clamp,
-            anisotropy: 1.0,
-            data: Some(&atlas_bytes),
         })?;
         let mut buildings = Batch::new(gl)?;
         let mut footprints = Vec::new();
@@ -766,16 +520,12 @@ impl SceneryLayer {
         shadows.origin = buildings.origin;
         Ok(Self {
             ground: TreeGround::new(terrain),
-            budget: TreeBudget::for_tier(tier),
             ground_linear: Srgb8::new(dp[0], dp[1], dp[2]).to_linear(),
             atmo: AtmosphereUniforms::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
-            u_trees: program.uniform("u_trees"),
             u_mode: program.uniform("u_mode"),
             program,
-            atlas,
-            trees: Batch::new(gl)?,
             buildings,
             shadows,
             base_mesh,
@@ -784,32 +534,16 @@ impl SceneryLayer {
             footprints,
             silhouettes,
             shadow_sun: None,
-            tree_center: None,
-            tree_count: 0,
+            forest: forest::Forest::new(gl, tier)?,
             clutter: clutter::ClutterLayer::new(gl, terrain, tier)?,
         })
     }
 
-    /// Trees in the current batch.
-    pub fn tree_count(&self) -> usize {
-        self.tree_count
-    }
-
-    /// Rebuilds the tree batch when the camera has moved far enough and the
-    /// building shadows when the sun has moved.
+    /// Plants what comes into range, and moves the building shadows when the
+    /// sun has moved.
     pub fn prepare(&mut self, scene: &Scene) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
-        let moved = self.tree_center.is_none_or(|c| {
-            (DVec2::new(c.x, c.z) - DVec2::new(cam.x, cam.z)).length() > TREE_REBUILD_M
-        });
-        if moved {
-            let trees = place_trees(&self.ground, cam, &self.budget);
-            let origin = DVec3::new(cam.x, self.ground.base_level_m, cam.z);
-            let bytes = tree_mesh(&trees, origin, &self.budget);
-            self.trees.set(&bytes, origin)?;
-            self.tree_center = Some(cam);
-            self.tree_count = trees.len();
-        }
+        self.forest.prepare(&self.ground, cam)?;
         self.clutter.prepare(&self.ground, cam)?;
         if scene.ordnance.range != self.range {
             self.range.clone_from(&scene.ordnance.range);
@@ -835,11 +569,17 @@ impl SceneryLayer {
         Ok(())
     }
 
-    /// Draws building shadows, buildings and trees. Call after the terrain.
+    /// Draws clutter, building shadows, buildings and trees. Call after the
+    /// terrain.
     pub fn draw(&self, gl: &Gl, scene: &Scene, view_proj: Mat4) -> Result<(), GlError> {
         self.clutter
             .draw(gl, scene, view_proj, self.ground_linear)?;
-        if self.trees.count == 0 && self.buildings.count == 0 {
+        self.draw_buildings(gl, scene, view_proj)?;
+        self.forest.draw(gl, scene, view_proj, self.ground_linear)
+    }
+
+    fn draw_buildings(&self, gl: &Gl, scene: &Scene, view_proj: Mat4) -> Result<(), GlError> {
+        if self.buildings.count == 0 {
             return Ok(());
         }
         let p = &self.program;
@@ -848,8 +588,6 @@ impl SceneryLayer {
             .apply(p, &scene.view, &scene.palette, self.ground_linear);
         p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
         gl.set_cull(CullMode::None);
-        self.atlas.bind(0)?;
-        p.set_i32(&self.u_trees, 0);
         let cam = scene.camera_pos_m;
         let rel = |b: &Batch| (b.origin - cam).as_vec3().to_array();
 
@@ -862,16 +600,9 @@ impl SceneryLayer {
         }
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
-        if self.buildings.count > 0 {
-            p.set_f32(&self.u_mode, 0.0);
-            p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
-            gl.draw_triangles(&self.buildings.vao, 0, self.buildings.count)?;
-        }
-        if self.trees.count > 0 {
-            p.set_f32(&self.u_mode, 1.0);
-            p.set_vec3(&self.u_origin_rel_m, rel(&self.trees));
-            gl.draw_triangles(&self.trees.vao, 0, self.trees.count)?;
-        }
+        p.set_f32(&self.u_mode, 0.0);
+        p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
+        gl.draw_triangles(&self.buildings.vao, 0, self.buildings.count)?;
         gl.set_cull(CullMode::Back);
         Ok(())
     }
@@ -880,61 +611,6 @@ impl SceneryLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sierra() -> Terrain {
-        Terrain::load(std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../data/terrain/sierra"
-        )))
-        .expect("sierra terrain")
-    }
-
-    #[test]
-    fn trees_grow_only_on_wooded_gentle_ground_and_respect_the_cap() {
-        let t = sierra();
-        let g = TreeGround::new(&t);
-        // A valley-floor stand of trees found in the land-use map.
-        let center = DVec3::new(-1600.0, 1300.0, -9280.0);
-        let budget = TreeBudget::for_tier(QualityTier::Potato);
-        let trees = place_trees(&g, center, &budget);
-        assert!(!trees.is_empty());
-        assert!(trees.len() <= budget.max_trees);
-        for tr in &trees {
-            assert!(g.wooded(tr.base_m.x, tr.base_m.z));
-            let ground = t.height_at(tr.base_m.x, tr.base_m.z);
-            assert!((tr.base_m.y - ground).abs() < 1.0);
-            assert!((9.0..=33.0).contains(&tr.height_m));
-            let d = (tr.base_m.x - center.x).hypot(tr.base_m.z - center.z);
-            assert!(d <= budget.range_m + 1e-6);
-        }
-        // The same grid point gives the same tree whatever the batch centre.
-        let moved = place_trees(&g, center + DVec3::new(150.0, 0.0, 0.0), &budget);
-        let shared = trees.iter().filter(|a| moved.contains(a)).count();
-        assert!(shared > trees.len() / 3, "{shared} of {}", trees.len());
-    }
-
-    #[test]
-    fn no_trees_on_the_desert_airfield() {
-        let t = sierra();
-        let af = t.desc.airfields.first().expect("airfield");
-        let trees = place_trees(
-            &TreeGround::new(&t),
-            DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
-            &TreeBudget {
-                range_m: 600.0,
-                max_trees: 10_000,
-                near_cards: true,
-            },
-        );
-        assert!(trees.is_empty(), "{} trees on the airfield", trees.len());
-    }
-
-    #[test]
-    fn potato_tree_triangles_fit_the_budget() {
-        let b = TreeBudget::for_tier(QualityTier::Potato);
-        // Two cards of two triangles each.
-        assert!(b.max_trees * 4 <= 10_000);
-    }
 
     #[test]
     fn shadow_hull_contains_footprint_and_falls_away_from_the_sun() {
@@ -976,18 +652,5 @@ mod tests {
             DVec2::new(0.5, 0.5),
         ];
         assert_eq!(convex_hull(&pts).len(), 4);
-    }
-
-    #[test]
-    fn tree_atlas_has_crowns_and_clear_sky() {
-        let a = tree_atlas(32);
-        let w = 64usize;
-        let alpha = |i: usize, j: usize| a[(j * w + i) * 4 + 3];
-        for v in 0..2usize {
-            // Middle of the crown is solid, top corners are clear.
-            assert_eq!(alpha(v * 32 + 16, 24), 255);
-            assert_eq!(alpha(v * 32 + 1, 62), 0);
-            assert_eq!(alpha(v * 32 + 30, 62), 0);
-        }
     }
 }

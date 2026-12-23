@@ -6,7 +6,7 @@
 //!
 //! # Target API
 //!
-//! The default path targets the common subset of **desktop OpenGL 3.1** and
+//! The default path targets the common subset of **desktop OpenGL 3.3** and
 //! **OpenGL ES 3.0**. Shaders are written once in a GLSL ES 3.00 dialect
 //! without a `#version` line; [`shader::ShaderDialect`] prepends the right
 //! header for the running context. Optional higher-tier features (such as GPU
