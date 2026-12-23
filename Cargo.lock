@@ -650,7 +650,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "sortie-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "ron",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-assets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "gltf",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nanomp3",
  "ron",
@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "ron",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-gl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glow",
  "sdl2",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ron",
  "sdl2",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "sortie-core",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "png",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-script"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "mlua",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "ron",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-terrain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "png",
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "sortie-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "glam",
