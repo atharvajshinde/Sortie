@@ -177,6 +177,7 @@ impl Wardrobe {
         let (jet, livery) = &p.dress;
         match p.picture {
             Ok(Some(picture)) => {
+                tracing::info!("livery `{livery}` of {jet}");
                 if let Err(e) = renderer.add_livery(jet, livery, &picture, p.roughness) {
                     tracing::warn!("livery `{livery}` of {jet}: {e}");
                 }
