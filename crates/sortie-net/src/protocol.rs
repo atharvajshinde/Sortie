@@ -13,11 +13,15 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 6;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.
 pub const MAX_CHAT: u8 = 120;
+/// Longest livery id, bytes.
+pub const MAX_LIVERY: u8 = 16;
+/// The livery of every pilot who asks for no other.
+pub const STANDARD: &str = "standard";
 /// Longest folder or file name of a map or sky, bytes.
 const MAX_ID: u8 = 24;
 /// Most human players in one game.
@@ -197,6 +201,62 @@ pub fn clean(text: &str) -> String {
     kept.trim().to_owned()
 }
 
+/// A livery id as it may come from another machine: only the characters that
+/// ids are made of.
+fn livery_id(text: &str) -> String {
+    let plain = |c: &char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
+    text.chars().filter(plain).collect()
+}
+
+/// The liveries in a roster, each written once: with the name in every line a
+/// full roster would not fit into one message.
+struct LiveryTable(Vec<String>);
+
+impl LiveryTable {
+    /// Bits of a place in the table. 0 is the standard paint.
+    const BITS: u32 = 3;
+    /// Most bytes of ids. A livery beyond them is shown as the standard one.
+    const MAX_BYTES: usize = 64;
+
+    fn of(list: &[RosterEntry]) -> Self {
+        let mut ids: Vec<String> = Vec::new();
+        let mut bytes = 0;
+        for id in list.iter().map(|e| &e.livery) {
+            let room = ids.len() + 1 < 1 << Self::BITS && bytes + id.len() < Self::MAX_BYTES;
+            if room && id != STANDARD && !id.is_empty() && !ids.contains(id) {
+                bytes += id.len() + 1;
+                ids.push(id.clone());
+            }
+        }
+        Self(ids)
+    }
+
+    fn write(&self, w: &mut BitWriter) {
+        w.uint(self.0.len() as u64, Self::BITS);
+        for id in &self.0 {
+            w.text(id, MAX_LIVERY);
+        }
+    }
+
+    fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        let n = r.u8(Self::BITS)?;
+        let id = |_| Ok(livery_id(&r.text(MAX_LIVERY)?));
+        (0..n).map(id).collect::<Result<_, _>>().map(Self)
+    }
+
+    fn place(&self, id: &str) -> u64 {
+        let at = self.0.iter().position(|i| i == id);
+        at.map_or(0, |i| i as u64 + 1)
+    }
+
+    fn at(&self, place: u8) -> String {
+        let id = usize::from(place)
+            .checked_sub(1)
+            .and_then(|i| self.0.get(i));
+        id.map_or(STANDARD, String::as_str).to_owned()
+    }
+}
+
 /// What brought an aircraft down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
@@ -221,6 +281,8 @@ pub struct RosterEntry {
     pub aircraft: u16,
     /// Kind of jet, a place in [`crate::fleet::JETS`].
     pub jet: u8,
+    /// Livery id, which this copy of the game may not know.
+    pub livery: String,
     /// Aircraft shot down.
     pub kills: u16,
     /// Aircraft lost.
@@ -300,6 +362,8 @@ pub enum ClientMessage {
     Ready {
         /// Kind of jet, a place in [`crate::fleet::JETS`].
         jet: u8,
+        /// Livery id to show the others.
+        livery: String,
     },
     /// Give up this aircraft and start again.
     Respawn,
@@ -324,11 +388,14 @@ impl ServerMessage {
                 w.uint(0, 4);
                 let n = list.len().min(MAX_ROSTER);
                 w.uint(n as u64, 6);
+                let worn = LiveryTable::of(&list[..n]);
+                worn.write(&mut w);
                 for e in &list[..n] {
                     w.uint(u64::from(e.player), 8);
                     w.text(&e.name, 12);
                     w.flag(e.side == Side::Red);
                     w.uint(u64::from(e.jet), JET_BITS);
+                    w.uint(worn.place(&e.livery), LiveryTable::BITS);
                     for v in [e.aircraft, e.kills, e.deaths] {
                         w.uint(u64::from(v), 16);
                     }
@@ -404,6 +471,7 @@ impl ServerMessage {
                 if n > MAX_ROSTER {
                     return Err(WireError::Invalid("roster length"));
                 }
+                let worn = LiveryTable::read(r)?;
                 let mut list = Vec::with_capacity(n);
                 for _ in 0..n {
                     list.push(RosterEntry {
@@ -411,6 +479,7 @@ impl ServerMessage {
                         name: clean(&r.text(12)?),
                         side: if r.flag()? { Side::Red } else { Side::Blue },
                         jet: r.u8(JET_BITS)?,
+                        livery: worn.at(r.u8(LiveryTable::BITS)?),
                         aircraft: r.u16(16)?,
                         kills: r.u16(16)?,
                         deaths: r.u16(16)?,
@@ -466,9 +535,10 @@ impl ClientMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         match self {
-            Self::Ready { jet } => {
+            Self::Ready { jet, livery } => {
                 w.uint(0, 4);
                 w.uint(u64::from(*jet), JET_BITS);
+                w.text(livery, MAX_LIVERY);
             }
             Self::Respawn => w.uint(1, 4),
             Self::Chat(text) => {
@@ -485,6 +555,7 @@ impl ClientMessage {
         Ok(match r.u8(4)? {
             0 => Self::Ready {
                 jet: r.u8(JET_BITS)?,
+                livery: livery_id(&r.text(MAX_LIVERY)?),
             },
             1 => Self::Respawn,
             2 => Self::Chat(clean(&r.text(MAX_CHAT)?)),

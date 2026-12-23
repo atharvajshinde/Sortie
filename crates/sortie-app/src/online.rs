@@ -590,6 +590,7 @@ mod tests {
     fn entry(player: u8, name: &str, side: Side, kills: u16) -> RosterEntry {
         RosterEntry {
             jet: 0,
+            livery: "standard".to_owned(),
             player,
             name: name.to_owned(),
             side,

@@ -20,7 +20,7 @@ use crate::fleet::Fleet;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
     Cause, ClientMessage, MAX_PLAYERS, MAX_ROSTER, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry,
-    ServerInfo, ServerMessage, Side, clean,
+    STANDARD, ServerInfo, ServerMessage, Side, clean,
 };
 use crate::snapshot::{MissileRecord, OwnerRecord, RemoteRecord, Snapshot};
 use crate::transport::Transport;
@@ -130,6 +130,9 @@ impl Bucket {
     }
 }
 
+/// What AI pilots on the red side wear.
+const AGGRESSOR: &str = "aggressor";
+
 /// One aircraft lost and won at a time, by a person or an AI pilot.
 #[derive(Debug)]
 struct Pilot {
@@ -137,6 +140,7 @@ struct Pilot {
     name: String,
     side: Side,
     jet: u8,
+    livery: String,
     aircraft: Option<u32>,
     kills: u16,
     deaths: u16,
@@ -243,7 +247,12 @@ impl<T: Transport> Server<T> {
             };
             // Pairs, so that both teams fly the same mix.
             let jet = i / 2 % server.fleet.count();
-            server.add_pilot(MAX_PLAYERS as u8 + i, ai_name(i), side, jet);
+            // Dressed as in the missions: friends plain, enemies in camouflage.
+            let livery = match side {
+                Side::Blue => STANDARD,
+                Side::Red => AGGRESSOR,
+            };
+            server.add_pilot(MAX_PLAYERS as u8 + i, ai_name(i), side, jet, livery);
         }
         server
     }
@@ -278,6 +287,7 @@ impl<T: Transport> Server<T> {
                 side: p.side,
                 aircraft: p.aircraft.unwrap_or(0) as u16,
                 jet: p.jet,
+                livery: p.livery.clone(),
                 kills: p.kills,
                 deaths: p.deaths,
                 ping_ms: self.clients.get(&p.player).map_or(0, |c| {
@@ -523,7 +533,7 @@ impl<T: Transport> Server<T> {
         let name = self.free_name(name, player);
         tracing::info!("{name} joined from {from}");
         let side = self.side_for(player);
-        self.add_pilot(player, name, side, 0);
+        self.add_pilot(player, name, side, 0, STANDARD);
         self.welcome(from, client_salt, tag, player);
     }
 
@@ -639,13 +649,14 @@ impl<T: Transport> Server<T> {
 
     fn message(&mut self, player: u8, m: ClientMessage) {
         match m {
-            ClientMessage::Ready { jet } => {
+            ClientMessage::Ready { jet, livery } => {
                 if let Some(c) = self.clients.get_mut(&player)
                     && !c.ready
                 {
                     c.ready = true;
                     if let Some(p) = self.pilots.get_mut(&player) {
                         p.jet = jet.min(self.fleet.count() - 1);
+                        p.livery = livery;
                     }
                     self.roster_changed = true;
                 }
@@ -690,7 +701,7 @@ impl<T: Transport> Server<T> {
 
     // --- flying ---
 
-    fn add_pilot(&mut self, player: u8, name: String, side: Side, jet: u8) {
+    fn add_pilot(&mut self, player: u8, name: String, side: Side, jet: u8, livery: &str) {
         self.pilots.insert(
             player,
             Pilot {
@@ -698,6 +709,7 @@ impl<T: Transport> Server<T> {
                 name,
                 side,
                 jet,
+                livery: livery.to_owned(),
                 aircraft: None,
                 kills: 0,
                 deaths: 0,

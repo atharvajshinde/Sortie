@@ -22,7 +22,9 @@ use crate::command::{Command, MAX_VIEW_LAG_TICKS, TICKS_PER_PACKET, write_comman
 use crate::fleet::Fleet;
 use crate::interp::Track;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
-use crate::protocol::{ClientMessage, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, ServerMessage};
+use crate::protocol::{
+    ClientMessage, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, STANDARD, ServerMessage,
+};
 use crate::snapshot::{MissileRecord, OwnerRecord, Snapshot};
 use crate::transport::Transport;
 use crate::wire::bits::{BitReader, BitWriter};
@@ -194,6 +196,8 @@ pub struct Client<T> {
     /// The kinds of jet, once everything is loaded.
     fleet: Option<Fleet>,
     roster: Vec<RosterEntry>,
+    /// Livery of the own jet.
+    livery: String,
     /// Tick the next command is for.
     tick: u32,
     started: bool,
@@ -258,6 +262,7 @@ impl<T: Transport> Client<T> {
             map: None,
             fleet: None,
             roster: Vec::new(),
+            livery: STANDARD.to_owned(),
             tick: 0,
             started: false,
             local_ticks: 0,
@@ -364,6 +369,21 @@ impl<T: Transport> Client<T> {
         self.deaf_until = self.local_ticks + round.ceil() as u64 + 12;
     }
 
+    /// Chooses the livery that the others see. Call before [`Client::loaded`].
+    pub fn wear(&mut self, livery: &str) {
+        livery.clone_into(&mut self.livery);
+    }
+
+    /// The other pilots' aircraft by their number in the world that this
+    /// client fills, with the kind of jet and the livery, which may be one
+    /// that this copy does not know.
+    pub fn liveries(&self) -> impl Iterator<Item = (u32, u8, &str)> {
+        self.roster
+            .iter()
+            .filter(|e| e.aircraft != 0 && e.player != self.player)
+            .map(|e| (REMOTE_BASE + u32::from(e.aircraft), e.jet, &*e.livery))
+    }
+
     /// The map is loaded; ask for an aircraft. `world` gets the wind of the
     /// game; its pavements are the caller's to set. Loading may have taken
     /// longer than the time-out, so the silence is counted from `now_s`.
@@ -377,7 +397,9 @@ impl<T: Transport> Client<T> {
         if matches!(self.phase, Phase::Loading(_)) {
             self.phase = Phase::Playing;
             (self.now_s, self.heard_s) = (now_s, now_s);
-            self.channel.send(ClientMessage::Ready { jet }.encode());
+            let livery = self.livery.clone();
+            self.channel
+                .send(ClientMessage::Ready { jet, livery }.encode());
         }
     }
 
