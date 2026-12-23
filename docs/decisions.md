@@ -1266,3 +1266,6 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
 - **D-610: Holding the caution reset lights every lamp.** The real jets have a button of their own for this, but the models
   do not name one.
 - **D-611: `LastFlight::Free` stores a start place instead of `runway: bool`.** Older settings files load and start in the air.
+- **D-612: The open canopy leaves the windscreen glass behind.** The cockpit models have both in one mesh. The renderer cuts it
+  along the lean of the bow when it loads the model (`split_canopy` in `sortie-render/src/cockpit.rs`). The canopy also
+  turned the wrong way, down through the pilot; a test now checks that it rises in all five jets.

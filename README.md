@@ -38,7 +38,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire | Moving exhaust nozzles on the F-15C and F/A-18C |
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
-| **17 missions**: seven training flights and ten fights over two maps, plus free flight | Spoken radio calls |
+| **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Campaign**: the nine fights in a row with five aircraft to lose | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries each for the F-16C, F-15C and F/A-18C, and moving parts | Liveries for the F-22A and F-35A. A download for Linux: you build it yourself for now |

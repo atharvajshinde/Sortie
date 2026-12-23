@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(s.mission_outcome(), MissionOutcome::Won, "{jet}");
         assert!(start_s > 15.0 && taxi_s > 60.0);
 
-        let end = s.world.player().state.clone();
+        let end = s.world.player().state;
         let film = s.take_film().expect("filmed");
         let (_, mut again) = mission_in(jet, "02_cold_start");
         again.show_film(film);

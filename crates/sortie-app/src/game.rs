@@ -1634,7 +1634,7 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
     if due.task != Task::ParkingBrake
         && let Some(k) = key(ButtonAction::AutoStart)
     {
-        lines.push(format!("{k} lets the jet start by itself."));
+        lines.push(format!("{k}: automatic start."));
     }
     UiBanner {
         header: format!(
