@@ -24,7 +24,7 @@
 
 </div>
 
-Fly an F-16C, F-15C or F/A-18C over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
+Fly an F-16C, F-15C, F/A-18C, F-22A or F-35A over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
 pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
 missiles.
 
@@ -35,9 +35,9 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **Three jets**: F-16C, F-15C and F/A-18C, with afterburner, stall protection, moving gear, flaps and airbrakes | Moving exhaust nozzles on the F-15C and F/A-18C |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online |
-| **Combat** against AI in all three jets: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
+| **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire | Moving exhaust nozzles on the F-15C and F/A-18C |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
+| **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **17 missions**: seven training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Campaign**: the nine fights in a row with five jets | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |

@@ -1146,3 +1146,35 @@ Plan: `docs/airframe-flex-plan.md`. All sizes, pitches and loudnesses are estima
 - **D-498: The studio has a logo**, an A with a dot in place of its crossbar over the name in Archivo, drawn by
   `tools/marks/studio.py` into `docs/media/studio_{dark,light}.svg`. It is for every project of the studio, so it has one
   colour and none of Sortie's shapes. The opening card shows it instead of the plain line of text.
+
+## F-22A and F-35A (2026-12-23)
+
+- **D-560: Two more jets, `f22a` and `f35a`.** The F-35 is the A: internal cannon and 9 g. All five jets can be picked in the
+  hangar and online. The missions keep the jets they had.
+- **D-561: Their figures come from public sources, named in `data/aircraft/<id>/aircraft.ron`.** Marked as estimates there: the
+  aerodynamic coefficients, inertias and the F-22's dry thrust, among others. The climb rates are often printed but not official. The F-35A's cannon rounds could
+  not be confirmed. The 27.5 degree limit of angle of attack is the game's own for both; the real jets go further.
+- **D-562: The F-22's nozzles turn up to 20 degrees with the tail**, less at high speed and not at all on the ground. The
+  simulation, the model and the flame use the same angle.
+- **D-563: Weapons are inside.** Doors open 0.35 s before a shot and shut 1.2 s after the last one. A missile waits for its
+  doors, and so does a bomb. Weapons in a bay add mass but no drag, and are drawn only while a door is open. The timing is an
+  estimate. The network carries the doors, so its protocol is now version 5.
+- **D-564: Two loadouts are not real.** The F-35A carries AIM-9Ms in its bays, because each jet in the game has a
+  heat-seeking missile and online carries nothing else. Plain Mk 82s stand in for the guided bombs of both jets.
+- **D-565: Stealth is left out.** The radars in the game see every jet at a fixed range and have no size for a target. Giving two
+  jets a smaller range would change every fight, so it needs a decision of its own.
+- **D-566: Neither has an airbrake.** On a jet whose model has no airbrake, the rudders swing outward and the flaps go down
+  instead. This is drawn by `rig.rs`; the drag is the flight model's.
+- **D-567: The F-35A's shape is altered from a model of the B.** A script lowers its back behind the cockpit. The lift-fan
+  doors are not painted, and the cannon's fairing is added.
+- **D-568: The F-22's flame is flat.** The model says how wide and high its nozzles are, and the same flame is drawn in that
+  shape.
+- **D-569: The F-35A has no HUD glass; its symbols are in the helmet.** They keep to a pane in front of the pilot that is not
+  drawn, larger than the glass of the other jets. Unlike in the real helmet, they do not follow the head.
+- **D-570: Cockpit layouts follow public descriptions, sizes are estimates.** The F-22A has four displays, two small ones and a
+  keypad; the F-35A has one panel-wide display and standby dials. Tub, walls and seat are the F-16C's.
+- **D-571: Model lettering is set in B612 Bold.** The scripts still named Roboto, which D-261 took out of the repository.
+- **D-572: The line between wing and tail may slant** (`flex.rs`, `bones.vert`). The tailplanes of both jets reach forward
+  past the back of the wing, and with a straight line the bend tore the wing there. The other jets keep the straight line.
+- **D-573: Every jet still fires the same cannon**, the F-16C's M61A1 with 511 rounds. The real F-22A has 480 rounds and the
+  F-35A a 25 mm cannon. The hangar now says "20 mm" and no longer names the model.

@@ -963,7 +963,7 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
     let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
     let mut rows = vec![
-        fact("Gun", format!("M61A1, {} rounds", gun.capacity_rounds)),
+        fact("Gun", format!("20 mm, {} rounds", gun.capacity_rounds)),
         fact(
             "Heat-seeking",
             format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),
@@ -1075,7 +1075,7 @@ fn loadout(d: &MenuData<'_>) -> Vec<Row> {
         "Stores",
         sentence_case(&d.settings.loadout),
         Act::Loadout,
-        "What hangs under the wings and belly. More stores mean more weight and drag.",
+        "What the jet carries. More stores mean more weight, and more drag if they hang outside.",
     )];
     if d.spec.id == "f16c" {
         rows.push(text(
