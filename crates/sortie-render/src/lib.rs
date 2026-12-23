@@ -35,6 +35,7 @@ pub mod jet_lights;
 mod light_shafts;
 pub mod lightning;
 pub mod lit;
+pub mod livery;
 pub mod logo;
 pub mod mesh;
 pub mod motion;

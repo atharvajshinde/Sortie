@@ -47,6 +47,10 @@ pub struct JetViewsArgs {
     pub loadout: Option<String>,
     /// How many of its stores have left, in release order.
     pub gone: u8,
+    /// Liveries to draw, each in a folder of its own if there are several.
+    pub liveries: Vec<String>,
+    /// Sixteen jets instead, which wear the liveries in turn.
+    pub formation: bool,
     /// Pose and view names.
     pub shots: Vec<(String, String)>,
 }
@@ -177,7 +181,8 @@ Usage:
                              [--test-picture] [--poses] [--glass 0-3]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
-                             [--lod 0-3] [--loadout <id>] [--gone <n>] <POSE:VIEW>...
+                             [--lod 0-3] [--loadout <id>] [--gone <n>]
+                             [--livery <id>]... [--formation] <POSE:VIEW>...
                                                    Render an aircraft in named poses, for example
                                                    gear-half:nose-gear (a wrong name lists them all)
   sortie-tools jet-views --check-lods [OPTIONS]    Fail if a far model's outline or colours
@@ -301,6 +306,8 @@ where
                 check_lods: false,
                 loadout: None,
                 gone: 0,
+                liveries: Vec::new(),
+                formation: false,
                 shots: Vec::new(),
             };
             let mut it = extra.into_iter();
@@ -325,6 +332,11 @@ where
                     "--aircraft" => {
                         out.aircraft = it.next().ok_or("--aircraft needs a value")?;
                     }
+                    "--livery" => {
+                        out.liveries
+                            .push(it.next().ok_or("--livery needs a value")?);
+                    }
+                    "--formation" => out.formation = true,
                     "--check-lods" => out.check_lods = true,
                     "--lod" => {
                         let v = it.next().ok_or("--lod needs a value")?;

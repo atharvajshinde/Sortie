@@ -11,6 +11,8 @@ publish.workspace = true
 glam.workspace = true
 gltf.workspace = true
 png.workspace = true
+ron.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

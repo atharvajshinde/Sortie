@@ -1232,6 +1232,7 @@ impl FlightSession {
             let att = frames::quat_from_euler_ned(jet.heading_rad, 0.0, 0.0);
             out.push(AircraftInstance {
                 model: 0,
+                livery: 0,
                 position_rel_m: rel,
                 rotation: frames::sim_quat_to_render_gltf(att),
                 anim: AircraftAnim {
@@ -1819,6 +1820,7 @@ impl FlightSession {
                 let kind = &ac.airframe.spec.id;
                 list.push(AircraftInstance {
                     model: self.models.iter().position(|m| m == kind).unwrap_or(0) as u8,
+                    livery: 0,
                     position_rel_m: rel,
                     rotation: frames::sim_quat_to_render_gltf(drawn.att),
                     anim,
