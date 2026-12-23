@@ -5,6 +5,7 @@ use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 
 use crate::jet::{JetControls, JetVoice};
 use crate::music::{MusicStatus, MusicVoice, StereoPcm};
+use crate::pilot_voice::{PilotControls, PilotVoice};
 use crate::synth::{self, SAMPLE_RATE, SoundBuffer};
 
 /// AIM-9 seeker audio mode requested by the simulation.
@@ -47,6 +48,10 @@ pub struct AudioFrameInput {
     pub trigger_release: bool,
     /// One-shot trigger: a round of the player's struck something.
     pub trigger_hit: bool,
+    /// The pilot's body, heard only in the cockpit.
+    pub pilot: PilotControls,
+    /// Turn of the pilot's head, radians, `+` right.
+    pub head_yaw_rad: f32,
 }
 
 struct LoopVoice {
@@ -120,6 +125,8 @@ pub struct AudioLevels {
     pub weapons: f32,
     /// Cockpit warnings and the missile seeker tone.
     pub warnings: f32,
+    /// The pilot's breath, heart and G-suit.
+    pub pilot: f32,
 }
 
 impl Default for AudioLevels {
@@ -129,6 +136,7 @@ impl Default for AudioLevels {
             engine: 1.0,
             weapons: 1.0,
             warnings: 1.0,
+            pilot: 1.0,
         }
     }
 }
@@ -140,10 +148,19 @@ pub struct FighterMixer {
     out_rate: f64,
     channels: usize,
     jet: JetVoice,
+    pilot: PilotVoice,
+    /// How dull the world sounds as the pilot faints, `0..=1`, and how far
+    /// the head is turned, `-1` left to `1`: goals and present values.
+    faint: (f32, f32),
+    turned: (f32, f32),
+    dulled: [[f32; 2]; 2],
     vulcan: LoopVoice,
+    /// The gun as felt on board.
+    vulcan_aboard: LoopVoice,
     growl: LoopVoice,
     lock_tone: LoopVoice,
     missile_sfx: SoundBuffer,
+    missile_aboard_sfx: SoundBuffer,
     flare_sfx: SoundBuffer,
     explosion_sfx: SoundBuffer,
     release_sfx: SoundBuffer,
@@ -173,10 +190,16 @@ impl FighterMixer {
             out_rate: f64::from(out_rate.max(8_000)),
             channels: usize::from(channels.max(1)),
             jet: JetVoice::new(f64::from(out_rate.max(8_000))),
+            pilot: PilotVoice::new(f64::from(out_rate.max(8_000))),
+            faint: (0.0, 0.0),
+            turned: (0.0, 0.0),
+            dulled: [[0.0; 2]; 2],
+            vulcan_aboard: LoopVoice::new(synth::synth_gun_in_airframe_loop()),
             vulcan: LoopVoice::new(synth::synth_vulcan_loop()),
             growl: LoopVoice::new(synth::synth_seeker_growl_loop()),
             lock_tone: LoopVoice::new(synth::synth_seeker_lock_loop()),
             missile_sfx: synth::synth_missile_launch(),
+            missile_aboard_sfx: synth::muffled(&synth::synth_missile_launch(), 700.0),
             flare_sfx: synth::synth_flare_pop(),
             explosion_sfx: synth::synth_explosion(),
             release_sfx: synth::synth_bomb_release(),
@@ -204,7 +227,15 @@ impl FighterMixer {
             afterburner: input.afterburner,
             cas_mps: input.cas_mps,
         });
+        let aboard = input.in_cockpit && !input.paused;
+        self.pilot.set(input.pilot, aboard);
+        (self.faint.0, self.turned.0) = if aboard {
+            (input.pilot.faint.clamp(0.0, 1.0), input.head_yaw_rad.sin())
+        } else {
+            (0.0, 0.0)
+        };
         if input.paused {
+            self.vulcan_aboard.target_gain = 0.0;
             self.vulcan.target_gain = 0.0;
             self.growl.target_gain = 0.0;
             self.lock_tone.target_gain = 0.0;
@@ -215,10 +246,16 @@ impl FighterMixer {
         let ext_scale = if input.in_cockpit { 0.56_f32 } else { 1.0_f32 };
 
         // 1. M61A1 Vulcan rotary cannon.
-        self.vulcan.target_gain = if input.firing_gun {
-            0.78 * ext_scale * self.levels.weapons
+        let gun = if input.firing_gun {
+            self.levels.weapons
         } else {
             0.0
+        };
+        // From inside it is a buzz in the airframe with little of the crack.
+        (self.vulcan.target_gain, self.vulcan_aboard.target_gain) = if input.in_cockpit {
+            (0.16 * gun, 0.80 * gun)
+        } else {
+            (0.78 * gun, 0.0)
         };
 
         // 2. AIM-9 seeker growl / lock tone.
@@ -235,10 +272,13 @@ impl FighterMixer {
 
         // 3. One-shot combat events.
         if input.trigger_missile {
-            self.spawn_one_shot(
-                self.missile_sfx.clone(),
-                0.72 * ext_scale * self.levels.weapons,
-            );
+            if input.in_cockpit {
+                // The rail lets go, then the motor passes outside.
+                self.spawn_one_shot(self.release_sfx.clone(), 0.60 * self.levels.weapons);
+                self.spawn_one_shot(self.missile_aboard_sfx.clone(), 1.1 * self.levels.weapons);
+            } else {
+                self.spawn_one_shot(self.missile_sfx.clone(), 0.72 * self.levels.weapons);
+            }
         }
         if input.trigger_flare {
             self.spawn_one_shot(
@@ -290,6 +330,7 @@ impl FighterMixer {
         for frame in out.chunks_mut(ch) {
             let jet = self.jet.next_frame().map(|s| s * self.levels.engine);
             let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
+                + self.vulcan_aboard.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
                 + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
 
@@ -303,6 +344,9 @@ impl FighterMixer {
                 }
             }
 
+            let jet = self.through_the_helmet(jet, sum, smooth_alpha);
+            let sum = self.pilot.next_sample() * self.levels.pilot;
+
             // Weapons and tones are mono; the jet and music are stereo.
             let music = self.music.next_frame(self.out_rate, smooth_alpha);
             if let [mono] = frame {
@@ -315,6 +359,32 @@ impl FighterMixer {
                 }
             }
         }
+    }
+}
+
+impl FighterMixer {
+    /// What reaches the pilot's ears of the jet and of the other sounds. The
+    /// wind is loudest ahead on the windscreen, so it is on the left of a
+    /// head turned right; and everything grows dull as the pilot faints.
+    fn through_the_helmet(&mut self, jet: [f32; 2], sum: f32, ease: f32) -> [f32; 2] {
+        self.turned.1 += (self.turned.0 - self.turned.1) * ease;
+        self.faint.1 += (self.faint.0 - self.faint.1) * ease * 0.1;
+        let side = 0.38 * self.turned.1;
+        let mut ears = [jet[0] * (1.0 + side) + sum, jet[1] * (1.0 - side) + sum];
+        let faint = self.faint.1;
+        if faint > 0.02 {
+            let hz = 350.0 + 9_000.0 * (1.0 - faint).powi(3);
+            let a = 1.0 - (-std::f32::consts::TAU * hz / self.out_rate as f32).exp();
+            for (ear, [one, two]) in ears.iter_mut().zip(&mut self.dulled) {
+                *one += (*ear - *one) * a;
+                *two += (*one - *two) * a;
+                let dull = (faint * 4.0).min(1.0);
+                *ear += (*two * (1.0 - 0.35 * faint) - *ear) * dull;
+            }
+        } else {
+            self.dulled = ears.map(|e| [e; 2]);
+        }
+        ears
     }
 }
 
@@ -467,9 +537,57 @@ mod tests {
                 trigger_explosion: true,
                 trigger_release: true,
                 trigger_hit: true,
+                ..AudioFrameInput::default()
             },
             1.0 / 60.0,
         );
+    }
+
+    #[test]
+    fn the_world_grows_dull_as_the_pilot_faints_and_only_in_the_cockpit() {
+        // Share of quick changes in the sound: its brightness.
+        let bright = |faint, in_cockpit| {
+            let mut mixer = FighterMixer::new(44_100, 2);
+            let mut buf = vec![0.0_f32; 88_200];
+            for _ in 0..3 {
+                let input = AudioFrameInput {
+                    in_cockpit,
+                    engine_running: true,
+                    rpm_frac: 1.0,
+                    cas_mps: 250.0,
+                    pilot: PilotControls {
+                        faint,
+                        ..PilotControls::default()
+                    },
+                    ..AudioFrameInput::default()
+                };
+                mixer.apply_frame(&input, 1.0);
+                mixer.mix(&mut buf);
+            }
+            let left: Vec<f32> = buf.iter().step_by(2).copied().collect();
+            let steps: Vec<f32> = left.windows(2).map(|w| w[1] - w[0]).collect();
+            rms(&steps) / rms(&left)
+        };
+        assert!(bright(0.9, true) < 0.6 * bright(0.0, true));
+        assert!((bright(0.9, false) / bright(0.0, false) - 1.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn wind_moves_to_the_other_ear_as_the_head_turns() {
+        let mut mixer = FighterMixer::new(44_100, 2);
+        let mut buf = vec![0.0_f32; 88_200];
+        let input = AudioFrameInput {
+            in_cockpit: true,
+            cas_mps: 250.0,
+            head_yaw_rad: 1.4,
+            ..AudioFrameInput::default()
+        };
+        for _ in 0..2 {
+            mixer.apply_frame(&input, 1.0);
+            mixer.mix(&mut buf);
+        }
+        let ear = |i: usize| rms(&buf.iter().skip(i).step_by(2).copied().collect::<Vec<_>>());
+        assert!(ear(0) > 1.5 * ear(1), "{} {}", ear(0), ear(1));
     }
 
     #[test]
@@ -494,6 +612,7 @@ mod tests {
                 trigger_explosion: true,
                 trigger_release: true,
                 trigger_hit: true,
+                ..AudioFrameInput::default()
             },
             1.0 / 60.0,
         );

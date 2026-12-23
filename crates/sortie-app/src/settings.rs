@@ -313,6 +313,8 @@ pub struct Settings {
     pub engine_percent: u8,
     pub weapons_percent: u8,
     pub warnings_percent: u8,
+    /// The pilot's own breath, heart and G-suit.
+    pub pilot_percent: u8,
     pub units: Units,
     pub hud_brightness_percent: u8,
     pub night_cards: bool,
@@ -343,6 +345,7 @@ impl Default for Settings {
             engine_percent: 100,
             weapons_percent: 100,
             warnings_percent: 100,
+            pilot_percent: 70,
             units: Units::Metric,
             hud_brightness_percent: 100,
             night_cards: false,
@@ -391,6 +394,7 @@ impl Settings {
             &mut self.engine_percent,
             &mut self.weapons_percent,
             &mut self.warnings_percent,
+            &mut self.pilot_percent,
             &mut self.camera_shake_percent,
         ] {
             *v = (*v).min(100);
@@ -419,6 +423,7 @@ impl Settings {
             engine: f(self.engine_percent),
             weapons: f(self.weapons_percent),
             warnings: f(self.warnings_percent),
+            pilot: f(self.pilot_percent),
         }
     }
 }

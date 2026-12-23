@@ -1270,6 +1270,12 @@ fn sound(d: &MenuData<'_>) -> Vec<Row> {
             Field::Warnings,
             "Cockpit alarms and the missile's seeker tone.",
         ),
+        volume(
+            "Pilot",
+            s.pilot_percent,
+            Field::PilotSounds,
+            "Your breath, heartbeat and G-suit, heard in the cockpit.",
+        ),
         link_with(
             "Music",
             d.music

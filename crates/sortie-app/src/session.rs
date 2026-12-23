@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
-use sortie_audio::{AudioFrameInput, SeekerAudioMode};
+use sortie_audio::{AudioFrameInput, PilotControls, SeekerAudioMode};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -684,6 +684,12 @@ impl FlightSession {
             trigger_explosion: !self.frame_events.explosions.is_empty(),
             trigger_release: self.frame_events.player_bomb_dropped,
             trigger_hit: self.player_hit_something(),
+            pilot: if player.is_alive() {
+                self.body.sounds(st.pilot_g_effect as f32)
+            } else {
+                PilotControls::default()
+            },
+            head_yaw_rad: self.camera.head.yaw_rad(),
         }
     }
 
@@ -1147,6 +1153,7 @@ impl FlightSession {
             self.hud_mode,
             terrain,
         );
+        self.body.alarmed = !sight.missiles.is_empty();
         let touchdown_mps = if p_state.gear.weight_on_wheels {
             self.last_climb_mps.take().map_or(0.0, |c| (-c).max(0.0))
         } else {
