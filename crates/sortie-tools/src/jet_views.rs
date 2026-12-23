@@ -50,7 +50,7 @@ pub(crate) const VIEWS: [View; 17] = [
 ];
 
 /// Every named pose of the moving parts.
-const POSES: [&str; 15] = [
+const POSES: [&str; 17] = [
     "clean",
     "gear-down",
     "gear-doors",
@@ -66,6 +66,8 @@ const POSES: [&str; 15] = [
     "pull",
     "push",
     "roll-right",
+    "bays-open",
+    "vector-up",
 ];
 
 fn pose(name: &str) -> Option<AircraftAnim> {
@@ -131,6 +133,19 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         "look-left" => AircraftAnim {
             head_yaw_rad: -1.2,
             head_pitch_rad: 0.3,
+            ..clean
+        },
+        "bays-open" => AircraftAnim {
+            bay_side_open: 1.0,
+            bay_main_open: 1.0,
+            ..clean
+        },
+        "vector-up" => AircraftAnim {
+            nozzle_vector_rad: 0.349,
+            afterburner_plume: 1.0,
+            nozzle_open: 0.9,
+            stabilator_l_rad: -0.35,
+            stabilator_r_rad: -0.35,
             ..clean
         },
         "afterburner" => AircraftAnim {
@@ -249,7 +264,7 @@ mod tests {
     #[test]
     fn store_stations_are_the_hardpoints_of_the_model() {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        for id in ["f16c", "f15c", "fa18c"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
             let dir = data.join("aircraft").join(id);
             let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");
             for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {

@@ -45,7 +45,7 @@ impl BayDoors {
     }
 
     /// Asks for a bay to open and says whether it is.
-    fn ready(&mut self, bay: Bay) -> bool {
+    pub fn ready(&mut self, bay: Bay) -> bool {
         self.wanted_s[bay as usize] = LINGER_S;
         self.open[bay as usize] >= 1.0
     }

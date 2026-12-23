@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use crate::sun_shadow::ShadowFrame;
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use sortie_assets::{AircraftExternalBundle, MaterialData, MeshVertex, ModelAsset};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
@@ -147,6 +147,11 @@ pub struct AircraftAnim {
     pub nozzle_open: f32,
     pub afterburner_plume: f32,
     pub tailhook_deploy: f32,
+    /// Turn of square nozzles, `+` tips the exhaust up.
+    pub nozzle_vector_rad: f32,
+    /// Doors of the side and the main weapon bays, 0 to 1.
+    pub bay_side_open: f32,
+    pub bay_main_open: f32,
     /// Distance the wheels have rolled, metres.
     pub wheel_travel_m: f32,
     /// Wingtip missiles gone from their rails (0 to 2).
@@ -294,6 +299,8 @@ pub struct AircraftGpu {
     rig: Option<RigGpu>,
     pub(crate) stores: Option<StoresGpu>,
     afterburner_anchors: Vec<Vec3>,
+    /// Half the width and height of square nozzles, metres.
+    flat_nozzle_m: Option<Vec2>,
     /// Lamps read from the model's empties.
     pub(crate) lights: JetLights,
     /// Which parts bend under load; models without hinges do not.
@@ -397,6 +404,14 @@ impl AircraftGpu {
             resolve_nozzle_exit_anchors(&bundle.lods[0], &raw_anchors)
         };
 
+        let flat_nozzle_m = bundle.lods[0].find_node("nozzle_half_size").map(|n| {
+            bundle.lods[0]
+                .rest_world_matrix(n)
+                .w_axis
+                .truncate()
+                .truncate()
+        });
+
         Ok(Self {
             id: bundle.id.clone(),
             tier,
@@ -406,6 +421,7 @@ impl AircraftGpu {
             rig,
             stores: None,
             afterburner_anchors,
+            flat_nozzle_m,
             lights: JetLights::from_model(&bundle.lods[0]),
             flex,
         })
@@ -1424,14 +1440,15 @@ impl AircraftPass {
             self.plume_prog.set_f32(&self.plume_u_intensity, ab * seen);
             self.plume_prog
                 .set_f32(&self.plume_u_length, length_m / radius_m);
+            // A square nozzle flattens the flame and can tip it.
+            let scale_m = aircraft
+                .flat_nozzle_m
+                .map_or(Vec2::splat(radius_m), |half| half * FLAT_FLAME)
+                .extend(length_m);
+            let tip = Quat::from_rotation_x(inst.anim.nozzle_vector_rad);
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
             for &anchor in &aircraft.afterburner_anchors {
-                let model = inst_mat
-                    * Mat4::from_scale_rotation_translation(
-                        Vec3::new(radius_m, radius_m, length_m),
-                        Quat::IDENTITY,
-                        anchor,
-                    );
+                let model = inst_mat * Mat4::from_scale_rotation_translation(scale_m, tip, anchor);
                 let eye = model.inverse().transform_point3(Vec3::ZERO);
                 // A margin for the near plane.
                 let inside =
@@ -1678,6 +1695,8 @@ fn draw_with_material(
 /// Radius of the plume's bounding cylinder in nozzle radii (`BOUND` in
 /// `afterburner.frag`).
 const PLUME_BOUND: f32 = 1.5;
+/// Size of a flat flame against its nozzle: an ellipse that nearly fills it.
+const FLAT_FLAME: f32 = 1.12;
 
 /// Nozzle exit radius and visible flame length, metres.
 fn plume_size_m(hinged: bool, nozzle_open: f32, ab: f32) -> (f32, f32) {

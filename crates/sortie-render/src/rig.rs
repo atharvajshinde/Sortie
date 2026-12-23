@@ -36,6 +36,9 @@ const DOOR_PHASE: (f32, f32) = (0.0, 0.25);
 /// Part in which the legs move. The simulation takes ground load above 0.85.
 const LEG_PHASE: (f32, f32) = (0.25, 0.85);
 
+/// How far each flap of a square nozzle opens.
+const NOZZLE_FLAP_RAD: f32 = 0.14;
+
 /// Left main, right main or nose gear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leg {
@@ -93,6 +96,11 @@ enum Motion {
     Canopy,
     Petal,
     Tailhook,
+    /// Door of a side or a main weapon bay.
+    BaySide,
+    BayMain,
+    /// Upper (`1.0`) or lower (`-1.0`) flap of a square nozzle.
+    NozzleFlap(f32),
     /// First and second missile to leave the rails.
     Missile(u8),
     Door(Leg),
@@ -127,6 +135,8 @@ struct RigNode {
     rest: (Vec3, Quat),
     alt: Option<(Vec3, Quat)>,
     motion: Motion,
+    /// Turn per radian of airbrake, on jets that brake with other surfaces.
+    brake: f32,
     bone: Option<u8>,
 }
 
@@ -227,6 +237,18 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
     if name.starts_with("nozzle_petal_") {
         return Motion::Petal;
     }
+    if name.starts_with("nozzle_flap_") {
+        let upper = name.contains("upper");
+        return Motion::NozzleFlap(if upper { 1.0 } else { -1.0 });
+    }
+    if !name.ends_with("_alt") {
+        if name.starts_with("bay_side_") {
+            return Motion::BaySide;
+        }
+        if name.starts_with("bay_main_") {
+            return Motion::BayMain;
+        }
+    }
     let Some(leg) = Leg::of(name).filter(|_| name.starts_with("gear_")) else {
         return Motion::Fixed;
     };
@@ -270,11 +292,26 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
     }
 }
 
+/// How far a surface turns for the airbrake, for a jet without one: the
+/// rudders swing outward, and on a wing with separate flaps those go down and
+/// the flaperons up.
+fn brake_share(name: &str, has_flaps: bool) -> f32 {
+    match name {
+        "rudder_L" => -0.40,
+        "rudder_R" => 0.40,
+        "flap_L" | "flap_R" => -0.35,
+        "flaperon_L" | "flaperon_R" if has_flaps => 0.30,
+        _ => 0.0,
+    }
+}
+
 impl Rig {
     /// Reads the skeleton of `model`, or `None` for a model without the
     /// marker (or with more parts than the shaders can take).
     pub fn from_model(model: &ModelAsset) -> Option<Self> {
         model.find_node(MARKER)?;
+        let own_airbrake = model.nodes.iter().any(|n| n.name.starts_with("airbrake"));
+        let has_flaps = model.find_node("flap_L").is_some();
         let mut nodes: Vec<RigNode> = model
             .nodes
             .iter()
@@ -287,6 +324,11 @@ impl Rig {
                     .map(|a| &model.nodes[a])
                     .map(|a| (a.local_translation, a.local_rotation)),
                 motion: motion_of(model, i),
+                brake: if own_airbrake {
+                    0.0
+                } else {
+                    brake_share(&n.name, has_flaps)
+                },
                 bone: None,
             })
             .collect();
@@ -481,7 +523,10 @@ fn hidden(motion: Motion, a: &AircraftAnim) -> bool {
 
 fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
     let (t, r) = n.rest;
-    let turned = |angle: f32| Mat4::from_rotation_translation(r * Quat::from_rotation_x(angle), t);
+    let turned = |angle: f32| {
+        let angle = angle + n.brake * a.airbrake_l_rad;
+        Mat4::from_rotation_translation(r * Quat::from_rotation_x(angle), t)
+    };
     let between = |k: f32| match n.alt {
         Some((t1, r1)) => Mat4::from_rotation_translation(r.slerp(r1, k), t.lerp(t1, k)),
         None => Mat4::from_rotation_translation(r, t),
@@ -505,6 +550,11 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
         Motion::AirbrakeTop => turned(a.airbrake_l_rad),
         Motion::Canopy => between(a.canopy_open.clamp(0.0, 1.0)),
         Motion::Petal => between(a.nozzle_open.clamp(0.0, 1.0)),
+        Motion::BaySide => between(a.bay_side_open.clamp(0.0, 1.0)),
+        Motion::BayMain => between(a.bay_main_open.clamp(0.0, 1.0)),
+        Motion::NozzleFlap(side) => {
+            turned(a.nozzle_vector_rad + side * NOZZLE_FLAP_RAD * a.nozzle_open.clamp(0.0, 1.0))
+        }
         Motion::Tailhook => between(a.tailhook_deploy.clamp(0.0, 1.0)),
         Motion::Door(leg) => between(1.0 - smoothstep(DOOR_PHASE, leg.deploy(a))),
         Motion::Swing(leg) => between(1.0 - smoothstep(LEG_PHASE, leg.deploy(a))),

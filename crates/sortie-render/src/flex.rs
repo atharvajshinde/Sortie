@@ -153,7 +153,7 @@ mod tests {
 
     use super::*;
 
-    const JETS: [&str; 3] = ["f16c", "f15c", "fa18c"];
+    const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
 
     fn jet(id: &str) -> (ModelAsset, FlexShape) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

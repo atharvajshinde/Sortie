@@ -1090,6 +1090,7 @@ fn loadout(d: &MenuData<'_>) -> Vec<Row> {
 fn parts(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows: Vec<Row> = Part::ALL
         .iter()
+        .filter(|&&p| d.hangar.has(p))
         .map(|&p| {
             let position = p.positions()[usize::from(d.hangar.is_moved(p))];
             choice(p.label(), position, Act::Part(p), p.help())

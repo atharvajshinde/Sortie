@@ -8,9 +8,9 @@ use sortie_sim::airframe::Airframe;
 
 /// Folders under `data/aircraft`. The place in this list is what goes over
 /// the network, so a change needs a new protocol version.
-pub const JETS: [&str; 3] = ["f16c", "f15c", "fa18c"];
+pub const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
 /// Their short names, in the same order.
-pub const JET_NAMES: [&str; 3] = ["F-16C", "F-15C", "F/A-18C"];
+pub const JET_NAMES: [&str; 5] = ["F-16C", "F-15C", "F/A-18C", "F-22A", "F-35A"];
 /// Bits for a place in [`JETS`].
 pub(crate) const JET_BITS: u32 = 3;
 
