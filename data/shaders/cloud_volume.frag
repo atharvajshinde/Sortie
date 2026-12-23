@@ -84,7 +84,13 @@ float density(vec3 p, float lod, bool fine) {
     if (body <= 0.0) {
         return slab;
     }
-    if (fine) {
+    // The fine billows take 0 to 0.20 off n. Where neither would change the
+    // result, they are not read.
+    float bare = body - 1.25 * (0.72 - n);
+    if (bare < -0.001) {
+        return slab;
+    }
+    if (fine && bare < 0.22 + 1.25 * 0.20 + 0.001) {
         // Rounded billows on top, wispier shreds towards the base.
         float f = textureLod(u_noise, p / 520.0 - u_fine_roll, lod + 0.5).g;
         if (over < 260.0) {

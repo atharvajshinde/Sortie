@@ -785,6 +785,77 @@ Windows 11, GeForce RTX 4050 Laptop, 1280x720, 500 frames, release build, median
 - The cost is smaller than the scatter between runs (up to 0.2 ms). No draw or triangle is added.
 - Not measured on llvmpipe or the Iris Xe: this computer has neither set up.
 
+## Less work per frame (2026-12-23)
+
+Iris Xe (the dev machine above), release build, vsync off, mean of three runs each, the builds taking turns, PC otherwise idle.
+`frame_cost`, mean and 99th percentile of the last 240 frames.
+
+**High at 2560x1440, resolution 100 %, full motion blur, all sky effects** (300 frames). "New" is D-510 to D-515.
+
+| View | Old mean | New mean | Old p99 | New p99 |
+|---|---|---|---|---|
+| Runway cockpit | 26.5 ms | 22.1 ms | 32.2 ms | 24.0 ms |
+| Mission cockpit | 25.4 ms | 22.5 ms | 35.3 ms | 25.8 ms |
+| Low, fast flight | 28.8 ms | 26.2 ms | 37.9 ms | 30.7 ms |
+| Cockpit above overcast | 48.6 ms | 36.9 ms | 57.1 ms | 40.8 ms |
+| Chase | 17.7 ms | 18.7 ms | 18.8 ms | 19.7 ms |
+
+- Chase is within the scatter: single runs of the old build took 15.7 to 18.1 ms, of the new one 16.4 to 18.9 ms.
+
+Stage by stage, a second set of runs:
+
+| Build | Above overcast, mean | p99 | Chase, mean | p99 |
+|---|---|---|---|---|
+| Old | 48.2 ms | 58.9 ms | 16.9 ms | 18.2 ms |
+| Timers (D-510) | 46.7 ms | 54.5 ms | 18.1 ms | 19.1 ms |
+| Cockpit first (D-511) | 46.3 ms | 53.6 ms | 18.0 ms | 18.9 ms |
+| Hidden cloud rays (D-514) | 38.3 ms | 44.8 ms | 17.5 ms | 19.4 ms |
+| Lamps, trees (D-513, D-515) | 37.3 ms | 41.3 ms | 18.2 ms | 19.6 ms |
+
+- Cockpit first shows no gain larger than the scatter in these two views.
+- Above overcast the clouds take 24.7 ms of the 37.2 ms, everything else under 3 ms each. In low flight: clouds 8.0 ms, ground 5.7 ms.
+- Simulation and scene take about 0.08 ms of processor time (High, 1280x720, runway), so threads for them would gain nothing.
+
+Fewer reads of the fine cloud noise (D-516), a third set:
+
+| Build | Above overcast, mean | p99 | Low flight, mean | p99 |
+|---|---|---|---|---|
+| Before | 36.9 ms | 41.4 ms | 24.9 ms | 29.2 ms |
+| Fine noise only where it counts | 30.7 ms | 34.2 ms | 24.2 ms | 28.1 ms |
+| Also sunlight every second step inside clouds | 29.7 ms | 33.1 ms | 24.4 ms | 27.9 ms |
+
+- The last row is not in the game: 1 ms is within the scatter and it changes the picture.
+
+**High at 1280x720** (400 frames, no motion blur), the only two views timed at this size:
+
+| Build | Runway, mean | p99 | Mission, mean | p99 |
+|---|---|---|---|---|
+| Old | 9.2 ms | 12.8 ms | 8.9 ms | 12.8 ms |
+| Cockpit first | 8.8 ms | 14.5 ms | 8.8 ms | 13.1 ms |
+| Hidden cloud rays | 8.8 ms | 12.4 ms | 9.4 ms | 15.0 ms |
+| Lamps, trees | 8.2 ms | 9.4 ms | 8.0 ms | 9.5 ms |
+
+Tried and left out: ground tiles drawn nearest first, with a texture lookup skipped where it has faded out. At 2560x1440 it was
+2.1 ms faster in the chase view and within 1.5 ms either way in the others, and it changes thin seams between tiles.
+
+**Old game against D-510 to D-516**, no motion blur, mean / p99:
+
+| View | High 1280x720, old | new | High 1920x1080, old | new |
+|---|---|---|---|---|
+| Runway cockpit | - | - | 17.6 / 24.7 ms | 15.5 / 20.2 ms |
+| Mission cockpit | - | - | 16.4 / 26.0 ms | 13.6 / 15.5 ms |
+| Above overcast | 16.6 / 20.2 ms | 11.0 / 11.8 ms | 33.6 / 50.7 ms | 19.5 / 22.4 ms |
+| Chase | 5.7 / 6.0 ms | 5.6 / 5.9 ms | 10.4 / 11.6 ms | 10.7 / 11.3 ms |
+| Low, fast flight | 10.4 / 15.1 ms | 8.5 / 10.3 ms | 17.9 / 26.2 ms | 15.8 / 20.2 ms |
+
+- The old game above overcast at 1920x1080 ranged from 29.0 to 42.3 ms between runs, so that gain is uncertain in size.
+- Potato at 1280x720 was faster in four of five views (runway 9.6 to 5.0 ms, others 1.4 to 1.7 ms less) and level in chase, but its
+  runs scattered by up to 6 ms. At 1920x1080 only the runway was timed: 6.2 to 5.1 ms.
+- 3,600 frames of low flight on High: p99 is 1.25 times the mean at 1280x720 and 1.21 times at 2560x1440 with full motion blur
+  (mean 22.5 ms, worst frame 29.9 ms). The target was 1.3. The worst frames come from building scenery, up to 5.7 ms.
+
+Not measured: the other Potato views at 1920x1080, speed on llvmpipe, other graphics chips.
+
 ## F-22A and F-35A (2026-12-23)
 
 Model sizes, from `verify_glb_budget.py`. All pass their budgets.
