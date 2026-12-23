@@ -34,6 +34,8 @@ const LAMP_W: u32 = 64;
 const LAMP_H: u32 = 32;
 
 const SURFACES: usize = 5;
+/// The surface with the lamps and digit windows.
+const LAMPS: usize = 4;
 const NAMES: [&str; SURFACES] = ["mfd_L", "mfd_R", "rwr", "ded", "indicators"];
 const SIZES: [(u32, u32); SURFACES] = [(256, 256), (256, 256), (128, 128), (256, 112), (512, 256)];
 
@@ -42,6 +44,7 @@ const SIZES: [(u32, u32); SURFACES] = [(256, 256), (256, 256), (128, 128), (256,
 pub struct CockpitDisplays {
     textures: Vec<Texture2d>,
     canvases: Vec<Canvas>,
+    lamps: LampSheet,
     next: usize,
     repaint_all: bool,
 }
@@ -64,6 +67,7 @@ impl CockpitDisplays {
         Ok(Self {
             textures,
             canvases: SIZES.iter().map(|&(w, h)| Canvas::new(w, h)).collect(),
+            lamps: LampSheet::default(),
             next: 0,
             repaint_all: true,
         })
@@ -103,23 +107,34 @@ impl CockpitDisplays {
         self.next = (self.next + 1) % SURFACES;
         for i in range {
             let c = &mut self.canvases[i];
-            paint(i, c, h, a);
-            self.textures[i].update_sub_image(0, 0, c.w, c.h, &c.buf)?;
+            if paint(i, c, &mut self.lamps, h, a) {
+                self.textures[i].update_sub_image(0, 0, c.w, c.h, &c.buf)?;
+            }
         }
         Ok(())
     }
 }
 
-fn paint(surface: usize, c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+/// Paints one surface. False if it already showed all this.
+fn paint(
+    surface: usize,
+    c: &mut Canvas,
+    lamps: &mut LampSheet,
+    h: &HudState,
+    a: &AvionicsState,
+) -> bool {
+    if surface == LAMPS {
+        return lamp_sheet(c, lamps, h, a);
+    }
     c.clear(SCREEN);
     match surface {
         0 => radar_page(c, h, a),
         1 if a.stores.master_arm || a.stores.selected != SelectedWeapon::None => stores_page(c, a),
         1 => engine_page(c, h, a),
         2 => rwr_page(c, a),
-        3 => ded_page(c, h, a),
-        _ => lamp_sheet(c, h, a),
+        _ => ded_page(c, h, a),
     }
+    true
 }
 
 /// Labels beside the display buttons, top and bottom rows.
@@ -464,8 +479,31 @@ fn ded_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     }
 }
 
+/// What each cell of the lamp sheet shows. Nearly all of them stay the same
+/// for minutes, so only those that change are drawn again.
+#[derive(Debug, Default)]
+struct LampSheet {
+    cells: Vec<Option<(bool, Rgb, String)>>,
+}
+
+impl LampSheet {
+    /// Notes what `cell` shall show. False if it does already.
+    fn changes(&mut self, cell: u32, on: bool, rgb: Rgb, text: &str) -> bool {
+        let i = cell as usize;
+        if i >= self.cells.len() {
+            self.cells.resize(i + 1, None);
+        }
+        let same = |(o, c, t): &(bool, Rgb, String)| (*o, *c, t.as_str()) == (on, rgb, text);
+        let changes = !self.cells[i].as_ref().is_some_and(same);
+        if changes {
+            self.cells[i] = Some((on, rgb, text.to_owned()));
+        }
+        changes
+    }
+}
+
 /// One warning lamp: colour when lit, engraved legend when dark.
-fn lamp(c: &mut Canvas, cell: u32, on: bool, col: Rgb, text: &str) {
+fn draw_lamp(c: &mut Canvas, cell: u32, on: bool, col: Rgb, text: &str) {
     let (x, y) = cell_origin(cell);
     let (w, h) = (LAMP_W as f32, LAMP_H as f32);
     let (back, ink) = if on {
@@ -495,7 +533,7 @@ fn cell_origin(cell: u32) -> (f32, f32) {
 }
 
 /// White digits on black, filling `span` cells.
-fn digits(c: &mut Canvas, cell: u32, span: u32, text: &str) {
+fn draw_digits(c: &mut Canvas, cell: u32, span: u32, text: &str) {
     let (x, y) = cell_origin(cell);
     let w = (LAMP_W * span) as f32;
     c.fill(x, y, w, LAMP_H as f32, [6, 7, 7]);
@@ -536,7 +574,18 @@ fn derive(h: &HudState, a: &AvionicsState) -> Derived {
     }
 }
 
-fn lamp_sheet(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+/// Draws the cells that changed; false if none did.
+fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsState) -> bool {
+    if sheet.cells.is_empty() {
+        c.clear(SCREEN);
+    }
+    let mut changed = false;
+    let mut lamp = |c: &mut Canvas, cell, on, rgb, text: &str| {
+        if sheet.changes(cell, on, rgb, text) {
+            changed = true;
+            draw_lamp(c, cell, on, rgb, text);
+        }
+    };
     let l = &a.lamps;
     let e = &a.engine;
     let d = derive(h, a);
@@ -549,21 +598,6 @@ fn lamp_sheet(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     lamp(c, 4, l.flcs_fault, RED, "FLCS");
     lamp(c, 6, d.landing_config, RED, "TO/LDG\nCONFIG");
     lamp(c, 8, false, RED, "FLOW");
-    // Approach indexer symbols: too slow, on speed, too fast.
-    for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
-        let (x, y) = cell_origin(9 + i as u32);
-        c.fill(x, y, 64.0, 32.0, [8, 8, 8]);
-        let ink = if d.aoa[i] { col } else { [40, 42, 41] };
-        let (m, n) = (x + 32.0, y + 16.0);
-        match i {
-            1 => c.ellipse(m, n, 15.0, 10.0, 3.4, ink),
-            _ => {
-                let s = if i == 0 { 1.0 } else { -1.0 };
-                c.line(m - 16.0, n - 7.0 * s, m, n + 7.0 * s, 3.4, ink);
-                c.line(m, n + 7.0 * s, m + 16.0, n - 7.0 * s, 3.4, ink);
-            }
-        }
-    }
     lamp(c, 12, false, CYAN, "RDY");
     lamp(c, 13, down && h.agl_m < 4.0, GREEN, "AR\nNWS");
     lamp(c, 14, false, AMBER, "DISC");
@@ -599,24 +633,50 @@ fn lamp_sheet(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     for (i, (text, on)) in caution.into_iter().enumerate() {
         lamp(c, 24 + i as u32, on, AMBER, text);
     }
-    digits(
-        c,
-        48,
-        2,
-        &format!("{:05.0}", (h.altitude_m * FT_PER_M).max(0.0)),
-    );
-    digits(c, 50, 1, &format!("{:4.2}", h.mach));
-    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
-    digits(c, 51, 1, &format!("{:05.0}", (pph / 100.0).round() * 100.0));
-    digits(c, 52, 1, &format!("{:04.0}", h.fuel_kg * LB_PER_KG));
-    digits(c, 53, 1, &format!("{:02}", a.stores.chaff));
-    digits(c, 54, 1, &format!("{:02}", a.stores.flares));
     lamp(c, 56, d.launch, RED, "MISSILE\nLAUNCH");
     lamp(c, 57, threat, GREEN, "ACTIVITY");
     lamp(c, 58, false, GREEN, "PRIORITY\nMODE");
     lamp(c, 59, e.running, GREEN, "SYSTEM\nPOWER");
     lamp(c, 60, a.stores.master_arm, AMBER, "ARMED");
     lamp(c, 61, false, GREEN, "STBY\nACTIVE");
+    // Approach indexer symbols: too slow, on speed, too fast.
+    for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
+        let cell = 9 + i as u32;
+        if !sheet.changes(cell, d.aoa[i], col, "") {
+            continue;
+        }
+        changed = true;
+        let (x, y) = cell_origin(cell);
+        c.fill(x, y, 64.0, 32.0, [8, 8, 8]);
+        let ink = if d.aoa[i] { col } else { [40, 42, 41] };
+        let (m, n) = (x + 32.0, y + 16.0);
+        match i {
+            1 => c.ellipse(m, n, 15.0, 10.0, 3.4, ink),
+            _ => {
+                let s = if i == 0 { 1.0 } else { -1.0 };
+                c.line(m - 16.0, n - 7.0 * s, m, n + 7.0 * s, 3.4, ink);
+                c.line(m, n + 7.0 * s, m + 16.0, n - 7.0 * s, 3.4, ink);
+            }
+        }
+    }
+    let mut digits = |cell, span, text: &str| {
+        if sheet.changes(cell, true, WHITE, text) {
+            changed = true;
+            draw_digits(c, cell, span, text);
+        }
+    };
+    digits(
+        48,
+        2,
+        &format!("{:05.0}", (h.altitude_m * FT_PER_M).max(0.0)),
+    );
+    digits(50, 1, &format!("{:4.2}", h.mach));
+    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
+    digits(51, 1, &format!("{:05.0}", (pph / 100.0).round() * 100.0));
+    digits(52, 1, &format!("{:04.0}", h.fuel_kg * LB_PER_KG));
+    digits(53, 1, &format!("{:02}", a.stores.chaff));
+    digits(54, 1, &format!("{:02}", a.stores.flares));
+    changed
 }
 
 /// RGBA8 raster with anti-aliased strokes. Origin is the top-left corner.
@@ -658,12 +718,23 @@ impl Canvas {
         let r = width * 0.5 + 1.0;
         let (dx, dy) = (x1 - x0, y1 - y0);
         let len2 = (dx * dx + dy * dy).max(1e-6);
-        for y in (y0.min(y1) - r).floor() as i32..=(y0.max(y1) + r).ceil() as i32 {
-            for x in (x0.min(x1) - r).floor() as i32..=(x0.max(x1) + r).ceil() as i32 {
+        let reach = width * 0.5 + 0.5;
+        // A little more, so that rounding cannot lose a pixel.
+        let beyond2 = reach * reach * 1.001;
+        let span = |a: f32, b: f32, size: u32| {
+            let from = (a.min(b) - r).floor() as i32;
+            from.max(0)..((a.max(b) + r).ceil() as i32 + 1).min(size as i32)
+        };
+        for y in span(y0, y1, self.h) {
+            for x in span(x0, x1, self.w) {
                 let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
                 let t = ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
-                let dist = (px - t * dx).hypot(py - t * dy);
-                self.blend(x, y, rgb, width * 0.5 + 0.5 - dist);
+                let (ex, ey) = (px - t * dx, py - t * dy);
+                // Most of the box around a slanted stroke is out of its
+                // reach, and `hypot` is slow.
+                if ex * ex + ey * ey <= beyond2 {
+                    self.blend(x, y, rgb, reach - ex.hypot(ey));
+                }
             }
         }
     }
@@ -756,7 +827,7 @@ pub(crate) mod tests {
 
     fn painted(surface: usize, h: &HudState, a: &AvionicsState) -> Canvas {
         let mut c = Canvas::new(SIZES[surface].0, SIZES[surface].1);
-        paint(surface, &mut c, h, a);
+        paint(surface, &mut c, &mut LampSheet::default(), h, a);
         c
     }
 
@@ -845,5 +916,54 @@ pub(crate) mod tests {
         assert!(derive(&h, &a).landing_config);
         h.cas_kt = 260.0;
         assert!(!derive(&h, &a).landing_config);
+    }
+
+    #[test]
+    fn a_sheet_kept_up_to_date_looks_like_a_new_one() {
+        let mut h = blank_hud();
+        let mut a = AvionicsState::default();
+        let mut sheet = LampSheet::default();
+        let mut kept = Canvas::new(SIZES[LAMPS].0, SIZES[LAMPS].1);
+        assert!(paint(LAMPS, &mut kept, &mut sheet, &h, &a));
+        assert!(!paint(LAMPS, &mut kept, &mut sheet, &h, &a));
+        for i in 0..40 {
+            h.mach = 0.3 * i as f32;
+            h.altitude_m = 317.0 * i as f32;
+            h.agl_m = 30.0 * (i % 5) as f32;
+            h.gear_deploy = (i % 3) as f32 * 0.5;
+            h.alpha_rad = 0.02 * i as f32;
+            a.engine.running = i % 4 != 0;
+            a.lamps.master_caution = i % 2 == 0;
+            a.stores.flares = 60 - i;
+            assert!(paint(LAMPS, &mut kept, &mut sheet, &h, &a));
+            assert!(kept.buf == painted(LAMPS, &h, &a).buf, "step {i}");
+        }
+    }
+
+    #[test]
+    fn strokes_leave_out_no_pixel() {
+        let mut fast = Canvas::new(96, 80);
+        let mut slow = Canvas::new(96, 80);
+        fast.clear(SCREEN);
+        slow.clear(SCREEN);
+        for i in 0..300 {
+            let at = |k: f32, m: f32| (i as f32 * k).sin() * m * 0.6 + m * 0.5;
+            let (x0, y0) = (at(1.3, 96.0), at(2.1, 80.0));
+            let (x1, y1) = (at(0.7, 96.0), at(3.7, 80.0));
+            let width = 1.1 + (i % 7) as f32 * 0.4;
+            fast.line(x0, y0, x1, y1, width, GREEN);
+            // The same without shortcuts.
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let len2 = (dx * dx + dy * dy).max(1e-6);
+            for y in 0..80 {
+                for x in 0..96 {
+                    let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                    let t = ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
+                    let dist = (px - t * dx).hypot(py - t * dy);
+                    slow.blend(x, y, GREEN, width * 0.5 + 0.5 - dist);
+                }
+            }
+            assert!(fast.buf == slow.buf, "stroke {i}");
+        }
     }
 }

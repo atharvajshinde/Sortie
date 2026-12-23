@@ -1151,3 +1151,5 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   pixels. A ray is left out only if every pixel that could use it is nearer than where any neighbouring ray enters the
   cloud layer. Clouds beyond 22 km are drawn at a capped depth, so nothing beyond 15 km hides a ray. From inside the
   layer no ray can be left out.
+- **D-515: Lamps in the cockpit are drawn only when they change**, and strokes skip pixels out of their reach before the slow distance.
+  Painting the lamp sheet caused the regular spikes: every fifth frame drew 45 lamps stroke by stroke.
