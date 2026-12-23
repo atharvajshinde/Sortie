@@ -1876,6 +1876,41 @@ mod tests {
         assert_eq!(world.player().aim9_count, START_AIM9 - 1);
     }
 
+    #[test]
+    fn jets_with_bays_shoot_down_a_target_and_shut_their_doors() {
+        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        let ground = |_: f64, _: f64| 0.0;
+        for id in ["f22a", "f35a"] {
+            let airframe = Airframe::load(&data.join(id)).expect("airframe");
+            let at = |north: f64| DVec3::new(north, 0.0, -4_000.0);
+            let me = AircraftState::airborne(&airframe.spec, at(0.0), 0.0, 230.0, 0.5, 0.8);
+            let target = AircraftState::airborne(&airframe.spec, at(2_000.0), 0.0, 230.0, 0.5, 0.8);
+            let mut world = CombatWorld::new(airframe, me, 5);
+            world.spawn_ai("BANDIT 1", false, target, at(2_000.0));
+            // Nobody flies the target, so it does not drop flares.
+            world.aircraft[1].ai = None;
+            let idle = ControlInputs {
+                throttle: 0.8,
+                ..ControlInputs::default()
+            };
+            let mut opened = false;
+            for tick in 0..(15.0 / SIM_DT_S) as usize {
+                let cmds = PlayerCombatCommands {
+                    master_arm: true,
+                    fire_missile: tick == 0,
+                    locked_target_id: Some(2),
+                    ..PlayerCombatCommands::default()
+                };
+                world.step_tick(&idle, &cmds, &ground, SIM_DT_S);
+                opened |= world.player().state.bays.open.contains(&1.0);
+            }
+            assert!(opened, "{id}: no door opened");
+            assert_eq!(world.player().aim9_count, START_AIM9 - 1, "{id}");
+            assert!(!world.aircraft[1].is_alive(), "{id}: the missile missed");
+            assert_eq!(world.player().state.bays.open, [0.0; 2], "{id}");
+        }
+    }
+
     /// Two jets nose to nose, 3 km apart in a closed layer or in clear air.
     /// The bandit has no radar picture: it faces away and must look.
     fn meet(clouds: Clouds) -> CombatWorld {
