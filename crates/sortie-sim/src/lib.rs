@@ -42,6 +42,9 @@ pub mod remote;
 pub mod sensors;
 pub mod stores;
 pub mod table;
+pub mod taxi_driver;
+#[cfg(test)]
+mod taxi_test;
 pub mod wind;
 
 use std::path::PathBuf;
