@@ -278,5 +278,31 @@
       "damage_smoke_engine_R": [-0.05, 0.02, -0.38],
       "countermeasure_dispenser": [0.0, -0.08, -0.30]
     }
+  },
+  "f22a": {
+    "display_name": "F-22A Raptor",
+    "length_m": 18.9,
+    "wingspan_m": 13.56,
+    "height_m": 5.08,
+    "engines": 2,
+    "fuselage_y_offset_frac": 0.0,
+    "lod_targets": { "lod0": 32000, "lod1": 8000, "lod2": 2000, "lod3": 400 },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024
+  },
+  "f35a": {
+    "display_name": "F-35A Lightning II",
+    "length_m": 15.67,
+    "wingspan_m": 10.67,
+    "height_m": 4.38,
+    "engines": 1,
+    "fuselage_y_offset_frac": 0.0,
+    "lod_targets": { "lod0": 32000, "lod1": 8000, "lod2": 2000, "lod3": 400 },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024
   }
 }

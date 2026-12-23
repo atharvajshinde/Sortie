@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-FONT = Path(__file__).resolve().parents[2] / "data/fonts/src/Roboto-Medium.ttf"
+FONT = Path(__file__).resolve().parents[2] / "data/fonts/src/B612-Bold.ttf"
 ATLAS = (2048, 1024)
 PX_PER_M = 540.0
 PAD = 4

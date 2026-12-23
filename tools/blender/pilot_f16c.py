@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the player's own body for the three cockpits (headless Blender 5.x).
+"""Builds the player's own body for every cockpit (headless Blender 5.x).
 
 Torso, vest, harness, G-suit, boots, sleeves and gloves as seen from the pilot's
 own eyes. There is no head: the camera is there, and its shadow would lie on the
@@ -10,7 +10,7 @@ original and made by this script. The hands start from the MakeHuman base mesh
 Positions are in the pilot frame of `cockpit_f16c.py`: r = right, f = forward,
 u = up from the design eye point, in metres; parts are in millimetres.
 
-The F-16C has its stick on the right console; in the F-15C and F/A-18C
+The F-16C, F-22A and F-35A have their stick on the right console; in the F-15C and F/A-18C
 (`cockpit_twins.py`) it stands between the knees. Right arm, name tag and
 kneeboard differ, the rest is the same.
 
@@ -92,11 +92,19 @@ def centre_stick(call, name, fuel, aoa) -> Jet:
                (("GEAR", "3 GREEN"), ("FUEL, FULL", fuel), ("AOA LIMIT", aoa), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED")))
 
 
+def side_stick(call, name, notes) -> Jet:
+    return Jet(call, name, V(0.3775, 0.318, -0.545), V(-0.10, 0.20, 0.97), V(-0.14, 0.98, -0.12), SHOULDER, V(0.42, -0.25, -1.0), notes)
+
+
 JETS = {
-    "f16c": Jet("VIPER", "F-16C", V(0.3775, 0.318, -0.545), V(-0.10, 0.20, 0.97), V(-0.14, 0.98, -0.12), SHOULDER, V(0.42, -0.25, -1.0),
+    "f16c": side_stick("VIPER", "F-16C",
                 (("GEAR DOWN", "300 KT MAX"), ("FINAL AOA", "11-13 DEG"), ("CORNER", "330-440 KT"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
     "f15c": centre_stick("EAGLE", "F-15C", "6100 KG", "27.5 DEG"),
     "fa18c": centre_stick("HORNET", "F/A-18C", "4930 KG", "25 DEG"),
+    "f22a": side_stick("RAPTOR", "F-22A",
+                       (("GEAR", "3 GREEN"), ("FUEL, FULL", "8165 KG"), ("AOA LIMIT", "27.5 DEG"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
+    "f35a": side_stick("PANTHER", "F-35A",
+                       (("GEAR", "3 GREEN"), ("FUEL, FULL", "8278 KG"), ("AOA LIMIT", "27.5 DEG"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
 }
 
 

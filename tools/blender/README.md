@@ -88,6 +88,11 @@ Built from the F-16C cockpit's parts, with their own panels, centre stick, two t
 are the same, with `--jet f15c` or `--jet fa18c` for the script and that jet's name everywhere else. A full build takes
 4 to 5 minutes for High and 2 to 3 for Potato. `cockpit-views` takes `--aircraft`.
 
+## F-22A and F-35A cockpits (`cockpit_stealth.py`)
+
+From the same parts, with `--jet f22a` or `--jet f35a`. Both have the side stick. The F-35A has no HUD glass: its
+`hud_combiner` is an invisible pane (alpha below 0.01, which the game does not draw) that bounds the helmet's symbols.
+
 ## F-16C exterior (`f16c_external.py`)
 
 Extract mgg8's model (link in `assets/CREDITS.md`) to `assets/raw/f16c/mgg8/`. `--preview` halves the textures.
@@ -113,9 +118,18 @@ SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
   ./target/release/sortie-tools jet-views --check-lods --size 640x360 --tier high
 ```
 
+## F-22A and F-35A exteriors (`stealth_jets_external.py`)
+
+Shares the helpers of `twin_jets_external.py`; `stealth_jets_paint.py` holds the colours and markings. The links to the two
+source models are in `assets/CREDITS.md`. Unpack them first, as `build_all.sh` does.
+
+- Weapon bay doors are `bay_{side,main}_{in,out}_{L,R}`, each with an `_alt` node in the open pose. The F-35A has no side bays.
+- The F-22A's nozzle flaps turn with the thrust. The empty `nozzle_half_size` tells the game to draw a flat flame.
+- `jet-views` has the poses `bays-open` and `vector-up`.
+
 ## The pilot's body (`pilot_f16c.py`)
 
-Makes the body you see in the cockpit (D-320, D-443), with `--jet f16c`, `f15c` or `fa18c`. Run `fetch_assets.py` first: the hands need the MakeHuman files.
+Makes the body you see in the cockpit (D-320, D-443), with `--jet` and the jet's id. Run `fetch_assets.py` first: the hands need the MakeHuman files.
 
 ```sh
 blender --background --python-exit-code 3 --python tools/blender/pilot_f16c.py -- \

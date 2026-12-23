@@ -43,7 +43,7 @@ from airframe_kit import Soup  # noqa: E402
 
 # Source position of the sim's CG: main wheels at z = -0.65, ground 1.92 below.
 SOURCE_CG = np.array([0.0, 1.92, -0.975])
-FONT = os.path.join(HERE, "..", "..", "data", "fonts", "src", "Roboto-Medium.ttf")
+FONT = os.path.join(HERE, "..", "..", "data", "fonts", "src", "B612-Bold.ttf")
 MIRROR = np.diag([-1.0, 1.0, 1.0, 1.0])
 T0 = time.time()
 

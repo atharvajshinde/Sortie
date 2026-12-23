@@ -306,10 +306,10 @@ def right_aux(c: Cockpit, dials) -> None:
     s.text(24, -8, "FLOW PPH", 3.4)
 
 
-def left_console(c: Cockpit, near, wide) -> None:
+def left_console(c: Cockpit, near, wide, levers="THROTTLES") -> None:
     p = Panel(c, frame((-0.3275, 0.025, -0.548), (1, 0, 0), (0, 1, 0)), 186, 772)
     p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
-    s = p.sub(-52, 245, 80, 280, "THROTTLES")
+    s = p.sub(-52, 245, 80, 280, levers)
     p.d.rect(s.x, s.y - 4, 30, 214, f16.BLACK, None, 0.5, 6)
     for x in (-17, 0, 17):
         s.put(box(3, 220, 5, "black", 1.0), x, -4, key="thrslot")
