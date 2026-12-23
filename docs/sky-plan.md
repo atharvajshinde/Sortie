@@ -5,8 +5,8 @@ targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets t
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
 Status on 2026-12-23: S0, S1 and S2 are built. S3 and S4 are built on `sky-high-clouds`, S5 mostly: the light of an
-afterburner on nearby cloud and a flown night landing are missing. Frame times and golden images for S3 to S5
-are still to be done, so High has not yet shown that it meets its limits, nor has any integrated GPU.
+afterburner on nearby cloud and a flown night landing are missing. High meets its time limits on the
+RTX 4050 (`docs/perf-log.md`). Golden images, llvmpipe and integrated GPU times for S3 to S5 are still to be done.
 
 ## 1. The target
 
