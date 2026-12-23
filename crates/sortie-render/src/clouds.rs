@@ -336,7 +336,7 @@ pub fn puff_atlas(tile: u32) -> Vec<u8> {
                 let r = (u * u + v * v).sqrt();
                 let n = fbm(u * 2.6 + 5.0, v * 2.6 + 5.0, 0xc1_0d00 + u64::from(k));
                 let edge = 1.0 - smoothstep(0.82, 0.99, r);
-                dens[j * t + i] = ((1.0 - r * r) * (0.45 + 0.95 * n) - 0.05).clamp(0.0, 1.0) * edge;
+                dens[j * t + i] = ((1.0 - r * r) * (0.10 + 1.60 * n) - 0.08).clamp(0.0, 1.0) * edge;
             }
         }
         let (ox, oy) = ((k % 2) as usize * t, (k / 2) as usize * t);
@@ -375,6 +375,19 @@ fn puff_limit(tier: QualityTier) -> u8 {
         QualityTier::High => PUFFS_PER_CLUSTER as u8,
     }
 }
+
+/// Half-width of a billboard over its puff's radius. Fewer puffs have to be
+/// wider to close the gaps between them.
+fn puff_width(tier: QualityTier) -> f32 {
+    match tier {
+        QualityTier::Potato => 2.0,
+        _ => 1.7,
+    }
+}
+
+/// Part of a puff's height above the cloud base that its billboard keeps, so
+/// that the puffs of a cluster close up into one flat-bottomed mound.
+const PUFF_RISE: f64 = 0.55;
 
 /// Farthest drawn puff on `tier`, in metres; haze hides the cut-off.
 fn max_distance_m(tier: QualityTier) -> f32 {
@@ -636,10 +649,12 @@ impl CloudLayer {
             if p.rank >= limit {
                 return;
             }
-            let rel = (p.center_m + DVec3::new(shift.x, 0.0, shift.y) - cam).as_vec3();
+            let y = field.base_m + (p.center_m.y - field.base_m) * PUFF_RISE;
+            let at = DVec3::new(p.center_m.x + shift.x, y, p.center_m.z + shift.y);
+            let rel = (at - cam).as_vec3();
             let r = p.radius_m as f32;
             let d = rel.length();
-            if d > max_d + r || rel.dot(fwd) < -r {
+            if d > max_d + r || rel.dot(fwd) < -2.0 * r {
                 return;
             }
             order.push((d, i as u32, rel));
@@ -649,6 +664,7 @@ impl CloudLayer {
         }
         self.order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
+        let wide = puff_width(tier);
         self.verts.clear();
         for &(d, i, rel) in &self.order {
             let p = &self.field.puffs[i as usize];
@@ -674,7 +690,7 @@ impl CloudLayer {
                 (1.0, 1.0),
                 (-1.0, 1.0),
             ] {
-                let pos = rel + (right * cx + up * cy) * r;
+                let pos = rel + (right * (cx * wide) + up * cy) * r;
                 for f in [pos.x, pos.y, pos.z, cx, cy] {
                     self.verts.extend_from_slice(&f.to_ne_bytes());
                 }

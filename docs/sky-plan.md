@@ -5,7 +5,7 @@ targets, and a Potato tier that must still hold its budget. `PLAN.md` §5 sets t
 sets the look, and this file says what to build, in what order, and how we know each stage is done.
 
 Status on 2026-12-23: S0, S1 and S2 are built. S3 is built on `sky-high-clouds`; its
-frame times and golden images are still to be done. Still open from before: timings on an integrated GPU.
+frame times and golden images are still to be done. S4 has begun with the billboard shapes (D-469). Still open from before: timings on an integrated GPU.
 
 ## 1. The target
 

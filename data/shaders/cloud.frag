@@ -34,14 +34,17 @@ void main() {
     // Sphere normal, tilted away from rising density so each billow is lit
     // on its own sun side.
     vec2 grad = puff.gb * 2.0 - 1.0;
-    vec3 n = normalize((v_corner.x - 1.6 * grad.x) * u_cam_right
-        + (v_corner.y - 1.6 * grad.y) * u_cam_up - sqrt(1.0 - r2) * view_dir);
+    vec3 n = normalize((v_corner.x - 0.9 * grad.x) * u_cam_right
+        + (v_corner.y - 0.9 * grad.y) * u_cam_up - sqrt(1.0 - r2) * view_dir);
     float h = clamp((y - u_layer_m.x) / (u_layer_m.y - u_layer_m.x), 0.0, 1.0);
 
     // Wrapped diffuse for the sun side, self-shadowing that deepens towards
     // the base, and a thin silver edge when looking towards the sun.
     float wrap = clamp((dot(n, u_sun_dir) + 0.25) / 1.25, 0.0, 1.0);
-    float self_shadow = mix(0.35, 1.0, h) * mix(0.75, 1.0, dens);
+    // Light bounced about inside reaches the shaded side too, and the flat
+    // underside shows no lit flanks.
+    wrap = mix(0.22 + 0.78 * wrap, 0.45, smoothstep(0.15, 0.55, view_dir.y));
+    float self_shadow = mix(0.60, 1.0, h) * mix(0.75, 1.0, dens);
     float mu = max(dot(view_dir, u_sun_dir), 0.0);
     float mu2 = mu * mu;
     float silver = mu2 * mu2 * mu2 * (1.0 - smoothstep(0.2, 0.8, dens)) * 1.2;

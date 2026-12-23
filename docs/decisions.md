@@ -957,3 +957,6 @@ Plan and reasons: `docs/cockpit-feel-plan.md`. All strengths are set by eye or e
 - **D-468: `sky-lapse` tells fast from sudden.** High clouds lose the last sunlight within minutes, up to 3.4 levels in 4 s,
   evenly. A step may now also be up to 0.4 of the change over 24 s; an even change has a sixth. The check also found a
   sky kept from before when the sun jumps, for example at a restart under another sky; that is fixed.
+- **D-469: Cumulus billboards are wider than high** (2.0 on Potato, 1.7 on Medium) and sit closer to the base, so that the
+  few puffs of a cluster close up into one flat-bottomed cloud instead of separate balls. First part of S4. No more
+  puffs are drawn, but each covers more pixels; the cost is not measured yet.
