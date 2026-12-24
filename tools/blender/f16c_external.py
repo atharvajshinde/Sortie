@@ -188,13 +188,15 @@ class Node:
 
 
 class Piece:
-    __slots__ = ("node", "p", "n", "uv", "isl", "mat", "density", "lod", "glass", "source", "matrix", "edge")
+    __slots__ = ("node", "p", "n", "uv", "isl", "mat", "density", "lod", "glass", "source", "matrix", "edge", "close", "flat")
 
 
 class Model:
     def __init__(self):
         self.nodes = {}
         self.pieces = []
+        # Set while parts are added that only the High LOD0 shows.
+        self.close = False
         self.node("root", None, np.eye(4))
         self.node("fuselage", "root", np.eye(4))
 
@@ -207,6 +209,7 @@ class Model:
         if not len(p):
             return None
         q = Piece()
+        q.close, q.flat = self.close, None
         q.node, q.p, q.density, q.lod, q.glass = node, p, density, lod, False
         q.source, q.matrix = None, np.eye(4)
         q.n = ak.smooth_normals(p, deg)
@@ -226,6 +229,7 @@ class Model:
         if not part.p:
             return None
         q = Piece()
+        q.close, q.flat = self.close, None
         q.node, q.density, q.lod, q.glass = node, density, lod, False
         q.source, q.matrix = None, np.eye(4)
         q.p = np.array(part.p) / 1000
@@ -1431,7 +1435,7 @@ def add_empties(m):
 # --------------------------------------------------------------------------
 def atlas_layout(m, size):
     """Packs all unique pieces; returns the soup the texture is painted on."""
-    uniq = [p for p in m.pieces if p.source is None and not p.glass]
+    uniq = [p for p in m.pieces if p.source is None and not p.glass and p.flat is None]
     uv, isl, k = [], [], 0
     for p in uniq:
         uv.append(p.uv * p.density)
@@ -1465,6 +1469,10 @@ def atlas_layout(m, size):
             u = p.source.uv
             p.uv = u[:, ::-1] if np.linalg.det(p.matrix[:3, :3]) < 0 else u
             p.isl = p.source.isl
+        elif p.flat is not None:
+            # One plain colour for each material, from the middle of its swatch.
+            p.uv = np.array([p.flat[k].uv.reshape(-1, 2).mean(0) for k in p.mat])[:, None].repeat(3, 1)
+            p.isl = np.zeros(len(p.p), int)
         elif p.glass:
             p.uv, p.isl = np.zeros((len(p.p), 3, 2)), np.zeros(len(p.p), int)
     return uniq, scale
@@ -1532,7 +1540,7 @@ FAR_MIN = {"potato": 12, 1: 4, 2: 3}
 def shell_piece(pieces, mats, shape, n):
     """One rigid piece of `n` triangles shaped like `shape`, textured from the
     nearest opaque piece of the given materials."""
-    src = [p for p in pieces if not p.glass and p.mat[0] in mats and not p.node.startswith("missile")]
+    src = [p for p in pieces if not p.glass and not p.close and p.mat[0] in mats and not p.node.startswith("missile")]
     q = Piece()
     q.node, q.glass, q.lod = "fuselage", False, SKIN_LOD
     q.p, q.n, q.uv = ak.simplify(*[np.concatenate([getattr(p, k) for p in src]) for k in ("p", "n", "uv", "isl")], n, shape=shape)

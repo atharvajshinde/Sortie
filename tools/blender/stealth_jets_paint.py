@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 import airframe_kit as ak
 import f16c_paint as fp
+import stealth_jets_detail as dt
 import twin_jets_paint as tp
 from f16c_paint import SKIN, TURN, Lettering, lin, mix, rect, step
 from twin_jets_paint import star
@@ -25,7 +26,13 @@ SCHEME = {
 }
 RADOME = {"f22a": 8.05, "f35a": 6.95}
 SCRIPT = "stealth_jets_external.py"
-fp.SURF["flapmetal"] = ((104, 103, 102), 0.46, 0.55, 0.2)
+fp.SURF.update({
+    "flapmetal": ((104, 103, 102), 0.46, 0.55, 0.2), "flaptile": ((112, 104, 96), 0.62, 0.25, 0.3),
+    "strip": ((158, 170, 136), 0.35, 0.0, 0.0), "slat": ((92, 97, 101), 0.50, 0.2, 0.3), "hydraulic": ((96, 112, 78), 0.45, 0.1, 0.1),
+    "bolt": ((99, 105, 111), 0.40, 0.3, 0.0), "seam": ((58, 62, 66), 0.70, 0.0, 0.0),
+})
+# The normal map is as large as the colours, for crisp seams.
+SHARP = True
 
 
 def markings(j, tpm):
@@ -118,8 +125,10 @@ def panels(j):
         fin = [((Z(-4.5), Y(2.6)), (Z(-5.6), Y(5.0))), ((Z(-5.35), Y(2.6)), (Z(-6.0), Y(5.0)))] + [((Z(-3.9), Y(y)), (Z(-6.6), Y(y))) for y in (3.0, 4.1, 4.75)]
     else:
         fin = [((Z(-4.6), Y(2.4)), (Z(-6.1), Y(4.3))), ((Z(-5.35), Y(2.4)), (Z(-6.35), Y(4.3)))] + [((Z(-4.0), Y(y)), (Z(-6.6), Y(y))) for y in (2.75, 3.45, 4.05)]
-    body, w = ("fus", "nac"), 0.0024 if f22 else 0.0030
-    return [
+    body, w = ("fus", "nac"), 0.0034 if f22 else 0.0036
+    # Bolt rows on both sides of the edge of each access panel.
+    bolts = [(view, ("fus", "nac") if mat == "fus" else (mat,), rect(a0, a1, b0, b1), 0.0, True) for view, mat, a0, a1, b0, b1 in j.bolted]
+    return bolts + [
         ("side", body, side, w, False), ("side", body, boxes, w, False), ("top", body, top, w, False), ("bottom", body, below, w, False),
         ("both", ("wing",), wing, w, False), ("both", ("wing",), wing_box, w, False), ("side", ("fin",), fin, w, False), ("both", ("stab",), tail, w, False),
     ]
@@ -128,7 +137,15 @@ def panels(j):
 def least_light(tx):
     """The wing skins run a little way under the body's, which would bake into
     scribbles along the roots."""
-    return (0.94 * tx.any("wing")).astype(np.float32)
+    low = 0.94 * tx.any("wing")
+    # Weapon doors are shut while the light is baked, which would leave the
+    # bays and the doors' inner sides black once they open.
+    low = np.maximum(low, 0.42 * tx.any("bay"))
+    low = np.maximum(low, 0.70 * tx.any("door_in"))
+    swatch = (np.abs(tx.p[:, 1]) < 0.001) & (np.abs(tx.p[:, 2] - dt.SWATCH_Z) < 0.07) & ~tx.any(*SKIN)
+    for name, light in (("bay", 0.60), ("white", 0.75), ("black", 0.75), ("steel", 0.80), ("rubber", 0.80), ("hydraulic", 0.80)):
+        low = np.where(swatch, np.where(tx.any(name), light, np.maximum(low, 0.70)), low)
+    return low.astype(np.float32)
 
 
 def near_line(a, b, lo, hi, x, z):
@@ -152,6 +169,7 @@ def camouflage(j, tx, col, rough):
         patch = step(0.58, 0.63, field) * np.where(tx.any("fin"), 1.0, step(-0.25, 0.0, n[:, 1]))
     else:
         patch = step(0.50, 0.72, field)
+    col[tx.any("seam", "bolt")] = lin(s["dark"])
     c = mix(light, dark, patch)
     # Coated edges of the wings and tails.
     if f22:
@@ -186,9 +204,9 @@ def seams(j, tx, col, edge):
     """Tape over the F-35's seams reads as broad pale lines."""
     if j.name != "f35a":
         return
-    wide = [(v, c, segs, 0.020, False) for v, c, segs, _, _ in panels(j)]
+    wide = [(v, c, segs, 0.022, False) for v, c, segs, w, _ in panels(j) if w]
     line, _ = fp.panel_lines(tx, wide, np.full(len(tx.p), 0.004, np.float32))
-    tape = np.clip(line, 0, 1) * tx.any(*SKIN) * 0.30
+    tape = np.clip(line, 0, 1) * tx.any(*SKIN) * 0.55
     col[:] = mix(col, edge, tape)
 
 

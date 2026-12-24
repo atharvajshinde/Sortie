@@ -12,7 +12,7 @@ and validating sourced **CC0 / CC-BY** aircraft and cockpit models
   - `<id>_<tier>_lod{0,1,2,3}.glb` (external airframe): heavy cockpit interior
     stripped to a lightweight proxy tub + pilot silhouette behind tinted canopy
     glass; `≤ 4` materials/draw calls on Potato; `1024²` Potato / `2048²` High
-    textures; LOD targets ~25–40k / 8k / 2k / 400 tris.
+    textures; LOD targets 8k / 2k / 400 tris. LOD0 has at most 40k on Potato and no limit on High.
   - `<id>_cockpit_<tier>.glb` (first-person only): High ≤ 120k tris, Potato ≤ 35k, `≤ 6` materials,
     `2048²` High / `1024²` Potato, separated pivots (`stick`, `throttle`,
     `pedals`, `canopy`), clean `[0, 1]²` UV-mapped display quads (`hud_combiner`,
@@ -126,6 +126,10 @@ source models are in `assets/CREDITS.md`. Unpack them first, as `build_all.sh` d
 - Weapon bay doors are `bay_{side,main}_{in,out}_{L,R}`, each with an `_alt` node in the open pose. The F-35A has no side bays.
 - The F-22A's nozzle flaps turn with the thrust. The empty `nozzle_half_size` tells the game to draw a flat flame.
 - `jet-views` has the poses `bays-open` and `vector-up`.
+- `stealth_jets_detail.py` adds the small parts that only High shows: saw-toothed door edges, bay frames, pipes, launchers,
+  vents, sensor windows, hatches and bolts, nozzle tiles. Parts made while `Model.close` is set are left out of Potato and
+  of all far models. Those passed to `plain` share one swatch of colour per material, so the skin keeps its texels.
+- Baking either jet again moves its texture layout. Run `liveries.py` for it afterwards if it has added liveries.
 
 ## Liveries (`liveries.py`)
 

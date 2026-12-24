@@ -1244,3 +1244,16 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   flight-line gear.
 - **D-588: The free camera goes down to 1.2 m instead of 15 m** and moves at walking pace near the ground, so that the base
   can be inspected. `scripts/base_views.py` takes pictures and timings from fixed places at eye height.
+
+## More detail on the F-22A and F-35A (2026-12-23)
+
+- **D-589: The exteriors of the High tier have no triangle limit.** The limit was 40,000, and both jets had used most of it before
+  they had any small parts. The owner of the project asked for its removal. Potato keeps its limit and its models, and the
+  far models keep their sizes, so only jets seen from close by cost more.
+- **D-590: The normal map of these two jets is 2048 pixels wide on High**, as large as the colours. At 1024 a panel seam was
+  thinner than a texel and vanished. It costs 16 MB of texture memory for each of the two jets on High.
+- **D-591: Small parts are made by `stealth_jets_detail.py` and only High shows them.** They are laid onto the skin by casting
+  rays at it. Places and sizes come from looking at public photographs and are estimates. The seams between a door and the
+  body are still straight cuts; the saw teeth are thin plates on the door that cover them.
+- **D-592: Bays and inner sides of doors have a least brightness.** Light is baked with the weapon doors shut, which left both
+  black once the doors opened.

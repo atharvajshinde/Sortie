@@ -374,8 +374,9 @@ def edge_lines(line, p, edge, own, w, px):
         line[i] = np.maximum(line[i], np.clip((0.0030 + t * 0.5 - dist) / t, 0, 1) * np.minimum(1, 0.0070 / t))
 
 
-def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, flush):
-    """Normals and occlusion, then the four pictures of the atlas."""
+def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, flush, sharp=False):
+    """Normals and occlusion, then the four pictures of the atlas. `sharp`
+    keeps the normal map as large as the colours."""
     # --- Normal map -------------------------------------------------------
     dn = detail_normals(m, tx, own, p, uv, n, skin)
     hm = np.zeros((size, size), np.float32)
@@ -392,8 +393,16 @@ def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal
 
     ao_size = 512 if preview else 1024
     rest = np.concatenate([fx.rest_points(m, q) for q in uniq])
-    glassless = [o for o, q in zip(others, [q for q in m.pieces if q.source is not None]) if not q.glass]
-    ao = ak.bake_ao(rest, uv, np.concatenate(glassless), ao_size, 24 if preview else 96, 1.6)
+    glassless = [(o, q.close) for o, q in zip(others, [q for q in m.pieces if q.source is not None]) if not q.glass]
+    near = np.concatenate([np.full(len(q.p), q.close) for q in uniq])
+    solid = [o for o, close in glassless if not close]
+    samples = 24 if preview else 96
+    ao = ak.bake_ao(rest[~near], uv[~near], np.concatenate(solid), ao_size, samples, 1.6)
+    if near.any():
+        # Parts that only the High model shows must leave no shadow on the
+        # skin, which every model shares.
+        own_ao = ak.bake_ao(rest[near], uv[near], np.concatenate([rest[~near], *solid]), ao_size, samples, 1.6)
+        ao = np.where(ak.rasterize(uv[near], ao_size)[0] >= 0, own_ao, ao)
     ao_full = np.asarray(Image.fromarray(ao).resize((size, size), Image.BILINEAR))
     occ = np.clip(ao_full[mask], 0, 1)
     # Moving parts must not carry shadows from one pose into another.
@@ -415,7 +424,7 @@ def finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal
     k = size // (size // 2)
     alb = full(np.clip(col, 0, 1))
     orm = half(full(np.stack([occ, np.clip(rough, 0, 1), np.clip(metal, 0, 1)], 1)), k)
-    nm = half(full(ts.astype(np.float32)), k)
+    nm = half(full(ts.astype(np.float32)), 1 if sharp else k)
     nm /= np.linalg.norm(nm, axis=2, keepdims=True)
     # Potato has no occlusion or metal response, so both go into the colour.
     pot = half(full(np.clip(col * (0.30 + 0.70 * occ)[:, None] * (1 - 0.25 * metal)[:, None], 0, 1)), k)

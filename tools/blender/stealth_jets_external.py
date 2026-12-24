@@ -33,6 +33,7 @@ from mathutils import Vector  # noqa: E402
 
 import airframe_kit as ak  # noqa: E402
 import f16c_external as fx  # noqa: E402
+import stealth_jets_detail as dt  # noqa: E402
 import twin_jets_external as tj  # noqa: E402
 from airframe_kit import Soup  # noqa: E402
 from f16c_external import MID, MIRROR, SIX, V, at, bx, fan, frame_x, frame_z, lathe, log, merge, rot, sheet, tb  # noqa: E402
@@ -69,6 +70,9 @@ JETS = {
         hardpoints={1: V(0.27, 1.20, -0.70), 2: V(0.50, 1.32, -0.60), 3: V(0.74, 1.20, -0.60)},
     ),
 }
+for _jet in JETS.values():
+    # No limit: every small part is kept as it was built.
+    _jet["high_tris"] = math.inf
 tj.JETS.update(JETS)
 
 
@@ -237,6 +241,7 @@ def flat_nozzles(j):
         m.node(node, "root", frame_x(h, (1, 0, 0)))
         p = np.concatenate([j.pick("aces_ii", q).p for q in pieces])
         m.skin(node, p, "flapmetal", None, SIX, density=1.0, lod=(1.0, 0.6, 0.0), deg=30)
+        dt.nozzle_flap(j, node, p, name == "upper")
         m.mirror_nodes([node])
         tj.add_shells(j, [(p, ("flapmetal",), 12), (mir(p), ("flapmetal",), 12)])
     for x in (0.17, 1.16):
@@ -306,7 +311,9 @@ def airframe_f35a(j):
     for sx in (1, -1):
         m.skin("fuselage", slim_duct(ak.decimate(j.pick("intake_1", (sx * 1.31, 1.66, 2.51)).p, 360)), "duct", None, SIX, density=0.4, lod=MID)
     # Window of the sight under the nose.
-    m.skin("fuselage", ak.decimate(j.pick("boom_1", (0, 1.23, 6.14)).p, 260), "podglass", None, SIX, density=1.0, lod=MID)
+    sight = ak.decimate(j.pick("boom_1", (0, 1.23, 6.14)).p, 260)
+    dt.sight_frame(j, sight)
+    m.skin("fuselage", sight, "podglass", None, SIX, density=1.0, lod=MID)
     gun_fairing(j)
     round_nozzle(j)
 
@@ -329,6 +336,7 @@ def round_nozzle(j):
     away = np.einsum("ij,ij->i", face, p[0].mean(1) - V(c[0], c[1], lip + 0.6)) < 0
     p[0][away] = p[0][away][:, ::-1]
     tj.nozzles(j, lambda _: [Soup(q, q, q[..., :2]) for q in p])
+    dt.round_tiles(j, c, lip)
 
 
 def gun_fairing(j):
@@ -364,12 +372,20 @@ def gear(j):
     right, left = ak.carve(j.nose_door, [(V(0, 0, 0), V(1, 0, 0))])
     tj.door(j, "gear_door_nose_L", left, nb["x1"], z, 92)
     tj.door(j, "gear_door_nose_R", right, nb["x0"], z, -92)
+    dt.door_detail(j, "gear_door_nose_L", nb, 0.0, nb["x1"], nb["x1"], 2)
+    dt.door_detail(j, "gear_door_nose_R", nb, nb["x0"], 0.0, nb["x0"], 2)
+    dt.bay_detail(j, nb, tj.bay_top(j, nb), sides=1)
+    dt.leg_detail(j, "gear_nose", j.d["nose"], True)
     tj.bay_box(j, mb, (1, -1))
     tj.leg(j, "gear_main_L", j.d["main"], False)
     z = (mb["z0"] + mb["z1"]) / 2
     doors = ("gear_door_main_L", "gear_door_main_L_out")
     for name, skin, x, deg in zip(doors, j.main_doors, (mb["x0"], mb["x1"]), mb["swing"]):
         tj.door(j, name, skin, x, z, deg)
+        a, b = (mb["x0"], mb["split"]) if x == mb["x0"] else (mb["split"], mb["x1"])
+        dt.door_detail(j, name, mb, a, b, x, 2)
+    dt.bay_detail(j, mb, tj.bay_top(j, mb))
+    dt.leg_detail(j, "gear_main_L", j.d["main"], False)
     m.mirror_nodes([n for n in m.nodes if n.startswith("gear_main_L") or n in doors])
 
 
@@ -381,6 +397,8 @@ def weapon_bays(j):
     m = j.m
     for k, b in j.weapon_bays.items():
         tj.bay_box(j, b, (1, -1))
+        points = [j.at(p) for p in j.d["hardpoints"].values()]
+        dt.bay_detail(j, b, tj.bay_top(j, b), [p for p in points if b["x0"] < p[0] < b["x1"]], deep=k == "main")
         z = (b["z0"] + b["z1"]) / 2
         for part, skin, x, deg in (("in", j.weapon_doors[k][0], b["x0"], -86), ("out", j.weapon_doors[k][1], b["x1"], 86 if k == "main" else 112)):
             name = f"bay_{k}_{part}_L"
@@ -388,6 +406,8 @@ def weapon_bays(j):
             bind = at(hinge)
             m.node(name, "root", bind, bind, rot((0, 0, 1), math.radians(deg), hinge) @ bind)
             fx.add_door(m, name, skin, [(0, -1, 0)], 0.022, "nac")
+            a, c = (b["x0"], b["split"]) if part == "in" else (b["split"], b["x1"])
+            dt.door_detail(j, name, b, a, c, x, 3 if c - a > 0.4 else 2)
             m.mirror_nodes([name])
 
 
@@ -412,6 +432,7 @@ def canopy(j):
     q = m.skin("canopy", dome, "glass", ak.NormalField(glass), [(0, 1, 0)], density=0.15, lod=(0.3, 0.08, 0.02))
     q.glass = True
     j.glass = glass.p
+    dt.canopy_latches(j, dome)
     rails = [("aces_ii", (0.31, 2.78, 5.28), 320), ("aces_ii", (-0.31, 2.78, 5.28), 320)] if f22 else [("bearing_0", (0.47, 2.48, 4.80), 240), ("bearing_0", (-0.47, 2.48, 4.80), 240), ("bearing_0", (0, 2.85, 3.80), 320)]
     for mesh, centre, tris in rails:
         m.skin("canopy", ak.decimate(j.pick(mesh, centre, tris).p, 260), "frame", None, SIX, density=0.6, lod=MID)
@@ -485,6 +506,7 @@ def build(name, path, cockpit):
     canopy(j)
     tj.crew(j, cockpit)
     lamps(j)
+    (dt.fittings_f22a if name == "f22a" else dt.fittings_f35a)(j)
     return j
 
 

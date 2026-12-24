@@ -155,13 +155,13 @@ Crisp modern aviation realism: natural daylight colour with clean atmospheric de
 
 | Item | Target |
 |------|--------|
-| LOD0 (close, external) | 25–40 k tris |
+| LOD0 (close, external) | Potato: 20–25 k tris, at most 40 k. High: no limit (D-589) |
 | LOD1 (medium) | ~8 k |
 | LOD2 (far) | ~2 k |
 | LOD3 (very far) | ~400 |
 | Beyond that | silhouette impostor sprite (8-direction, pre-rendered) |
 | Cockpit (separate mesh, cockpit views only) | High ≤ 120 k tris, Potato ≤ 35 k, with modelled glass cockpit, HUD combiner, MFDs, ejection seat, HOTAS stick/throttle, canopy frame |
-| Textures (High) | 2048² albedo + 1024² packed (R=roughness, G=metalness, B=AO) + 1024² normal |
+| Textures (High) | 2048² albedo + 1024² packed (R=roughness, G=metalness, B=AO) + 1024² normal (2048² on the F-22A and F-35A, D-590) |
 | Textures (Potato) | 1024² albedo with baked panel lines/AO, no normal map |
 
 LODs 1–3 are **generated automatically** with `meshopt` (simplification preserving animated-node boundaries and UV seams), then hand-checked. Detail is carried by **modelled geometry where silhouettes matter** (blended strakes/LERX, engine intakes, variable exhaust nozzle petals, landing-gear struts and bays, weapon pylons and wingtip rails, bubble canopy framing, dorsal spine/antennas) and by **textures where it doesn't** (panel lines, rivets, radar-absorbent/tactical grey weathering, intake warnings, national markings).
@@ -182,7 +182,7 @@ LODs 1–3 are **generated automatically** with `meshopt` (simplification preser
    - Normalise real-world scale (metres), orientation (`+Z` forward / `+Y` up per glTF 2.0 convention), origin at CG, and strip unused vertex attributes.
    - Preserve existing animated sub-nodes and pivots (or cleanly split major control surfaces, landing gear, canopy and exhaust nozzle if the source mesh is merged) and attach afterburner, contrail, gun, wheel-contact and hardpoint empties per §6.2.
    - Consolidate/merge materials (≤ 4 draw calls per external aircraft on Potato tier; ≤ 6 materials for `cockpit.glb`) and downscale/pack textures (`1024²` Potato / `2048²` High) to stay strictly inside the Potato budget (≤ 150 draw calls, ≤ 150 k tris, ≤ 128 MB texture memory with 16 jets on screen).
-   - Run `meshopt` vertex-cache, overdraw and vertex-fetch optimisation and generate multi-LOD meshes: LOD0 (~25–40 k tris), LOD1 (~8 k), LOD2 (~2 k), LOD3 (~400), preserving silhouettes, animated-node boundaries and UV seams. Write the runtime `.glb` asset bundle with a content hash.
+   - Run `meshopt` vertex-cache, overdraw and vertex-fetch optimisation and generate multi-LOD meshes: LOD0 (§6.1), LOD1 (~8 k), LOD2 (~2 k), LOD3 (~400), preserving silhouettes, animated-node boundaries and UV seams. Write the runtime `.glb` asset bundle with a content hash.
    - Paint the other liveries over the finished colour picture (`tools/blender/liveries.py`), one picture per livery and tier; mesh and all other pictures are shared, and only liveries in use are on the GPU.
 3. `sortie-tools validate-model` checks naming, pivots, scale/orientation, tri budgets per LOD, material/draw-call count (≤ 4 per LOD0 on Potato), texture memory budget, UV seams and required empties.
 4. Turntable screenshots of every aircraft at every LOD are generated into `docs/aircraft-gallery/` for visual review.

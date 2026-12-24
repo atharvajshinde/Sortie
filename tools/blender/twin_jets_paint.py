@@ -295,4 +295,4 @@ def paint(j, uniq, scale, size, preview, log, font, look=None):
     rough = np.clip(rough + 0.2 * seam, 0.06, 1)
     log("colour painted")
     others = [fx.rest_points(m, q) for q in m.pieces if q.source is not None]
-    return fp.finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, look.least_light(tx))
+    return fp.finish(m, tx, uniq, others, own, p, uv, n, skin, mask, px, col, rough, metal, H, size, preview, log, look.least_light(tx), getattr(look, "SHARP", False))
