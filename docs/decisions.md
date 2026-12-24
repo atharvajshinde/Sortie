@@ -1156,7 +1156,7 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
   used to start after them, so older GPU numbers in the log are a little low. Potato's automatic resolution sees them too.
 - **D-511: The cockpit's solid parts are drawn first.** It has its own nearer depth range, but the order does not depend on that:
   the depth test gives the same picture in any order for solid things. Glass stays last.
-- **D-512: The desktop minimum is OpenGL 3.3, from 3.1.** Instanced arrays are core there. The user accepts losing graphics chips from
+- **D-512: The desktop minimum is OpenGL 3.3, from 3.1.** Instanced arrays are core there. We accept losing graphics chips from
   before about 2010; those with OpenGL ES 3.0 still run. Supersedes D-157's batch and D-021's versions.
 - **D-513: The forest stands in fixed tiles of 560 m** (`forest.rs`), 16 bytes a tree instead of 336 to 504, planted two tiles a frame,
   200 m before they come into range. No worker thread: a tile costs too little to need one. The rebuild of the whole

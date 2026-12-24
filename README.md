@@ -273,8 +273,7 @@ Medium sits between them. The counts are for this view at 1280 x 720, measured o
 and run it. Nothing else has to be installed. It is not signed, so Windows may warn about it: choose **More info**, then
 **Run anyway**. There is no download for Linux yet.
 
-Version 0.2.0 has the first three jets. The F-22A, the F-35A and the liveries came after it: build the game yourself to have
-them now. The rest of this section is for building the game yourself.
+Version 0.3.0 has everything described here. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
