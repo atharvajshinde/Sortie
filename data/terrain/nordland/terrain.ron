@@ -1,6 +1,6 @@
 TerrainDesc(
     name: "Nordland",
-    provenance: "Norwegian coast around Bodø, EPSG:25833, core 449520..490480 E, 7452520..7493480 N, outer 388080..551920 E, 7391080..7554920 N. Heights: NHM DTM, ©Kartverket, CC BY 4.0. Colour: Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. All changed: levelled, recoloured and, along the land edges of the map, given an invented shore. Baked by scripts/fetch_nordland.py.",
+    provenance: "Norwegian coast around Bodø, EPSG:25833, core 449520..490480 E, 7452520..7493480 N, outer 388080..551920 E, 7391080..7554920 N. Heights: NHM DTM, ©Kartverket, CC BY 4.0. Colour: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. All changed: levelled, recoloured and, along the land edges of the map, given an invented shore. Baked by scripts/fetch_nordland.py.",
     heightfield: HeightfieldDesc(
         file: "height.png",
         spacing_m: 20.0,
@@ -27,10 +27,10 @@ TerrainDesc(
     sky: Nordic,
     edge_blend_m: 12000.0,
     free_flight: FreeFlightStart(
-        x_m: -6000.0,
-        altitude_m: 1000.0,
-        z_m: 15500.0,
-        heading_deg: 80.0,
+        x_m: 6000.0,
+        altitude_m: 800.0,
+        z_m: 2500.0,
+        heading_deg: 38.0,
         speed_mps: 250.0,
     ),
     location: (latitude_deg: 67.36, longitude_deg: 14.3, utc_offset_h: 1.0),

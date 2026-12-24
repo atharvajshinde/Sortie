@@ -218,8 +218,20 @@ fn named_peaks_have_their_published_heights() {
     let t = nordland();
     for (name, x, z, published, short) in [
         ("Rypdalstinden on Landegode", 1_025.0, -4_836.0, 802.0, 10.0),
-        ("Olfjellet on Saltfjellet", 41_120.0, 65_040.0, 1_751.0, 25.0),
-        ("Hermannsdalstinden in Lofoten", -56_403.0, -64_840.0, 1_029.0, 40.0),
+        (
+            "Olfjellet on Saltfjellet",
+            41_120.0,
+            65_040.0,
+            1_751.0,
+            25.0,
+        ),
+        (
+            "Hermannsdalstinden in Lofoten",
+            -56_403.0,
+            -64_840.0,
+            1_029.0,
+            40.0,
+        ),
     ] {
         let mut top: f64 = 0.0;
         for j in -20..=20 {

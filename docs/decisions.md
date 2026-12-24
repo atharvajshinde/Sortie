@@ -1525,3 +1525,6 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   blue, so the seam of the mosaic is gone; pale shallows are kept where the satellite saw them. Water is alpha 0 exactly where land use says Water.
 - **D-767: On the 80 m map ridges keep their own height** instead of an average, which cost summits up to 39 m. An island smaller
   than the grid keeps one point.
+- **D-768: The licence of the colour layer is taken from the layer itself.** EOX's WMS capabilities (read 2026-12-24) say of
+  `s2cloudless`, "layer for 2016", that it is released under CC BY 4.0. Their general licence page of the same day describes only
+  non-commercial and paid use and does not mention 2016. We use the 2016 layer only, with the wording that its entry gives.

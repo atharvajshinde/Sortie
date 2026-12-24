@@ -62,7 +62,7 @@ RUNWAY = (3_600.0, 11_150.0, 12.6, 73.0, 3_000.0, 45.0)
 # Ends of the real runway in world metres; it is painted over with grass.
 OLD_RUNWAY = ((420.0, 11_930.0), (4_100.0, 11_200.0))
 # Free flight: x, altitude, z, heading, speed.
-START = (-6_000.0, 1_000.0, 15_500.0, 80.0, 250.0)
+START = (6_000.0, 800.0, 2_500.0, 38.0, 250.0)
 
 # Lowest dry ground, so that no land shares the height of the sea.
 SHORE_M = 0.6
@@ -657,7 +657,10 @@ def paint(rgb, g: Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | Non
     )  # fmt: skip
 
     out = lin * GRADE[0] + GRADE[1]
-    out[..., 2] = np.maximum(out[..., 2], 0.55 * out[..., 1])
+    # Leaves are never blue-green: the veil is thickest over dark woods.
+    green = out[..., 1]
+    out[..., 0] = np.maximum(out[..., 0], 0.62 * green)
+    out[..., 2] = np.clip(out[..., 2], 0.42 * green, np.maximum(0.58 * green, out[..., 0]))
     # Lakes that had to go, the real runway and the invented lowland get heath.
     heath = np.clip(blur(g.dropped.astype(np.float32), 4) * 3.0, 0.0, 1.0)
     if ease is not None:
@@ -754,7 +757,7 @@ def write_ron(path: pathlib.Path, max_m: float, sea_fields: bool) -> None:
     plain = ", ".join(str(c) for c in DEEP_SRGB)
     path.write_text(f"""TerrainDesc(
     name: "Nordland",
-    provenance: "Norwegian coast around Bodø, EPSG:25833, core 449520..490480 E, 7452520..7493480 N, outer 388080..551920 E, 7391080..7554920 N. Heights: NHM DTM, ©Kartverket, CC BY 4.0. Colour: Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. All changed: levelled, recoloured and, along the land edges of the map, given an invented shore. Baked by scripts/fetch_nordland.py.",
+    provenance: "Norwegian coast around Bodø, EPSG:25833, core 449520..490480 E, 7452520..7493480 N, outer 388080..551920 E, 7391080..7554920 N. Heights: NHM DTM, ©Kartverket, CC BY 4.0. Colour: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. All changed: levelled, recoloured and, along the land edges of the map, given an invented shore. Baked by scripts/fetch_nordland.py.",
     heightfield: HeightfieldDesc(
         file: "height.png",
         spacing_m: 20.0,
