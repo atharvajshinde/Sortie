@@ -159,9 +159,9 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 <td width="50%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stand_dark.jpg">
-  <img src="docs/media/stand_light.jpg" width="400" alt="View from the F-15C on the apron, with a crew member and a blue line that leads to the runway" />
+  <img src="docs/media/stand_light.jpg" width="400" alt="View from the F-15C on the apron, with a saluting crew chief, a marshaller behind and a blue line that leads to the runway" />
 </picture>
-<br><sub>Started, with the crew waving the jet on to the line.</sub>
+<br><sub>Started: the crew chief salutes and the marshaller takes over.</sub>
 </td>
 </tr>
 <tr>
@@ -414,8 +414,21 @@ Time to make one whole frame at 1280 x 720, processor and graphics chip together
 | Cockpit on the runway | High | 8.8 ms | 303 ms |
 
 Averages, measured on 22 December 2026 on a Core i5-1235U. Work since then made the slowest views faster: on High at
-1280 x 720, flying above an overcast went from 16.6 to 11.0 ms and low, fast flight from 10.4 to 8.5 ms (23 December). The F-22A
-and F-35A have not been timed. Without a graphics chip the game does not reach 60 fps yet.
+1280 x 720, flying above an overcast went from 16.6 to 11.0 ms and low, fast flight from 10.4 to 8.5 ms (23 December). Without a
+graphics chip the game does not reach 60 fps yet.
+
+On the airbase with its crew, on the same Intel Iris Xe on 24 December 2026:
+
+| View | Potato | Medium | High |
+|---|---|---|---|
+| F-16C cockpit on the stand | 4.1 ms | 5.6 ms | 7.4 ms |
+| F-15C during a cold start | 4.0 ms | 6.2 ms | 7.2 ms |
+| Along the flight line | 3.7 ms | 5.6 ms | 7.6 ms |
+| Into the open hangar | 3.0 ms | 3.7 ms | 6.3 ms |
+| F-22A cockpit on the runway | 4.5 ms | 5.3 ms | 7.2 ms |
+| F-35A cockpit on the runway | 4.4 ms | 5.1 ms | 7.0 ms |
+| F-22A from behind | 3.2 ms | 3.4 ms | 6.2 ms |
+| F-35A from behind | 3.3 ms | 5.0 ms | 6.0 ms |
 
 > **Not measured yet:** Raspberry Pi, Steam Deck and older Intel graphics, and online play between two real computers.
 > Every measurement so far is in [`docs/perf-log.md`](docs/perf-log.md).
