@@ -219,7 +219,7 @@ impl<T: Transport> Server<T> {
         config.bots = config.bots.min((MAX_ROSTER - MAX_PLAYERS) as u8);
         let mut world = CombatWorld::without_player(Arc::clone(fleet.get(0)), config.map.seed);
         world.wind = config.map.air();
-        world.pavements = std::mem::take(&mut config.pavements);
+        world.set_airfields(std::mem::take(&mut config.pavements));
         world.clouds = std::mem::take(&mut config.clouds);
         let mut server = Self {
             world,
@@ -268,6 +268,11 @@ impl<T: Transport> Server<T> {
     /// The simulated world.
     pub fn world(&self) -> &CombatWorld {
         &self.world
+    }
+
+    /// The world, to move something in it by hand.
+    pub fn world_mut(&mut self) -> &mut CombatWorld {
+        &mut self.world
     }
 
     /// Counters since the start.

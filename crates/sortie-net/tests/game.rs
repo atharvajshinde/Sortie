@@ -21,6 +21,7 @@ use sortie_sim::aircraft::{AircraftState, ControlInputs};
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
+use sortie_sim::gear::Pavement;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::wind::WindLevel;
 
@@ -761,4 +762,47 @@ fn bomb_hit_between_two_clients() {
         "expected bomb hit or kill news for P0 (min_blast_dist={min_blast_dist:.1} m): {:?}",
         g.seats[0].news
     );
+}
+
+#[test]
+fn a_client_and_the_server_agree_on_a_jet_that_hits_a_parked_one() {
+    let field = Pavement::new([0.0, 0.0], 30.0, 3_000.0, 45.0);
+    for link in [LinkProfile::BROADBAND, LinkProfile::BAD_WIFI] {
+        let mut c = config(Mode::FreeForAll, 0);
+        c.map.wind = WindLevel::Calm;
+        c.pavements = vec![field];
+        let mut g = Game::new(c, &[link]);
+        g.seats[0].world.set_airfields(vec![field]);
+        g.run(2.0, |_, w, t| {
+            (weave(&w.player().state, t, 0), Default::default())
+        });
+
+        // The server puts the jet beside the one on stand 1, rolling at it.
+        let (across, along) = sortie_core::airfield::stand_m(1);
+        let [x, z] = field.world_xz(across, along - 26.0);
+        let ac = &mut g.server.world_mut().aircraft[0];
+        let spec = ac.airframe.spec.clone();
+        ac.state = AircraftState::on_runway(&spec, x, z, GROUND_M, field.heading_rad, 0.5);
+        ac.state.vel_ned_mps = ac.state.att * DVec3::X * 8.0;
+        let taxi = ControlInputs {
+            gear_down: true,
+            throttle: 0.0,
+            ..ControlInputs::default()
+        };
+        g.run(0.6, |_, _, _| (taxi, Default::default()));
+        let before = g.seats[0].client.stats().corrections;
+        g.run(8.0, |_, _, _| (taxi, Default::default()));
+
+        let (server, seat) = (&g.server.world().aircraft[0], &g.seats[0]);
+        let mine = seat.world.player();
+        assert!(server.damage.airframe_hp < 0.99, "it hit nothing");
+        assert!((mine.damage.airframe_hp - server.damage.airframe_hp).abs() < 1e-3);
+        let (a, b) = (&mine.state.health, &server.state.health);
+        assert!((a.wing_l - b.wing_l).abs() < 1e-3 && (a.wing_r - b.wing_r).abs() < 1e-3);
+        let gap = mine.state.pos_ned_m.distance(server.state.pos_ned_m);
+        assert!(gap < 0.3, "{gap:.2} m apart");
+        // It saw the crash coming by itself.
+        let more = seat.client.stats().corrections - before;
+        assert!(more <= 12, "{more} corrections");
+    }
 }
