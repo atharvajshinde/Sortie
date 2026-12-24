@@ -36,9 +36,10 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | Moving exhaust nozzles on the F-15C and F/A-18C |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. Stealth: radars see all five jets equally well |
-| **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | |
-| **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
+| **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
+| **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
+| **19 missions**: nine training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Campaign**: the ten fights in a row with five aircraft to lose | |
@@ -273,7 +274,7 @@ Medium sits between them. The counts are for this view at 1280 x 720, measured o
 and run it. Nothing else has to be installed. It is not signed, so Windows may warn about it: choose **More info**, then
 **Run anyway**. There is no download for Linux yet.
 
-Version 0.3.0 has everything described here. The rest of this section is for building the game yourself.
+Version 0.3.0 has everything described here except stealth, chaff and the flight Radar missile defence, which came later. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
@@ -385,7 +386,7 @@ cargo run --release -p sortie-net --bin sortie-server
 |---|---|---|---|
 | `W` `S` | Nose down, nose up | `Space` | Fire the cannon |
 | `A` `D` | Roll left, right | `Enter` | Launch a missile, or drop a bomb in `CCIP` (`M`) |
-| `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare |
+| `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare and chaff |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
 | `I` | Start a cold jet by itself | `Z` | Parking brake |

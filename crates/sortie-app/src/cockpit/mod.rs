@@ -496,7 +496,7 @@ impl Cockpit {
                 .map_or("Not used on this page", |k| PAGE_ROW[k].0)
                 .to_owned(),
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
-            Role::Flare => "Press to release one".to_owned(),
+            Role::Flare => "Press to release one of each".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
             _ if rests(c) != c.stops.len() => format!("{}%", 10 * self.own[i]),
             _ => sentence(&c.stops[self.stop(i, places)].0),

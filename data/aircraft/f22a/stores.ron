@@ -7,6 +7,16 @@ StoresSpec(
     pair_pos_m: (1.56, -0.31, 2.49),
     pair_in_model: false,
     bays: Some((pair: Side)),
+    // Radar cross sections in m^2. A radar in the game that sees an ordinary jet
+    // from 35 km sees one of 0.0001 m^2 from 3.5 km (docs/radar-plan.md).
+    radar_echo: Some((
+        nose_m2: 0.0001,
+        side_m2: 0.02,
+        tail_m2: 0.005,
+        open_bays_m2: 0.5,
+        source: "Nose: \"a metal marble\", US Air Force as reported by StrategyPage, 25 November 2005; 0.0001 m^2 is the usual, unofficial figure for it. The rest: guesses",
+        estimated: true,
+    )),
     hardpoints: [
         (id: 1, pos_m: (1.56, -0.31, 2.49)),
         (id: 2, pos_m: (0.29, -0.76, 1.91)),

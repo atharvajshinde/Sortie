@@ -1698,7 +1698,7 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         ("Space", "Gun"),
         ("Enter", "AIM-9 / bomb"),
         ("M", "Weapon"),
-        ("X", "Flare"),
+        ("X", "Flare, chaff"),
         ("Tab", "Target"),
         ("1-4/V", "View"),
         ("F", "FLCS"),

@@ -272,7 +272,7 @@ impl ButtonAction {
             Self::FireGun => "Fire cannon",
             Self::FireMissile => "Launch missile / drop bomb",
             Self::CycleWeapon => "Weapon / HUD mode",
-            Self::DeployFlare => "Deploy flare",
+            Self::DeployFlare => "Flare and chaff",
             Self::ToggleMasterArm => "Master arm",
             Self::ToggleGear => "Landing gear",
             Self::ToggleAirbrake => "Airbrake",

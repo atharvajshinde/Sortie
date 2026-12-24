@@ -261,7 +261,7 @@ Default flight keys (F2 in the game changes them):
   0                Light: off, taxi, landing
   Space            Fire gun                   Enter               Launch missile / drop bomb
   M                Weapon / HUD mode          N                   Master arm
-  X                Drop flare                 Tab                 Next target
+  X                Drop flare and chaff       Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
   Mouse            Steer to the circle        (Settings, Pilot: circle, virtual stick or off)
   C + mouse        Look round, keys fly       [ / ]               Zoom out / in

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::SimError;
 use crate::aircraft::{AircraftSpec, AircraftState};
 use crate::bays::BaySpec;
+use crate::echo::EchoSpec;
 
 /// A weapon that can hang on a station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -112,6 +113,9 @@ pub struct StoresSpec {
     /// Bays inside the body that hold every store; most jets have none.
     #[serde(default)]
     pub bays: Option<BaySpec>,
+    /// How it echoes a radar; an ordinary jet names nothing.
+    #[serde(default)]
+    pub radar_echo: Option<EchoSpec>,
     /// Stations.
     pub hardpoints: Vec<Hardpoint>,
     /// Store data.
@@ -168,6 +172,9 @@ impl StoresSpec {
                     return Err(format!("loadout `{}` has an unknown rack `{r}`", l.id));
                 }
             }
+        }
+        if self.radar_echo.as_ref().is_some_and(|e| !e.is_sane()) {
+            return Err("radar echoes must be positive".to_owned());
         }
         let sane = |m: f64, d: f64| m > 0.0 && m.is_finite() && d >= 0.0 && d.is_finite();
         if !self.stores.iter().all(|s| sane(s.mass_kg, s.drag_area_m2))
