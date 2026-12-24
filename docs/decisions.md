@@ -1558,8 +1558,8 @@ The whole of it is in `docs/radar-plan.md`.
   figure is an estimate.
 - **D-736: Sliding wears a jet away.** 12 kJ for each kilogram destroys it, so a belly landing at 70 m/s costs about a quarter to a half.
   A jet that slides on its canopy kills its pilot. Water brakes harder, lets the bow ride up while it is fast, and
-  floods the engine; a jet put down gently floats for some seconds and then sinks. All of it is estimated.
-- **D-737: Wrecks stay for the flight, six at most.** They slide and tumble with the same physics until they lie still, burn for 150 s and then
+  floods the engine; a jet put down gently floats for a while and then sinks (D-746). All of it is estimated.
+- **D-737: Wrecks stay for the flight, six at most.** They slide and tumble with the same physics until they lie still on points all round their middle, burn for 150 s and then
   smoulder. In water nothing burns. The oldest goes first. Nothing breaks off. Server and client keep them by themselves; the
   protocol only carries which legs are folded and whether a jet is empty.
 - **D-738: Computer pilots turn away from a jet they are about to hit, and level off in time.** Jets now collide in the air. They look
@@ -1569,3 +1569,19 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-740: Network protocol 11 and film format 3.** The flight itself changed and there is one more switch, so older films no longer play.
 - **D-741: A missile defence flight also ends when the enemies have no missiles left.** One of them can lose its way without ever
   following the player, and then the mission never ended. Scripts can read `ctx.enemy_missiles`.
+- **D-742: The last seconds start only when nothing helps.** Near the ground the real flight model flies nine ways out, one in each tick,
+  over the ground as it is and over ground 2 m lower. Only if all end in a deadly crash does the scene begin. Tests fly low over hills,
+  pull out of dives, land with and without wheels and take off, with every jet: the scene never starts when the pilot lives.
+- **D-743: The scene is fear, not panic.** Every view cuts to the cockpit and the HUD goes. The breath and heart quicken, the eyes go between the
+  ground and the instruments, both hands haul at the stick, the alarm hurries and the shaking grows. The player still flies. No voice,
+  no injury, no jokes. At the impact picture and sound end in the same frame, 3 s of black silence follow, and the debrief fades in.
+  Times and strengths were set by eye. **Settings > Pilot > Last seconds** turns it off.
+- **D-744: Backspace, held for 0.5 s, ejects.** `K` and `M` were taken. The push shown is 12 G, the figure published for the ACES II. The
+  screen goes dark after 0.4 s with the scene on or off, because there is nothing to fly any more. The debrief says whether the pilot lived and why.
+- **D-745: The empty jet belongs to the player's own machine once the player flies again.** Online each machine flies it on by itself, as with
+  wrecks. Computer pilots do not eject.
+- **D-746: A ditched jet fills with water in 14 s** (estimated) and goes under after 8 to 24 s, depending on the jet. A card names the key to
+  eject. What an engine has left below 5% health counts the water, so the network needs no new field.
+- **D-747: The pilot feels the ground.** The push of the ground on the hull counts in the G reading, up to 3 G. Harder than that is a blow.
+- **D-748: Smoke and dust fade close to the eye**, because one flat picture there covered the whole cockpit.
+- **D-749: `--crash-demo belly|wreck|water|dive|eject`** shows each ending, for pictures and to try it. It draws no HUD.

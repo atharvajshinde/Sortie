@@ -1131,3 +1131,29 @@ Flown by the tests with half fuel, beside the jets it borrows from:
 | Pitch, roll, yaw in 1.5 s at 90 m/s | 36, 174, 25 degrees | 27, 105, 15 degrees | 23, 99, 15 degrees |
 
 Without afterburner it holds Mach 1.78 at 12 km. Rolling when slow is only a little better than in the F-16C (171 degrees).
+
+## Crashes, ejection and harder flying (2026-12-24)
+
+`--bench`, 1280x720, Intel Iris Xe, 150 frames, one run each, before (commit 31b701d) and after. The game shows the same scenes:
+
+| View | Tier | Frame before | Frame after | Draws | Triangles |
+|---|---|---|---|---|---|
+| Low chase | Potato | 4.1 ms | 3.6 ms | 67 | 136,244 |
+| Runway | Potato | 4.0 ms | 4.1 ms | 65 | 131,278 |
+| Low chase | High | 7.0 ms | 7.0 ms | 177 | 424,629 |
+| Runway | High | 6.4 ms | 6.5 ms | 158 | 381,805 |
+
+The differences are noise. Texture memory did not change (52.5 MB on Potato).
+
+Processor time, from `cargo run --release -p sortie-sim --example figures`, one F-16C:
+
+| Job | Before | After |
+|---|---|---|
+| One jet, a tick at 3,000 m | 0.9 us | 1.2 us |
+| One jet, a tick at 60 m | 0.9 us | 1.4 us |
+| Eight jets fighting, a tick | 412 us | 409 us |
+| Sliding on the belly, a tick | | 2.7 us |
+| One look for a way out, a tick close to the ground | | 0.23 ms |
+| The look at all nine, once, when the last seconds begin | | 0.24 ms |
+
+A burning wreck seen from behind on Potato takes 4.3 ms a frame, with at most 78 draws and 135,276 triangles.
