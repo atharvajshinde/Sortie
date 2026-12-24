@@ -533,6 +533,34 @@ mod tests {
     }
 
     #[test]
+    fn nothing_stands_in_the_sea() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let t = Terrain::load(&dir.join("../../data/terrain/nordland")).expect("nordland");
+        let g = TreeGround::new(&t);
+        let texel_m = t.heightfield.extent_m() / f64::from(t.land_use.size());
+        let water = |x: f64, z: f64| {
+            let at = |v: f64, o: f64| ((v - o) / texel_m).floor() as i64;
+            let o = t.heightfield.origin_m();
+            t.land_use.get(at(x, o.x), at(z, o.y)).class() == sortie_terrain::LandUse::Water
+        };
+        // Every few metres over 40 km2 of wooded shore round the airfield.
+        let mut checked = 0;
+        for k in 0..1_000 {
+            for i in 0..1_000 {
+                let (x, z) = (f64::from(i) * 6.3, 9_000.0 + f64::from(k) * 6.3);
+                if !g.wooded(x, z) && g.open_rock(x, z).is_none() {
+                    continue;
+                }
+                checked += 1;
+                for (dx, dz) in [(9.0, 0.0), (-9.0, 0.0), (0.0, 9.0), (0.0, -9.0)] {
+                    assert!(!water(x + dx, z + dz), "water beside {x}, {z}");
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
+    }
+
+    #[test]
     fn no_trees_on_the_desert_airfield() {
         let t = sierra();
         let af = t.desc.airfields.first().expect("airfield");

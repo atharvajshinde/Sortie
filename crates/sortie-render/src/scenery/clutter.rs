@@ -11,7 +11,7 @@ use sortie_gl::{
     BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, Texture2d,
     TextureDesc, TextureFormat, Uniform, Wrap,
 };
-use sortie_terrain::Terrain;
+use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::airbase::Frame;
 
@@ -144,16 +144,50 @@ fn push_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, rank: f32, color: [u8; 4], u
     }
 }
 
+/// Colours of small things on open ground, 8-bit sRGB.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ClutterTones {
+    fresh: [f32; 3],
+    dry: [f32; 3],
+    rock: [f32; 3],
+}
+
+impl ClutterTones {
+    pub(super) fn of(sky: SkyPreset) -> Self {
+        match sky {
+            // Grey-green sage, dry straw and warm granite.
+            SkyPreset::HighDesert | SkyPreset::Temperate => Self {
+                fresh: [146.0, 147.0, 130.0],
+                dry: [172.0, 161.0, 134.0],
+                rock: [142.0, 134.0, 122.0],
+            },
+            // Juniper, heather and grey gneiss. ESTIMATED by eye.
+            SkyPreset::Nordic => Self {
+                fresh: [84.0, 98.0, 62.0],
+                dry: [116.0, 100.0, 76.0],
+                rock: [122.0, 122.0, 117.0],
+            },
+        }
+    }
+}
+
 /// Two crossed cards, and a level one that fills the crown from above.
-fn push_bush(out: &mut Vec<u8>, foot: Vec3, height: f32, rank: f32, rng: &mut Rng) {
+fn push_bush(
+    out: &mut Vec<u8>,
+    foot: Vec3,
+    height: f32,
+    rank: f32,
+    tones: &ClutterTones,
+    rng: &mut Rng,
+) {
     let half_w = height * (0.75 + 0.35 * rng.next() as f32);
     let yaw = (rng.next() * std::f64::consts::PI) as f32;
     let u0 = if rng.next() > 0.5 { 0.25 } else { 0.0 };
-    // From grey-green sage to dry straw.
     let dry = rng.next().powi(2) as f32;
     let light = 0.80 + 0.35 * rng.next() as f32;
     let mix = |a: f32, b: f32| ((a + (b - a) * dry) * light).clamp(0.0, 255.0) as u8;
-    let color = [mix(146.0, 172.0), mix(147.0, 161.0), mix(130.0, 134.0), 255];
+    let ([r0, g0, b0], [r1, g1, b1]) = (tones.fresh, tones.dry);
+    let color = [mix(r0, r1), mix(g0, g1), mix(b0, b1), 255];
     for c in 0..2 {
         let a = yaw + std::f32::consts::FRAC_PI_2 * c as f32;
         let dir = Vec3::new(a.cos(), 0.0, a.sin()) * half_w;
@@ -193,16 +227,13 @@ fn push_boulder(
     radius: f32,
     sides: usize,
     rank: f32,
+    tones: &ClutterTones,
     rng: &mut Rng,
 ) {
     let yaw = rng.next() as f32 * std::f32::consts::TAU;
     let tone = 0.80 + 0.35 * rng.next() as f32;
-    let color = [
-        (142.0 * tone) as u8,
-        (134.0 * tone) as u8,
-        (122.0 * tone) as u8,
-        0,
-    ];
+    let [r, g, b] = tones.rock.map(|c| (c * tone) as u8);
+    let color = [r, g, b, 0];
     let shoulder = radius * (0.55 + 0.4 * rng.next() as f32);
     let ring: Vec<(Vec3, Vec3)> = (0..sides)
         .map(|s| {
@@ -326,10 +357,18 @@ fn build_tile(
                 size,
                 budget.rock_sides,
                 rank,
+                &ground.tones,
                 &mut item.rng,
             );
         } else {
-            push_bush(&mut tile.bytes, foot, size, rank, &mut item.rng);
+            push_bush(
+                &mut tile.bytes,
+                foot,
+                size,
+                rank,
+                &ground.tones,
+                &mut item.rng,
+            );
         }
         tile.ends.push((tile.bytes.len() / STRIDE) as u32);
     }

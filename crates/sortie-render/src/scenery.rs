@@ -77,6 +77,7 @@ pub struct TreeGround {
     outer_mask: Vec<u64>,
     outer_size: u32,
     base_level_m: f64,
+    tones: clutter::ClutterTones,
 }
 
 /// Ground that grows no trees, one bit per land-use texel: `open` is scrub
@@ -89,17 +90,17 @@ struct OpenCover {
 }
 
 impl OpenCover {
-    fn new(lu: &sortie_terrain::LandUseMap) -> Self {
+    fn new(lu: &sortie_terrain::LandUseMap, coast: bool) -> Self {
         Self {
-            open: land_use_mask(lu, |c| matches!(c, LandUse::Scrub | LandUse::Rock)),
-            rock: land_use_mask(lu, |c| c == LandUse::Rock),
+            open: land_use_mask(lu, coast, |c| matches!(c, LandUse::Scrub | LandUse::Rock)),
+            rock: land_use_mask(lu, coast, |c| c == LandUse::Rock),
             size: lu.size(),
         }
     }
 }
 
-fn build_woodland_mask(lu: &sortie_terrain::LandUseMap) -> Vec<u64> {
-    land_use_mask(lu, |c| {
+fn build_woodland_mask(lu: &sortie_terrain::LandUseMap, coast: bool) -> Vec<u64> {
+    land_use_mask(lu, coast, |c| {
         matches!(
             c,
             LandUse::Conifer | LandUse::Deciduous | LandUse::Orchard | LandUse::Hedgerow
@@ -107,16 +108,31 @@ fn build_woodland_mask(lu: &sortie_terrain::LandUseMap) -> Vec<u64> {
     })
 }
 
-fn land_use_mask(lu: &sortie_terrain::LandUseMap, wanted: impl Fn(LandUse) -> bool) -> Vec<u64> {
+/// One bit per texel of `lu` whose class is `wanted`. On a map with a `coast`
+/// texels next to water are left out: the shoreline is drawn smoother than
+/// its texels, and nothing may stand in the sea.
+fn land_use_mask(
+    lu: &sortie_terrain::LandUseMap,
+    coast: bool,
+    wanted: impl Fn(LandUse) -> bool,
+) -> Vec<u64> {
     let size = lu.size();
     let n = size as usize * size as usize;
     let mut mask = vec![0u64; n.div_ceil(64)];
     for (k, cover) in lu.texels().iter().enumerate() {
-        if wanted(cover.class()) {
+        if wanted(cover.class()) && !(coast && next_to_water(lu, k)) {
             mask[k / 64] |= 1 << (k % 64);
         }
     }
     mask
+}
+
+/// Whether one of the eight texels around texel `k` is water.
+fn next_to_water(lu: &sortie_terrain::LandUseMap, k: usize) -> bool {
+    let n = lu.size() as usize;
+    let (x, y) = (k % n, k / n);
+    let around = |c: usize| c.saturating_sub(1)..=(c + 1).min(n - 1);
+    around(y).any(|j| around(x).any(|i| lu.texels()[j * n + i].class() == LandUse::Water))
 }
 
 fn mask_at(hf: &Heightfield, mask: &[u64], size: u32, x: f64, z: f64) -> bool {
@@ -135,26 +151,31 @@ impl TreeGround {
     /// Copies heights and woodland (conifer, broadleaf, orchard and
     /// hedgerow classes) from `terrain` (core and optional outer).
     pub fn new(terrain: &Terrain) -> Self {
-        let mask = build_woodland_mask(&terrain.land_use);
+        let coast = terrain.desc.sea_level_m.is_some();
+        let mask = build_woodland_mask(&terrain.land_use, coast);
         let size = terrain.land_use.size();
         let (outer_hf, outer_mask, outer_size) = match &terrain.outer {
             Some(o) => (
                 Some(o.heightfield.clone()),
-                build_woodland_mask(&o.land_use),
+                build_woodland_mask(&o.land_use, coast),
                 o.land_use.size(),
             ),
             None => (None, Vec::new(), 0),
         };
         Self {
             hf: terrain.heightfield.clone(),
-            cover: OpenCover::new(&terrain.land_use),
-            outer_cover: terrain.outer.as_ref().map(|o| OpenCover::new(&o.land_use)),
+            cover: OpenCover::new(&terrain.land_use, coast),
+            outer_cover: terrain
+                .outer
+                .as_ref()
+                .map(|o| OpenCover::new(&o.land_use, coast)),
             mask,
             size,
             outer_hf,
             outer_mask,
             outer_size,
             base_level_m: terrain.desc.base_level_m,
+            tones: clutter::ClutterTones::of(terrain.desc.sky),
         }
     }
 
