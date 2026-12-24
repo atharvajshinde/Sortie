@@ -2,183 +2,185 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Sortie</title>
+<title>Sortie, a free jet combat simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A free, open-source modern jet combat simulator under the MIT licence. Download the Windows installer or get the source.">
-<meta name="theme-color" content="#17142b">
-<meta property="og:title" content="Sortie, a free and open-source jet combat simulator">
+<meta name="description" content="A free, open-source jet combat simulator. Six jets, 18 missions and online dogfights over the real Sierra Nevada. Download the Windows installer or build it on Linux.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Sortie, a free jet combat simulator">
 <meta property="og:image" content="https://atharvajshinde.github.io/Sortie/media/hero_light.jpg">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/b612-bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <a href="#top" aria-label="Sortie, top of the page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 396 120" aria-hidden="true"><path d="M30 104C8 70 22 30 62 26M106 40C122 62 100 92 52 104" fill="none" stroke="var(--apricot)" stroke-width="5" stroke-dasharray="11 7"/><path d="M18 110H66" stroke="currentColor" stroke-width="9"/><path d="M0 -30L1.6 -23L2.8 -14L5 -5L18 6L18 10L5 11L4.6 15L11 21L11 24.5L3.6 23L2.6 27L0 27L-2.6 27L-3.6 23L-11 24.5L-11 21L-4.6 15L-5 11L-18 10L-18 6L-5 -5L-2.8 -14L-1.6 -23Z" fill="currentColor" transform="translate(84 31) rotate(105)"/><g stroke="currentColor"><path fill="currentColor" d="M181.8 38.5Q179.9 37.4 178.3 36.6Q176.7 35.8 175.4 35.2Q174.1 34.6 172.9 34.3Q171.7 34.1 170.5 34.1Q168.9 34.1 167.5 34.4Q166 34.8 164.9 35.6Q163.7 36.3 163 37.6Q162.3 38.9 162.3 40.8Q162.3 42.5 163.1 43.8Q163.9 45.1 165.3 46.1Q166.6 47.2 168.3 48Q170 48.9 171.9 49.7Q174 50.7 176.1 51.7Q178.3 52.8 180.3 54Q182.3 55.2 184.1 56.7Q185.9 58.2 187.2 60Q188.5 61.9 189.3 64.1Q190 66.4 190 69.2Q190 74.1 188 77.7Q186 81.4 182.6 83.8Q179.3 86.2 175 87.5Q170.6 88.7 166 88.7Q160.7 88.7 156.2 87.2Q151.8 85.7 147.3 82.9L153.1 73.4Q154.2 74.1 155.7 75Q157.3 75.9 159 76.7Q160.8 77.5 162.5 78Q164.3 78.5 165.9 78.5Q167.8 78.5 169.6 78Q171.4 77.6 172.8 76.6Q174.2 75.5 175 73.9Q175.9 72.3 175.9 69.9Q175.9 67.7 174.9 66Q173.8 64.3 172.2 62.9Q170.5 61.6 168.4 60.6Q166.3 59.5 164.2 58.5Q161.2 57 158.2 55.5Q155.3 54 153 52Q150.7 50.1 149.2 47.7Q147.8 45.2 147.8 41.9Q147.8 37.7 149.7 34.4Q151.5 31.1 154.6 28.8Q157.7 26.6 161.6 25.4Q165.4 24.3 169.5 24.3Q174.4 24.3 178.9 25.8Q183.5 27.4 188.1 30.5ZM217.6 88.7Q212.5 88.7 208.4 86.9Q204.2 85.1 201.2 81.8Q198.2 78.6 196.5 74.3Q194.9 69.9 194.9 64.8Q194.9 59.7 196.5 55.3Q198.1 51 201 47.8Q204 44.7 208.2 42.9Q212.4 41.1 217.6 41.1Q222.6 41.1 226.8 42.9Q231 44.7 234 47.8Q237 51 238.6 55.3Q240.3 59.7 240.3 64.8Q240.3 69.9 238.7 74.3Q237.1 78.6 234.1 81.8Q231.2 85.1 227 86.9Q222.8 88.7 217.6 88.7ZM226.6 65.8Q226.6 63 226.1 60.2Q225.6 57.4 224.5 55.2Q223.4 53 221.6 51.7Q219.9 50.3 217.4 50.3Q215.1 50.3 213.4 51.5Q211.7 52.6 210.7 54.6Q209.6 56.5 209.1 59Q208.6 61.4 208.6 64Q208.6 66.9 209.1 69.7Q209.6 72.5 210.7 74.6Q211.8 76.8 213.5 78.1Q215.3 79.5 217.7 79.5Q220 79.5 221.7 78.3Q223.4 77.2 224.5 75.2Q225.5 73.3 226.1 70.9Q226.6 68.4 226.6 65.8ZM275.7 51.6Q274.9 51.2 274.2 50.9Q273.6 50.6 272.9 50.5Q272.2 50.3 271.5 50.2Q270.7 50.2 269.8 50.2Q268.6 50.2 267.4 50.8Q266.2 51.3 265.1 52.3Q264 53.3 263.1 54.5Q262.1 55.7 261.5 57.1V88H247.8V42.1L261.5 40.7V50.4L265.4 41.8Q266.1 41.5 267.4 41.3Q268.6 41.1 269.7 41.1Q272 41.1 273.5 41.4Q275 41.8 276.3 42.5ZM295.8 71.7Q295.8 73.8 295.9 75.3Q296 76.7 296.3 77.6Q296.7 78.5 297.2 78.9Q297.7 79.3 298.4 79.3Q299.3 79.3 300.1 79.1Q300.9 78.9 301.5 78.7Q302.3 78.5 302.9 78.1L306.9 85Q306.4 85.5 305.4 86.1Q304.3 86.8 303 87.3Q301.6 87.9 299.9 88.3Q298.2 88.7 296.4 88.7Q291.8 88.7 289.1 87.2Q286.4 85.8 284.9 83.4Q283.4 80.9 283 77.7Q282.5 74.4 282.5 70.8V51.2H276.2V41.8H282.5V34.3L295.6 26.6V41.8H307.8L306.6 51.2H295.8ZM328.4 88H315.1V43.9L328.4 42.6ZM314.8 25H328.6V34.7H314.8ZM377.1 81.4Q375.5 83 373.7 84.3Q371.9 85.6 369.7 86.6Q367.6 87.6 364.9 88.1Q362.3 88.7 359.2 88.7Q353.1 88.7 348.9 86.7Q344.6 84.7 341.9 81.4Q339.2 78.1 337.9 73.8Q336.7 69.6 336.7 64.9Q336.7 61.9 337.3 59Q337.9 56.1 339.1 53.5Q340.2 50.8 342 48.6Q343.8 46.3 346.2 44.7Q348.6 43 351.6 42.1Q354.6 41.1 358.2 41.1Q363.3 41.1 367 42.6Q370.7 44.1 373.1 46.8Q375.4 49.4 376.6 53.2Q377.8 56.9 377.8 61.5Q377.8 62.6 377.7 64.4Q377.5 66.3 377.3 68.4H349.2Q349.2 70.7 350.1 72.7Q351 74.8 352.5 76.3Q353.9 77.8 355.8 78.7Q357.8 79.6 360 79.6Q361.9 79.6 363.5 79.2Q365.2 78.8 366.6 78.2Q367.9 77.5 369 76.9Q370 76.2 370.6 75.7ZM365.9 59.8Q365.9 57.8 365.6 56.1Q365.3 54.4 364.5 53.1Q363.7 51.8 362.3 51Q361 50.2 358.8 50.2Q357 50.2 355.6 50.8Q354.3 51.5 353.3 52.4Q352.3 53.3 351.7 54.4Q351 55.4 350.7 56.2L346.9 60.6L354.2 59.8Z"/></g></svg></a>
+  <a href="#top" aria-label="Sortie, top of the page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 396 120" aria-hidden="true"><path d="M30 104C8 70 22 30 62 26M106 40C122 62 100 92 52 104" fill="none" stroke="var(--accent)" stroke-width="5" stroke-dasharray="11 7"/><path d="M18 110H66" stroke="currentColor" stroke-width="9"/><path d="M0 -30L1.6 -23L2.8 -14L5 -5L18 6L18 10L5 11L4.6 15L11 21L11 24.5L3.6 23L2.6 27L0 27L-2.6 27L-3.6 23L-11 24.5L-11 21L-4.6 15L-5 11L-18 10L-18 6L-5 -5L-2.8 -14L-1.6 -23Z" fill="currentColor" transform="translate(84 31) rotate(105)"/><g stroke="currentColor"><path fill="currentColor" d="M181.8 38.5Q179.9 37.4 178.3 36.6Q176.7 35.8 175.4 35.2Q174.1 34.6 172.9 34.3Q171.7 34.1 170.5 34.1Q168.9 34.1 167.5 34.4Q166 34.8 164.9 35.6Q163.7 36.3 163 37.6Q162.3 38.9 162.3 40.8Q162.3 42.5 163.1 43.8Q163.9 45.1 165.3 46.1Q166.6 47.2 168.3 48Q170 48.9 171.9 49.7Q174 50.7 176.1 51.7Q178.3 52.8 180.3 54Q182.3 55.2 184.1 56.7Q185.9 58.2 187.2 60Q188.5 61.9 189.3 64.1Q190 66.4 190 69.2Q190 74.1 188 77.7Q186 81.4 182.6 83.8Q179.3 86.2 175 87.5Q170.6 88.7 166 88.7Q160.7 88.7 156.2 87.2Q151.8 85.7 147.3 82.9L153.1 73.4Q154.2 74.1 155.7 75Q157.3 75.9 159 76.7Q160.8 77.5 162.5 78Q164.3 78.5 165.9 78.5Q167.8 78.5 169.6 78Q171.4 77.6 172.8 76.6Q174.2 75.5 175 73.9Q175.9 72.3 175.9 69.9Q175.9 67.7 174.9 66Q173.8 64.3 172.2 62.9Q170.5 61.6 168.4 60.6Q166.3 59.5 164.2 58.5Q161.2 57 158.2 55.5Q155.3 54 153 52Q150.7 50.1 149.2 47.7Q147.8 45.2 147.8 41.9Q147.8 37.7 149.7 34.4Q151.5 31.1 154.6 28.8Q157.7 26.6 161.6 25.4Q165.4 24.3 169.5 24.3Q174.4 24.3 178.9 25.8Q183.5 27.4 188.1 30.5ZM217.6 88.7Q212.5 88.7 208.4 86.9Q204.2 85.1 201.2 81.8Q198.2 78.6 196.5 74.3Q194.9 69.9 194.9 64.8Q194.9 59.7 196.5 55.3Q198.1 51 201 47.8Q204 44.7 208.2 42.9Q212.4 41.1 217.6 41.1Q222.6 41.1 226.8 42.9Q231 44.7 234 47.8Q237 51 238.6 55.3Q240.3 59.7 240.3 64.8Q240.3 69.9 238.7 74.3Q237.1 78.6 234.1 81.8Q231.2 85.1 227 86.9Q222.8 88.7 217.6 88.7ZM226.6 65.8Q226.6 63 226.1 60.2Q225.6 57.4 224.5 55.2Q223.4 53 221.6 51.7Q219.9 50.3 217.4 50.3Q215.1 50.3 213.4 51.5Q211.7 52.6 210.7 54.6Q209.6 56.5 209.1 59Q208.6 61.4 208.6 64Q208.6 66.9 209.1 69.7Q209.6 72.5 210.7 74.6Q211.8 76.8 213.5 78.1Q215.3 79.5 217.7 79.5Q220 79.5 221.7 78.3Q223.4 77.2 224.5 75.2Q225.5 73.3 226.1 70.9Q226.6 68.4 226.6 65.8ZM275.7 51.6Q274.9 51.2 274.2 50.9Q273.6 50.6 272.9 50.5Q272.2 50.3 271.5 50.2Q270.7 50.2 269.8 50.2Q268.6 50.2 267.4 50.8Q266.2 51.3 265.1 52.3Q264 53.3 263.1 54.5Q262.1 55.7 261.5 57.1V88H247.8V42.1L261.5 40.7V50.4L265.4 41.8Q266.1 41.5 267.4 41.3Q268.6 41.1 269.7 41.1Q272 41.1 273.5 41.4Q275 41.8 276.3 42.5ZM295.8 71.7Q295.8 73.8 295.9 75.3Q296 76.7 296.3 77.6Q296.7 78.5 297.2 78.9Q297.7 79.3 298.4 79.3Q299.3 79.3 300.1 79.1Q300.9 78.9 301.5 78.7Q302.3 78.5 302.9 78.1L306.9 85Q306.4 85.5 305.4 86.1Q304.3 86.8 303 87.3Q301.6 87.9 299.9 88.3Q298.2 88.7 296.4 88.7Q291.8 88.7 289.1 87.2Q286.4 85.8 284.9 83.4Q283.4 80.9 283 77.7Q282.5 74.4 282.5 70.8V51.2H276.2V41.8H282.5V34.3L295.6 26.6V41.8H307.8L306.6 51.2H295.8ZM328.4 88H315.1V43.9L328.4 42.6ZM314.8 25H328.6V34.7H314.8ZM377.1 81.4Q375.5 83 373.7 84.3Q371.9 85.6 369.7 86.6Q367.6 87.6 364.9 88.1Q362.3 88.7 359.2 88.7Q353.1 88.7 348.9 86.7Q344.6 84.7 341.9 81.4Q339.2 78.1 337.9 73.8Q336.7 69.6 336.7 64.9Q336.7 61.9 337.3 59Q337.9 56.1 339.1 53.5Q340.2 50.8 342 48.6Q343.8 46.3 346.2 44.7Q348.6 43 351.6 42.1Q354.6 41.1 358.2 41.1Q363.3 41.1 367 42.6Q370.7 44.1 373.1 46.8Q375.4 49.4 376.6 53.2Q377.8 56.9 377.8 61.5Q377.8 62.6 377.7 64.4Q377.5 66.3 377.3 68.4H349.2Q349.2 70.7 350.1 72.7Q351 74.8 352.5 76.3Q353.9 77.8 355.8 78.7Q357.8 79.6 360 79.6Q361.9 79.6 363.5 79.2Q365.2 78.8 366.6 78.2Q367.9 77.5 369 76.9Q370 76.2 370.6 75.7ZM365.9 59.8Q365.9 57.8 365.6 56.1Q365.3 54.4 364.5 53.1Q363.7 51.8 362.3 51Q361 50.2 358.8 50.2Q357 50.2 355.6 50.8Q354.3 51.5 353.3 52.4Q352.3 53.3 351.7 54.4Q351 55.4 350.7 56.2L346.9 60.6L354.2 59.8Z"/></g></svg></a>
   <nav>
-    <a href="#licence">Licence</a>
-    <a href="#jets">Jets</a>
+    <a href="#missions">Missions</a>
     <a href="#install">Install</a>
     <a href="https://github.com/atharvajshinde/Sortie">GitHub</a>
   </nav>
 </header>
 
 <main id="top">
-<section class="hero">
-  <video id="show" poster="media/hero.webp" muted loop playsinline preload="auto" aria-label="Four F-16Cs flying an airshow at dusk, recorded in the game"><source src="media/airshow.mp4" type="video/mp4"></video>
-  <div>
-    <h1><span>Free as in freedom.</span> <span>Fast as in Mach 2.5.</span></h1>
-    <p class="lead">Sortie is an open-source combat simulator with five modern fighter jets. It is MIT licensed and costs nothing.</p>
-    <div class="buttons">
-      <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.2.0/sortie-0.2.0-windows-x86_64-setup.exe">Download for Windows</a>
-      <a class="button line" href="https://github.com/atharvajshinde/Sortie">Source on GitHub</a>
-    </div>
-    <p class="facts">Version <span data-version>0.2.0</span>, <span data-size>206 MB</span>, for 64-bit Windows 10 and 11.<span data-next> The F-22A, F-35A, the liveries and the crew of the airbase are newer than this version. Until the next one, <a href="#linux">build the game from source</a> to have them.</span><br>You also need your own copy of the song “Macarena”. <a href="#install">Yes, really</a></p>
-    <button id="motion" type="button" hidden>Pause video</button>
+<section class="intro">
+  <h1>A free jet combat simulator</h1>
+  <p>Take off from a desert airbase, fly over 164 km of the real Sierra Nevada, and fight computer pilots or your friends. The code is open and the game costs nothing.</p>
+  <div class="get">
+    <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.3.0/sortie-0.3.0-windows-x86_64-setup.exe">Download for Windows</a>
+    <p>Version <span data-version>0.3.0</span>, <span data-size>364 MB</span>. On Linux, <a href="#linux">build it from source</a>.</p>
   </div>
 </section>
 
-<section class="band licence" id="licence">
-  <h2>Yours to fly, read, change and share</h2>
-  <p class="mit" aria-hidden="true">MIT</p>
-  <div class="deed">
-    <blockquote cite="https://github.com/atharvajshinde/Sortie/blob/main/LICENSE-MIT">Permission is hereby granted, <strong>free of charge, to any person</strong> obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software <strong>without restriction</strong>, including without limitation the rights to <strong>use, copy, modify, merge, publish, distribute, sublicense, and/or sell</strong> copies of the&nbsp;Software&nbsp;[…]</blockquote>
-    <div class="terms">
-      <div><h3>All it asks</h3><p>Keep the copyright and licence notice with copies. There is no warranty. <a href="https://github.com/atharvajshinde/Sortie/blob/main/LICENSE-MIT">Read the MIT licence</a></p></div>
-      <div><h3>Or Apache-2.0</h3><p>Sortie is dual licensed. Use it under <a href="https://github.com/atharvajshinde/Sortie/blob/main/LICENSE-APACHE">Apache-2.0</a> if that suits you better.</p></div>
-      <div><h3>Models, maps and fonts</h3><p>Our own work, CC0, public domain or Open Font License. <a href="https://github.com/atharvajshinde/Sortie/blob/main/assets/CREDITS.md">Every asset and its author</a></p></div>
-    </div>
-  </div>
-</section>
-
-<section id="jets">
-  <div class="band">
-    <h2><span>Five jets.</span> <span>Five flight models.</span></h2>
-    <p class="lead">Each has fly-by-wire controls, a 3D cockpit with working displays, a 20 mm cannon and missiles. An automated test flew these figures in the simulator. <a href="https://github.com/atharvajshinde/Sortie#proof">Compare them with the real jets</a></p>
-    <p class="lead">The F-22A and F-35A carry their weapons inside, behind doors that open to fire. Radars in the game see all five equally well: stealth is not simulated.</p>
-  </div>
-  <figure class="jet" style="--at:20%">
-    <img loading="lazy" src="media/f16c.webp" srcset="media/f16c-1600.webp 1600w, media/f16c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-16Cs banking over the mountains at dawn with afterburners lit">
-    <figcaption>
-      <h3 class="name"><small>Fighting Falcon</small>F-16C</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.97</dd></div><div><dt>climb rate</dt><dd>267 m/s</dd></div><div><dt>take-off roll</dt><dd>457 m</dd></div></dl>
-    </figcaption>
-  </figure>
-  <figure class="jet" style="--at:20%">
-    <img loading="lazy" src="media/f15c.webp" srcset="media/f15c-1600.webp 1600w, media/f15c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-15Cs with lit afterburners in a golden evening sky">
-    <figcaption>
-      <h3 class="name"><small>Eagle</small>F-15C</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 2.50</dd></div><div><dt>climb rate</dt><dd>255 m/s</dd></div><div><dt>take-off roll</dt><dd>287 m</dd></div></dl>
-    </figcaption>
-  </figure>
-  <figure class="jet" style="--at:62%">
-    <img loading="lazy" src="media/fa18c.webp" srcset="media/fa18c-1600.webp 1600w, media/fa18c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F/A-18Cs crossing above the desert mountains at noon">
-    <figcaption>
-      <h3 class="name"><small>Hornet</small>F/A-18C</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.80</dd></div><div><dt>climb rate</dt><dd>223 m/s</dd></div><div><dt>take-off roll</dt><dd>384 m</dd></div></dl>
-    </figcaption>
-  </figure>
-  <figure class="jet" style="--at:20%">
-    <img loading="lazy" src="media/f22a.webp" srcset="media/f22a-1600.webp 1600w, media/f22a.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-22As banking over the mountains at dawn with afterburners lit">
-    <figcaption>
-      <h3 class="name"><small>Raptor</small>F-22A</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 2.02</dd></div><div><dt>climb rate</dt><dd>305 m/s</dd></div><div><dt>take-off roll</dt><dd>306 m</dd></div></dl>
-    </figcaption>
-  </figure>
-  <figure class="jet" style="--at:68%">
-    <img loading="lazy" src="media/f35a.webp" srcset="media/f35a-1600.webp 1600w, media/f35a.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F-35As crossing above the desert mountains in the evening">
-    <figcaption>
-      <h3 class="name"><small>Lightning II</small>F-35A</h3>
-      <dl class="figures"><div><dt>top speed at 12 km</dt><dd>Mach 1.62</dd></div><div><dt>climb rate</dt><dd>203 m/s</dd></div><div><dt>take-off roll</dt><dd>453 m</dd></div></dl>
-    </figcaption>
-  </figure>
-</section>
-
-<section class="band" id="liveries">
-  <h2>Pick your paint</h2>
-  <p class="lead">Each of the five jets has five liveries, chosen in the Hangar. Online, everybody sees yours.</p>
-  <div class="paints">
-    <figure><img loading="lazy" src="media/livery_display.webp" width="1600" height="900" alt="F-16C in orange, white and green"><figcaption><b>Display team</b> F-16C</figcaption></figure>
-    <figure><img loading="lazy" src="media/livery_aggressor.webp" width="1600" height="900" alt="F/A-18C in brown and sand camouflage"><figcaption><b>Aggressor</b> F/A-18C</figcaption></figure>
-    <figure><img loading="lazy" src="media/livery_leader.webp" width="1600" height="900" alt="Grey F-15C with green and yellow tail fins"><figcaption><b>Squadron leader</b> F-15C</figcaption></figure>
-    <figure><img loading="lazy" src="media/livery_black.webp" width="1600" height="900" alt="F-16C in black"><figcaption><b>Night black</b> F-16C</figcaption></figure>
-  </div>
-</section>
-
-<section>
-  <div class="seat"><img loading="lazy" src="media/cockpit.webp" srcset="media/cockpit-1600.webp 1600w, media/cockpit.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="2160" alt="View from the F-16C cockpit towards a low sun, with the HUD, radar and stores displays"></div>
-  <div class="band play">
-    <h2>Take the front seat</h2>
-    <dl>
-      <div><dt>18 missions</dt><dd>Eight training flights and ten fights over two maps. One is 164 km of the real Sierra Nevada.</dd></div>
-      <div><dt>A campaign</dt><dd>Nine fights in a row. You start with five aircraft, and a lost one is not replaced.</dd></div>
-      <div><dt>Online dogfights</dt><dd>Free for all, teams or duel, with computer pilots. You host the game yourself.</dd></div>
-      <div><dt>Weather you can use</dt><dd>From a clear sky to a thunderstorm with rain and lightning. Clouds hide you from enemy eyes and heat seekers, but not from radar.</dd></div>
-      <div><dt>An airbase at work</dt><dd>The ground crew pulls your chocks and shows you out to the taxiway and back in to your stand, with real marshalling signals.</dd></div>
-      <div><dt>Real nights</dt><dd>Over 8,000 stars in their true places, and a moon that lights the mountains.</dd></div>
-      <div><dt>No strings</dt><dd>No account, no ads, no purchases. The game uses the network only for online play.</dd></div>
+<form class="sheet" id="jets" autocomplete="off">
+  <fieldset class="jets">
+    <legend>Choose a jet. All six are drawn to the same scale.</legend>
+    <label style="--w:10.1" data-jet="f16c" data-name="F-16C Fighting Falcon" data-span="9.45 m" data-speed="Mach 1.97 at 12 km" data-climb="267 m/s" data-roll="457 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f16c" checked><img src="media/plan/f16c_standard.webp" width="864" height="1248" alt="F-16C Fighting Falcon from above"><b>F-16C</b></label>
+    <label style="--w:10.9" data-jet="f35a" data-name="F-35A Lightning II" data-span="10.7 m" data-speed="Mach 1.62 at 12 km" data-climb="203 m/s" data-roll="453 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f35a"><img src="media/plan/f35a_standard.webp" width="864" height="1248" alt="F-35A Lightning II from above"><b>F-35A</b></label>
+    <label style="--w:12.2" data-jet="fa18c" data-name="F/A-18C Hornet" data-span="11.43 m" data-speed="Mach 1.80 at 12 km" data-climb="223 m/s" data-roll="384 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="fa18c"><img src="media/plan/fa18c_standard.webp" width="864" height="1248" alt="F/A-18C Hornet from above"><b>F/A-18C</b></label>
+    <label style="--w:13.1" data-jet="f15c" data-name="F-15C Eagle" data-span="13.05 m" data-speed="Mach 2.50 at 12 km" data-climb="255 m/s" data-roll="287 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f15c"><img src="media/plan/f15c_standard.webp" width="864" height="1248" alt="F-15C Eagle from above"><b>F-15C</b></label>
+    <label style="--w:13.9" data-jet="f22a" data-name="F-22A Raptor" data-span="13.56 m" data-speed="Mach 2.02 at 12 km" data-climb="305 m/s" data-roll="306 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f22a"><img src="media/plan/f22a_standard.webp" width="864" height="1248" alt="F-22A Raptor from above"><b>F-22A</b></label>
+    <label style="--w:13.1" data-jet="xf15" data-name="XF-15 Altair (fictional)" data-span="13.05 m" data-speed="Mach 2.69 at 15 km" data-climb="422 m/s" data-roll="228 m" data-paints="standard:First Magnitude|metal:Bare metal|test:Test colours|black:Matte black"><input type="radio" name="jet" value="xf15"><img src="media/plan/xf15_standard.webp" width="864" height="1248" alt="XF-15 Altair (fictional) from above"><b>XF-15</b></label>
+  </fieldset>
+  <div class="block">
+    <dl aria-live="polite">
+      <div class="wide"><dt>Aircraft</dt><dd data-f="name">F-16C Fighting Falcon</dd></div>
+      <div><dt>Wing span</dt><dd data-f="span">9.45 m</dd></div>
+      <div><dt>Top speed</dt><dd data-f="speed">Mach 1.97 at 12 km</dd></div>
+      <div><dt>Climb</dt><dd data-f="climb">267 m/s</dd></div>
+      <div><dt>Take-off run</dt><dd data-f="roll">457 m</dd></div>
+      <div><dt>Grid</dt><dd>2 m</dd></div>
     </dl>
+    <fieldset class="paints" hidden><legend>Paint</legend></fieldset>
+  </div>
+</form>
+<div class="wrap under">
+  <p>These are the game’s own models. An automatic test flew each jet in the simulator to get the figures; <a href="https://github.com/atharvajshinde/Sortie#proof">the README sets them beside the real aircraft</a>.</p>
+  <p>The F-22A and F-35A carry their weapons behind doors, but radars see them as well as any other jet: stealth is not simulated. The XF-15 never existed. It has no weapons and is there to be flown for fun.</p>
+</div>
+
+<figure class="full"><img id="flying" src="media/f16c.webp" srcset="media/f16c-1600.webp 1600w, media/f16c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-16C in flight, drawn by the game"></figure>
+
+<section class="wrap split" id="start">
+  <div>
+    <h2>Start it yourself</h2>
+    <p>The jet can stand on the apron with everything off. Every switch in the cockpit can be clicked, and a card tells you which one is next.</p>
+    <ol>
+      <li>Battery on</li>
+      <li>Starter on, wait for 20% rpm</li>
+      <li>Fuel on, wait for idle</li>
+      <li>Generator on, the screens wake up</li>
+      <li>Lights on, canopy shut, and the ground crew pulls the chocks</li>
+      <li>Release the parking brake and follow the marshaller</li>
+    </ol>
+    <p>In a hurry? <kbd>I</kbd> does all of it but the brake. You can also begin on the runway or in the air.</p>
+  </div>
+  <figure>
+    <img loading="lazy" src="media/stand_light.jpg" width="2400" height="1350" alt="View from the F-15C cockpit on the apron, a crew member saluting on the left and a marshaller ahead">
+    <figcaption>F-15C, ready to taxi. The blue line leads to runway 34.</figcaption>
+  </figure>
+</section>
+
+<section class="wrap" id="missions">
+  <h2>18 missions</h2>
+  <div class="missions">
+    <div>
+      <h3>Training</h3>
+      <dl>
+      <div><dt>First flight</dt><dd>Learn to turn, climb, go fast and pull G in the Owens Valley. Nobody shoots.</dd></div>
+      <div><dt>Training sortie</dt><dd>Take off from runway 34, fly through the Owens North gate, then come back and land.</dd></div>
+      <div><dt>Cold start</dt><dd>The jet stands on the apron with everything off. Start it, taxi to runway 34 and take off.</dd></div>
+      <div><dt>Gunnery</dt><dd>Two drones circle over the valley. Shoot both down with the gun. They do not shoot back.</dd></div>
+      <div><dt>Heat seekers</dt><dd>Learn the AIM-9M on two drones: find the target, wait for the tone, shoot in range.</dd></div>
+      <div><dt>Missile defence</dt><dd>Two enemies come one after the other, each with one heat seeker and no gun. Survive both missiles with flares and hard turns.</dd></div>
+      <div><dt>Dive bombing</dt><dd>Two groups of trucks stand in the open north of the base. Hit one of them with a Mk 82.</dd></div>
+      <div><dt>Radar missiles</dt><dd>Two target drones, 15 and 24 km away. Destroy them with the AIM-120, far out of reach of anything else.</dd></div>
+      </dl>
+    </div>
+    <div>
+      <h3>Fights</h3>
+      <dl>
+      <div><dt>Owens Valley intercept</dt><dd>Scramble from runway 34, shoot down Bandit 1 with the gun or an AIM-9, then return and land.</dd></div>
+      <div><dt>Pair over the valley</dt><dd>Two bandits are coming down the Owens Valley. You and Viper 2 stop them.</dd></div>
+      <div><dt>Convoy</dt><dd>A convoy of six trucks and two armoured vehicles has halted on the valley road, with one fighter above it. Destroy half of it and come home.</dd></div>
+      <div><dt>Hold the base</dt><dd>Three waves are on their way to Sierra Range. An enemy that circles over the base for a minute closes it. Viper 2 stays with you, Viper 3 over the runway.</dd></div>
+      <div><dt>Four against two</dt><dd>Four bandits with young pilots and few missiles. You and Viper 2 have more of everything except jets.</dd></div>
+      <div><dt>Long range</dt><dd>Two F-15Cs with young pilots come down the valley, one radar missile each. You and Viper 2 have two. The first shots come from 25 km.</dd></div>
+      <div><dt>Bring them home</dt><dd>Vipers 5 and 6 are damaged and come down the Owens Valley without weapons. Two bandits are behind them. Bring at least one back to Sierra Range.</dd></div>
+      <div><dt>Sweep over the Vale</dt><dd>Fly three points across the Vale and clear the sky at each one. Viper 2 is with you.</dd></div>
+      <div><dt>Depot at dawn</dt><dd>Cross the Vale low and hit the fuel depot in its middle. Two fighters are looking for you.</dd></div>
+      <div><dt>The ace</dt><dd>One enemy, their best pilot, the same jet as yours. No wingman. The hardest flight here.</dd></div>
+      </dl>
+    </div>
+  </div>
+  <div class="modes">
+    <p><b>Campaign.</b> The ten fights in a row with five aircraft. A lost one is not replaced.</p>
+    <p><b>Online.</b> Free for all, teams or a duel, with computer pilots to fill the sky. You host the game yourself, on your own network or by address.</p>
+    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or a made-up map, the Vale.</p>
   </div>
 </section>
 
-<section class="band quality">
-  <h2>Runs on a potato</h2>
-  <p class="lead">Potato is the name of the lowest quality level. It keeps the sun, haze and colours of High and draws less detail. Drag to compare.</p>
+<section class="sky">
+  <div class="wrap"><h2>Weather and night</h2>
+  <p>Clouds hide you from enemy pilots and heat-seeking missiles, but not from radar. After dark over 8,000 stars stand in their true places, and the moon is bright enough to fly by.</p></div>
+  <figure class="full"><img loading="lazy" src="media/storm.webp" srcset="media/storm-1600.webp 1600w, media/storm.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F-16Cs under the dark ceiling of a thunderstorm"><figcaption>Thunderstorm, noon</figcaption></figure>
+  <figure class="full"><img loading="lazy" src="media/moonlight.webp" srcset="media/moonlight-1600.webp 1600w, media/moonlight.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="Four F-22As crossing in front of moonlit clouds"><figcaption>Broken cloud, moonlight</figcaption></figure>
+</section>
+
+<section class="wrap" id="quality">
+  <h2>Potato and High</h2>
+  <p>Potato is the lowest quality level. It draws less detail and keeps the sun, haze and colours. Drag the line to compare.</p>
   <div class="compare" id="compare">
     <img loading="lazy" src="media/potato_light.jpg" width="2400" height="1350" alt="An F-16C from behind on Potato, with simple round clouds">
     <img loading="lazy" src="media/high_light.jpg" width="2400" height="1350" alt="The same view on High, with detailed clouds and sharper ground">
-    <b>Potato</b><b>High</b><i></i>
+    <b>Potato, 3.6 ms</b><b>High, 5.9 ms</b><i></i>
     <input id="split" type="range" min="0" max="100" value="50" aria-label="Move the line between Potato and High">
   </div>
-  <div class="cost">
-    <p><strong>3.6 ms</strong>a frame on Potato</p>
-    <p><strong>5.9 ms</strong>a frame on High</p>
-    <p class="note">This view at 1280 x 720 on Intel Iris Xe graphics (Core i5-1235U, Linux). 60 fps allows 16.7 ms. Older Intel graphics, the Raspberry Pi 5 and the Steam Deck are targets, but have not been measured yet.</p>
+  <p class="small">Time to draw this view at 1280 × 720 on a laptop with Intel Iris Xe graphics. 60 frames a second allow 16.7 ms. The game is meant for older Intel graphics, the Raspberry Pi 5 and the Steam Deck too, but nobody has measured it there yet.</p>
+</section>
+
+<section class="wrap split song">
+  <figure>
+    <video id="show" poster="media/hero_light.jpg" muted loop playsinline controls preload="none" width="1280" height="640" aria-label="Four F-16Cs flying the opening airshow at dusk, without sound"><source src="media/airshow.mp4" type="video/mp4"></video>
+    <figcaption>The airshow, without its song</figcaption>
+  </figure>
+  <div>
+    <h2>You need the Macarena</h2>
+    <p>Yes, really. The game opens with an airshow flown to that song, and it does not start without it.</p>
+    <p>The recording is not ours to give away, so bring your own MP3 or WAV. On Windows it goes in <code>%APPDATA%\sortie\music</code>, with “Macarena” in the file name.</p>
   </div>
 </section>
 
-<section class="band" id="install">
-  <h2>Install it on Windows</h2>
-  <ol class="steps">
-    <li><h3>Run the installer</h3><p>It needs no administrator rights and nothing else has to be installed. It is not signed, so Windows may warn you: choose <b>More info</b>, then <b>Run anyway</b>.</p></li>
-    <li><h3>Add “Macarena”</h3><p>The game opens with an airshow set to this song and does not start without it. The recording is not ours to give away. Put your own MP3 or WAV, with “Macarena” in its file name, in <code>%APPDATA%\sortie\music</code>.</p></li>
-    <li><h3>Fly</h3><p>Choose <b>Fly</b>, then <b>First flight</b>. It starts in the air and teaches turning, climbing and pulling G. Keyboard, mouse, gamepad and joystick all work. Press <b>H</b> to see the keys.</p></li>
-  </ol>
-  <div class="two">
+<section class="wrap" id="install">
+  <h2>Install</h2>
+  <div class="systems">
     <div>
-      <h3>Check the download</h3>
-      <p>Run <code>Get-FileHash</code> on the installer in PowerShell. The SHA-256 must be:</p>
-      <div class="code"><pre class="wrap"><code data-hash>1b3cd926796ab10babeb6445b6871f227a86559a9309b82420062934bb49b064</code></pre><button type="button">Copy</button></div>
+      <h3>Windows 10 and 11</h3>
+      <p>Run the installer. It needs no administrator rights. It is not signed, so Windows may warn you: choose <b>More info</b>, then <b>Run anyway</b>.</p>
+      <p>Add the song, start the game and choose <b>Fly</b>, then <b>First flight</b>. Keyboard, mouse, gamepad and joystick all work, and <kbd>H</kbd> shows the keys.</p>
+      <p><a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.3.0/sortie-0.3.0-windows-x86_64-setup.exe">Download for Windows</a></p>
+      <details><summary>Check the download</summary>
+        <p><code>Get-FileHash</code> in PowerShell must give this SHA-256:</p>
+        <pre class="wrapped"><code data-hash>c3aecd1f6abeaf4cb5843a7f681d830d54e08915d267ae6920f259ef54a828bc</code></pre>
+      </details>
     </div>
-    <div>
-      <h3 id="linux">Linux</h3>
+    <div id="linux">
+      <h3>Linux</h3>
       <div data-linux><p>Build it with Rust, a C compiler and CMake. The <a href="https://github.com/atharvajshinde/Sortie#install">README</a> lists the packages for Arch, Debian and Ubuntu.</p></div>
-      <div class="code"><pre><code>git clone https://github.com/atharvajshinde/Sortie.git
+      <pre><code>git clone https://github.com/atharvajshinde/Sortie.git
 cd Sortie
-cargo run --release -p sortie-app</code></pre><button type="button">Copy</button></div>
+cargo run --release -p sortie-app</code></pre>
     </div>
   </div>
 </section>
 </main>
 
-<section class="end">
-  <div>
-    <h2>Runway 34 is yours</h2>
-    <p class="lead">Fly it, or help build it. Sortie is in early development, written from scratch in Rust, and its missions are Lua files that you can edit.</p>
-    <div class="buttons">
-      <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.2.0/sortie-0.2.0-windows-x86_64-setup.exe">Download for Windows</a>
-      <a class="button line" href="https://github.com/atharvajshinde/Sortie">Source on GitHub</a>
-    </div>
+<footer>
+  <div class="wrap">
+    <p>Sortie is in early development. <a href="https://github.com/atharvajshinde/Sortie/issues">Report a problem</a>, <a href="https://github.com/atharvajshinde/Sortie/blob/main/CONTRIBUTING.md">help build it</a> or read <a href="https://github.com/atharvajshinde/Sortie/blob/main/PLAN.md">the plan</a>.</p>
+    <p>The code is under the <a href="https://github.com/atharvajshinde/Sortie/blob/main/LICENSE-MIT">MIT licence</a> or <a href="https://github.com/atharvajshinde/Sortie/blob/main/LICENSE-APACHE">Apache 2.0</a>, whichever suits you. Models, maps and fonts are <a href="https://github.com/atharvajshinde/Sortie/blob/main/assets/CREDITS.md">credited one by one</a>. © 2026 The Sortie contributors.</p>
   </div>
-  <div>
-    <nav class="links" aria-label="Project">
-      <a href="https://github.com/atharvajshinde/Sortie/releases">Releases</a>
-      <a href="https://github.com/atharvajshinde/Sortie/issues">Report a problem</a>
-      <a href="https://github.com/atharvajshinde/Sortie/blob/main/CONTRIBUTING.md">Contribute</a>
-      <a href="https://github.com/atharvajshinde/Sortie/blob/main/PLAN.md">Roadmap</a>
-    </nav>
-    <footer>© 2026 The Sortie contributors. MIT or Apache-2.0. Every picture and the video come from the game.</footer>
-  </div>
-</section>
+</footer>
 <script src="site.js"></script>
 </body>
 </html>

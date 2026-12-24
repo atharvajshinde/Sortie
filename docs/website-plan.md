@@ -1,59 +1,44 @@
 # Website plan
 
-One page where a visitor sees the game, understands that it is free software, and downloads the Windows installer.
+One page where a visitor sees the game, understands what it is, and downloads it. Live at
+https://atharvajshinde.github.io/Sortie/, second design of 2026-12-24.
 
-Status: 2026-12-23. Live at https://atharvajshinde.github.io/Sortie/.
+## 1. The idea
 
-## 1. What it must do
+**The page is the Hangar's drawing sheet.** The first screen shows all six jets from above on a 2 m grid, at one scale.
+Choosing one fills the title block with its figures, offers its paints and changes the picture below. No other page can
+use this, because it is made of this game's models and numbers.
 
-| Visitor | Needs | Where |
-|---|---|---|
-| A Windows player | The installer in one click, and what to expect from it | First screen, then "Install" |
-| Someone who cares about free software | The licence in its own words | "Licence", the dark band |
-| A Linux player | Commands that build the game, or the files once they are released | "Install" |
-| A developer | The repository and how to help | Header, "Source", footer |
+`DESIGN.md` applies here as it does in the menus: the day and night cards, ink lines, square corners, B612, and magenta
+for the one main action, the download. Dark mode is the night card, by the visitor's own setting.
 
 ## 2. Rules
 
-- The game's own pictures carry the page, full width. The colours are those of its dusk: night, violet and apricot, with
-  cream for the licence. Apricot marks the download. Lettering is Archivo (OFL), wide and heavy for titles. `DESIGN.md`
-  is for the menus in the game and does not apply here.
-- MIT comes first. The page also says that Apache-2.0 is the alternative, and that some assets have their own licences.
-- Every number comes from the README or the release. What is not measured is said to be not measured.
-- What gets in a player's way is said before the download: the installer is unsigned, and the game needs a song that
-  it cannot include.
-- Every picture is taken by the game. `scripts/readme_media.py web` renews the wide ones in `website/media`, and the
-  comparison uses two from `docs/media`.
-- The video has no sound, can be paused, and does not start for visitors who ask for less motion.
-- No framework, tracker, cookie or outside font.
+- Headings name what follows. No slogans, no pairs of short sentences, no rows of feature boxes.
+- A list is a real list: the missions and their texts come from `data/missions`.
+- Every number comes from the README, the aircraft's data or the release. What is not measured is said to be not measured.
+- What gets in a player's way is said openly: the installer is unsigned, and the game needs a song it cannot include.
+- Nothing moves by itself. The video plays when asked.
+- No framework, tracker, cookie or outside font. The page works without JavaScript, with the F-16C chosen.
 
-## 3. Sections
+## 3. Pictures
 
-1. Airshow video with the download and the source
-2. Licence: MIT cut out of the sky, and the grant from `LICENSE-MIT`
-3. Five jets, one wide picture each, with figures measured in the simulator
-4. Four of the liveries
-5. The cockpit, and what there is to play
-6. Potato against High, with a slider
-7. Install: three steps on Windows, checksum, Linux
-8. The airbase at dusk: download, source, issues, contributing, plan
+| Files | Made by |
+|---|---|
+| `website/media/plan/` | `tools/blender/plan_views.py`: each is 14.4 x 20.8 m of real size, so equal widths are to scale |
+| Wide pictures | `scripts/readme_media.py web` |
+| The comparison, the apron and the video's first picture | `docs/media`, copied by `scripts/build_site.sh` |
+| `airshow.mp4` | See section 5 |
 
 ## 4. New releases
 
-The HTML names v0.2.0, so the download works without JavaScript. With it, the page asks GitHub for the latest release and
-updates the link, version, size and checksum. It also lists Linux files as soon as a release has them. If GitHub does
-not answer, the written link stays. Text marked `data-next` describes what v0.2.0 lacks and goes away with a later release.
+The HTML names a release that works, so the download needs no JavaScript. With it, the page asks GitHub for the latest
+release and updates the link, version, size and checksum. It also lists Linux files as soon as a release has them. If
+GitHub does not answer, the written link stays. After a release, update version, size and checksum in the HTML too.
 
-## 5. Going live
+A push to `main` publishes the page through the "Website" workflow. `just site` builds it into `target/site/`.
 
-1. Merge this branch and push.
-2. In the repository settings, open Pages and choose "GitHub Actions" as the source.
-3. Run the "Website" workflow. The address will be https://atharvajshinde.github.io/Sortie/.
-4. Put that address in the repository's "About" box, the README and `packaging/*.metainfo.xml`.
-
-`just site` builds the same files into `target/site/` for a look on your own computer.
-
-## 6. The video
+## 5. The video
 
 `website/media/airshow.mp4` is part of the opening airshow, 30 pictures a second, without its song. To make it again, start
 the game without a sound device (`SDL_AUDIODRIVER=bogus`) with

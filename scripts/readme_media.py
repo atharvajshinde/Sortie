@@ -117,8 +117,8 @@ WEB_SHOTS = {
     "fa18c": ("3840x2160", "3840x1684+0+238", f"--aircraft fa18c {SHOW} 34.5 --sky noon"),
     "f22a": ("5120x2880", "3840x1684+640+760", f"--aircraft f22a {SHOW} 37 --sky dawn"),
     "f35a": ("3840x2160", "3840x1684+0+238", f"--aircraft f35a {SHOW} 34.5 --sky golden_hour"),
-    "cockpit": ("3840x2160", None, "--camera cockpit --frames 40 --sky golden_hour"),
-    "airbase": ("3840x2160", None, "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,-2.5"),
+    "storm": ("3840x2160", "3840x1684+0+238", f"{SHOW} 37 --weather storm --sky noon"),
+    "moonlight": ("3840x2160", "3840x1684+0+238", f"--aircraft f22a {SHOW} 34.5 --weather broken --sky moonlight"),
 }
 
 # Liveries for the website, taken by sortie-tools: the airshow only flies in the display paint. name: (jet, livery)

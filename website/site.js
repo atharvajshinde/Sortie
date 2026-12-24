@@ -7,29 +7,42 @@
   split.addEventListener("input", move);
   move();
 
-  // The video starts here and not by itself, so that it respects "reduce motion".
-  const show = document.getElementById("show");
-  const motion = document.getElementById("motion");
-  const label = () => { motion.textContent = show.paused ? "Play video" : "Pause video"; };
-  show.addEventListener("play", label);
-  show.addEventListener("pause", label);
-  motion.addEventListener("click", () => { if (show.paused) show.play(); else show.pause(); });
-  motion.hidden = false;
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) show.play().catch(label);
-  label();
-
-  for (const button of all(".code button")) {
-    button.addEventListener("click", async () => {
-      const code = button.parentElement.querySelector("code");
-      try {
-        await navigator.clipboard.writeText(code.textContent);
-        button.textContent = "Copied";
-        setTimeout(() => { button.textContent = "Copy"; }, 2000);
-      } catch {
-        // Without clipboard access, select the text so that Ctrl+C copies it.
-        getSelection().selectAllChildren(code);
-      }
-    });
+  // The sheet: a jet and its paint change the drawing, the figures and the picture below.
+  const sheet = document.getElementById("jets");
+  const paints = sheet.querySelector(".paints");
+  const flying = document.getElementById("flying");
+  const worn = {};
+  const paint = (label, id) => {
+    worn[label.dataset.jet] = id;
+    label.querySelector("img").src = `media/plan/${label.dataset.jet}_${id}.webp`;
+  };
+  const choose = (label) => {
+    const { jet, name } = label.dataset;
+    for (const cell of sheet.querySelectorAll("[data-f]")) cell.textContent = label.dataset[cell.dataset.f];
+    paints.querySelectorAll("label").forEach((l) => l.remove());
+    for (const entry of label.dataset.paints.split("|")) {
+      const [id, title] = entry.split(":");
+      const option = document.createElement("label");
+      const input = document.createElement("input");
+      const text = document.createElement("span");
+      input.type = "radio";
+      input.name = "paint";
+      input.checked = id === (worn[jet] ?? "standard");
+      input.addEventListener("change", () => paint(label, id));
+      text.textContent = title;
+      option.append(input, text);
+      paints.append(option);
+    }
+    paints.hidden = false;
+    // The fictional jet has one size of picture.
+    flying.srcset = jet === "xf15" ? "" : `media/${jet}-1600.webp 1600w, media/${jet}.webp 3840w`;
+    flying.src = jet === "xf15" ? "media/xf15_standard.webp" : `media/${jet}.webp`;
+    flying.alt = `${name} in flight, drawn by the game`;
+  };
+  for (const label of sheet.querySelectorAll("[data-jet]")) {
+    const input = label.querySelector("input");
+    input.addEventListener("change", () => choose(label));
+    if (input.checked) choose(label);
   }
 
   // The page names a release that works. This moves it on to the latest one.
@@ -40,8 +53,6 @@
     const setup = assets.find((a) => a.name.endsWith("-windows-x86_64-setup.exe"));
     if (setup?.digest?.startsWith("sha256:")) {
       all("[data-setup]").forEach((a) => { a.href = setup.browser_download_url; });
-      // What the page calls newer than 0.2.0 is in every later release.
-      if (tag !== "v0.2.0") all("[data-next]").forEach((e) => e.remove());
       set("[data-version]", tag.replace(/^v/, ""));
       set("[data-size]", `${Math.round(setup.size / 1e6)} MB`);
       set("[data-hash]", setup.digest.slice(7));
