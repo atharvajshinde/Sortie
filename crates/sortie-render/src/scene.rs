@@ -78,6 +78,8 @@ pub struct Scene {
     pub ramp: RampScene,
     /// Optional modal menu, controls rebinding panel, or objective banner.
     pub ui_overlay: Option<UiOverlay>,
+    /// Nothing of the world is drawn, only the menus, this much visible.
+    pub dark: Option<f32>,
     /// Cloud layers and how far the wind has carried them.
     pub clouds: CloudWeather,
     /// Where the stars and the moon stand.
@@ -212,6 +214,7 @@ impl TestScene {
                 hud: None,
                 effects: EffectScene::default(),
                 ui_overlay: None,
+                dark: None,
                 ordnance: Ordnance::default(),
                 ramp: RampScene::default(),
                 clouds: CloudWeather::default(),
@@ -248,6 +251,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    dark: None,
                     ordnance: Ordnance::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
@@ -285,6 +289,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    dark: None,
                     ordnance: Ordnance::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
@@ -371,6 +376,7 @@ impl TestScene {
                     }),
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    dark: None,
                     ordnance: Ordnance::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
@@ -442,6 +448,7 @@ impl TestScene {
                             throttle: 0.88,
                             canopy_open: 0.0,
                             gear_lever_down: false,
+                            canopy_gone: false,
                         },
                         hud,
                         avionics: AvionicsState {
@@ -460,6 +467,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    dark: None,
                     ordnance: Ordnance::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
@@ -551,6 +559,7 @@ impl TestScene {
                     hud: None,
                     effects: EffectScene::default(),
                     ui_overlay: None,
+                    dark: None,
                     ordnance: Ordnance::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),

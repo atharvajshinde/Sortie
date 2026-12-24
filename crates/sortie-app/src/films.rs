@@ -36,7 +36,7 @@ pub const EXT: &str = "film";
 pub const MAGIC: &[u8; 8] = b"SRTIFILM";
 /// Current on-disk film format version. It also changes when the same flight
 /// would play out differently.
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
 /// Hard ceiling on header size so corrupted length prefixes cannot allocate
 /// unbounded memory.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -63,6 +63,8 @@ const FLAG_FIRE_AIM120: u16 = 1 << 10;
 const FLAG_DROP_BOMB: u16 = 1 << 11;
 const FLAG_LOCKED_TARGET: u16 = 1 << 12;
 const HUD_MODE_SHIFT: u16 = 13;
+/// The first bit that the switches leave free holds the ejection handle.
+const EJECT_SHIFT: u16 = 10;
 
 /// Why a film could not be saved, loaded or deleted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -408,7 +410,9 @@ pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmErro
         }
         flags |= encode_hud_mode(t.hud_mode) << HUD_MODE_SHIFT;
         out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&encode_switches(t.inputs.switches).to_le_bytes());
+        let switches =
+            encode_switches(t.inputs.switches) | u16::from(t.inputs.eject) << EJECT_SHIFT;
+        out.extend_from_slice(&switches.to_le_bytes());
         write_f64(&mut out, t.inputs.pitch)?;
         write_f64(&mut out, t.inputs.roll)?;
         write_f64(&mut out, t.inputs.yaw)?;
@@ -503,7 +507,9 @@ pub fn decode_film(
     for _ in 0..tick_count {
         let flags = cur.read_u16()?;
         let hud_mode = decode_hud_mode(flags >> HUD_MODE_SHIFT)?;
-        let switches = decode_switches(cur.read_u16()?)?;
+        let switches = cur.read_u16()?;
+        let eject = switches >> EJECT_SHIFT & 1 != 0;
+        let switches = decode_switches(switches & !(1 << EJECT_SHIFT))?;
         let inputs = ControlInputs {
             pitch: cur.read_f64()?,
             roll: cur.read_f64()?,
@@ -521,6 +527,7 @@ pub fn decode_film(
                 FbwMode::Normal
             },
             switches,
+            eject,
         };
         let fire_aim120 = if flags & FLAG_FIRE_AIM120 != 0 {
             Some(cur.read_dvec3()?)
@@ -940,6 +947,7 @@ mod tests {
                         pitch: (i as f64 * 0.02).sin() * 0.4,
                         roll: (i as f64 * 0.05).cos() * 0.3,
                         yaw: -0.05,
+                        eject: false,
                         throttle: 0.85,
                         airbrake: if i > 30 { 0.5 } else { 0.0 },
                         gear_down: i == 0,

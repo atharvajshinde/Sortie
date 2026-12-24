@@ -44,6 +44,8 @@ const BURNER_WIDENS: f32 = 0.045;
 /// it most, m/s, and how much of the stall's buffet that is.
 const FAST_AIR_MPS: (f32, f32) = (230.0, 400.0);
 const FAST_AIR_PART: f32 = 0.3;
+/// The last seconds shake it this much harder than the stall's buffet.
+const DREAD_PART: f32 = 1.5;
 
 /// What acts on the jet in one frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,6 +62,8 @@ pub struct Forces {
     pub rush: f32,
     /// Calibrated airspeed, m/s.
     pub cas_mps: f32,
+    /// Shaking of the last seconds, `0..=1`.
+    pub dread: f32,
 }
 
 /// What of it is heard, each `0..=1`.
@@ -142,7 +146,8 @@ impl Tremor {
         self.runway += (runway - self.runway) * ease(12.0);
         self.soft += (soft - self.soft) * ease(12.0);
         self.burner += (f.afterburner - self.burner) * ease(5.0);
-        self.air += (f.rush.max(fast) - self.air) * ease(6.0);
+        let air = f.rush.max(fast) + DREAD_PART * f.dread;
+        self.air += (air - self.air) * ease(6.0);
         heard.wheels = runway.max(soft);
         heard
     }

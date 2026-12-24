@@ -268,6 +268,13 @@ AircraftSpec(
             (1.8, 2.6000),
             (2.0, 1.6000),
         ]),
+        negative_g: Some(NegativeGSpec(
+            afterburner_s: 10.0,
+            dry_s: 10.0,
+            refill_s: 10.0,
+            source: "10 s, with 10 s between two such flights: NATOPS A1-F18AC-NFM-000 (2000). That the engines then go out: estimate",
+            estimated: true,
+        )),
         start: StartSpec(
             crank_n2: 0.22,
             crank_s: 10.0,
@@ -344,7 +351,9 @@ AircraftSpec(
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
         taxi_steer_rad: Some(0.7854), // 45 deg, estimated = true: less than the 75 deg quoted for the high gain, which needs a button held
-        belly_clearance_m: 0.87,
+        // Built for decks: 24 ft/s (7.3 m/s) is the usual design figure of carrier jets. What a leg bears beyond
+        // it is an estimate.
+        leg_breaks_mps: 7.5,
     ),
     limits: LimitsSpec(
         max_g_pos: 7.5,

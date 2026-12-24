@@ -9,6 +9,7 @@ use crate::aero::{self, AeroOutput, AeroSpec, SurfaceDeflections, SurfaceHealth}
 use crate::animation::AircraftAnimationState;
 use crate::atmosphere::AtmosphereSample;
 use crate::bays::BayDoors;
+use crate::ejection::Ejection;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
@@ -169,6 +170,8 @@ pub struct ControlInputs {
     pub fbw_mode: FbwMode,
     /// Switches of the jet's systems.
     pub switches: Switches,
+    /// The handle between the knees is pulled: the pilot leaves.
+    pub eject: bool,
 }
 
 impl Default for ControlInputs {
@@ -186,6 +189,7 @@ impl Default for ControlInputs {
             tailhook_down: false,
             fbw_mode: FbwMode::Normal,
             switches: Switches::default(),
+            eject: false,
         }
     }
 }
@@ -217,6 +221,8 @@ pub struct AircraftState {
     pub gear: GearState,
     /// Surface integrity for battle damage.
     pub health: SurfaceHealth,
+    /// Set once the pilot has left; the canopy is gone too.
+    pub ejection: Option<Ejection>,
     /// Canopy opening `0.0..=1.0`.
     pub canopy_open: f64,
     /// Weapon bay doors, on a jet that has some.
@@ -280,6 +286,7 @@ impl AircraftState {
             fbw: FbwState::default(),
             gear: GearState::retracted(),
             health: SurfaceHealth::default(),
+            ejection: None,
             canopy_open: 0.0,
             bays: BayDoors::default(),
             tailhook_deploy: 0.0,
@@ -336,6 +343,7 @@ impl AircraftState {
             },
             gear: GearState::deployed(),
             health: SurfaceHealth::default(),
+            ejection: None,
             canopy_open: 0.0,
             bays: BayDoors::default(),
             tailhook_deploy: 0.0,
@@ -434,12 +442,12 @@ impl AircraftState {
             rudder_rad: s.rudder_rad as f32,
             airbrake_l_rad: ab_rad as f32,
             airbrake_r_rad: ab_rad as f32,
-            gear_nose_deploy: self.gear.deploy as f32,
+            gear_nose_deploy: self.gear.leg_out(0) as f32,
             gear_nose_steer_rad: self.gear.steer_rad as f32,
             gear_nose_compress_m: self.gear.compression_m[0] as f32,
-            gear_main_l_deploy: self.gear.deploy as f32,
+            gear_main_l_deploy: self.gear.leg_out(1) as f32,
             gear_main_l_compress_m: self.gear.compression_m[1] as f32,
-            gear_main_r_deploy: self.gear.deploy as f32,
+            gear_main_r_deploy: self.gear.leg_out(2) as f32,
             gear_main_r_compress_m: self.gear.compression_m[2] as f32,
             canopy_open: self.canopy_open as f32,
             nozzle_open: self.engine.nozzle_open as f32,
@@ -481,6 +489,12 @@ pub fn step_aircraft<F>(
     let ground_y = ground_height_m(render_pos.x, render_pos.z);
     state.agl_m = (alt_m - ground_y).max(0.0);
 
+    if inputs.eject && state.ejection.is_none() {
+        state.ejection = Some(Ejection::from_jet(state, inputs));
+    }
+    let left = state.ejection.map(|e| e.left_controls());
+    let inputs = left.as_ref().unwrap_or(inputs);
+
     let att_inv = state.att.conjugate();
     let vel_air_ned = state.vel_ned_mps - wind_ned_mps;
     let vel_air_body = att_inv * vel_air_ned;
@@ -518,7 +532,7 @@ pub fn step_aircraft<F>(
         !state.gear.weight_on_wheels && tas > FLYING_MPS,
         dt_s,
     );
-    let control_power = state.systems.control_power();
+    let control_power = state.systems.control_power() * state.health.control_speed();
 
     // 1. Update FLCS / flight control laws and control-surface actuators.
     let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
@@ -550,14 +564,12 @@ pub fn step_aircraft<F>(
         .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
 
     // 2. Update turbofan engine & burn internal fuel.
-    state.engine.step(
-        &spec.engine,
-        inputs.throttle,
-        &atmo,
-        mach,
-        state.systems.feed(&inputs.switches, state.fuel_kg),
-        dt_s,
-    );
+    let fed = state.engine.fed(&spec.engine, state.nz_g, dt_s);
+    let mut feed = state.systems.feed(&inputs.switches, state.fuel_kg);
+    feed.fuel &= fed;
+    state
+        .engine
+        .step(&spec.engine, inputs.throttle, &atmo, mach, feed, dt_s);
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
     state.engine.step_vectoring(
         &spec.engine,
@@ -598,22 +610,6 @@ pub fn step_aircraft<F>(
         ground_height_m,
         dt_s,
     );
-
-    // A wingtip or the canopy on the ground ends the flight: the jet has rolled over.
-    if state.agl_m < 0.6 * spec.aero.wingspan_m {
-        let half_span = 0.5 * spec.aero.wingspan_m;
-        state.gear.crashed |= [
-            (-1.5, -half_span, 0.0),
-            (-1.5, half_span, 0.0),
-            (1.0, 0.0, -1.4),
-        ]
-        .iter()
-        .any(|&(x, y, z)| {
-            let p = state.pos_ned_m + state.att * DVec3::new(x, y, z);
-            let r = frames::ned_to_render_pos(p);
-            r.y < ground_height_m(r.x, r.z) - 0.1
-        });
-    }
 
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);

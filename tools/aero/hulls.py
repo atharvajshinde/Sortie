@@ -5,7 +5,8 @@ Usage: python3 tools/aero/hulls.py    (from the repository root)
 Writes crates/sortie-sim/src/solids/hull_table.rs. The boxes come from cuts through
 the model `<id>_high_lod1.glb`: the body in slices along its length, each wing
 with the tail behind it in strips along the span, and the fins in two steps.
-Landing gear, airbrakes and open doors are left out.
+Landing gear, airbrakes and open doors are left out. The points that stand out
+farthest are written too: they are what touches the ground first.
 """
 
 import json
@@ -27,6 +28,8 @@ JETS = {
     "xf15": (1.9, 0.95),
 }
 BODY_SLICES, WING_STRIPS, FIN_STEPS = 7, 5, 2
+# Directions looked at for the points that stand out, and how close two may be, metres.
+DIRECTIONS, APART = 160, 0.45
 SKIP = ("gear", "airbrake", "tailhook", "bay_")
 
 
@@ -128,14 +131,28 @@ def boxes(jet):
         sides = [c[c[:, 1] < 0], c[c[:, 1] >= 0]] if np.abs(c[:, 1]).max() > 0.6 else [c]
         for s in sides:
             add("Fin", (s[:, 0].min(), s[:, 1].min(), -h1), (s[:, 0].max(), s[:, 1].max(), -h0))
-    return tail_from, out
+    return tail_from, out, standing_out(pts, out)
+
+
+def standing_out(pts, parts):
+    """The farthest points of the jet in directions all round, with the part each belongs to."""
+    k = np.arange(DIRECTIONS) + 0.5
+    down, around = 1 - 2 * k / DIRECTIONS, k * np.pi * (1 + 5 ** 0.5)
+    flat = np.sqrt(1 - down ** 2)
+    ways = np.stack([flat * np.cos(around), flat * np.sin(around), down], 1)
+    out = []
+    for p in pts[np.argmax(pts @ ways.T, axis=0)]:
+        if all(np.linalg.norm(p - q) > APART for _, q in out):
+            gaps = [np.linalg.norm(np.maximum(np.maximum(lo - p, p - hi), 0)) for _, lo, hi in parts]
+            out.append((parts[int(np.argmin(gaps))][0], p))
+    return out
 
 
 def main():
     text = [
         "// Written by tools/aero/hulls.py from the models. Change the script and run it again.",
         "",
-        "use super::{Hull, HullBox};",
+        "use super::{Hull, HullBox, HullPoint};",
         "use crate::gun::HitPart::{Cockpit, Engine, Fin, Fuselage, WingLeft, WingRight};",
         "",
         "/// The jets one can fly, by the `id` in their data files.",
@@ -144,7 +161,7 @@ def main():
         f"pub(super) static HULLS: [Hull; {len(JETS)}] = [",
     ]
     for jet in JETS:
-        tail_from, parts = boxes(jet)
+        tail_from, parts, points = boxes(jet)
         text += ["    Hull {", f'        id: "{jet}",', f"        tail_from_m: {tail_from:.2f},", "        boxes: &["]
         for part, lo, hi in parts:
             mid, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
@@ -155,6 +172,14 @@ def main():
                 f"                part: {part},",
                 f"                centre_m: [{show(mid)}],",
                 f"                half_m: [{show(half)}],",
+                "            },",
+            ]
+        text += ["        ],", "        points: &["]
+        for part, p in points:
+            text += [
+                "            HullPoint {",
+                f"                part: {part},",
+                f"                at_m: [{', '.join(f'{x + 0.0:.2f}' for x in np.round(p, 2) + 0.0)}],",
                 "            },",
             ]
         text += ["        ],", "    },"]

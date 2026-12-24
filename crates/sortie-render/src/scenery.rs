@@ -16,6 +16,7 @@ use sortie_gl::{
 use sortie_terrain::Terrain;
 use sortie_terrain::heightfield::Heightfield;
 use sortie_terrain::landuse::LandUse;
+use sortie_terrain::woods::Soil;
 
 use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -205,6 +206,20 @@ impl TreeGround {
         } else {
             false
         }
+    }
+}
+
+impl Soil for TreeGround {
+    fn contains(&self, x: f64, z: f64) -> bool {
+        Self::contains(self, x, z)
+    }
+
+    fn wooded(&self, x: f64, z: f64) -> bool {
+        Self::wooded(self, x, z)
+    }
+
+    fn height_at(&self, x: f64, z: f64) -> f64 {
+        Self::height_at(self, x, z)
     }
 }
 

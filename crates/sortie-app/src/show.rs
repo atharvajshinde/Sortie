@@ -636,6 +636,7 @@ impl Show {
             hud: None,
             effects: self.effects(beat, eye, stage.tier),
             ui_overlay: None,
+            dark: None,
             ordnance: sortie_render::scene::Ordnance::default(),
             ramp: sortie_render::ramp::RampScene::default(),
             clouds: stage.clouds,

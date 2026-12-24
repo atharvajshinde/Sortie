@@ -5,6 +5,8 @@ use glam::{DQuat, DVec3};
 use sortie_sim::aircraft::AircraftState;
 use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::CombatAircraft;
+use sortie_sim::ejection::{Ejection, Verdict};
+use sortie_sim::fbw::FbwMode;
 use sortie_sim::missile::{ActiveMissile, MissileTrack};
 use sortie_sim::stores::StoreKind;
 
@@ -67,13 +69,17 @@ pub struct RemoteRecord {
     pub destroyed: bool,
     /// Weight on the wheels.
     pub on_ground: bool,
+    /// Legs of the gear that have folded.
+    pub broken: [bool; 3],
+    /// Its pilot has left it.
+    pub empty: bool,
     /// Bit mask of store slots already spent.
     pub stores_gone: u16,
 }
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 16;
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 16;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -103,6 +109,8 @@ impl RemoteRecord {
             on_fire: ac.damage.on_fire,
             destroyed: ac.damage.destroyed,
             on_ground: s.gear.weight_on_wheels,
+            broken: s.gear.broken,
+            empty: s.ejection.is_some(),
             stores_gone: ac.stores.gone_mask() as u16,
         }
     }
@@ -126,6 +134,10 @@ impl RemoteRecord {
             self.on_fire,
             self.destroyed,
             self.on_ground,
+            self.broken[0],
+            self.broken[1],
+            self.broken[2],
+            self.empty,
         ] {
             w.flag(b);
         }
@@ -159,6 +171,8 @@ impl RemoteRecord {
             on_fire: r.flag()?,
             destroyed: r.flag()?,
             on_ground: r.flag()?,
+            broken: [r.flag()?, r.flag()?, r.flag()?],
+            empty: r.flag()?,
             stores_gone: r.u16(16)?,
         })
     }
@@ -182,11 +196,24 @@ impl RemoteRecord {
         ] = self.parts;
         f.gear_frac = s.gear.deploy;
         s.gear.weight_on_wheels = self.on_ground;
+        s.gear.broken = self.broken;
+        s.ejection = self.empty.then(|| left(s, false));
         s.engine.n2 = self.n2;
         s.engine.afterburner = self.afterburner;
         // A dead engine coasts below idle for a while.
         s.engine.running = self.n2 > 0.5;
     }
+}
+
+/// The ejection of a jet that somebody else saw empty: its controls stay as
+/// they are known here.
+fn left(s: &AircraftState, running: bool) -> Ejection {
+    s.ejection.unwrap_or(Ejection {
+        verdict: Verdict::Lived,
+        throttle: if running { 0.7 } else { 0.0 },
+        gear_down: s.gear.deploy > 0.5,
+        fbw_mode: FbwMode::Normal,
+    })
 }
 
 /// A missile in the air.
@@ -329,14 +356,14 @@ pub struct OwnerRecord {
     pub stores_gone: u16,
     /// Hits taken.
     pub hits_taken: u16,
-    flags: u8,
+    flags: u16,
 }
 
-const OWNER_VALUES: usize = 38;
+const OWNER_VALUES: usize = 41;
 
 impl OwnerRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 8;
+    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 16;
 
     /// Describes an aircraft for its own pilot.
     pub fn of(ac: &CombatAircraft) -> Self {
@@ -371,7 +398,7 @@ impl OwnerRecord {
             s.gear.steer_rad,
             s.health.wing_l,
             s.health.wing_r,
-            s.health.stabilator,
+            s.health.tail_l,
             s.health.fin,
             s.nz_g,
             s.pilot_g_effect,
@@ -382,6 +409,9 @@ impl OwnerRecord {
             s.stores_drag_area_m2,
             s.bays.open[0],
             s.bays.open[1],
+            s.health.tail_r,
+            s.health.hydraulics,
+            s.engine.starved,
         ]
         .map(|v| v as f32);
         let d = &ac.damage;
@@ -394,6 +424,12 @@ impl OwnerRecord {
             d.destroyed,
             d.exploded,
             s.engine.running,
+            s.gear.broken[0],
+            s.gear.broken[1],
+            s.gear.broken[2],
+            s.ejection.is_some(),
+            s.ejection.is_some_and(|e| e.verdict == Verdict::Lived),
+            s.ejection.is_some_and(|e| e.verdict == Verdict::TooFast),
         ];
         Self {
             id: ac.id as u16,
@@ -409,7 +445,7 @@ impl OwnerRecord {
             flags: flags
                 .iter()
                 .enumerate()
-                .fold(0, |acc, (i, b)| acc | u8::from(*b) << i),
+                .fold(0, |acc, (i, b)| acc | u16::from(*b) << i),
         }
     }
 
@@ -436,6 +472,15 @@ impl OwnerRecord {
         self.flags >> i & 1 == 1
     }
 
+    /// How the pilot's ejection ends, if there was one.
+    fn verdict(&self) -> Option<Verdict> {
+        self.flag(11).then(|| match (self.flag(12), self.flag(13)) {
+            (true, _) => Verdict::Lived,
+            (_, true) => Verdict::TooFast,
+            _ => Verdict::TooLow,
+        })
+    }
+
     /// True once the server has counted the aircraft as lost.
     pub fn destroyed(&self) -> bool {
         self.flag(5)
@@ -455,11 +500,15 @@ impl OwnerRecord {
             && near(14, s.engine.health, 0.001)
             && near(25, s.health.wing_l, 0.001)
             && near(26, s.health.wing_r, 0.001)
-            && near(27, s.health.stabilator, 0.001)
+            && near(27, s.health.tail_l, 0.001)
+            && near(38, s.health.tail_r, 0.001)
+            && near(39, s.health.hydraulics, 0.001)
             && near(28, s.health.fin, 0.001)
             && near(31, s.stores_mass_kg, 0.5)
             && near(35, s.stores_drag_area_m2, 0.001)
             && self.flag(1) == s.gear.crashed
+            && [8, 9, 10].map(|i| self.flag(i)) == s.gear.broken
+            && self.verdict() == s.ejection.map(|e| e.verdict)
     }
 
     /// Overwrites `s` with the server's truth. Values the record does not
@@ -489,9 +538,17 @@ impl OwnerRecord {
         s.gear.steer_rad = v(24);
         s.gear.weight_on_wheels = self.flag(0);
         s.gear.crashed = self.flag(1);
+        s.gear.broken = [8, 9, 10].map(|i| self.flag(i));
+        s.ejection = self.verdict().map(|verdict| Ejection {
+            verdict,
+            ..left(s, self.flag(7))
+        });
         s.health.wing_l = v(25);
         s.health.wing_r = v(26);
-        s.health.stabilator = v(27);
+        s.health.tail_l = v(27);
+        s.health.tail_r = v(38);
+        s.health.hydraulics = v(39);
+        s.engine.starved = v(40);
         s.health.fin = v(28);
         s.nz_g = v(29);
         s.pilot_g_effect = v(30);
@@ -537,7 +594,7 @@ impl OwnerRecord {
         w.uint(u64::from(self.flares), 8);
         w.uint(u64::from(self.stores_gone), 16);
         w.uint(u64::from(self.hits_taken), 16);
-        w.uint(u64::from(self.flags), 8);
+        w.uint(u64::from(self.flags), 16);
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -558,7 +615,7 @@ impl OwnerRecord {
             flares: r.u8(8)?,
             stores_gone: r.u16(16)?,
             hits_taken: r.u16(16)?,
-            flags: r.u8(8)?,
+            flags: r.u16(16)?,
         })
     }
 }

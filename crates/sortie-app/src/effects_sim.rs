@@ -5,7 +5,7 @@ use glam::{DVec3, Vec3};
 use sortie_render::color::Rgba8;
 use sortie_render::effects::{BillboardParticle, EffectScene, TracerStreak};
 use sortie_sim::aircraft::AircraftState;
-use sortie_sim::combat::{CombatTickEvents, CombatWorld, ExplosionKind};
+use sortie_sim::combat::{CombatAircraft, CombatTickEvents, CombatWorld, ExplosionKind};
 use sortie_sim::frames;
 
 use crate::contrails::{Contrails, Source};
@@ -43,6 +43,8 @@ pub struct CombatEffects {
     emit_accum_s: f32,
     /// Time since wrecks on the ground last smoked.
     wreck_accum_s: f32,
+    /// Time since crashed jets last burned or tore up the ground.
+    crash_accum_s: f32,
     /// Aircraft whose guns fired since the last frame.
     firing: Vec<u32>,
     /// Counts frames, to make the muzzle flash flicker.
@@ -78,6 +80,28 @@ const WAKE_M: f64 = 24.0;
 const WAKE_SHOCK_M: f64 = 22.0;
 /// Wrecks farther than this do not smoke, metres.
 const WRECK_SMOKE_M: f64 = 15_000.0;
+/// Sparks from metal on a hard surface, each time it scrapes.
+const SPARKS: u32 = 6;
+/// Time between two puffs of a crashed jet, how long it burns before it only
+/// smoulders, and how long the water foams over it, seconds (set by eye).
+const CRASH_EMIT_S: f32 = 0.05;
+const BURNS_S: f64 = 150.0;
+const FOAMS_S: f64 = 25.0;
+/// A fire has blackened a wreck after this time, seconds.
+const BLACK_S: f64 = 25.0;
+
+/// Whether a jet touches ground or water.
+fn has_come_down(s: &AircraftState) -> bool {
+    s.agl_m < 4.0 || s.gear.crashed
+}
+
+/// How black the fire has made a wreck, `0..=1`.
+pub fn burnt(ac: &CombatAircraft) -> f32 {
+    if ac.is_alive() || ac.state.gear.over_water || !has_come_down(&ac.state) {
+        return 0.0;
+    }
+    (ac.destroyed_age_s / BLACK_S).clamp(0.0, 1.0) as f32
+}
 
 impl Default for CombatEffects {
     fn default() -> Self {
@@ -93,6 +117,7 @@ impl CombatEffects {
             contrails: Contrails::default(),
             emit_accum_s: 0.0,
             wreck_accum_s: 0.0,
+            crash_accum_s: 0.0,
             firing: Vec::new(),
             flicker: 0,
         }
@@ -165,6 +190,12 @@ impl CombatEffects {
             self.wreck_accum_s = 0.0;
             self.wreck_smoke(world);
         }
+        self.crash_accum_s += dt;
+        if self.crash_accum_s >= CRASH_EMIT_S {
+            self.crash_accum_s = 0.0;
+            self.crashes(world, ground, surface);
+            self.scrapes(events, surface);
+        }
 
         // 2. Continuous Mach-2 AIM-9 rocket-motor smoke trails placed every ~7.5 m along path
         // (runs every frame independent of `emit_accum_s` so trails never look dotted).
@@ -206,7 +237,18 @@ impl CombatEffects {
             let drawn = blend.aircraft(ac);
             let pos_r = drawn.render_pos_m();
             let rot = frames::sim_quat_to_render_gltf(drawn.att);
-            if ac.damage.smoking || ac.damage.on_fire {
+            // A jet on the ground burns as a wreck does.
+            let g = &ac.state.gear;
+            let swims = g.over_water && ac.state.agl_m < 3.0;
+            let lies = swims || (!ac.is_alive() && has_come_down(&ac.state));
+            // A slow jet leaves its smoke in one place, where it adds up.
+            let slides = has_come_down(&ac.state) && !g.weight_on_wheels;
+            let thin = if slides {
+                0.12
+            } else {
+                (ac.state.tas_mps / 90.0).clamp(0.3, 1.0)
+            };
+            if !lies && (ac.damage.smoking || ac.damage.on_fire) {
                 let tail = pos_r + (rot * Vec3::new(0.0, 0.0, -5.5)).as_dvec3();
                 self.push_puff(SmokePuff {
                     pos_render_m: tail,
@@ -216,7 +258,7 @@ impl CombatEffects {
                     age_s: 0.0,
                     lifetime_s: 3.2,
                     base_rgb: [36, 36, 38],
-                    base_alpha: 190,
+                    base_alpha: (190.0 * thin) as u8,
                     additive: false,
                 });
             }
@@ -235,7 +277,7 @@ impl CombatEffects {
                     additive: false,
                 });
             }
-            if ac.damage.on_fire {
+            if !lies && ac.damage.on_fire {
                 let tail = pos_r + (rot * Vec3::new(0.0, 0.1, -4.6)).as_dvec3();
                 self.push_puff(SmokePuff {
                     pos_render_m: tail,
@@ -427,6 +469,126 @@ impl CombatEffects {
                 base_alpha: burst.alpha,
                 additive: false,
             });
+        }
+    }
+
+    /// Flames and smoke of jets that came down, and foam where one sinks.
+    fn crashes(
+        &mut self,
+        world: &CombatWorld,
+        ground: &impl Fn(f64, f64) -> f64,
+        surface: &impl Fn(DVec3) -> Surface,
+    ) {
+        let from = world.player().state.pos_ned_m;
+        for (k, ac) in world.shown_wrecks().into_iter().enumerate() {
+            let s = &ac.state;
+            if s.pos_ned_m.distance(from) > WRECK_SMOKE_M || !has_come_down(s) {
+                continue;
+            }
+            let at = s.render_pos_m();
+            let age_s = ac.destroyed_age_s;
+            // Wrecks take turns, so that many together cost no more.
+            let turn = self.flicker.wrapping_add(k as u32);
+            let spread = |n: u32| f64::from(turn.wrapping_mul(n) % 7) / 3.0 - 1.0;
+            if s.gear.over_water || surface(at) == Surface::Water {
+                if age_s < FOAMS_S {
+                    self.push_puff(SmokePuff {
+                        pos_render_m: at.with_y(ground(at.x, at.z) + 0.4)
+                            + DVec3::new(spread(3) * 4.0, 0.0, spread(5) * 4.0),
+                        vel_render_mps: DVec3::Y * 1.2,
+                        radius_m: 1.6,
+                        grow_rate_mps: 1.5,
+                        age_s: 0.0,
+                        lifetime_s: 2.4,
+                        base_rgb: SPRAY,
+                        base_alpha: 120,
+                        additive: false,
+                    });
+                }
+                continue;
+            }
+            let along = s.att * DVec3::new(spread(3) * 4.5 - 1.5, spread(5) * 1.8, 0.0);
+            let along = along.with_z(0.0);
+            let seat = at + frames::ned_to_render_vec(along);
+            let burns = (1.0 - age_s / BURNS_S).clamp(0.0, 1.0) as f32;
+            if burns > 0.0 {
+                self.push_puff(SmokePuff {
+                    pos_render_m: seat + DVec3::Y * 0.8,
+                    vel_render_mps: DVec3::new(0.8, 4.0 + 2.5 * spread(4), 0.4),
+                    radius_m: 0.7 + 0.8 * burns,
+                    grow_rate_mps: 0.5,
+                    age_s: 0.0,
+                    lifetime_s: 0.4 + 0.25 * burns,
+                    base_rgb: [255, 116, 30],
+                    base_alpha: 120,
+                    additive: true,
+                });
+            }
+            if turn.is_multiple_of(3) {
+                self.push_puff(SmokePuff {
+                    pos_render_m: seat + DVec3::Y * 2.0,
+                    vel_render_mps: DVec3::new(3.0, 9.0 + 8.0 * f64::from(burns), 1.5),
+                    radius_m: 1.6 + 1.4 * burns,
+                    grow_rate_mps: 1.5 + 1.2 * burns,
+                    age_s: 0.0,
+                    lifetime_s: 4.0 + 3.5 * burns,
+                    base_rgb: SOOT,
+                    base_alpha: 20 + (24.0 * burns) as u8,
+                    additive: false,
+                });
+            }
+        }
+    }
+
+    /// Dust, sparks or spray where a jet slides over the ground or hits it.
+    fn scrapes(&mut self, events: &CombatTickEvents, surface: &impl Fn(DVec3) -> Surface) {
+        let mut shown: Option<u32> = None;
+        for (id, hit) in &events.impacts {
+            if shown == Some(*id) || (hit.speed_mps < 1.0 && hit.rubbed_j_per_kg < 0.5) {
+                continue;
+            }
+            shown = Some(*id);
+            let at = frames::ned_to_render_pos(hit.pos_ned_m);
+            let ground = surface(at);
+            if ground == Surface::Water && hit.speed_mps < 1.0 && hit.rubbed_j_per_kg < 2.0 {
+                continue;
+            }
+            let hard = ((hit.speed_mps - 5.0) / 25.0).clamp(0.0, 1.0);
+            let (rgb, alpha) = match ground {
+                Surface::Water => (SPRAY, 80),
+                Surface::Loose => (DUST, 170),
+                Surface::Firm => (WAKE_DUST, 90),
+            };
+            let up = if ground == Surface::Water { 11.0 } else { 3.5 };
+            let burst = Burst {
+                count: 2 + (10.0 * hard) as u32,
+                up_mps: up + 20.0 * hard,
+                out_mps: 3.0 + 16.0 * hard,
+                radius_m: 1.1 + 3.0 * hard as f32,
+                grow_rate_mps: 2.6,
+                lifetime_s: 1.6 + 2.0 * hard as f32,
+                rgb,
+                alpha,
+            };
+            self.throw_up(at, &burst);
+            if ground == Surface::Firm {
+                // Sparks: small, many, and quickly gone.
+                for k in 0..SPARKS {
+                    let a = at.x * 3.1 + at.z * 1.7 + f64::from(k) * 2.399_963;
+                    let out = 2.0 + 1.2 * f64::from(k);
+                    self.push_puff(SmokePuff {
+                        pos_render_m: at + DVec3::Y * 0.1,
+                        vel_render_mps: DVec3::new(a.cos() * out, 1.5 + out * 0.6, a.sin() * out),
+                        radius_m: 0.09,
+                        grow_rate_mps: 0.1,
+                        age_s: 0.0,
+                        lifetime_s: 0.16 + 0.05 * k as f32,
+                        base_rgb: [255, 196, 104],
+                        base_alpha: 255,
+                        additive: true,
+                    });
+                }
+            }
         }
     }
 

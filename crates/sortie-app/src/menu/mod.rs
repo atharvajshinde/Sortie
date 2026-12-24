@@ -236,6 +236,7 @@ enum Field {
     MouseLook,
     MouseLookInverted,
     GVision,
+    LastSeconds,
     ShowBody,
     DefaultPilot,
     DefaultGraphics,
@@ -1043,6 +1044,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::AtRunway => p.at_runway = !p.at_runway,
         Field::AtInstruments => p.at_instruments = !p.at_instruments,
         Field::GVision => p.g_vision = !p.g_vision,
+        Field::LastSeconds => p.last_seconds = !p.last_seconds,
         Field::ShowBody => p.show_body = !p.show_body,
         Field::MouseSteering => {
             let n = MouseSteering::ALL.len() as i16;

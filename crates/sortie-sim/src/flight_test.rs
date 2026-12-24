@@ -373,7 +373,8 @@ pub(crate) fn land_north(st: &AircraftState) -> ControlInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames;
+    use crate::fbw::HandsOff;
+    use crate::frames::quat_from_euler_ned;
     use crate::wind::{Wind, WindLevel};
     use std::path::Path;
 
@@ -823,31 +824,6 @@ mod tests {
         assert!(grass_free_s < 0.6 * hard_free_s);
     }
 
-    #[test]
-    fn a_jet_on_its_back_has_crashed() {
-        let spec = load_f16c();
-        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
-        step_aircraft(
-            &spec,
-            &mut st,
-            &ControlInputs::default(),
-            DVec3::ZERO,
-            &|_, _| 0.0,
-            SIM_DT_S,
-        );
-        assert!(!st.gear.crashed);
-        st.att = frames::quat_from_euler_ned(0.0, 0.0, 2.6);
-        step_aircraft(
-            &spec,
-            &mut st,
-            &ControlInputs::default(),
-            DVec3::ZERO,
-            &|_, _| 0.0,
-            SIM_DT_S,
-        );
-        assert!(st.gear.crashed);
-    }
-
     /// Seconds until the pilot's view is all dark, holding `nz_g`.
     fn dark_after_s(nz_g: f64) -> f64 {
         let spec = load_f16c();
@@ -917,7 +893,152 @@ mod tests {
             };
             assert!(pull(FbwMode::Normal) > 0.999);
             let left = pull(FbwMode::Direct);
-            assert!(left < 0.5, "{}: {left:.2} of the wing left", spec.id);
+            // A torn wing lets go sooner, which spares what is left of it.
+            assert!(left < 0.65, "{}: {left:.2} of the wing left", spec.id);
+        }
+    }
+
+    /// Hands off from level flight on its back: height lost, metres, and the
+    /// load factor after two seconds.
+    fn inverted(spec: &AircraftSpec) -> (f64, f64) {
+        let start = DVec3::new(0.0, 0.0, -6000.0);
+        let mut st = AircraftState::airborne(spec, start, 0.0, 240.0, 0.5, 0.75);
+        st.att = quat_from_euler_ned(0.0, 0.0, std::f64::consts::PI);
+        st.nz_g = -1.0;
+        fly(spec, &mut st, 4.0, ControlInputs::default(), |_| {});
+        (6000.0 - st.altitude_m(), st.nz_g)
+    }
+
+    #[test]
+    fn a_jet_on_its_back_falls_away_unless_its_computer_holds_the_nose() {
+        for spec in jets() {
+            let (lost_m, nz_g) = inverted(&spec);
+            eprintln!("{}: lost {lost_m:.0} m in 4 s, {nz_g:.2} G", spec.id);
+            match spec.fbw.hands_off {
+                // Weight and lift pull the same way: up to 157 m in 4 s.
+                HandsOff::OneG => {
+                    assert!(
+                        (90.0..170.0).contains(&lost_m),
+                        "{}: {lost_m:.0} m",
+                        spec.id
+                    );
+                    assert!((nz_g - 1.0).abs() < 0.15, "{}: {nz_g:.2} G", spec.id);
+                }
+                HandsOff::HoldsNose => assert!(lost_m < 60.0, "{}: {lost_m:.0} m", spec.id),
+            }
+        }
+    }
+
+    #[test]
+    fn a_steep_turn_loses_height_unless_one_pulls() {
+        for spec in jets() {
+            let turn = |pitch: f64| {
+                let start = DVec3::new(0.0, 0.0, -4000.0);
+                let mut st = AircraftState::airborne(&spec, start, 0.0, 230.0, 0.5, 0.8);
+                st.att = quat_from_euler_ned(0.0, 0.0, 60f64.to_radians());
+                let inputs = ControlInputs {
+                    pitch,
+                    ..ControlInputs::default()
+                };
+                fly(&spec, &mut st, 6.0, inputs, |_| {});
+                4000.0 - st.altitude_m()
+            };
+            // 2 G hold a bank of 60 degrees level.
+            let (free, pulled) = (turn(0.0), turn(1.0 / 8.0));
+            eprintln!("{}: hands off -{free:.0} m, pulled -{pulled:.0} m", spec.id);
+            assert!(free > 50.0 && free > pulled + 40.0, "{}", spec.id);
+        }
+    }
+
+    #[test]
+    fn engines_with_a_published_limit_go_out_at_long_negative_g_and_light_again() {
+        for spec in jets() {
+            let start = DVec3::new(0.0, 0.0, -9000.0);
+            let mut st = AircraftState::airborne(&spec, start, 0.0, 280.0, 0.5, 0.75);
+            let lasts_s = spec.engine.negative_g.as_ref().map(|n| n.dry_s);
+            let hang = |st: &mut AircraftState, seconds: f64, nz_g: f64| {
+                for _ in 0..(seconds / SIM_DT_S) as usize {
+                    st.pos_ned_m = start;
+                    st.nz_g = nz_g;
+                    st.vel_ned_mps = DVec3::new(280.0, 0.0, 0.0);
+                    st.att = glam::DQuat::IDENTITY;
+                    st.omega_body_rad_s = DVec3::ZERO;
+                    let inputs = ControlInputs::default();
+                    step_aircraft(&spec, st, &inputs, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+                }
+            };
+            hang(&mut st, lasts_s.unwrap_or(30.0) - 1.0, -1.0);
+            assert!(st.engine.running, "{} went out early", spec.id);
+            hang(&mut st, 2.0, -1.0);
+            assert_eq!(st.engine.running, lasts_s.is_none(), "{}", spec.id);
+            hang(&mut st, 40.0, 1.0);
+            assert!(st.engine.running && st.engine.n2 > 0.9, "{}", spec.id);
+        }
+    }
+
+    #[test]
+    fn damage_changes_how_a_jet_flies() {
+        for spec in jets() {
+            let after = |hurt: fn(&mut AircraftState), inputs: ControlInputs, seconds: f64| {
+                let start = DVec3::new(0.0, 0.0, -5000.0);
+                let mut st = AircraftState::airborne(&spec, start, 0.0, 230.0, 0.5, 0.75);
+                hurt(&mut st);
+                fly(&spec, &mut st, seconds, inputs, |_| {});
+                st
+            };
+            let direct = ControlInputs {
+                pitch: 0.2,
+                fbw_mode: FbwMode::Direct,
+                ..ControlInputs::default()
+            };
+            let whole = after(|_| {}, direct, 1.0).omega_body_rad_s.x;
+            let left_gone = after(|s| s.health.tail_l = 0.0, direct, 1.0)
+                .omega_body_rad_s
+                .x;
+            let right_gone = after(|s| s.health.tail_r = 0.0, direct, 1.0)
+                .omega_body_rad_s
+                .x;
+            assert!(
+                (left_gone - whole).abs() > 0.008
+                    && (left_gone - whole) * (right_gone - whole) < 0.0,
+                "{}: {whole:.3} {left_gone:.3} {right_gone:.3}",
+                spec.id
+            );
+            let roll = ControlInputs {
+                roll: 1.0,
+                ..ControlInputs::default()
+            };
+            let quick = after(|_| {}, roll, 0.25).omega_body_rad_s.x;
+            let slow = after(|s| s.health.hydraulics = 0.0, roll, 0.25);
+            assert!(
+                slow.omega_body_rad_s.x < 0.8 * quick,
+                "{}: {quick:.2}",
+                spec.id
+            );
+            assert!(quick > 0.3, "{}: {quick:.2}", spec.id);
+            let drag = |whole: f64| {
+                let health = crate::aero::SurfaceHealth {
+                    wing_l: whole,
+                    wing_r: whole,
+                    ..Default::default()
+                };
+                let a = 12f64.to_radians();
+                let air = DVec3::new(a.cos(), 0.0, a.sin()) * 200.0;
+                let still = Default::default();
+                crate::aero::evaluate(
+                    &spec.aero,
+                    air,
+                    DVec3::ZERO,
+                    0.0,
+                    1.0,
+                    0.6,
+                    5000.0,
+                    &still,
+                    &health,
+                )
+            };
+            let (good, torn) = (drag(1.0), drag(0.5));
+            assert!(torn.cd / torn.cl > good.cd / good.cl && torn.cl < 0.55 * good.cl);
         }
     }
 }

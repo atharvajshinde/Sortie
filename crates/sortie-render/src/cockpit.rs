@@ -334,6 +334,10 @@ impl CockpitGpu {
 
     /// Model-root matrix of `prim` for the current controls and readings.
     fn node_matrix(&self, prim: &GpuPrimitive, inst: &CockpitInstance) -> Mat4 {
+        if inst.controls.canopy_gone && matches!(prim.node_name.as_str(), "canopy" | CANOPY_GLASS) {
+            // Far out of the picture.
+            return Mat4::from_translation(Vec3::Y * 500.0);
+        }
         let rotation = control_rotation(&prim.node_name, &inst.controls, self.side_stick)
             .or_else(|| instrument_rotation(&prim.node_name, &inst.hud, &inst.avionics));
         match rotation {

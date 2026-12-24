@@ -567,6 +567,26 @@ impl Renderer {
         Ok(())
     }
 
+    /// Only the menus of `scene`, on black.
+    fn render_dark(
+        &mut self,
+        width: u32,
+        height: u32,
+        scene: &Scene,
+        opacity: f32,
+    ) -> Result<(), RenderError> {
+        self.gl.set_viewport(Viewport::full(width, height))?;
+        self.gl.clear_frame([0.0, 0.0, 0.0, 1.0]);
+        self.overlay.clear();
+        self.overlay.set_opacity(opacity);
+        if let Some(ui) = &scene.ui_overlay {
+            crate::ui_overlay::draw(&mut self.overlay, width, height, 0.0, ui);
+        }
+        self.overlay.draw(&self.gl, width, height)?;
+        self.overlay.set_opacity(1.0);
+        Ok(())
+    }
+
     /// `scene` with this frame's light filled in. At night `view.sun_dir`
     /// points to the moon, so that whatever is lit or casts a shadow by day
     /// does the same by moonlight.
@@ -650,6 +670,9 @@ impl Renderer {
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
+        if let Some(opacity) = scene.dark {
+            return self.render_dark(width, height, scene, opacity);
+        }
         let (plain_albedo, plain_y_m) = match &self.terrain_gpu {
             Some(t) if scene.show_terrain => (t.distant_plain_linear(), t.base_level_m()),
             _ => (scene.palette.ground.to_linear(), 0.0),
@@ -925,7 +948,7 @@ impl Renderer {
         if let Some((rect, boresight)) = combiner_proj
             && let Some(cp_inst) = &scene.cockpit
         {
-            if cp_inst.avionics.hud_on() {
+            if cp_inst.avionics.hud_on() && cp_inst.hud.show_symbology {
                 hud::draw_cockpit_hud(
                     &mut self.overlay,
                     width,

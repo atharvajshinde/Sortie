@@ -14,6 +14,8 @@ use sortie_sim::SIM_DT_S;
 use sortie_sim::SimError;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::gear::Pavement;
+use sortie_sim::solids::{GroundCover, TreeTrunk};
+use sortie_terrain::woods::Woods;
 use sortie_terrain::{AirfieldDesc, Terrain, TerrainError};
 
 use crate::fleet::{self, Fleet};
@@ -64,10 +66,14 @@ pub fn game_content(data: &Path, theatre: &str) -> Result<u64, HostError> {
     let map = data.join("terrain").join(theatre);
     let mut files: Vec<PathBuf> = fleet::files(data).collect();
     files.extend([map.join("terrain.ron"), map.join("height.png")]);
-    let outer = map.join("outer_height.png");
-    if outer.is_file() {
-        files.push(outer);
-    }
+    // Land use says where trees and water stop a jet.
+    let maybe = ["landuse.png", "outer_height.png", "outer_landuse.png"];
+    files.extend(
+        maybe
+            .map(|f| map.join(f))
+            .into_iter()
+            .filter(|f| f.is_file()),
+    );
     content_hash(&files).map_err(|source| HostError::Io {
         what: format!("reading the files of map {theatre}"),
         source,
@@ -85,6 +91,38 @@ pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
         )
     };
     terrain.desc.airfields.iter().map(hard).collect()
+}
+
+/// Trees and water of a map, as they meet jets.
+#[derive(Debug)]
+struct Cover(Woods);
+
+impl GroundCover for Cover {
+    fn is_water(&self, x_m: f64, z_m: f64) -> bool {
+        self.0.is_water(x_m, z_m)
+    }
+
+    fn trees_near(
+        &self,
+        x_m: f64,
+        z_m: f64,
+        reach_m: f64,
+        ground_m: &dyn Fn(f64, f64) -> f64,
+        out: &mut Vec<TreeTrunk>,
+    ) {
+        self.0
+            .trees_near(x_m, z_m, reach_m, &|x, z| ground_m(x, z), |t| {
+                out.push(TreeTrunk {
+                    base_m: t.base_m,
+                    height_m: f64::from(t.height_m),
+                });
+            });
+    }
+}
+
+/// What stands and lies on a map besides its airfields.
+pub fn cover(terrain: &Terrain) -> Arc<dyn GroundCover> {
+    Arc::new(Cover(Woods::new(terrain)))
 }
 
 /// The low clouds over a map, for everybody who flies there in this weather.
@@ -114,6 +152,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         arena: (middle.x_m, middle.z_m),
         bytes_per_s: BYTES_PER_S,
         pavements: pavements(&terrain),
+        cover: Some(cover(&terrain)),
         clouds: clouds(&terrain, weather, weather.wind()),
     };
     let ground = Box::new(move |x, z| terrain.height_at(x, z));

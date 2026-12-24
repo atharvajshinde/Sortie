@@ -81,7 +81,7 @@ pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) 
     let air = AtmosphereSample::at_altitude(own.altitude_m());
     let (stick_back_g, stick_forward_g) = fbw.stick_g(air.dynamic_pressure_pa(own.tas_mps));
     let g = (-lift.z / GRAVITY_MPS2).clamp(stick_forward_g * (1.0 - coarse), stick_back_g);
-    let hands_off = (-up.z).clamp(-1.0, 1.0);
+    let hands_off = fbw.hands_off_g(-up.z);
     let pitch = if g >= hands_off {
         (g - hands_off) / (stick_back_g - hands_off).max(0.1)
     } else {

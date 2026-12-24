@@ -447,8 +447,10 @@ fn tinted(mut color: Rgba8, tint: [f32; 3]) -> Rgba8 {
 }
 
 fn veiled(p: &BillboardParticle, seen: &dyn Fn(Vec3) -> f32) -> BillboardParticle {
+    // A flat picture right at the eye would cover all, even the cockpit.
+    let clear = (p.pos_rel_m.length() - 2.5) / (2.5 + p.radius_m);
     BillboardParticle {
-        color: fade(p.color, seen(p.pos_rel_m)),
+        color: fade(p.color, seen(p.pos_rel_m) * clear.clamp(0.0, 1.0)),
         ..*p
     }
 }

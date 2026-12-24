@@ -6,6 +6,7 @@
 //! * [`bake`]: macro-colour, surface and detail texture bakes.
 //! * [`desc`]: `terrain.ron` and loading a terrain directory.
 //! * [`lod`]: the chunk quadtree, LOD selection and morphing.
+//! * [`woods`]: single trees, and where water lies.
 //! * [`generate`]: the offline procedural generator for the Vale map.
 //!
 //! No GL, no SDL: the dedicated server and tests use this crate headless.
@@ -22,6 +23,7 @@ pub mod landuse;
 pub mod lod;
 pub mod noise;
 mod par;
+pub mod woods;
 
 pub use desc::{
     AirfieldDesc, FreeFlightStart, OuterTerrain, OuterTerrainDesc, SkyPreset, Terrain, TerrainDesc,

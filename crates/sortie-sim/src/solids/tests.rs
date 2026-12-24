@@ -176,7 +176,7 @@ fn a_parked_jet_stops_every_jet_and_hurts_it_by_speed() {
                 jet.id
             );
             let h = &p.state.health;
-            let lost = (4.0 - h.wing_l - h.wing_r - h.stabilator - h.fin)
+            let lost = (5.0 - h.wing_l - h.wing_r - h.tail_l - h.tail_r - h.fin)
                 + (1.0 - p.damage.airframe_hp)
                 + (1.0 - p.state.engine.health);
             assert!(lost > last, "{} at {speed}: {lost}", jet.id);

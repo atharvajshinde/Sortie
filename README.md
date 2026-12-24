@@ -42,6 +42,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **19 missions**: nine training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
+| **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
+| **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |
 | **Campaign**: the ten fights in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
@@ -183,6 +185,22 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 <td width="50%">
 <img src="website/media/livery_black.webp" width="400" alt="F-16C in black" />
 <br><sub>F-16C in night black.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/belly_dark.jpg">
+  <img src="docs/media/belly_light.jpg" width="400" alt="An F-16C slides along the runway on its belly" />
+</picture>
+<br><sub>A landing without wheels.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/wreck_dark.jpg">
+  <img src="docs/media/wreck_light.jpg" width="400" alt="The wreck of an F-16C burns beside the airbase" />
+</picture>
+<br><sub>A wreck stays where it came to rest.</sub>
 </td>
 </tr>
 </table>
@@ -396,6 +414,7 @@ cargo run --release -p sortie-net --bin sortie-server
 | Mouse | Fly to the white circle | Click | Fire the cannon |
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
+| `Backspace` | Eject, held for half a second | | |
 
 **Every switch in the cockpit can be clicked.** Left click moves it on, right click back, and the wheel turns knobs. Click a
 red cover first to open it. A label names the switch and says so if it does nothing. The buttons under each screen
@@ -406,6 +425,8 @@ sets what it turns to and how fast. Tap `C` to keep looking around with the mous
 
 The jet flies to the circle you move with the mouse. While you look around, the keys fly it. **Settings > Pilot** has
 the speed, a virtual stick instead of the circle, and a switch to turn mouse steering off.
+
+**Settings > Pilot > Last seconds** turns the scene before a crash off.
 
 Padlock keeps the camera on your target. `F2` shows every key and lets you change it.
 
@@ -434,7 +455,7 @@ at sea level unless noted. The target is in brackets:
 |---|---|---|---|---|---|
 | Top speed | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) | 400 m/s, Mach 1.18 (405*) | 366 m/s, Mach 1.08 (360) |
 | Top speed at 12 km | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) | 597 m/s, Mach 2.02 (590) | 479 m/s, Mach 1.62 (472) |
-| Climb rate | 267 m/s (255) | 255 m/s (254) | 223 m/s (228) | 305 m/s (315*) | 203 m/s (203*) |
+| Climb rate | 266 m/s (255) | 254 m/s (254) | 224 m/s (228) | 304 m/s (315*) | 203 m/s (203*) |
 | Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) | 59.4 m/s (59.0*) | 68.4 m/s (69.0*) |
 | Take-off roll | 457 m (520) | 287 m (275) | 384 m (430*) | 306 m (330*) | 453 m (480*) |
 | Sustained turn at Mach 0.85 | 17.6 degrees/s | 17.5 degrees/s | 14.5 degrees/s | 17.5 degrees/s | 14.3 degrees/s |

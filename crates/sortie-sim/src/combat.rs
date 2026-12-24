@@ -9,8 +9,8 @@ use std::sync::Arc;
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 
-use crate::ai::{AiPilot, AiSituation};
-use crate::aircraft::{AircraftState, ControlInputs, step_aircraft};
+use crate::ai::{AiPilot, AiSituation, keep_clear};
+use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
 use crate::airframe::Airframe;
 use crate::bays::Waiting;
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
@@ -20,6 +20,7 @@ use crate::damage::{
     step_over_g,
 };
 use crate::echo::{Chaff, Echo, drop_chaff, step_chaff};
+use crate::fbw::FbwMode;
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
 use crate::gun::{
@@ -36,7 +37,7 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
-use crate::solids::{Impact, Solids};
+use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly};
 use crate::stores::{StoreKind, StoresState};
 use crate::wind::Wind;
 
@@ -44,6 +45,13 @@ use crate::wind::Wind;
 pub const START_AIM9: u8 = 2;
 /// Flares aboard at the start of a flight, and as many bundles of chaff.
 pub const START_FLARES: u16 = 30;
+
+/// Wrecks that stay to be seen, on every machine (a few thousand triangles).
+pub const WRECKS_KEPT: usize = 6;
+/// Lower than this a jet feels whether water is under it, metres.
+const NEAR_WATER_M: f64 = 15.0;
+/// Two jets together move less than this in a tick, metres.
+const FARTHEST_TICK_M: f64 = 25.0;
 
 /// Entity id reserved for the player's aircraft.
 pub const PLAYER_ID: u32 = 1;
@@ -160,6 +168,11 @@ impl CombatAircraft {
             vel_ned_mps: self.state.vel_ned_mps,
             acc_ned_mps2: (self.state.vel_ned_mps - self.prev_pose.vel_ned_mps) / crate::SIM_DT_S,
         }
+    }
+
+    /// Whether somebody still flies it.
+    pub fn is_manned(&self) -> bool {
+        self.is_alive() && self.state.ejection.is_none()
     }
 
     /// How strongly it echoes a radar now.
@@ -353,6 +366,8 @@ pub struct CombatWorld {
     pub ground_targets: Vec<GroundTarget>,
     /// Every aircraft in the scenario (player is id `PLAYER_ID`).
     pub aircraft: Vec<CombatAircraft>,
+    /// Wrecks whose pilots fly again: they burn on, and take part in nothing.
+    pub wrecks: Vec<CombatAircraft>,
     /// Live cannon projectiles.
     pub projectiles: Vec<Projectile>,
     /// Missiles in the air.
@@ -441,6 +456,7 @@ impl CombatWorld {
             bombs: Vec::new(),
             ground_targets: Vec::new(),
             aircraft: vec![player.built()],
+            wrecks: Vec::new(),
             projectiles: Vec::with_capacity(256),
             missiles: Vec::with_capacity(8),
             flares: Vec::with_capacity(32),
@@ -782,8 +798,119 @@ impl CombatWorld {
     /// Lays out a map's airfields. The first has the base with its buildings
     /// and parked jets.
     pub fn set_airfields(&mut self, pavements: Vec<Pavement>) {
+        let cover = self.solids.cover.take();
         self.solids = pavements.first().map(Solids::of).unwrap_or_default();
+        self.solids.cover = cover;
         self.pavements = pavements;
+    }
+
+    /// Says where trees and water are.
+    pub fn set_cover(&mut self, cover: Option<Arc<dyn GroundCover>>) {
+        self.solids.cover = cover;
+    }
+
+    /// Notes what lies under an aircraft.
+    fn feel_ground(&self, state: &mut AircraftState) {
+        state.gear.soft_ground = self.is_soft(state);
+        state.gear.over_water =
+            state.agl_m < NEAR_WATER_M && self.solids.over_water(state.pos_ned_m);
+    }
+
+    /// Flies, tumbles, slides or sinks a wreck for one tick, until it lies
+    /// still. Everybody who does this from the same state gets the same.
+    pub fn step_wreck<F>(
+        &self,
+        spec: &AircraftSpec,
+        state: &mut AircraftState,
+        time_s: f64,
+        ground_height_m: &F,
+        dt_s: f64,
+    ) -> Option<Impact>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        if state.vel_ned_mps == DVec3::ZERO && state.omega_body_rad_s == DVec3::ZERO {
+            return None;
+        }
+        let from = state.pos_ned_m;
+        let blowing = self
+            .wind
+            .at(from, -from.z - ground_height_m(from.y, -from.x), time_s);
+        self.feel_ground(state);
+        let inputs = ControlInputs {
+            throttle: 0.0,
+            gear_down: state.gear.deploy > 0.5,
+            fbw_mode: FbwMode::Direct,
+            ..ControlInputs::default()
+        };
+        step_aircraft(spec, state, &inputs, blowing, ground_height_m, dt_s);
+        let hit = self.solids.stop(spec, state, from, ground_height_m);
+        let slow = state.vel_ned_mps.length() < 0.4 && state.omega_body_rad_s.length() < 0.15;
+        // It is slow too while it stands on its nose, before it falls over.
+        let held = || state.gear.weight_on_wheels || lies_firmly(spec, state, ground_height_m);
+        let at = state.pos_ned_m;
+        let deep_m = ground_height_m(at.y, -at.x) + at.z;
+        let sunk = state.gear.over_water && deep_m > SUNK_M;
+        if sunk || (slow && !state.gear.over_water && held()) {
+            state.vel_ned_mps = DVec3::ZERO;
+            state.omega_body_rad_s = DVec3::ZERO;
+        }
+        hit
+    }
+
+    /// Keeps the wreck of an aircraft whose pilot gets a new one. The oldest
+    /// goes when there are too many.
+    pub fn leave_wreck(&mut self, id: u32) {
+        let Some(ac) = self.aircraft_by_id(id).filter(|a| !a.is_manned()) else {
+            return;
+        };
+        let wreck = CombatAircraft {
+            is_player: false,
+            remote: Remote::None,
+            ai: None,
+            ..ac.clone()
+        };
+        if self.wrecks.len() >= WRECKS_KEPT {
+            self.wrecks.remove(0);
+        }
+        self.wrecks.push(wreck);
+    }
+
+    /// The wrecks worth showing: the newest few, with those of
+    /// [`Self::leave_wreck`].
+    pub fn shown_wrecks(&self) -> Vec<&CombatAircraft> {
+        let fallen = self.aircraft.iter().filter(|a| !a.is_alive());
+        let mut all: Vec<&CombatAircraft> = fallen.chain(&self.wrecks).collect();
+        all.sort_by(|a, b| a.destroyed_age_s.total_cmp(&b.destroyed_age_s));
+        all.truncate(WRECKS_KEPT);
+        all
+    }
+
+    /// Lets jets that ran into each other in this tick feel it.
+    fn crash_together(&mut self, events: &mut CombatTickEvents) {
+        for i in 0..self.aircraft.len() {
+            for k in i + 1..self.aircraft.len() {
+                let (head, tail) = self.aircraft.split_at_mut(k);
+                let (a, b) = (&mut head[i], &mut tail[0]);
+                if !a.is_alive() && !b.is_alive() {
+                    continue;
+                }
+                let from = (a.prev_pose.pos_ned_m, b.prev_pose.pos_ned_m);
+                // A jet that was just put somewhere else flew no path.
+                let way = a.state.pos_ned_m.distance(from.0) + b.state.pos_ned_m.distance(from.1);
+                if way > FARTHEST_TICK_M {
+                    continue;
+                }
+                let hits = collide(
+                    (&a.airframe.spec, &mut a.state, from.0),
+                    (&b.airframe.spec, &mut b.state, from.1),
+                );
+                if let Some((on_a, on_b)) = hits {
+                    events.impacts.push((a.id, on_a));
+                    events.impacts.push((b.id, on_b));
+                }
+            }
+        }
     }
 
     /// Whether the wheels of an aircraft would meet grass or sand.
@@ -805,16 +932,17 @@ impl CombatWorld {
         time_s: f64,
         ground_height_m: &F,
         dt_s: f64,
-    ) where
+    ) -> Option<Impact>
+    where
         F: Fn(f64, f64) -> f64,
     {
         let p = state.pos_ned_m;
         let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
-        state.gear.soft_ground = self.is_soft(state);
+        self.feel_ground(state);
         let spec = &self.player().airframe.spec;
         let from = state.pos_ned_m;
         step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
-        self.solids.stop(spec, state, from, ground_height_m);
+        self.solids.stop(spec, state, from, ground_height_m)
     }
 
     /// What flying does to a damaged or overstressed aircraft in one tick. It
@@ -861,7 +989,9 @@ impl CombatWorld {
             let is_player = self.aircraft[idx].is_player;
             let alive = self.aircraft[idx].is_alive();
             let blowing = air(self.aircraft[idx].state.pos_ned_m);
-            self.aircraft[idx].state.gear.soft_ground = self.is_soft(&self.aircraft[idx].state);
+            let mut state = self.aircraft[idx].state;
+            self.feel_ground(&mut state);
+            self.aircraft[idx].state = state;
 
             if let Remote::Puppet(p) = self.aircraft[idx].remote {
                 self.aircraft[idx].state = p.next;
@@ -879,26 +1009,11 @@ impl CombatWorld {
 
             if !alive {
                 self.aircraft[idx].destroyed_age_s += dt_s;
-                // Wreckage continues tumbling ballistically until ground impact.
-                let dead_inputs = ControlInputs {
-                    throttle: 0.0,
-                    ..ControlInputs::default()
-                };
-                if !self.aircraft[idx].state.gear.crashed {
-                    let ac = &mut self.aircraft[idx];
-                    step_aircraft(
-                        &ac.airframe.spec,
-                        &mut ac.state,
-                        &dead_inputs,
-                        blowing,
-                        ground_height_m,
-                        dt_s,
-                    );
-                    let from = ac.prev_pose.pos_ned_m;
-                    let hit =
-                        (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
-                    events.impacts.extend(hit.map(|h| (ac_id, h)));
-                }
+                let mut state = self.aircraft[idx].state;
+                let spec = &self.aircraft[idx].airframe.spec;
+                let hit = self.step_wreck(spec, &mut state, time_s, ground_height_m, dt_s);
+                self.aircraft[idx].state = state;
+                events.impacts.extend(hit.map(|h| (ac_id, h)));
                 continue;
             }
 
@@ -906,7 +1021,10 @@ impl CombatWorld {
                 Remote::Pilot(p) => Some((p.inputs, p.cmds)),
                 _ => is_player.then_some((*player_inputs, *player_cmds)),
             };
-            if let Some((inputs, cmds)) = human {
+            if let Some((inputs, mut cmds)) = human {
+                if !self.aircraft[idx].is_manned() || inputs.eject {
+                    cmds = PlayerCombatCommands::default();
+                }
                 self.aircraft[idx].last_inputs = inputs;
                 let ac = &mut self.aircraft[idx];
                 step_aircraft(
@@ -959,7 +1077,7 @@ impl CombatWorld {
                     .filter(|other| {
                         !drone
                             && other.friendly != own_friendly
-                            && other.is_alive()
+                            && other.is_manned()
                             && other.state.agl_m >= 80.0
                     })
                     .map(CombatAircraft::sensor_target)
@@ -1064,6 +1182,11 @@ impl CombatWorld {
                     pilot.map(|p| p.step(&state_copy, &sit, ground_height_m, dt_s))
                 };
                 if let Some(mut d) = dec {
+                    if !drone {
+                        let near = self.aircraft.iter().filter(|o| o.id != ac_id);
+                        let near = near.map(|o| (o.state.pos_ned_m, o.state.vel_ned_mps));
+                        keep_clear(&self.aircraft[idx].state, near, &mut d.controls);
+                    }
                     // AI pilots tire as the player does, and ease off as they grey out.
                     let strain = self.aircraft[idx].state.pilot_g_effect.max(0.0);
                     if d.controls.pitch > 0.0 {
@@ -1104,6 +1227,39 @@ impl CombatWorld {
                     });
                 }
             }
+        }
+
+        let mut wrecks = std::mem::take(&mut self.wrecks);
+        for w in &mut wrecks {
+            w.prev_pose = w.pose();
+            let spec = &w.airframe.spec;
+            if !w.is_alive() {
+                w.destroyed_age_s += dt_s;
+                self.step_wreck(spec, &mut w.state, time_s, ground_height_m, dt_s);
+                continue;
+            }
+            // Its pilot has left it, and it flies on by itself.
+            let (from, blowing) = (w.state.pos_ned_m, air(w.state.pos_ned_m));
+            self.feel_ground(&mut w.state);
+            let hands_off = ControlInputs::default();
+            step_aircraft(
+                spec,
+                &mut w.state,
+                &hands_off,
+                blowing,
+                ground_height_m,
+                dt_s,
+            );
+            if let Some(hit) = self.solids.stop(spec, &mut w.state, from, ground_height_m) {
+                hit.harm(&mut w.damage);
+            }
+            if let Some(exp) = step_damage(&mut w.state, &mut w.damage, dt_s) {
+                self.record_explosion(exp, &mut events);
+            }
+        }
+        self.wrecks = wrecks;
+        if !self.follower {
+            self.crash_together(&mut events);
         }
 
         // Execute gun fire, missile launches and flare dispensing.
@@ -1922,6 +2078,10 @@ mod tests {
         let (fired_straight, straight) = chased(0.0);
         let (fired_gentle, gentle) = chased(0.12);
         let (fired_turning, turning) = chased(0.55);
+        eprintln!(
+            "straight {straight} of {fired_straight}, gentle {gentle} of {fired_gentle}, \
+             turning {turning} of {fired_turning}"
+        );
         assert!(straight > 0, "{straight} of {fired_straight}");
         assert!(
             gentle > 0,

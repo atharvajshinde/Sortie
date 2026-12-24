@@ -59,6 +59,9 @@ DUSK = "--sun 300,-2.5"
 STAND = "--aircraft f15c --parked --fixed-step"
 SWITCHES = f"{STAND} --keys '+10,Keypad 2*25,+3,Keypad 3*20' --frames 80"
 # The same jet after its automatic start, which takes 43 s.
+# A landing without wheels, and a jet that came down beside the runway.
+BELLY = "--crash-demo belly --camera chase --fixed-step --frames 60"
+WRECK = "--crash-demo wreck --camera chase --fixed-step --frames 1700"
 STARTED = f"{STAND} --no-vsync --keys +10,I --frames 2800"
 
 # Twice the size at which a page shows them, for sharp pictures on dense screens.
@@ -99,6 +102,10 @@ SHOTS = {
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
     "switches": ("3200x1800", None, "2400x1350", f"{SWITCHES} --sky noon", f"{SWITCHES} --sky golden_hour"),
     "stand": ("2560x1440", None, "2400x1350", f"{STARTED} --sky morning", f"{STARTED} --sky dusk"),
+    "belly": ("2560x1440", None, "2400x1350",
+              f"{BELLY} --sky morning", f"{BELLY} --sky dusk"),
+    "wreck": ("2560x1440", None, "2400x1350",
+              f"{WRECK} --sky morning", f"{WRECK} --sky dusk"),
     "hangar": ("3200x1800", None, "2400x1350",
                "--open-screen hangar/loadout --frames 20", "--open-screen hangar/loadout --frames 20"),
     "potato": ("2560x1440", None, "2400x1350",

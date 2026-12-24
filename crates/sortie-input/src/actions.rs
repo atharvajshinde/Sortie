@@ -182,11 +182,13 @@ pub enum ButtonAction {
     ParkingBrake,
     /// Lamp on the nose gear: off, taxi, landing.
     LandingLight,
+    /// Leave the jet with the ejection seat, while held.
+    Eject,
 }
 
 impl ButtonAction {
     /// Ordered list of every discrete action for UI and serialization.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::FireGun,
         Self::FireMissile,
         Self::CycleWeapon,
@@ -221,6 +223,7 @@ impl ButtonAction {
         Self::AutoStart,
         Self::ParkingBrake,
         Self::LandingLight,
+        Self::Eject,
     ];
 
     /// Total number of discrete actions.
@@ -263,6 +266,7 @@ impl ButtonAction {
             Self::AutoStart => 31,
             Self::ParkingBrake => 32,
             Self::LandingLight => 33,
+            Self::Eject => 34,
         }
     }
 
@@ -303,6 +307,7 @@ impl ButtonAction {
             Self::AutoStart => "Automatic start",
             Self::ParkingBrake => "Parking brake",
             Self::LandingLight => "Taxi / landing light",
+            Self::Eject => "Eject (hold)",
         }
     }
 }

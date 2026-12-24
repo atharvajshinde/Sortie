@@ -55,7 +55,7 @@ impl Default for Command {
 }
 
 const PACKED_BITS: u32 = 12 * 3 + 10 + 6 + 6;
-const SWITCH_BITS: u32 = 7;
+const SWITCH_BITS: u32 = 8;
 
 impl Command {
     /// Rounds the controls. The one-shot counts (`[aim9, aim120, bomb, flare]`,
@@ -83,6 +83,7 @@ impl Command {
             inputs.airbrake > 0.5,
             cmds.master_arm,
             cmds.master_arm && cmds.fire_gun,
+            inputs.eject,
         ] {
             w.flag(b);
         }
@@ -129,6 +130,7 @@ impl Command {
             },
             // Online every jet comes with its systems running.
             switches: Switches::default(),
+            eject: self.switch(7),
         }
     }
 

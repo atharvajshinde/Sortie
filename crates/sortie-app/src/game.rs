@@ -42,7 +42,7 @@ use crate::menu::{self, BindTarget, Command, DANCE_TRACK, FlightInfo, Menu, Menu
 use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
-use crate::session::{DueTask, FlightSession, sky_palette};
+use crate::session::{CrashDemo, DueTask, FlightSession, page_opacity, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
 use crate::start_place::StartPlace;
@@ -172,6 +172,10 @@ pub struct Game {
     logbook: Logbook,
     films: Vec<SavedFilm>,
     film_message: Option<String>,
+    /// How long the page after a crash is open, seconds.
+    debrief_s: f64,
+    /// The server was asked for a new jet after this crash.
+    asked_again: bool,
     campaign: Option<CampaignDesc>,
     progress: Progress,
     hangar: Hangar,
@@ -271,6 +275,8 @@ impl Game {
             logbook,
             films,
             film_message: None,
+            debrief_s: 0.0,
+            asked_again: false,
             terrain: None,
             flight: None,
             aside: None,
@@ -828,6 +834,13 @@ impl Game {
         }
     }
 
+    /// Ends the flight in this way, for pictures.
+    pub fn setup_crash_demo(&mut self, demo: CrashDemo) {
+        if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
+            f.session.setup_crash_demo(demo, t);
+        }
+    }
+
     /// Dive at the bombing range, for screenshots.
     pub fn setup_bomb_demo(&mut self) {
         if self.can_fight()
@@ -1367,6 +1380,7 @@ impl Game {
         let fl = &mut flight.session;
         fl.apply_switches(actions);
         fl.step_pointer(actions, dt_s);
+        fl.hold_eject(actions.is_held(ButtonAction::Eject), dt_s);
         let camera_before = fl.camera.mode;
         let kept = fl.camera.free_look_kept();
         fl.camera.apply_input(actions, dt_s);
@@ -1408,8 +1422,26 @@ impl Game {
             fl.drive_combat_demo_frame(frame);
         }
         self.advance(dt_s);
-        let over = |f: &Flight| f.session.mission_outcome() != MissionOutcome::Active;
-        if self.flight.as_ref().is_some_and(over) {
+        let over = |f: &Flight| {
+            let ending = &f.session.ending;
+            if ending.is_running() {
+                // The page waits for the end of the dark.
+                ending.is_over()
+            } else {
+                f.session.mission_outcome() != MissionOutcome::Active
+            }
+        };
+        if online {
+            let over = (self.flight.as_ref()).is_some_and(|f| f.session.ending.is_over());
+            if over
+                && !std::mem::replace(&mut self.asked_again, true)
+                && let Some(c) = self.lobby.client()
+            {
+                c.respawn();
+            }
+            self.asked_again &= over;
+        } else if self.flight.as_ref().is_some_and(over) {
+            self.debrief_s = 0.0;
             self.menu.show(Page::Debrief);
             self.log_flight();
         }
@@ -1734,6 +1766,9 @@ impl Game {
 
         // After the show, which opens the menu when it ends.
         let menu_open = self.menu.is_open();
+        if menu_open {
+            self.debrief_s += dt_s;
+        }
         let online = self.flies_online();
         if online && menu_open {
             // The others do not wait.
@@ -1751,6 +1786,9 @@ impl Game {
         let mut scene = if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
             let shake = f32::from(self.settings.camera_shake_percent) / 100.0;
             f.session.g_vision = self.settings.pilot.g_vision;
+            f.session.show_ending(self.settings.pilot.last_seconds);
+            let dark = f.session.ending.is_dark().then_some(self.debrief_s);
+            let ends = f.session.ending.is_running();
             f.session.show_body = self.settings.pilot.show_body;
             f.session.ramp.show_line = self.settings.taxi_line;
             f.session.ramp.tier = self.tier;
@@ -1767,7 +1805,8 @@ impl Game {
             f.session.aim_pointer();
             let alive = f.session.world.player().is_alive();
             // Menus own the screen; the flight HUD would only add noise.
-            let quiet = (menu_open && !writing) || (online && !alive);
+            let quiet =
+                (menu_open && !writing) || (online && !alive) || ends || f.session.shows_crash();
             let film = self.aside.is_some();
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
@@ -1795,8 +1834,11 @@ impl Game {
             if quiet {
                 scene.hud = None;
             }
-            if !menu_open || writing {
-                let objective = if online {
+            scene.dark = dark.map(|s| if menu_open { page_opacity(s) } else { 1.0 });
+            if (!menu_open || writing) && !(ends && !f.session.ending.is_over()) {
+                let objective = if let Some(b) = eject_card(&f.session, io.config) {
+                    Some(b)
+                } else if online {
                     let mut b = self.lobby.banner(alive);
                     if writing {
                         // No card: whoever writes still flies.
@@ -1959,6 +2001,21 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
         lines,
         accent: due.task == Task::Flat,
     }
+}
+
+/// How to get out: while the key is held too shortly, or the jet sinks.
+fn eject_card(s: &FlightSession, config: &InputConfig) -> Option<UiBanner> {
+    let holds = s.ending.is_holding() && s.world.player().is_manned();
+    if s.projector.is_some() || !(holds || s.is_sinking()) {
+        return None;
+    }
+    let key = BindTarget::Button(ButtonAction::Eject).current(config);
+    let key = key.unwrap_or_else(|| "the eject key".to_owned());
+    Some(UiBanner {
+        header: if holds { "Ejecting" } else { "Sinking" }.to_owned(),
+        lines: vec![format!("Hold {key} to eject.")],
+        accent: true,
+    })
 }
 
 fn objective_card(update: &MissionUpdate, hints: bool) -> UiBanner {

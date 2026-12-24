@@ -104,6 +104,9 @@ struct Hand {
     flare_rest_s: f64,
     /// Hardest pull in a fight, share of full stick.
     pull: f64,
+    /// Share of a target's turning that the gunsight is moved along with; the
+    /// rest is noticed only as an error.
+    follow: f64,
 }
 
 impl Skill {
@@ -115,6 +118,7 @@ impl Skill {
                 missile_rest_s: 14.0,
                 flare_rest_s: 1.1,
                 pull: 0.55,
+                follow: 0.88,
             },
             Self::Regular => Hand {
                 wander_rad: 0.003,
@@ -122,6 +126,7 @@ impl Skill {
                 missile_rest_s: 7.5,
                 flare_rest_s: 0.45,
                 pull: 0.78,
+                follow: 0.93,
             },
             Self::Ace => Hand {
                 wander_rad: 0.0015,
@@ -129,6 +134,7 @@ impl Skill {
                 missile_rest_s: 6.0,
                 flare_rest_s: 0.35,
                 pull: 0.92,
+                follow: 0.95,
             },
         }
     }
@@ -223,8 +229,9 @@ impl AiPilot {
         let look_pos = own.pos_ned_m + own.vel_ned_mps * 3.5;
         let ground_ahead = ground_height_m(look_pos.y, -look_pos.x);
         let alt_ahead = -look_pos.z;
-        let terrain_danger =
-            own.agl_m < self.min_agl_m || alt_ahead < ground_ahead + self.min_agl_m * 0.85;
+        let terrain_danger = own.agl_m < self.min_agl_m
+            || alt_ahead < ground_ahead + self.min_agl_m * 0.85
+            || own.agl_m - height_to_level_off_m(own) < 0.5 * self.min_agl_m;
 
         // 2. Check defensive threat (incoming missile or enemy close behind 3-9 line).
         let missile_threat = sit
@@ -380,7 +387,7 @@ impl AiPilot {
             }
             self.last_aim_dir = Some(aim_dir);
             if (own.att * DVec3::X).dot(aim_dir) > 0.82 {
-                track_gun(own, aim_dir, self.aim_rate, &mut controls);
+                track_gun(own, aim_dir, self.aim_rate * hand.follow, &mut controls);
             }
         } else {
             self.last_aim_dir = None;
@@ -393,6 +400,58 @@ impl AiPilot {
             weapons,
         }
     }
+}
+
+/// Height that a jet loses until it flies level: it rolls upright, then pulls
+/// about 5.5 G.
+fn height_to_level_off_m(own: &AircraftState) -> f64 {
+    const PULL_MPS2: f64 = 44.0;
+    const ROLL_RAD_S: f64 = 2.5;
+    let speed = own.vel_ned_mps.length().max(1.0);
+    let sink = own.vel_ned_mps.z.max(0.0);
+    let (_, _, roll) = own.euler_rad();
+    let level = (1.0 - (sink / speed).powi(2)).max(0.0).sqrt();
+    sink * (0.4 + roll.abs() / ROLL_RAD_S) + speed * speed * (1.0 - level) / PULL_MPS2
+}
+
+/// Closest that an AI pilot wants to pass another jet, metres, and how long
+/// before that it begins to turn away, seconds (estimated).
+const PASS_M: f64 = 28.0;
+const PASS_S: f64 = 1.6;
+
+/// Turns away from a jet that is about to be hit. Everything else has to wait.
+pub fn keep_clear(
+    own: &AircraftState,
+    others: impl Iterator<Item = (DVec3, DVec3)>,
+    controls: &mut ControlInputs,
+) {
+    if own.agl_m < 60.0 {
+        return;
+    }
+    let mut soonest: Option<(f64, DVec3)> = None;
+    for (pos, vel) in others {
+        let (gap, closing) = (pos - own.pos_ned_m, vel - own.vel_ned_mps);
+        let when = -gap.dot(closing) / closing.length_squared().max(1.0);
+        if !(0.0..PASS_S).contains(&when) {
+            continue;
+        }
+        let miss = gap + closing * when;
+        if miss.length() < PASS_M && soonest.is_none_or(|(s, _)| when < s) {
+            soonest = Some((when, miss));
+        }
+    }
+    let Some((_, miss)) = soonest else { return };
+    let up = own.att * DVec3::NEG_Z;
+    let away = own.att.conjugate() * (-miss).try_normalize().unwrap_or(up);
+    let bank_err = away.y.atan2(-away.z);
+    // Pulling moves a jet faster than rolling first and pushing.
+    let pull = bank_err.abs() < 100f64.to_radians();
+    controls.pitch = if pull { 0.85 } else { -0.35 };
+    controls.roll = if pull {
+        (bank_err * 1.6 - own.omega_body_rad_s.x * 0.35).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
 }
 
 /// Holds the nose on a moving aim point: turns as fast as the point does, plus
@@ -433,7 +492,12 @@ fn compute_flight_controls(
     let (roll_cmd, pitch_cmd) = if tactic == AiTactic::TerrainAvoid {
         // Wings level and crisp nose-up pull until climbing safely.
         let r = (-roll_euler * 1.8 - own.omega_body_rad_s.x * 0.45).clamp(-1.0, 1.0);
-        let p = ((22f64.to_radians() - pitch_euler) * 2.5).clamp(0.15, 0.85);
+        // Pulled on its back, a jet only dives harder.
+        let p = if roll_euler.abs() < 80f64.to_radians() {
+            ((22f64.to_radians() - pitch_euler) * 2.5).clamp(0.15, 0.95)
+        } else {
+            0.0
+        };
         (r, p)
     } else if off_nose < 12f64.to_radians() {
         // Fine tracking mode: small wings-level roll + direct pitch/yaw alignment for gun tracking.

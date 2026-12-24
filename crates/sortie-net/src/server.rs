@@ -12,6 +12,7 @@ use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
+use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::{SIM_DT_S, frames};
 
@@ -50,6 +51,8 @@ pub struct ServerConfig {
     pub bytes_per_s: f64,
     /// Hard ground of the airfields.
     pub pavements: Vec<Pavement>,
+    /// Trees and water of the map.
+    pub cover: Option<Arc<dyn GroundCover>>,
     /// What hides jets from the AI pilots and from heat seekers.
     pub clouds: Clouds,
 }
@@ -220,6 +223,7 @@ impl<T: Transport> Server<T> {
         let mut world = CombatWorld::without_player(Arc::clone(fleet.get(0)), config.map.seed);
         world.wind = config.map.air();
         world.set_airfields(std::mem::take(&mut config.pavements));
+        world.set_cover(config.cover.take());
         world.clouds = std::mem::take(&mut config.clouds);
         let mut server = Self {
             world,
@@ -637,7 +641,7 @@ impl<T: Transport> Server<T> {
             tracing::info!("{} left: {}", p.name, reason.sentence());
             if let Some(id) = p.aircraft {
                 // Leaving with a fresh hit counts for the shooter.
-                if self.world.aircraft_by_id(id).is_some_and(|a| a.is_alive())
+                if self.world.aircraft_by_id(id).is_some_and(|a| a.is_manned())
                     && let Some((killer, cause)) = self.credit(id)
                 {
                     self.score_kill(killer, p.side, p.player);
@@ -1018,7 +1022,7 @@ impl<T: Transport> Server<T> {
             .world
             .aircraft
             .iter()
-            .filter(|a| !a.is_alive() && self.alive.get(&a.id) == Some(&true))
+            .filter(|a| !a.is_manned() && self.alive.get(&a.id) == Some(&true))
             .map(|a| (a.id, a.state.pos_ned_m))
             .collect();
         for (id, pos_ned_m) in lost {

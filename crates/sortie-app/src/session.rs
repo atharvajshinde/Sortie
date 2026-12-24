@@ -44,6 +44,7 @@ use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
+use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_sim::systems::Power;
 use sortie_sim::wind::Wind;
@@ -55,7 +56,7 @@ use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::cockpit::{Cockpit, Eye, Role};
 use crate::drawn::Blend;
-use crate::effects_sim::{CombatEffects, Surface};
+use crate::effects_sim::{CombatEffects, Surface, burnt};
 use crate::film::{Film, Projector, Tick};
 use crate::flexing::Flexing;
 use crate::input::apply_flight_axes;
@@ -71,18 +72,58 @@ use crate::thunder::Thunder;
 use crate::tremor::{Forces, Heard, Tremor};
 use crate::wardrobe::{Dress, Squad};
 
+mod ending;
 mod panel;
 
+pub use ending::page_opacity;
+use ending::{Ending, seen_from_seat};
 pub use panel::DueTask;
 
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
 const NEW_JET_M: f64 = 200.0;
+/// Slower contacts are sliding, not a bump, m/s.
+const BUMP_MPS: f64 = 2.5;
+
+/// A way to end a flight that can be watched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashDemo {
+    /// Lands on the runway without wheels.
+    Belly,
+    /// Hits the ground, seen from outside.
+    Wreck,
+    /// Comes down in the nearest lake.
+    Water,
+    /// Dives too low to pull out.
+    Dive,
+    /// Leaves a jet that flies well.
+    Eject,
+}
+
+impl CrashDemo {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "belly" => Self::Belly,
+            "wreck" => Self::Wreck,
+            "water" => Self::Water,
+            "dive" => Self::Dive,
+            "eject" => Self::Eject,
+            _ => return None,
+        })
+    }
+
+    /// It comes down gently.
+    fn lands(self) -> bool {
+        matches!(self, Self::Belly | Self::Water)
+    }
+}
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
     /// Hard ground of the map's airfields.
     pavements: Vec<Pavement>,
+    /// Its trees and water.
+    cover: Arc<dyn GroundCover>,
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
     /// Player stick/throttle/gear/airbrake control inputs.
@@ -166,6 +207,14 @@ pub struct FlightSession {
     /// The pilot's own body is drawn in the cockpit.
     pub show_body: bool,
     body: Body,
+    /// The last seconds before a crash, and the dark after it.
+    pub ending: Ending,
+    /// The ejection seat fired in this frame.
+    seat_fired: bool,
+    /// Heading of the outside view since the jet was lost.
+    level_since: Option<f64>,
+    /// What the crash demo does: its place, and seconds flown.
+    crash_demo: Option<(CrashDemo, f64)>,
     /// Short note beside the view, and the seconds it stays.
     pub note: Option<(&'static str, f64)>,
     /// Climb rate at the last frame in the air, for the bump of a landing.
@@ -240,6 +289,7 @@ impl FlightSession {
         let airfield = terrain.desc.airfields.first();
         let mut session = Self {
             pavements: sortie_net::host::pavements(terrain),
+            cover: sortie_net::host::cover(terrain),
             parked: airfield.map_or(Vec::new(), |af| parked_jets(af).to_vec()),
             parked_detail_m: 110.0,
             parked_range_m: 4_000.0,
@@ -291,6 +341,10 @@ impl FlightSession {
             last_climb_mps: None,
             demo_pilot: None,
             bomb_demo: None,
+            ending: Ending::new(),
+            seat_fired: false,
+            level_since: None,
+            crash_demo: None,
             ramp: Ramp::new(&sortie_net::host::pavements(terrain)),
             pending_fire_gun: false,
             pending_fire_missile: false,
@@ -323,6 +377,7 @@ impl FlightSession {
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
         self.world.set_airfields(self.pavements.clone());
+        self.world.set_cover(Some(Arc::clone(&self.cover)));
         self.world.clouds.clone_from(&self.clouds);
         if self.online {
             self.equip_online();
@@ -602,6 +657,81 @@ impl FlightSession {
         }
     }
 
+    /// Shows one way to end a flight, for pictures and films.
+    pub fn setup_crash_demo(&mut self, demo: CrashDemo, terrain: &Terrain) {
+        self.crash_demo = Some((demo, 0.0));
+        let runway = terrain.desc.airfields.first();
+        let center = runway.map_or(DVec3::ZERO, |a| {
+            DVec3::new(a.center_x_m, a.elevation_m, a.center_z_m)
+        });
+        let along = runway.map_or(0.0, |a| a.heading_deg.to_radians());
+        let way = |heading: f64| DVec3::new(heading.sin(), 0.0, -heading.cos());
+        let ground = |p: DVec3| terrain.height_at(p.x, p.z);
+        // The water nearest to the runway with room to come down and to slide.
+        let lake = || {
+            let water = |p: DVec3| cover_at(terrain, p.x, p.z) == Some(LandUse::Water);
+            let grid = (-220..=220).flat_map(|x| (-220..=220).map(move |z| (x, z)));
+            grid.map(|(x, z)| center + DVec3::new(f64::from(x), 0.0, f64::from(z)) * 100.0)
+                .filter(|p| (0..8).all(|k| water(*p + way(0.0) * f64::from(k) * 50.0)))
+                .min_by(|a, b| a.distance(center).total_cmp(&b.distance(center)))
+        };
+        // Place, heading, height above the ground, speed, pitch and bank in
+        // degrees.
+        let (at, heading, high_m, mps, pitch, bank): (DVec3, f64, f64, f64, f64, f64) = match demo {
+            CrashDemo::Belly => (center - way(along) * 1_100.0, along, 2.4, 78.0, 8.0, 0.0),
+            CrashDemo::Wreck => (center + DVec3::X * 500.0, 0.0, 60.0, 130.0, -18.0, 35.0),
+            CrashDemo::Water => (lake().unwrap_or(center), 0.0, 2.6, 74.0, 8.0, 0.0),
+            CrashDemo::Dive => (
+                center + DVec3::new(2_600.0, 0.0, 900.0),
+                0.0,
+                1_150.0,
+                215.0,
+                -62.0,
+                24.0,
+            ),
+            CrashDemo::Eject => (center + DVec3::X * 1_500.0, 0.0, 420.0, 190.0, 0.0, 0.0),
+        };
+        let st = &mut self.world.player_mut().state;
+        let height_m = ground(at) + high_m;
+        st.att = frames::quat_from_euler_ned(heading, pitch.to_radians(), bank.to_radians());
+        let slope = if demo.lands() {
+            -0.8 / mps
+        } else {
+            pitch.to_radians().sin()
+        };
+        let level = (1.0 - slope * slope).sqrt();
+        st.vel_ned_mps = DVec3::new(level * heading.cos(), level * heading.sin(), -slope) * mps;
+        st.pos_ned_m = frames::render_to_ned_pos(DVec3::new(at.x, height_m, at.z));
+        st.omega_body_rad_s = DVec3::ZERO;
+        self.inputs.gear_down = false;
+        st.gear.deploy = 0.0;
+        self.inputs.throttle = if demo.lands() { 0.0 } else { 0.6 };
+        self.ending.on = demo != CrashDemo::Wreck;
+        self.film = None;
+        self.snap_camera();
+    }
+
+    /// The crash demo runs, for pictures without writing on them.
+    pub fn shows_crash(&self) -> bool {
+        self.crash_demo.is_some()
+    }
+
+    /// Hands of the crash demo's pilot.
+    fn fly_crash_demo(&mut self, dt_s: f64) {
+        let Some((demo, flown_s)) = &mut self.crash_demo else {
+            return;
+        };
+        *flown_s += dt_s;
+        self.inputs.pitch = match demo {
+            CrashDemo::Belly | CrashDemo::Water => 0.05,
+            CrashDemo::Dive if self.ending.is_falling() => 1.0,
+            _ => 0.0,
+        };
+        if *demo == CrashDemo::Eject && *flown_s > 1.0 {
+            self.inputs.eject = true;
+        }
+    }
+
     /// Where the next bomb would land if `st` dropped it now, NED metres.
     fn bomb_impact(&self, st: &AircraftState, ground: &impl Fn(f64, f64) -> f64) -> Option<DVec3> {
         self.predict_bomb(st, ground).map(|p| p.pos_ned_m)
@@ -740,6 +870,8 @@ impl FlightSession {
 
     /// Takes the hands off the stick, for when a menu has the keyboard.
     pub fn hands_off(&mut self) {
+        self.inputs.eject = false;
+        self.ending.hold_eject(false, 0.0);
         self.inputs.pitch = 0.0;
         self.inputs.roll = 0.0;
         self.inputs.yaw = 0.0;
@@ -753,6 +885,7 @@ impl FlightSession {
     /// The server gave the player another jet, somewhere else.
     fn take_new_jet(&mut self) {
         self.new_jet = true;
+        self.forget_ending();
         self.inputs = ControlInputs {
             fbw_mode: self.inputs.fbw_mode,
             ..StartPlace::Air.inputs()
@@ -765,6 +898,35 @@ impl FlightSession {
         self.gun_trace.clear();
         self.last_climb_mps = None;
         self.snap_camera();
+    }
+
+    /// A new jet: the view goes back to what it was before the crash.
+    fn forget_ending(&mut self) {
+        if let Some(mode) = self.ending.reset() {
+            self.camera.mode = mode;
+        }
+    }
+
+    /// Whether the player wants the last seconds before a crash.
+    pub fn show_ending(&mut self, on: bool) {
+        if self.crash_demo.is_none() {
+            self.ending.on = on;
+        }
+    }
+
+    /// The eject key, which has to be held.
+    pub fn hold_eject(&mut self, held: bool, dt_s: f64) {
+        if self.projector.is_some() {
+            return;
+        }
+        self.inputs.eject = self.ending.hold_eject(held, dt_s);
+    }
+
+    /// The jet lies in the water and fills up.
+    pub fn is_sinking(&self) -> bool {
+        let me = self.world.player();
+        let floods = me.state.gear.over_water && me.state.engine.health <= 0.05;
+        me.is_manned() && floods && me.state.agl_m < 3.0
     }
 
     /// The player's jet as it is drawn.
@@ -796,10 +958,13 @@ impl FlightSession {
     pub fn audio_frame(&self, paused: bool) -> AudioFrameInput {
         let player = self.world.player();
         let st = &player.state;
-        let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock);
+        // Without the canopy the wind and the engine are right there.
+        let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock)
+            && !self.ending.is_leaving();
         let sounds = st.systems.power != Power::None;
         let warning_active = sounds
-            && (player.damage.on_fire
+            && (self.ending.is_falling()
+                || player.damage.on_fire
                 || (!st.engine.running && !st.gear.weight_on_wheels)
                 || st.engine.health < 0.35
                 || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
@@ -823,6 +988,9 @@ impl FlightSession {
             trigger_flare: self.frame_events.player_flare_deployed,
             trigger_explosion: !self.frame_events.explosions.is_empty(),
             trigger_release: self.frame_events.player_bomb_dropped,
+            trigger_eject: self.seat_fired,
+            alarm_hurries: self.ending.is_falling(),
+            silent: self.ending.is_dark() && !paused,
             trigger_hit: self.player_hit_something(),
             sonic_boom: self.boom,
             engine_unheard: self.outruns_sound,
@@ -858,6 +1026,11 @@ impl FlightSession {
         }
     }
 
+    /// The pilot's own body is in the picture.
+    fn shows_body(&self) -> bool {
+        self.show_body && !self.ending.is_leaving()
+    }
+
     /// Something about the bending of jet `id`; nothing if it is new.
     fn flex_of<T: Default>(&self, id: u32, what: impl Fn(&Flexing) -> T) -> T {
         self.flexing.get(&id).map(what).unwrap_or_default()
@@ -873,12 +1046,18 @@ impl FlightSession {
             || self.ran_into().is_some()
     }
 
+    /// Whether the player's jet slides along on its skin.
+    fn scrapes(&self) -> bool {
+        let me = self.world.player().id;
+        (self.frame_events.impacts.iter()).any(|(id, hit)| *id == me && hit.rubbed_j_per_kg > 0.0)
+    }
+
     /// Speed at which the player's jet ran into something this frame, m/s,
     /// if it was more than a scratch.
     fn ran_into(&self) -> Option<f64> {
         let me = self.world.player().id;
         (self.frame_events.impacts.iter())
-            .filter(|(id, hit)| *id == me && hit.hurts())
+            .filter(|(id, hit)| *id == me && hit.hurts() && hit.speed_mps > BUMP_MPS)
             .map(|(_, hit)| hit.speed_mps)
             .max_by(f64::total_cmp)
     }
@@ -915,6 +1094,7 @@ impl FlightSession {
 
     /// Hands the player a new jet at this place.
     fn begin(&mut self, start: StartPlace) {
+        self.forget_ending();
         self.inputs = ControlInputs {
             fbw_mode: self.inputs.fbw_mode,
             ..start.inputs()
@@ -1018,6 +1198,7 @@ impl FlightSession {
         mut server: Option<&mut Client<Udp>>,
     ) {
         (self.new_jet, self.server_hit) = (false, false);
+        self.seat_fired = false;
         let clamped_dt = frame_dt_s.min(0.1);
         let pace = server.as_ref().map_or(1.0, |c| c.time_scale());
         self.time_s += clamped_dt as f32;
@@ -1026,6 +1207,7 @@ impl FlightSession {
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
         self.fly_bomb_demo(&ground);
+        self.fly_crash_demo(clamped_dt);
         let airframe = Arc::clone(&self.world.airframe);
         let jet = &self.world.player().state;
         if let Some(inputs) = self.ramp.demo_inputs(&airframe.spec, jet, clamped_dt) {
@@ -1088,6 +1270,11 @@ impl FlightSession {
                     script: false,
                 };
                 f.record(tick, self.world.wind);
+            }
+            if self.projector.is_none() {
+                let was = self.ending.is_leaving();
+                self.ending.tick(&self.world, &ground);
+                self.seat_fired |= self.ending.is_leaving() && !was;
             }
             self.release_starter();
             merged.player_gun_fired |= ev.player_gun_fired;
@@ -1326,7 +1513,8 @@ impl FlightSession {
     /// The jets on the apron, on their wheels, near enough to matter.
     /// The livery of an aircraft of this flight.
     fn livery_of(&self, ac: &CombatAircraft) -> &str {
-        if ac.is_player {
+        // Its wreck stays behind when the player gets a new jet.
+        if ac.id == self.world.player().id {
             return &self.squad.player;
         }
         let named = self.mission.as_ref().and_then(|m| m.livery_of(ac.id));
@@ -1455,6 +1643,11 @@ impl FlightSession {
             terrain,
         );
         self.body.alarmed = !sight.missiles.is_empty();
+        self.camera.mode = self.ending.view(self.camera.mode);
+        self.body.fear = self.ending.fear();
+        let (right, up, forward) = jet_basis;
+        let flies_to = seen_from_seat(jet_vel_render, right, up, forward);
+        self.camera.gripped = self.ending.look(flies_to);
         let touchdown_mps = if p_state.gear.weight_on_wheels {
             self.last_climb_mps.take().map_or(0.0, |c| (-c).max(0.0))
         } else {
@@ -1475,7 +1668,7 @@ impl FlightSession {
         self.camera.look(&sight, &motion, dt_s);
         self.body.step(
             &Held {
-                pitch: self.inputs.pitch as f32,
+                pitch: self.ending.haul(self.inputs.pitch as f32),
                 roll: self.inputs.roll as f32,
                 yaw: self.inputs.yaw as f32,
                 throttle: self.inputs.throttle as f32,
@@ -1490,15 +1683,30 @@ impl FlightSession {
             },
             dt_s as f32,
         );
+        // Outside, the view stays level when the jet begins to tumble.
+        let (seen_rot, seen_basis) = if player.is_alive() || self.camera.mode.is_cockpit() {
+            self.level_since = None;
+            (jet_rot, jet_basis)
+        } else {
+            let heading = *self.level_since.get_or_insert(hdg_rad);
+            let level = frames::quat_from_euler_ned(heading, 0.0, 0.0);
+            (
+                frames::sim_quat_to_render_gltf(level),
+                frames::sim_quat_to_render_basis(level),
+            )
+        };
         let mut pose = self.camera.evaluate(
             jet_pos,
             jet_vel_render,
-            jet_rot,
-            jet_basis,
+            seen_rot,
+            seen_basis,
             self.eye_point_local,
             &ground,
             dt_s,
         );
+        let risen = Vec3::Y * self.ending.risen_m() as f32;
+        pose.pos_m += (jet_rot * risen).as_dvec3();
+        pose.head_offset_m += risen;
         let shakes = motion.buffet;
         let pull = ((p_state.nz_g.abs() - 3.0) / 6.0).clamp(0.0, 1.0) as f32;
         self.rush = shakes.max(0.8 * pull);
@@ -1546,17 +1754,19 @@ impl FlightSession {
             self.camera.strike(self.boom * felt);
         }
         self.camera.tremble(&mut pose, dt_s);
-        let rolls = p_state.gear.weight_on_wheels && !p_state.gear.crashed && player.is_alive();
+        let scrapes = self.scrapes();
+        let rolls = (p_state.gear.weight_on_wheels || scrapes) && player.is_alive();
         let over_ground = p_state.vel_ned_mps.truncate().length() as f32;
         self.shaking = self.tremor.step(
             self.time_s,
             &Forces {
                 rolling_mps: rolls.then_some(over_ground),
-                soft_ground: p_state.gear.soft_ground,
+                soft_ground: p_state.gear.soft_ground || scrapes,
                 touchdown_mps: touchdown_mps.max(self.ran_into().unwrap_or(0.0)) as f32,
                 afterburner: p_state.engine.afterburner as f32,
                 rush: self.rush,
                 cas_mps: p_state.cas_mps as f32,
+                dread: self.ending.shake(),
             },
         );
         if rides {
@@ -1833,7 +2043,9 @@ impl FlightSession {
             crashed: p_state.gear.crashed || player.damage.destroyed,
             vertical_fov_rad: pose.vertical_fov_rad,
             camera_label: pose.label,
-            show_symbology: !matches!(self.camera.mode, CameraMode::Flyby | CameraMode::FreeFly),
+            show_symbology: !matches!(self.camera.mode, CameraMode::Flyby | CameraMode::FreeFly)
+                && !self.ending.is_running()
+                && player.is_alive(),
             show_help: self.show_help,
             mode: self.hud_mode,
             master_arm: self.master_arm,
@@ -1947,11 +2159,9 @@ impl FlightSession {
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
         let collect_aircraft = |cam_pos: DVec3, include_player: bool| -> Vec<AircraftInstance> {
             let mut list = Vec::with_capacity(self.world.aircraft.len());
-            for ac in &self.world.aircraft {
+            let flying = self.world.aircraft.iter().filter(|a| a.is_alive());
+            for ac in flying.chain(self.world.shown_wrecks()) {
                 if ac.is_player && !include_player {
-                    continue;
-                }
-                if ac.damage.destroyed && ac.destroyed_age_s > 6.0 {
                     continue;
                 }
                 let drawn = if ac.is_player {
@@ -1976,7 +2186,9 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
-                anim.lights_off = ac.is_player && !lit;
+                anim.lights_off = !ac.is_manned() || (ac.is_player && !lit);
+                anim.ejected = ac.state.ejection.is_some();
+                anim.burnt = burnt(ac);
                 anim.flex = self.flex_of(ac.id, Flexing::shape);
                 let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
                 (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);
@@ -2104,6 +2316,7 @@ impl FlightSession {
                         throttle: self.body.throttle(),
                         canopy_open: anim.canopy_open,
                         gear_lever_down: self.body.lever_down(),
+                        canopy_gone: p_state.ejection.is_some(),
                     },
                     hud,
                     avionics,
@@ -2112,13 +2325,14 @@ impl FlightSession {
                     // A steady camera would look into the collar of a body
                     // that swings far, so it swings less with it.
                     pilot: self
-                        .show_body
+                        .shows_body()
                         .then(|| self.body.pose(0.4 + 0.6 * self.camera.head.feel.shake)),
                     working: self.flex_of(player.id, |f| f.cockpit(self.shaking.wheels)),
                 }),
                 hud: None,
                 effects,
                 ui_overlay: None,
+                dark: None,
                 ordnance: ordnance(pose.pos_m),
                 ramp: ramp(pose.pos_m),
                 clouds,
@@ -2145,6 +2359,7 @@ impl FlightSession {
                 hud: Some(hud),
                 effects,
                 ui_overlay: None,
+                dark: None,
                 ordnance: ordnance(pose.pos_m),
                 ramp: ramp(pose.pos_m),
                 clouds,
@@ -2645,5 +2860,82 @@ mod tests {
         assert!(s.world.player().aim9_count < s.world.player().aim9_carried);
         assert_eq!(s.stores.used(StoreKind::Mk82), 2);
         assert_eq!(format!("{:?}", end(&again)), format!("{:?}", end(&s)));
+    }
+    /// A crash demo of free flight, until the dark is over or time is up.
+    /// Returns the seconds in the cockpit, in the dark and with sound in it.
+    fn end_of(demo: CrashDemo, on: bool) -> (FlightSession, [f64; 3]) {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("sierra terrain");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            StartPlace::Air,
+            CameraMode::Chase,
+        );
+        s.setup_crash_demo(demo, &terrain);
+        s.ending.on = on;
+        let (mut scene, mut dark, mut loud) = (0.0, 0.0, 0.0);
+        let dt = 1.0 / 60.0 + 1e-9;
+        for _ in 0..900 {
+            let hold = s.inputs;
+            ride(&mut s, &terrain, dt, hold);
+            if s.ending.is_falling() {
+                scene += dt;
+                assert_eq!(s.camera.mode, CameraMode::Cockpit);
+            }
+            if s.ending.is_dark() {
+                dark += dt;
+                loud += if s.audio_frame(false).silent { 0.0 } else { dt };
+            }
+            if s.ending.is_over() {
+                break;
+            }
+        }
+        (s, [scene, dark, loud])
+    }
+
+    #[test]
+    fn a_hopeless_dive_ends_in_the_cockpit_and_then_in_the_dark() {
+        let (mut s, [scene, dark, loud]) = end_of(CrashDemo::Dive, true);
+        assert!(!s.world.player().is_alive());
+        assert!((1.0..5.0).contains(&scene), "{scene:.1} s of scene");
+        assert!(
+            (2.9..3.2).contains(&dark) && loud == 0.0,
+            "{dark:.1} s dark"
+        );
+        s.take_new_jet();
+        assert_eq!(s.camera.mode, CameraMode::Chase, "the view is not back");
+        assert!(!s.ending.is_running());
+
+        let (s, [scene, dark, _]) = end_of(CrashDemo::Dive, false);
+        assert!(!s.world.player().is_alive());
+        assert_eq!((scene, dark), (0.0, 0.0), "it was turned off");
+        assert_eq!(s.camera.mode, CameraMode::Chase);
+    }
+
+    #[test]
+    fn leaving_the_jet_ends_in_the_dark_with_the_scene_on_or_off() {
+        for on in [true, false] {
+            let (s, [scene, dark, loud]) = end_of(CrashDemo::Eject, on);
+            assert_eq!(scene, 0.0);
+            assert!(
+                (2.9..3.2).contains(&dark) && loud == 0.0,
+                "{dark:.1} s dark"
+            );
+            let me = s.world.player();
+            assert!(me.is_alive() && !me.is_manned(), "the jet flies on");
+        }
+    }
+
+    #[test]
+    fn a_landing_without_wheels_shows_no_scene() {
+        let (s, [scene, dark, _]) = end_of(CrashDemo::Belly, true);
+        assert!(s.world.player().is_alive());
+        assert_eq!((scene, dark), (0.0, 0.0));
+        assert_eq!(s.camera.mode, CameraMode::Chase);
     }
 }

@@ -250,6 +250,13 @@ AircraftSpec(
             (2.5, 4.1000),
             (2.7, 2.5000),
         ]),
+        negative_g: Some(NegativeGSpec(
+            afterburner_s: 10.0,
+            dry_s: 10.0,
+            refill_s: 10.0,
+            source: "10 s at any power: F-15E flight manual as quoted second hand. That the engines then go out, and the time to refill: estimates",
+            estimated: true,
+        )),
         start: StartSpec(
             crank_n2: 0.25,
             crank_s: 12.0,
@@ -326,7 +333,9 @@ AircraftSpec(
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
         taxi_steer_rad: Some(0.7854), // 45 deg, the manoeuvring range; estimated = true: only secondary sources quote it
-        belly_clearance_m: 0.82,
+        // Land jets are designed for 10 ft/s (3 m/s) at landing weight (MIL-A-8862). What a leg bears beyond it is
+        // an estimate.
+        leg_breaks_mps: 5.5,
     ),
     limits: LimitsSpec(
         max_g_pos: 9.0,

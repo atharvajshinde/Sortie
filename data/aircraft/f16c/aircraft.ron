@@ -389,6 +389,13 @@ AircraftSpec(
             (2.0, 1.88),
             (2.3, 1.55),
         ]),
+        negative_g: Some(NegativeGSpec(
+            afterburner_s: 10.0,
+            dry_s: 30.0,
+            refill_s: 10.0,
+            source: "10 s with afterburner, 30 s without: F-16C flight manual, limits, read in the public BMS edition of TO 1F-16CM-1. That the engine then goes out, and the time to refill: estimates",
+            estimated: true,
+        )),
         start: StartSpec(
             crank_n2: 0.25,
             crank_s: 12.0,
@@ -465,7 +472,9 @@ AircraftSpec(
         ),
         cycle_time_s: 5.5,
         max_steer_rad: 0.5585, // 32 deg
-        belly_clearance_m: 1.05,
+        // Land jets are designed for 10 ft/s (3 m/s) at landing weight (MIL-A-8862). What a leg bears beyond it is
+        // an estimate.
+        leg_breaks_mps: 5.5,
     ),
     limits: LimitsSpec(
         max_g_pos: 9.0,

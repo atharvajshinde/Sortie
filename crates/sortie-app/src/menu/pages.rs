@@ -23,7 +23,7 @@ use sortie_core::sky_effects::SkyEffect;
 use crate::campaign::{Progress, Standing};
 use crate::films::SavedFilm;
 use crate::hangar::Part;
-use crate::logbook::{Entry, Outcome, date_label, duration_label};
+use crate::logbook::{Entry, Fate, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 use crate::start_place::StartPlace;
@@ -1704,7 +1704,7 @@ const FLIGHT_AXES: [AxisAction; 5] = [
     AxisAction::WheelBrake,
 ];
 const VIEW_AXES: [AxisAction; 3] = [AxisAction::LookYaw, AxisAction::LookPitch, AxisAction::Zoom];
-const FLIGHT_BUTTONS: [ButtonAction; 10] = [
+const FLIGHT_BUTTONS: [ButtonAction; 11] = [
     ButtonAction::ToggleGear,
     ButtonAction::ToggleAirbrake,
     ButtonAction::ToggleCanopy,
@@ -1713,6 +1713,7 @@ const FLIGHT_BUTTONS: [ButtonAction; 10] = [
     ButtonAction::ParkingBrake,
     ButtonAction::LandingLight,
     ButtonAction::AutoStart,
+    ButtonAction::Eject,
     ButtonAction::ResetAirborne,
     ButtonAction::ResetRunway,
 ];
@@ -1790,6 +1791,7 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::Pointer => "Free the pointer for the cockpit",
         ButtonAction::AutoStart => "Start a cold jet by itself",
         ButtonAction::LandingLight => "Taxi and landing light",
+        ButtonAction::Eject => "Eject, held for half a second",
         ButtonAction::FreeLook => "Look around with the mouse",
         ButtonAction::CenterView => "Look ahead again",
         ButtonAction::ToggleHelp => "Show flight keys",
@@ -2120,6 +2122,12 @@ fn pilot(d: &MenuData<'_>) -> Vec<Row> {
             "Grey-out and blackout in hard turns, red-out in hard pushes.",
         ),
         choice(
+            "Last seconds",
+            on_off(p.last_seconds),
+            Act::Set(Field::LastSeconds),
+            "Before a crash nobody can prevent you are in the cockpit. Then all goes dark.",
+        ),
+        choice(
             "Body",
             on_off(p.show_body),
             Act::Set(Field::ShowBody),
@@ -2280,6 +2288,15 @@ fn debrief(d: &MenuData<'_>) -> Vec<Row> {
             fact("Aircraft", "Safe")
         },
     ]);
+    if e.aircraft_lost {
+        rows.push(match e.pilot {
+            Fate::Lived => fact("Pilot", "Ejected and alive"),
+            _ => warning("Pilot", "Did not survive"),
+        });
+        if let Some(why) = e.pilot.explained() {
+            rows.push(text(why.to_owned()));
+        }
+    }
     if let (true, Some(c)) = (f.campaign, d.campaign) {
         rows.push(jets_left(c, d));
         rows.push(primary(

@@ -165,6 +165,8 @@ pub struct CameraRig {
     pub mouse_look: [f32; 2],
     /// Direction of the aim circle in the world, while the mouse steers by it.
     pub steer_to: Option<Vec3>,
+    /// Where fear makes the pilot look, over everything else.
+    pub gripped: Option<Aim>,
     /// How far the chase view has gone over to the circle, `0..=1`, and where
     /// the circle was last.
     chase_aim: (f64, DVec3),
@@ -215,6 +217,7 @@ impl CameraRig {
             free_look: TapHold::default(),
             keeps_look: false,
             mouse_look: [1.0; 2],
+            gripped: None,
             steer_to: None,
             chase_aim: (0.0, jet_fwd),
             focus: None,
@@ -314,6 +317,7 @@ impl CameraRig {
             .or(self.own_look)
             .or(circle.map(|(_, aim)| aim))
             .unwrap_or(Aim::REST);
+        let aim = self.gripped.unwrap_or(aim);
         self.head.step(aim, motion, dt);
     }
 
@@ -852,6 +856,7 @@ impl FreeCamera {
             hud: None,
             effects: sortie_render::effects::EffectScene::default(),
             ui_overlay: None,
+            dark: None,
             ordnance: sortie_render::scene::Ordnance::default(),
             ramp: sortie_render::ramp::RampScene::default(),
             clouds: sortie_render::clouds::CloudWeather::default(),

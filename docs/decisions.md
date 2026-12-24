@@ -1532,3 +1532,56 @@ The whole of it is in `docs/radar-plan.md`.
   of 24 before. The attack autopilot of the tests comes from another side on each pass, because it could repeat a failed one for ever.
 - **D-727: Network protocol 10 and film format 2.** The bytes are the same, but an older version would see other contacts, and
   an old film would play out differently.
+
+## Crashes, ejection and harder flying (2026-12-24)
+
+- **D-730: A centred stick asks for +1 G at any bank.** Before, it asked for the weight's share, so a jet on its back flew on
+  level by itself. Now a steep turn loses height unless one pulls, and an inverted jet curves down unless one pushes. The F-16's
+  flight manual, in its Falcon BMS edition, says so ("attempts to maintain 1g flight regardless of flight condition"). For the F-15C, F/A-18C and F-22A no
+  public source of this detail was found: the same law is an estimate. The F-35A keeps its nose where it points, because its
+  makers call it "naturally a pitch-rate-command system" (Canin, "Tailored to Trap", Avionics, December 2012).
+- **D-731: Engines go out in long negative G where a limit is published**: 10 s in afterburner and 30 s without for the F-16C
+  (Falcon BMS edition of TO 1F-16CM-1), 10 s for the F/A-18C (A1-F18AC-NFM-000) and the F-15C (quoted second hand from the F-15E's manual). They
+  light again by themselves. The F-22A and F-35A have no published limit, so they have none here.
+- **D-732: Damage bends the flight.** A torn wing stalls sooner and drags more, half a tail rolls the jet, and lost hydraulics
+  slow the surfaces to a quarter. All sizes are estimates. An undamaged jet flies exactly as before: the F-35A, whose law
+  did not change, still has the figures of commit b5c0d81 in `unchanged_test.rs`.
+- **D-733: Computer pilots move the gunsight along with 88 to 95% of a target's turn.** The old law made them pull a little too
+  little in turns; with the new one they hit a hard-turning jet five times as often as a straight one. The share was tuned
+  until turning was a defence again.
+- **D-734: What touches the ground is the hull itself.** `tools/aero/hulls.py` now also writes the 15 to 20 points of each model that
+  stand out farthest. They meet the ground one by one with push and friction, up to twelve in a tick. The belly spring and the
+  wingtip check are gone. The boxes stay for buildings, trees, water and other jets: their corners stick out of the real shape by up to
+  0.5 m, and scraped the runway in normal landings.
+- **D-735: A leg folds deep in its stroke.** Land jets are designed for 3 m/s at landing weight (MIL-A-8862). Here a leg
+  bears 5.5 m/s, and 7.5 m/s on the F/A-18C, which is built for decks. Each leg is judged by itself. What they bear beyond the design
+  figure is an estimate.
+- **D-736: Sliding wears a jet away.** 12 kJ for each kilogram destroys it, so a belly landing at 70 m/s costs about a quarter to a half.
+  A jet that slides on its canopy kills its pilot. Water brakes harder, lets the bow ride up while it is fast, and
+  floods the engine; a jet put down gently floats for a while and then sinks (D-746). All of it is estimated.
+- **D-737: Wrecks stay for the flight, six at most.** They slide and tumble with the same physics until they lie still on points all round their middle, burn for 150 s and then
+  smoulder. In water nothing burns. The oldest goes first. Nothing breaks off. Server and client keep them by themselves; the
+  protocol only carries which legs are folded and whether a jet is empty.
+- **D-738: Computer pilots turn away from a jet they are about to hit, and level off in time.** Jets now collide in the air. They look
+  1.6 s ahead and keep 28 m. They also count the height that a dive costs, and roll upright before they pull.
+- **D-739: The seat follows the published table of the ACES II** (height by pitch, bank, speed and sink rate). `needed_height_m` is within 10%
+  of seven of its rows, and 600 knots is the fastest. The F/A-18C and F-35A have Martin-Baker seats; that they need the same is an estimate.
+- **D-740: Network protocol 11 and film format 3.** The flight itself changed and there is one more switch, so older films no longer play.
+- **D-741: A missile defence flight also ends when the enemies have no missiles left.** One of them can lose its way without ever
+  following the player, and then the mission never ended. Scripts can read `ctx.enemy_missiles`.
+- **D-742: The last seconds start only when nothing helps.** Near the ground the real flight model flies nine ways out, one in each tick,
+  over the ground as it is and over ground 2 m lower. Only if all end in a deadly crash does the scene begin. Tests fly low over hills,
+  pull out of dives, land with and without wheels and take off, with every jet: the scene never starts when the pilot lives.
+- **D-743: The scene is fear, not panic.** Every view cuts to the cockpit and the HUD goes. The breath and heart quicken, the eyes go between the
+  ground and the instruments, both hands haul at the stick, the alarm hurries and the shaking grows. The player still flies. No voice,
+  no injury, no jokes. At the impact picture and sound end in the same frame, 3 s of black silence follow, and the debrief fades in.
+  Times and strengths were set by eye. **Settings > Pilot > Last seconds** turns it off.
+- **D-744: Backspace, held for 0.5 s, ejects.** `K` and `M` were taken. The push shown is 12 G, the figure published for the ACES II. The
+  screen goes dark after 0.4 s with the scene on or off, because there is nothing to fly any more. The debrief says whether the pilot lived and why.
+- **D-745: The empty jet belongs to the player's own machine once the player flies again.** Online each machine flies it on by itself, as with
+  wrecks. Computer pilots do not eject.
+- **D-746: A ditched jet fills with water in 14 s** (estimated) and goes under after 8 to 24 s, depending on the jet. A card names the key to
+  eject. What an engine has left below 5% health counts the water, so the network needs no new field.
+- **D-747: The pilot feels the ground.** The push of the ground on the hull counts in the G reading, up to 3 G. Harder than that is a blow.
+- **D-748: Smoke and dust fade close to the eye**, because one flat picture there covered the whole cockpit.
+- **D-749: `--crash-demo belly|wreck|water|dive|eject`** shows each ending, for pictures and to try it. It draws no HUD.
