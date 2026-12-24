@@ -108,8 +108,8 @@ pub static ROUNDS: [Round; 16] = [
     round(
         Look::Loader,
         &[
-            stop(201.3, -61.5, 90.0, Act::Kneel, 14.0),
-            stop(200.6, -67.5, 90.0, Act::Reach, 9.0),
+            stop(202.3, -58.6, 90.0, Act::Kneel, 14.0),
+            stop(203.4, -70.6, 90.0, Act::HandsOnHips, 9.0),
         ],
     ),
     // High from here on.
@@ -149,8 +149,8 @@ pub static ROUNDS: [Round; 16] = [
     round(
         Look::Loader,
         &[
-            stop(214.0, 112.0, 90.0, Act::Kneel, 18.0),
-            stop(214.0, 124.0, 90.0, Act::Reach, 8.0),
+            stop(202.0, 11.2, 90.0, Act::Kneel, 18.0),
+            stop(201.4, 14.5, 120.0, Act::HandsOnHips, 8.0),
         ],
     ),
     round(

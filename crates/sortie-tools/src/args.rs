@@ -210,7 +210,8 @@ Usage:
                              [--view front|side|face|back|chest|hands|feet|far]... [--level 0-2]
                              [--stance <NAME>] [--looks-only] [--poses-only]
                                                    Contact sheets of the people of the airbase:
-                                                   every look at every level, and every pose
+                                                   every look at every level, every pose, and
+                                                   all together with their cost in the log
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>]
                              [--livery <id>]... [--formation] <POSE:VIEW>...

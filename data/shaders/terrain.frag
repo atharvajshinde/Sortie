@@ -134,7 +134,78 @@ float slab_tone(vec2 p, vec2 size, vec2 fw) {
     return fade > 0.0 ? (cell_noise(floor(p / size)) - 0.5) * fade : 0.0;
 }
 
-// Grounds east of the apron: pads, roads, car park and packed gravel.
+// The painted lines of the taxi routes (sortie_sim::airfield): turns of 20 m
+// radius from the taxiway to a stand, and between a link and what it joins.
+const float TURN_M = 20.0;
+
+// Band 2 * `half_m` wide along the quarter circle that joins the lines x = 0
+// and y = 0 on the side of positive `p`.
+float turn_line(vec2 p, float half_m, float fw) {
+    if (p.x < -half_m || p.y < -half_m || p.x > TURN_M || p.y > TURN_M) {
+        return 0.0;
+    }
+    return band(length(p - vec2(TURN_M)) - TURN_M, -half_m, half_m, fw);
+}
+
+#ifdef CLOUD_SHADOWS
+// Wear of concrete and asphalt from a few metres away, on Medium and High.
+// Every part fades out before it is smaller than a pixel.
+
+// Wandering cracks, about one to a slab of `size` metres, in `share` of them.
+float cracks(vec2 p, float size, float share, float fw) {
+    vec2 c = floor(p / size);
+    float pick = cell_noise(c + 3.0);
+    if (pick > share || fw > 0.08) {
+        return 0.0;
+    }
+    vec2 q = p - c * size;
+    float turn = 6.2832 * cell_noise(c + 11.0);
+    vec2 d = vec2(cos(turn), sin(turn));
+    float along = dot(q - 0.5 * size, d);
+    float off = dot(q - 0.5 * size, vec2(-d.y, d.x));
+    off += 0.5 * (soft_noise(vec2(along * 0.9, pick * 90.0)) - 0.5) * 2.0
+        + 0.16 * (soft_noise(vec2(along * 5.0, pick * 50.0)) - 0.5);
+    float wide = 0.006 + 0.012 * soft_noise(vec2(along * 1.7, 4.0));
+    float len = 1.0 - smoothstep(0.30 * size, 0.42 * size, abs(along));
+    return band(off, -wide, wide, fw) * len * (1.0 - smoothstep(0.03, 0.08, fw));
+}
+
+// Sealant in the joints of slabs `size` wide: a dark strip with ragged
+// edges, weeds in some of it.
+vec3 joints_close(vec3 col, vec2 p, float size, float fw, float weeds) {
+    float near = 1.0 - smoothstep(0.02, 0.10, fw);
+    if (near <= 0.0) {
+        return col;
+    }
+    vec2 e = abs(fract(p / size + 0.5) - 0.5) * size;
+    float d = min(e.x, e.y);
+    float along = e.x < e.y ? p.y : p.x;
+    float rag = 0.010 * soft_noise(vec2(along * 9.0, floor(p.x / size) + floor(p.y / size)));
+    float seal = band(d, -1.0, 0.012 + rag, fw);
+    // Chipped and paler beside it.
+    float lip = band(d, 0.0, 0.05 + 0.05 * soft_noise(p * 6.0), fw);
+    col *= 1.0 + near * 0.10 * lip;
+    col = mix(col, vec3(0.030, 0.030, 0.031), near * seal);
+    float tuft = smoothstep(0.62, 0.85, soft_noise(vec2(along * 1.3, 7.0)) + 0.35 * soft_noise(p * 23.0) - 0.2);
+    float leaf = 1.0 - smoothstep(0.02, 0.09, d + 0.05 * soft_noise(p * 31.0));
+    return mix(col, vec3(0.085, 0.105, 0.040), near * weeds * tuft * leaf);
+}
+
+// Old spills and tyre marks where vehicles stop and turn.
+float spots(vec2 p, float cell, float share, vec2 fw) {
+    vec2 c = floor(p / cell);
+    float pick = cell_noise(c + 17.0);
+    if (pick > share) {
+        return 0.0;
+    }
+    vec2 at = (c + 0.3 + 0.4 * vec2(cell_noise(c + 5.0), cell_noise(c + 9.0))) * cell;
+    float r = cell * (0.05 + 0.12 * cell_noise(c + 2.0));
+    float d = length((p - at) * vec2(1.0, 0.75)) + r * (soft_noise(p * 1.7) + 0.5 * soft_noise(p * 6.1) - 0.75);
+    return (1.0 - smoothstep(0.25 * r, r, d)) * (0.5 + 0.5 * soft_noise(p * 9.0)) * (1.0 - smoothstep(0.3, 1.2, max(fw.x, fw.y)));
+}
+#endif
+
+// Grounds east of the apron: pads, roads, the vehicle park and packed gravel.
 // Returns linear albedo and coverage.
 vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     const vec3 ASPHALT = vec3(0.105, 0.104, 0.102);
@@ -171,7 +242,11 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
         road = max(road, rect(lp, vec2(391.0, -165.0), vec2(399.0, 226.0), fw));
         road = max(road, rect(lp, vec2(318.0, -430.0), vec2(326.0, -318.0), fw));
         road = max(road, rect(lp, vec2(290.0, -430.0), vec2(326.0, -422.0), fw));
-        lot = rect(lp, vec2(346.0, 76.0), vec2(392.0, 152.0), fw);
+        lot = rect(lp, vec2(346.0, 78.0), vec2(392.0, 152.0), fw);
+        // Its way in, the radar's pad and the gate's forecourt.
+        road = max(road, rect(lp, vec2(364.0, 75.0), vec2(374.0, 79.0), fw));
+        road = max(road, rect(lp, vec2(436.0, 60.0), vec2(448.0, 84.0), fw));
+        pad = max(pad, rect(lp, vec2(420.0, 132.0), vec2(436.0, 148.0), fw));
     }
     // Packed gravel between everything, breaking up at its edges.
     float gravel = 0.72 * smoothstep(-2.0, 10.0, inside + 7.0 * g);
@@ -184,12 +259,28 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     float tar = max(road, lot);
     col = mix(col, ASPHALT * (1.0 + 0.22 * g), tar);
     if (tar > 0.0) {
-        // Dashed centre line of the service road and the car park's bays.
+        // Dashed centre line of the service road and the bays for lorries,
+        // 5 m wide in two rows.
         float paint = band(lp.x, 287.92, 288.08, fw.x) * stripes(lp.y, 9.0, 3.0, fw.y) * road;
-        float bays = band(lp.x, 348.0, 354.0, fw.x) + band(lp.x, 378.0, 384.0, fw.x);
-        paint = max(paint, min(bays, 1.0) * band(lp.y, 83.9, 150.1, fw.y) * stripes(lp.y - 83.94, 3.0, 0.12, fw.y) * lot);
-        col = mix(col, PAINT, paint * 0.85);
+        float bays = band(lp.x, 349.5, 358.5, fw.x) + band(lp.x, 380.5, 389.5, fw.x);
+        paint = max(paint, min(bays, 1.0) * band(lp.y, 83.9, 149.1, fw.y) * stripes(lp.y - 83.94, 5.0, 0.12, fw.y) * lot);
+        paint = max(paint, (band(lp.x, 363.9, 364.02, fw.x) + band(lp.x, 373.98, 374.1, fw.x)) * band(lp.y, 84.0, 149.0, fw.y) * stripes(lp.y, 3.0, 1.5, fw.y) * lot);
+        // Stop line before the gate.
+        paint = max(paint, band(lp.x, 429.8, 430.2, fw.x) * band(lp.y, 68.4, 71.8, fw.y) * road);
+#ifdef CLOUD_SHADOWS
+        col *= 1.0 - 0.45 * spots(lp, 5.0, 0.55, fw) * max(lot, 0.4);
+        col *= 1.0 - 0.55 * cracks(lp, 9.0, 0.55, max(fw.x, fw.y));
+        paint *= 0.65 + 0.5 * soft_noise(lp * 3.1);
+#endif
+        col = mix(col, PAINT, clamp(paint, 0.0, 1.0) * 0.85);
     }
+#ifdef CLOUD_SHADOWS
+    if (pad > 0.0) {
+        float f = max(fw.x, fw.y);
+        col = mix(col, joints_close(col, lp - vec2(0.09), 6.0, f, 1.0), pad);
+        col *= 1.0 - pad * (0.40 * cracks(lp, 6.0, 0.22, f) + 0.30 * spots(lp, 7.0, 0.30, fw));
+    }
+#endif
     return vec4(col, max(gravel, max(pad, tar)));
 }
 
@@ -295,6 +386,13 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
                     + band(q, 15.6, 17.4, fw.x) * band(e, 150.0, 172.5, fw.y);
                 paint = max(paint, min(tdz_y, 1.0) * min(tdz_x, 1.0));
             }
+            // Yellow turns from the outer links onto the centreline.
+            float link = CONNECTOR_AT_LENGTH * u_rwy_size.x;
+            vec2 lead = vec2(lp.x, link - abs(lp.y));
+            if (lead.x > -1.0 && lead.x < TURN_M && lead.y > -1.0 && lead.y < TURN_M) {
+                yellow = turn_line(lead, 0.15, max(fw.x, fw.y));
+            }
+            yellow = max(yellow, band(lp.x, TURN_M, half_w + 4.0, fw.x) * band(lead.y, -0.15, 0.15, fw.y));
             // Worn paint: rubber and grain show through.
             paint *= on_rwy * clamp(0.85 + 0.35 * g - rubber * 0.5, 0.0, 1.0);
         }
@@ -318,6 +416,9 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
                       band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
             col = mix(col, CONCRETE * (1.0 + 0.10 * g + 0.2 * grit), conn);
             cover = max(cover, conn);
+            float line = conn * band(lp.x, half_w, half_w + 13.0, fw.x)
+                * max(band(lp.y, -0.15, 0.15, fw.y), band(abs(lp.y), conn_y - 0.15, conn_y + 0.15, fw.y));
+            col = mix(col, YELLOW * (0.9 + 0.2 * g), line * 0.85);
         }
     } else if (lp.x > APRON_FAR_M) {
         vec4 grounds = base_grounds(lp, fw, g);
@@ -339,9 +440,17 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         float worn = band(abs(lp.x - TAXI_OFFSET_M), 0.7, 2.6, max(fw.x, 0.8)) * taxi;
         col *= 1.0 - 0.14 * worn;
         // Yellow taxi lines: taxiway centreline and connector centrelines.
-        float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.3, TAXI_OFFSET_M + 0.3, fw.x) * taxi;
-        float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M, fw.x)
-            * max(band(lp.y, -0.3, 0.3, fw.y), band(abs(lp.y), conn_y - 0.3, conn_y + 0.3, fw.y));
+        float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.15, TAXI_OFFSET_M + 0.15, fw.x) * taxi;
+        // A link's line ends where its turns onto the taxiway begin.
+        float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M - TURN_M, fw.x)
+            * max(band(lp.y, -0.15, 0.15, fw.y), band(abs(lp.y), conn_y - 0.15, conn_y + 0.15, fw.y));
+        float f1 = max(fw.x, fw.y);
+        float west = TAXI_OFFSET_M - lp.x;
+        if (west > -1.0 && west < TURN_M) {
+            // Both ways from the middle link, towards the apron from the outer.
+            conn_line = max(conn_line, turn_line(vec2(west, abs(lp.y)), 0.15, f1));
+            conn_line = max(conn_line, turn_line(vec2(west, conn_y - abs(lp.y)), 0.15, f1));
+        }
         float yellow = max(taxi_line, conn_line);
         // Double edge lines, open at the connectors and along the apron.
         float edge = band(abs(lp.x - TAXI_OFFSET_M), TAXI_HALF_M - 0.9, TAXI_HALF_M - 0.75, fw.x)
@@ -359,13 +468,22 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
             yellow = max(yellow, (solid + dashed * stripes(lp.y, 1.8, 0.9, fw.y)) * conn);
         }
         float white = 0.0;
+        if (lp.x > TAXI_OFFSET_M - 1.0 && lp.x < TAXI_OFFSET_M + TURN_M && abs(lp.y) < 3.0 * STAND_M + TURN_M + 1.0) {
+            // Turns from the taxiway to the stands on both sides of here.
+            float k0 = floor(lp.y / STAND_M);
+            for (float k = k0; k < k0 + 1.5; k += 1.0) {
+                if (abs(k) > 0.5 && abs(k) < 3.5) {
+                    yellow = max(yellow, turn_line(vec2(lp.x - TAXI_OFFSET_M, abs(lp.y - k * STAND_M)), 0.12, f1));
+                }
+            }
+        }
         if (lp.x > TAXI_OFFSET_M && abs(lp.y) < 3.5 * STAND_M) {
             // Stands: a lead-in line, a stop bar and a clearance box, with
             // oil under where the engines stand.
             float sy = abs(lp.y);
             float k = clamp(floor(sy / STAND_M + 0.5), 1.0, 3.0);
             vec2 sp = vec2(lp.x - STAND_ACROSS_M, sy - k * STAND_M);
-            yellow = max(yellow, band(lp.x, TAXI_OFFSET_M, STAND_ACROSS_M + 4.0, fw.x) * band(sp.y, -0.12, 0.12, fw.y));
+            yellow = max(yellow, band(lp.x, TAXI_OFFSET_M + TURN_M, STAND_ACROSS_M + 4.0, fw.x) * band(sp.y, -0.12, 0.12, fw.y));
             yellow = max(yellow, band(sp.x, 3.7, 4.0, fw.x) * band(sp.y, -1.6, 1.6, fw.y));
             float outer = rect(sp, vec2(-10.5, -9.0), vec2(12.0, 9.0), fw);
             float inner = rect(sp, vec2(-10.35, -8.85), vec2(11.85, 8.85), fw);
@@ -373,6 +491,42 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
             float oil = exp(-dot((sp - vec2(1.5, 0.0)) * vec2(0.28, 0.7), (sp - vec2(1.5, 0.0)) * vec2(0.28, 0.7)));
             col *= 1.0 - 0.45 * oil * (0.6 + 0.8 * stain + 0.4 * g);
         }
+#ifdef CLOUD_SHADOWS
+        // Close wear: sealant, cracks, patches, spills and tyre marks.
+        col = joints_close(col, lp - vec2(0.125), 7.5, f1, 1.0 - 0.8 * smoothstep(0.0, 30.0, lp.x - APRON_NEAR_M) * apron);
+        col *= 1.0 - 0.42 * cracks(lp, 7.5, 0.20, f1);
+        col *= 1.0 - 0.32 * spots(lp, 6.0, 0.22, fw) * apron;
+        vec2 cell = floor(lp / 7.5);
+        if (cell_noise(cell + 31.0) > 0.94) {
+            // A corner of the slab cast anew.
+            vec2 q2 = lp - cell * 7.5;
+            float anew = rect(q2, vec2(0.25), vec2(2.2, 2.9), fw);
+            col = mix(col, col * 1.16 + 0.012, anew * (1.0 - smoothstep(0.1, 0.5, f1)));
+            float cut = rect(q2, vec2(0.25), vec2(2.24, 2.94), fw) - anew;
+            col *= 1.0 - 0.6 * max(cut, 0.0);
+        }
+        if (apron > 0.0 || taxi > 0.0) {
+            // Dark arcs left by wheels on the way to the stands.
+            float skid = 0.0;
+            float ks = clamp(floor(lp.y / STAND_M + 0.5), -3.0, 3.0);
+            float dy = lp.y - ks * STAND_M;
+            float roll = max(band(abs(dy), 0.9, 1.35, max(fw.y, 0.05)), 0.6 * band(abs(dy), -0.2, 0.2, max(fw.y, 0.05)));
+            skid = roll * smoothstep(TAXI_OFFSET_M + TURN_M - 3.0, TAXI_OFFSET_M + TURN_M + 3.0, lp.x)
+                * (1.0 - smoothstep(STAND_ACROSS_M + 1.0, STAND_ACROSS_M + 4.0, lp.x)) * step(0.5, abs(ks));
+            col *= 1.0 - 0.20 * skid * (0.4 + soft_noise(vec2(lp.x * 0.3, ks)));
+        }
+        // Slot drain along the back of the apron, with grates 1 m long.
+        float drain = band(lp.x, APRON_FAR_M - 2.6, APRON_FAR_M - 2.2, fw.x) * apron;
+        float grate = 1.0 - 0.75 * stripes(lp.y, 0.06, 0.035, fw.y);
+        grate = mix(0.55, grate, 1.0 - smoothstep(0.02, 0.06, fw.y)) * (1.0 - 0.5 * stripes(lp.y, 1.0, 0.02, fw.y));
+        col = mix(col, vec3(0.10) * grate, drain);
+        // Old lines show under the new ones, half a metre off.
+        float old = band(lp.x, TAXI_OFFSET_M + 0.45, TAXI_OFFSET_M + 0.72, fw.x) * taxi * step(0.45, soft_noise(vec2(3.0, lp.y * 0.05)));
+        col = mix(col, YELLOW * 0.7, 0.22 * old * soft_noise(lp * 4.0));
+        float wear = 0.55 + 0.75 * soft_noise(lp * vec2(2.1, 2.3)) * soft_noise(lp * 0.35 + 40.0) + 0.20 * soft_noise(lp * 11.0);
+        yellow *= clamp(wear + 0.15, 0.0, 1.0);
+        white *= clamp(wear, 0.0, 1.0);
+#endif
         col = mix(col, PAINT, white * apron * 0.8);
         col = mix(col, YELLOW * (0.9 + 0.2 * g), min(yellow, 1.0) * clamp(0.85 + 0.35 * g, 0.0, 1.0));
     }
@@ -583,7 +737,24 @@ void main() {
     key *= 1.14;
     fill *= 0.86;
 #endif
-    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit));
+    vec3 posts = vec3(0.0);
+    if (u_rwy_size.y > 0.0 && dist < AIRFIELD_FAR_M) {
+        posts = base_light(rwy_lp, 0.0, n_lit, u_rwy_dir);
+        // Blue pools round the taxiway's lamps, one every 60 m.
+        float off = abs(rwy_lp.x - TAXI_OFFSET_M) - 13.5;
+        float edge_y = abs(rwy_lp.y);
+        if (abs(off) < 3.5 && edge_y > 15.0 && edge_y < 0.5 * u_rwy_size.x + 3.0
+            && (rwy_lp.x < TAXI_OFFSET_M || edge_y > APRON_HALF_LEN_M)) {
+            float gap = u_rwy_size.x / floor(u_rwy_size.x / 60.0);
+            float y = rwy_lp.y + 0.5 * u_rwy_size.x;
+            y -= gap * floor(y / gap + 0.5);
+            float conn_y = CONNECTOR_AT_LENGTH * u_rwy_size.x;
+            float lit = step(18.0, abs(abs(rwy_lp.y - y) - conn_y)) * step(20.0, abs(rwy_lp.y - y));
+            float r2 = off * off + y * y;
+            posts += lit * night_share() * vec3(0.03, 0.09, 0.42) * smoothstep(12.0, 2.0, r2) / (1.0 + 3.0 * r2);
+        }
+    }
+    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit) + posts);
 
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {

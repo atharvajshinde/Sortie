@@ -331,75 +331,96 @@ impl Motion {
             }
         }
         let hang = |m: &mut Mannequin, side| {
-            m.arm(side, v(0.18, -1.0, -0.03), v(0.03, -1.0, 0.23), 22.0);
+            m.shoulder(side, -8.0);
+            m.arm(side, v(0.16, -1.0, -0.03), v(0.04, -1.0, 0.23));
+            m.hand(side, v(-0.02, -1.0, 0.22), v(-0.35, 0.2, 1.0));
         };
         match act {
             Act::Idle => both.into_iter().for_each(|s| hang(&mut m, s)),
             Act::HandsOnHips => {
                 for side in both {
-                    m.arm(side, v(0.70, -0.86, -0.42), v(-0.68, -0.62, 0.42), -38.0);
-                    m.hand(side, v(-0.62, -0.42, 0.66), -38.0);
-                    m.fingers(side, 12.0);
+                    m.shoulder(side, -4.0);
+                    m.arm(side, v(0.70, -0.86, -0.42), v(-0.58, -0.62, 0.45));
+                    m.hand(side, v(-0.44, -0.50, 0.74), v(-0.15, 0.85, 0.50));
                 }
             }
             Act::Talk => {
                 let beat = swing(t + self.seed * 3.0, 1.3) * (0.5 + 0.5 * slow);
                 hang(&mut m, Side::Left);
-                m.arm(
+                // The open hand shows its palm.
+                limb(
+                    &mut m,
                     Side::Right,
                     v(0.28, -1.0, 0.22 + 0.12 * beat),
                     toward(v(0.10, -0.25, 1.0), v(0.35, 0.35, 0.9), beat),
-                    -30.0,
+                    v(0.8, 0.6, 0.0),
                 );
             }
             Act::Ease => {
                 for side in both {
-                    m.arm(side, v(0.42, -1.0, -0.36), v(-0.60, -0.80, -0.06), 30.0);
+                    m.arm(side, v(0.42, -1.0, -0.36), v(-0.60, -0.80, -0.06));
+                    m.hand(side, v(-0.80, -0.55, 0.0), v(-0.4, 0.8, 0.2));
                 }
             }
             Act::Reach => {
                 let work = 0.10 * (t * 2.1 + self.seed).sin();
-                m.arm(Side::Left, v(0.25, 0.10, 0.9), v(-0.1, 0.75, 0.6), 0.0);
-                m.arm(
+                let thumb = v(-1.0, 0.0, 0.0);
+                limb(
+                    &mut m,
+                    Side::Left,
+                    v(0.25, 0.10, 0.9),
+                    v(-0.1, 0.75, 0.6),
+                    thumb,
+                );
+                limb(
+                    &mut m,
                     Side::Right,
                     v(0.30, 0.02 + work, 0.9),
                     v(-0.15 + work, 0.7, 0.7),
-                    0.0,
+                    thumb,
                 );
             }
             Act::Kneel => {
                 let work = 0.12 * (t * 2.6 + self.seed).sin();
-                m.arm(Side::Left, v(0.22, -0.72, 0.62), v(-0.20, -0.12, 1.0), 12.0);
-                m.arm(
+                // One hand rests on the knee, the other is at the work.
+                m.shoulder(Side::Left, -5.0);
+                m.arm(Side::Left, v(0.20, -0.92, 0.36), v(-0.10, -0.40, 0.92));
+                m.hand(Side::Left, v(-0.12, -0.42, 0.90), v(-0.95, 0.10, 0.10));
+                m.shoulder(Side::Right, -5.0);
+                limb(
+                    &mut m,
                     Side::Right,
-                    v(0.16, -0.88, 0.42 + work),
-                    v(-0.26 + work, 0.02, 1.0),
-                    12.0,
+                    v(0.14, -0.90, 0.40 + work),
+                    v(-0.24 + work, -0.15, 1.0),
+                    v(-0.92, 0.40, 0.0),
                 );
             }
             Act::Walk | Act::Carry => {
                 for (k, side) in both.into_iter().enumerate() {
                     if act == Act::Carry && side == Side::Right {
-                        m.arm(side, v(0.20, -1.0, -0.02), v(0.10, -1.0, 0.05), 10.0);
+                        let fore = v(0.10, -1.0, 0.05);
+                        limb(&mut m, side, v(0.20, -1.0, -0.02), fore, Vec3::Z);
                         m.fingers(side, 60.0);
                         continue;
                     }
                     // Each arm swings with the other leg.
                     let ahead = self.feet[1 - k].at_m.y - self.feet[k].at_m.y;
                     let a = (0.75 * ahead).clamp(-0.55, 0.6);
-                    m.arm(
+                    m.shoulder(side, -8.0);
+                    limb(
+                        &mut m,
                         side,
-                        v(0.17, -1.0, 0.8 * a - 0.05),
-                        v(0.02, -1.0, 0.24 + 1.1 * a.max(-0.15)),
-                        20.0,
+                        v(0.16, -1.0, 0.8 * a - 0.05),
+                        v(0.03, -1.0, 0.24 + 1.1 * a.max(-0.15)),
+                        v(-0.35, 0.2, 1.0),
                     );
                 }
             }
             Act::ThisBay => {
                 for side in both {
                     m.shoulder(side, 18.0);
-                    m.arm(side, v(0.34, 1.0, 0.12), v(0.04, 1.0, 0.10), 0.0);
-                    m.hand(side, v(0.0, 1.0, 0.08), 0.0);
+                    let fore = v(0.04, 1.0, 0.10);
+                    limb(&mut m, side, v(0.34, 1.0, 0.12), fore, Vec3::NEG_Z);
                 }
             }
             Act::ComeAhead => {
@@ -414,17 +435,19 @@ impl Motion {
                     (Side::Right, Side::Left)
                 };
                 beckon(&mut m, waves, swing(t, 1.05));
-                m.arm(points, v(0.72, -0.70, 0.10), v(0.72, -0.70, 0.16), 0.0);
-                m.hand(points, v(0.72, -0.70, 0.16), 0.0);
+                let fore = v(0.72, -0.70, 0.16);
+                limb(&mut m, points, v(0.72, -0.70, 0.10), fore, Vec3::Z);
             }
             Act::SlowDown => {
                 let k = swing(t, 1.5);
                 for side in both {
-                    m.arm(
+                    // Palms to the ground.
+                    limb(
+                        &mut m,
                         side,
                         toward(v(0.50, -0.80, 0.25), v(0.60, -0.55, 0.45), k),
                         toward(v(0.36, -0.85, 0.50), v(0.42, 0.02, 0.90), k),
-                        25.0,
+                        Vec3::NEG_X,
                     );
                 }
             }
@@ -434,13 +457,13 @@ impl Motion {
                 for (side, z) in [(Side::Left, 0.0), (Side::Right, 0.20)] {
                     let fore = toward(v(0.45, 0.95, 0.1 + z), v(-1.15, 0.72, 0.1 + z), k);
                     m.shoulder(side, 14.0);
-                    m.arm(
+                    limb(
+                        &mut m,
                         side,
                         toward(v(0.62, 0.80, 0.2 + z), v(0.20, 1.0, 0.15 + z), k),
                         fore,
-                        0.0,
+                        Vec3::NEG_Z,
                     );
-                    m.hand(side, fore, 0.0);
                 }
             }
             Act::ChocksIn | Act::ChocksOut => {
@@ -456,36 +479,46 @@ impl Motion {
                 } else {
                     1.0 - there
                 };
+                // Palms the way they move.
+                let thumb = if act == Act::ChocksOut {
+                    v(0.3, 0.0, -1.0)
+                } else {
+                    Vec3::Z
+                };
                 for side in both {
-                    m.arm(
+                    limb(
+                        &mut m,
                         side,
                         toward(v(0.20, -1.0, 0.16), v(0.78, -0.72, 0.16), out),
                         toward(v(-0.06, -1.0, 0.34), v(0.80, -0.62, 0.20), out),
-                        if act == Act::ChocksOut { -50.0 } else { 40.0 },
+                        thumb,
                     );
                 }
             }
             Act::StartEngine => {
                 m.shoulder(Side::Left, 16.0);
-                m.arm(Side::Left, v(0.40, 1.0, 0.15), v(0.02, 1.0, 0.12), 0.0);
-                m.hand(Side::Left, v(0.0, 1.0, 0.1), 0.0);
+                let fore = v(0.02, 1.0, 0.12);
+                limb(&mut m, Side::Left, v(0.40, 1.0, 0.15), fore, Vec3::NEG_Z);
                 let (s, c) = (t / 0.9 * TAU).sin_cos();
-                m.arm(
+                limb(
+                    &mut m,
                     Side::Right,
                     v(0.72, 0.02 + 0.06 * s, 0.50 + 0.06 * c),
                     v(0.12 + 0.30 * c, 1.0, 0.25 + 0.30 * s),
-                    0.0,
+                    Vec3::NEG_Z,
                 );
             }
             Act::ThumbUp => {
                 hang(&mut m, Side::Left);
-                m.arm(Side::Right, v(0.40, -0.72, 0.55), v(0.16, 0.72, 0.68), 62.0);
+                m.arm(Side::Right, v(0.40, -0.72, 0.55), v(0.10, 0.55, 0.84));
+                m.hand(Side::Right, v(-0.25, 0.25, 1.0), Vec3::Y);
                 m.fingers(Side::Right, 85.0);
             }
             Act::Salute => {
                 hang(&mut m, Side::Left);
-                m.arm(Side::Right, v(0.93, -0.02, 0.36), v(-0.78, 0.60, 0.16), 0.0);
-                m.hand(Side::Right, v(-0.76, 0.62, 0.16), 0.0);
+                m.arm(Side::Right, v(0.93, -0.02, 0.36), v(-0.78, 0.60, 0.16));
+                m.hand(Side::Right, v(-0.76, 0.62, 0.10), v(-0.2, -0.3, -1.0));
+                m.fingers(Side::Right, -14.0);
             }
         }
         if look == Look::Marshaller && act.signals() {
@@ -626,12 +659,21 @@ fn straighten_wand(m: &mut Mannequin, side: Side) {
 /// shoulder height.
 fn beckon(m: &mut Mannequin, side: Side, k: f32) {
     let v = Vec3::new;
-    m.arm(
+    // Palms in and up, then back to the shoulder.
+    limb(
+        m,
         side,
         toward(v(0.72, -0.18, 0.62), v(0.80, 0.02, 0.50), k),
         toward(v(0.22, 0.06, 1.0), v(0.10, 1.0, -0.22), k),
-        0.0,
+        toward(v(0.4, 1.0, 0.0), v(0.7, 0.2, -0.8), k),
     );
+}
+
+/// An arm with the hand straight on from the forearm, and where its thumb
+/// side is.
+fn limb(m: &mut Mannequin, side: Side, upper: Vec3, fore: Vec3, thumb: Vec3) {
+    m.arm(side, upper, fore);
+    m.hand(side, fore, thumb);
 }
 
 /// Where something hangs from the right hand of `look` who does

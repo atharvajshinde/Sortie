@@ -32,6 +32,7 @@ pub const TERRAIN_VERT: &str = include_str!("../../../data/shaders/terrain.vert"
 pub const TERRAIN_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
 /// Screen-space overlay quads.
