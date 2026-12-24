@@ -53,10 +53,12 @@ impl SkyPalette {
         Self::new(Srgb8::new(136, 130, 116), 2.2e-5, 2_000.0)
     }
 
-    /// Norwegian coast in clean Arctic air: about 95 km visibility at sea
-    /// level. ESTIMATED: the haze and how fast it thins out with height.
+    /// Norwegian coast in clean Arctic air: about 85 km visibility at sea
+    /// level. The haze adds up to an optical depth of 0.048, measured at
+    /// ALOMAR, Andenes, on clear days of July 2005 (the yearly mean is about
+    /// 0.1). ESTIMATED: how fast it thins out with height.
     pub fn nordic() -> Self {
-        Self::new(Srgb8::new(40, 62, 74), 2.7e-5, 1_500.0)
+        Self::new(Srgb8::new(40, 62, 74), 3.2e-5, 1_500.0)
     }
 }
 

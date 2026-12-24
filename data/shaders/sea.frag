@@ -74,9 +74,9 @@ vec3 sea_light(vec2 xz, vec3 view_dir, float dist, float px, float off_m, float 
     // At a glance only the sides that face the camera are seen.
     vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
     float facing = max(dot(n, -view_dir), 0.0);
-    float sigma = sqrt(rough);
+    float sigma = sqrt(0.5 * rough); // in one direction
     float mirror = 0.02 + 0.98 * pow(1.0 - max(facing, 0.5 * sigma * (1.0 - facing)), 5.0 * exp(-2.69 * sigma))
-        / (1.0 + 22.7 * pow(sigma, 1.5)); // Bruneton et al. (2010)
+        / (1.0 + 22.7 * pow(sigma, 1.5)); // Bruneton et al. (2010), eq. 26
 
     // The rough mirror shows sky from higher up than a flat one.
     vec3 up = reflect(view_dir, n);
@@ -87,7 +87,7 @@ vec3 sea_light(vec2 xz, vec3 view_dir, float dist, float px, float off_m, float 
     // Sunlight and what the water sends back up.
     float sun_up = max(u_sun_dir.y, 0.0);
     vec3 day = u_sky_ambient + u_sun_color * (sun_up * sun);
-    vec3 body = mix(SEA_DEEP, SEA_SHALLOW, 0.8 * exp(-max(off_m, 0.0) / 22.0));
+    vec3 body = mix(SEA_DEEP, SEA_SHALLOW, 0.65 * exp(-max(off_m, 0.0) / 20.0));
     vec3 c = mix(body * day, sky, mirror);
 
     // Glitter: the share of wave faces tilted to mirror the sun.
@@ -97,7 +97,7 @@ vec3 sea_light(vec2 xz, vec3 view_dir, float dist, float px, float off_m, float 
         float hy2 = h.y * h.y;
         float faces = exp(-dot(off, off) / rough) / (rough * max(hy2 * hy2, 1.0e-3));
         float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, -view_dir), 0.0), 5.0);
-        float seen = 1.0 / (4.0 * (down + 0.35 * sigma));
+        float seen = 1.0 / (4.0 * (down + 0.5 * sigma));
         float glitter = f * faces * seen;
         // As the eye takes it in: the middle of the path does not burn out
         // the waves. Waves hide each other from a sun on the horizon.
