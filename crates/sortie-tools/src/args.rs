@@ -852,13 +852,13 @@ mod tests {
 
     #[test]
     fn map_view_options() {
-        let c = run(&["map-views", "--pose", "low:1,2,-3,40,-5", "--sun", "200,8"]);
+        let c = p(&["map-views", "--pose", "low:1,2,-3,40,-5", "--sun", "200,8"]);
         let Ok(Command::MapViews(a)) = c else {
             panic!("map-views should parse");
         };
         assert_eq!(a.poses, [("low".to_owned(), [1.0, 2.0, -3.0, 40.0, -5.0])]);
         assert_eq!((a.sun_deg, a.map.as_str()), ([200.0, 8.0], "nordland"));
-        assert!(run(&["map-views", "--pose", "low:1,2"]).is_err());
+        assert!(p(&["map-views", "--pose", "low:1,2"]).is_err());
     }
 
     #[test]
