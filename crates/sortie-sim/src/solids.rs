@@ -230,7 +230,10 @@ impl Impact {
         match self.part {
             HitPart::WingLeft => less(&mut state.health.wing_l, sheared),
             HitPart::WingRight => less(&mut state.health.wing_r, sheared),
-            HitPart::Stabilator => less(&mut state.health.stabilator, sheared),
+            HitPart::Stabilator => {
+                let on_jet = state.att.conjugate() * (self.pos_ned_m - state.pos_ned_m);
+                state.health.hurt_tail(on_jet.y, sheared);
+            }
             HitPart::Fin => less(&mut state.health.fin, sheared),
             HitPart::Engine => less(&mut state.engine.health, self.share(CRUSH_MPS)),
             HitPart::Fuselage | HitPart::Cockpit => {}

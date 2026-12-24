@@ -332,7 +332,7 @@ pub struct OwnerRecord {
     flags: u8,
 }
 
-const OWNER_VALUES: usize = 38;
+const OWNER_VALUES: usize = 41;
 
 impl OwnerRecord {
     /// Bits of one record.
@@ -371,7 +371,7 @@ impl OwnerRecord {
             s.gear.steer_rad,
             s.health.wing_l,
             s.health.wing_r,
-            s.health.stabilator,
+            s.health.tail_l,
             s.health.fin,
             s.nz_g,
             s.pilot_g_effect,
@@ -382,6 +382,9 @@ impl OwnerRecord {
             s.stores_drag_area_m2,
             s.bays.open[0],
             s.bays.open[1],
+            s.health.tail_r,
+            s.health.hydraulics,
+            s.engine.starved,
         ]
         .map(|v| v as f32);
         let d = &ac.damage;
@@ -455,7 +458,9 @@ impl OwnerRecord {
             && near(14, s.engine.health, 0.001)
             && near(25, s.health.wing_l, 0.001)
             && near(26, s.health.wing_r, 0.001)
-            && near(27, s.health.stabilator, 0.001)
+            && near(27, s.health.tail_l, 0.001)
+            && near(38, s.health.tail_r, 0.001)
+            && near(39, s.health.hydraulics, 0.001)
             && near(28, s.health.fin, 0.001)
             && near(31, s.stores_mass_kg, 0.5)
             && near(35, s.stores_drag_area_m2, 0.001)
@@ -491,7 +496,10 @@ impl OwnerRecord {
         s.gear.crashed = self.flag(1);
         s.health.wing_l = v(25);
         s.health.wing_r = v(26);
-        s.health.stabilator = v(27);
+        s.health.tail_l = v(27);
+        s.health.tail_r = v(38);
+        s.health.hydraulics = v(39);
+        s.engine.starved = v(40);
         s.health.fin = v(28);
         s.nz_g = v(29);
         s.pilot_g_effect = v(30);

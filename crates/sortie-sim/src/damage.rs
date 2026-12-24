@@ -57,6 +57,11 @@ pub struct ExplosionEvent {
     pub is_aircraft_kill: bool,
 }
 
+/// Takes from the hydraulics; without them the surfaces move slowly.
+fn leak(state: &mut AircraftState, by: f64) {
+    state.health.hydraulics = (state.health.hydraulics - by).max(0.0);
+}
+
 /// Applies a single 20 mm cannon impact to `state` and `damage`.
 ///
 /// Damage values are estimated (`ballistics.md` §8) to match realistic modern
@@ -97,14 +102,18 @@ pub fn apply_gun_hit(
             }
         }
         HitPart::Stabilator => {
-            state.health.stabilator = (state.health.stabilator - base * 1.7).max(0.0);
+            let on_jet = state.att.conjugate() * (hit.pos_ned_m - state.pos_ned_m);
+            // Half the tail is half as strong.
+            state.health.hurt_tail(on_jet.y, base * 3.4);
+            leak(state, base);
             damage.airframe_hp = (damage.airframe_hp - base * 0.75).max(0.0);
-            if state.health.stabilator < 0.7 {
+            if state.health.tail() < 0.7 {
                 damage.flcs_degraded = true;
             }
         }
         HitPart::Fin => {
             state.health.fin = (state.health.fin - base * 1.7).max(0.0);
+            leak(state, base);
             damage.airframe_hp = (damage.airframe_hp - base * 0.65).max(0.0);
             if state.health.fin < 0.65 {
                 damage.flcs_degraded = true;
@@ -112,6 +121,7 @@ pub fn apply_gun_hit(
         }
         HitPart::Engine => {
             state.engine.health = (state.engine.health - base * 2.1).max(0.0);
+            leak(state, 1.5 * base);
             damage.airframe_hp = (damage.airframe_hp - base * 1.05).max(0.0);
             damage.smoking = true;
             if state.engine.health < 0.60 && rng.next_f64() < 0.45 {
@@ -159,7 +169,11 @@ pub fn apply_missile_blast(
     state.engine.health = (state.engine.health - sev * 1.15).max(0.0);
     state.health.wing_l = (state.health.wing_l - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
     state.health.wing_r = (state.health.wing_r - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
-    state.health.stabilator = (state.health.stabilator - sev * 0.75).max(0.0);
+    // More of the fragments meet one half of the tail than the other.
+    let lean = 0.35 * (2.0 * rng.next_f64() - 1.0);
+    state.health.hurt_tail(-1.0, sev * (0.75 + lean));
+    state.health.hurt_tail(1.0, sev * (0.75 - lean));
+    leak(state, 0.6 * sev);
     state.health.fin = (state.health.fin - sev * 0.75).max(0.0);
     damage.smoking = true;
     damage.flcs_degraded = true;
@@ -223,7 +237,7 @@ fn evaluate_destruction(
     damage: &mut DamageState,
 ) -> Option<ExplosionEvent> {
     let wing_sheared = state.health.wing_l < 0.12 || state.health.wing_r < 0.12;
-    let tail_sheared = state.health.stabilator < 0.10;
+    let tail_sheared = state.health.tail() < 0.10;
     if !damage.destroyed
         && (damage.airframe_hp <= 0.0 || wing_sheared || tail_sheared || state.gear.crashed)
     {

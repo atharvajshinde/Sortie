@@ -103,6 +103,9 @@ struct Hand {
     flare_rest_s: f64,
     /// Hardest pull in a fight, share of full stick.
     pull: f64,
+    /// Share of a target's turning that the gunsight is moved along with; the
+    /// rest is noticed only as an error.
+    follow: f64,
 }
 
 impl Skill {
@@ -114,6 +117,7 @@ impl Skill {
                 missile_rest_s: 14.0,
                 flare_rest_s: 1.1,
                 pull: 0.55,
+                follow: 0.88,
             },
             Self::Regular => Hand {
                 wander_rad: 0.003,
@@ -121,6 +125,7 @@ impl Skill {
                 missile_rest_s: 7.5,
                 flare_rest_s: 0.45,
                 pull: 0.78,
+                follow: 0.93,
             },
             Self::Ace => Hand {
                 wander_rad: 0.0015,
@@ -128,6 +133,7 @@ impl Skill {
                 missile_rest_s: 6.0,
                 flare_rest_s: 0.35,
                 pull: 0.92,
+                follow: 0.95,
             },
         }
     }
@@ -367,7 +373,7 @@ impl AiPilot {
             }
             self.last_aim_dir = Some(aim_dir);
             if (own.att * DVec3::X).dot(aim_dir) > 0.82 {
-                track_gun(own, aim_dir, self.aim_rate, &mut controls);
+                track_gun(own, aim_dir, self.aim_rate * hand.follow, &mut controls);
             }
         } else {
             self.last_aim_dir = None;

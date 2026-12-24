@@ -518,7 +518,7 @@ pub fn step_aircraft<F>(
         !state.gear.weight_on_wheels && tas > FLYING_MPS,
         dt_s,
     );
-    let control_power = state.systems.control_power();
+    let control_power = state.systems.control_power() * state.health.control_speed();
 
     // 1. Update FLCS / flight control laws and control-surface actuators.
     let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
@@ -550,14 +550,12 @@ pub fn step_aircraft<F>(
         .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
 
     // 2. Update turbofan engine & burn internal fuel.
-    state.engine.step(
-        &spec.engine,
-        inputs.throttle,
-        &atmo,
-        mach,
-        state.systems.feed(&inputs.switches, state.fuel_kg),
-        dt_s,
-    );
+    let fed = state.engine.fed(&spec.engine, state.nz_g, dt_s);
+    let mut feed = state.systems.feed(&inputs.switches, state.fuel_kg);
+    feed.fuel &= fed;
+    state
+        .engine
+        .step(&spec.engine, inputs.throttle, &atmo, mach, feed, dt_s);
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
     state.engine.step_vectoring(
         &spec.engine,

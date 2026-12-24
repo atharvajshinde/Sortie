@@ -268,6 +268,13 @@ AircraftSpec(
             (1.8, 2.6000),
             (2.0, 1.6000),
         ]),
+        negative_g: Some(NegativeGSpec(
+            afterburner_s: 10.0,
+            dry_s: 10.0,
+            refill_s: 10.0,
+            source: "10 s, with 10 s between two such flights: NATOPS A1-F18AC-NFM-000 (2000). That the engines then go out: estimate",
+            estimated: true,
+        )),
         start: StartSpec(
             crank_n2: 0.22,
             crank_s: 10.0,

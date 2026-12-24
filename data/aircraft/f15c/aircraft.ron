@@ -250,6 +250,13 @@ AircraftSpec(
             (2.5, 4.1000),
             (2.7, 2.5000),
         ]),
+        negative_g: Some(NegativeGSpec(
+            afterburner_s: 10.0,
+            dry_s: 10.0,
+            refill_s: 10.0,
+            source: "10 s at any power: F-15E flight manual as quoted second hand. That the engines then go out, and the time to refill: estimates",
+            estimated: true,
+        )),
         start: StartSpec(
             crank_n2: 0.25,
             crank_s: 12.0,

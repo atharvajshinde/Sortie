@@ -274,6 +274,9 @@ AircraftSpec(
         k_alpha_limit: 1.6,
         k_alpha_rate: 0.8,
         tail_at_limit_deg: -16.0,
+        // "Naturally a pitch-rate-command system": D. Canin, Lockheed Martin, in
+        // Avionics Magazine, December 2012. A centred stick then asks for none.
+        hands_off: HoldsNose,
     ),
     gear: GearSpec(
         // Measured on the model; how far the centre of gravity lies above and ahead of the main wheels is an estimate.

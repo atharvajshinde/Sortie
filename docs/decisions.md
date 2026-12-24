@@ -1505,3 +1505,20 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   atlas. As thin plates they are sharp and take the livery's colour. On Potato a speck in the picture stands for them.
 - **D-718: The stars of Aquila on its back come from the game's own star table** (`data/sky/stars.csv`, Wikidata, CC0), projected about
   Altair, scaled and turned to fit the wings. Their places relative to each other are the real ones as seen in the sky.
+
+## Crashes, ejection and harder flying (2026-12-24)
+
+- **D-730: A centred stick asks for +1 G at any bank.** Before, it asked for the weight's share, so a jet on its back flew on
+  level by itself. Now a steep turn loses height unless one pulls, and an inverted jet curves down unless one pushes. The F-16's
+  flight manual, in its Falcon BMS edition, says so ("attempts to maintain 1g flight regardless of flight condition"). For the F-15C, F/A-18C and F-22A no
+  public source of this detail was found: the same law is an estimate. The F-35A keeps its nose where it points, because its
+  makers call it "naturally a pitch-rate-command system" (Canin, "Tailored to Trap", Avionics, December 2012).
+- **D-731: Engines go out in long negative G where a limit is published**: 10 s in afterburner and 30 s without for the F-16C
+  (Falcon BMS edition of TO 1F-16CM-1), 10 s for the F/A-18C (A1-F18AC-NFM-000) and the F-15C (quoted second hand from the F-15E's manual). They
+  light again by themselves. The F-22A and F-35A have no published limit, so they have none here.
+- **D-732: Damage bends the flight.** A torn wing stalls sooner and drags more, half a tail rolls the jet, and lost hydraulics
+  slow the surfaces to a quarter. All sizes are estimates. An undamaged jet flies exactly as before: the F-35A, whose law
+  did not change, still has the figures of commit b5c0d81 in `unchanged_test.rs`.
+- **D-733: Computer pilots move the gunsight along with 88 to 95% of a target's turn.** The old law made them pull a little too
+  little in turns; with the new one they hit a hard-turning jet five times as often as a straight one. The share was tuned
+  until turning was a defence again.

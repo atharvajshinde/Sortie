@@ -140,10 +140,38 @@ pub struct SurfaceHealth {
     pub wing_l: f64,
     /// Right wing panel integrity.
     pub wing_r: f64,
-    /// Horizontal stabilators integrity.
-    pub stabilator: f64,
+    /// Left half of the horizontal tail.
+    pub tail_l: f64,
+    /// Right half of the horizontal tail.
+    pub tail_r: f64,
     /// Vertical tail / fin integrity.
     pub fin: f64,
+    /// Pressure lines and pumps behind the surfaces.
+    pub hydraulics: f64,
+}
+
+impl SurfaceHealth {
+    /// What is left of the whole horizontal tail.
+    pub fn tail(&self) -> f64 {
+        0.5 * (self.tail_l + self.tail_r)
+    }
+
+    /// Takes `by` from the half of the tail that lies on this side of the
+    /// middle, metres to the right.
+    pub fn hurt_tail(&mut self, right_m: f64, by: f64) {
+        let half = if right_m < 0.0 {
+            &mut self.tail_l
+        } else {
+            &mut self.tail_r
+        };
+        *half = (*half - by).max(0.0);
+    }
+
+    /// How quickly the surfaces still move, `0.0..=1.0`: the emergency pumps
+    /// keep a quarter (estimated).
+    pub fn control_speed(&self) -> f64 {
+        0.25 + 0.75 * self.hydraulics
+    }
 }
 
 impl Default for SurfaceHealth {
@@ -151,8 +179,10 @@ impl Default for SurfaceHealth {
         Self {
             wing_l: 1.0,
             wing_r: 1.0,
-            stabilator: 1.0,
+            tail_l: 1.0,
+            tail_r: 1.0,
             fin: 1.0,
+            hydraulics: 1.0,
         }
     }
 }
@@ -220,6 +250,19 @@ pub struct AeroOutput {
     pub cd: f64,
 }
 
+/// Holes and torn skin: how much sooner a wrecked wing stalls, as a share of
+/// the angle, and the drag it adds (both estimated).
+const TORN_STALL_SHARE: f64 = 0.4;
+const TORN_CD: f64 = 0.018;
+/// Where the drag of one wing acts, and the lift of one half of the tail, as
+/// shares of the span (estimated).
+const WING_ARM: f64 = 0.22;
+const TAIL_ARM: f64 = 0.16;
+/// Distance from the centre of gravity to the tail in mean chords, and the lift
+/// of the tail per radian of angle of attack, on the wing's area (estimated).
+const TAIL_BEHIND_MACS: f64 = 1.5;
+const TAIL_CL_ALPHA: f64 = 0.4;
+
 /// Evaluates 6-DOF aerodynamic forces and moments in FRD body axes.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate(
@@ -260,7 +303,6 @@ pub fn evaluate(
 
     // Wing integrity averages left and right panels; asymmetry induces roll moment.
     let wing_avg = 0.5 * (health.wing_l + health.wing_r);
-    let wing_asym = health.wing_l - health.wing_r; // > 0 => left wing lifts more => right roll
 
     // McCormick ground-effect factor phi(h/b) reduces induced drag and boosts lift near runway.
     let h_over_b = (agl_m / b).clamp(0.08, 4.0);
@@ -279,11 +321,17 @@ pub fn evaluate(
     let stall_blend = ((alpha_deg.abs() - 32.0) / 22.0).clamp(0.0, 1.0);
 
     // Lift coefficient (clean + LEF + TE flaps + stabilator).
-    let cl_wing = (spec.cl_alpha_deg.eval(alpha_deg) * mach_cl * ge_lift_boost
-        + spec.cl_lef * surfaces.lef_rad * (1.0 - 0.5 * stall_blend)
-        + spec.cl_flap * surfaces.flap_frac * (1.0 - 0.6 * stall_blend))
-        * wing_avg;
-    let cl_tail = spec.cl_de * surfaces.stabilator_rad * health.stabilator * ctrl_mach;
+    let cl_devices = spec.cl_lef * surfaces.lef_rad * (1.0 - 0.5 * stall_blend)
+        + spec.cl_flap * surfaces.flap_frac * (1.0 - 0.6 * stall_blend);
+    // A torn wing keeps the slope of its lift but lets go sooner.
+    let cl_side = |whole: f64| {
+        let k = 1.0 - TORN_STALL_SHARE * (1.0 - whole);
+        whole * (k * spec.cl_alpha_deg.eval(alpha_deg / k) * mach_cl * ge_lift_boost + cl_devices)
+    };
+    let (cl_left, cl_right) = (cl_side(health.wing_l), cl_side(health.wing_r));
+    let cl_wing = 0.5 * (cl_left + cl_right);
+    let tail_health = health.tail();
+    let cl_tail = spec.cl_de * surfaces.stabilator_rad * tail_health * ctrl_mach;
     let cl = cl_wing + cl_tail;
 
     // Drag coefficient: parasitic + transonic/supersonic wave drag + induced drag
@@ -296,7 +344,9 @@ pub fn evaluate(
         + spec.cd_flap * surfaces.flap_frac
         + spec.cd_beta2 * beta * beta
         + 0.04 * surfaces.stabilator_rad.abs();
-    let cd = cd0 + k_ind * cl_wing * cl_wing + cd_sep + cd_ctrl;
+    let torn = |whole: f64| TORN_CD * (1.0 - whole);
+    let cd_torn = torn(health.wing_l) + torn(health.wing_r);
+    let cd = cd0 + k_ind * cl_wing * cl_wing + cd_sep + cd_ctrl + cd_torn;
 
     // Side force coefficient (in wind/body Y).
     let cy = (spec.cy_beta * beta + spec.cy_dr * surfaces.rudder_rad * ctrl_mach) * health.fin;
@@ -320,19 +370,23 @@ pub fn evaluate(
         };
     let cm = spec.cm_alpha_deg.eval(alpha_deg)
         + spec.cm_mach_shift.eval(mach) * cl_wing
-        + (spec.cm_q_deg.eval(alpha_deg) * q_hat + spec.cm_adot * adot_hat) * health.stabilator
-        + tail * health.stabilator * ctrl_mach;
+        + (spec.cm_q_deg.eval(alpha_deg) * q_hat + spec.cm_adot * adot_hat) * tail_health
+        + tail * tail_health * ctrl_mach;
 
     // Roll moment (FRD +X = right wing down):
     // Includes dihedral, roll damping,
     // yaw-roll coupling, differential flaperon/stabilator control, and wing damage asymmetry.
-    let cl_roll_asym = 0.18 * cl_wing * wing_asym;
+    let cl_roll_asym = 0.18 * (cl_left - cl_right);
+    // The half of the tail that is left lifts or presses beside the middle.
+    let tail_lift = TAIL_CL_ALPHA * alpha.sin() - tail * ctrl_mach / TAIL_BEHIND_MACS;
+    let tail_roll = 0.5 * (health.tail_l - health.tail_r) * tail_lift * TAIL_ARM;
     let cl_mom = spec.cl_beta_deg.eval(alpha_deg) * beta_met
         + spec.cl_p_deg.eval(alpha_deg) * p_hat
         + spec.cl_r_deg.eval(alpha_deg) * r_hat
         + spec.cl_da * surfaces.aileron_rad * wing_avg * ctrl_mach * (1.0 - 0.55 * stall_blend)
         + spec.cl_dr * surfaces.rudder_rad * health.fin * ctrl_mach
-        + cl_roll_asym;
+        + cl_roll_asym
+        + tail_roll;
 
     // Yaw moment (FRD +Z = nose right):
     // Past 30 deg the fuselage blankets the fin: the jet then turns its side to
@@ -348,7 +402,8 @@ pub fn evaluate(
         + spec.cn_p_deg.eval(alpha_deg) * p_hat
         + spec.cn_r_deg.eval(alpha_deg) * health.fin * r_hat
         + spec.cn_da * surfaces.aileron_rad * wing_avg * ctrl_mach
-        + spec.cn_dr * surfaces.rudder_rad * fin_blank * ctrl_mach;
+        + spec.cn_dr * surfaces.rudder_rad * fin_blank * ctrl_mach
+        + WING_ARM * (torn(health.wing_r) - torn(health.wing_l));
 
     let mut force_body_n = force_body_n;
     let mut moment_body_nm = DVec3::new(cl_mom * b, cm * cbar, cn_mom * b) * (qbar * s * v_fade);

@@ -72,8 +72,27 @@ pub struct EngineSpec {
     /// Nozzles that swing the thrust up and down; most jets have none.
     #[serde(default)]
     pub vectoring: Option<VectoringSpec>,
+    /// How long it runs with the jet hanging in the straps; left out where no
+    /// figure was published.
+    #[serde(default)]
+    pub negative_g: Option<NegativeGSpec>,
     /// How it is started.
     pub start: StartSpec,
+}
+
+/// How long fuel and oil still reach the engine at negative G.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NegativeGSpec {
+    /// Seconds with afterburner.
+    pub afterburner_s: f64,
+    /// Seconds without.
+    pub dry_s: f64,
+    /// Seconds upright after which it has its full time again.
+    pub refill_s: f64,
+    /// Data source citation.
+    pub source: String,
+    /// True if any value is an estimate.
+    pub estimated: bool,
 }
 
 /// Exhaust nozzles that turn in pitch and help the tail.
@@ -168,6 +187,11 @@ impl EngineSpec {
         }
         self.mach_dry_table.validate("mach_dry_table")?;
         self.mach_ab_table.validate("mach_ab_table")?;
+        if let Some(n) = &self.negative_g
+            && !(n.afterburner_s > 0.0 && n.dry_s > 0.0 && n.refill_s > 0.0)
+        {
+            return Err("negative G times must be positive".to_owned());
+        }
         self.start.validate(self.n2_idle)?;
         Ok(())
     }
@@ -234,6 +258,8 @@ pub struct EngineState {
     pub egt_c: f64,
     /// Engine health multiplier `0.0..=1.0` (1.0 = healthy).
     pub health: f64,
+    /// How much of its time at negative G is used up, `0.0..=1.0`.
+    pub starved: f64,
     /// True if engine is running (has fuel and health > 0.05).
     pub running: bool,
     /// Lit too early: it burns without speeding up, until the fuel is cut.
@@ -266,6 +292,7 @@ impl EngineState {
             nozzle_open: nozzle_from_state(spec, n2, ab_cmd),
             egt_c: egt_from_state(spec, n2, ab_cmd),
             health: 1.0,
+            starved: 0.0,
             running: true,
             hung: false,
             vector_rad: 0.0,
@@ -284,12 +311,31 @@ impl EngineState {
             nozzle_open: 0.75,
             egt_c: 15.0,
             health: 1.0,
+            starved: 0.0,
             running: false,
             hung: false,
             vector_rad: 0.0,
             vector_yaw_rad: 0.0,
             vector_split_rad: 0.0,
         }
+    }
+
+    /// Counts the time at negative G. False once fuel no longer reaches the
+    /// engine: it goes out and lights again when the jet is upright.
+    pub fn fed(&mut self, spec: &EngineSpec, nz_g: f64, dt_s: f64) -> bool {
+        let Some(n) = &spec.negative_g else {
+            return true;
+        };
+        let hanging = nz_g < 0.0;
+        let share = if !hanging {
+            -dt_s / n.refill_s
+        } else if self.afterburner > 0.0 {
+            dt_s / n.afterburner_s
+        } else {
+            dt_s / n.dry_s
+        };
+        self.starved = (self.starved + share).clamp(0.0, 1.0);
+        !(hanging && self.starved >= 1.0)
     }
 
     /// Swings the nozzles, if they can, to help the surfaces.
@@ -533,6 +579,7 @@ mod tests {
                 (2.2, 1.58),
             ]),
             max_face_pressure_pa: None,
+            negative_g: None,
             vectoring: None,
             start: StartSpec {
                 crank_n2: 0.25,

@@ -71,10 +71,25 @@ pub struct FbwSpec {
     /// Tail angle in degrees that holds the jet at `max_aoa_deg`: about zero for
     /// a neutral airframe, well nose up (negative) for a stable one.
     pub tail_at_limit_deg: f64,
+    /// What a centred stick asks for.
+    #[serde(default)]
+    pub hands_off: HandsOff,
     /// Angle of attack at which full stick begins to ask for less roll, and
     /// that at which only a quarter is left, degrees.
     #[serde(default = "roll_fade_deg")]
     pub roll_fade_deg: (f64, f64),
+}
+
+/// What the flight computer does with a centred stick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HandsOff {
+    /// It asks for +1 G at any bank: the path bends down in a turn, and a jet
+    /// on its back pulls itself towards the ground.
+    #[default]
+    OneG,
+    /// It asks for no pitch rate: the nose stays where it points, upside down
+    /// too.
+    HoldsNose,
 }
 
 /// The fade of a jet whose fins lose their grip near 30 degrees.
@@ -133,13 +148,22 @@ pub struct FbwSensors {
     pub q_rad_s: f64,
     /// Body yaw rate `r` in rad/s.
     pub r_rad_s: f64,
-    /// World cosine of bank angle (`down.z`), for 1 G upright trim target.
+    /// Share of gravity along the body's down axis: 1 upright, -1 inverted.
     pub gravity_body_z_g: f64,
     /// Bank angle in radians.
     pub bank_rad: f64,
 }
 
 impl FbwSpec {
+    /// The load factor that a centred stick asks for. `gravity_body_z_g` is the
+    /// share of the weight that pulls straight down through the floor.
+    pub fn hands_off_g(&self, gravity_body_z_g: f64) -> f64 {
+        match self.hands_off {
+            HandsOff::OneG => 1.0,
+            HandsOff::HoldsNose => gravity_body_z_g.clamp(-1.0, 1.0),
+        }
+    }
+
     /// The load factors that full stick back and full stick forward ask for.
     /// Slow flight allows only little G. If full stick still meant 9 G there, the
     /// smallest movement on approach would ask for more than the wing can give.
@@ -211,9 +235,9 @@ impl FbwState {
                     (-pitch_in * aero.max_stabilator_rad + fbw.kd_q * s.q_rad_s)
                         .clamp(-aero.max_stabilator_rad, aero.max_stabilator_rad)
                 } else {
-                    // Commanded load factor: 0 stick holds 1 G (projected along body Z),
+                    // Commanded load factor: a centred stick has its own,
                     // full aft stick commands +max_g_pos, full forward commands max_g_neg.
-                    let g_base = s.gravity_body_z_g.clamp(-1.0, 1.0);
+                    let g_base = fbw.hands_off_g(s.gravity_body_z_g);
                     let (most_g, least_g) = fbw.stick_g(s.qbar_pa);
                     let g_cmd = if pitch_in >= 0.0 {
                         g_base + pitch_in * (most_g - g_base)

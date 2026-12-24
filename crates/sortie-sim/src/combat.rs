@@ -1901,6 +1901,10 @@ mod tests {
         let (fired_straight, straight) = chased(0.0);
         let (fired_gentle, gentle) = chased(0.12);
         let (fired_turning, turning) = chased(0.55);
+        eprintln!(
+            "straight {straight} of {fired_straight}, gentle {gentle} of {fired_gentle}, \
+             turning {turning} of {fired_turning}"
+        );
         assert!(straight > 0, "{straight} of {fired_straight}");
         assert!(
             gentle > 0,
