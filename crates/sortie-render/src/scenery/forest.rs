@@ -13,6 +13,7 @@ use sortie_gl::{
     VertexAttribute, Wrap,
 };
 use sortie_terrain::lod::Aabb;
+use sortie_terrain::woods::{BLOCK_M, PER_BLOCK, TALLEST_M, Tree, block_grows, tree_at};
 
 use super::{Rng, SCENERY_FRAG, TreeGround};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -23,10 +24,6 @@ const TREES_VERT: &str = include_str!("../../../../data/shaders/trees.vert");
 
 /// Trees closer than this get a third card (Medium and High).
 const NEAR_M: f64 = 350.0;
-/// Spacing of the jittered grid trees are placed on, in metres.
-const TREE_SPACING_M: f64 = 14.0;
-/// Side of the blocks used to skip treeless ground quickly.
-const BLOCK_M: f64 = 280.0;
 /// Blocks along the side of a tile.
 const TILE_BLOCKS: i64 = 2;
 const TILE_M: f64 = BLOCK_M * TILE_BLOCKS as f64;
@@ -36,12 +33,8 @@ const AHEAD_M: f64 = 200.0;
 const TILES_PER_FRAME: usize = 2;
 /// Camera travel after which the nearest trees are counted again.
 const RECOUNT_M: f64 = 40.0;
-/// Steepest ground that holds trees (rise over run).
-const MAX_TREE_SLOPE: f64 = 0.9;
 /// Tree atlas: two silhouettes side by side, each this wide and twice as tall.
 const TREE_TILE: u32 = 64;
-/// Tallest tree, metres.
-const TALLEST_M: f64 = 33.0;
 
 const ATTR_PLACE: u32 = 0;
 const ATTR_BASE_Y: u32 = 1;
@@ -88,68 +81,14 @@ impl TreeBudget {
     }
 }
 
-/// One placed tree.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Tree {
-    /// Foot of the trunk in world metres.
-    pub(super) base_m: DVec3,
-    /// Height in metres.
-    pub(super) height_m: f32,
-    /// Rotation about the vertical, radians.
-    pub(super) yaw: f32,
-    /// Atlas silhouette, 0 or 1.
-    pub(super) variant: u8,
-    /// Brightness tint, around 1.
-    pub(super) tint: f32,
-}
-
-/// Plants block `(bx, bz)` on a jittered grid that does not depend on the
-/// camera, so the same tree always stands in the same place.
+/// Plants block `(bx, bz)`: the same trees that stop a jet.
 fn plant(ground: &TreeGround, bx: i64, bz: i64, out: &mut Vec<Tree>) {
-    let per_block = (BLOCK_M / TREE_SPACING_M).round() as i64;
-    let (x0, z0) = (bx as f64 * BLOCK_M, bz as f64 * BLOCK_M);
-    // Skip blocks with no woodland at their centre or corners.
-    let probes = [
-        (0.5, 0.5),
-        (0.05, 0.05),
-        (0.95, 0.05),
-        (0.05, 0.95),
-        (0.95, 0.95),
-    ];
-    if !probes
-        .iter()
-        .any(|&(u, v)| ground.wooded(x0 + u * BLOCK_M, z0 + v * BLOCK_M))
-    {
+    if !block_grows(ground, bx, bz) {
         return;
     }
-    for k in 0..per_block {
-        for i in 0..per_block {
-            let gx = bx * per_block + i;
-            let gz = bz * per_block + k;
-            let mut rng = Rng::new(0x7ee5, gx, gz);
-            // Open stands: not every grid point holds a tree.
-            if rng.next() > 0.7 {
-                continue;
-            }
-            let x = (gx as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
-            let z = (gz as f64 + 0.1 + 0.8 * rng.next()) * TREE_SPACING_M;
-            if !ground.contains(x, z) || !ground.wooded(x, z) {
-                continue;
-            }
-            let h = ground.height_at(x, z);
-            let sx = ground.height_at(x + 6.0, z) - ground.height_at(x - 6.0, z);
-            let sz = ground.height_at(x, z + 6.0) - ground.height_at(x, z - 6.0);
-            if (sx.hypot(sz) / 12.0) > MAX_TREE_SLOPE {
-                continue;
-            }
-            let height_m = (11.0 + 17.0 * rng.next() * rng.next() + 4.0 * rng.next()) as f32;
-            out.push(Tree {
-                base_m: DVec3::new(x, h - 0.3, z),
-                height_m,
-                yaw: (rng.next() * std::f64::consts::PI) as f32,
-                variant: u8::from(rng.next() > 0.5),
-                tint: (0.82 + 0.3 * rng.next()) as f32,
-            });
+    for k in 0..PER_BLOCK {
+        for i in 0..PER_BLOCK {
+            out.extend(tree_at(ground, bx * PER_BLOCK + i, bz * PER_BLOCK + k));
         }
     }
 }
@@ -530,6 +469,24 @@ mod tests {
             assert!((tr.base_m.y - ground).abs() < 1.0);
             assert!((9.0..=TALLEST_M as f32).contains(&tr.height_m));
         }
+    }
+
+    #[test]
+    fn the_trees_that_stop_a_jet_are_those_one_sees() {
+        let t = sierra();
+        let woods = sortie_terrain::woods::Woods::new(&t);
+        let (x, z) = (-1600.0, -9280.0);
+        let near = |tr: &Tree| (tr.base_m.x - x).hypot(tr.base_m.z - z) < 200.0;
+        let mut seen = trees_around(&TreeGround::new(&t), x, z);
+        let mut solid = Vec::new();
+        woods.trees_near(x, z, 200.0, &|x, z| t.height_at(x, z), |tr| solid.push(tr));
+        seen.retain(near);
+        solid.retain(near);
+        let by_place = |a: &Tree, b: &Tree| a.base_m.x.total_cmp(&b.base_m.x);
+        seen.sort_by(by_place);
+        solid.sort_by(by_place);
+        assert!(seen.len() > 50, "{}", seen.len());
+        assert_eq!(seen, solid);
     }
 
     #[test]
