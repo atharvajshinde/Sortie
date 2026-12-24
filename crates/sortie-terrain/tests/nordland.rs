@@ -239,7 +239,6 @@ fn named_peaks_have_their_published_heights() {
                 top = top.max(t.height_at(x + 20.0 * f64::from(i), z + 20.0 * f64::from(j)));
             }
         }
-        println!("{name}: {top:.1} m, published {published} m");
         assert!(top <= published + 2.0, "{name}: {top:.1} m");
         assert!(top >= published - short, "{name}: {top:.1} m");
     }
