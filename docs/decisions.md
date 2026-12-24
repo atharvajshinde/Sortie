@@ -1206,7 +1206,7 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
 
 ## Liveries (2026-12-23)
 
-Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `tools/blender/README.md`.
+Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`, made by `scripts/livery_sheet.py`. How to add one: `tools/blender/README.md`.
 
 - **D-580: The far models carry no pictures.** The game always drew LOD1 to LOD3 with the pictures of LOD0, so the copies
   inside the 18 far files were never seen. `sortie-tools bake` leaves them out now, and `bake --strip-far` took them out of
@@ -1460,3 +1460,22 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   the radar and the vehicle park are one table of footprints in `solids.rs`; `solids_test.rs` compares it with the drawn base, now also
   with the detail that is only drawn close up. Taxiway signs break off, so they stop nothing. The open hangar and the open shelter are
   solid as whole buildings (see D-679). The protocol stays at version 9: no release was made with the shorter list.
+
+## The ground crew at work (2026-12-24)
+
+- **D-688: The crew is scenery, stepped by the picture and not by the simulation.** It reads where the jet is and never answers, so
+  there is no change to the protocol, and a film shows the same people as the flight. Nothing is random; steps are 1/120 s long
+  whatever the frame rate. Tests compare two frame rates.
+- **D-689: The simple state machine was extended, not replaced.** `CrewState` got the return: receiving and stopped. Four people
+  look after the jet: crew chief, marshaller and two who handle the chocks.
+- **D-690: Signals are those of ICAO Annex 2, ninth edition (1990), Appendix 1, 5.1**, read in the copy at law.resource.org, in our own
+  words in `people/motion.rs`. The annex has no salute at the end; ours is the ordinary military one.
+- **D-691: Feet stay where they are put.** Legs are solved from the places of the feet on the ground, so nothing slides: a test
+  allows 6 mm in 1/30 s. Arms, trunk and head are posed by the act and blended from the last one.
+- **D-692: The marshaller shows what the jet must do next.** That follows from the taxi route, its place and its speed: turn, slow
+  down above the taxi speed, stop when the jet leaves the route or reaches the mark. The marshaller stands where the pilot sees them, but
+  never within reach of a wing: tests taxi all five jets out by both routes and in by four, and nobody comes within 0.5 m of the hull.
+- **D-693: The others walk fixed rounds** (`crew/rounds.rs`): 16 on High, 8 on Medium, 2 on Potato, beside the four. Anybody
+  steps aside for a jet that comes. A test walks every round against the solid shapes.
+- **D-694: A computer pilot flies a whole circuit** (`sortie-sim/src/circuit.rs`), for the test of all five jets and for
+  `--trip-demo`: stand, runway, take-off, landing and back to the stand.
