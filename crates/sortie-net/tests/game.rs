@@ -22,6 +22,7 @@ use sortie_sim::airframe::Airframe;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
+use sortie_sim::ejection::Verdict;
 use sortie_sim::gear::Pavement;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::wind::WindLevel;
@@ -843,5 +844,75 @@ fn a_client_and_the_server_agree_on_a_jet_that_hits_a_parked_one() {
         // It saw the crash coming by itself.
         let more = seat.client.stats().corrections - before;
         assert!(more <= 12, "{more} corrections");
+    }
+}
+
+#[test]
+fn an_ejection_is_one_loss_and_the_empty_jet_flies_on() {
+    for link in [LinkProfile::BROADBAND, LinkProfile::BAD_WIFI] {
+        let mut g = Game::new(config(Mode::FreeForAll, 0), &[link, LinkProfile::BROADBAND]);
+        g.weave(3.0);
+        let from_s = g.now_s;
+        let leave = |i: usize, w: &CombatWorld, t: f64| {
+            let mut c = weave(&w.player().state, t, i);
+            c.eject = i == 0 && t < from_s + 1.0;
+            (c, PlayerCombatCommands::default())
+        };
+        g.run(1.0, leave);
+        // Both machines know who lives, and the jet has not come down.
+        let mine = g.seats[0].world.player();
+        let all = &g.server.world().aircraft;
+        let mut empty = all.iter().filter(|a| !a.is_manned());
+        let server = empty.next().expect("nobody left");
+        assert!(empty.next().is_none());
+        assert_eq!(
+            server.state.ejection.map(|e| e.verdict),
+            Some(Verdict::Lived)
+        );
+        assert_eq!(mine.state.ejection.map(|e| e.verdict), Some(Verdict::Lived));
+        assert!(mine.is_alive() && server.is_alive());
+        g.run(12.0, leave);
+        assert!(g.seats[0].client.flying(), "no new jet");
+        assert!(g.seats[0].world.player().is_manned());
+        // Each player's machine flies the empty jet on, until it comes down.
+        for seat in &g.seats {
+            let left = &seat.world.wrecks;
+            assert_eq!(left.len(), 1);
+            assert!(!left[0].is_manned());
+        }
+        g.run(3.0, leave);
+        let board = g.seats[0].client.roster();
+        let me = board.iter().find(|e| e.name == "P0").expect("listed");
+        assert_eq!((me.deaths, me.kills), (1, 0), "{me:?}");
+    }
+}
+
+#[test]
+fn a_client_and_the_server_agree_on_a_landing_without_wheels() {
+    for link in [LinkProfile::BROADBAND, LinkProfile::BAD_WIFI] {
+        let mut c = config(Mode::FreeForAll, 0);
+        c.map.wind = WindLevel::Calm;
+        let mut g = Game::new(c, &[link]);
+        g.weave(2.0);
+        let ac = &mut g.server.world_mut().aircraft[0];
+        let spec = ac.airframe.spec.clone();
+        let at = DVec3::new(0.0, 0.0, -GROUND_M - 2.4);
+        let mut s = AircraftState::airborne(&spec, at, 0.0, 76.0, 0.2, 0.3);
+        s.att = sortie_sim::frames::quat_from_euler_ned(0.0, 0.14, 0.0);
+        s.vel_ned_mps = DVec3::new(76.0, 0.0, 0.8);
+        ac.state = s;
+        let hold = ControlInputs {
+            throttle: 0.0,
+            pitch: 0.05,
+            ..ControlInputs::default()
+        };
+        g.run(25.0, |_, _, _| (hold, Default::default()));
+        let (server, mine) = (&g.server.world().aircraft[0], g.seats[0].world.player());
+        assert!(server.is_alive() && mine.is_alive());
+        assert!(server.damage.airframe_hp < 0.95, "it did not touch");
+        assert!((mine.damage.airframe_hp - server.damage.airframe_hp).abs() < 0.01);
+        let gap = mine.state.pos_ned_m.distance(server.state.pos_ned_m);
+        assert!(gap < 0.5, "{gap:.2} m apart");
+        assert!(server.state.vel_ned_mps.length() < 0.5, "still slides");
     }
 }
