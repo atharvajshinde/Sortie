@@ -250,6 +250,9 @@ impl<T: Transport> Server<T> {
             };
             // Pairs, so that both teams fly the same mix.
             let jet = i / 2 % server.fleet.count();
+            if !server.fleet.allows(jet, 0) {
+                continue;
+            }
             // Dressed as in the missions: friends plain, enemies in camouflage.
             let livery = match side {
                 Side::Blue => STANDARD,
@@ -659,9 +662,7 @@ impl<T: Transport> Server<T> {
                 livery,
             } => {
                 if self.clients.get(&player).is_some_and(|c| !c.ready) {
-                    let valid =
-                        jet < self.fleet.count() && self.fleet.get(jet).has_loadout(loadout);
-                    if !valid {
+                    if !self.fleet.allows(jet, loadout) {
                         tracing::warn!(
                             "player {player} asked for invalid jet/loadout ({jet}, {loadout})"
                         );

@@ -41,6 +41,14 @@ pub enum ScriptError {
     /// The mission names a jet that cannot be loaded.
     #[error(transparent)]
     Aircraft(#[from] SimError),
+    /// The mission gives AI pilots a jet that is for free flight only.
+    #[error("mission `{mission}` uses `{jet}`, which is for free flight only")]
+    FreeFlightOnly {
+        /// Mission id.
+        mission: String,
+        /// Folder of the jet.
+        jet: String,
+    },
     /// Lua runtime or script execution error.
     #[error("Lua mission error in `{mission}`: {message}")]
     Lua {
@@ -161,6 +169,12 @@ impl MissionRuntime {
         for id in desc.enemies.iter().filter_map(|e| e.aircraft.as_ref()) {
             if !airframes.contains_key(id) {
                 let airframe = Airframe::load(&hangar.join(id))?;
+                if airframe.spec.free_flight_only {
+                    return Err(ScriptError::FreeFlightOnly {
+                        mission: desc.id.clone(),
+                        jet: id.clone(),
+                    });
+                }
                 airframes.insert(id.clone(), Arc::new(airframe));
             }
         }

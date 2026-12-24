@@ -1398,3 +1398,29 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
 - **D-593: The F-22A and F-35A have the same four added liveries as the older jets.** The small parts of D-591 take their colour
   from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
   surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
+
+## XF-15 Altair, a fictional jet (2026-12-24)
+
+- **D-710: The game has one jet that never existed.** The XF-15 Altair is an imagined experimental F-15 with two F119-class
+  engines, canards and round nozzles that swing every way. Its idea comes from NASA's F-15 ACTIVE; everything else is made
+  up. The hangar, the README and `data/aircraft/xf15/aircraft.ron` say so. Every input is marked as an estimate with its
+  reason, and no performance target was set: the figures in its file are what came out, kept so that a change is noticed.
+- **D-711: It is for free flight only, and the server refuses it.** `free_flight_only` in its data file is the one switch.
+  `ONLINE_JETS` in `sortie-net` is a list of its own next to `sortie_sim::aircraft::JETS`, and a server gives no place to a jet
+  outside it, whatever the client says. Missions, the campaign, dogfights and scripts refuse it too. The protocol is unchanged.
+- **D-712: Thrust vectoring got sideways turn and a split between the two nozzles as an option** (`EveryWay` in `propulsion.rs`).
+  The F-22A does not have it and takes the same path as before. In models the nodes are `nozzle_L` and `nozzle_R`, whose origin
+  is the pivot; flames turn with them.
+- **D-713: Canards are an optional part of the aerodynamics** (`canard.rs`), with their own lift curve, actuators and mixing.
+  Nodes `canard_L` and `canard_R` turn about a hinge that points to port. `unchanged_test.rs` compares the flown path of the
+  five older jets with that of commit b5c0d81.
+- **D-714: Its engines give up near Mach 2.7, not its airframe.** Thrust falls once the air at the compressor's face passes about
+  250 C, and a limit on the pressure there holds the speed down low. Both are estimates. Without the second it went Mach 1.76 at sea level.
+- **D-715: A jet without weapons shows no weapon anywhere.** No armament or countermeasure panel in the cockpit, no arm state or
+  flares on the HUD, and a page with canards and nozzles where others list their stores. Keys for weapons answer "THIS JET IS UNARMED".
+- **D-716: The alpha of a livery's picture is the share that is paint.** Liveries only replaced the colour, so bare metal looked
+  like grey paint. Older liveries are opaque and look as before. Only High reads it.
+- **D-717: "SORTIE" under the canopy rail is geometry on High.** Letters 5 cm tall would be four texels high in the
+  atlas. As thin plates they are sharp and take the livery's colour. On Potato a speck in the picture stands for them.
+- **D-718: The stars of Aquila on its back come from the game's own star table** (`data/sky/stars.csv`, Wikidata, CC0), projected about
+  Altair, scaled and turned to fit the wings. Their places relative to each other are the real ones as seen in the sky.

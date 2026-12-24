@@ -213,6 +213,9 @@ mod tests {
         "osb_L_1",
     ];
 
+    /// Those of them that belong to weapons.
+    const WEAPONS: [&str; 3] = ["master_arm", "weapon_mode", "flare"];
+
     /// Middle of the space between seat, panel and sills, from the eye, and half
     /// its size, metres.
     const ROOM_MIDDLE_M: Vec3 = Vec3::new(0.0, -0.38, 0.12);
@@ -227,13 +230,17 @@ mod tests {
             ("fa18c", 2, 20),
             ("f22a", 2, 20),
             ("f35a", 1, 5),
+            ("xf15", 2, 20),
         ] {
             let dir = data.join(jet);
             let all = CockpitControls::load(&dir).expect("cockpit_controls.ron");
             for id in REQUIRED {
-                assert!(
+                // The test jet has nothing to arm, select or release.
+                let wanted = jet != "xf15" || !WEAPONS.contains(&id);
+                assert_eq!(
                     all.find(id).is_some_and(|c| c.simulated),
-                    "{jet} lacks {id}"
+                    wanted,
+                    "{jet} {id}"
                 );
             }
             for id in ["starter_2", "fuel_cutoff_2"] {

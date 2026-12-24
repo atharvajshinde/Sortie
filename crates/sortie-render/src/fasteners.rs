@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn every_detailed_cockpit_has_loose_heads_and_little_else_moves() {
-        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
             let (found, share) = heads(id, "high");
             eprintln!(
                 "{id}: about {found} heads, {:.1}% of vertices",

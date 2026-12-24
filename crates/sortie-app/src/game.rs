@@ -12,7 +12,7 @@ use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::night::NightSky;
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
-use sortie_net::fleet::Fleet;
+use sortie_net::fleet::{Fleet, ONLINE_JETS};
 use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
@@ -34,7 +34,7 @@ use crate::cockpit::{Cockpit, Fittings, Role, Task};
 use crate::film::Projector;
 use crate::films::{self, FilmMeta, SavedFilm};
 use crate::hangar::Hangar;
-use crate::jets::{JETS, LoadedJet, load_company, load_jet};
+use crate::jets::{LoadedJet, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
@@ -343,7 +343,7 @@ impl Game {
             if let Some(c) = self.lobby.client() {
                 for (id, jet, livery) in c.liveries() {
                     worn.insert(id, livery.to_owned());
-                    if let Some(jet) = JETS.get(usize::from(jet)) {
+                    if let Some(jet) = ONLINE_JETS.get(usize::from(jet)) {
                         wanted.push(((*jet).to_owned(), livery.to_owned()));
                     }
                 }
@@ -391,7 +391,14 @@ impl Game {
 
     /// The flight asked for on the command line, or free flight.
     pub fn launch_for(&self, opts: &Options) -> Launch {
-        if let Some(id) = &opts.mission {
+        if let Some(id) = &opts.mission
+            && self.spec.free_flight_only
+        {
+            tracing::warn!(
+                "`{}` is for free flight only; not starting mission `{id}`",
+                self.spec.id
+            );
+        } else if let Some(id) = &opts.mission {
             match self.missions.iter().position(|m| m.desc.id == *id) {
                 Some(i) => return Launch::Mission(i),
                 None => tracing::warn!("unknown mission id `{id}`; starting free flight"),
@@ -413,7 +420,7 @@ impl Game {
                     .filter_map(|e| e.aircraft.as_deref())
                     .collect()
             }
-            Launch::Online => JETS.to_vec(),
+            Launch::Online => ONLINE_JETS.to_vec(),
             Launch::Free { .. } => Vec::new(),
         };
         wanted.sort_unstable();
@@ -422,8 +429,28 @@ impl Game {
         load_company(&self.data_dir, &wanted, renderer)
     }
 
+    /// Whether the chosen jet may not fly this.
+    fn is_barred(&self, launch: Launch) -> bool {
+        self.spec.free_flight_only && !matches!(launch, Launch::Free { .. })
+    }
+
+    /// Whether a scripted fight can be shown with this jet.
+    fn can_fight(&self) -> bool {
+        if self.spec.free_flight_only {
+            tracing::warn!("`{}` is unarmed and does not fight", self.spec.id);
+        }
+        !self.spec.free_flight_only
+    }
+
     /// Loads the map if needed and starts flying.
     pub fn start(&mut self, launch: Launch, renderer: &mut Renderer) -> Result<(), AppError> {
+        // The menus do not offer it; nothing else may get past them.
+        if self.is_barred(launch) {
+            tracing::warn!("`{}` is for free flight only", self.spec.id);
+            self.lobby.leave();
+            self.leave_flight();
+            return Ok(());
+        }
         self.log_flight();
         let map = self.map_of(launch).ok_or(AppError::MissingDataDir)?;
         self.load_map(map, renderer)?;
@@ -777,7 +804,9 @@ impl Game {
 
     /// Scripted dogfight for screenshots.
     pub fn setup_combat_demo(&mut self) {
-        if let Some(f) = &mut self.flight {
+        if self.can_fight()
+            && let Some(f) = &mut self.flight
+        {
             f.session.setup_combat_demo();
         }
     }
@@ -801,7 +830,9 @@ impl Game {
 
     /// Dive at the bombing range, for screenshots.
     pub fn setup_bomb_demo(&mut self) {
-        if let Some(f) = &mut self.flight {
+        if self.can_fight()
+            && let Some(f) = &mut self.flight
+        {
             f.session.setup_bomb_demo();
         }
     }
@@ -815,7 +846,9 @@ impl Game {
 
     /// Fight flown by the computer on both sides, for recordings.
     pub fn setup_dogfight_demo(&mut self) {
-        if let Some(f) = &mut self.flight {
+        if self.can_fight()
+            && let Some(f) = &mut self.flight
+        {
             f.session.setup_dogfight_demo();
         }
     }
@@ -850,6 +883,9 @@ impl Game {
     /// Starts a flight chosen in the menus: at once if its map is in memory,
     /// otherwise behind a loading card.
     fn request(&mut self, launch: Launch, renderer: &mut Renderer) -> Result<(), AppError> {
+        if self.is_barred(launch) {
+            return Ok(());
+        }
         let Some(map) = self.map_of(launch) else {
             return Ok(());
         };
@@ -888,6 +924,12 @@ impl Game {
     }
 
     fn enter_lobby(&mut self, command: Command) {
+        if self.spec.free_flight_only {
+            // That page says why.
+            self.menu.show(Page::Main);
+            self.menu.open(Page::Online);
+            return;
+        }
         let online = &self.settings.online;
         match command {
             Command::HostGame => {
@@ -1959,6 +2001,29 @@ mod tests {
             },
         )
         .expect("game")
+    }
+
+    #[test]
+    fn a_jet_for_free_flight_starts_nothing_else() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut g = game();
+        let opts = Options {
+            mission: Some(g.missions[0].desc.id.clone()),
+            ..Options::default()
+        };
+        assert_eq!(g.launch_for(&opts), Launch::Mission(0));
+        g.spec = AircraftSpec::load(&data.join("aircraft/xf15/aircraft.ron")).expect("spec");
+        assert!(matches!(g.launch_for(&opts), Launch::Free { .. }));
+        for launch in [Launch::Mission(0), Launch::Campaign(0), Launch::Online] {
+            assert!(g.is_barred(launch), "{launch:?}");
+        }
+        assert!(!g.is_barred(g.launch_for(&opts)));
+        assert!(!g.can_fight());
+        for address in [None, Some("127.0.0.1")] {
+            g.go_online(address);
+            assert!(!g.lobby.active());
+            assert_eq!(g.menu.page(), Some(Page::Online));
+        }
     }
 
     #[test]

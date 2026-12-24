@@ -401,7 +401,11 @@ impl<T: Transport> Client<T> {
     /// longer than the time-out, so the silence is counted from `now_s`.
     pub fn loaded(&mut self, world: &mut CombatWorld, fleet: impl Into<Fleet>, now_s: f64) {
         let fleet = fleet.into();
-        let jet = fleet.place_of(&world.airframe.spec.id);
+        let Some(jet) = fleet.place_of(&world.airframe.spec.id) else {
+            self.leave();
+            self.phase = Phase::Ended(Refusal::Loadout);
+            return;
+        };
         self.fleet = Some(fleet);
         if let Some(m) = &self.map {
             world.wind = m.air();
@@ -1123,13 +1127,13 @@ fn show_as(ac: &mut CombatAircraft, r: &crate::snapshot::RemoteRecord, guessed: 
     next.tas_mps = next.vel_ned_mps.length();
     let atmosphere = sortie_sim::atmosphere::AtmosphereSample::at_altitude(next.altitude_m());
     next.mach = atmosphere.mach(next.tas_mps);
-    // Nozzles that swing are not sent: they follow the tail.
+    // Nozzles that swing are not sent: they follow the surfaces.
     let spec = &ac.airframe.spec;
-    let tail = next.fbw.surfaces.stabilator_rad / spec.aero.max_stabilator_rad;
+    let shares = next.fbw.surfaces.shares(&spec.aero);
     let qbar = atmosphere.dynamic_pressure_pa(next.tas_mps);
     let grounded = next.gear.weight_on_wheels;
     next.engine
-        .step_vectoring(&spec.engine, tail, qbar, grounded, SIM_DT_S);
+        .step_vectoring(&spec.engine, shares, qbar, grounded, SIM_DT_S);
     ac.remote = Remote::Puppet(Puppet {
         next,
         // No tracers from a guess: the server may not confirm them.

@@ -283,7 +283,7 @@ pub struct RosterEntry {
     pub side: Side,
     /// Entity of the aircraft flown now, 0 if none.
     pub aircraft: u16,
-    /// Kind of jet, a place in [`crate::fleet::JETS`].
+    /// Kind of jet, a place in [`crate::fleet::ONLINE_JETS`].
     pub jet: u8,
     /// Loadout index in the jet's `stores.ron`.
     pub loadout: u8,
@@ -368,7 +368,7 @@ pub enum ServerMessage {
 pub enum ClientMessage {
     /// Loading is done; put me into the game.
     Ready {
-        /// Kind of jet, a place in [`crate::fleet::JETS`].
+        /// Kind of jet, a place in [`crate::fleet::ONLINE_JETS`].
         jet: u8,
         /// Loadout index in the jet's `stores.ron`.
         loadout: u8,

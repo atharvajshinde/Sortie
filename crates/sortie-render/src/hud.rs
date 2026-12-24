@@ -288,6 +288,8 @@ pub struct HudState {
     pub mode: HudMode,
     /// Master Arm switch (`true` = ARM, `false` = SAFE).
     pub master_arm: bool,
+    /// The jet can carry weapons; without them nothing about them is shown.
+    pub armed: bool,
     /// M61A1 cannon rounds remaining.
     pub gun_rounds: u16,
     /// AIM-9 missiles remaining.
@@ -403,6 +405,7 @@ impl Default for HudState {
             show_help: false,
             mode: HudMode::Nav,
             master_arm: true,
+            armed: true,
             gun_rounds: 511,
             aim9_count: 2,
             aim120_count: 0,
@@ -630,27 +633,24 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         &format!("AOA {aoa_deg:.1}"),
     );
     y += line * 1.5;
-    let arm_col = if h.master_arm { HUD_GREEN } else { HUD_AB };
     let wpn = weapon_text(h);
-    hud_text(
-        overlay,
-        left_x,
-        y,
-        body,
-        arm_col,
-        if h.master_arm { "ARM" } else { "SAFE" },
-    );
-    y += line;
+    if h.armed {
+        let (col, text) = arm_text(h);
+        hud_text(overlay, left_x, y, body, col, text);
+        y += line;
+    }
     hud_text(overlay, left_x, y, body, HUD_GREEN, &wpn);
     y += line;
-    hud_text(
-        overlay,
-        left_x,
-        y,
-        body,
-        HUD_DIM,
-        &format!("FLR {:02}", h.flares),
-    );
+    if h.armed {
+        hud_text(
+            overlay,
+            left_x,
+            y,
+            body,
+            HUD_DIM,
+            &format!("FLR {:02}", h.flares),
+        );
+    }
 
     // 7. Altitude box and the data block under it, right of the ladder.
     let alt_left = cx + 196.0 * s;
@@ -897,6 +897,15 @@ fn draw_heading_tape(overlay: &mut Overlay, cx: f32, y: f32, s: f32, h: &HudStat
     }
 }
 
+/// The master arm switch.
+fn arm_text(h: &HudState) -> (Rgba8, &'static str) {
+    if h.master_arm {
+        (HUD_GREEN, "ARM")
+    } else {
+        (HUD_AB, "SAFE")
+    }
+}
+
 /// The selected weapon and how much of it is left.
 fn weapon_text(h: &HudState) -> String {
     match h.mode {
@@ -973,8 +982,16 @@ pub fn draw_flight_panel(overlay: &mut Overlay, width: u32, height: u32, h: &Hud
         ("FLCS DIR".to_owned(), HUD_AB)
     } else if h.airbrake > 0.02 {
         (format!("BRK {:.0}%", h.airbrake * 100.0), HUD_AB)
-    } else {
+    } else if h.armed {
         (format!("FLR {:02}", h.flares), HUD_GREEN)
+    } else {
+        (String::new(), HUD_GREEN)
+    };
+    let arm = if h.armed {
+        let (col, text) = arm_text(h);
+        (text.to_owned(), col)
+    } else {
+        (String::new(), HUD_GREEN)
     };
     let rows = [
         [
@@ -990,15 +1007,7 @@ pub fn draw_flight_panel(overlay: &mut Overlay, width: u32, height: u32, h: &Hud
             (h.units.fuel(h.fuel_kg).to_uppercase(), fuel_col),
             (gear.0.to_owned(), gear.1),
         ],
-        [
-            (weapon_text(h), HUD_GREEN),
-            if h.master_arm {
-                ("ARM".to_owned(), HUD_GREEN)
-            } else {
-                ("SAFE".to_owned(), HUD_AB)
-            },
-            last,
-        ],
+        [(weapon_text(h), HUD_GREEN), arm, last],
     ];
     for row in &rows {
         for (i, (text, color)) in row.iter().enumerate() {
@@ -1157,7 +1166,11 @@ pub fn draw_cockpit_hud(
         lx0 + 2.0,
         bottom - lh,
         t,
-        if h.master_arm { HUD_GREEN } else { HUD_AB },
+        if h.master_arm || !h.armed {
+            HUD_GREEN
+        } else {
+            HUD_AB
+        },
         &mode_tag,
     );
     hud_text(
