@@ -17,7 +17,7 @@ use crate::cockpit::Fittings;
 use crate::hangar::ModelSize;
 
 /// Folder names under `data/aircraft`, in the order the Hangar shows them.
-pub use sortie_net::fleet::JETS;
+pub use sortie_sim::aircraft::JETS;
 /// The jet of a new player and of every fixed-length run.
 pub const DEFAULT_JET: &str = "f16c";
 

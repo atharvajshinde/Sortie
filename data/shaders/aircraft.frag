@@ -16,6 +16,8 @@ uniform float u_has_base_tex;
 uniform float u_has_orm_tex;
 uniform float u_metallic_factor;
 uniform float u_roughness_factor;
+// 1 with the picture of a livery, whose alpha is 1 - metal.
+uniform float u_livery;
 uniform float u_env_strength;
 uniform float u_two_sided;
 uniform float u_emissive_mode; // 0 = lit PBR, 1 = self-lit avionics display
@@ -189,6 +191,10 @@ void main() {
 #endif
         roughness = clamp(orm.g * u_roughness_factor, 0.08, 1.0);
         metallic = clamp(orm.b, 0.0, 1.0);
+        if (u_livery > 0.5) {
+            metallic = max(metallic, 1.0 - texel.a);
+            base.a = u_base_color_factor.a;
+        }
     }
 
     float sun_in = 1.0;

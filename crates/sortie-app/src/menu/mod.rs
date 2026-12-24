@@ -814,7 +814,9 @@ impl Menu {
                     .liveries
                     .insert(d.spec.id.clone(), all[next].to_owned());
             }
-            Act::Loadout => {
+            // The one entry of an unarmed jet must not replace the choice for
+            // the others.
+            Act::Loadout if !d.stores.unarmed => {
                 let all = &d.stores.loadouts;
                 let i = d.stores.find(&d.settings.loadout).unwrap_or(0) as i16;
                 let next = (i + step).rem_euclid(all.len().max(1) as i16) as usize;

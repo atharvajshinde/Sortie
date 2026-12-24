@@ -91,6 +91,9 @@ SHOTS = {
     "f35a_cockpit": ("3200x1800", None, "2400x1350",
                      "--aircraft f35a --camera cockpit --frames 40 --sky morning",
                      "--aircraft f35a --camera cockpit --frames 40 --sky dusk"),
+    "xf15_cockpit": ("3200x1800", None, "2400x1350",
+                     "--aircraft xf15 --camera cockpit --frames 40 --sky morning",
+                     "--aircraft xf15 --camera cockpit --frames 40 --sky dusk"),
     "airbase": ("3200x1800", None, "2400x1350",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5",
                 "--scene terrain --view 10350,1165,7900,320,-5 --frames 5 --sun 300,1"),
@@ -124,6 +127,10 @@ LIVERY_SHOTS = {
     "livery_leader": ("f15c", "leader"),
     "livery_aggressor": ("fa18c", "aggressor"),
     "livery_black": ("f16c", "black"),
+    "xf15_standard": ("xf15", "standard"),
+    "xf15_metal": ("xf15", "metal"),
+    "xf15_test": ("xf15", "test"),
+    "xf15_black": ("xf15", "black"),
 }
 
 

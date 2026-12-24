@@ -85,11 +85,14 @@ class Jet:
         self.notes = notes
 
 
-def centre_stick(call, name, fuel, aoa) -> Jet:
+ARMED = (("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))
+
+
+def centre_stick(call, name, fuel, aoa, last=ARMED) -> Jet:
     # The arm comes from the right, and the shoulder forward, to reach it.
     # Fuel and angle of attack are those in the jet's `aircraft.ron`.
     return Jet(call, name, V(0.0, 0.405, -0.635), V(-0.06, 0.16, 0.98), V(-0.42, 0.90, 0.02), V(0.172, -0.092, -0.268), V(0.75, -0.25, -0.75),
-               (("GEAR", "3 GREEN"), ("FUEL, FULL", fuel), ("AOA LIMIT", aoa), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED")))
+               (("GEAR", "3 GREEN"), ("FUEL, FULL", fuel), ("AOA LIMIT", aoa), *last))
 
 
 def side_stick(call, name, notes) -> Jet:
@@ -100,6 +103,7 @@ JETS = {
     "f16c": side_stick("VIPER", "F-16C",
                 (("GEAR DOWN", "300 KT MAX"), ("FINAL AOA", "11-13 DEG"), ("CORNER", "330-440 KT"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
     "f15c": centre_stick("EAGLE", "F-15C", "6100 KG", "27.5 DEG"),
+    "xf15": centre_stick("ALTAIR", "XF-15", "6100 KG", "35 DEG", (("CANARDS", "FREE"), ("NOZZLES", "20 DEG"), ("SEAT", "ARMED"))),
     "fa18c": centre_stick("HORNET", "F/A-18C", "4930 KG", "25 DEG"),
     "f22a": side_stick("RAPTOR", "F-22A",
                        (("GEAR", "3 GREEN"), ("FUEL, FULL", "8165 KG"), ("AOA LIMIT", "27.5 DEG"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),

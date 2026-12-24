@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_pull_bends_both_wings_up_past_their_rest_and_a_push_down() {
-        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
             let spec = jet(id);
             let mut st = level(&spec);
             let mut f = Flexing::new(1);

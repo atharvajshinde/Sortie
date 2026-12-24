@@ -45,6 +45,9 @@ const REQUIRED_EXTERNAL_EMPTIES: &[&str] = &[
     "countermeasure_dispenser",
 ];
 
+/// The jet that carries no weapons, so its model has no places for them (D-711).
+const UNARMED: &str = "xf15_";
+
 const REQUIRED_COCKPIT_NODES: &[&str] = &[
     "cockpit_root",
     "cockpit_tub",
@@ -189,13 +192,17 @@ pub fn validate_glb(
             Err(e) => errors.push(e.to_string()),
         }
     } else {
+        let unarmed = path
+            .file_name()
+            .is_some_and(|f| f.to_string_lossy().starts_with(UNARMED));
         for req in ["root", "fuselage"] {
             if !node_names.contains(req) {
                 errors.push(format!("missing required aircraft node `{req}`"));
             }
         }
         for &req in REQUIRED_EXTERNAL_EMPTIES {
-            if !node_names.contains(req) {
+            let for_weapons = matches!(req, "gun_muzzle_0" | "countermeasure_dispenser");
+            if !node_names.contains(req) && !(unarmed && for_weapons) {
                 errors.push(format!("missing required §6.2 empty `{req}`"));
             }
         }
@@ -205,7 +212,7 @@ pub fn validate_glb(
         {
             errors.push("missing `afterburner_plume*` empty".to_owned());
         }
-        if !node_names.iter().any(|n| n.starts_with("hardpoint_")) {
+        if !unarmed && !node_names.iter().any(|n| n.starts_with("hardpoint_")) {
             errors.push("missing `hardpoint_*` empties".to_owned());
         }
     }

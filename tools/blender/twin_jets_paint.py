@@ -94,7 +94,7 @@ def least_light(tx):
 def panels(j):
     """(view, classes, segments, half width in metres, rivets), as `panel_plan`."""
     cy, cz = j.cg[1], j.cg[2]
-    f15 = j.name == "f15c"
+    f15 = j.name in ("f15c", "xf15")
     Z = lambda v: v - cz  # noqa: E731
     Y = lambda v: v - cy  # noqa: E731
     if f15:
@@ -282,7 +282,7 @@ def paint(j, uniq, scale, size, preview, log, font, look=None):
     s = np.nonzero(tx.any("fus"))[0]
     line[s] = np.maximum(line[s], np.clip((0.004 + px[s] * 0.5 - np.abs(tx.p[s, 2] - j.radome)) / px[s], 0, 1))
     H += rivet * 0.0005 - line * 0.0016
-    skin = weather(j, tx, col, rough, metal, noise)
+    skin = getattr(look, "weather", weather)(j, tx, col, rough, metal, noise)
     hard = ~skin & (wear > 0.15)
     col *= (1 - hard * wear * step(0.52, 0.85, ak.value_noise(tx.p * 17.0, 41).astype(np.float32)) * 0.45)[:, None]
     hardware(j, tx, col, rough, metal, H, px, noise[1], noise[2])

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the exteriors and cockpits of the five jets in Blender 5 and bakes them into data/aircraft/.
+# Builds the exteriors and cockpits of the six jets in Blender 5 and bakes them into data/aircraft/.
 #
 # First download the five CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
 #   cargo build --release -p sortie-tools
@@ -13,10 +13,12 @@ script() { blender --background --python-exit-code 3 --python "tools/blender/$1"
 
 python3 tools/blender/fetch_assets.py
 
-for id in f16c f15c fa18c f22a f35a; do
+for id in f16c f15c fa18c f22a f35a xf15; do
   echo "=== $id ==="
   out="assets/prepared/$id"
   source="$RAW/$id/mgg8/source"
+  # The fictional XF-15 is a reworked F-15C and starts from the same download, unpacked before it.
+  [[ "$id" == xf15 ]] && source="$RAW/f15c/mgg8/source"
   mkdir -p "$out"
   if [[ "$id" == f16c ]]; then
     script cockpit_f16c.py --out-dir "$out" --tier both
@@ -35,6 +37,10 @@ for id in f16c f15c fa18c f22a f35a; do
   if [[ "$id" == f16c ]]; then
     script f16c_external.py --input "$source/general-dynamics-f-16-fighting-falcon.glb" \
       --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
+  elif [[ "$id" == xf15 ]]; then
+    # It paints its four liveries itself, because each is a whole scheme and not a coat over the first.
+    script altair_external.py --input "$source/unpacked.glb" \
+      --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out" --liveries "data/aircraft/$id/liveries"
   else
     # Blender cannot read the compression of these four downloads.
     exterior=twin_jets_external.py
@@ -53,5 +59,5 @@ for id in f16c f15c fa18c f22a f35a; do
   done
 
   # The liveries are painted over the finished pictures of the exterior.
-  python3 tools/blender/liveries.py --jet "$id"
+  [[ "$id" == xf15 ]] || python3 tools/blender/liveries.py --jet "$id"
 done

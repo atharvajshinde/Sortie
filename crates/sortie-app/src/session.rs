@@ -14,7 +14,7 @@ use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
     AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, PanelPower, RadarContact, RwrThreat,
-    SelectedWeapon, StoresReadout, ThreatLevel, WarningLamps,
+    SelectedWeapon, StoresReadout, TestReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
 use sortie_render::clouds::CloudWeather;
@@ -364,6 +364,10 @@ impl FlightSession {
 
     /// Leaves the mode of a weapon that this jet does not carry.
     fn drop_missing_mode(&mut self) {
+        if !self.armed() {
+            self.hud_mode = HudMode::Nav;
+            self.master_arm = false;
+        }
         let missing = match self.hud_mode {
             HudMode::Aim120 => !self.carries(StoreKind::Aim120c),
             HudMode::Bomb => !self.carries(StoreKind::Mk82),
@@ -372,6 +376,28 @@ impl FlightSession {
         if missing {
             self.hud_mode = HudMode::Nav;
         }
+    }
+
+    /// Whether the player's jet can carry weapons at all.
+    pub fn armed(&self) -> bool {
+        self.world.airframe.armed()
+    }
+
+    /// Canards and nozzles, for the screens of a jet that has them in the
+    /// place of radar and weapons.
+    fn test_readout(&self, st: &AircraftState) -> Option<TestReadout> {
+        if self.armed() {
+            return None;
+        }
+        let deg = |rad: f64| rad.to_degrees() as f32;
+        let (e, s) = (&st.engine, &st.fbw.surfaces);
+        let vectoring = self.world.airframe.spec.engine.vectoring.as_ref();
+        let nozzle = |split: f64| [deg(e.vector_rad + split), deg(e.vector_yaw_rad)];
+        Some(TestReadout {
+            canards_deg: s.canard_rad.map(deg),
+            nozzles_deg: [nozzle(-e.vector_split_rad), nozzle(e.vector_split_rad)],
+            nozzle_most_deg: vectoring.map_or(0.0, |v| v.max_deg as f32),
+        })
     }
 
     /// Whether the jet took off with this store.
@@ -895,7 +921,7 @@ impl FlightSession {
         };
         self.checklist = start == StartPlace::Parked;
         // Nobody arms a jet that stands among others.
-        self.master_arm = start != StartPlace::Parked;
+        self.master_arm = start != StartPlace::Parked && self.armed();
         self.auto_start_s = None;
         self.pointer_key = TapHold::default();
         self.cockpit.restart(&self.places());
@@ -1811,6 +1837,7 @@ impl FlightSession {
             show_help: self.show_help,
             mode: self.hud_mode,
             master_arm: self.master_arm,
+            armed: self.armed(),
             gun_rounds: player.gun.rounds_left,
             aim9_count: player.aim9_count,
             aim120_count: player.aim120_count,
@@ -1820,7 +1847,7 @@ impl FlightSession {
             steerpoint,
             guide,
             missile: missile_cue,
-            gun_cross_uv: (!self.camera.mode.is_cockpit())
+            gun_cross_uv: (self.armed() && !self.camera.mode.is_cockpit())
                 .then(|| {
                     let muzzle = DVec3::from_array(self.world.gun_spec.muzzle_body_m);
                     let far = p_state.att * (muzzle + DVec3::X * GUN_RANGE_M);
@@ -1910,9 +1937,10 @@ impl FlightSession {
             elapsed_s: self.world.sim_time_s as f32,
             power,
             booting: self.cockpit.booting(),
-            pages: self.cockpit.pages(self.hud_mode),
+            pages: self.cockpit.pages(self.hud_mode, self.armed()),
             lamp_test: self.cockpit.lamp_test(),
             systems: self.systems_readout(),
+            test: self.test_readout(&p_state),
         };
 
         let lit = power != PanelPower::Dark && self.inputs.switches.exterior_lights;
@@ -2273,6 +2301,10 @@ pub fn to_render_anim(
         afterburner_plume: a.afterburner_plume,
         tailhook_deploy: a.tailhook_deploy,
         nozzle_vector_rad: a.nozzle_vector_rad,
+        nozzle_yaw_rad: a.nozzle_yaw_rad,
+        nozzle_split_rad: a.nozzle_split_rad,
+        canard_l_rad: a.canard_l_rad,
+        canard_r_rad: a.canard_r_rad,
         bay_side_open: a.bay_side_open,
         bay_main_open: a.bay_main_open,
         landing_light: LandingLight::Landing,

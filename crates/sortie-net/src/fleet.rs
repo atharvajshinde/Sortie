@@ -6,12 +6,14 @@ use std::sync::Arc;
 use sortie_sim::SimError;
 use sortie_sim::airframe::Airframe;
 
-/// Folders under `data/aircraft`. The place in this list is what goes over
-/// the network, so a change needs a new protocol version.
-pub const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+/// The jets one may fly online: folders under `data/aircraft`. The place in
+/// this list is what goes over the network, so a change needs a new protocol
+/// version. It is shorter than [`sortie_sim::aircraft::JETS`], all the jets of
+/// the game: those marked `free_flight_only` are missing.
+pub const ONLINE_JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
 /// Their short names, in the same order.
 pub const JET_NAMES: [&str; 5] = ["F-16C", "F-15C", "F/A-18C", "F-22A", "F-35A"];
-/// Bits for a place in [`JETS`].
+/// Bits for a place in [`ONLINE_JETS`].
 pub(crate) const JET_BITS: u32 = 3;
 
 /// The loaded jets. There is always at least one.
@@ -22,10 +24,10 @@ pub struct Fleet {
 }
 
 impl Fleet {
-    /// Loads all of [`JETS`].
+    /// Loads all of [`ONLINE_JETS`].
     pub fn load(data: &Path) -> Result<Self, SimError> {
         let load = |id: &str| Airframe::load(&data.join("aircraft").join(id)).map(Arc::new);
-        let [first, more @ ..] = JETS;
+        let [first, more @ ..] = ONLINE_JETS;
         Ok(Self {
             first: load(first)?,
             more: more.into_iter().map(load).collect::<Result<_, _>>()?,
@@ -43,11 +45,18 @@ impl Fleet {
         more.and_then(|i| self.more.get(i)).unwrap_or(&self.first)
     }
 
-    /// The place of the jet with this name, or the first.
-    pub fn place_of(&self, id: &str) -> u8 {
-        (0..self.count())
-            .find(|i| self.get(*i).spec.id == id)
-            .unwrap_or(0)
+    /// Whether a pilot may have the jet at this place with this loadout.
+    pub(crate) fn allows(&self, jet: u8, loadout: u8) -> bool {
+        let kind = self.get(jet);
+        jet < self.count() && !kind.spec.free_flight_only && kind.has_loadout(loadout)
+    }
+
+    /// The place of the jet with this name, if one may fly it online.
+    pub fn place_of(&self, id: &str) -> Option<u8> {
+        (0..self.count()).find(|i| {
+            let spec = &self.get(*i).spec;
+            spec.id == id && !spec.free_flight_only
+        })
     }
 }
 
@@ -63,8 +72,34 @@ impl<A: Into<Arc<Airframe>>> From<A> for Fleet {
 /// The files that decide how the jets fly.
 pub(crate) fn files(data: &Path) -> impl Iterator<Item = PathBuf> {
     let aircraft = data.join("aircraft");
-    JETS.into_iter().flat_map(move |id| {
+    ONLINE_JETS.into_iter().flat_map(move |id| {
         let dir = aircraft.join(id);
         [dir.join("aircraft.ron"), dir.join("stores.ron")]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sortie_sim::aircraft::JETS;
+
+    #[test]
+    fn every_jet_is_online_but_those_for_free_flight() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let load = |id: &str| Airframe::load(&data.join("aircraft").join(id)).expect("jet");
+        let allowed: Vec<&str> = JETS
+            .into_iter()
+            .filter(|id| !load(id).spec.free_flight_only)
+            .collect();
+        assert_eq!(allowed, ONLINE_JETS);
+        assert_eq!(ONLINE_JETS.len(), JET_NAMES.len());
+        let fleet = Fleet::load(&data).expect("fleet");
+        assert_eq!(fleet.place_of("f22a"), Some(3));
+        assert_eq!(fleet.place_of("xf15"), None);
+        // Not even by a server that was given the jet itself.
+        let only = Fleet::from(load("xf15"));
+        assert_eq!(only.place_of("xf15"), None);
+        assert!(!only.allows(0, 0));
+        assert!(!files(&data).any(|f| f.starts_with(data.join("aircraft/xf15"))));
+    }
 }

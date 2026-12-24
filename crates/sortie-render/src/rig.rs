@@ -99,6 +99,10 @@ enum Motion {
     /// Door of a side or a main weapon bay.
     BaySide,
     BayMain,
+    CanardL,
+    CanardR,
+    /// Round nozzle that swings every way, to port (`1.0`) or starboard.
+    RoundNozzle(f32),
     /// Upper (`1.0`) or lower (`-1.0`) flap of a square nozzle.
     NozzleFlap(f32),
     /// First and second missile to leave the rails.
@@ -220,6 +224,10 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
         "lef_R" => return Motion::LefR,
         "stabilator_L" => return Motion::StabilatorL,
         "stabilator_R" => return Motion::StabilatorR,
+        "canard_L" => return Motion::CanardL,
+        "canard_R" => return Motion::CanardR,
+        "nozzle_L" => return Motion::RoundNozzle(1.0),
+        "nozzle_R" => return Motion::RoundNozzle(-1.0),
         "flap_L" | "flap_R" => return Motion::Flap,
         "rudder" | "rudder_L" | "rudder_R" => return Motion::Rudder,
         "airbrake" => return Motion::AirbrakeTop,
@@ -542,6 +550,9 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
         Motion::LefR => turned(a.lef_r_rad),
         Motion::StabilatorL => turned(-a.stabilator_l_rad),
         Motion::StabilatorR => turned(-a.stabilator_r_rad),
+        Motion::CanardL => turned(-a.canard_l_rad),
+        Motion::CanardR => turned(-a.canard_r_rad),
+        Motion::RoundNozzle(side) => Mat4::from_rotation_translation(r * a.nozzle_turn(side), t),
         // The rudder's hinge points up.
         Motion::Rudder => turned(-a.rudder_rad),
         // The quoted opening is the angle between the two petals.

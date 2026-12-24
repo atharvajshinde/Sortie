@@ -10,7 +10,9 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-use crate::avionics::{AvionicsState, DisplayPage, PanelPower, SelectedWeapon, ThreatLevel};
+use crate::avionics::{
+    AvionicsState, DisplayPage, PanelPower, SelectedWeapon, TestReadout, ThreatLevel,
+};
 use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
 use crate::stroke_font;
@@ -133,14 +135,19 @@ fn paint(
         return true;
     }
     c.clear(SCREEN);
+    c.test_jet = a.test.is_some();
     if let Some(done) = a.booting {
         boot_page(c, surface, done);
         return true;
     }
     match surface {
         0 | 1 => match a.pages[surface] {
+            DisplayPage::Radar if a.test.is_some() => no_radar_page(c),
             DisplayPage::Radar => radar_page(c, h, a),
-            DisplayPage::Stores => stores_page(c, a),
+            DisplayPage::Stores => match &a.test {
+                Some(t) => test_page(c, t),
+                None => stores_page(c, a),
+            },
             DisplayPage::Engine => engine_page(c, h, a),
             DisplayPage::Systems => systems_page(c, a),
         },
@@ -163,6 +170,12 @@ const PAGE_BUTTONS: [(&str, Option<DisplayPage>); 5] = [
 /// Labels beside the display buttons, top and bottom rows.
 fn button_labels(c: &mut Canvas, top: [&str; 5], page: DisplayPage) {
     for (i, (t, (name, opens))) in top.iter().zip(PAGE_BUTTONS).enumerate() {
+        // The jet with test gear in their place.
+        let name = match opens {
+            Some(DisplayPage::Radar) if c.test_jet => "",
+            Some(DisplayPage::Stores) if c.test_jet => "TVC",
+            _ => name,
+        };
         let x = 40.0 + 44.0 * i as f32;
         c.text_mid(x, 12.0, 9.0, GREEN, t);
         c.text_mid(x, 244.0, 9.0, GREEN, name);
@@ -253,6 +266,54 @@ fn radar_scale_nm(a: &AvionicsState) -> f32 {
         .into_iter()
         .find(|s| far <= *s)
         .unwrap_or(160.0)
+}
+
+/// In the place of the radar on a jet that has none.
+fn no_radar_page(c: &mut Canvas) {
+    button_labels(c, ["", "", "", "", ""], DisplayPage::Radar);
+    c.text_mid(128.0, 120.0, 13.0, GREEN, "NO RADAR");
+    c.text_mid(128.0, 144.0, 10.0, DIM, "TEST AIRCRAFT");
+}
+
+/// Whole degrees for a screen, where a small negative angle reads 0 and not -0.
+fn whole(deg: f32) -> f32 {
+    deg.round() + 0.0
+}
+
+/// Canards and nozzles as they stand, seen from behind.
+fn test_page(c: &mut Canvas, t: &TestReadout) {
+    button_labels(c, ["", "", "TVC", "", ""], DisplayPage::Stores);
+    c.text_mid(128.0, 36.0, 10.0, GREEN, "CANARDS");
+    for (side, deg) in [-1.0, 1.0].into_iter().zip(t.canards_deg) {
+        let x = 128.0 + side * 66.0;
+        // Side view: the leading edge is to the left.
+        let (s, k) = deg.to_radians().sin_cos();
+        c.line(x - 30.0, 64.0, x + 30.0, 64.0, 1.2, DIM);
+        c.line(
+            x - 26.0 * k,
+            64.0 - 26.0 * s,
+            x + 26.0 * k,
+            64.0 + 26.0 * s,
+            3.0,
+            GREEN,
+        );
+        c.text_mid(x, 100.0, 11.0, GREEN, &format!("{:+.0}", whole(deg)));
+    }
+    c.text_mid(128.0, 122.0, 10.0, GREEN, "NOZZLES");
+    let most = t.nozzle_most_deg.max(1.0);
+    for (side, [up, right]) in [-1.0, 1.0].into_iter().zip(t.nozzles_deg) {
+        let (x, y) = (128.0 + side * 52.0, 166.0);
+        c.circle(x, y, 34.0, 1.2, DIM);
+        c.line(x - 34.0, y, x + 34.0, y, 1.0, DIM);
+        c.line(x, y - 34.0, x, y + 34.0, 1.0, DIM);
+        // The jet leaves towards the dot: up to lift the nose, and to the side
+        // to which the nose turns.
+        let (dx, dy) = (34.0 * right / most, -34.0 * up / most);
+        c.line(x, y, x + dx, y + dy, 2.0, GREEN);
+        c.circle(x + dx, y + dy, 5.0, 2.4, WHITE);
+        let text = format!("{:+.0} {:+.0}", whole(up), whole(right));
+        c.text_mid(x, 218.0, 11.0, GREEN, &text);
+    }
 }
 
 /// Fire-control radar: azimuth across (+-60 degrees), range upwards.
@@ -556,10 +617,17 @@ fn ded_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
             h.climb_mps * FT_PER_M * 60.0
         ),
         format!("FUEL {:5.0} LB", h.fuel_kg * LB_PER_KG),
-        format!(
-            "CH {:02}  FL {:02}  GUN {:3}",
-            s.chaff, s.flares, s.gun_rounds
-        ),
+        match &a.test {
+            Some(t) => format!(
+                "CANARD {:+03.0}  NOZZLE {:+03.0}",
+                whole(0.5 * (t.canards_deg[0] + t.canards_deg[1])),
+                whole(0.5 * (t.nozzles_deg[0][0] + t.nozzles_deg[1][0])),
+            ),
+            None => format!(
+                "CH {:02}  FL {:02}  GUN {:3}",
+                s.chaff, s.flares, s.gun_rounds
+            ),
+        },
     ];
     for (i, l) in lines.iter().enumerate() {
         c.text(10.0, 22.0 + 20.0 * i as f32, 11.5, GREEN, l);
@@ -786,6 +854,8 @@ struct Canvas {
     buf: Vec<u8>,
     w: u32,
     h: u32,
+    /// The jet has test gear instead of radar and weapons.
+    test_jet: bool,
 }
 
 impl Canvas {
@@ -794,6 +864,7 @@ impl Canvas {
             buf: vec![255; (w * h * 4) as usize],
             w,
             h,
+            test_jet: false,
         }
     }
 
@@ -1007,6 +1078,33 @@ pub(crate) mod tests {
         assert_ne!(empty.buf, stores.buf);
         assert_eq!(px(&stores, 52, 120), WHITE, "left wingtip missile");
         assert_ne!(px(&stores, 72, 120), WHITE, "empty station");
+    }
+
+    #[test]
+    fn a_test_jet_shows_its_nozzles_where_others_show_weapons() {
+        let h = blank_hud();
+        let mut a = AvionicsState {
+            pages: [DisplayPage::Radar, DisplayPage::Stores],
+            ..AvionicsState::default()
+        };
+        let (radar, stores) = (painted(0, &h, &a), painted(1, &h, &a));
+        a.test = Some(TestReadout {
+            nozzle_most_deg: 20.0,
+            ..TestReadout::default()
+        });
+        assert_ne!(painted(0, &h, &a).buf, radar.buf);
+        let straight = painted(1, &h, &a);
+        assert_ne!(straight.buf, stores.buf);
+        // Right nozzle fully up, left fully to the right.
+        a.test = Some(TestReadout {
+            nozzles_deg: [[0.0, 20.0], [20.0, 0.0]],
+            nozzle_most_deg: 20.0,
+            ..TestReadout::default()
+        });
+        let turned = painted(1, &h, &a);
+        assert_eq!(px(&turned, 105, 166), WHITE);
+        assert_eq!(px(&turned, 180, 127), WHITE);
+        assert_ne!(px(&straight, 105, 166), WHITE);
     }
 
     #[test]

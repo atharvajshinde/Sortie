@@ -1091,3 +1091,43 @@ the PC. Commit 4e9b4af. Times in ms: a whole frame, its 99th percentile, and the
 - Potato, cockpit on the stand, all five jets: 93 to 107 draws (limit 150) and 133,170 to 141,863 triangles (limit 150,000). The
   people add at most 3 draws to any view of `base_views.py` against the table above.
 - **Over the plan:** Medium on the stand draws 519,299 (F-16C) and 519,807 triangles (F-15C); the plan says 500,000. It takes 6.2 ms.
+
+## XF-15 Altair, the fictional jet (2026-12-24)
+
+| Exterior, triangles | LOD0 | LOD1 | LOD2 | LOD3 |
+|---|---|---|---|---|
+| High | 100,482 | 7,710 | 2,000 | 340 |
+| Potato | 20,901 | 7,710 | 2,000 | 340 |
+
+Cockpit: 55,020 triangles on High and 22,535 on Potato. Textures of the exterior on High: 48 MB. `data/aircraft/xf15` is 57 MB.
+
+`--bench`, 1280x720, Intel Iris Xe, 150 frames, one run each, **while other work ran on the same PC**, so times are rough. From the
+stand with line and crew, looking ahead (Potato limits: 150 draws, 150,000 triangles):
+
+| Jet | Tier | Draws | Triangles | GPU |
+|---|---|---|---|---|
+| XF-15 | Potato | 103 | 140,099 | 3.9 ms |
+| F-15C | Potato | 107 | 141,635 | 3.9 ms |
+| XF-15 | High | 256 | 655,784 | 10.1 ms |
+| F-15C | High | 261 | 596,300 | 13.5 ms |
+
+In the air from behind on Potato: 53 draws, 125,894 triangles.
+
+Flown by the tests with half fuel, beside the jets it borrows from:
+
+| | XF-15 | F-15C | F-22A |
+|---|---|---|---|
+| Thrust to weight | 1.81 | 1.31 | 1.32 |
+| Top speed at sea level | 469 m/s, Mach 1.38 | 405 m/s, Mach 1.19 | 400 m/s, Mach 1.18 |
+| Top speed at 12 km | 747 m/s, Mach 2.53 | 737 m/s, Mach 2.50 | 597 m/s, Mach 2.02 |
+| Best Mach number | 2.69 at 15 km | 2.50 at 11 km | 2.03 at 11 km |
+| Climb rate at sea level | 422 m/s | 255 m/s | 305 m/s |
+| 150 m/s to Mach 1.1 at 6 km | 20.8 s | 35.7 s | 31.9 s |
+| Stall | 57.4 m/s | 57.5 m/s | 59.4 m/s |
+| Take-off roll | 228 m | 287 m | 306 m |
+| Landing roll | 623 m | 610 m | 601 m |
+| Sustained turn, Mach 0.85, sea level | 17.4 degrees/s | 17.5 degrees/s | 17.5 degrees/s |
+| Roll rate at 250 m/s | 227 degrees/s | 170 degrees/s | 173 degrees/s |
+| Pitch, roll, yaw in 1.5 s at 90 m/s | 36, 174, 25 degrees | 27, 105, 15 degrees | 23, 99, 15 degrees |
+
+Without afterburner it holds Mach 1.78 at 12 km. Rolling when slow is only a little better than in the F-16C (171 degrees).

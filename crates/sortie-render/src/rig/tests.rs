@@ -18,8 +18,9 @@ fn jet_of(id: &str) -> (ModelAsset, Rig) {
 
 /// The jets with twin fins, and how far their wheels hang below the centre of
 /// gravity.
-const TWINS: [(&str, f32); 4] = [
+const TWINS: [(&str, f32); 5] = [
     ("f15c", 2.30),
+    ("xf15", 2.30),
     ("fa18c", 2.05),
     ("f22a", 2.05),
     ("f35a", 1.95),
@@ -593,4 +594,54 @@ fn raptor_nozzles_turn_with_the_thrust() {
             "{flaps:?} {lifts:?}"
         );
     }
+}
+
+#[test]
+fn the_altairs_canards_and_nozzles_move_the_way_the_simulation_means() {
+    let (model, rig) = jet_of("xf15");
+    let rest = AircraftAnim::default();
+    // The same points before and after: once a round nozzle has turned, other
+    // points of its rim are the aftmost.
+    let moved = |a: &AircraftAnim, name: &str| {
+        let (from, to) = (
+            points(&model, &rig, &rest, name),
+            points(&model, &rig, a, name),
+        );
+        let lo = from.iter().map(|q| q.z).fold(f32::INFINITY, f32::min);
+        let hi = from.iter().map(|q| q.z).fold(f32::NEG_INFINITY, f32::max);
+        let aft: Vec<Vec3> = (from.iter().zip(&to))
+            .filter(|(q, _)| q.z < lo + 0.1 * (hi - lo))
+            .map(|(q, r)| *r - *q)
+            .collect();
+        aft.iter().sum::<Vec3>() / aft.len() as f32
+    };
+    let up = AircraftAnim {
+        canard_l_rad: 0.2,
+        canard_r_rad: 0.2,
+        nozzle_vector_rad: 0.2,
+        ..rest
+    };
+    // Leading edge up is trailing edge down.
+    for name in ["canard_L", "canard_R"] {
+        assert!(moved(&up, name).y < -0.1, "{name}");
+    }
+    for name in ["nozzle_L", "nozzle_R"] {
+        assert!(moved(&up, name).y > 0.15, "{name}");
+    }
+    let right = AircraftAnim {
+        nozzle_yaw_rad: 0.2,
+        ..rest
+    };
+    for name in ["nozzle_L", "nozzle_R"] {
+        assert!(
+            moved(&right, name).x < -0.15,
+            "{name}: exhaust to starboard"
+        );
+    }
+    let apart = AircraftAnim {
+        nozzle_split_rad: 0.2,
+        ..rest
+    };
+    assert!(moved(&apart, "nozzle_R").y > 0.15);
+    assert!(moved(&apart, "nozzle_L").y < -0.15);
 }

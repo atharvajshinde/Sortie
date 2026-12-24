@@ -151,8 +151,15 @@ pub struct AircraftAnim {
     pub nozzle_open: f32,
     pub afterburner_plume: f32,
     pub tailhook_deploy: f32,
-    /// Turn of square nozzles, `+` tips the exhaust up.
+    /// Turn of nozzles that swing, `+` tips the exhaust up.
     pub nozzle_vector_rad: f32,
+    /// Sideways turn of round nozzles, `+` swings the exhaust to starboard.
+    pub nozzle_yaw_rad: f32,
+    /// How much farther up the starboard nozzle tips, and the port one less.
+    pub nozzle_split_rad: f32,
+    /// All-moving canards, `+` leading edge up.
+    pub canard_l_rad: f32,
+    pub canard_r_rad: f32,
     /// Doors of the side and the main weapon bays, 0 to 1.
     pub bay_side_open: f32,
     pub bay_main_open: f32,
@@ -174,6 +181,15 @@ pub struct AircraftAnim {
     pub head_pitch_rad: f32,
     /// Bending of wings, tailplanes and fins.
     pub flex: AirframeFlex,
+}
+
+impl AircraftAnim {
+    /// Turn of a round nozzle about its pivot; `side` is `1.0` to port and
+    /// `-1.0` to starboard.
+    pub(crate) fn nozzle_turn(&self, side: f32) -> Quat {
+        let up = self.nozzle_vector_rad - side * self.nozzle_split_rad;
+        Quat::from_rotation_y(self.nozzle_yaw_rad) * Quat::from_rotation_x(up)
+    }
 }
 
 /// One external aircraft placed in camera-relative render space.
@@ -316,6 +332,8 @@ pub struct AircraftGpu {
     afterburner_anchors: Vec<Vec3>,
     /// Half the width and height of square nozzles, metres.
     flat_nozzle_m: Option<Vec2>,
+    /// Pivots of round nozzles that swing every way, port first.
+    nozzle_pivots: Option<[Vec3; 2]>,
     /// Lamps read from the model's empties.
     pub(crate) lights: JetLights,
     /// Which parts bend under load; models without hinges do not.
@@ -427,6 +445,15 @@ impl AircraftGpu {
                 .truncate()
         });
 
+        let model = &bundle.lods[0];
+        let pivot = |name: &str| {
+            let n = model.find_node(name)?;
+            Some(model.rest_world_matrix(n).w_axis.truncate())
+        };
+        let nozzle_pivots = pivot("nozzle_L")
+            .zip(pivot("nozzle_R"))
+            .map(|(l, r)| [l, r]);
+
         Ok(Self {
             id: bundle.id.clone(),
             tier,
@@ -438,9 +465,22 @@ impl AircraftGpu {
             stores: None,
             afterburner_anchors,
             flat_nozzle_m,
+            nozzle_pivots,
             lights: JetLights::from_model(&bundle.lods[0]),
             flex,
         })
+    }
+
+    /// Direction and start of the flame whose nozzle rests at `anchor`.
+    fn flame_at(&self, anim: &AircraftAnim, anchor: Vec3) -> (Quat, Vec3) {
+        match self.nozzle_pivots {
+            Some([l, r]) => {
+                let (pivot, side) = if anchor.x > 0.0 { (l, 1.0) } else { (r, -1.0) };
+                let turn = anim.nozzle_turn(side);
+                (turn, pivot + turn * (anchor - pivot))
+            }
+            None => (Quat::from_rotation_x(anim.nozzle_vector_rad), anchor),
+        }
     }
 
     /// The added paints, which `AircraftInstance::livery` counts from 1.
@@ -912,6 +952,7 @@ struct PbrProgram {
     u_has_orm_tex: Uniform,
     u_metallic_factor: Uniform,
     u_roughness_factor: Uniform,
+    u_livery: Uniform,
     u_env_strength: Uniform,
     u_two_sided: Uniform,
     u_emissive_mode: Uniform,
@@ -975,6 +1016,7 @@ impl PbrProgram {
             u_has_orm_tex: program.uniform("u_has_orm_tex"),
             u_metallic_factor: program.uniform("u_metallic_factor"),
             u_roughness_factor: program.uniform("u_roughness_factor"),
+            u_livery: program.uniform("u_livery"),
             u_env_strength: program.uniform("u_env_strength"),
             u_two_sided: program.uniform("u_two_sided"),
             u_emissive_mode: program.uniform("u_emissive_mode"),
@@ -1494,9 +1536,9 @@ impl AircraftPass {
                 .flat_nozzle_m
                 .map_or(Vec2::splat(radius_m), |half| half * FLAT_FLAME)
                 .extend(length_m);
-            let tip = Quat::from_rotation_x(inst.anim.nozzle_vector_rad);
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
             for &anchor in &aircraft.afterburner_anchors {
+                let (tip, anchor) = aircraft.flame_at(&inst.anim, anchor);
                 let model = inst_mat * Mat4::from_scale_rotation_translation(scale_m, tip, anchor);
                 let eye = model.inverse().transform_point3(Vec3::ZERO);
                 // A margin for the near plane.
@@ -1738,6 +1780,8 @@ fn draw_with_material(
             &pbr.u_roughness_factor,
             mat.map_or(0.55, |m| m.roughness_factor) * livery.map_or(1.0, |l| l.roughness),
         );
+        pbr.program
+            .set_f32(&pbr.u_livery, if livery.is_some() { 1.0 } else { 0.0 });
         pbr.program
             .set_f32(&pbr.u_two_sided, if double_sided { 1.0 } else { 0.0 });
     }

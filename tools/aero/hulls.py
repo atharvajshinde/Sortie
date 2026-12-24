@@ -24,6 +24,7 @@ JETS = {
     "fa18c": (1.5, 0.75),
     "f22a": (2.1, 0.85),
     "f35a": (1.9, 0.8),
+    "xf15": (1.9, 0.95),
 }
 BODY_SLICES, WING_STRIPS, FIN_STEPS = 7, 5, 2
 SKIP = ("gear", "airbrake", "tailhook", "bay_")

@@ -16,6 +16,8 @@ use crate::cockpit::{Places, Push, Role, Task, next_light};
 const AUTO_STEP_S: f64 = 0.8;
 /// Seconds a short note stays beside the view.
 pub(super) const NOTE_S: f64 = 2.0;
+/// The answer to every weapon key on a jet without weapons.
+const UNARMED: &str = "THIS JET IS UNARMED";
 
 /// Keys that turn something on and off, and the control that does the same.
 const TOGGLES: [(ButtonAction, Role); 6] = [
@@ -55,6 +57,7 @@ impl FlightSession {
                 self.carries(StoreKind::Mk82),
             ],
             flare: false,
+            armed: self.armed(),
             online: self.online,
         }
     }
@@ -84,6 +87,8 @@ impl FlightSession {
             }
             if p.online && role.is_system() {
                 self.note = Some(("NOT AVAILABLE ONLINE", NOTE_S));
+            } else if !p.armed && role.is_weapon() {
+                self.note = Some((UNARMED, NOTE_S));
             } else if let Some(on) = role.is_on(&p) {
                 role.switch(&mut p, !on);
                 self.cockpit.key_moved(role);
@@ -93,9 +98,20 @@ impl FlightSession {
             p.switches.landing_light = next_light(p.switches.landing_light, true);
             self.cockpit.key_moved(Role::LandingLight);
         }
-        if pressed(ButtonAction::CycleWeapon) {
+        if pressed(ButtonAction::CycleWeapon) && p.armed {
             p.step_weapon(true);
             self.cockpit.key_moved(Role::Weapon);
+        }
+        let weapon_keys = [
+            ButtonAction::CycleWeapon,
+            ButtonAction::FireGun,
+            ButtonAction::FireMissile,
+            ButtonAction::DeployFlare,
+        ];
+        if !p.armed && weapon_keys.into_iter().any(pressed) {
+            self.note = Some((UNARMED, NOTE_S));
+        } else if !p.armed && pressed(ButtonAction::CycleTarget) {
+            self.note = Some(("THIS JET HAS NO RADAR", NOTE_S));
         }
         self.put(&p);
         if pressed(ButtonAction::ToggleAirbrake) {
@@ -303,7 +319,9 @@ mod tests {
 
     use super::super::tests::mission_in;
     use super::*;
+    use crate::cameras::CameraMode;
     use crate::cockpit::tests::{click_role, real_cockpit};
+    use crate::start_place::StartPlace;
 
     const FRAME_S: f64 = 1.0 / 60.0;
 
@@ -466,6 +484,54 @@ mod tests {
     }
 
     #[test]
+    fn a_jet_without_weapons_has_none_to_select_arm_or_fire() {
+        let (terrain, mut armed) = mission_in("f16c", "02_cold_start");
+        armed.start_free_flight(StartPlace::Air, &terrain);
+        assert!(armed.master_arm && armed.armed());
+
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dir = data.join("aircraft/xf15");
+        let spec = sortie_sim::aircraft::AircraftSpec::load(&dir.join("aircraft.ron"));
+        let stores = sortie_sim::stores::StoresSpec::load(&dir.join("stores.ron"));
+        let mut s = FlightSession::new(
+            spec.expect("spec"),
+            stores.expect("stores"),
+            0,
+            &terrain,
+            glam::Vec3::ZERO,
+            StartPlace::Air,
+            CameraMode::Cockpit,
+        );
+        s.start_free_flight(StartPlace::Air, &terrain);
+        assert!(!s.armed() && !s.master_arm);
+        for key in [
+            ButtonAction::CycleWeapon,
+            ButtonAction::ToggleMasterArm,
+            ButtonAction::FireGun,
+            ButtonAction::FireMissile,
+            ButtonAction::DeployFlare,
+        ] {
+            s.note = None;
+            press(&mut s, key);
+            assert_eq!(s.note.map(|n| n.0), Some(UNARMED), "{key:?}");
+            assert!(!s.master_arm, "{key:?}");
+            assert_eq!(s.hud_mode, sortie_render::hud::HudMode::Nav, "{key:?}");
+        }
+        (s.pending_fire_gun, s.pending_deploy_flare) = (true, true);
+        s.pending_fire_missile = true;
+        for _ in 0..60 {
+            s.step_sim(&terrain, FRAME_S, None);
+            assert!(!s.frame_events.player_flare_deployed);
+        }
+        let jet = s.world.player();
+        assert!(jet.is_alive());
+        assert_eq!((jet.gun.rounds_left, jet.flares_left), (0, 0));
+        assert_eq!((jet.aim9_count, jet.aim120_count), (0, 0));
+        s.cycle_target(&terrain);
+        assert_eq!(s.locked_target_id, None);
+    }
+
+    #[test]
     fn a_dead_jet_neither_shoots_nor_sees() {
         let (terrain, mut s) = mission_in("f16c", "02_cold_start");
         let rounds = s.world.player().gun.rounds_left;
@@ -517,7 +583,7 @@ mod tests {
     #[test]
     fn the_pointer_is_free_until_the_jet_is_ready() {
         let (_, mut s) = mission_in("f16c", "02_cold_start");
-        s.camera.set_mode(crate::cameras::CameraMode::Cockpit);
+        s.camera.set_mode(CameraMode::Cockpit);
         assert!(s.pointer_free());
         let mut keys = no_keys();
         keys.pressed[ButtonAction::Pointer.index()] = true;
@@ -532,7 +598,7 @@ mod tests {
         assert!(!s.pointer_free());
         s.step_pointer(&keys, FRAME_S);
         assert!(s.pointer_free(), "and frees it in flight");
-        s.camera.set_mode(crate::cameras::CameraMode::Chase);
+        s.camera.set_mode(CameraMode::Chase);
         assert!(!s.pointer_free());
     }
 }

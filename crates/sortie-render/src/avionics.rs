@@ -136,6 +136,19 @@ pub enum PanelPower {
     Full,
 }
 
+/// What the screens of a jet show that has test gear in the place of radar and
+/// weapons.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TestReadout {
+    /// Left and right canard, degrees, leading edge up.
+    pub canards_deg: [f32; 2],
+    /// Left and right nozzle: thrust up or down (positive lifts the nose) and
+    /// sideways (positive turns it right), degrees.
+    pub nozzles_deg: [[f32; 2]; 2],
+    /// Farthest that a nozzle turns, degrees.
+    pub nozzle_most_deg: f32,
+}
+
 /// Page of one of the two large screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DisplayPage {
@@ -201,6 +214,9 @@ pub struct AvionicsState {
     pub lamp_test: bool,
     /// Battery, hydraulics, starter and brakes.
     pub systems: SystemsReadout,
+    /// Set on a jet without radar and weapons: canards and nozzles take the
+    /// page of the weapons.
+    pub test: Option<TestReadout>,
 }
 
 /// Share of the start-up test after which the HUD comes on.

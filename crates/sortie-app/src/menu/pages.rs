@@ -426,7 +426,11 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
             .find(|m| m.id == *map)
             .map(|m| format!("Free flight, {}", m.name)),
     });
-    if let Some(title) = last {
+    let barred =
+        d.spec.free_flight_only && matches!(d.settings.last_flight, Some(LastFlight::Mission(_)));
+    if let Some(title) = last
+        && !barred
+    {
         rows.push(primary(
             &format!("Fly again: {title}"),
             Act::Do(Command::FlyAgain),
@@ -462,6 +466,17 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
         link("Quit", Page::Quit, "Close Sortie."),
     ]);
     rows
+}
+
+/// What stands in the place of the start of a mission or an online game while
+/// the chosen jet is for free flight only.
+fn free_flight_only(d: &MenuData<'_>) -> Option<Row> {
+    d.spec.free_flight_only.then(|| {
+        text(format!(
+            "The {} is for free flight only. Choose another jet in the Hangar for this.",
+            d.spec.name
+        ))
+    })
 }
 
 fn fly(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
@@ -552,15 +567,22 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     if !d.online.message.is_empty() {
         rows.push(text(d.online.message.clone()));
     }
+    rows.push(entry(
+        menu,
+        "Your name",
+        &s.name,
+        TextField::Name,
+        "What the other players see. Up to 10 letters.",
+    ));
+    rows.push(jet_choice(d, "The jet you join with."));
+    if d.spec.free_flight_only {
+        rows.push(text(format!(
+            "The {} is for free flight only and cannot join or host a game. Choose another jet above.",
+            d.spec.name
+        )));
+        return rows;
+    }
     rows.extend([
-        entry(
-            menu,
-            "Your name",
-            &s.name,
-            TextField::Name,
-            "What the other players see. Up to 10 letters.",
-        ),
-        jet_choice(d, "The jet you join with."),
         loadout_choice(
             d,
             "The weapons you carry online. Same choice as in the Hangar.",
@@ -864,11 +886,13 @@ fn campaign(d: &MenuData<'_>) -> Vec<Row> {
                 rows.push(text(c.intro.clone()));
             }
             rows.push(text(flight.story.clone()));
-            rows.push(primary(
-                &format!("Fly: {}", d.missions[i].desc.title),
-                Act::Do(Command::FlyCampaign),
-                "",
-            ));
+            rows.push(free_flight_only(d).unwrap_or_else(|| {
+                primary(
+                    &format!("Fly: {}", d.missions[i].desc.title),
+                    Act::Do(Command::FlyCampaign),
+                    "",
+                )
+            }));
             rows.push(link(
                 "Briefing",
                 Page::CampaignBriefing,
@@ -921,7 +945,7 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
     let desc = &m.desc;
     let mut rows = vec![
         text(desc.briefing.clone()),
-        fly,
+        free_flight_only(d).unwrap_or(fly),
         heading("Route"),
         fact(
             "Start",
@@ -1008,6 +1032,16 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let u = d.settings.units;
     let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
     let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
+    let fuel = fact(
+        "Fuel",
+        format!("{}, {:.0}%", u.mass(fuel), START_FUEL_FRACTION * 100.0),
+    );
+    if d.stores.unarmed {
+        return vec![
+            fact("Weapons", "None: no gun, no missiles, no flares"),
+            fuel,
+        ];
+    }
     let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
     let mut rows = vec![
         fact("Gun", format!("20 mm, {} rounds", gun.capacity_rounds)),
@@ -1024,13 +1058,7 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     if bombs > 0 {
         rows.push(fact("Bombs", format!("{bombs} × Mk 82")));
     }
-    rows.extend([
-        fact("Flares", format!("{}", START_FLARES)),
-        fact(
-            "Fuel",
-            format!("{}, {:.0}%", u.mass(fuel), START_FUEL_FRACTION * 100.0),
-        ),
-    ]);
+    rows.extend([fact("Flares", format!("{}", START_FLARES)), fuel]);
     rows
 }
 
@@ -1076,7 +1104,14 @@ fn hangar(d: &MenuData<'_>) -> Vec<Row> {
     if d.flight.is_none() {
         rows.insert(
             0,
-            jet_choice(d, "The jet you fly, and your wingmen with you."),
+            jet_choice(
+                d,
+                if d.spec.free_flight_only {
+                    "A fictional jet, never built. For free flight only, without weapons."
+                } else {
+                    "The jet you fly, and your wingmen with you."
+                },
+            ),
         );
         rows.insert(
             1,
@@ -1100,8 +1135,15 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
     let u = d.settings.units;
     let s = d.spec;
     let kn = |n: f64| format!("{:.0} kN", n / 1000.0);
+    let about = if s.free_flight_only {
+        "A fictional experimental F-15: no such jet was ever built. It has canards, two \
+         stronger engines and nozzles that swivel every way, and nothing to fire. For free \
+         flight only."
+    } else {
+        "Computers fly the control surfaces; the stick only asks for a turn."
+    };
     vec![
-        text("Computers fly the control surfaces; the stick only asks for a turn."),
+        text(about),
         heading("Size"),
         fact(
             "Length, as modelled",
@@ -1122,6 +1164,14 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
 }
 
 fn loadout(d: &MenuData<'_>) -> Vec<Row> {
+    if d.stores.unarmed {
+        let mut rows = vec![
+            text("This jet has no gun and nothing to hang weapons on."),
+            heading("Aboard at start"),
+        ];
+        rows.extend(load_rows(d, &d.settings.loadout));
+        return rows;
+    }
     let mut rows = vec![choice(
         "Stores",
         sentence_case(&d.settings.loadout),

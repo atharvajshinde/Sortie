@@ -20,10 +20,13 @@ pub mod aim;
 pub mod aircraft;
 pub mod airfield;
 pub mod airframe;
+#[cfg(test)]
+mod altair_test;
 pub mod animation;
 pub mod atmosphere;
 pub mod bays;
 pub mod bombs;
+pub mod canard;
 pub mod circuit;
 pub mod clouds;
 pub mod combat;
@@ -49,6 +52,8 @@ pub mod table;
 pub mod taxi_driver;
 #[cfg(test)]
 mod taxi_test;
+#[cfg(test)]
+mod unchanged_test;
 pub mod wind;
 
 use std::path::PathBuf;

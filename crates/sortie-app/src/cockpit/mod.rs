@@ -366,7 +366,7 @@ impl Cockpit {
         match PAGE_ROW[k].1 {
             Some(page) => self.pages[side] = Some(page),
             None => {
-                let [left, right] = self.pages(places.weapon);
+                let [left, right] = self.pages(places.weapon, places.armed);
                 self.pages = [Some(right), Some(left)];
             }
         }
@@ -374,6 +374,9 @@ impl Cockpit {
 
     /// Why control `i` does nothing now.
     fn refusal(&self, i: usize, places: &Places) -> Option<&'static str> {
+        if !places.armed && self.roles[i].is_weapon() {
+            return Some("This jet is unarmed");
+        }
         (places.online && self.roles[i].is_system()).then_some("Not available online")
     }
 
@@ -396,15 +399,20 @@ impl Cockpit {
         self.shown.as_slice().into()
     }
 
-    /// Pages of the two screens.
-    pub fn pages(&self, weapon: HudMode) -> [DisplayPage; 2] {
+    /// Pages of the two screens. A jet that is not `armed` has no radar either
+    /// and begins with its nozzles, which take the page of the weapons.
+    pub fn pages(&self, weapon: HudMode, armed: bool) -> [DisplayPage; 2] {
         let fits = if weapon == HudMode::Nav {
             DisplayPage::Engine
         } else {
             DisplayPage::Stores
         };
         [
-            self.pages[0].unwrap_or(DisplayPage::Radar),
+            self.pages[0].unwrap_or(if armed {
+                DisplayPage::Radar
+            } else {
+                DisplayPage::Stores
+            }),
             self.pages[1].unwrap_or(fits),
         ]
     }

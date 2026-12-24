@@ -13,7 +13,7 @@ use sortie_sim::taxi_driver::drive;
 
 use super::*;
 
-const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
 
 fn spec(id: &str) -> AircraftSpec {
     let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "../../data/aircraft"]

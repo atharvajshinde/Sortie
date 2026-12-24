@@ -132,6 +132,17 @@ impl CombatAircraft {
         true
     }
 
+    /// Takes everything off a jet that is not built to carry it.
+    fn built(mut self) -> Self {
+        if !self.airframe.armed() {
+            self.gun.rounds_left = 0;
+            (self.aim9_count, self.aim9_carried) = (0, 0);
+            (self.flares_left, self.chaff_left) = (0, 0);
+            self.stores = StoresState::none();
+        }
+        self
+    }
+
     /// Current pose snapshot for ballistics.
     pub fn pose(&self) -> BodyPose {
         BodyPose {
@@ -421,7 +432,7 @@ impl CombatWorld {
             bomb_spec: BombSpec::mk82(),
             bombs: Vec::new(),
             ground_targets: Vec::new(),
-            aircraft: vec![player],
+            aircraft: vec![player.built()],
             projectiles: Vec::with_capacity(256),
             missiles: Vec::with_capacity(8),
             flares: Vec::with_capacity(32),
@@ -476,7 +487,7 @@ impl CombatWorld {
             omega_body_rad_s: state.omega_body_rad_s,
         };
         let seed = self.rng.next_u64();
-        self.aircraft.push(CombatAircraft {
+        let ac = CombatAircraft {
             id,
             callsign: callsign.into(),
             friendly,
@@ -500,7 +511,8 @@ impl CombatWorld {
             destroyed_age_s: 0.0,
             remote: Remote::None,
             history: PoseHistory::default(),
-        });
+        };
+        self.aircraft.push(ac.built());
         id
     }
 
@@ -556,6 +568,10 @@ impl CombatWorld {
         F: Fn(f64, f64) -> f64,
     {
         let p = self.player();
+        // An unarmed jet has no radar either.
+        if !p.airframe.armed() {
+            return Vec::new();
+        }
         let targets: Vec<SensorTarget> = self
             .aircraft
             .iter()

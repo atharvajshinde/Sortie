@@ -11,13 +11,14 @@ use glam::{DVec2, DVec3};
 use sortie_core::sky_state::Weather;
 use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
-use sortie_net::fleet::{Fleet, JETS};
+use sortie_net::fleet::{Fleet, ONLINE_JETS};
 use sortie_net::packet::Refusal;
 use sortie_net::protocol::{MapInfo, Mode};
 use sortie_net::server::{Server, ServerConfig};
 use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftState, ControlInputs};
+use sortie_sim::airframe::Airframe;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
@@ -431,7 +432,7 @@ fn everybody_sees_which_jet_the_others_fly() {
     };
     let real = kinds(g.server.world());
     assert_eq!(real.len(), 13);
-    for id in JETS {
+    for id in ONLINE_JETS {
         assert!(real.iter().any(|k| k == id), "no {id} in {real:?}");
     }
     for seat in &g.seats {
@@ -508,6 +509,43 @@ fn everybody_sees_the_livery_that_each_pilot_chose() {
     for (id, _, _) in g.seats[0].client.liveries() {
         assert!(shown.contains(&id), "{id} is not in {shown:?}");
     }
+}
+
+#[test]
+fn a_jet_for_free_flight_only_gets_no_place() {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/xf15");
+    let xf15 = Airframe::load(&data).expect("xf15");
+    // An honest client does not even ask.
+    let mut g = Game::new(config(Mode::FreeForAll, 0), &[LinkProfile::LAN; 2]);
+    let start = AircraftState::airborne(&xf15.spec, DVec3::NEG_Z * 9_000.0, 0.0, 200.0, 0.5, 0.8);
+    g.seats[0].world = CombatWorld::new(xf15, start, 3);
+    g.weave(2.0);
+    assert_eq!(*g.seats[0].client.phase(), Phase::Ended(Refusal::Loadout));
+    assert_eq!(*g.seats[1].client.phase(), Phase::Playing);
+    assert_eq!(g.server.world().aircraft.len(), 1);
+    assert!(
+        g.server
+            .world()
+            .aircraft
+            .iter()
+            .all(|a| a.airframe.spec.id != "xf15")
+    );
+}
+
+#[test]
+fn the_server_itself_refuses_a_jet_for_free_flight_only() {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/xf15");
+    let xf15 = Airframe::load(&data).expect("xf15");
+    let mut g = Game::new(config(Mode::FreeForAll, 4), &[LinkProfile::LAN]);
+    // A server whose first place is that jet, and a client that asks for it.
+    let end = g.net.endpoint(address(0), LinkProfile::LAN);
+    let ground = Box::new(|_: f64, _: f64| GROUND_M);
+    let only = config(Mode::FreeForAll, 4);
+    g.server = Server::new(only, Fleet::from(xf15), ground, end);
+    g.weave(2.0);
+    assert_eq!(*g.seats[0].client.phase(), Phase::Ended(Refusal::Loadout));
+    assert_eq!(g.server.players(), 0);
+    assert!(g.server.world().aircraft.is_empty(), "no AI pilot flies it");
 }
 
 #[test]

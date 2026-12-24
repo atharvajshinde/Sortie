@@ -194,7 +194,7 @@ fn parked_jets_are_solid_where_they_are_drawn() {
 
 #[test]
 fn hulls_follow_the_models() {
-    for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
+    for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
         let dir = data().join("aircraft").join(id);
         let spec = AircraftSpec::load(&dir.join("aircraft.ron")).expect("spec");
         let model =

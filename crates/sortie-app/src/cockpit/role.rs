@@ -24,6 +24,8 @@ pub struct Places {
     pub carries: [bool; 2],
     /// A flare was asked for.
     pub flare: bool,
+    /// The jet can carry weapons.
+    pub armed: bool,
     /// The server runs the jet's systems, always switched on.
     pub online: bool,
 }
@@ -42,6 +44,7 @@ impl Places {
             weapon: HudMode::Nav,
             carries: [false; 2],
             flare: false,
+            armed: true,
             online: false,
         }
     }
@@ -98,6 +101,11 @@ const OFF: [&str; 8] = [
 ];
 
 impl Role {
+    /// Whether it is for weapons or flares.
+    pub fn is_weapon(self) -> bool {
+        matches!(self, Self::MasterArm | Self::Weapon | Self::Flare)
+    }
+
     /// The role that a control's id asks for. Twins start both engines
     /// together, so the second engine's switches do what the first's do.
     pub fn of(control: &Control) -> Self {

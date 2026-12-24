@@ -1,0 +1,20 @@
+(
+    id: "xf15",
+    tier: "high",
+    cockpit: true,
+    source_file: "assets/prepared/xf15/xf15_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "xf15_cockpit_high.glb",
+            triangles: 55020,
+            vertices: 99083,
+            acmr_before: 1.92,
+            acmr_after: 1.824,
+            overdraw_after: 1.031,
+            fetch_ratio_after: 1.005,
+            file_bytes: 21001056,
+            content_hash: "afc51d572cdf0d52",
+        ),
+    ],
+)

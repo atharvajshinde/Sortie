@@ -33,7 +33,7 @@ const fn view(name: &'static str, eye: [f32; 3], look_at: [f32; 3], fov_deg: f32
     }
 }
 
-pub(crate) const VIEWS: [View; 17] = [
+pub(crate) const VIEWS: [View; 19] = [
     view("pylon", [5.9, -1.3, 3.2], [3.0, -0.4, -0.7], 34.0),
     view("belly", [2.6, -2.2, 3.4], [0.0, -1.15, -0.3], 34.0),
     view("low-quarter", [9.0, -3.0, 13.0], [0.0, -0.2, 0.0], 34.0),
@@ -50,11 +50,13 @@ pub(crate) const VIEWS: [View; 17] = [
     view("nozzle", [1.7, 0.6, -9.0], [0.0, -0.2, -5.4], 28.0),
     view("wingtip", [6.8, 0.9, 1.4], [4.4, -0.1, -1.2], 36.0),
     view("wing", [5.6, 2.6, -5.0], [2.6, 0.0, -0.9], 34.0),
+    view("canard", [6.2, 2.6, 7.2], [1.6, 0.4, 3.6], 34.0),
+    view("name", [2.6, 1.0, 5.9], [0.5, 0.4, 5.9], 16.0),
     view("tail", [5.6, 2.4, -9.6], [0.0, 1.0, -4.6], 40.0),
 ];
 
 /// Every named pose of the moving parts.
-const POSES: [&str; 17] = [
+const POSES: [&str; 19] = [
     "clean",
     "gear-down",
     "gear-doors",
@@ -72,6 +74,8 @@ const POSES: [&str; 17] = [
     "roll-right",
     "bays-open",
     "vector-up",
+    "vector-right",
+    "vector-apart",
 ];
 
 fn pose(name: &str) -> Option<AircraftAnim> {
@@ -151,6 +155,23 @@ fn pose(name: &str) -> Option<AircraftAnim> {
             nozzle_open: 0.9,
             stabilator_l_rad: -0.35,
             stabilator_r_rad: -0.35,
+            canard_l_rad: 0.26,
+            canard_r_rad: 0.26,
+            ..clean
+        },
+        // Only jets with round nozzles that swing every way show these two.
+        "vector-right" => AircraftAnim {
+            nozzle_yaw_rad: 0.349,
+            // Positive is the trailing edge to port.
+            rudder_rad: -std::f32::consts::FRAC_PI_6,
+            ..clean
+        },
+        "vector-apart" => AircraftAnim {
+            nozzle_split_rad: 0.349,
+            canard_l_rad: 0.26,
+            canard_r_rad: -0.26,
+            stabilator_l_rad: -0.2,
+            stabilator_r_rad: 0.2,
             ..clean
         },
         "afterburner" => AircraftAnim {

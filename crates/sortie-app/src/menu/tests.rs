@@ -779,3 +779,47 @@ fn chat_is_sent_with_enter_and_dropped_with_escape() {
     let page = menu.build(&f.data()).expect("page");
     assert!(matches!(&page.items[0], UiItem::Binding { value, .. } if value == "_"));
 }
+
+#[test]
+fn a_jet_for_free_flight_is_offered_nothing_else() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut f = Fixture::new();
+    let mission = f.missions[0].desc.id.clone();
+    f.settings.last_flight = Some(crate::settings::LastFlight::Mission(mission));
+    let commands = |f: &mut Fixture, page: Page| -> Vec<Command> {
+        let mut menu = Menu::default();
+        menu.show(Page::Main);
+        menu.open(page);
+        let content = pages::build(&menu, page, &f.data());
+        content
+            .rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::Do(c) => Some(c.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let fights = [
+        Page::Main,
+        Page::Briefing(0),
+        Page::Campaign,
+        Page::CampaignBriefing,
+        Page::Online,
+    ];
+    for page in fights {
+        assert!(!commands(&mut f, page).is_empty(), "{page:?}");
+    }
+    let dir = data.join("aircraft/xf15");
+    f.spec = AircraftSpec::load(&dir.join("aircraft.ron")).expect("spec");
+    f.stores = StoresSpec::load(&dir.join("stores.ron")).expect("stores");
+    for page in fights {
+        assert_eq!(commands(&mut f, page), Vec::<Command>::new(), "{page:?}");
+    }
+    let free = commands(&mut f, Page::FreeFlight);
+    assert!(free.iter().any(|c| matches!(c, Command::StartFree { .. })));
+    // Its empty loadout does not replace the choice for the other jets.
+    let before = f.settings.loadout.clone();
+    Menu::default().step(&Act::Loadout, 1, true, &mut f.data());
+    assert_eq!(f.settings.loadout, before);
+}

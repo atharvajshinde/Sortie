@@ -221,9 +221,11 @@ Options:
   --mission <ID>               Launch directly into a mission: a folder name in data/missions, e.g. 02_intercept
   --host                       Host an online game with the rules set in the menu, and play in it
   --join <ADDRESS>             Join the online game at this address
-  --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c, f22a, f35a
+  --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c, f22a, f35a, and xf15,
+                               a fictional jet for free flight only
   --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
-  --livery <ID>                Paint of the jet: standard, aggressor, display, leader, black
+  --livery <ID>                Paint of the jet: standard, aggressor, display, leader, black; the xf15 has
+                               standard, metal, test, black
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
@@ -439,10 +441,10 @@ where
                     .split_once(',')
                     .and_then(|(m, h)| Some([m.trim().parse().ok()?, h.trim().parse().ok()?]))
                     .filter(|[m, h]: &[f64; 2]| {
-                        (0.3..=2.0).contains(m) && (5.0..=15_000.0).contains(h)
+                        (0.3..=3.0).contains(m) && (5.0..=15_000.0).contains(h)
                     })
                     .ok_or_else(|| {
-                        format!("--start-at expects Mach 0.3-2 and metres 5-15000, got `{v}`")
+                        format!("--start-at expects Mach 0.3-3 and metres 5-15000, got `{v}`")
                     })?;
                 opts.start_at = Some(parsed);
             }

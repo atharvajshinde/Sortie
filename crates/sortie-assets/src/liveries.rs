@@ -31,7 +31,8 @@ pub struct Livery {
     /// Name on screen.
     pub name: String,
     /// Path of the colour picture beside `liveries.ron`, without the ending
-    /// `_<tier>.png`. Without it the model's own picture is used.
+    /// `_<tier>.png`. Without it the model's own picture is used. Where it is
+    /// not opaque the skin is bare metal, on High.
     #[serde(default)]
     pub picture: Option<String>,
     /// Multiplies the roughness of the paint: below 1 is glossier.
@@ -188,13 +189,19 @@ mod tests {
     #[test]
     fn every_shipped_livery_fits_its_model() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
             let dir = data.join(jet);
             let all = Liveries::load(&dir).expect("liveries.ron");
-            for id in [STANDARD, AGGRESSOR, DISPLAY, "leader", "black"] {
+            // The Altair never fights or flies in a squadron.
+            let ids: &[&str] = if jet == "xf15" {
+                &[STANDARD, "metal", "test", "black"]
+            } else {
+                assert_eq!(all.wingmen_of("leader"), STANDARD);
+                &[STANDARD, AGGRESSOR, DISPLAY, "leader", "black"]
+            };
+            for id in ids {
                 assert!(all.find(id).is_some(), "{jet} lacks {id}");
             }
-            assert_eq!(all.wingmen_of("leader"), STANDARD);
             for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
                 let file = format!("{jet}_{}_lod0.glb", tier.name());
                 let model = load_glb(&dir.join(file)).expect("model");

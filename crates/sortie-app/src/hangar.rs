@@ -110,6 +110,8 @@ pub struct ModelSize {
     /// Whether it has a tailhook and weapon bays that move.
     hook: bool,
     bays: bool,
+    /// Whether its nozzles are round and swing every way.
+    swivels: bool,
 }
 
 impl ModelSize {
@@ -141,6 +143,7 @@ impl ModelSize {
             ground_y: if ground_y < f32::MAX { ground_y } else { min.y },
             hook: model.find_node("tailhook").is_some(),
             bays: model.nodes.iter().any(|n| n.name.starts_with("bay_main_")),
+            swivels: model.find_node("nozzle_L").is_some(),
         }
     }
 
@@ -348,6 +351,14 @@ impl Hangar {
             rudder_rad: deg(Part::Rudder, 28.0),
             tailhook_deploy: at(Part::Tailhook),
             nozzle_open: at(Part::Nozzle),
+            // The others' nozzles only open.
+            nozzle_vector_rad: if self.size.swivels {
+                deg(Part::Nozzle, 18.0)
+            } else {
+                0.0
+            },
+            canard_l_rad: deg(Part::Stabilators, 15.0),
+            canard_r_rad: deg(Part::Stabilators, 15.0),
             afterburner_plume: at(Part::Afterburner),
             bay_side_open: at(Part::Bays),
             bay_main_open: at(Part::Bays),
@@ -577,6 +588,7 @@ mod tests {
             ground_y: -1.9,
             hook: true,
             bays: false,
+            swivels: false,
         };
         Hangar::new(size, 9.45)
     }

@@ -6,7 +6,7 @@ use crate::gun::HitPart::{Cockpit, Engine, Fin, Fuselage, WingLeft, WingRight};
 /// The jets one can fly, by the `id` in their data files.
 // Some measured lengths happen to be close to pi.
 #[allow(clippy::approx_constant)]
-pub(super) static HULLS: [Hull; 5] = [
+pub(super) static HULLS: [Hull; 6] = [
     Hull {
         id: "f16c",
         tail_from_m: -3.58,
@@ -549,6 +549,117 @@ pub(super) static HULLS: [Hull; 5] = [
                 part: Fin,
                 centre_m: [-5.16, 2.04, -2.00],
                 half_m: [0.78, 0.05, 0.40],
+            },
+        ],
+    },
+    Hull {
+        id: "xf15",
+        tail_from_m: -4.85,
+        boxes: &[
+            HullBox {
+                part: Engine,
+                centre_m: [-6.92, 0.00, -0.04],
+                half_m: [1.39, 1.89, 0.54],
+            },
+            HullBox {
+                part: Engine,
+                centre_m: [-4.14, 0.00, 0.05],
+                half_m: [1.39, 1.90, 0.71],
+            },
+            HullBox {
+                part: Fuselage,
+                centre_m: [-1.36, 0.00, 0.13],
+                half_m: [1.39, 1.72, 0.68],
+            },
+            HullBox {
+                part: Fuselage,
+                centre_m: [1.42, 0.00, 0.02],
+                half_m: [1.39, 1.90, 0.79],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [4.20, 0.00, -0.16],
+                half_m: [1.39, 1.90, 0.97],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [6.98, 0.00, -0.16],
+                half_m: [1.39, 0.72, 0.97],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [9.76, 0.00, 0.34],
+                half_m: [1.39, 0.52, 0.42],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-1.97, -2.36, -0.23],
+                half_m: [5.99, 0.46, 0.39],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-1.97, 2.36, -0.23],
+                half_m: [5.99, 0.46, 0.39],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-2.56, -3.29, -0.40],
+                half_m: [5.56, 0.46, 0.54],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-2.56, 3.29, -0.40],
+                half_m: [5.56, 0.46, 0.54],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-4.46, -4.22, -0.09],
+                half_m: [3.84, 0.46, 0.21],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-4.46, 4.22, -0.09],
+                half_m: [3.84, 0.46, 0.21],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-2.96, -5.15, -0.20],
+                half_m: [1.40, 0.46, 0.05],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-2.96, 5.15, -0.20],
+                half_m: [1.40, 0.46, 0.05],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-3.30, -6.08, -0.18],
+                half_m: [0.79, 0.46, 0.05],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-3.30, 6.08, -0.19],
+                half_m: [0.79, 0.46, 0.05],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-5.84, -1.70, -1.54],
+                half_m: [1.06, 0.05, 0.59],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-5.84, 1.70, -1.54],
+                half_m: [1.06, 0.05, 0.59],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-6.25, -1.70, -2.73],
+                half_m: [0.71, 0.05, 0.59],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-6.25, 1.70, -2.73],
+                half_m: [0.71, 0.05, 0.59],
             },
         ],
     },

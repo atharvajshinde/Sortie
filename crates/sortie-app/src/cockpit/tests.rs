@@ -281,14 +281,14 @@ fn the_wheel_stops_at_the_ends_and_a_click_goes_round() {
 #[test]
 fn the_row_under_a_screen_picks_its_page() {
     let mut seat = Seat::new();
-    let right = |s: &Seat| s.cockpit.pages(s.places.weapon)[1];
+    let right = |s: &Seat| s.cockpit.pages(s.places.weapon, true)[1];
     assert_eq!(right(&seat), DisplayPage::Engine);
     // The leftmost button has the highest number on this panel.
     seat.click("osb_R_5");
     assert_eq!(right(&seat), DisplayPage::Systems);
     seat.click("osb_R_1");
     assert_eq!(
-        seat.cockpit.pages(HudMode::Nav),
+        seat.cockpit.pages(HudMode::Nav, true),
         [DisplayPage::Systems, DisplayPage::Radar]
     );
     // A new weapon brings its own page up.

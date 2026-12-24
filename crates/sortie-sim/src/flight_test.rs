@@ -304,10 +304,16 @@ fn measure_sustained_turn_rate(spec: &AircraftSpec) -> f64 {
         let high = (st.altitude_m() - alt_m) * 0.002 + st.climb_rate_mps() * 0.01;
         let bank = level + high.clamp(-0.4, 0.4);
         pull = (pull + (st.tas_mps - target_mps) * 0.02 * SIM_DT_S).clamp(0.0, 1.0);
+        // A jet with thrust to spare at full stick turns no faster by speeding up.
+        let spare = if pull >= 1.0 {
+            ((st.tas_mps - target_mps) * 0.1).clamp(0.0, 0.6)
+        } else {
+            0.0
+        };
         let inp = ControlInputs {
             pitch: pull,
             roll: ((bank - roll) * 1.6).clamp(-0.9, 0.9),
-            throttle: 1.0,
+            throttle: 1.0 - spare,
             ..ControlInputs::default()
         };
         step_aircraft(spec, &mut st, &inp, DVec3::ZERO, &flat, SIM_DT_S);
@@ -423,16 +429,19 @@ mod tests {
         }
     }
 
-    /// USAF: the F-22 cruises above Mach 1.5 without afterburner. The others
+    /// USAF: the F-22 cruises above Mach 1.5 without afterburner. So does the
+    /// fictional XF-15 with the same engines and less wing to push. The others
     /// need theirs to stay supersonic.
     #[test]
-    fn only_the_raptor_supercruises() {
+    fn only_the_two_with_the_big_engines_supercruise() {
         for spec in jets() {
             let dry = spec.engine.mil_detent;
             let (_, mach) = measure_level_speed(&spec, dry, 12_000.0, 460.0, 150.0);
             eprintln!("{} dry at 12 km: Mach {mach:.2}", spec.id);
             if spec.id == "f22a" {
                 assert!((1.5..1.75).contains(&mach), "{mach:.2}");
+            } else if spec.id == "xf15" {
+                assert!((1.6..1.9).contains(&mach), "{mach:.2}");
             } else {
                 assert!(mach < 1.25, "{}: {mach:.2}", spec.id);
             }
@@ -548,6 +557,11 @@ mod tests {
         }
     }
 
+    /// The limit on the angle of attack; the smaller ones count as 27.5.
+    fn most_deg(spec: &AircraftSpec) -> f64 {
+        spec.fbw.max_aoa_deg.max(27.5)
+    }
+
     #[test]
     fn full_stick_never_leaves_controlled_flight_in_normal_law() {
         for spec in jets() {
@@ -577,8 +591,9 @@ mod tests {
                 fly(&spec, &mut st, 8.0, pull, |s| most = most.max(s.alpha_rad));
                 let most = most.to_degrees();
                 assert!(
-                    most < 30.0,
-                    "{most:.1} deg from {speed_mps} m/s, roll {roll}"
+                    most < most_deg(&spec) + 2.5,
+                    "{}: {most:.1} deg from {speed_mps} m/s, roll {roll}",
+                    spec.id
                 );
             }
         }
@@ -754,7 +769,7 @@ mod tests {
                 (st.pos_ned_m, most)
             };
             let (at, most) = run();
-            assert!(most < 32.0, "{most:.1} deg");
+            assert!(most < most_deg(&spec) + 4.5, "{}: {most:.1} deg", spec.id);
             assert_eq!((at, most), run());
         }
     }
