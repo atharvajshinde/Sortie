@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use sortie_assets::{AircraftAssetTier, PeopleModel, Person, PersonMesh};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CompressedTextureDesc, CullMode,
@@ -224,7 +224,7 @@ impl Stance {
         let v = Vec3::new;
         match self {
             Self::Relaxed => {
-                m.root = v(-0.022, 0.001, 0.0);
+                m.root = v(-0.022, -0.002, 0.0);
                 m.turn(Joint::Hips, 0.0, 3.0, 2.2);
                 m.turn(Joint::Spine, 1.5, 0.0, -1.5);
                 m.turn(Joint::Chest, 1.5, -1.5, -1.6);
@@ -238,15 +238,21 @@ impl Stance {
                 );
                 m.leg(
                     Side::Right,
-                    v(0.055, -1.0, 0.020),
-                    v(0.040, -1.0, -0.050),
+                    v(0.055, -1.0, 0.170),
+                    v(0.040, -1.0, -0.210),
                     7.0,
                 );
-                m.arm(Side::Left, v(0.17, -1.0, -0.02), v(0.02, -1.0, 0.26), 22.0);
-                m.arm(Side::Right, v(0.19, -1.0, -0.05), v(0.03, -1.0, 0.20), 22.0);
+                for (side, upper, fore) in [
+                    (Side::Left, v(0.15, -1.0, -0.02), v(0.04, -1.0, 0.27)),
+                    (Side::Right, v(0.17, -1.0, -0.05), v(0.05, -1.0, 0.20)),
+                ] {
+                    m.shoulder(side, -8.0);
+                    m.arm(side, upper, fore);
+                    m.hand(side, v(-0.02, -1.0, 0.22), v(-0.35, 0.2, 1.0));
+                }
             }
             Self::Attention => {
-                m.root = v(0.0, 0.006, 0.0);
+                m.root = v(0.0, 0.009, 0.0);
                 m.turn(Joint::Chest, -2.0, 0.0, 0.0);
                 m.leg(
                     Side::Left,
@@ -261,11 +267,14 @@ impl Stance {
                     18.0,
                 );
                 for side in [Side::Left, Side::Right] {
-                    m.arm(side, v(0.135, -1.0, -0.06), v(0.0, -1.0, 0.09), 34.0);
+                    m.shoulder(side, -8.0);
+                    m.arm(side, v(0.13, -1.0, -0.06), v(0.03, -1.0, 0.09));
+                    m.hand(side, v(-0.02, -1.0, 0.05), v(-0.12, 0.0, 1.0));
+                    m.fingers(side, -14.0);
                 }
             }
             Self::HandsOnHips => {
-                m.root = v(0.0, -0.003, 0.0);
+                m.root = v(0.0, 0.0055, 0.0);
                 m.turn(Joint::Chest, -1.0, 0.0, 0.0);
                 m.leg(
                     Side::Left,
@@ -280,26 +289,32 @@ impl Stance {
                     12.0,
                 );
                 for side in [Side::Left, Side::Right] {
-                    m.arm(side, v(0.70, -0.86, -0.42), v(-0.68, -0.62, 0.42), -38.0);
-                    m.hand(side, v(-0.62, -0.42, 0.66), -38.0);
-                    m.fingers(side, 12.0);
+                    m.shoulder(side, -4.0);
+                    m.arm(side, v(0.70, -0.86, -0.42), v(-0.58, -0.62, 0.45));
+                    m.hand(side, v(-0.44, -0.50, 0.74), v(-0.15, 0.85, 0.50));
                 }
             }
             Self::Kneeling => {
-                m.root = v(0.0, -0.490, 0.0);
+                m.root = v(0.0, -0.459, 0.0);
                 m.turn(Joint::Hips, 6.0, 0.0, 0.0);
                 m.turn(Joint::Spine, 9.0, 0.0, 0.0);
                 m.turn(Joint::Chest, 9.0, 0.0, 0.0);
                 m.turn(Joint::Neck, 6.0, 0.0, 0.0);
                 m.turn(Joint::Head, 4.0, 0.0, 0.0);
                 m.leg(Side::Left, v(0.16, 0.05, 1.0), v(0.03, -1.0, -0.02), 6.0);
-                m.leg(Side::Right, v(0.10, -1.0, 0.08), v(0.02, -0.06, -1.0), 0.0);
-                m.foot(Side::Right, 72.0);
-                m.arm(Side::Left, v(0.22, -0.72, 0.62), v(-0.20, -0.12, 1.0), 12.0);
-                m.arm(Side::Right, v(0.16, -0.88, 0.42), v(-0.26, 0.02, 1.0), 12.0);
+                m.leg(Side::Right, v(0.10, -1.0, -0.36), v(0.02, -0.06, -1.0), 0.0);
+                // The instep lies on the ground.
+                m.foot(Side::Right, 145.0);
+                // One hand rests on the knee, the other is at the work.
+                m.shoulder(Side::Left, -5.0);
+                m.arm(Side::Left, v(0.20, -0.92, 0.36), v(-0.10, -0.40, 0.92));
+                m.hand(Side::Left, v(-0.12, -0.42, 0.90), v(-0.95, 0.10, 0.10));
+                m.shoulder(Side::Right, -5.0);
+                m.arm(Side::Right, v(0.14, -0.90, 0.40), v(-0.24, -0.15, 1.0));
+                m.hand(Side::Right, v(-0.24, -0.16, 1.0), v(-0.92, 0.40, 0.0));
             }
             Self::ArmsRaised => {
-                m.root = v(0.0, 0.0, 0.0);
+                m.root = v(0.0, 0.0075, 0.0);
                 m.turn(Joint::Chest, -3.0, 0.0, 0.0);
                 m.leg(
                     Side::Left,
@@ -315,8 +330,9 @@ impl Stance {
                 );
                 for side in [Side::Left, Side::Right] {
                     m.shoulder(side, 16.0);
-                    m.arm(side, v(0.86, 0.30, 0.30), v(0.10, 1.0, 0.32), 0.0);
-                    m.hand(side, v(-0.18, 0.80, 0.62), 0.0);
+                    m.arm(side, v(0.88, 0.12, 0.34), v(0.12, 0.90, 0.42));
+                    // Fists forward and thumbs up, so that wands point at the sky.
+                    m.hand(side, v(0.03, 0.52, 0.85), v(-0.06, 0.85, -0.52));
                 }
             }
         }
@@ -358,7 +374,9 @@ impl Side {
 /// Left limbs in the model's own pose, from the base mesh's skeleton.
 const UPPER_ARM_DIR: Vec3 = Vec3::new(0.635, -0.772, -0.009);
 const FOREARM_DIR: Vec3 = Vec3::new(0.460, -0.500, 0.733);
-const HAND_DIR: Vec3 = Vec3::new(0.440, -0.440, 0.783);
+const HAND_DIR: Vec3 = Vec3::new(0.360, -0.627, 0.690);
+/// From the little finger's knuckle to the index finger's.
+const THUMB_DIR: Vec3 = Vec3::new(-0.390, 0.420, 0.810);
 const THIGH_DIR: Vec3 = Vec3::new(0.114, -0.992, 0.047);
 const SHIN_DIR: Vec3 = Vec3::new(0.163, -0.983, -0.086);
 
@@ -402,31 +420,38 @@ impl Mannequin {
         self.set(j, self.world(Joint::Chest) * q);
     }
 
-    /// Points an arm along two directions given for the left side; `roll`
-    /// turns the hand inwards about the forearm, degrees.
-    fn arm(&mut self, side: Side, upper: Vec3, fore: Vec3, roll: f32) {
+    /// Points an arm along two directions given for the left side.
+    fn arm(&mut self, side: Side, upper: Vec3, fore: Vec3) {
         let up = Quat::from_rotation_arc(
             side.mirror(UPPER_ARM_DIR).normalize(),
             side.mirror(upper).normalize(),
         );
         self.set(side.pick(Joint::UpperArmL, Joint::UpperArmR), up);
         let now = up * side.mirror(FOREARM_DIR).normalize();
-        let want = side.mirror(fore).normalize();
-        let turn = Quat::from_rotation_arc(now, want) * up;
-        // Half of the roll is in the forearm, as the two bones there cross.
-        let roll = Quat::from_axis_angle(want, -side.sign() * roll.to_radians() * 0.5);
-        self.set(side.pick(Joint::ForearmL, Joint::ForearmR), roll * turn);
-        self.set(side.pick(Joint::HandL, Joint::HandR), roll * roll * turn);
+        let turn = Quat::from_rotation_arc(now, side.mirror(fore).normalize()) * up;
+        self.set(side.pick(Joint::ForearmL, Joint::ForearmR), turn);
     }
 
-    /// Points a hand along a direction, after [`Mannequin::arm`].
-    fn hand(&mut self, side: Side, dir: Vec3, roll: f32) {
-        let j = side.pick(Joint::HandL, Joint::HandR);
-        let now = self.world(j);
-        let want = side.mirror(dir).normalize();
-        let q = Quat::from_rotation_arc(now * side.mirror(HAND_DIR).normalize(), want) * now;
-        let roll = Quat::from_axis_angle(want, -side.sign() * roll.to_radians());
-        self.set(j, roll * q);
+    /// Points a hand along `dir` with its thumb side towards `thumb`, after
+    /// [`Mannequin::arm`].
+    fn hand(&mut self, side: Side, dir: Vec3, thumb: Vec3) {
+        let frame = |along: Vec3, thumb: Vec3| {
+            let y = side.mirror(along).normalize();
+            let x = y.cross(side.mirror(thumb)).normalize();
+            Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
+        };
+        let hand = frame(dir, thumb) * frame(HAND_DIR, THUMB_DIR).inverse();
+        self.set(side.pick(Joint::HandL, Joint::HandR), hand);
+        // Half of the roll is in the forearm, as the two bones there cross.
+        let j = side.pick(Joint::ForearmL, Joint::ForearmR);
+        let fore = self.world(j);
+        let axis = fore * side.mirror(FOREARM_DIR).normalize();
+        let bend = hand * fore.inverse();
+        let mut roll = 2.0 * bend.xyz().dot(axis).atan2(bend.w);
+        if roll.abs() > std::f32::consts::PI {
+            roll -= roll.signum() * std::f32::consts::TAU;
+        }
+        self.set(j, Quat::from_axis_angle(axis, 0.5 * roll) * fore);
     }
 
     /// Closes the fingers further, degrees.
@@ -450,7 +475,7 @@ impl Mannequin {
         self.set(side.pick(Joint::FootL, Joint::FootR), yaw);
     }
 
-    /// Stands a foot on its toes, degrees.
+    /// Tips the toes of a foot down, degrees; over 90 they point back.
     fn foot(&mut self, side: Side, tip: f32) {
         self.set(
             side.pick(Joint::FootL, Joint::FootR),
@@ -1145,6 +1170,21 @@ mod tests {
             let at = posed(p, 0, &Stance::Kneeling.pose());
             let low = at.iter().map(|q| q.y).fold(9.0, f32::min);
             assert!(low.abs() < 0.03, "{} kneels at {low} m", p.name);
+            // The other foot stands, and the back foot lies on the ground.
+            for (j, most) in [(Joint::FootL, 0.016), (Joint::FootR, 0.03)] {
+                let low = at
+                    .iter()
+                    .zip(&p.levels[0].vertices)
+                    .filter(|(_, v)| usize::from(v.joints[0]) == j as usize && v.weight > 0.9)
+                    .map(|(q, _)| q.y)
+                    .fold(9.0, f32::min);
+                assert!(
+                    low.abs() < most,
+                    "{} kneels, {} at {low} m",
+                    p.name,
+                    j.name()
+                );
+            }
         }
     }
 
