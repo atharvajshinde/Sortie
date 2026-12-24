@@ -1528,3 +1528,38 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
 - **D-768: The licence of the colour layer is taken from the layer itself.** EOX's WMS capabilities (read 2026-12-24) say of
   `s2cloudless`, "layer for 2016", that it is released under CC BY 4.0. Their general licence page of the same day describes only
   non-commercial and paid use and does not mention 2016. We use the 2016 layer only, with the wording that its entry gives.
+
+### The sea of Nordland
+
+- **D-770: The sea is compiled in, not switched on.** `GroundLook` (`sortie-render/src/sea.rs`) puts definitions in front of the terrain and
+  sky shaders of a map with `sea_level_m`. Sierra and Vale get the same shader text as before, so their pictures and cost cannot change.
+- **D-771: Terrain and sky draw the sea with one function** (`data/shaders/sea.frag`), from world position and pixel size, never from texture
+  coordinates of a map. That is why no line shows where the map ends. The surface is flat on every tier.
+- **D-772: Waves too small for a pixel become roughness.** The wave patch keeps the squares of its slopes; their average in the mip chain,
+  less the square of the average slope, is what was lost. It widens the glitter and dulls the mirror (Bruneton et al. 2010, eq. 26).
+  Steepness is that of a wind of about 7 m/s (Cox & Munk 1954). The waves of the patch follow k^-4 (Phillips 1958).
+- **D-773: The shoreline comes from distances, not from texels.** The spare alpha of the surface map holds the metres to the shore, worked out
+  from the land use when a map loads. It costs no memory, has no steps, and also gives shallows, wet rock, a broken swash line and
+  calmer water behind land. There is no depth data: pale shallows are a guess from the distance to land.
+- **D-774: Where coarse ground rises out of the sea before the shore, it is drawn as wet rock**, near the camera. Otherwise the water would
+  climb hillsides on Potato, whose finest cells are 80 m.
+- **D-775: The Nordic haze is a measured clear day.** Its optical depth is 0.048, as measured at ALOMAR, Andenes, in the first days of July 2005
+  (AMS conference paper 120185); the yearly mean there is about 0.1. That gives 85 km of visibility. ESTIMATED: the scale height of
+  1,500 m, the humidity and the height of the cloud base.
+- **D-776: Lasting snow shows from 450 to 700 m on a Nordic map**, not 2,550 to 2,850 m. Bushes and rocks there have their own colours, by eye.
+- **D-777: Plants and rocks keep one land-use texel away from water** on maps with a sea, since the drawn shoreline is smoother than the texels.
+- **D-778: The sun's glitter is held back** (`g / (1 + 0.55 g)`), because the real one would burn out every wave in it.
+
+### Flying and fighting in Nordland
+
+- **D-780: The sea wrecks a jet that lands on it.** The simulation knows only the height of the ground, so wheels would have rolled over
+  the water. The game's session checks it (`ditch`), not `sortie-sim`: computer pilots never land, and online there is no landing yet.
+- **D-781: `--map` chooses the map of the first flight**, so that a start on any runway can be photographed and tried from the command line.
+- **D-782: Nordland's three fights are not in the campaign.** It is written for the Sierra and the Vale. Its test now asks for every
+  fight of those two maps.
+- **D-783: Mission 18 is flown by a rule, not by a model of a radar.** Above 700 m for more than 8 s in all, the radar has the jet and two
+  fighters come. The mission says so in its briefing. 700 m is about the height of the walls of the fjord.
+- **D-784: Raiders are `escorted` aircraft of the enemy**: they fly straight to their goal and never fight. Scripts get `escorted.first_m`,
+  the way that the first one still has. They are F/A-18Cs, since the game has no bombers, and no ships are faked.
+- **D-785: "Dusk" in Nordland is the midnight sun**, and "Dark night" is a twilight. The skies keep their dates in June and August, and
+  the sun is worked out for 67.4 degrees north, where it does not set in June. That is right, so no sky was changed.
