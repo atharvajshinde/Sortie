@@ -631,6 +631,7 @@ impl Show {
             show_terrain: true,
             test_mesh: None,
             aircraft,
+            people: Vec::new(),
             cockpit: None,
             hud: None,
             effects: self.effects(beat, eye, stage.tier),

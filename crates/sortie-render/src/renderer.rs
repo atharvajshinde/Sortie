@@ -23,6 +23,7 @@ use crate::livery::{self, LiveryGpu, LiveryNumbers, LiveryPicture};
 use crate::mesh::{GpuMesh, MeshData};
 use crate::night::NightPass;
 use crate::overlay::Overlay;
+use crate::people::PeoplePass;
 use crate::profiler::Profiler;
 use crate::scene::Scene;
 use crate::sections::Section;
@@ -121,6 +122,10 @@ pub struct Renderer {
     /// Frame time dynamic resolution aims for, in milliseconds.
     target_frame_ms: f32,
     aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
+    people: Option<PeoplePass>,
+    /// Loading the people failed; it is not tried again.
+    no_people: bool,
+    people_level: Option<usize>,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -180,6 +185,9 @@ impl Renderer {
             sky_effects: SkyEffects::default(),
             target_frame_ms: crate::post::TARGET_FRAME_MS,
             aircraft_shadow: None,
+            people: None,
+            no_people: false,
+            people_level: None,
             profiler,
         })
     }
@@ -343,6 +351,33 @@ impl Renderer {
             self.gl.check_errors("stores upload")?;
         }
         Ok(())
+    }
+
+    /// Loads the people of the airbase, if they are not there yet for this
+    /// tier. A frame with people does this by itself, but takes long over it,
+    /// so call it while loading.
+    pub fn load_people(&mut self) {
+        let there = self.people.as_ref().is_some_and(|p| p.tier() == self.tier);
+        if there || self.no_people {
+            return;
+        }
+        self.people = None;
+        let loaded = sortie_core::paths::find_data_dir()
+            .ok_or(crate::people::PeopleError::Missing("data directory"))
+            .and_then(|data| PeoplePass::load(&self.gl, &data, self.tier));
+        match loaded {
+            Ok(pass) => self.people = Some(pass),
+            Err(e) => {
+                tracing::warn!("no people on the base: {e}");
+                self.no_people = true;
+            }
+        }
+    }
+
+    /// Draws every person at one level of detail, or by distance with `None`.
+    /// For tools.
+    pub fn set_people_level(&mut self, level: Option<usize>) {
+        self.people_level = level;
     }
 
     /// Finishes background sky and shadow work within each frame, so that
@@ -654,6 +689,9 @@ impl Renderer {
         let cloud_light = self.add_sky_effects(&mut scene);
         self.light_the_ground(&mut scene);
         let scene = &scene;
+        if !scene.people.is_empty() {
+            self.load_people();
+        }
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
         let here = SkyPalette {
@@ -745,6 +783,13 @@ impl Renderer {
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
                 &sunlight,
             )?;
+        }
+
+        if !scene.people.is_empty() {
+            self.profiler.sections.enter(Section::People);
+            if let Some(people) = &mut self.people {
+                people.draw(&self.gl, on_ground, view_proj, self.people_level)?;
+            }
         }
 
         self.profiler.sections.enter(Section::Sky);
