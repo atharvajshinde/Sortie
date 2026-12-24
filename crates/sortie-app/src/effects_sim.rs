@@ -238,7 +238,16 @@ impl CombatEffects {
             let pos_r = drawn.render_pos_m();
             let rot = frames::sim_quat_to_render_gltf(drawn.att);
             // A jet on the ground burns as a wreck does.
-            let lies = !ac.is_alive() && has_come_down(&ac.state);
+            let g = &ac.state.gear;
+            let swims = g.over_water && ac.state.agl_m < 3.0;
+            let lies = swims || (!ac.is_alive() && has_come_down(&ac.state));
+            // A slow jet leaves its smoke in one place, where it adds up.
+            let slides = has_come_down(&ac.state) && !g.weight_on_wheels;
+            let thin = if slides {
+                0.12
+            } else {
+                (ac.state.tas_mps / 90.0).clamp(0.3, 1.0)
+            };
             if !lies && (ac.damage.smoking || ac.damage.on_fire) {
                 let tail = pos_r + (rot * Vec3::new(0.0, 0.0, -5.5)).as_dvec3();
                 self.push_puff(SmokePuff {
@@ -249,7 +258,7 @@ impl CombatEffects {
                     age_s: 0.0,
                     lifetime_s: 3.2,
                     base_rgb: [36, 36, 38],
-                    base_alpha: 190,
+                    base_alpha: (190.0 * thin) as u8,
                     additive: false,
                 });
             }
@@ -524,7 +533,7 @@ impl CombatEffects {
                     age_s: 0.0,
                     lifetime_s: 4.0 + 3.5 * burns,
                     base_rgb: SOOT,
-                    base_alpha: 110 + (90.0 * burns) as u8,
+                    base_alpha: 20 + (24.0 * burns) as u8,
                     additive: false,
                 });
             }
@@ -541,9 +550,12 @@ impl CombatEffects {
             shown = Some(*id);
             let at = frames::ned_to_render_pos(hit.pos_ned_m);
             let ground = surface(at);
+            if ground == Surface::Water && hit.speed_mps < 1.0 && hit.rubbed_j_per_kg < 2.0 {
+                continue;
+            }
             let hard = ((hit.speed_mps - 5.0) / 25.0).clamp(0.0, 1.0);
             let (rgb, alpha) = match ground {
-                Surface::Water => (SPRAY, 200),
+                Surface::Water => (SPRAY, 80),
                 Surface::Loose => (DUST, 170),
                 Surface::Firm => (WAKE_DUST, 90),
             };

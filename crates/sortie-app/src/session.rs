@@ -711,6 +711,11 @@ impl FlightSession {
         self.snap_camera();
     }
 
+    /// The crash demo runs, for pictures without writing on them.
+    pub fn shows_crash(&self) -> bool {
+        self.crash_demo.is_some()
+    }
+
     /// Hands of the crash demo's pilot.
     fn fly_crash_demo(&mut self, dt_s: f64) {
         let Some((demo, flown_s)) = &mut self.crash_demo else {
@@ -915,14 +920,13 @@ impl FlightSession {
             return;
         }
         self.inputs.eject = self.ending.hold_eject(held, dt_s);
-        if self.ending.is_holding() && self.world.player().is_manned() {
-            self.note = Some(("HOLD TO EJECT", 0.3));
-        }
+    }
+
+    /// The jet lies in the water and fills up.
+    pub fn is_sinking(&self) -> bool {
         let me = self.world.player();
-        let sinks = me.state.gear.over_water && me.state.engine.health <= 0.05;
-        if me.is_manned() && sinks && me.state.agl_m < 3.0 {
-            self.note = Some(("SINKING: HOLD EJECT KEY", 0.3));
-        }
+        let floods = me.state.gear.over_water && me.state.engine.health <= 0.05;
+        me.is_manned() && floods && me.state.agl_m < 3.0
     }
 
     /// The player's jet as it is drawn.

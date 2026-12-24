@@ -1790,11 +1790,13 @@ fn draw_with_material(
         );
         pbr.program.set_f32(
             &pbr.u_metallic_factor,
-            mat.map_or(0.1, |m| m.metallic_factor),
+            mat.map_or(0.1, |m| m.metallic_factor) * light,
         );
         pbr.program.set_f32(
             &pbr.u_roughness_factor,
-            mat.map_or(0.55, |m| m.roughness_factor) * livery.map_or(1.0, |l| l.roughness),
+            // Soot is dull.
+            mat.map_or(0.55, |m| m.roughness_factor) * livery.map_or(1.0, |l| l.roughness)
+                + 1.2 * (1.0 - light),
         );
         pbr.program
             .set_f32(&pbr.u_livery, if livery.is_some() { 1.0 } else { 0.0 });

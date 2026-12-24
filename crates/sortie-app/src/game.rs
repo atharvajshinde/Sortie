@@ -1805,7 +1805,8 @@ impl Game {
             f.session.aim_pointer();
             let alive = f.session.world.player().is_alive();
             // Menus own the screen; the flight HUD would only add noise.
-            let quiet = (menu_open && !writing) || (online && !alive) || ends;
+            let quiet =
+                (menu_open && !writing) || (online && !alive) || ends || f.session.shows_crash();
             let film = self.aside.is_some();
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
@@ -1835,7 +1836,9 @@ impl Game {
             }
             scene.dark = dark.map(|s| if menu_open { page_opacity(s) } else { 1.0 });
             if (!menu_open || writing) && !(ends && !f.session.ending.is_over()) {
-                let objective = if online {
+                let objective = if let Some(b) = eject_card(&f.session, io.config) {
+                    Some(b)
+                } else if online {
                     let mut b = self.lobby.banner(alive);
                     if writing {
                         // No card: whoever writes still flies.
@@ -1998,6 +2001,21 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
         lines,
         accent: due.task == Task::Flat,
     }
+}
+
+/// How to get out: while the key is held too shortly, or the jet sinks.
+fn eject_card(s: &FlightSession, config: &InputConfig) -> Option<UiBanner> {
+    let holds = s.ending.is_holding() && s.world.player().is_manned();
+    if s.projector.is_some() || !(holds || s.is_sinking()) {
+        return None;
+    }
+    let key = BindTarget::Button(ButtonAction::Eject).current(config);
+    let key = key.unwrap_or_else(|| "the eject key".to_owned());
+    Some(UiBanner {
+        header: if holds { "Ejecting" } else { "Sinking" }.to_owned(),
+        lines: vec![format!("Hold {key} to eject.")],
+        accent: true,
+    })
 }
 
 fn objective_card(update: &MissionUpdate, hints: bool) -> UiBanner {
