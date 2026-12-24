@@ -195,24 +195,35 @@ comes from NASA's F-15 ACTIVE, a real research jet.
 <table>
 <tr>
 <td width="50%">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/xf15_dark.jpg">
-  <img src="docs/media/xf15_light.jpg" width="400" alt="Four midnight blue XF-15s in formation, with canards and gold edges" />
-</picture>
-<br><sub>The fictional XF-15 Altair, in its first livery. The white lines are the constellation Aquila, with Altair in gold.</sub>
+<img src="website/media/xf15_standard.webp" width="400" alt="XF-15 in midnight blue with a constellation in white lines and one gold star" />
+<br><sub>First Magnitude: the constellation Aquila, its stars in their true places, with Altair in gold.</sub>
 </td>
 <td width="50%">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/xf15_cockpit_dark.jpg">
-  <img src="docs/media/xf15_cockpit_light.jpg" width="400" alt="View from the XF-15 cockpit, with test instruments where the weapon panels would be" />
-</picture>
-<br><sub>Its cockpit has no weapon controls, and a plate with its name and number.</sub>
+<img src="website/media/xf15_metal.webp" width="400" alt="XF-15 in bare metal with heat stains round the engines" />
+<br><sub>Bare metal.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<img src="website/media/xf15_test.webp" width="400" alt="XF-15 in white with orange wing tips and fins" />
+<br><sub>Test colours.</sub>
+</td>
+<td width="50%">
+<img src="website/media/xf15_black.webp" width="400" alt="XF-15 in matte black" />
+<br><sub>Matte black.</sub>
 </td>
 </tr>
 </table>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/xf15_cockpit_dark.jpg">
+  <img src="docs/media/xf15_cockpit_light.jpg" width="820" alt="View from the XF-15 cockpit, with a page for canards and nozzles where others have radar" />
+</picture>
+
+Its cockpit has no weapon controls. A screen shows the canards and nozzles instead, and a plate on the left gives its name and number.
+
 Pick it in the Hangar, or start with `cargo run --release -p sortie-app -- --aircraft xf15`. It carries no weapons and is for
-free flight only: missions, dogfights and online games do not take it. It has four liveries.
+free flight only: missions, dogfights and online games do not take it.
 
 Measured in the simulator with half its fuel, beside the two jets it borrows from. Its inputs are estimates, so these figures
 say how the game flies it and nothing about a real aircraft:
