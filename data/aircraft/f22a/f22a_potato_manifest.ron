@@ -2,7 +2,7 @@
     id: "f22a",
     tier: "potato",
     cockpit: false,
-    source_file: "assets/prepared/f22a/f22a_potato_master.glb",
+    source_file: ".scratch/f6/f22a/f22a_potato_master.glb",
     lods: [
         (
             lod: "lod0",
@@ -13,8 +13,8 @@
             acmr_after: 0.984,
             overdraw_after: 1.057,
             fetch_ratio_after: 1.002,
-            file_bytes: 1665164,
-            content_hash: "5d90f8255a9e1df0",
+            file_bytes: 1686596,
+            content_hash: "6d1143d140f71fb5",
         ),
         (
             lod: "lod1",
@@ -25,8 +25,8 @@
             acmr_after: 1.121,
             overdraw_after: 1.043,
             fetch_ratio_after: 1.003,
-            file_bytes: 373392,
-            content_hash: "be1727530fdaa7fc",
+            file_bytes: 373356,
+            content_hash: "23eca233f6e8436c",
         ),
         (
             lod: "lod2",
@@ -37,8 +37,8 @@
             acmr_after: 1.438,
             overdraw_after: 1.045,
             fetch_ratio_after: 1.005,
-            file_bytes: 145356,
-            content_hash: "94c5466f8b72f2df",
+            file_bytes: 145320,
+            content_hash: "120f218c9ef62977",
         ),
         (
             lod: "lod3",
@@ -49,8 +49,8 @@
             acmr_after: 1.837,
             overdraw_after: 1.116,
             fetch_ratio_after: 1.0,
-            file_bytes: 36128,
-            content_hash: "cba54c2b88a8cde6",
+            file_bytes: 36092,
+            content_hash: "3365f7e2c2a8981a",
         ),
     ],
 )

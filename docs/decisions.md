@@ -1382,3 +1382,16 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   aircraft, loadout, livery, sky and weather before restoring the player's own settings afterwards.
 - **D-657: A film also keeps every switch and the place of the start.** Films and the cockpit's switches were made on two
   branches. Without the switches a saved cold start would play with a running engine. They take two bytes per tick.
+
+## More detail on the F-22A and F-35A (2026-12-23)
+
+- **D-589: The exteriors of the High tier have no triangle limit.** The limit was 40,000, and both jets had used most of it before
+  they had any small parts. The owner of the project asked for its removal. Potato keeps its limit and its models, and the
+  far models keep their sizes, so only jets seen from close by cost more.
+- **D-590: The normal map of these two jets is 2048 pixels wide on High**, as large as the colours. At 1024 a panel seam was
+  thinner than a texel and vanished. It costs 16 MB of texture memory for each of the two jets on High.
+- **D-591: Small parts are made by `stealth_jets_detail.py` and only High shows them.** They are laid onto the skin by casting
+  rays at it. Places and sizes come from looking at public photographs and are estimates. The seams between a door and the
+  body are still straight cuts; the saw teeth are thin plates on the door that cover them.
+- **D-592: Bays and inner sides of doors have a least brightness.** Light is baked with the weapon doors shut, which left both
+  black once the doors opened.

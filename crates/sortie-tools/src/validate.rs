@@ -284,12 +284,14 @@ pub fn validate_glb(
         ));
     }
 
-    let max_tris = max_tris_override.unwrap_or(match (cockpit, tier) {
-        (true, BakeTier::Potato) => 35_000,
-        (true, _) => 120_000,
-        _ => 40_000,
+    // The exteriors of the High tier have no limit (D-589).
+    let max_tris = max_tris_override.or(match (cockpit, tier) {
+        (true, BakeTier::Potato) => Some(35_000),
+        (true, _) => Some(120_000),
+        (false, BakeTier::Potato) => Some(40_000),
+        (false, _) => None,
     });
-    if triangles > max_tris {
+    if let Some(max_tris) = max_tris.filter(|&m| triangles > m) {
         errors.push(format!(
             "triangle count {triangles} exceeds budget {max_tris}"
         ));

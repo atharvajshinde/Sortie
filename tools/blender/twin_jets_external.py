@@ -810,10 +810,11 @@ def far_pieces(j, level):
         face = np.cross(q.p[:, 1] - q.p[:, 0], q.p[:, 2] - q.p[:, 0])
         q.n = np.repeat((face / np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12))[:, None], 3, 1)
     gone = lambda p: bool(solid) and p.node == "fuselage" and p.mat[0] == "wing"  # noqa: E731
-    want = [0 if gone(p) else len(p.p) * (1.0 if isinstance(level, str) else p.lod[level - 1]) for p in m.pieces]
-    if level == "high" and sum(want) <= TARGET[level]:
+    want = [0 if gone(p) or p.close and level != "high" else len(p.p) * (1.0 if isinstance(level, str) else p.lod[level - 1]) for p in m.pieces]
+    target = j.d.get("high_tris", TARGET[level]) if level == "high" else TARGET[level]
+    if level == "high" and sum(want) <= target:
         return m.pieces
-    room = TARGET[level] - sum(len(q.p) for q in solid)
+    room = target - sum(len(q.p) for q in solid)
     goal = room * 0.97
     for _ in range(3):
         k = 1.0
