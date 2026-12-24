@@ -15,6 +15,7 @@ pub mod ramp;
 pub mod rng;
 pub mod sky_effects;
 pub mod sky_state;
+pub mod solids;
 pub mod storms;
 pub mod sun;
 

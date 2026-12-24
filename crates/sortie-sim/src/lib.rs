@@ -41,6 +41,7 @@ pub mod propulsion;
 pub mod radar_missile;
 pub mod remote;
 pub mod sensors;
+pub mod solids;
 pub mod stores;
 pub mod systems;
 pub mod table;
