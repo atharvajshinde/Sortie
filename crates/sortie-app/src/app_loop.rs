@@ -48,7 +48,11 @@ impl TestRun {
     ) -> Result<Self, AppError> {
         let data_dir = || sortie_core::paths::find_data_dir().ok_or(AppError::MissingDataDir);
         let terrain = if scene.needs_terrain() {
-            let t = Terrain::load(&data_dir()?.join("terrain/sierra"))?;
+            let t = Terrain::load(
+                &data_dir()?
+                    .join("terrain")
+                    .join(opts.map.as_deref().unwrap_or("sierra")),
+            )?;
             renderer.load_terrain(&t, tier)?;
             Some(t)
         } else {
