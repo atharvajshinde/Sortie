@@ -1,0 +1,20 @@
+(
+    id: "xf15",
+    tier: "potato",
+    cockpit: true,
+    source_file: "assets/prepared/xf15/xf15_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "xf15_cockpit_potato.glb",
+            triangles: 22535,
+            vertices: 44224,
+            acmr_before: 2.011,
+            acmr_after: 1.966,
+            overdraw_after: 1.03,
+            fetch_ratio_after: 1.002,
+            file_bytes: 3728232,
+            content_hash: "f5f91b54303238d3",
+        ),
+    ],
+)

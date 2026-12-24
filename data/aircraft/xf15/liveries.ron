@@ -1,0 +1,10 @@
+// The liveries of this fictional jet, in the order the Hangar shows them. The
+// first is the paint inside the model. Each of the others has a colour picture
+// per tier, `<picture>_high.png` and `<picture>_potato.png`, painted by
+// tools/blender/altair_paint.py. `roughness` below 1 is glossier than standard.
+(liveries: [
+    (id: "standard", name: "First Magnitude"),
+    (id: "metal", name: "Bare metal", picture: Some("liveries/metal")),
+    (id: "test", name: "Test colours", picture: Some("liveries/test")),
+    (id: "black", name: "Matte black", picture: Some("liveries/black"), roughness: 2.2),
+])
