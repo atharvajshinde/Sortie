@@ -91,6 +91,11 @@ The crew member, the wheel chocks and the taxi line are shapes made in code (`cr
 `ramp.rs`). The start-up, switch and taxi sounds are synthesised (`crates/sortie-audio/src/start_voice.rs`, `switches.rs`).
 No recording, model or picture was used. All of it is under the project's licence.
 
+## Airbase
+
+Buildings, vehicles, flight line equipment, signs and markings are shapes made in code (`crates/sortie-render/src/airbase/`). No
+model, picture, real unit's insignia or maker's mark was used. All of it is under the project's licence.
+
 ## Modifications Made
 
 All sourced `.glb` models are normalized (real-world metre scale, `+Z` forward / `+Y` up, CG origin), stripped of unused attributes, separated into §6.2 animated sub-nodes and empties, material-consolidated (`≤ 4` external Potato / `≤ 6` cockpit), texture-packed (`1024²` Potato / `2048²` High), and simplified to multi-LOD meshes via `tools/blender/` and `sortie-tools bake` (`meshopt`).
