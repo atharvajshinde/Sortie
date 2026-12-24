@@ -203,9 +203,9 @@ fn idle_thrust_against_a_building_holds_still_and_harms_nothing() {
 #[test]
 fn a_wingtip_that_catches_a_pole_turns_the_jet() {
     for jet in test_jets() {
-        // The floodlight at 219 across, 78 along, near the right wingtip.
+        // The floodlight at 219 across, 200 along, near the right wingtip.
         let out = 0.5 * jet.aero.wingspan_m - 0.6;
-        let mut w = rolling(&jet, (219.0 - out, 50.0), 0.0, 6.0);
+        let mut w = rolling(&jet, (219.0 - out, 172.0), 0.0, 6.0);
         let mut turned = 0.0_f64;
         let mut hit = None;
         for _ in 0..960 {
@@ -256,7 +256,8 @@ fn the_air_above_and_the_runway_are_free() {
     let s = Solids::of(&f);
     for b in &s.boxes {
         let (across, _) = f.runway_space(b.at.y, -b.at.x);
-        assert!(across - b.reach_m > 190.0, "{across}");
+        // The carts beside the parked jets come nearest.
+        assert!(across - b.reach_m > 176.0, "{across}");
         assert!(b.middle_m + b.half.z < HIGHEST_M - 10.0);
     }
     assert!(s.parked.len() == PARKED_STANDS.len());

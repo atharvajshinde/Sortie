@@ -186,6 +186,7 @@ pub(crate) fn build_range(
             corners: [flat - l - w, flat + l - w, flat + l + w, flat - l + w],
             height_m: height,
             ground_m: f64::from(at.y),
+            shade: 1.0,
         });
     }
 }

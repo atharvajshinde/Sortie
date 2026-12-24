@@ -13,6 +13,7 @@ pub mod error;
 pub mod image_decode;
 pub mod liveries;
 pub mod loader;
+pub mod people;
 pub mod types;
 
 pub use cockpit_controls::{CockpitControls, Control, ControlKind};
@@ -23,6 +24,7 @@ pub use loader::{
     load_cockpit, load_external_bundle, load_glb, load_glb_bytes, load_glb_without_images,
     load_pilot,
 };
+pub use people::{PeopleModel, Person, PersonMesh, SkinnedVertex};
 pub use types::{
     AircraftAssetTier, AircraftEmpties, AircraftExternalBundle, AlphaMode, DecodedImage,
     DisplayQuad, MaterialData, MeshVertex, ModelAsset, ModelNode, PrimitiveData,

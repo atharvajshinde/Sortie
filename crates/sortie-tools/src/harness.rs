@@ -188,6 +188,18 @@ impl Harness {
         self.render_frame(scene, scene.default_tier(), &frame)
     }
 
+    /// Renders `frame` with its people at one level of detail, or by distance
+    /// with `None`.
+    pub fn render_people(
+        &mut self,
+        tier: QualityTier,
+        frame: &Scene,
+        level: Option<usize>,
+    ) -> Result<RgbaImage, HarnessError> {
+        self.renderer.set_people_level(level);
+        self.render_frame(TestScene::Terrain, tier, frame)
+    }
+
     /// Renders the opening card `time_s` after it began.
     pub fn title_card(
         &mut self,

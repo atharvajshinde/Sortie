@@ -32,6 +32,7 @@ pub const TERRAIN_VERT: &str = include_str!("../../../data/shaders/terrain.vert"
 pub const TERRAIN_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
 /// Screen-space overlay quads.
@@ -61,6 +62,18 @@ pub const AFTERBURNER_FRAG: &str = include_str!("../../../data/shaders/afterburn
 pub const BLOB_SHADOW_VERT: &str = include_str!("../../../data/shaders/blob_shadow.vert");
 /// Soft radial darkening mask for Potato blob shadows.
 pub const BLOB_SHADOW_FRAG: &str = include_str!("../../../data/shaders/blob_shadow.frag");
+/// People of the airbase, posed on the processor.
+pub const PEOPLE_VERT: &str = include_str!("../../../data/shaders/people.vert");
+/// Their skin, cloth and equipment.
+pub const PEOPLE_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/people.frag"),
+);
+/// Contact shadows of people.
+pub const PEOPLE_SHADE_VERT: &str = include_str!("../../../data/shaders/people_shade.vert");
+/// Soft edge of those shadows.
+pub const PEOPLE_SHADE_FRAG: &str = include_str!("../../../data/shaders/people_shade.frag");
 /// 3D cockpit (Medium/High): normal map, sun shadow, displays and glass.
 pub const COCKPIT_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),

@@ -980,3 +980,74 @@ Potato, looking ahead from the stand with line and crew (limits: 150 draws, 150,
 | F-35A | 92 | 141,311 |
 
 The F-16C was 144 over before the taxi line got points every 4 m in turns and 32 m on straights. Only 50 are left.
+
+## Six people of the airbase (2026-12-24)
+
+`sortie-tools people-views`, 1280x720, all six 8 m from the camera on the runway. The same view is drawn first without them.
+
+| Tier | Draws without | with | Triangles without | with | Textures without | with |
+|---|---|---|---|---|---|---|
+| Potato | 40 | 42 | 77,421 | 80,350 | 32.61 MB | 33.95 MB |
+| High | 100 | 102 | 201,353 | 250,218 | 135.17 MB | 177.83 MB |
+
+So they add 2 draws on both tiers, 2,929 triangles on Potato (limit 3,000) and 48,865 on High (limit 50,000). Both counts of
+triangles include the contact shadows. `data/people` is 16.3 MB. Frame times were not measured.
+
+| Triangles | LOD0 | LOD1 | LOD2 |
+|---|---|---|---|
+| Limit | 12,000 | 2,500 | 500 |
+| Most of the six | 11,970 | 2,473 | 493 |
+
+## The airbase from a few metres (2026-12-24)
+
+Intel Iris Xe (ADL GT2), 1280x720, morning, clear, 60 frames, by `scripts/base_views.py --bench`. "Before" is commit b5c0d81.
+Other sessions were open on the same PC and 60 frames are few, so the GPU times are a rough guide only.
+
+| View | Tier | Draws before | after | Triangles before | after | GPU before | after |
+|---|---|---|---|---|---|---|---|
+| stand | Potato | 69 | 71 | 109,287 | 101,395 | 2.927 | 2.582 ms |
+| stand-left | Potato | 61 | 66 | 103,503 | 101,034 | 4.093 | 3.256 ms |
+| stand-right | Potato | 60 | 66 | 107,725 | 106,583 | 4.709 | 3.202 ms |
+| crew | Potato | 64 | 69 | 116,082 | 113,638 | 3.461 | 3.440 ms |
+| bottle | Potato | 59 | 65 | 108,086 | 105,430 | 3.345 | 2.906 ms |
+| line | Potato | 64 | 69 | 114,455 | 113,998 | 2.556 | 2.666 ms |
+| hangar | Potato | 69 | 74 | 113,333 | 108,916 | 4.451 | 4.012 ms |
+| shelter | Potato | 67 | 72 | 111,487 | 106,704 | 3.377 | 2.460 ms |
+| tower | Potato | 69 | 74 | 114,489 | 110,176 | 3.097 | 3.478 ms |
+| yard | Potato | 58 | 63 | 99,279 | 97,493 | 3.146 | 3.475 ms |
+| taxiway | Potato | 62 | 65 | 112,487 | 110,343 | 3.136 | 2.213 ms |
+| hold | Potato | 68 | 71 | 110,573 | 102,795 | 3.097 | 2.835 ms |
+| above | Potato | 62 | 64 | 106,205 | 106,107 | 3.233 | 5.739 ms |
+| gate | Potato | - | 77 | - | 103,357 | - | 3.555 ms |
+| park | Potato | - | 61 | - | 95,811 | - | 2.610 ms |
+| stand | High | 183 | 189 | 399,557 | 392,777 | 10.950 | 11.281 ms |
+| stand-left | High | 149 | 156 | 336,249 | 478,719 | 10.866 | 11.441 ms |
+| stand-right | High | 153 | 159 | 356,277 | 402,697 | 9.636 | 10.141 ms |
+| crew | High | 145 | 152 | 332,135 | 481,011 | 8.935 | 11.892 ms |
+| bottle | High | 143 | 149 | 328,095 | 508,943 | 11.244 | 10.546 ms |
+| line | High | 150 | 157 | 330,795 | 452,879 | 9.047 | 10.176 ms |
+| hangar | High | 156 | 163 | 332,573 | 409,383 | 8.823 | 11.752 ms |
+| shelter | High | 155 | 162 | 320,027 | 351,797 | 10.187 | 11.197 ms |
+| tower | High | 158 | 165 | 345,419 | 520,783 | 8.503 | 8.976 ms |
+| yard | High | 147 | 154 | 319,471 | 483,395 | 11.025 | 9.703 ms |
+| taxiway | High | 153 | 160 | 341,878 | 412,782 | 11.533 | 9.658 ms |
+| hold | High | 185 | 190 | 396,879 | 387,779 | 10.520 | 11.140 ms |
+| above | High | 150 | 154 | 284,863 | 287,267 | 10.634 | 11.949 ms |
+| gate | High | - | 167 | - | 346,979 | - | 11.164 ms |
+| park | High | - | 148 | - | 423,921 | - | 9.461 ms |
+
+Potato, looking ahead from the stand with line and crew (limits: 150 draws, 150,000 triangles). "Before" is the table of the
+section above.
+
+| Jet | Draws before | after | Triangles before | after |
+|---|---|---|---|---|
+| F-15C | 103 | 105 | 149,776 | 140,982 |
+| F-16C | 99 | 101 | 149,950 | 140,944 |
+| F/A-18C | 95 | 97 | 148,265 | 139,533 |
+| F-22A | 89 | 91 | 145,198 | 136,428 |
+| F-35A | 92 | 94 | 141,311 | 132,545 |
+
+Cutting the base's far mesh into cells and leaving out those behind the eye saves more than the new things cost.
+
+Close detail within range of a stand, the most of the seven stands: Potato 4,602 triangles (limit 5,000), Medium 57,622
+(60,000), High 181,508 (200,000). A test holds these limits.

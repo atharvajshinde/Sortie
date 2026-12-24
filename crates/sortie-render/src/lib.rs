@@ -43,6 +43,7 @@ pub mod mesh;
 pub mod motion;
 pub mod night;
 pub mod overlay;
+pub mod people;
 pub mod pilot_body;
 pub mod post;
 pub mod profiler;
