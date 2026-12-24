@@ -1051,3 +1051,43 @@ Cutting the base's far mesh into cells and leaving out those behind the eye save
 
 Close detail within range of a stand, the most of the seven stands: Potato 4,602 triangles (limit 5,000), Medium 57,622
 (60,000), High 181,508 (200,000). A test holds these limits.
+
+## The airbase with its crew at work (2026-12-24)
+
+Intel Iris Xe (ADL GT2, Core i5-1235U), 1280x720, morning, clear, no vsync, last 240 of 400 to 1,600 frames. Nothing else busy on
+the PC. Commit 4e9b4af. Times in ms: a whole frame, its 99th percentile, and the graphics chip alone.
+
+| View | Jet | Tier | Frame | 99% | GPU | Draws | Triangles |
+|---|---|---|---|---|---|---|---|
+| Cockpit on the stand | F-16C | Potato | 4.1 | 5.4 | 2.6 | 103 | 141,863 |
+| Cold start, cockpit | F-15C | Potato | 4.0 | 4.9 | 2.4 | 107 | 141,689 |
+| Cockpit on the runway | F-16C | Potato | 4.6 | 5.0 | 3.4 | 88 | 139,846 |
+| Cockpit on the runway | F-22A | Potato | 4.5 | 5.0 | 3.3 | 79 | 134,128 |
+| Chase view, on the runway | F-22A | Potato | 3.2 | 3.5 | 2.4 | 63 | 126,930 |
+| Cockpit on the runway | F-35A | Potato | 4.4 | 5.0 | 3.2 | 82 | 130,551 |
+| Chase view, on the runway | F-35A | Potato | 3.3 | 3.5 | 2.4 | 63 | 127,052 |
+| Along the flight line | - | Potato | 3.7 | 4.0 | 3.1 | 72 | 116,480 |
+| Into the open hangar | - | Potato | 3.0 | 3.4 | 2.5 | 75 | 108,962 |
+| Cockpit on the stand | F-16C | Medium | 5.6 | 6.5 | 3.9 | 214 | 519,299 |
+| Cold start, cockpit | F-15C | Medium | 6.2 | 7.0 | 4.5 | 225 | 519,807 |
+| Cockpit on the runway | F-16C | Medium | 4.9 | 5.8 | 3.5 | 188 | 486,644 |
+| Cockpit on the runway | F-22A | Medium | 5.3 | 6.3 | 3.6 | 155 | 448,212 |
+| Chase view, on the runway | F-22A | Medium | 3.4 | 3.8 | 2.5 | 113 | 295,038 |
+| Cockpit on the runway | F-35A | Medium | 5.1 | 6.0 | 3.4 | 167 | 432,256 |
+| Chase view, on the runway | F-35A | Medium | 5.0 | 5.2 | 4.0 | 113 | 287,723 |
+| Along the flight line | - | Medium | 5.6 | 5.9 | 3.9 | 117 | 245,854 |
+| Into the open hangar | - | Medium | 3.7 | 4.1 | 3.2 | 123 | 231,495 |
+| Cockpit on the stand | F-16C | High | 7.4 | 9.1 | 5.3 | 279 | 690,982 |
+| Cold start, cockpit | F-15C | High | 7.2 | 7.9 | 5.4 | 290 | 685,310 |
+| Cockpit on the runway | F-16C | High | 7.3 | 8.2 | 5.8 | 233 | 588,408 |
+| Cockpit on the runway | F-22A | High | 7.2 | 8.2 | 5.7 | 200 | 550,087 |
+| Chase view, on the runway | F-22A | High | 6.2 | 6.5 | 4.9 | 154 | 472,867 |
+| Cockpit on the runway | F-35A | High | 7.0 | 7.9 | 5.5 | 212 | 534,062 |
+| Chase view, on the runway | F-35A | High | 6.0 | 6.2 | 4.8 | 154 | 458,165 |
+| Along the flight line | - | High | 7.6 | 7.9 | 7.4 | 160 | 461,293 |
+| Into the open hangar | - | High | 6.3 | 6.5 | 6.1 | 166 | 410,465 |
+
+- 60 fps allows 16.7 ms. The slowest view takes 7.6 ms.
+- Potato, cockpit on the stand, all five jets: 93 to 107 draws (limit 150) and 133,170 to 141,863 triangles (limit 150,000). The
+  people add at most 3 draws to any view of `base_views.py` against the table above.
+- **Over the plan:** Medium on the stand draws 519,299 (F-16C) and 519,807 triangles (F-15C); the plan says 500,000. It takes 6.2 ms.
