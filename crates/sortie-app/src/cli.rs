@@ -60,6 +60,8 @@ pub struct Options {
     pub open_screen: Option<String>,
     /// Keys to press once the game is up, one per frame.
     pub keys: Vec<Option<Keycode>>,
+    /// Map of the first free flight, a folder name in `data/terrain`.
+    pub map: Option<String>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
     pub mission: Option<String>,
     /// Host an online game with the saved rules, and play in it.
@@ -133,6 +135,7 @@ impl Default for Options {
             camera: None,
             open_screen: None,
             keys: Vec::new(),
+            map: None,
             mission: None,
             host: false,
             join: None,
@@ -168,6 +171,7 @@ impl Options {
             || self.bomb_demo
             || self.taxi_demo.is_some()
             || self.trip_demo
+            || self.map.is_some()
             || self.mission.is_some()
             || self.camera.is_some()
             || self.frames.is_some()
@@ -195,7 +199,8 @@ Usage: sortie [OPTIONS]
 With no options, opens the main menu. Missions and free flight are chosen there.
 
 Options:
-  --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
+  --map <ID>                   Map of the flight: sierra (default), vale, nordland
+  --runway                     Start on the map's runway ready for takeoff
   --parked                     Start on a stand there with everything switched off
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
   --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
@@ -484,6 +489,7 @@ where
                 }
                 opts.open_screen = Some(v);
             }
+            "--map" => opts.map = Some(value("--map")?),
             "--mission" => opts.mission = Some(value("--mission")?),
             "--host" => opts.host = true,
             "--join" => opts.join = Some(value("--join")?),
@@ -608,9 +614,12 @@ mod tests {
             "--runway",
             "--time",
             "2.5",
+            "--map",
+            "nordland",
         ])
         .expect("valid");
         assert_eq!(o.scene, Some(TestScene::Sky));
+        assert_eq!(o.map.as_deref(), Some("nordland"));
         assert_eq!(o.tier, Some(QualityTier::Potato));
         assert!(o.free_fly && o.start == StartPlace::Runway);
         assert_eq!(o.time_s, Some(2.5));

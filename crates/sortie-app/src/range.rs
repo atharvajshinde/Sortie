@@ -146,6 +146,9 @@ fn unfitness_m(terrain: &Terrain, x: f64, z: f64) -> Option<f64> {
     for i in -3..=3 {
         for j in -3..=3 {
             let (px, pz) = (x + f64::from(i) * 90.0, z + f64::from(j) * 90.0);
+            if !terrain.heightfield.contains(px, pz) || at_sea(terrain, px, pz) {
+                return None;
+            }
             let cover = cover_at(terrain, px, pz)?;
             if matches!(cover, LandUse::Water | LandUse::Village) {
                 return None;
@@ -160,16 +163,31 @@ fn unfitness_m(terrain: &Terrain, x: f64, z: f64) -> Option<f64> {
     Some(hi - lo + wooded)
 }
 
-/// What covers the ground at `(x, z)`, inside the map's detailed core.
+/// What covers the ground at `(x, z)`: from the detailed core, else from the
+/// land around it. `None` off the map.
 pub fn cover_at(terrain: &Terrain, x: f64, z: f64) -> Option<LandUse> {
-    let hf = &terrain.heightfield;
-    if !hf.contains(x, z) {
-        return None;
-    }
-    let per_m = f64::from(terrain.land_use.size()) / hf.extent_m();
+    let core = (&terrain.heightfield, &terrain.land_use);
+    let around = terrain
+        .outer
+        .as_ref()
+        .map(|o| (&o.heightfield, &o.land_use));
+    let (hf, land_use) = [Some(core), around]
+        .into_iter()
+        .flatten()
+        .find(|(hf, _)| hf.contains(x, z))?;
+    let per_m = f64::from(land_use.size()) / hf.extent_m();
     let o = hf.origin_m();
     let at = |p: f64, o: f64| ((p - o) * per_m).floor() as i64;
-    Some(terrain.land_use.get(at(x, o.x), at(z, o.y)).class())
+    Some(land_use.get(at(x, o.x), at(z, o.y)).class())
+}
+
+/// True where `(x, z)` is open sea, which goes on beyond the map.
+pub fn at_sea(terrain: &Terrain, x: f64, z: f64) -> bool {
+    // The sea is exactly flat and land lies above it.
+    const LEVEL_WITHIN_M: f64 = 0.05;
+    terrain.desc.sea_level_m.is_some_and(|sea_m| {
+        !terrain.contains(x, z) || terrain.height_at(x, z) <= sea_m + LEVEL_WITHIN_M
+    })
 }
 
 #[cfg(test)]
@@ -179,7 +197,7 @@ mod tests {
 
     #[test]
     fn every_map_has_a_dry_and_fairly_flat_range() {
-        for map in ["sierra", "vale"] {
+        for map in ["sierra", "vale", "nordland"] {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain");
             let terrain = Terrain::load(&dir.join(map)).expect("terrain");
             let range = Range::new(&terrain);
@@ -189,7 +207,25 @@ mod tests {
             for t in range.targets() {
                 let p = frames::ned_to_render_pos(t.pos_ned_m);
                 assert!((p.y - terrain.height_at(p.x, p.z)).abs() < 0.01);
+                assert!(!at_sea(&terrain, p.x, p.z));
             }
         }
+    }
+
+    #[test]
+    fn the_sea_goes_on_past_the_map_and_not_over_the_airfield() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain");
+        let terrain = Terrain::load(&dir.join("nordland")).expect("terrain");
+        let af = &terrain.desc.airfields[0];
+        assert!(!at_sea(&terrain, af.center_x_m, af.center_z_m));
+        assert!(at_sea(&terrain, -300_000.0, 0.0));
+        // Outside the detailed core, in the open water of the west.
+        assert_eq!(
+            cover_at(&terrain, -60_000.0, 60_000.0),
+            Some(LandUse::Water)
+        );
+        assert!(at_sea(&terrain, -60_000.0, 60_000.0));
+        let dry = Terrain::load(&dir.join("sierra")).expect("terrain");
+        assert!(!at_sea(&dry, -300_000.0, 0.0));
     }
 }
