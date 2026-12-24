@@ -41,6 +41,7 @@ except ImportError:
 
 import airframe_kit as ak  # noqa: E402
 import f16c_paint as fp  # noqa: E402
+import stealth_jets_paint as sp  # noqa: E402
 import twin_jets_paint as tp  # noqa: E402
 from cockpit_kit import linear_to_srgb  # noqa: E402
 from f16c_paint import lin, mix, step  # noqa: E402
@@ -61,6 +62,7 @@ class Jet:
     cg = np.zeros(3)
     plates = ()  # hardware names that near the tail are dirty skin
     side_line = 0.05  # height of the display scheme's side line over `belly_y`
+    fin_w = 0.62  # half-width around `fin_x` that counts as vertical fin
     skins = ("fus", "wing", "fin")  # surface names whose greys `old_grey` knows
 
     def at(self, p):
@@ -205,7 +207,89 @@ class F18(Twin):
         return g((0, 1.72, -4.05)), 0.26, "NAVY"
 
 
-JETS = {j.name: j for j in (F16(), F15(), F18())}
+class Stealth(Twin):
+    """A jet painted by `stealth_jets_paint.py`."""
+
+    skins = ("fus", "nac", "wing", "fin", "stab")
+
+    def old_grey(self, tx, col, rough, n4):
+        sp.camouflage(self, tx, col, rough)
+
+    def panels(self):
+        return sp.panels(self)
+
+    def old_marks(self, font, tpm):
+        self.font = font
+        return [(d.axes, d.lo, d.hi, d.facing) for d in sp.markings(self, tpm)]
+
+    def is_aft_belly(self, name, centre, count):
+        """Dark underside skin behind the cockpit that can match dark hardware."""
+        return (
+            name in ("cockpit", "probe", "innards")
+            and count > 1000
+            and centre[1] < -0.15
+            and centre[2] < 2.5
+            and not self.is_nozzle(centre)
+        )
+
+
+class F22(Stealth):
+    name = "f22a"
+    cg = np.array([0.0, 2.05, -1.53])
+    nozzles, radome_z = [(0.665, 1.85, -7.45)], 8.05
+    nose, tail, half = 11.0, -7.94, 6.78
+    fin_y, fin_z, fin_top, fin_x, fin_w = 0.55, -2.2, 3.00, 2.10, 0.95
+    wing_x, belly_y, side_line = 2.15, -0.35, 0.25
+    code, number, badge = (-3.82, 1.57), (-3.92, 1.05), (5.58, -0.10)
+    code_h = 0.44
+    star_side, star_wing = (6.35, -0.04, 0.40), (4.35, -1.02, 0.62)
+
+    def lamps(self, tx):
+        _, y, z = tx.p.T
+        g, cy = self.cg[2], self.cg[1]
+        return ((np.abs(z - (6.0 - g)) < 0.32) & (np.abs(y - (2.02 - cy)) < 0.045) & (np.abs(tx.n[:, 0]) > 0.35)) | (
+            (y > self.fin_y) & (np.abs(y - (4.40 - cy)) < 0.26) & (np.abs(z - (-5.42 - g) + 0.45 * (y - (4.40 - cy))) < 0.045)
+        )
+
+    def stencils(self, t, ink, pale):
+        g = self.at
+        for f, sx in ((L, 1), (R, -1)):
+            t.text("RESCUE", g((0, 2.50, 5.35)), 0.050, f, ("body",), AMBER)
+            t.text("NO STEP", g((sx * 3.4, 0, -3.65)), 0.050, UP, ("wing",), pale)
+            t.text("NO STEP", g((sx * 5.0, 0, -3.95)), 0.050, UP, ("wing",), pale)
+            t.image(seat_triangle(), g((0, 2.42, 4.85)), 1300, f, ("body",))
+        return g((0, 2.12, 6.55)), 0.09, "U.S. AIR FORCE"
+
+
+class F35(Stealth):
+    name = "f35a"
+    cg = np.array([0.0, 1.95, -0.85])
+    nozzles, radome_z = [(0.0, 1.80, -6.36)], 6.95
+    nose, tail, half = 8.67, -6.97, 5.35
+    fin_y, fin_z, fin_top, fin_x, fin_w = 0.56, -2.8, 2.40, 1.80, 0.85
+    wing_x, belly_y, side_line = 1.90, -0.25, 0.20
+    code, number, badge = (-4.60, 1.56), (-4.68, 1.12), (4.80, -0.17)
+    code_h = 0.36
+    star_side, star_wing = (5.80, -0.25, 0.34), (3.75, -1.50, 0.46)
+
+    def lamps(self, tx):
+        _, y, z = tx.p.T
+        g, cy = self.cg[2], self.cg[1]
+        return ((np.abs(z - (5.55 - g)) < 0.26) & (np.abs(y - (1.94 - cy)) < 0.038) & (np.abs(tx.n[:, 0]) > 0.35)) | (
+            (y > self.fin_y) & (np.abs(y - (3.95 - cy)) < 0.19) & (np.abs(z - (-6.00 - g) + 0.75 * (y - (3.95 - cy))) < 0.040)
+        )
+
+    def stencils(self, t, ink, pale):
+        g = self.at
+        for f, sx in ((L, 1), (R, -1)):
+            t.text("RESCUE", g((0, 2.06, 4.85)), 0.045, f, ("body",), AMBER)
+            t.text("NO STEP", g((sx * 2.9, 0, -2.75)), 0.045, UP, ("wing",), pale)
+            t.text("NO STEP", g((sx * 4.0, 0, -2.95)), 0.045, UP, ("wing",), pale)
+            t.image(seat_triangle(), g((0, 2.02, 4.35)), 1300, f, ("body",))
+        return g((0, 1.86, 5.95)), 0.07, "U.S. AIR FORCE"
+
+
+JETS = {j.name: j for j in (F16(), F15(), F18(), F22(), F35())}
 
 
 # --------------------------------------------------------------------------
@@ -297,10 +381,16 @@ def aggressor(jet, tx, grey, z):
     n = tx.n
     if jet.name == "fa18c":  # desert
         light, mid, dark, below = (186, 164, 128), (150, 120, 86), (104, 84, 66), (170, 164, 150)
+    elif jet.name == "f22a":  # arctic blue-slate splinter
+        light, mid, dark, below = (176, 186, 194), (98, 120, 144), (46, 56, 70), (168, 174, 180)
+    elif jet.name == "f35a":  # timber-stone splinter
+        light, mid, dark, below = (164, 158, 136), (108, 114, 96), (58, 64, 58), (154, 156, 148)
     else:
         light, mid, dark, below = (142, 158, 172), (92, 116, 140), (54, 70, 90), (150, 160, 168)
-    if jet.name == "f15c":
-        col = splinter(jet, tx, 11, 2.3, (light, mid, dark))
+    if jet.name in ("f15c", "f22a", "f35a"):
+        seed = {"f15c": 11, "f22a": 23, "f35a": 37}[jet.name]
+        cell = {"f15c": 2.3, "f22a": 2.2, "f35a": 1.9}[jet.name]
+        col = splinter(jet, tx, seed, cell, (light, mid, dark))
     else:
         a, b = soft(jet, tx, 0.72, 61)
         col = mix(np.tile(lin(light), (len(x), 1)), lin(mid), step(0.585, 0.605, a))
@@ -354,7 +444,13 @@ def display(jet, tx, grey, z):
 
 def leader(jet, tx, grey, z):
     y, w = tx.p[:, 1], tx.edge
-    main, trim = {"f16c": ((116, 26, 30), (206, 164, 62)), "f15c": ((24, 74, 58), (206, 164, 62)), "fa18c": ((26, 48, 98), (212, 214, 208))}[jet.name]
+    main, trim = {
+        "f16c": ((116, 26, 30), (206, 164, 62)),
+        "f15c": ((24, 74, 58), (206, 164, 62)),
+        "fa18c": ((26, 48, 98), (212, 214, 208)),
+        "f22a": ((32, 54, 92), (214, 172, 68)),
+        "f35a": ((132, 34, 34), (208, 212, 214)),
+    }[jet.name]
     # Coloured above a slanted line, with a double band along it.
     slant = y - jet.fin_y - 0.20 - 0.10 * (z - jet.fin_z)
     top = jet.fin_top - 0.34 - y
@@ -380,7 +476,8 @@ def black(jet, tx, grey, z):
     flat = tx.any("wing", "stab")
     col = mix(col, lin(violet), flat * line(tip, 0.045))
     col = mix(col, lin(steel), flat * line(tip - 0.11, 0.018))
-    slant = y + 0.30 * (z - jet.fin_z) - (jet.fin_top - 1.18)
+    fin_drop = 0.82 if jet.name == "f35a" else 1.18
+    slant = y + 0.30 * (z - jet.fin_z) - (jet.fin_top - fin_drop)
     fin = tx.any("fin")
     col = mix(col, lin(violet), fin * step(0.0, 0.5, slant) * 0.85)
     return mix(col, lin(steel), fin * line(slant, 0.022))
@@ -409,6 +506,10 @@ def marks(jet, name, look, tpm):
         t.text(title, place, size, f, ("body",), colour)
         if look.code:
             text, c = look.code
+            if name == "aggressor" and jet.name == "f22a":
+                c = (218, 222, 224)
+            elif name == "aggressor" and jet.name == "f35a":
+                c = (226, 220, 198)
             c = c or (212, 206, 186)
             t.text(text, (0, jet.code[1], jet.code[0]), jet.code_h, f, ("fin",), c)
             t.text(look.number, (0, jet.number[1], jet.number[0]), 0.20, f, ("fin",), c)
@@ -508,7 +609,7 @@ class Canvas:
         """Finds what each chart of the atlas is: the surface whose colour in
         the paint scripts is nearest to today's. Gives today's clean greys."""
         jet, tx, today = self.jet, self.tx, self.today[self.mask]
-        names = list(jet.skins) + [n for n in fp.SURF if n not in jet.skins]
+        names = list(jet.skins) + [n for n in fp.SURF if n not in jet.skins and n != "flapmetal"]
         near, plain = [], []
         for name in names:
             t = self.as_surface(name)
@@ -521,7 +622,7 @@ class Canvas:
         moving = lambda *k: np.any([np.char.startswith(node, a) for a in k], 0)  # noqa: E731
         x, y, _ = tx.p.T
         z = tx.p[:, 2]
-        fin = moving("rudder") | ((y > jet.fin_y) & (z < jet.fin_z) & (np.abs(np.abs(x) - jet.fin_x) < 0.62))
+        fin = moving("rudder") | ((y > jet.fin_y) & (z < jet.fin_z) & (np.abs(np.abs(x) - jet.fin_x) < jet.fin_w))
         stab = moving("stabilator")
         wing = moving("flaperon", "lef_", "flap_") | ((np.abs(x) > jet.wing_x) & ~stab & ~fin & (z > jet.tail + 1.5))
         zone = np.select([fin, stab, wing], [1, 2, 3], 0)
@@ -541,10 +642,12 @@ class Canvas:
                 what[i] = names.index("fin")
             elif names[what[i]] in jet.plates and np.median(z[own]) < -4.5:
                 what[i] = names.index("aft")
+            elif getattr(jet, "is_aft_belly", lambda *_: False)(names[what[i]], tx.p[own].mean(0), len(own)):
+                what[i] = names.index("fus")
             elif what[i] < skins and jet.is_nozzle(tx.p[own].mean(0)):
                 what[i] = skins + e[skins:].argmin()
         kind = what[chart]
-        hardware = moving("missile", "nozzle_petal", "tailhook", "gear_nose", "gear_main")
+        hardware = moving("missile", "nozzle_petal", "nozzle_flap", "tailhook", "gear_nose", "gear_main")
         self.skin = (kind < skins) & ~hardware
         # `zones` is for new paint, `kind` for taking the old one off.
         self.zones = texels(["body", "fin", "stab", "wing"], zone, tx.p, tx.n)
