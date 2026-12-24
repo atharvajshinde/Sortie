@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the F-15C and F/A-18C cockpits from the F-16C's kit (headless Blender 5.x).
+"""Builds the F-15C, F/A-18C and XF-15 Altair cockpits from the F-16C's kit (headless Blender 5.x).
 
 All geometry, labels and textures are original and made by these scripts.
 
@@ -10,6 +10,9 @@ third with the compass below it, digital fuel display under the left one. Both
 have a centre stick, two throttles and a windscreen bow with mirrors.
 ESTIMATED: every size and position, colours, and most of the switches on the
 side consoles. The tub, walls and seat are the F-16C's.
+
+The XF-15 Altair is fictional. It has the F-15C's cockpit without anything that
+aims, arms or fires, with test gear in its place and a data plate.
 
 Usage:
   blender --background --python tools/blender/cockpit_twins.py -- \
@@ -141,13 +144,44 @@ def clock(s: Sub, x, y, d=46.0) -> None:
     s.needle(x, y, "needle_clock_sec", d * 0.36, z=5.0, width=1.1, mat="yellow")
 
 
-def eagle_panel(c: Cockpit) -> None:
-    p, fr = f16.panel_base(c)
-    v = lambda y: y + BELOW
+def data_plate(p: Panel, x, y) -> None:
+    """The maker's plate, of bare metal with engraved letters."""
+    s = p.sub(x, y, 98, 52, z=3.2, mat="metal", screws=False)
+    p.d.rect(s.x, s.y, 96, 50, (196, 198, 196, 255), None, 0.7, 2)
+    p.d.rect(s.x, s.y, 92, 46, None, PLATE_INK, 0.9, 2)
+    s.text(0, 13, "SORTIE", 12.0, PLATE_INK)
+    p.d.line([(s.x - 38, s.y + 4.5), (s.x + 38, s.y + 4.5)], PLATE_INK, 0.6)
+    s.text(0, -3.5, "XF-15 ALTAIR", 9.0, PLATE_INK)
+    s.text(0, -15, "No. 001", 7.5, PLATE_INK)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            s.screw(sx * 42.5, sy * 19.5)
 
-    f16.mfd(c, p, -172, v(-106), "mfd_L", 0.80)
-    f16.mfd(c, p, -172, v(-238), "mfd_R", 0.80)
 
+PLATE_INK = (16, 17, 19, 255)
+
+
+def test_panels(p: Panel, v) -> None:
+    """Where the F-15C has its armament and countermeasures."""
+    p.sub(-292, v(-76), 104, 80)
+    data_plate(p, -292, v(-68))
+    s = p.sub(-292, v(-160), 104, 80, "FIRE WARNING")
+    fire_warning(s)
+    s = p.sub(-292, v(-246), 104, 84, "TEST DATA")
+    s.toggle(-34, 10, "RECORD", "ON", "OFF", -1)
+    s.button(0, 10, 14, 13, "", "yellow", 6, "EVENT")
+    s.knob(34, 12, 5.5, 10, "HUD BRT@hud_brightness")
+    fill_low(s, "CHANNEL", "RATE")
+
+
+def fire_warning(s: Sub) -> None:
+    for x, lab in ((-32, "LEFT"), (0, "AMAD"), (32, "RIGHT")):
+        s.lamp(x, 8, 1, 26, 13)
+        s.text(x, -4, lab, 3.4)
+    s.toggle(0, -22, "", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
+
+
+def eagle_arms(p: Panel, v) -> None:
     s = p.sub(-292, v(-76), 104, 80, "ARMAMENT")
     s.toggle(-34, 0, "MASTER@master_arm", "ARM", "SAFE", red=True, label="MASTER ARM")
     s.lamp(4, 6, 60, 24, 12)
@@ -155,16 +189,26 @@ def eagle_panel(c: Cockpit) -> None:
     s.button(4, -23, 14, 11, "WPN@weapon_mode", d=5, size=3.4, what="Weapon select")
     s.knob(34, -26, 5.5, 10, "HUD BRT@hud_brightness")
     s = p.sub(-292, v(-160), 104, 80, "FIRE WARNING")
-    for x, lab in ((-32, "LEFT"), (0, "AMAD"), (32, "RIGHT")):
-        s.lamp(x, 8, 1, 26, 13)
-        s.text(x, -4, lab, 3.4)
-    s.toggle(0, -22, "", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
+    fire_warning(s)
     s = p.sub(-292, v(-246), 104, 84, "CMD")
     for x, cell, lab in ((-28, 53, "CHAFF"), (6, 54, "FLARE")):
         s.digits(x, 14, cell, 24, 11)
         s.text(x, 2, lab, 3.4)
     fill_low(s, "MODE", "DISP")
     s.button(38, 10, 14, 13, "REL@flare", "yellow", 6, size=3.6, what="Flare release")
+
+
+def eagle_panel(c: Cockpit, armed=True) -> None:
+    p, fr = f16.panel_base(c)
+    v = lambda y: y + BELOW
+
+    f16.mfd(c, p, -172, v(-106), "mfd_L", 0.80)
+    f16.mfd(c, p, -172, v(-238), "mfd_R", 0.80)
+
+    if armed:
+        eagle_arms(p, v)
+    else:
+        test_panels(p, v)
 
     scope_ring(c, p, 146, v(-76))
     s = p.sub(146, v(-172), 84, 100, "ACCEL / CLOCK", mat="black")
@@ -527,15 +571,33 @@ NOTES = {
 }
 
 
+# The Altair keeps the F-15C's cockpit, but for what aims, arms or listens for weapons.
+def altair() -> None:
+    LEFT_AUX["xf15"], RIGHT_DIALS["xf15"] = LEFT_AUX["f15c"], RIGHT_DIALS["f15c"]
+    near, wide = LEFT_CONSOLE["f15c"]
+    lights, _radar, _intercom, _iff = wide
+    LEFT_CONSOLE["xf15"] = (near, (
+        lights,
+        ("TELEMETRY", (("T", "LINK", 1), ("K", "POWER"), ("K", "CHANNEL"), ("T", "STRAIN", 1))),
+        ("INTERCOM", (("K", "TOWER"), ("K", "CHASE"), ("K", "TONE"), ("K", "ILS"), ("K", "TCN"))),
+        ("IFF", (("K", "MASTER"), ("T", "MODE 1", 1), ("T", "MODE 3", 1), ("K", "REPLY"))),
+    ))
+    RIGHT_CONSOLE["xf15"] = (*RIGHT_CONSOLE["f15c"][:-1], ("CAMERAS", (("T", "NOZZLE", 1), ("T", "CANARD", 1), ("T", "TAIL", 1), ("K", "SPEED"))))
+    NOTES["xf15"] = {k: v.replace("the real jet", "the F-15C").replace("real jet", "F-15C") for k, v in NOTES["f15c"].items() if k not in ("weapon_mode", "flare", "osb_L_1")}
+
+
+altair()
+
+
 def build(jet: str):
     def make(high: bool, atlas_px) -> Cockpit:
         c = Cockpit(high, atlas_px)
-        eagle = jet == "f15c"
+        eagle, armed = jet != "fa18c", jet != "xf15"
         f16.glare_shield(c)
         f16.hud(c, () if eagle else ((-1, (9, 10, 11)),))
-        f16.eyebrows(c)
+        f16.eyebrows(c, armed)
         (eagle_up_front if eagle else hornet_up_front)(c)
-        (eagle_panel if eagle else hornet_panel)(c)
+        eagle_panel(c, armed) if eagle else hornet_panel(c)
         left_aux(c, LEFT_AUX[jet])
         right_aux(c, RIGHT_DIALS[jet])
         left_console(c, *LEFT_CONSOLE[jet])

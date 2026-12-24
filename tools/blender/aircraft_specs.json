@@ -304,5 +304,18 @@
     "max_tex_high": 2048,
     "max_tex_potato": 1024,
     "max_orm_high": 1024
+  },
+  "xf15": {
+    "display_name": "XF-15 Altair (fictional)",
+    "length_m": 19.43,
+    "wingspan_m": 13.05,
+    "height_m": 5.63,
+    "engines": 2,
+    "fuselage_y_offset_frac": 0.0,
+    "lod_targets": { "lod0": 32000, "lod1": 8000, "lod2": 2000, "lod3": 400 },
+    "max_materials_potato": 4,
+    "max_tex_high": 2048,
+    "max_tex_potato": 1024,
+    "max_orm_high": 1024
   }
 }

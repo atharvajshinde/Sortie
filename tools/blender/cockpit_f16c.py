@@ -458,7 +458,7 @@ def hud(c: Cockpit, indexers=((-1, (9, 10, 11)), (1, (12, 13, 14)))) -> None:
         c.s(box(10, 10, 40, "black"), translate(side * 0.128, 0.542, -0.178), key="idxpost", density=0.5)
 
 
-def eyebrows(c: Cockpit) -> None:
+def eyebrows(c: Cockpit, armed=True) -> None:
     for side in (-1, 1):
         r = side * 0.212
         tilt = side * 5.0
@@ -470,7 +470,8 @@ def eyebrows(c: Cockpit) -> None:
             s.lamp_button(44, 0, 0, 30, 15, "MASTER CAUTION@caution_reset")
             s.button(12, 0, 15, 13, "F-ACK", size=3.4)
             s.button(-9, 0, 15, 13, "IFF\nIDENT", size=3.0)
-            s.lamp(-40, 0, 60, 26, 13)
+            if armed:
+                s.lamp(-40, 0, 60, 26, 13)
         else:
             for i, cell in enumerate((1, 2, 3, 4, 6)):
                 s.lamp(-51 + 25.5 * i, 0, cell, 22, 13)

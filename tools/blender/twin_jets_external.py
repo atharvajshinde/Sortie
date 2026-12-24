@@ -733,7 +733,7 @@ def tip_missiles(j):
 def lamps(j):
     """Position lights, beacon and tail light; also the points the game reads."""
     m, d = j.m, j.d
-    f15 = j.name == "f15c"
+    f15 = j.name in ("f15c", "xf15")
     tip = j.at((6.51, 2.48, -4.62) if f15 else (5.70, 2.045, -2.25))
     tail = j.at((1.70, 2.29, -9.13) if f15 else (0.0, 1.78, -7.23))
     b = V(0, 0, 0.30 if f15 else -1.10) - V(0, 0, j.cg[2])
@@ -804,7 +804,7 @@ def far_pieces(j, level):
         return out
     # These one-piece wings fall apart at this size, so a thinned solid
     # stands in for it, as on the farthest model.
-    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name in ("f15c", "f35a") else []
+    solid = [fx.shell_piece(m.pieces, k, p, 64) for p, k, n in j.shells if k == ("wing",) and n >= 20] if level == 2 and j.name in ("f15c", "xf15", "f35a") else []
     for q in solid:
         # Its corners all lie on sharp edges, whose normals would streak it.
         face = np.cross(q.p[:, 1] - q.p[:, 0], q.p[:, 2] - q.p[:, 0])
