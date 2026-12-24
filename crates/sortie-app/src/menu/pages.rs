@@ -981,6 +981,8 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
             &sentence_case(&e.callsign),
             if e.drone {
                 "Target drone, unarmed".to_owned()
+            } else if e.escorted {
+                "Raider, flies straight on".to_owned()
             } else {
                 let gun = if e.rounds == Some(0) { "No gun" } else { "Gun" };
                 let missiles = match e.aim9_count {
@@ -991,7 +993,11 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
             },
         ));
     }
-    let escorted = desc.enemies.iter().filter(|e| e.escorted).count();
+    let escorted = desc
+        .enemies
+        .iter()
+        .filter(|e| e.friendly && e.escorted)
+        .count();
     if escorted > 0 {
         rows.push(fact("To protect", format!("{escorted} aircraft")));
     }

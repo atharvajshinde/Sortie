@@ -1668,7 +1668,7 @@ impl FlightSession {
                     .map(|(u, v, _)| [u, v]),
                     bearing_deg: bearing,
                     distance_m: dist,
-                    label: SteerName::new("RWY34"),
+                    label: runway_name(af.heading_deg),
                 }
             })
         });
@@ -2171,6 +2171,12 @@ impl FlightSession {
     }
 }
 
+/// The name painted on a runway of this heading, `RWY34` for 340 degrees.
+fn runway_name(heading_deg: f64) -> SteerName {
+    let tens = (heading_deg / 10.0).round().rem_euclid(36.0) as u32;
+    SteerName::new(&format!("RWY{:02}", if tens == 0 { 36 } else { tens }))
+}
+
 /// A boom quieter than this has come far enough to lose its edges.
 const FAR_BOOM: f32 = 0.35;
 /// Within this distance the engine is at its loudest, metres.
@@ -2485,6 +2491,13 @@ mod tests {
         assert!(field.runway_space(p.x, p.z).1 < along - 5.0, "went through");
         assert!(told && heard > 0.9, "told {told}, heard {heard}");
         assert!(own.is_alive() && own.damage.airframe_hp < 0.99);
+    }
+
+    #[test]
+    fn runways_are_named_by_their_heading() {
+        for (heading, name) in [(340.0, "RWY34"), (73.0, "RWY07"), (358.0, "RWY36")] {
+            assert_eq!(runway_name(heading).as_str(), name);
+        }
     }
 
     #[test]
