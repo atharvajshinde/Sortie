@@ -536,8 +536,8 @@ impl FlightSession {
     }
 
     /// Has the computer taxi the jet to the runway from `start_m` along the
-    /// route, for `--taxi-demo`.
-    pub fn setup_taxi_demo(&mut self, terrain: &Terrain, start_m: f64) {
+    /// route, for `--taxi-demo`, or `flies` on round the field and back.
+    pub fn setup_taxi_demo(&mut self, terrain: &Terrain, start_m: f64, flies: bool) {
         self.film = None;
         let Some(af) = terrain.desc.airfields.first() else {
             return;
@@ -548,6 +548,9 @@ impl FlightSession {
             .start_demo(spec, af.elevation_m, start_m, START_FUEL_FRACTION);
         if let Some(jet) = jet {
             self.world.player_mut().state = jet;
+            if flies {
+                self.ramp.fly_round();
+            }
             self.snap_camera();
         }
     }
@@ -2004,6 +2007,7 @@ impl FlightSession {
                 cam_pos,
             )
         };
+        let people = |cam_pos: DVec3| self.ramp.people(terrain, cam_pos);
 
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
@@ -2023,6 +2027,7 @@ impl FlightSession {
                 .build(&self.world, blend, &p_state, &eye, &mut sc.effects.vapor);
             sc.ordnance = ordnance(sc.camera_pos_m);
             sc.ramp = ramp(sc.camera_pos_m);
+            sc.people = people(sc.camera_pos_m);
             sc.clouds = clouds;
             sc.night = night;
             sc.hud = Some(hud);
@@ -2055,7 +2060,7 @@ impl FlightSession {
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, false),
-                people: Vec::new(),
+                people: people(pose.pos_m),
                 cockpit: Some(CockpitInstance {
                     rotation: jet_rot,
                     head_offset_m: pose.head_offset_m,
@@ -2107,7 +2112,7 @@ impl FlightSession {
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, true),
-                people: Vec::new(),
+                people: people(pose.pos_m),
                 cockpit: None,
                 hud: Some(hud),
                 effects,

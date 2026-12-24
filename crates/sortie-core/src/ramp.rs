@@ -27,25 +27,24 @@ impl LandingLight {
 /// What the ground crew of the player's jet is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CrewState {
-    /// Nobody there and no chocks: in the air, on the runway or online.
+    /// Nothing to do for this jet: it is in the air, on its way to the runway
+    /// or online.
     #[default]
     Away,
-    /// Chocks at the main wheels; the signal for it, then waiting.
+    /// Chocks at the main wheels, or on their way there.
     ChocksIn,
-    /// Chocks pulled away to the side; the signal for it, then waiting.
+    /// The chocks are being taken away.
     ChocksOut,
-    /// Chocks away and the way free: waves the jet forward, then holds a
-    /// thumb up.
+    /// Chocks away and the way free: guides the jet to the taxiway.
     ClearToTaxi,
+    /// The jet is back from a flight: guides it onto the stand.
+    Receiving,
+    /// It stands on the stop bar and waits for its chocks.
+    Stopped,
 }
 
 impl CrewState {
-    /// Whether the chocks hold the wheels.
-    pub fn chocks_hold(self) -> bool {
-        self == Self::ChocksIn
-    }
-
-    /// Whether anybody is there.
+    /// Whether the crew is busy with the player's jet.
     pub fn present(self) -> bool {
         self != Self::Away
     }
@@ -90,12 +89,5 @@ mod tests {
             [LandingLight::Off, LandingLight::Taxi, LandingLight::Landing]
         );
         assert_eq!(seen[2].next(), off);
-    }
-
-    #[test]
-    fn chocks_hold_only_while_they_are_in() {
-        assert!(CrewState::ChocksIn.chocks_hold());
-        assert!(!CrewState::ChocksOut.chocks_hold() && !CrewState::ClearToTaxi.chocks_hold());
-        assert!(!CrewState::default().present());
     }
 }
