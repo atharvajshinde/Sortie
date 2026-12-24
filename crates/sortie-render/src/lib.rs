@@ -57,6 +57,8 @@ pub mod sections;
 mod shaders;
 pub mod sky;
 pub mod sky_model;
+#[cfg(test)]
+mod solids_test;
 pub mod stores;
 pub mod stroke_font;
 pub mod sun_map;
