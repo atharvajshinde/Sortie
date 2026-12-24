@@ -88,3 +88,69 @@ fn the_wheel_turns_slowly_at_a_walk_and_at_once_in_a_run() {
         assert!(after_one_step(70.0) > 0.999);
     }
 }
+
+/// Rolls with these controls from `speed_mps` for `seconds`: the last state,
+/// the way covered, and the greatest dip of the nose in degrees.
+fn roll(
+    spec: &AircraftSpec,
+    speed_mps: f64,
+    brake: f64,
+    seconds: f64,
+) -> (AircraftState, f64, f64) {
+    let mut st = AircraftState::on_runway(spec, 0.0, 0.0, 0.0, 0.0, 0.9);
+    let inputs = |brake: f64| ControlInputs {
+        gear_down: true,
+        throttle: 0.0,
+        brake_l: brake,
+        brake_r: brake,
+        ..ControlInputs::default()
+    };
+    let step = |st: &mut AircraftState, brake: f64| {
+        step_aircraft(spec, st, &inputs(brake), DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+    };
+    for _ in 0..240 {
+        step(&mut st, 1.0);
+    }
+    let (from, level) = (st.pos_ned_m, st.euler_rad().1);
+    st.vel_ned_mps = st.att * DVec3::X * speed_mps;
+    let mut dip = 0.0_f64;
+    for _ in 0..(seconds / SIM_DT_S) as usize {
+        step(&mut st, brake);
+        dip = dip.max(level - st.euler_rad().1);
+    }
+    (st, st.pos_ned_m.distance(from), dip.to_degrees())
+}
+
+#[test]
+fn brakes_stop_a_taxiing_jet_within_two_lengths_and_it_stays() {
+    for spec in test_jets() {
+        let (st, way, dip) = roll(&spec, 10.0, 1.0, 12.0);
+        eprintln!(
+            "{}: 10 m/s to a stop in {way:.1} m, nose dips {dip:.1} deg",
+            spec.id
+        );
+        // 0.2 to 0.6 G on dry concrete.
+        assert!((8.0..26.0).contains(&way), "{}: {way:.1} m", spec.id);
+        assert!(st.vel_ned_mps.length() < 0.02, "{} creeps", spec.id);
+        assert!((0.2..5.0).contains(&dip), "{}: {dip:.1}", spec.id);
+    }
+}
+
+#[test]
+fn idle_thrust_rolls_a_jet_at_a_taxi_speed() {
+    for spec in test_jets() {
+        let (after_10, _, _) = roll(&spec, 0.0, 0.0, 10.0);
+        let (after_60, _, _) = roll(&spec, 0.0, 0.0, 60.0);
+        let [early, late] = [after_10, after_60].map(|s| s.vel_ned_mps.length());
+        eprintln!(
+            "{}: idle gives {early:.1} m/s after 10 s, {late:.1} after 60 s",
+            spec.id
+        );
+        // It starts by itself or needs a touch of throttle, and does not race.
+        assert!(
+            early < 4.0 && late < 20.0,
+            "{}: {early:.1}, {late:.1}",
+            spec.id
+        );
+    }
+}
