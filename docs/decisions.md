@@ -1505,3 +1505,23 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   atlas. As thin plates they are sharp and take the livery's colour. On Potato a speck in the picture stands for them.
 - **D-718: The stars of Aquila on its back come from the game's own star table** (`data/sky/stars.csv`, Wikidata, CC0), projected about
   Altair, scaled and turned to fit the wings. Their places relative to each other are the real ones as seen in the sky.
+
+## Nordland, a map with a sea (2026-12-24)
+
+- **D-760: Nordland is baked by a script of its own**, `scripts/fetch_nordland.py`. It borrows what fits from `fetch_terrain.py` and leaves
+  that and Sierra alone. Heights are Kartverket's NHM, colour is Sentinel-2 cloudless 2016 (the only year under CC BY), land cover and
+  water are ESA WorldCover 2021. Its UTM formulas agree with Kartverket's transformation service to under 1 mm at four points.
+- **D-761: Height sample 0 is the sea, exactly 0 m.** Dry ground starts at 0.6 m (our choice), so no land shares the sea's height. What is
+  sea comes from the land cover together with the heights: WorldCover alone takes asphalt for water, and the heights have holes at sea.
+- **D-762: The height server sends sparse TIFF files.** Pillow reads the file's header as heights where a tile is missing, so the
+  script has a small reader that marks those tiles as empty.
+- **D-763: A lake is the water whose neighbours differ by less than 0.25 m.** It gets one level. Rivers that leave it stay on their slope.
+- **D-764: The shore along the east and south edge is invented.** Beyond the map there is only sea, so land there goes down to it over about
+  10 km, valleys first. Lakes on ground that slopes for this reason are left out; the largest is Storglomvatnet beside Svartisen.
+- **D-765: The runway is not the real one of Bodø.** It lies at x 3600, z 11150, heading 073, because the base's buildings need 446 m on its
+  south side. Of the places tried this one is dry throughout, needs 1.7 m of levelling on average and has 10 m or more of room
+  under a 3 degree approach at both ends. The real runway is painted over with grass.
+- **D-766: Colours are graded with two reference tones**, woods and bare rock, matched to the same classes in Sierra. The sea has one deep
+  blue, so the seam of the mosaic is gone; pale shallows are kept where the satellite saw them. Water is alpha 0 exactly where land use says Water.
+- **D-767: On the 80 m map ridges keep their own height** instead of an average, which cost summits up to 39 m. An island smaller
+  than the grid keeps one point.
