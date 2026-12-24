@@ -26,7 +26,7 @@
 
 Fly an F-16C, F-15C, F/A-18C, F-22A or F-35A over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
 pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
-missiles.
+missiles. There is also one jet that never existed, the [XF-15 Altair](#the-jet-that-never-was), for free flight only.
 
 Sortie is written from scratch in Rust. It targets 60 fps on old Intel graphics, a Raspberry Pi 5 or a Steam Deck. That
 is the goal, and those machines have [not been measured yet](#frame-cost).
@@ -35,7 +35,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire | Moving exhaust nozzles on the F-15C and F/A-18C |
+| **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | Moving exhaust nozzles on the F-15C and F/A-18C |
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
@@ -184,6 +184,50 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 </td>
 </tr>
 </table>
+
+## The jet that never was
+
+**The XF-15 Altair is fictional.** No such aircraft was ever planned or built. It is our idea of an experimental F-15 with
+two engines of the F-22's class, canards ahead of the wing and round nozzles that swing up to 20 degrees every way. The idea
+comes from NASA's F-15 ACTIVE, a real research jet.
+
+<table>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/xf15_dark.jpg">
+  <img src="docs/media/xf15_light.jpg" width="400" alt="Four midnight blue XF-15s in formation, with canards and gold edges" />
+</picture>
+<br><sub>The fictional XF-15 Altair, in its first livery. The white lines are the constellation Aquila, with Altair in gold.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/xf15_cockpit_dark.jpg">
+  <img src="docs/media/xf15_cockpit_light.jpg" width="400" alt="View from the XF-15 cockpit, with test instruments where the weapon panels would be" />
+</picture>
+<br><sub>Its cockpit has no weapon controls, and a plate with its name and number.</sub>
+</td>
+</tr>
+</table>
+
+Pick it in the Hangar, or start with `cargo run --release -p sortie-app -- --aircraft xf15`. It carries no weapons and is for
+free flight only: missions, dogfights and online games do not take it. It has four liveries.
+
+Measured in the simulator with half its fuel, beside the two jets it borrows from. Its inputs are estimates, so these figures
+say how the game flies it and nothing about a real aircraft:
+
+| | XF-15 (fictional) | F-15C | F-22A |
+|---|---|---|---|
+| Thrust to weight | 1.81 | 1.31 | 1.32 |
+| Top speed at sea level | 469 m/s, Mach 1.38 | 405 m/s, Mach 1.19 | 400 m/s, Mach 1.18 |
+| Top speed at its best height | Mach 2.69 at 15 km | Mach 2.50 at 11 km | Mach 2.03 at 11 km |
+| Climb rate at sea level | 422 m/s | 255 m/s | 305 m/s |
+| Roll rate at 250 m/s | 227 degrees/s | 170 degrees/s | 173 degrees/s |
+| Nose up in 1.5 s at 90 m/s | 36 degrees | 27 degrees | 23 degrees |
+| Turn it can hold at Mach 0.85, sea level | 17.4 degrees/s | 17.5 degrees/s | 17.5 degrees/s |
+| Take-off roll | 228 m | 287 m | 306 m |
+
+It does not turn tighter than the others at speed: all of them stop at 9 g.
 
 ## One game, three quality levels
 
@@ -368,7 +412,7 @@ repeat. Music gets quieter while a warning or missile tone sounds. A track can b
 
 ### Do they fly like the real jets?
 
-An automated test flies each simulated jet at combat weight and compares it with a target. Results from 23 December 2026,
+An automated test flies each simulated jet at combat weight and compares it with a target. Results from 24 December 2026,
 at sea level unless noted. The target is in brackets:
 
 | | F-16C | F-15C | F/A-18C | F-22A | F-35A |
@@ -378,7 +422,7 @@ at sea level unless noted. The target is in brackets:
 | Climb rate | 267 m/s (255) | 255 m/s (254) | 223 m/s (228) | 305 m/s (315*) | 203 m/s (203*) |
 | Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) | 59.4 m/s (59.0*) | 68.4 m/s (69.0*) |
 | Take-off roll | 457 m (520) | 287 m (275) | 384 m (430*) | 306 m (330*) | 453 m (480*) |
-| Sustained turn at Mach 0.85 | 16.7 degrees/s | 17.0 degrees/s | 13.1 degrees/s | 16.3 degrees/s | 14.9 degrees/s |
+| Sustained turn at Mach 0.85 | 17.6 degrees/s | 17.5 degrees/s | 14.5 degrees/s | 17.5 degrees/s | 14.3 degrees/s |
 
 - Targets with a * are estimates, come from our own lift curve or, for the climb of the F-22A and F-35A, are often printed but not
   official. The others are published figures.

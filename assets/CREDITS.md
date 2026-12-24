@@ -46,6 +46,7 @@ by any of their owners, and `MIT OR Apache-2.0` does not cover the marks.
 | **F/A-18C Hornet** ("McDonnell Douglas F/A-18 Hornet 163439"): the same parts, by the same script | `assets/raw/fa18c/mgg8/` → `data/aircraft/fa18c/fa18c_{high,potato}_lod*.glb` | `mgg8` (made in Blender with AI assistance) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/mcdonnell-douglas-fa-18-hornet-163439-79f3166d15d44814b1727fb5a285ae1f (file: https://airmuseums.co.uk/hangar/mcdonnell-douglas-f-a-18-hornet) |
 | **F-22A Raptor** ("Lockheed Martin F-22A Raptor 09-4191"): airframe skin, canopy, fins, nozzle outline. Gear, gear and weapon bays, doors, leading-edge flaps, moving nozzle flaps, pilot and all textures were made for Sortie by `tools/blender/stealth_jets_external.py` | `assets/raw/f22a/mgg8/` → `data/aircraft/f22a/f22a_{high,potato}_lod*.glb` | `mgg8` | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/lockheed-martin-f-22a-raptor-09-4191-a2da04dadf534b5ebe0c31ca082241a4 (file: https://airmuseums.co.uk/models/aircraft/lockheed-martin-f-22-raptor.glb) |
 | **F-35A Lightning II** (from "F-35B Lightning II RAF 617 Squadron"): the same parts, by the same script. **The shape was changed**: the source is the B version, so the raised back behind its cockpit was lowered and smoothed, its lift-fan doors and RAF markings were left out, and a gun fairing was added | `assets/raw/f35a/mgg8/` → `data/aircraft/f35a/f35a_{high,potato}_lod*.glb` | `mgg8` | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://sketchfab.com/3d-models/f-35b-lightning-ii-raf-617-squadron-1161f64164ce481189ce67d39502c068 (file: https://airmuseums.co.uk/models/aircraft/lockheed-martin-f-35-lightning-ii.glb) |
+| **XF-15 Altair** (fictional, from the same "F-15A Eagle USAF 76-0020 Duxford" as the F-15C). **The shape was changed**: the gun, pylons and markings were left out, and canards, their shoulders, swivelling round nozzles and close-up detail were made for Sortie by `tools/blender/altair_external.py` and `altair_paint.py`. Its constellation is drawn from the star table above | `assets/raw/f15c/mgg8/` → `data/aircraft/xf15/xf15_{high,potato}_lod*.glb`, `data/aircraft/xf15/liveries/*.png` | `mgg8` (made in Blender with AI assistance) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | the F-15C's source above |
 
 ## Original Cockpit Models (M5)
 
@@ -54,6 +55,7 @@ by any of their owners, and `MIT OR Apache-2.0` does not cover the marks.
 | **F-16C Block 50 cockpit** (geometry, textures, labels) | `data/aircraft/f16c/f16c_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
 | **F-15C and F/A-18C cockpits** (geometry, textures, labels) | `data/aircraft/{f15c,fa18c}/*_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_twins.py`, with parts of the F-16C cockpit | `MIT OR Apache-2.0`, as Sortie |
 | **F-22A and F-35A cockpits** (geometry, textures, labels) | `data/aircraft/{f22a,f35a}/*_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_stealth.py`, with parts of the other cockpits | `MIT OR Apache-2.0`, as Sortie |
+| **XF-15 Altair cockpit** (geometry, textures, labels, data plate) | `data/aircraft/xf15/*_cockpit_*.glb` | Made for Sortie by `tools/blender/cockpit_twins.py`, from the F-15C cockpit | `MIT OR Apache-2.0`, as Sortie |
 
 The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font License 1.1). Only the drawn text is in the textures; the font file is not shipped. The display font in `crates/sortie-render/src/stroke_font.rs` is original.
 
@@ -67,7 +69,7 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 
 | Asset | Local Path | Origin | Licence |
 |-------|------------|--------|---------|
-| **Pilot's bodies for the five jets** (clothes, equipment, textures) | `data/aircraft/{f16c,f15c,fa18c,f22a,f35a}/*_pilot_*.glb` | Made for Sortie by `tools/blender/pilot_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
+| **Pilot's bodies for the six jets** (clothes, equipment, textures) | `data/aircraft/{f16c,f15c,fa18c,f22a,f35a,xf15}/*_pilot_*.glb` | Made for Sortie by `tools/blender/pilot_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
 | **Hands**, posed and given gloves by that script | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton and weights | CC0 1.0 |
 
 ## Fonts (M5)
