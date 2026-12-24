@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 use sortie_script::desc::MissionEntry;
 use sortie_script::{MissionOutcome, MissionRuntime, PlayerStart, discover_missions};
 use sortie_sim::SIM_DT_S;
@@ -135,7 +135,9 @@ fn fight(
             d(a.state.pos_ned_m).total_cmp(&d(b.state.pos_ned_m))
         });
     let threat = f.world.missiles.iter().find(|m| {
-        m.track == MissileTrack::Aircraft(PLAYER_ID) && (m.pos_ned_m - at).length() < 4_500.0
+        m.track == MissileTrack::Aircraft(PLAYER_ID)
+            && !m.is_heard_by(PLAYER_ID)
+            && (m.pos_ned_m - at).length() < 4_500.0
     });
     let lock = enemy.map(|e| e.id);
     let sit = AiSituation {
@@ -193,13 +195,30 @@ fn point_at(f: &Flight, aim: DVec3, mps: f64) -> ControlInputs {
     }
 }
 
+/// A ground attack under way.
+#[derive(Default)]
+struct Passes {
+    /// On the way out for the next one.
+    away: bool,
+    flown: u32,
+}
+
+impl Passes {
+    fn over(&mut self) {
+        self.flown += u32::from(!self.away);
+        self.away = true;
+    }
+}
+
 /// Attacks the ground targets: shallow dives with bombs, then the gun, with a
-/// climb away to `out_m` metres after every pass.
+/// climb away after every pass. Each pass comes from another side, or one that
+/// failed would be flown again just the same. Where the target lies in a
+/// valley with this heading, radians, passes follow it and are longer.
 fn strike(
     f: &mut Flight,
     ground: Ground<'_>,
-    away: &mut bool,
-    out_m: f64,
+    passes: &mut Passes,
+    valley_rad: Option<f64>,
 ) -> (ControlInputs, PlayerCombatCommands) {
     let s = f.world.player().state;
     let live = f.world.ground_targets.iter().filter(|t| !t.destroyed());
@@ -218,10 +237,10 @@ fn strike(
         master_arm: true,
         ..PlayerCombatCommands::default()
     };
-    if *away {
+    if passes.away {
         // Out and up, then round again.
-        if dist > out_m {
-            *away = false;
+        if dist > valley_rad.map_or(5_500.0, |_| 9_000.0) {
+            passes.away = false;
         }
         if s.agl_m < 900.0 {
             // Out of the dive first, straight ahead.
@@ -230,13 +249,19 @@ fn strike(
             return (point_at(f, up, 260.0), cmds);
         }
         let out = ((s.pos_ned_m - target) * flat).normalize_or(DVec3::X);
+        let out = DQuat::from_rotation_z(0.6 * f64::from(passes.flown % 3)) * out;
         let mut p = s.pos_ned_m + out * 4_000.0;
+        if let Some(valley) = valley_rad {
+            let turn = 0.08 * (f64::from(passes.flown % 3) - 1.0);
+            let along = DVec3::new((valley + turn).cos(), (valley + turn).sin(), 0.0);
+            p = target + along * 12_000.0 * along.dot(s.vel_ned_mps).signum();
+        }
         p.z = target.z - 1_500.0;
         return (point_at(f, p, 240.0), cmds);
     }
     let floor_m = if f.bombs > 0 { 300.0 } else { 150.0 };
     if s.agl_m < floor_m || (dist < 550.0 && f.bombs == 0) {
-        *away = true;
+        passes.over();
     }
     let wind = |p: DVec3| f.world.known_wind(p, &ground);
     if f.bombs > 0 {
@@ -251,12 +276,14 @@ fn strike(
         } else if let Some(h) = hit {
             let short = (target - h.pos_ned_m) * flat;
             aim += short.clamp_length_max(900.0) * 1.6;
-            if short.length() < 9.0 && f.world.bombs.is_empty() {
+            // Passes along one line meet the same crosswind every time.
+            let near_m = valley_rad.map_or(9.0, |_| 18.0);
+            if short.length() < near_m && f.world.bombs.is_empty() {
                 cmds.drop_bomb = Some(RACK);
                 f.bombs -= 1;
-                *away = true;
+                passes.over();
             } else if s.agl_m < 520.0 {
-                *away = true;
+                passes.over();
             }
         }
         return (point_at(f, aim, 220.0), cmds);
@@ -356,14 +383,24 @@ fn heat_seekers() {
     dogfight("04_missiles", 420.0, true, TRIES);
 }
 
-/// Evades with flares and turns, and never shoots back.
 #[test]
 fn missile_defence() {
-    let id = "05_defence";
-    tries(id, TRIES, |gusts| {
+    survive("05_defence", TRIES);
+}
+
+#[test]
+fn radar_missile_defence() {
+    survive("17_radar_defence", 3);
+}
+
+/// Evades with flares, chaff and turns, and never shoots back.
+fn survive(id: &str, wins: usize) {
+    tries(id, wins, |gusts| {
         play(id, 420.0, gusts, |f, ground| {
             let (mut inputs, cmds) = fight(f, ground, None, false);
-            if !cmds.deploy_flare && f.world.missiles.is_empty() {
+            let heard = f.world.heard_missile(PLAYER_ID).is_some();
+            let seen = f.world.missiles.iter().any(|m| m.radar.is_none());
+            if !cmds.deploy_flare && !heard && !seen {
                 // Nothing in the air: fly on, a fair target.
                 let s = &f.world.player().state;
                 let mut to = s.pos_ned_m + s.vel_ned_mps * 20.0;
@@ -382,7 +419,7 @@ fn missile_defence() {
 /// A ground attack; the AI pilot first deals with any fighters.
 fn attack(id: &str, limit_s: f64) {
     tries(id, 1, |gusts| {
-        let mut away = false;
+        let mut passes = Passes::default();
         play(id, limit_s, gusts, |f, ground| {
             let fighters = f.world.aircraft.iter().any(|a| !a.friendly && a.is_alive());
             if fighters {
@@ -394,7 +431,7 @@ fn attack(id: &str, limit_s: f64) {
                 let to = frames::render_to_ned_pos(at);
                 return (point_at(f, to, 240.0), PlayerCombatCommands::default());
             }
-            strike(f, ground, &mut away, 5_500.0)
+            strike(f, ground, &mut passes, None)
         })
     });
 }
@@ -470,7 +507,7 @@ fn below_the_ridges() {
     ];
     let id = "18_below_the_ridges";
     tries(id, 1, |gusts| {
-        let (mut next, mut away) = (0, false);
+        let (mut next, mut passes) = (0, Passes::default());
         let mut highest_m = 0.0_f64;
         let flown = play(id, 900.0, gusts, |f, ground| {
             let s = f.world.player().state;
@@ -497,8 +534,7 @@ fn below_the_ridges() {
             if near {
                 return fight(f, ground, None, true);
             }
-            // Hills stand round the depot: longer, straighter runs.
-            strike(f, ground, &mut away, 9_000.0)
+            strike(f, ground, &mut passes, Some(35f64.to_radians()))
         });
         assert!(highest_m < 700.0, "{highest_m:.0} m, over the walls");
         flown

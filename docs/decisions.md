@@ -1244,6 +1244,12 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`, made by `scripts/
   flight-line gear.
 - **D-588: The free camera goes down to 1.2 m instead of 15 m** and moves at walking pace near the ground, so that the base
   can be inspected. `scripts/base_views.py` takes pictures and timings from fixed places at eye height.
+- **D-720: On the F-22A, `liveries.py` also finds skin that lies under heat stain and shade.** It knew skin by its clean grey
+  alone. Two access panels between the tails, the tail booms, the sting between the nozzles and some panels below are darker
+  than that, so they passed for hardware and stayed grey on every paint. Now the known heat stain is added to the grey, and an
+  even shade is allowed: shade darkens red, green and blue alike, so what is left differs in hue by under 0.5 % on skin and
+  by 4 % or more on metal and bay parts. Dark inner surfaces come nearer in hue, but are darker than any skin. The rule is
+  switched on for this jet only (`stained`), so the pictures of the others stay as they are.
 
 ## Cockpit controls that move (2026-12-23)
 
@@ -1505,6 +1511,27 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   atlas. As thin plates they are sharp and take the livery's colour. On Potato a speck in the picture stands for them.
 - **D-718: The stars of Aquila on its back come from the game's own star table** (`data/sky/stars.csv`, Wikidata, CC0), projected about
   Altair, scaled and turned to fit the wings. Their places relative to each other are the real ones as seen in the sky.
+
+## Radar echo, stealth and chaff (2026-12-24)
+
+The whole of it is in `docs/radar-plan.md`.
+
+- **D-721: A radar sees as far as the echo of its target allows.** This replaces D-565. The range goes with the fourth root of the
+  radar cross section and stops at the old 35 km. Every jet but the F-22A and F-35A is above that limit from all sides, so fights
+  between the older jets are seen as before.
+- **D-722: The echoes are estimates**, in `stores.ron` because the bays that spoil them are there. The two nose figures are the
+  usual unofficial ones; side, tail and open doors are guesses.
+- **D-723: Until a seeker can see a stealthy target, the missile is guided as if its seeker were still off.** Otherwise every
+  AIM-120 would give up after 4 s of seeing nothing, with the launching jet's radar still on the target.
+- **D-724: One press releases a flare and a bundle of chaff.** The cockpit's button says `CHAFF FLARE`, and its chaff counter
+  never moved. There is one count now, no new key, and nothing new on the network. Real jets can release them separately.
+- **D-725: Chaff works only across the missile's path and beside the jet.** One look in ten a second may take the strongest
+  cloud, with a chance of 1% at equal echoes that was tuned until a quarter of perfect defences failed.
+- **D-726: A pilot who hears a radar missile stays across its path.** Computer pilots broke off inside 4.5 km as if it were a heat
+  seeker, and so turned back into its view. In "Long range" the computer in the player's seat now wins 24 of 24 flights; it won 5
+  of 24 before. The attack autopilot of the tests comes from another side on each pass, because it could repeat a failed one for ever.
+- **D-727: Network protocol 10 and film format 2.** The bytes are the same, but an older version would see other contacts, and
+  an old film would play out differently.
 
 ## Nordland, a map with a sea (2026-12-24)
 

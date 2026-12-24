@@ -34,8 +34,9 @@ pub const DIR_NAME: &str = "films";
 pub const EXT: &str = "film";
 /// Magic header identifying a Sortie film file.
 pub const MAGIC: &[u8; 8] = b"SRTIFILM";
-/// Current on-disk film format version.
-pub const FORMAT_VERSION: u16 = 1;
+/// Current on-disk film format version. It also changes when the same flight
+/// would play out differently.
+pub const FORMAT_VERSION: u16 = 2;
 /// Hard ceiling on header size so corrupted length prefixes cannot allocate
 /// unbounded memory.
 const MAX_HEADER_BYTES: usize = 64 * 1024;

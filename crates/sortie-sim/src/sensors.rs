@@ -5,6 +5,7 @@
 
 use glam::{DQuat, DVec3};
 
+use crate::echo::Echo;
 use crate::gun::{BodyPose, GunSpec, Projectile, heun_step_projectile, nominal_round};
 
 /// Default APG-68-like air-to-air radar scan envelope for F-16C.
@@ -27,6 +28,8 @@ pub struct SensorTarget {
     pub friendly: bool,
     /// True if still airborne / active.
     pub alive: bool,
+    /// How strongly it echoes the radar.
+    pub echo: Echo,
 }
 
 /// One real aircraft detected inside the player's radar cone.
@@ -73,7 +76,7 @@ where
 }
 
 /// Scans `targets` from `(own_pos_ned, own_vel_ned, own_att)` and returns all
-/// live targets inside the forward radar volume with unobstructed terrain LOS,
+/// live targets inside the forward radar volume, near enough for their echo, with unobstructed terrain LOS,
 /// sorted deterministically (locked target first, then nearest slant range).
 pub fn scan_radar<F>(
     own_pos_ned: DVec3,
@@ -95,7 +98,7 @@ where
         }
         let rel_ned = t.pos_ned_m - own_pos_ned;
         let range_m = rel_ned.length();
-        if range_m < 1.0 || range_m > max_range_m {
+        if range_m < 1.0 || range_m > max_range_m * t.echo.range_share(-rel_ned) {
             continue;
         }
         let rel_body = att_inv * rel_ned;
@@ -281,6 +284,7 @@ mod tests {
                 vel_ned_mps: DVec3::new(-250.0, 0.0, 0.0),
                 friendly: false,
                 alive: true,
+                echo: Echo::default(),
             },
             // Behind us: must not appear on forward radar
             SensorTarget {
@@ -289,6 +293,7 @@ mod tests {
                 vel_ned_mps: DVec3::ZERO,
                 friendly: false,
                 alive: true,
+                echo: Echo::default(),
             },
             // Dead target: must not appear
             SensorTarget {
@@ -297,6 +302,7 @@ mod tests {
                 vel_ned_mps: DVec3::ZERO,
                 friendly: false,
                 alive: false,
+                echo: Echo::default(),
             },
         ];
         let res = scan_radar(
@@ -342,6 +348,7 @@ mod tests {
             vel_ned_mps: DVec3::ZERO,
             friendly: false,
             alive: true,
+            echo: Echo::default(),
         }];
         let contacts = scan_radar(
             own_pos,

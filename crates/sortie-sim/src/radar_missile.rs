@@ -7,8 +7,10 @@
 //! ESTIMATED: every figure in this file. None of the real ones are public.
 
 use glam::DVec3;
+use sortie_core::rng::SplitMix64;
 
 use crate::atmosphere::AtmosphereSample;
+use crate::echo::{Chaff, takes_chaff};
 use crate::missile::{Dlz, IrAircraftSource, MissileSpec};
 use crate::sensors::has_terrain_los;
 
@@ -17,7 +19,7 @@ pub const SEEKER_RANGE_M: f64 = 12_000.0;
 /// A target that comes towards the seeker, or leaves it, more slowly than
 /// this looks like the ground behind it.
 const NOTCH_MPS: f64 = 45.0;
-/// The target is too strong an echo to hide any closer than this.
+/// The echo of an ordinary jet is too strong to hide any closer than this.
 const BURN_THROUGH_M: f64 = 1_500.0;
 /// Half-width of the patch of sky the seeker searches around its belief.
 const SEARCH_RAD: f64 = 0.16;
@@ -37,6 +39,8 @@ pub struct RadarGuide {
     pub active: bool,
     /// Time since the seeker last saw the target.
     pub blind_s: f64,
+    /// The cloud of chaff that it takes for the target.
+    pub decoy: Option<u64>,
 }
 
 impl RadarGuide {
@@ -48,17 +52,23 @@ impl RadarGuide {
             believed_vel_ned_mps: target.vel_ned_mps,
             active: false,
             blind_s: 0.0,
+            decoy: None,
         }
     }
 
     /// One tick of looking for `target` from the missile's place. `linked` is
-    /// whether the jet that fired it still sees the target. False once the
-    /// missile has nothing left to follow.
+    /// whether the jet that fired it still sees the target. The chaff in the
+    /// air comes with the luck of this look, when it is time for one. False
+    /// once the missile has nothing left to follow.
+    ///
+    /// A stealthy target echoes too faintly for the seeker until it is close.
+    /// Until then the missile flies on as it did before its seeker came on.
     pub(crate) fn look<F>(
         &mut self,
         pos_ned_m: DVec3,
         target: Option<&IrAircraftSource>,
         linked: bool,
+        (chaff, luck): (&[Chaff], Option<&mut SplitMix64>),
         ground_height_m: &F,
         dt_s: f64,
     ) -> bool
@@ -71,23 +81,46 @@ impl RadarGuide {
         let Some(t) = target else {
             return false;
         };
-        let sees = if self.active {
-            seeker_sees(pos_ned_m, believed, t, ground_height_m)
+        if let Some(c) = chaff.iter().find(|c| self.decoy == Some(c.id)) {
+            self.believed_pos_ned_m = c.pos_ned_m;
+            self.believed_vel_ned_mps = c.vel_ned_mps;
+            return true;
+        }
+        self.decoy = None;
+        let rel = t.pos_ned_m - pos_ned_m;
+        let share = t.echo.range_share(-rel);
+        let too_faint = share < 1.0 && rel.length() > SEEKER_RANGE_M * 1.1 * share;
+        let own_eyes = self.active && !too_faint;
+        let sees = if own_eyes {
+            seeker_sees(pos_ned_m, believed, t, share, ground_height_m)
         } else {
             linked
         };
+        if own_eyes
+            && sees
+            && let Some(rng) = luck
+        {
+            self.decoy = takes_chaff(pos_ned_m, believed, SEARCH_RAD, t, chaff, rng);
+        }
         if sees {
             self.believed_pos_ned_m = t.pos_ned_m;
             self.believed_vel_ned_mps = t.vel_ned_mps;
             self.blind_s = 0.0;
-        } else if self.active {
+        } else if own_eyes {
             self.blind_s += dt_s;
         }
         self.blind_s < MEMORY_S
     }
 }
 
-fn seeker_sees<F>(from: DVec3, believed: DVec3, t: &IrAircraftSource, ground_height_m: &F) -> bool
+/// `share` is what [`crate::echo::Echo::range_share`] says of the target.
+fn seeker_sees<F>(
+    from: DVec3,
+    believed: DVec3,
+    t: &IrAircraftSource,
+    share: f64,
+    ground_height_m: &F,
+) -> bool
 where
     F: Fn(f64, f64) -> f64,
 {
@@ -97,7 +130,7 @@ where
     if range > SEEKER_RANGE_M * 1.1 {
         return false;
     }
-    if range > BURN_THROUGH_M {
+    if range > BURN_THROUGH_M * share {
         let off = believed.normalize_or(los).dot(los).clamp(-1.0, 1.0).acos();
         let looks_down = los.z > 0.0;
         if off > SEARCH_RAD || (looks_down && t.vel_ned_mps.dot(los).abs() < NOTCH_MPS) {
@@ -152,6 +185,7 @@ pub fn launch_zone(
 #[cfg(test)]
 mod tests {
     use crate::clouds::Clouds;
+    use crate::echo::{Echo, EchoSpec, drop_chaff, step_chaff};
     use glam::{DQuat, DVec3};
 
     use super::*;
@@ -171,28 +205,44 @@ mod tests {
             afterburner: 0.0,
             rpm_frac: 0.9,
             alive: true,
+            echo: Echo::default(),
         }
     }
 
-    fn fired_at(target: &IrAircraftSource) -> ActiveMissile {
+    fn fired_at(target: &IrAircraftSource, id: u64) -> ActiveMissile {
         let own = (
             DVec3::new(0.0, 0.0, -ALTITUDE_M),
             DVec3::new(260.0, 0.0, 0.0),
             DQuat::IDENTITY,
         );
-        ActiveMissile::launch_radar(1, 1, target, DVec3::new(-0.8, 3.3, 0.5), own)
+        ActiveMissile::launch_radar(id, 1, target, DVec3::new(-0.8, 3.3, 0.5), own)
     }
 
     /// Flies one missile at `target`, which `steer` turns each tick given the
     /// missile and the time. `linked` says when the jet's radar helps.
     fn fly(
+        target: IrAircraftSource,
+        flares: &[Flare],
+        linked: impl Fn(f64) -> bool,
+        steer: impl FnMut(&mut IrAircraftSource, &ActiveMissile, f64),
+    ) -> (MissileDetonation, bool) {
+        fly_with_chaff(target, flares, linked, 0.0, 1, steer)
+    }
+
+    /// The same with a bundle of chaff every `chaff_s` once the missile's own
+    /// seeker is on; none if zero. `id` is the missile's, and its luck.
+    fn fly_with_chaff(
         mut target: IrAircraftSource,
         flares: &[Flare],
         linked: impl Fn(f64) -> bool,
+        chaff_s: f64,
+        id: u64,
         mut steer: impl FnMut(&mut IrAircraftSource, &ActiveMissile, f64),
     ) -> (MissileDetonation, bool) {
         let (aim9, aim120) = (MissileSpec::aim9m(), MissileSpec::aim120c());
-        let mut missiles = vec![fired_at(&target)];
+        let mut missiles = vec![fired_at(&target, id)];
+        let mut chaff = Vec::new();
+        let mut next_s = 0.0;
         let mut lost = false;
         // Radar looks through a closed layer around the target.
         let clouds = Clouds::blanket(500.0, 12_000.0);
@@ -200,12 +250,24 @@ mod tests {
             let t = f64::from(k) * SIM_DT_S;
             steer(&mut target, &missiles[0], t);
             target.pos_ned_m += target.vel_ned_mps * SIM_DT_S;
+            if chaff_s > 0.0 && t >= next_s && missiles[0].radar.is_some_and(|g| g.active) {
+                let (pos, vel) = (target.pos_ned_m, target.vel_ned_mps);
+                chaff.push(drop_chaff(
+                    chaff.len() as u64 + 900,
+                    pos,
+                    vel,
+                    DQuat::IDENTITY,
+                ));
+                next_s = t + chaff_s;
+            }
+            step_chaff(&mut chaff, &|_| DVec3::ZERO, SIM_DT_S);
             let pair = [(1, 2)];
             let scene = MissileScene {
                 aim9: &aim9,
                 aim120: &aim120,
                 targets: &[target],
                 flares,
+                chaff: &chaff,
                 links: if linked(t) { &pair } else { &[] },
                 clouds: &clouds,
             };
@@ -270,6 +332,62 @@ mod tests {
         assert!(lost && end.hit_target.is_none(), "below: {end:?}");
         let (end, lost) = fly(target, &[], |_| true, across(-60.0));
         assert!(!lost && end.hit_target.is_some(), "above: {end:?}");
+    }
+
+    /// Of 40 missiles, how many hit a jet that flies like this and drops
+    /// chaff every half second. It flies a little upward, so that nothing but
+    /// chaff can hide it.
+    fn hits_through_chaff(chaff_s: f64, across: bool) -> usize {
+        let count = |id: &u64| {
+            let target = jet(18_000.0, DVec3::new(-250.0, 0.0, 0.0));
+            let steer = |t: &mut IrAircraftSource, m: &ActiveMissile, _: f64| {
+                if across && m.radar.is_some_and(|g| g.active) {
+                    let los = (t.pos_ned_m - m.pos_ned_m).normalize();
+                    t.vel_ned_mps = los.cross(DVec3::Z).normalize() * 280.0 - DVec3::Z * 60.0;
+                }
+            };
+            let (end, _) = fly_with_chaff(target, &[], |_| true, chaff_s, *id, steer);
+            end.hit_target.is_some()
+        };
+        (1..=40).filter(count).count()
+    }
+
+    #[test]
+    fn chaff_works_only_for_a_jet_that_flies_across_the_beam() {
+        assert_eq!(hits_through_chaff(0.0, true), 40, "no chaff");
+        assert_eq!(hits_through_chaff(0.5, false), 40, "straight at it");
+        let both = hits_through_chaff(0.5, true);
+        eprintln!("{both} of 40 hit through chaff");
+        assert!((1..=20).contains(&both), "{both} of 40 hit");
+    }
+
+    #[test]
+    fn a_stealthy_jet_is_hit_only_while_the_other_jet_sees_it() {
+        let stealth = EchoSpec {
+            nose_m2: 1e-4,
+            side_m2: 0.02,
+            tail_m2: 0.005,
+            open_bays_m2: 0.5,
+            source: String::new(),
+            estimated: true,
+        };
+        let vel = DVec3::new(-250.0, 0.0, 0.0);
+        let att = DQuat::from_rotation_z(std::f64::consts::PI);
+        let mut target = jet(18_000.0, vel);
+        target.echo = Echo::of(Some(&stealth), att, 0.0);
+        // Turns away a little once the missile is half way.
+        let jink = |t: &mut IrAircraftSource, _: &ActiveMissile, time: f64| {
+            if time > 5.0 {
+                t.vel_ned_mps = DVec3::new(-180.0, 180.0, 0.0);
+            }
+        };
+        let (end, _) = fly(target, &[], |_| true, jink);
+        assert!(end.hit_target.is_some(), "seen: {end:?}");
+        let (end, _) = fly(target, &[], |t| t < 4.0, jink);
+        assert!(end.hit_target.is_none(), "lost from sight: {end:?}");
+        target.echo = Echo::default();
+        let (end, _) = fly(target, &[], |t| t < 4.0, jink);
+        assert!(end.hit_target.is_some(), "an ordinary jet: {end:?}");
     }
 
     #[test]

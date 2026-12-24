@@ -62,7 +62,7 @@ All of them keep the two wingtip AIM-9Ms and the cannon.
 
 - **AIM-120C** needs a radar lock to launch. It flies on updates from the launching jet while that jet's radar
   sees the target, on dead reckoning if it does not, and on its own seeker once close. A target flying across the
-  beam below the missile hides from the seeker. Flares do not affect it.
+  beam below the missile hides from the seeker. Flares do not affect it; chaff does (`docs/radar-plan.md`).
 - **Mk 82** falls ballistically. The HUD shows where it would land now. It does not arm if released too low, and
   its blast does not spare the jet that dropped it.
 
@@ -78,4 +78,4 @@ All of them keep the two wingtip AIM-9Ms and the cannon.
 ## Left out
 
 AI jets keep their two AIM-9Ms, so mission balance does not change. Ground targets, jettison, roll trim for uneven loads,
-chaff, rockets, guided bombs, droppable tanks, and stores for the F-15C and F/A-18C are later work.
+rockets, guided bombs, droppable tanks, and stores for the F-15C and F/A-18C are later work.

@@ -1033,6 +1033,7 @@ impl<T: Transport> Client<T> {
                     believed_vel_ned_mps,
                     active: m.active,
                     blind_s: 0.0,
+                    decoy: None,
                 });
             }
             shown.push(out);

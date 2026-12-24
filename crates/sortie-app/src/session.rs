@@ -1939,7 +1939,7 @@ impl FlightSession {
                     seeker.locked_target_id.is_some()
                 },
                 flares: player.flares_left,
-                chaff: player.chaff_left,
+                chaff: player.flares_left,
             },
             lamps: WarningLamps {
                 master_caution,
