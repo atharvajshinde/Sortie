@@ -9,12 +9,14 @@ use glam::{DQuat, DVec3};
 use sortie_core::rng::SplitMix64;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
+use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::{
     ActiveExplosion, CombatTickEvents, CombatWorld, ExplosionKind, PLAYER_ID,
 };
 use sortie_sim::combat::{CombatAircraft, PlayerCombatCommands};
 use sortie_sim::damage::{DamageState, ExplosionEvent};
 use sortie_sim::missile::{ActiveMissile, Flare};
+use sortie_sim::radar_missile::RadarGuide;
 use sortie_sim::remote::{Puppet, Remote};
 
 use crate::channel::{Channel, LinkStats};
@@ -25,7 +27,7 @@ use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
     ClientMessage, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, STANDARD, ServerMessage,
 };
-use crate::snapshot::{MissileRecord, OwnerRecord, Snapshot};
+use crate::snapshot::{BombRecord, MissileRecord, OwnerRecord, Snapshot};
 use crate::transport::Transport;
 use crate::wire::bits::{BitReader, BitWriter};
 use crate::{SNAPSHOT_TICKS, TIMEOUT_S, random_u64};
@@ -198,13 +200,15 @@ pub struct Client<T> {
     roster: Vec<RosterEntry>,
     /// Livery of the own jet.
     livery: String,
+    /// Loadout index of the own jet.
+    loadout: u8,
     /// Tick the next command is for.
     tick: u32,
     started: bool,
     /// Ticks run here, for the clock of the view.
     local_ticks: u64,
     sent_tick: u32,
-    counts: (u8, u8),
+    counts: [u8; 4],
     past: VecDeque<Past>,
     leads: VecDeque<i16>,
     /// Leads are ignored until this local tick.
@@ -215,10 +219,11 @@ pub struct Client<T> {
     applied_own: u32,
     tracks: HashMap<u16, Track>,
     missiles: Vec<(u32, MissileRecord)>,
+    bombs: Vec<(u32, BombRecord)>,
     clock: ViewClock,
     fade: (DVec3, DQuat),
     flares: Vec<u16>,
-    bursts: Vec<(DVec3, f64, bool)>,
+    bursts: Vec<(DVec3, f64, ExplosionKind)>,
     news: VecDeque<News>,
     rng: SplitMix64,
     stats: ClientStats,
@@ -263,11 +268,12 @@ impl<T: Transport> Client<T> {
             fleet: None,
             roster: Vec::new(),
             livery: STANDARD.to_owned(),
+            loadout: 0,
             tick: 0,
             started: false,
             local_ticks: 0,
             sent_tick: 0,
-            counts: (0, 0),
+            counts: [0; 4],
             past: VecDeque::new(),
             leads: VecDeque::new(),
             deaf_until: 0,
@@ -277,6 +283,7 @@ impl<T: Transport> Client<T> {
             applied_own: 0,
             tracks: HashMap::new(),
             missiles: Vec::new(),
+            bombs: Vec::new(),
             clock: ViewClock::default(),
             fade: (DVec3::ZERO, DQuat::IDENTITY),
             flares: Vec::new(),
@@ -374,6 +381,11 @@ impl<T: Transport> Client<T> {
         livery.clone_into(&mut self.livery);
     }
 
+    /// Chooses the loadout index to ask the server for. Call before [`Client::loaded`].
+    pub fn carry(&mut self, loadout: u8) {
+        self.loadout = loadout;
+    }
+
     /// The other pilots' aircraft by their number in the world that this
     /// client fills, with the kind of jet and the livery, which may be one
     /// that this copy does not know.
@@ -398,8 +410,14 @@ impl<T: Transport> Client<T> {
             self.phase = Phase::Playing;
             (self.now_s, self.heard_s) = (now_s, now_s);
             let livery = self.livery.clone();
-            self.channel
-                .send(ClientMessage::Ready { jet, livery }.encode());
+            self.channel.send(
+                ClientMessage::Ready {
+                    jet,
+                    loadout: self.loadout,
+                    livery,
+                }
+                .encode(),
+            );
         }
     }
 
@@ -586,7 +604,7 @@ impl<T: Transport> Client<T> {
                 cause: _,
                 pos_ned_m,
             } => {
-                self.bursts.push((pos_ned_m, 26.0, true));
+                self.bursts.push((pos_ned_m, 26.0, ExplosionKind::Aircraft));
                 self.news.push_back(News::Kill {
                     victim: self.name_of(victim),
                     killer: killer.map(|k| self.name_of(k)),
@@ -594,7 +612,14 @@ impl<T: Transport> Client<T> {
                     killer_is_me: killer == Some(self.player),
                 });
             }
-            ServerMessage::Burst { pos_ned_m } => self.bursts.push((pos_ned_m, 14.0, false)),
+            ServerMessage::Burst { pos_ned_m, bomb } => {
+                let (radius, kind) = if bomb {
+                    (26.0, ExplosionKind::Bomb)
+                } else {
+                    (14.0, ExplosionKind::Missile)
+                };
+                self.bursts.push((pos_ned_m, radius, kind));
+            }
             ServerMessage::Flare { aircraft } => self.flares.push(aircraft),
             ServerMessage::Chat { from, text } => {
                 let from = from.map(|p| self.name_of(p));
@@ -639,12 +664,16 @@ impl<T: Transport> Client<T> {
         for r in s.others {
             self.tracks.entry(r.id).or_default().push(s.tick, r);
         }
-        // A missile missing from two snapshots in a row is gone.
+        // A missile or bomb missing from two snapshots in a row is gone.
         self.missiles.retain(|(t, m)| {
             *t + 3 * SNAPSHOT_TICKS > s.tick && s.missiles.iter().all(|n| n.id != m.id)
         });
         self.missiles
             .extend(s.missiles.into_iter().map(|m| (s.tick, m)));
+        self.bombs.retain(|(t, b)| {
+            *t + 3 * SNAPSHOT_TICKS > s.tick && s.bombs.iter().all(|n| n.id != b.id)
+        });
+        self.bombs.extend(s.bombs.into_iter().map(|b| (s.tick, b)));
     }
 
     /// Flies one tick of 1/120 s. This replaces [`CombatWorld::step_tick`];
@@ -672,10 +701,16 @@ impl<T: Transport> Client<T> {
         let view = self.clock.advance(self.local_ticks as f64);
 
         if cmds.fire_missile {
-            self.counts.0 = self.counts.0.wrapping_add(1);
+            self.counts[0] = (self.counts[0] + 1) & 0x0f;
+        }
+        if cmds.fire_aim120.is_some() {
+            self.counts[1] = (self.counts[1] + 1) & 0x0f;
+        }
+        if cmds.drop_bomb.is_some() {
+            self.counts[2] = (self.counts[2] + 1) & 0x0f;
         }
         if cmds.deploy_flare {
-            self.counts.1 = self.counts.1.wrapping_add(1);
+            self.counts[3] = (self.counts[3] + 1) & 0x0f;
         }
         let lag = view.map_or(0.0, |v| f64::from(self.tick) - v);
         // The server knows other numbers for the aircraft than this world.
@@ -688,8 +723,7 @@ impl<T: Transport> Client<T> {
         let command = Command::new(
             inputs,
             &lock,
-            self.counts.0,
-            self.counts.1,
+            self.counts,
             lag.clamp(0.0, MAX_VIEW_LAG_TICKS),
         );
 
@@ -704,7 +738,9 @@ impl<T: Transport> Client<T> {
         let local = PlayerCombatCommands {
             master_arm: command.master_arm(),
             fire_gun: command.gun(),
-            // The server knows no bombs.
+            fire_missile: false,
+            fire_aim120: None,
+            deploy_flare: false,
             drop_bomb: None,
             ..*cmds
         };
@@ -726,7 +762,8 @@ impl<T: Transport> Client<T> {
         if self.past.len() > PAST_TICKS {
             self.past.pop_front();
         }
-        self.show_missiles(world, view);
+        self.show_missiles(world, view, &mut events);
+        self.show_bombs(world, view, &mut events);
         self.show_effects(world, &mut events);
         self.fade_step();
 
@@ -770,10 +807,12 @@ impl<T: Transport> Client<T> {
             player.destroyed_age_s = 0.0;
             player.gun.rounds_left = 0;
             player.state = state;
+            player.equip_loadout(usize::from(self.loadout));
+            let equipped = player.state;
             for p in &mut self.past {
                 p.state = None;
             }
-            if let Some(now) = self.replay(world, tick, state, ground) {
+            if let Some(now) = self.replay(world, tick, equipped, ground) {
                 world.player_mut().state = now;
             }
             self.fade = (DVec3::ZERO, DQuat::IDENTITY);
@@ -916,6 +955,7 @@ impl<T: Transport> Client<T> {
                     world.spawn_remote(airframe, entry.name.clone(), friendly, state, Remote::None);
                     let i = world.aircraft.len() - 1;
                     world.aircraft[i].id = local;
+                    world.aircraft[i].equip_loadout(usize::from(entry.loadout));
                     i
                 }
             };
@@ -925,7 +965,12 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    fn show_missiles(&self, world: &mut CombatWorld, view: Option<f64>) {
+    fn show_missiles(
+        &self,
+        world: &mut CombatWorld,
+        view: Option<f64>,
+        events: &mut CombatTickEvents,
+    ) {
         let Some(view) = view else { return };
         let mut shown = Vec::with_capacity(self.missiles.len());
         for (tick, m) in &self.missiles {
@@ -944,11 +989,15 @@ impl<T: Transport> Client<T> {
                 }
             };
             let old = world.missiles.iter().find(|o| o.id == id);
+            if old.is_none() && mine {
+                events.player_missile_launched = true;
+            }
+            let target = Some(m.target).filter(|t| *t != 0).map(local);
             let mut out = old.cloned().unwrap_or_else(|| {
                 ActiveMissile::launch(
                     id,
                     local(m.shooter),
-                    Some(m.target).filter(|t| *t != 0).map(local),
+                    target,
                     pos,
                     m.vel_ned_mps,
                     DQuat::IDENTITY,
@@ -967,9 +1016,65 @@ impl<T: Transport> Client<T> {
             out.vel_ned_mps = m.vel_ned_mps;
             out.motor_burning = m.burning;
             out.age_s += SIM_DT_S;
+            if m.radar
+                && let Some(tid) = target
+            {
+                let (believed_pos_ned_m, believed_vel_ned_mps) = world
+                    .aircraft_by_id(tid)
+                    .map(|a| (a.state.pos_ned_m, a.state.vel_ned_mps))
+                    .unwrap_or((pos + m.vel_ned_mps * 5.0, DVec3::ZERO));
+                out.radar = Some(RadarGuide {
+                    target_id: tid,
+                    believed_pos_ned_m,
+                    believed_vel_ned_mps,
+                    active: m.active,
+                    blind_s: 0.0,
+                });
+            }
             shown.push(out);
         }
         world.missiles = shown;
+    }
+
+    fn show_bombs(
+        &self,
+        world: &mut CombatWorld,
+        view: Option<f64>,
+        events: &mut CombatTickEvents,
+    ) {
+        let Some(view) = view else { return };
+        let mut shown = Vec::with_capacity(self.bombs.len());
+        for (tick, b) in &self.bombs {
+            let mine = self.own == Some(b.shooter);
+            let at = if mine { f64::from(self.tick) } else { view };
+            let ahead_s = ((at - f64::from(*tick)) * SIM_DT_S).clamp(-0.3, 0.5);
+            let id = u64::from(b.id);
+            let pos = b.pos_ned_m + b.vel_ned_mps * ahead_s;
+            let shooter = if mine {
+                PLAYER_ID
+            } else {
+                REMOTE_BASE + u32::from(b.shooter)
+            };
+            let old = world.bombs.iter().find(|o| o.id == id);
+            if old.is_none() && mine {
+                events.player_bomb_dropped = true;
+            }
+            let pos_ned_m = if let Some(o) = old {
+                let flown = o.pos_ned_m + b.vel_ned_mps * SIM_DT_S;
+                flown.lerp(pos, 0.2)
+            } else {
+                pos
+            };
+            shown.push(Bomb {
+                id,
+                shooter_id: shooter,
+                pos_ned_m,
+                vel_ned_mps: b.vel_ned_mps,
+                att: b.att,
+                age_s: old.map_or(0.0, |o| o.age_s + SIM_DT_S),
+            });
+        }
+        world.bombs = shown;
     }
 
     fn show_effects(&mut self, world: &mut CombatWorld, events: &mut CombatTickEvents) {
@@ -994,12 +1099,7 @@ impl<T: Transport> Client<T> {
                 events.player_flare_deployed |= mine;
             }
         }
-        for (pos_ned_m, radius_m, is_aircraft_kill) in std::mem::take(&mut self.bursts) {
-            let kind = if is_aircraft_kill {
-                ExplosionKind::Aircraft
-            } else {
-                ExplosionKind::Missile
-            };
+        for (pos_ned_m, radius_m, kind) in std::mem::take(&mut self.bursts) {
             world.explosions.push(ActiveExplosion {
                 kind,
                 pos_ned_m,
@@ -1010,7 +1110,7 @@ impl<T: Transport> Client<T> {
             events.explosions.push(ExplosionEvent {
                 pos_ned_m,
                 radius_m,
-                is_aircraft_kill,
+                is_aircraft_kill: kind == ExplosionKind::Aircraft,
             });
         }
     }
@@ -1036,6 +1136,7 @@ fn show_as(ac: &mut CombatAircraft, r: &crate::snapshot::RemoteRecord, guessed: 
         firing: r.firing && !guessed,
     });
     ac.gun.rounds_left = ac.gun.rounds_left.max(100);
+    ac.stores.set_gone_mask(u32::from(r.stores_gone));
     ac.damage.airframe_hp = r.hp;
     ac.damage.smoking = r.smoking;
     ac.damage.on_fire = r.on_fire;

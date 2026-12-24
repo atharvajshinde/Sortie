@@ -12,6 +12,7 @@ use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
+use sortie_sim::stores::StoreKind;
 use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::Channel;
@@ -22,7 +23,7 @@ use crate::protocol::{
     Cause, ClientMessage, MAX_PLAYERS, MAX_ROSTER, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry,
     STANDARD, ServerInfo, ServerMessage, Side, clean,
 };
-use crate::snapshot::{MissileRecord, OwnerRecord, RemoteRecord, Snapshot};
+use crate::snapshot::{BombRecord, MissileRecord, OwnerRecord, RemoteRecord, Snapshot};
 use crate::transport::Transport;
 use crate::wire::bits::{BitReader, BitWriter};
 use crate::{SNAPSHOT_TICKS, TIMEOUT_S, random_u64};
@@ -140,6 +141,7 @@ struct Pilot {
     name: String,
     side: Side,
     jet: u8,
+    loadout: u8,
     livery: String,
     aircraft: Option<u32>,
     kills: u16,
@@ -159,9 +161,10 @@ struct Client {
     last: Command,
     starved: u32,
     newest: u32,
-    /// Launches and flares already carried out; unknown for a new aircraft
-    /// until its first command, because old commands may still arrive.
-    done: Option<(u8, u8)>,
+    /// One-shot presses already carried out (`[aim9, aim120, bomb, flare]`,
+    /// mod 16); unknown for a new aircraft until its first command, because
+    /// old commands may still arrive.
+    done: Option<[u8; 4]>,
     /// How long each aircraft has waited to be sent.
     urgency: HashMap<u32, f64>,
     hits: HashMap<u32, (u8, DVec3)>,
@@ -287,6 +290,7 @@ impl<T: Transport> Server<T> {
                 side: p.side,
                 aircraft: p.aircraft.unwrap_or(0) as u16,
                 jet: p.jet,
+                loadout: p.loadout,
                 livery: p.livery.clone(),
                 kills: p.kills,
                 deaths: p.deaths,
@@ -649,13 +653,27 @@ impl<T: Transport> Server<T> {
 
     fn message(&mut self, player: u8, m: ClientMessage) {
         match m {
-            ClientMessage::Ready { jet, livery } => {
-                if let Some(c) = self.clients.get_mut(&player)
-                    && !c.ready
-                {
-                    c.ready = true;
+            ClientMessage::Ready {
+                jet,
+                loadout,
+                livery,
+            } => {
+                if self.clients.get(&player).is_some_and(|c| !c.ready) {
+                    let valid =
+                        jet < self.fleet.count() && self.fleet.get(jet).has_loadout(loadout);
+                    if !valid {
+                        tracing::warn!(
+                            "player {player} asked for invalid jet/loadout ({jet}, {loadout})"
+                        );
+                        self.remove(player, Refusal::Loadout);
+                        return;
+                    }
+                    if let Some(c) = self.clients.get_mut(&player) {
+                        c.ready = true;
+                    }
                     if let Some(p) = self.pilots.get_mut(&player) {
-                        p.jet = jet.min(self.fleet.count() - 1);
+                        p.jet = jet;
+                        p.loadout = loadout;
                         p.livery = livery;
                     }
                     self.roster_changed = true;
@@ -709,6 +727,7 @@ impl<T: Transport> Server<T> {
                 name,
                 side,
                 jet,
+                loadout: 0,
                 livery: livery.to_owned(),
                 aircraft: None,
                 kills: 0,
@@ -740,7 +759,9 @@ impl<T: Transport> Server<T> {
     }
 
     fn spawn(&mut self, player: u8) {
-        let Some((side, jet)) = self.pilots.get(&player).map(|p| (p.side, p.jet)) else {
+        let Some((side, jet, loadout)) =
+            self.pilots.get(&player).map(|p| (p.side, p.jet, p.loadout))
+        else {
             return;
         };
         let (x, z, heading) = self.spawn_place(side);
@@ -768,6 +789,9 @@ impl<T: Transport> Server<T> {
             self.world
                 .spawn_ai_in(airframe, pilot.name.clone(), friendly, state, pos)
         };
+        if let Some(ac) = self.world.aircraft.iter_mut().find(|a| a.id == id) {
+            ac.equip_loadout(usize::from(loadout));
+        }
         pilot.aircraft = Some(id);
         self.alive.insert(id, true);
         self.roster_changed = true;
@@ -860,24 +884,38 @@ impl<T: Transport> Server<T> {
             }
             // Each press is carried out once, however often it was sent.
             let step = |done: &mut u8, asked: u8| {
-                let due = (1..=16).contains(&asked.wrapping_sub(*done));
+                let diff = asked.wrapping_sub(*done) & 0x0f;
+                let due = (1..=7).contains(&diff);
                 if due {
-                    *done = done.wrapping_add(1);
+                    *done = (*done + 1) & 0x0f;
                 }
                 due
             };
-            let done = c.done.get_or_insert((cmd.missiles, cmd.flares));
-            let missile = fresh.is_some() && step(&mut done.0, cmd.missiles);
-            let flare = fresh.is_some() && step(&mut done.1, cmd.flares);
+            let done = c
+                .done
+                .get_or_insert([cmd.missiles, cmd.aim120s, cmd.bombs, cmd.flares]);
+            let missile = fresh.is_some() && step(&mut done[0], cmd.missiles);
+            let want_aim120 = fresh.is_some() && step(&mut done[1], cmd.aim120s);
+            let want_bomb = fresh.is_some() && step(&mut done[2], cmd.bombs);
+            let flare = fresh.is_some() && step(&mut done[3], cmd.flares);
+            let next_slot = |kind: StoreKind| {
+                ac.stores
+                    .slots()
+                    .iter()
+                    .find(|s| s.loaded && s.kind == kind)
+                    .map(|s| s.pos_body_m)
+            };
+            let fire_aim120 = want_aim120.then(|| next_slot(StoreKind::Aim120c)).flatten();
+            let drop_bomb = want_bomb.then(|| next_slot(StoreKind::Mk82)).flatten();
             ac.remote = Remote::Pilot(RemotePilot {
                 inputs,
                 cmds: PlayerCombatCommands {
                     master_arm: cmd.master_arm(),
                     fire_gun: gun,
                     fire_missile: missile,
-                    fire_aim120: None,
+                    fire_aim120,
                     deploy_flare: flare,
-                    drop_bomb: None,
+                    drop_bomb,
                     locked_target_id: Some(u32::from(cmd.lock)).filter(|id| *id != 0),
                 },
                 view_lag_ticks: cmd.view_lag_ticks(),
@@ -936,7 +974,28 @@ impl<T: Transport> Server<T> {
             }
             self.tell_all(&ServerMessage::Burst {
                 pos_ned_m: d.pos_ned_m,
+                bomb: false,
             });
+        }
+        for b in &events.bomb_results {
+            if b.impact.armed {
+                self.tell_all(&ServerMessage::Burst {
+                    pos_ned_m: b.impact.pos_ned_m,
+                    bomb: true,
+                });
+            }
+        }
+        for &(shooter_id, target_id, pos_ned_m) in &events.bomb_hits {
+            self.blame
+                .insert(target_id, (shooter_id, self.now_s, Cause::Bomb));
+            if shooter_id != target_id
+                && let Some(p) = self.pilot_of(shooter_id)
+                && let Some(c) = self.clients.get_mut(&p)
+            {
+                let e = c.hits.entry(target_id).or_insert((0, pos_ned_m));
+                e.0 = e.0.saturating_add(1);
+                e.1 = pos_ned_m;
+            }
         }
         let newest_flares: Vec<u16> = self
             .world
@@ -1007,6 +1066,7 @@ impl<T: Transport> Server<T> {
             self.world.aircraft.clear();
             self.world.projectiles.clear();
             self.world.missiles.clear();
+            self.world.bombs.clear();
             self.world.flares.clear();
             self.alive.clear();
             self.blame.clear();
@@ -1084,6 +1144,7 @@ impl<T: Transport> Server<T> {
             .collect();
         let missiles: Vec<MissileRecord> =
             self.world.missiles.iter().map(MissileRecord::of).collect();
+        let bombs: Vec<BombRecord> = self.world.bombs.iter().map(BombRecord::of).collect();
         for (player, c) in &mut self.clients {
             let own_id = self.pilots.get(player).and_then(|p| p.aircraft);
             let own = own_id.and_then(|id| self.world.aircraft_by_id(id));
@@ -1112,6 +1173,14 @@ impl<T: Transport> Server<T> {
                 near.truncate((left / 2 / MissileRecord::BITS).min(Snapshot::MAX_MISSILES));
                 left -= near.len() * MissileRecord::BITS;
                 snap.missiles = near;
+                let mut near_bombs = bombs.clone();
+                near_bombs.sort_by(|a, b| {
+                    let d = |m: &BombRecord| (m.pos_ned_m - near_first).length_squared();
+                    d(a).total_cmp(&d(b))
+                });
+                near_bombs.truncate((left / 3 / BombRecord::BITS).min(Snapshot::MAX_BOMBS));
+                left -= near_bombs.len() * BombRecord::BITS;
+                snap.bombs = near_bombs;
                 snap.others = choose(&records, own_id, near_first, &mut c.urgency, left);
             }
             snap.write(&mut w);

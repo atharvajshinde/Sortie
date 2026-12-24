@@ -11,6 +11,8 @@ struct Fixture {
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
     logbook: Logbook,
+    films: Vec<SavedFilm>,
+    film_message: Option<String>,
     spec: AircraftSpec,
     stores: StoresSpec,
     liveries: Liveries,
@@ -43,6 +45,8 @@ impl Fixture {
             missions,
             maps: crate::maps::discover(&data),
             logbook: Logbook::default(),
+            films: Vec::new(),
+            film_message: None,
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
             liveries: Liveries::load(&data.join("aircraft/f16c")).expect("liveries"),
@@ -62,6 +66,8 @@ impl Fixture {
             missions: &self.missions,
             maps: &self.maps,
             logbook: &self.logbook,
+            films: &self.films,
+            film_message: self.film_message.as_deref(),
             campaign: self.campaign.as_ref(),
             progress: &self.progress,
             spec: &self.spec,
@@ -137,6 +143,33 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
         title: "Free flight".to_owned(),
         ..Entry::default()
     });
+    f.films.push(SavedFilm {
+        path: std::path::PathBuf::from("test.film"),
+        file_name: "test.film".to_owned(),
+        header: Some(crate::films::FilmHeader {
+            title: "Free flight".to_owned(),
+            map_id: "sierra".to_owned(),
+            map_name: "Sierra Range".to_owned(),
+            mission_id: None,
+            start: StartPlace::Air,
+            aircraft_id: "f16c".to_owned(),
+            loadout_id: "light".to_owned(),
+            livery_id: "standard".to_owned(),
+            sky: "noon".to_owned(),
+            weather: Weather::Clear,
+            date_unix_s: 1_700_000_000,
+            duration_s: 12.0,
+            outcome: crate::logbook::Outcome::Ended,
+            kills: 0,
+            aircraft_lost: false,
+            program_version: env!("CARGO_PKG_VERSION").to_owned(),
+            program_fingerprint: 0,
+            data_fingerprint: 0,
+            tick_count: 1440,
+            wind_count: 1,
+        }),
+        problem: None,
+    });
     f.progress.done = 1;
     let mut menu = Menu::default();
     menu.open(Page::Main);
@@ -149,6 +182,8 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
         Page::CampaignReset,
         Page::HangarParts,
         Page::LogEntry(0),
+        Page::Films,
+        Page::FilmEntry(0),
         Page::Music,
         Page::SkyEffects,
         Page::ControlsOther,
@@ -282,12 +317,103 @@ fn the_campaign_leads_from_flight_to_flight() {
         record: Entry::default(),
         campaign: true,
         film: true,
+        film_saved: false,
     });
     menu.show(Page::Debrief);
+    go_to(&mut menu, &mut f, "Save film");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::SaveFilm)
+    );
+    f.flight.as_mut().expect("flight").film_saved = true;
+    let labels: Vec<String> = menu
+        .build(&f.data())
+        .expect("debrief")
+        .items
+        .into_iter()
+        .filter_map(|i| match i {
+            UiItem::Action { label, .. } => Some(label),
+            _ => None,
+        })
+        .collect();
+    assert!(!labels.iter().any(|l| l == "Save film"));
     go_to(&mut menu, &mut f, "Go on with the campaign");
     assert_eq!(
         press(&mut menu, &mut f, Keycode::Return),
         Some(Command::ToCampaign)
+    );
+}
+
+#[test]
+fn saved_films_can_be_watched_or_deleted_and_damaged_ones_are_refused() {
+    let mut f = Fixture::new();
+    f.films = vec![
+        SavedFilm {
+            path: std::path::PathBuf::from("good.film"),
+            file_name: "good.film".to_owned(),
+            header: Some(crate::films::FilmHeader {
+                title: "Intercept".to_owned(),
+                map_id: "sierra".to_owned(),
+                map_name: "Sierra Range".to_owned(),
+                mission_id: Some("02_intercept".to_owned()),
+                start: StartPlace::Air,
+                aircraft_id: "f16c".to_owned(),
+                loadout_id: "light".to_owned(),
+                livery_id: "standard".to_owned(),
+                sky: "noon".to_owned(),
+                weather: Weather::Clear,
+                date_unix_s: 1_700_000_000,
+                duration_s: 45.0,
+                outcome: crate::logbook::Outcome::Completed,
+                kills: 1,
+                aircraft_lost: false,
+                program_version: env!("CARGO_PKG_VERSION").to_owned(),
+                program_fingerprint: 0,
+                data_fingerprint: 0,
+                tick_count: 5400,
+                wind_count: 1,
+            }),
+            problem: None,
+        },
+        SavedFilm {
+            path: std::path::PathBuf::from("bad.film"),
+            file_name: "bad.film".to_owned(),
+            header: None,
+            problem: Some(
+                "This film file is damaged or cut off (checksum does not match).".to_owned(),
+            ),
+        },
+    ];
+    let mut menu = Menu::default();
+    menu.open_path("films");
+    go_to(&mut menu, &mut f, "Intercept");
+    assert_eq!(press(&mut menu, &mut f, Keycode::Return), None);
+    assert_eq!(menu.page(), Some(Page::FilmEntry(0)));
+    go_to(&mut menu, &mut f, "Watch film");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::WatchSavedFilm(0))
+    );
+    go_to(&mut menu, &mut f, "Delete film");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::DeleteFilm(0))
+    );
+    press(&mut menu, &mut f, Keycode::Escape);
+    go_to(&mut menu, &mut f, "bad.film");
+    press(&mut menu, &mut f, Keycode::Return);
+    assert_eq!(menu.page(), Some(Page::FilmEntry(1)));
+    let items = menu.build(&f.data()).expect("bad entry").items;
+    assert!(
+        !items
+            .iter()
+            .any(|i| matches!(i, UiItem::Action { label, .. } if label == "Watch film")),
+        "damaged film must not offer Watch"
+    );
+    go_to(&mut menu, &mut f, "Delete film");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::DeleteFilm(1))
     );
 }
 
@@ -575,6 +701,7 @@ fn the_airshow_needs_its_track_and_no_flight() {
         record: Entry::default(),
         campaign: false,
         film: false,
+        film_saved: false,
     });
     assert!(!has_row(&mut f), "not over a flight");
     let _ = std::fs::remove_dir_all(&dir);

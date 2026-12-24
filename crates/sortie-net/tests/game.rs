@@ -18,8 +18,10 @@ use sortie_net::server::{Server, ServerConfig};
 use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftState, ControlInputs};
+use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
-use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
+use sortie_sim::stores::StoreKind;
 use sortie_sim::wind::WindLevel;
 
 const GROUND_M: f64 = 1_000.0;
@@ -505,4 +507,258 @@ fn everybody_sees_the_livery_that_each_pilot_chose() {
     for (id, _, _) in g.seats[0].client.liveries() {
         assert!(shown.contains(&id), "{id} is not in {shown:?}");
     }
+}
+
+#[test]
+fn invalid_loadout_is_refused_and_unearned_shots_are_ignored() {
+    let mut g = Game::new(config(Mode::FreeForAll, 0), &[LinkProfile::LAN; 2]);
+    // Player 0 asks for a loadout index that does not exist on the F-16C.
+    g.seats[0].client.carry(9);
+    // Player 1 asks for the light loadout (2 AIM-9Ms, 0 AIM-120Cs, 0 Mk 82s).
+    g.seats[1].client.carry(0);
+    g.weave(2.0);
+    assert_eq!(
+        *g.seats[0].client.phase(),
+        Phase::Ended(Refusal::Loadout),
+        "invalid loadout must be refused"
+    );
+    assert_eq!(g.server.players(), 1);
+    assert_eq!(g.server.world().aircraft.len(), 1);
+    assert_eq!(*g.seats[1].client.phase(), Phase::Playing);
+
+    // Player 1 tries to fire an AIM-120 and drop a bomb anyway.
+    let mut tried = false;
+    g.run(2.0, |i, w, t| {
+        let mut cmds = PlayerCombatCommands {
+            master_arm: true,
+            ..PlayerCombatCommands::default()
+        };
+        if i == 1 && !tried && t > 2.5 {
+            tried = true;
+            cmds.fire_aim120 = Some(DVec3::new(-0.8, 3.3, 0.5));
+            cmds.drop_bomb = Some(DVec3::new(-0.2, 0.15, 1.25));
+            cmds.locked_target_id = w.aircraft.get(1).map(|a| a.id);
+        }
+        (weave(&w.player().state, t, i), cmds)
+    });
+    assert!(g.server.world().missiles.is_empty());
+    assert!(g.server.world().bombs.is_empty());
+}
+
+#[test]
+fn aim120_kill_between_two_clients() {
+    let mut c = config(Mode::Duel, 0);
+    c.map.wind = WindLevel::Calm;
+    let mut g = Game::new(c, &[LinkProfile::BROADBAND; 2]);
+    // Both fly the F-16C intercept loadout (index 2: 2 AIM-9M, 2 AIM-120C).
+    g.seats[0].client.carry(2);
+    g.seats[1].client.carry(0);
+    g.run(1.5, |_, _, _| Default::default());
+    assert_eq!(g.seats[0].world.player().aim120_count, 2);
+
+    let mut fired = false;
+    let mut saw_radar_missile = false;
+    let level = |w: &CombatWorld| {
+        let (_, pitch, roll) = w.player().state.euler_rad();
+        ControlInputs {
+            roll: (-roll * 1.2).clamp(-0.5, 0.5),
+            pitch: ((0.03 - pitch) * 2.0).clamp(-0.3, 0.4),
+            throttle: 0.85,
+            ..ControlInputs::default()
+        }
+    };
+    g.run(20.0, |i, w, t| {
+        let mut cmds = PlayerCombatCommands {
+            master_arm: true,
+            ..PlayerCombatCommands::default()
+        };
+        if i == 0 {
+            let target = w.aircraft.iter().find(|a| a.id != 1 && a.is_alive());
+            cmds.locked_target_id = target.map(|a| a.id);
+            if !fired && t > 2.0 && target.is_some() {
+                fired = true;
+                cmds.fire_aim120 = Some(DVec3::new(-0.8, 3.3, 0.5));
+            }
+            saw_radar_missile |= w.missiles.iter().any(|m| m.radar.is_some());
+        }
+        (level(w), cmds)
+    });
+
+    assert!(fired, "client 0 should have locked client 1 and fired");
+    assert!(
+        saw_radar_missile,
+        "client 0 should see its AIM-120 in flight"
+    );
+    assert!(
+        g.seats[0].world.player().aim120_count < 2,
+        "server should decrement AIM-120 count"
+    );
+    let killed = g.seats[0].news.iter().any(|n| {
+        matches!(
+            n,
+            News::Kill {
+                victim,
+                killer: Some(k),
+                killer_is_me: true,
+                ..
+            } if victim == "P1" && k == "P0"
+        )
+    });
+    assert!(killed, "expected AIM-120 kill news: {:?}", g.seats[0].news);
+    let p0 = g.seats[0]
+        .client
+        .roster()
+        .iter()
+        .find(|e| e.name == "P0")
+        .expect("P0 on roster");
+    assert!(p0.kills >= 1, "{p0:?}");
+}
+
+#[test]
+fn bomb_hit_between_two_clients() {
+    let mut c = config(Mode::Duel, 0);
+    c.map.wind = WindLevel::Calm;
+    let mut g = Game::new(c, &[LinkProfile::LAN; 2]);
+    // Player 0 carries F-16C strike loadout (index 3: 2 AIM-9M, 2 AIM-120C, 2 Mk 82).
+    g.seats[0].client.carry(3);
+    g.seats[1].client.carry(0);
+    g.run(1.5, |_, _, _| Default::default());
+    assert_eq!(g.seats[0].world.player().stores.count(StoreKind::Mk82), 2);
+
+    // Player 1 descends smoothly to ~35 m AGL (inside Mk 82's 60 m blast radius)
+    // along its spawn heading (west along x = 0). Player 0 descends to ~300 m AGL
+    // (fall time ~7.8 s > 2 s fuze arm delay) along its spawn heading (east along
+    // x = 0), tracks CCIP against Player 1's future point, and drops a Mk 82.
+    let steer_to =
+        |s: &AircraftState, target_xy: DVec2, target_alt_m: f64, throttle: f64, airbrake: f64| {
+            let (hdg, pitch_rad, roll) = s.euler_rad();
+            let to = target_xy - s.pos_ned_m.truncate();
+            let want_hdg = to.y.atan2(to.x);
+            let err = (want_hdg - hdg + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            let bank = (err * 1.5).clamp(-0.5, 0.5);
+            let alt_err = target_alt_m - s.altitude_m();
+            let want_gamma = (alt_err * 0.0018).clamp(-0.68, 0.30);
+            let horiz = s.vel_ned_mps.truncate().length().max(1.0);
+            let gamma = (-s.vel_ned_mps.z).atan2(horiz);
+            let pitch_cmd =
+                ((want_gamma - gamma) * 3.0 + (want_gamma - pitch_rad) * 0.4 + 0.12 * bank.abs())
+                    .clamp(-0.55, 0.85);
+            ControlInputs {
+                roll: ((bank - roll) * 1.0).clamp(-0.6, 0.6),
+                pitch: pitch_cmd,
+                throttle,
+                airbrake,
+                ..ControlInputs::default()
+            }
+        };
+    let mut dropped = false;
+    let mut saw_bomb = [false, false];
+    let mut saw_bomb_explosion = [false, false];
+    let mut min_blast_dist = f64::INFINITY;
+    g.run(60.0, |i, w, t| {
+        let s = &w.player().state;
+        saw_bomb[i] |= !w.bombs.is_empty();
+        if let Some(ex) = w.explosions.iter().find(|e| e.kind == ExplosionKind::Bomb) {
+            saw_bomb_explosion[i] = true;
+            if i == 1 {
+                min_blast_dist = min_blast_dist.min(ex.pos_ned_m.distance(s.pos_ned_m));
+            }
+        }
+        let mut cmds = PlayerCombatCommands {
+            master_arm: true,
+            ..PlayerCombatCommands::default()
+        };
+        if i == 1 {
+            // Keep speed around 135 m/s so descent flares cleanly at 20 m AGL well before crossing.
+            let fast = s.vel_ned_mps.length() > 135.0;
+            let brake = if fast { 1.0 } else { 0.0 };
+            let throttle = if fast { 0.05 } else { 0.35 };
+            let inputs = steer_to(
+                s,
+                DVec2::new(0.0, -100_000.0),
+                GROUND_M + 20.0,
+                throttle,
+                brake,
+            );
+            return (inputs, cmds);
+        }
+        let target = w.aircraft.iter().find(|a| a.id != 1 && a.is_alive());
+        let brake = if s.vel_ned_mps.length() > 115.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let throttle = if s.vel_ned_mps.length() > 115.0 {
+            0.05
+        } else {
+            0.35
+        };
+        if let Some(tgt) = target {
+            let flat = |_: f64, _: f64| GROUND_M;
+            let still = |_: DVec3| DVec3::ZERO;
+            let impact = predict_impact(
+                &w.bomb_spec,
+                DVec3::new(-0.2, 0.15, 1.25),
+                s.pos_ned_m,
+                s.vel_ned_mps,
+                s.att,
+                &still,
+                &flat,
+            );
+            let lead_s = impact.map_or(5.5, |p| p.fall_s);
+            let future = tgt.state.pos_ned_m + tgt.state.vel_ned_mps * lead_s;
+            if !dropped
+                && t > 8.0
+                && let Some(imp) = impact
+                && imp.arms
+                && imp.pos_ned_m.truncate().distance(future.truncate()) < 10.0
+            {
+                dropped = true;
+                cmds.drop_bomb = Some(DVec3::new(-0.2, 0.15, 1.25));
+            }
+        }
+        let inputs = steer_to(
+            s,
+            DVec2::new(0.0, 100_000.0),
+            GROUND_M + 110.0,
+            throttle,
+            brake,
+        );
+        (inputs, cmds)
+    });
+
+    assert!(
+        dropped,
+        "client 0 should have lined up and dropped a Mk 82; p0={:?} p1={:?}",
+        g.seats[0].world.player().state.pos_ned_m,
+        g.seats[1].world.player().state.pos_ned_m
+    );
+    assert!(
+        saw_bomb[0] && saw_bomb[1],
+        "both clients should see the falling bomb: {saw_bomb:?}"
+    );
+    assert!(
+        saw_bomb_explosion[0] && saw_bomb_explosion[1],
+        "both clients should see the bomb blast: {saw_bomb_explosion:?}"
+    );
+    assert!(
+        g.seats[0].world.player().stores.count(StoreKind::Mk82) < 2,
+        "server should decrement Mk 82 count"
+    );
+    let hit_or_kill = g.seats[0].news.iter().any(|n| {
+        matches!(
+            n,
+            News::Hit(_)
+                | News::Kill {
+                    killer_is_me: true,
+                    ..
+                }
+        )
+    });
+    assert!(
+        hit_or_kill,
+        "expected bomb hit or kill news for P0 (min_blast_dist={min_blast_dist:.1} m): {:?}",
+        g.seats[0].news
+    );
 }

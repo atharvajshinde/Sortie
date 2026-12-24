@@ -3,8 +3,10 @@
 
 use glam::{DQuat, DVec3};
 use sortie_sim::aircraft::AircraftState;
+use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::CombatAircraft;
 use sortie_sim::missile::{ActiveMissile, MissileTrack};
+use sortie_sim::stores::StoreKind;
 
 use crate::protocol::POS;
 use crate::wire::WireError;
@@ -65,11 +67,13 @@ pub struct RemoteRecord {
     pub destroyed: bool,
     /// Weight on the wheels.
     pub on_ground: bool,
+    /// Bit mask of store slots already spent.
+    pub stores_gone: u16,
 }
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5;
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 16;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -99,6 +103,7 @@ impl RemoteRecord {
             on_fire: ac.damage.on_fire,
             destroyed: ac.damage.destroyed,
             on_ground: s.gear.weight_on_wheels,
+            stores_gone: ac.stores.gone_mask() as u16,
         }
     }
 
@@ -124,6 +129,7 @@ impl RemoteRecord {
         ] {
             w.flag(b);
         }
+        w.uint(u64::from(self.stores_gone), 16);
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -153,6 +159,7 @@ impl RemoteRecord {
             on_fire: r.flag()?,
             destroyed: r.flag()?,
             on_ground: r.flag()?,
+            stores_gone: r.u16(16)?,
         })
     }
 
@@ -197,11 +204,15 @@ pub struct MissileRecord {
     pub vel_ned_mps: DVec3,
     /// Motor burning.
     pub burning: bool,
+    /// True for an active-radar AIM-120C, false for an IR AIM-9M.
+    pub radar: bool,
+    /// True once a radar missile's own seeker is active (pitbull).
+    pub active: bool,
 }
 
 impl MissileRecord {
     /// Bits of one record.
-    pub const BITS: usize = 48 + 72 + 51 + 1;
+    pub const BITS: usize = 48 + 72 + 51 + 3;
 
     /// Describes a missile of the server's world.
     pub fn of(m: &ActiveMissile) -> Self {
@@ -215,6 +226,8 @@ impl MissileRecord {
             pos_ned_m: m.pos_ned_m,
             vel_ned_mps: m.vel_ned_mps,
             burning: m.motor_burning,
+            radar: m.radar.is_some(),
+            active: m.radar.is_some_and(|g| g.active),
         }
     }
 
@@ -225,6 +238,8 @@ impl MissileRecord {
         POS.write3(w, self.pos_ned_m);
         MISSILE_VEL.write3(w, self.vel_ned_mps);
         w.flag(self.burning);
+        w.flag(self.radar);
+        w.flag(self.active);
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -235,6 +250,57 @@ impl MissileRecord {
             pos_ned_m: POS.read3(r)?,
             vel_ned_mps: MISSILE_VEL.read3(r)?,
             burning: r.flag()?,
+            radar: r.flag()?,
+            active: r.flag()?,
+        })
+    }
+}
+
+/// A free-fall bomb in the air.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BombRecord {
+    /// Number of the bomb.
+    pub id: u16,
+    /// Aircraft that dropped it.
+    pub shooter: u16,
+    /// NED metres.
+    pub pos_ned_m: DVec3,
+    /// NED m/s.
+    pub vel_ned_mps: DVec3,
+    /// Body to NED.
+    pub att: DQuat,
+}
+
+impl BombRecord {
+    /// Bits of one record.
+    pub const BITS: usize = 32 + 72 + 48 + 41;
+
+    /// Describes a bomb of the server's world.
+    pub fn of(b: &Bomb) -> Self {
+        Self {
+            id: b.id as u16,
+            shooter: b.shooter_id as u16,
+            pos_ned_m: b.pos_ned_m,
+            vel_ned_mps: b.vel_ned_mps,
+            att: b.att,
+        }
+    }
+
+    fn write(&self, w: &mut BitWriter) {
+        w.uint(u64::from(self.id), 16);
+        w.uint(u64::from(self.shooter), 16);
+        POS.write3(w, self.pos_ned_m);
+        VEL.write3(w, self.vel_ned_mps);
+        write_att(w, self.att);
+    }
+
+    fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            id: r.u16(16)?,
+            shooter: r.u16(16)?,
+            pos_ned_m: POS.read3(r)?,
+            vel_ned_mps: VEL.read3(r)?,
+            att: read_att(r)?,
         })
     }
 }
@@ -251,20 +317,26 @@ pub struct OwnerRecord {
     values: [f32; OWNER_VALUES],
     /// Rounds left.
     pub rounds: u16,
-    /// Missiles left.
+    /// AIM-9Ms left.
     pub missiles: u8,
+    /// AIM-120Cs left.
+    pub aim120s: u8,
+    /// Mk 82 bombs left.
+    pub bombs: u8,
     /// Flares left.
     pub flares: u8,
+    /// Bit mask of store slots already spent.
+    pub stores_gone: u16,
     /// Hits taken.
     pub hits_taken: u16,
     flags: u8,
 }
 
-const OWNER_VALUES: usize = 35;
+const OWNER_VALUES: usize = 38;
 
 impl OwnerRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 8 + 16 + 8;
+    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 8;
 
     /// Describes an aircraft for its own pilot.
     pub fn of(ac: &CombatAircraft) -> Self {
@@ -307,6 +379,9 @@ impl OwnerRecord {
             ac.damage.airframe_hp,
             ac.damage.fuel_leak_kg_s,
             s.pilot_tired,
+            s.stores_drag_area_m2,
+            s.bays.open[0],
+            s.bays.open[1],
         ]
         .map(|v| v as f32);
         let d = &ac.damage;
@@ -326,7 +401,10 @@ impl OwnerRecord {
             values,
             rounds: ac.gun.rounds_left,
             missiles: ac.aim9_count,
+            aim120s: ac.aim120_count.min(15),
+            bombs: ac.stores.count(StoreKind::Mk82).min(15),
             flares: ac.flares_left.min(255) as u8,
+            stores_gone: ac.stores.gone_mask() as u16,
             hits_taken: d.hits_taken.min(65_535) as u16,
             flags: flags
                 .iter()
@@ -379,6 +457,8 @@ impl OwnerRecord {
             && near(26, s.health.wing_r, 0.001)
             && near(27, s.health.stabilator, 0.001)
             && near(28, s.health.fin, 0.001)
+            && near(31, s.stores_mass_kg, 0.5)
+            && near(35, s.stores_drag_area_m2, 0.001)
             && self.flag(1) == s.gear.crashed
     }
 
@@ -417,13 +497,20 @@ impl OwnerRecord {
         s.pilot_g_effect = v(30);
         s.stores_mass_kg = v(31);
         s.pilot_tired = v(34);
+        s.stores_drag_area_m2 = v(35);
+        s.bays.open[0] = v(36);
+        s.bays.open[1] = v(37);
     }
 
     /// Damage, ammunition and stores, which the client never works out.
     pub fn apply_combat(&self, ac: &mut CombatAircraft) {
         ac.gun.rounds_left = self.rounds;
         ac.aim9_count = self.missiles;
+        ac.aim120_count = self.aim120s;
         ac.flares_left = u16::from(self.flares);
+        ac.stores.set_gone_mask(u32::from(self.stores_gone));
+        ac.state.bays.open[0] = self.value(36);
+        ac.state.bays.open[1] = self.value(37);
         let d = &mut ac.damage;
         d.airframe_hp = self.value(32);
         d.fuel_leak_kg_s = self.value(33);
@@ -445,7 +532,10 @@ impl OwnerRecord {
         }
         w.uint(u64::from(self.rounds), 16);
         w.uint(u64::from(self.missiles), 8);
+        w.uint(u64::from(self.aim120s & 0x0f), 4);
+        w.uint(u64::from(self.bombs & 0x0f), 4);
         w.uint(u64::from(self.flares), 8);
+        w.uint(u64::from(self.stores_gone), 16);
         w.uint(u64::from(self.hits_taken), 16);
         w.uint(u64::from(self.flags), 8);
     }
@@ -463,7 +553,10 @@ impl OwnerRecord {
             values,
             rounds: r.u16(16)?,
             missiles: r.u8(8)?,
+            aim120s: r.u8(4)?,
+            bombs: r.u8(4)?,
             flares: r.u8(8)?,
+            stores_gone: r.u16(16)?,
             hits_taken: r.u16(16)?,
             flags: r.u8(8)?,
         })
@@ -483,15 +576,19 @@ pub struct Snapshot {
     pub others: Vec<RemoteRecord>,
     /// Missiles in the air.
     pub missiles: Vec<MissileRecord>,
+    /// Free-fall bombs in the air.
+    pub bombs: Vec<BombRecord>,
 }
 
 impl Snapshot {
     /// Bits before the lists.
-    pub const FIXED_BITS: usize = 32 + 16 + 1 + 6 + 5;
+    pub const FIXED_BITS: usize = 32 + 16 + 1 + 6 + 5 + 5;
     /// Most other aircraft in one snapshot.
     pub const MAX_OTHERS: usize = 63;
     /// Most missiles in one snapshot.
     pub const MAX_MISSILES: usize = 31;
+    /// Most bombs in one snapshot.
+    pub const MAX_BOMBS: usize = 31;
 
     /// Appends the snapshot.
     pub fn write(&self, w: &mut BitWriter) {
@@ -510,6 +607,11 @@ impl Snapshot {
         w.uint(missiles.len() as u64, 5);
         for m in missiles {
             m.write(w);
+        }
+        let bombs = &self.bombs[..self.bombs.len().min(Self::MAX_BOMBS)];
+        w.uint(bombs.len() as u64, 5);
+        for b in bombs {
+            b.write(w);
         }
     }
 
@@ -530,12 +632,17 @@ impl Snapshot {
         let missiles = (0..n)
             .map(|_| MissileRecord::read(r))
             .collect::<Result<_, _>>()?;
+        let n = r.u8(5)?;
+        let bombs = (0..n)
+            .map(|_| BombRecord::read(r))
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             tick,
             lead,
             own,
             others,
             missiles,
+            bombs,
         })
     }
 }

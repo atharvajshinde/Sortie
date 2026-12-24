@@ -1350,3 +1350,35 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   not get that dependency.
 - **D-650: Potato draws parked jets in detail within 20 m, not 28.** The next stand is 22 m away, and with that jet in detail the
   view from the F-16C's cockpit on the stand was over 150,000 triangles even without line and crew.
+
+## Weapons online (2026-12-23)
+
+- **D-651: Online loadouts come from the Hangar and are checked by the server.** The client sends its chosen loadout index
+  with `Ready`, and the roster carries each pilot's loadout so everyone draws the right pylons and dropped stores. An unknown
+  loadout index for that jet is refused (`Refusal::Loadout`, ending the connection). Protocol version 8.
+- **D-652: The server owns ammo, AIM-120s, bombs, bay doors and hits.** Commands pack four 4-bit mod-16 press counters
+  (AIM-9, AIM-120, bomb, flare) in the same 16 bits that two 8-bit counters took, so upstream traffic does not grow. Shots
+  that the player's loadout does not carry or has spent are ignored by the server. Snapshots carry `stores_gone` on every
+  aircraft, `radar` and `active` flags on missiles (so online RWR launch warnings and HUD AIM-120 clocks match offline),
+  falling `BombRecord`s, and the owner's stores drag, bay doors, and remaining AIM-120/bomb counts.
+- **D-653: Online AI pilots keep the jet's default loadout (index 0).** Loadout 0 is every jet's air-to-air light
+  loadout (`AIM-9M` + gun), keeping AI bots predictable in dogfights while human players can bring any Hangar loadout
+  including AIM-120Cs and Mk 82s.
+- **D-654: `Page::Online` exposes a `Loadout` selector right below `Jet`.** It shares the Hangar's `settings.loadout`
+  value, so picking a loadout in either place carries directly into online play.
+
+## Films kept on disk (2026-12-23)
+
+- **D-655: Films are saved under `<config_dir>/films/*.film` with an exact binary tick stream.** This replaces D-428.
+  Each file starts with magic `SRTIFILM`, a `u16` format version (`1`), a bounded UTF-8 RON header (flight metadata,
+  aircraft, loadout, livery, sky, weather, program version, program fingerprint, and FNV-1a data fingerprint over the
+  map, aircraft, stores, and mission/script files), an exact IEEE-754 little-endian stream of wind changes and 120 Hz
+  ticks (rejecting non-finite numbers and unknown enum tags), and a trailing 64-bit FNV-1a checksum over the whole file.
+  Writes are atomic (`store::save_bytes` via `.tmp` + rename). Any version, program or data mismatch, truncation or bit
+  flip is refused with a plain-English error and never panics.
+- **D-656: Save from Debrief; list, watch and delete under Main → Films.** Saving from `Page::Debrief` stores the film
+  once per flight. `Page::Films` lists saved films newest-first, marks incompatible or damaged files clearly so they
+  cannot be launched while still letting the player delete them, and replays compatible films with their recorded
+  aircraft, loadout, livery, sky and weather before restoring the player's own settings afterwards.
+- **D-657: A film also keeps every switch and the place of the start.** Films and the cockpit's switches were made on two
+  branches. Without the switches a saved cold start would play with a running engine. They take two bytes per tick.

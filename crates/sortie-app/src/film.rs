@@ -11,7 +11,7 @@ use sortie_sim::wind::Wind;
 use crate::start_place::StartPlace;
 
 /// Longer flights keep only their beginning: 30 minutes, 26 MB.
-const MAX_TICKS: usize = (30.0 * 60.0 / SIM_DT_S) as usize;
+pub(crate) const MAX_TICKS: usize = (30.0 * 60.0 / SIM_DT_S) as usize;
 
 /// What the pilot did in one tick, and what the game did after it.
 #[derive(Debug, Clone, Copy)]
@@ -77,6 +77,22 @@ impl Film {
 
     pub fn duration_s(&self) -> f64 {
         self.ticks.len() as f64 * SIM_DT_S
+    }
+
+    pub fn ticks(&self) -> &[Tick] {
+        &self.ticks
+    }
+
+    pub fn winds(&self) -> &[(usize, Wind)] {
+        &self.winds
+    }
+
+    pub fn from_parts(start: StartPlace, ticks: Vec<Tick>, winds: Vec<(usize, Wind)>) -> Self {
+        Self {
+            start,
+            ticks,
+            winds,
+        }
     }
 }
 

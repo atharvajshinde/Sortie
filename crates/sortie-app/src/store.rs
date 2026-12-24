@@ -51,3 +51,15 @@ pub fn save<T: Serialize>(path: &Path, value: &T) {
         tracing::warn!("cannot save {}: {e}", path.display());
     }
 }
+
+/// Writes raw `bytes` to `path` via a temporary file and rename, so a crash
+/// never leaves a half-written file behind.
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}

@@ -24,6 +24,8 @@ pub struct Airframe {
     pub pair_in_model: bool,
     /// Bays that hold its missiles, if it has any.
     pub bays: Option<BaySpec>,
+    /// External and bay stores and loadouts, when loaded from `stores.ron`.
+    pub stores: Option<StoresSpec>,
     /// Where rounds and fragments can hit it.
     pub hit_volumes: Vec<HitVolume>,
 }
@@ -41,8 +43,19 @@ impl Airframe {
             rail_half_span_m: stores.pair_pos_m.0,
             pair_in_model: stores.pair_in_model,
             bays: stores.bays,
+            stores: Some(stores.clone()),
             ..Self::from(spec)
         }
+    }
+
+    /// Number of valid loadouts for this jet (at least 1: the bare pair).
+    pub fn loadout_count(&self) -> usize {
+        self.stores.as_ref().map_or(1, |s| s.loadouts.len())
+    }
+
+    /// True if `loadout` is a valid loadout index for this jet.
+    pub fn has_loadout(&self, loadout: u8) -> bool {
+        usize::from(loadout) < self.loadout_count()
     }
 }
 
@@ -52,6 +65,7 @@ impl From<AircraftSpec> for Airframe {
             rail_half_span_m: WINGTIP_RAIL_M,
             pair_in_model: true,
             bays: None,
+            stores: None,
             hit_volumes: hit_volumes(spec.aero.wingspan_m),
             spec,
         }

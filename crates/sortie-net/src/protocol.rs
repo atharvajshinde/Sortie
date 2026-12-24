@@ -13,7 +13,9 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
+/// Bits for a loadout index in an aircraft's `stores.ron`.
+pub const LOADOUT_BITS: u32 = 4;
 /// Port used when none is given.
 pub const DEFAULT_PORT: u16 = 47_600;
 /// Longest chat line, bytes.
@@ -266,6 +268,8 @@ pub enum Cause {
     Missile,
     /// The ground, without help.
     Crash,
+    /// Free-fall bomb blast.
+    Bomb,
 }
 
 /// One line of the score board.
@@ -281,6 +285,8 @@ pub struct RosterEntry {
     pub aircraft: u16,
     /// Kind of jet, a place in [`crate::fleet::JETS`].
     pub jet: u8,
+    /// Loadout index in the jet's `stores.ron`.
+    pub loadout: u8,
     /// Livery id, which this copy of the game may not know.
     pub livery: String,
     /// Aircraft shot down.
@@ -333,6 +339,8 @@ pub enum ServerMessage {
     Burst {
         /// Where, NED metres.
         pos_ned_m: DVec3,
+        /// True for a bomb blast, false for a missile warhead.
+        bomb: bool,
     },
     /// An aircraft dropped a flare.
     Flare {
@@ -362,6 +370,8 @@ pub enum ClientMessage {
     Ready {
         /// Kind of jet, a place in [`crate::fleet::JETS`].
         jet: u8,
+        /// Loadout index in the jet's `stores.ron`.
+        loadout: u8,
         /// Livery id to show the others.
         livery: String,
     },
@@ -395,6 +405,7 @@ impl ServerMessage {
                     w.text(&e.name, 12);
                     w.flag(e.side == Side::Red);
                     w.uint(u64::from(e.jet), JET_BITS);
+                    w.uint(u64::from(e.loadout & 0x0f), LOADOUT_BITS);
                     w.uint(worn.place(&e.livery), LiveryTable::BITS);
                     for v in [e.aircraft, e.kills, e.deaths] {
                         w.uint(u64::from(v), 16);
@@ -440,9 +451,10 @@ impl ServerMessage {
                 w.uint(*cause as u64, 2);
                 POS.write3(&mut w, *pos_ned_m);
             }
-            Self::Burst { pos_ned_m } => {
+            Self::Burst { pos_ned_m, bomb } => {
                 w.uint(4, 4);
                 POS.write3(&mut w, *pos_ned_m);
+                w.flag(*bomb);
             }
             Self::Flare { aircraft } => {
                 w.uint(5, 4);
@@ -479,6 +491,7 @@ impl ServerMessage {
                         name: clean(&r.text(12)?),
                         side: if r.flag()? { Side::Red } else { Side::Blue },
                         jet: r.u8(JET_BITS)?,
+                        loadout: r.u8(LOADOUT_BITS)?,
                         livery: worn.at(r.u8(LiveryTable::BITS)?),
                         aircraft: r.u16(16)?,
                         kills: r.u16(16)?,
@@ -507,12 +520,14 @@ impl ServerMessage {
                     0 => Cause::Gun,
                     1 => Cause::Missile,
                     2 => Cause::Crash,
+                    3 => Cause::Bomb,
                     _ => return Err(WireError::Invalid("cause")),
                 },
                 pos_ned_m: POS.read3(r)?,
             },
             4 => Self::Burst {
                 pos_ned_m: POS.read3(r)?,
+                bomb: r.flag()?,
             },
             5 => Self::Flare {
                 aircraft: r.u16(16)?,
@@ -535,9 +550,14 @@ impl ClientMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         match self {
-            Self::Ready { jet, livery } => {
+            Self::Ready {
+                jet,
+                loadout,
+                livery,
+            } => {
                 w.uint(0, 4);
                 w.uint(u64::from(*jet), JET_BITS);
+                w.uint(u64::from(*loadout & 0x0f), LOADOUT_BITS);
                 w.text(livery, MAX_LIVERY);
             }
             Self::Respawn => w.uint(1, 4),
@@ -555,6 +575,7 @@ impl ClientMessage {
         Ok(match r.u8(4)? {
             0 => Self::Ready {
                 jet: r.u8(JET_BITS)?,
+                loadout: r.u8(LOADOUT_BITS)?,
                 livery: livery_id(&r.text(MAX_LIVERY)?),
             },
             1 => Self::Respawn,
