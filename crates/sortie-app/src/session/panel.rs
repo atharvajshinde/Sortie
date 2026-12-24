@@ -15,7 +15,7 @@ use crate::cockpit::{Places, Push, Role, Task, next_light};
 /// Seconds between two steps of the automatic start.
 const AUTO_STEP_S: f64 = 0.8;
 /// Seconds a short note stays beside the view.
-const NOTE_S: f64 = 2.0;
+pub(super) const NOTE_S: f64 = 2.0;
 
 /// Keys that turn something on and off, and the control that does the same.
 const TOGGLES: [(ButtonAction, Role); 6] = [
