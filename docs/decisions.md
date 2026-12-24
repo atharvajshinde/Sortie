@@ -1244,6 +1244,12 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`, made by `scripts/
   flight-line gear.
 - **D-588: The free camera goes down to 1.2 m instead of 15 m** and moves at walking pace near the ground, so that the base
   can be inspected. `scripts/base_views.py` takes pictures and timings from fixed places at eye height.
+- **D-720: On the F-22A, `liveries.py` also finds skin that lies under heat stain and shade.** It knew skin by its clean grey
+  alone. Two access panels between the tails, the tail booms, the sting between the nozzles and some panels below are darker
+  than that, so they passed for hardware and stayed grey on every paint. Now the known heat stain is added to the grey, and an
+  even shade is allowed: shade darkens red, green and blue alike, so what is left differs in hue by under 0.5 % on skin and
+  by 4 % or more on metal and bay parts. Dark inner surfaces come nearer in hue, but are darker than any skin. The rule is
+  switched on for this jet only (`stained`), so the pictures of the others stay as they are.
 
 ## Cockpit controls that move (2026-12-23)
 
