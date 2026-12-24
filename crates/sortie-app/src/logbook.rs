@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sortie_sim::combat::CombatWorld;
+use sortie_sim::ejection::{Ejection, Verdict};
 
 use crate::store;
 
@@ -31,6 +32,42 @@ impl Outcome {
     }
 }
 
+/// What became of the pilot of a lost aircraft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Fate {
+    /// Stayed in the jet.
+    #[default]
+    Stayed,
+    /// Ejected and lives.
+    Lived,
+    TooLow,
+    TooFast,
+}
+
+impl Fate {
+    fn of(e: Option<Ejection>) -> Self {
+        match e.map(|e| e.verdict) {
+            None => Self::Stayed,
+            Some(Verdict::Lived) => Self::Lived,
+            Some(Verdict::TooLow) => Self::TooLow,
+            Some(Verdict::TooFast) => Self::TooFast,
+        }
+    }
+
+    /// Why an ejection ended as it did.
+    pub fn explained(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Stayed => return None,
+            Self::Lived => "The parachute opened in time.",
+            Self::TooLow => {
+                "The seat fired too late: too low for the sink rate, dive or bank. \
+                 Eject earlier, wings level and climbing."
+            }
+            Self::TooFast => "The seat is made for 600 knots at most. Slow down before you eject.",
+        })
+    }
+}
+
 /// One flight.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +89,7 @@ pub struct Entry {
     pub missiles_fired: u32,
     pub fuel_left_kg: f64,
     pub aircraft_lost: bool,
+    pub pilot: Fate,
     pub max_g: f64,
     pub max_mach: f64,
     pub max_altitude_m: f64,
@@ -166,8 +204,11 @@ impl Recorder {
             + u32::from(p.aim9_carried.saturating_sub(p.aim9_count))
             + u32::from(p.aim120_carried.saturating_sub(p.aim120_count));
         e.fuel_left_kg = p.state.fuel_kg;
-        let lost = p.damage.destroyed || p.state.gear.crashed;
+        let lost = !p.is_manned() || p.state.gear.crashed;
         e.aircraft_lost = lost || self.lost_before;
+        if lost {
+            e.pilot = Fate::of(p.state.ejection);
+        }
         // The simulation settles in the first second; its spikes are not flying.
         if world.sim_time_s > 1.0 && !lost {
             e.max_g = e.max_g.max(p.state.nz_g);

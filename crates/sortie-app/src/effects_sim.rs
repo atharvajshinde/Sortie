@@ -80,6 +80,8 @@ const WAKE_M: f64 = 24.0;
 const WAKE_SHOCK_M: f64 = 22.0;
 /// Wrecks farther than this do not smoke, metres.
 const WRECK_SMOKE_M: f64 = 15_000.0;
+/// Sparks from metal on a hard surface, each time it scrapes.
+const SPARKS: u32 = 6;
 /// Time between two puffs of a crashed jet, how long it burns before it only
 /// smoulders, and how long the water foams over it, seconds (set by eye).
 const CRASH_EMIT_S: f32 = 0.05;
@@ -90,7 +92,7 @@ const BLACK_S: f64 = 25.0;
 
 /// Whether a jet touches ground or water.
 fn has_come_down(s: &AircraftState) -> bool {
-    s.agl_m < 4.0
+    s.agl_m < 4.0 || s.gear.crashed
 }
 
 /// How black the fire has made a wreck, `0..=1`.
@@ -496,19 +498,20 @@ impl CombatEffects {
                 }
                 continue;
             }
-            let along = (s.att * DVec3::X * (spread(3) * 4.0 - 1.0)).with_z(0.0);
+            let along = s.att * DVec3::new(spread(3) * 4.5 - 1.5, spread(5) * 1.8, 0.0);
+            let along = along.with_z(0.0);
             let seat = at + frames::ned_to_render_vec(along);
             let burns = (1.0 - age_s / BURNS_S).clamp(0.0, 1.0) as f32;
             if burns > 0.0 {
                 self.push_puff(SmokePuff {
                     pos_render_m: seat + DVec3::Y * 0.8,
-                    vel_render_mps: DVec3::new(0.8, 5.0, 0.4),
-                    radius_m: 1.0 + 1.7 * burns,
-                    grow_rate_mps: 0.6,
+                    vel_render_mps: DVec3::new(0.8, 4.0 + 2.5 * spread(4), 0.4),
+                    radius_m: 0.7 + 0.8 * burns,
+                    grow_rate_mps: 0.5,
                     age_s: 0.0,
-                    lifetime_s: 0.55,
-                    base_rgb: [255, 124, 34],
-                    base_alpha: 235,
+                    lifetime_s: 0.4 + 0.25 * burns,
+                    base_rgb: [255, 116, 30],
+                    base_alpha: 120,
                     additive: true,
                 });
             }
@@ -557,17 +560,22 @@ impl CombatEffects {
             };
             self.throw_up(at, &burst);
             if ground == Surface::Firm {
-                self.push_puff(SmokePuff {
-                    pos_render_m: at + DVec3::Y * 0.3,
-                    vel_render_mps: DVec3::Y * 2.0,
-                    radius_m: 0.7,
-                    grow_rate_mps: 1.0,
-                    age_s: 0.0,
-                    lifetime_s: 0.18,
-                    base_rgb: [255, 206, 120],
-                    base_alpha: 235,
-                    additive: true,
-                });
+                // Sparks: small, many, and quickly gone.
+                for k in 0..SPARKS {
+                    let a = at.x * 3.1 + at.z * 1.7 + f64::from(k) * 2.399_963;
+                    let out = 2.0 + 1.2 * f64::from(k);
+                    self.push_puff(SmokePuff {
+                        pos_render_m: at + DVec3::Y * 0.1,
+                        vel_render_mps: DVec3::new(a.cos() * out, 1.5 + out * 0.6, a.sin() * out),
+                        radius_m: 0.09,
+                        grow_rate_mps: 0.1,
+                        age_s: 0.0,
+                        lifetime_s: 0.16 + 0.05 * k as f32,
+                        base_rgb: [255, 196, 104],
+                        base_alpha: 255,
+                        additive: true,
+                    });
+                }
             }
         }
     }

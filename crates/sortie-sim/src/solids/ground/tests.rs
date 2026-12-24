@@ -103,6 +103,13 @@ fn a_gentle_belly_landing_is_survived() {
         assert!((200.0..1_500.0).contains(&p.state.pos_ned_m.x));
         // It lies on the ground, not in it.
         assert!((p.state.agl_m - belly_m(&spec)).abs() < 0.6, "{}", spec.id);
+        // Its pilot feels the ground carry it.
+        let mut felt = 0.0;
+        for _ in 0..60 {
+            run(&mut w, &idle(), SIM_DT_S * 1.5);
+            felt += w.player().state.nz_g / 60.0;
+        }
+        assert!((0.7..1.3).contains(&felt), "{}: {felt:.2} g", spec.id);
     }
 }
 
@@ -277,6 +284,14 @@ fn water_stops_a_jet_hard_and_it_sinks() {
         );
         assert!(p.is_alive(), "{}: a careful ditching kills", spec.id);
         assert!(p.state.vel_ned_mps.length() < 45.0, "fast, {}", spec.id);
+        // There is time to get out, but not for long.
+        let mut afloat_s = 3.0;
+        while w.player().is_alive() && afloat_s < 60.0 {
+            run(&mut w, &idle(), 0.5);
+            afloat_s += 0.5;
+        }
+        eprintln!("{}: afloat for {afloat_s:.0} s", spec.id);
+        assert!((7.0..50.0).contains(&afloat_s), "{}", spec.id);
         run(&mut w, &idle(), 60.0);
         let p = w.player();
         assert_eq!(p.state.engine.health, 0.0);

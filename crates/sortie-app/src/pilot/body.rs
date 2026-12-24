@@ -86,6 +86,10 @@ const SUIT_G: (f32, f32) = (2.0, 8.0);
 /// Seconds to get out of breath, and to recover.
 const TIRE_S: f32 = 3.0;
 const RECOVER_S: f32 = 14.0;
+/// Fear for one's life takes the breath in this time, and adds these breaths
+/// each second.
+const FRIGHT_S: f32 = 0.35;
+const PANT_HZ: f32 = 0.65;
 
 /// Left hand: out to the lever, on it, and back, seconds.
 const OUT_S: f32 = 0.55;
@@ -109,6 +113,8 @@ pub struct Body {
     suit: f32,
     /// A missile is on its way here.
     pub alarmed: bool,
+    /// Afraid for their life, `0..=1`.
+    pub fear: f32,
     trigger: f32,
     /// Seconds since the left hand set off, if it is away.
     reaching_s: Option<f32>,
@@ -167,6 +173,7 @@ impl Body {
             straining: false,
             suit: 0.0,
             alarmed: false,
+            fear: 0.0,
             trigger: 0.0,
             reaching_s: None,
             lever_down: gear_down,
@@ -206,17 +213,21 @@ impl Body {
     fn breathe(&mut self, nz_g: f32, dt_s: f32) {
         let work = ((nz_g.abs() - LOAD_G.0) / (LOAD_G.1 - LOAD_G.0)).clamp(0.0, 1.0);
         let work = if self.alarmed { work.max(FEAR) } else { work };
-        let time = if work > self.effort {
+        let work = work.max(self.fear);
+        let time = if self.fear > 0.0 {
+            FRIGHT_S
+        } else if work > self.effort {
             TIRE_S
         } else {
             RECOVER_S
         };
         self.effort += (work - self.effort) * (1.0 - (-dt_s / time).exp());
-        let straining = nz_g > STRAIN_G;
+        // Nobody holds the breath in fear.
+        let straining = nz_g > STRAIN_G && self.fear <= 0.0;
         let rate = if straining {
             1.0 / STRAIN_S
         } else {
-            CALM_HZ + (HARD_HZ - CALM_HZ) * self.effort
+            CALM_HZ + (HARD_HZ - CALM_HZ) * self.effort + PANT_HZ * self.fear
         };
         self.phase = (self.phase + rate * dt_s).fract();
         let full = if straining {
@@ -271,6 +282,7 @@ impl Body {
             effort: self.effort,
             faint: g_effect.max(-0.5 * g_effect),
             suit: self.suit,
+            fear: self.fear,
         }
     }
 

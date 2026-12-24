@@ -10,9 +10,9 @@ use std::fmt::Debug;
 use glam::{DMat3, DVec3};
 
 use super::{Hull, HullBox, Impact, RUB, WorldBox, bounce, give, hull_at, push, speed_at, sweep};
-use crate::SIM_DT_S;
 use crate::aircraft::{AircraftSpec, AircraftState};
 use crate::gun::HitPart;
+use crate::{GRAVITY_MPS2, SIM_DT_S};
 
 /// Friction of a jet that slides over grass and earth, which it ploughs up
 /// (estimated).
@@ -53,8 +53,14 @@ const WATER_KG_M3: f64 = 1_000.0;
 const WATER_CD: DVec3 = DVec3::new(0.15, 0.3, 0.5);
 /// Lift of the front of the hull in the water at speed, on its bottom (estimated).
 const SKIM_CL: f64 = 0.10;
-/// Share of its weight that a flooding jet still carries (estimated).
+/// Share of its weight that the water carries once a jet is full of it, and
+/// how much more before (estimated).
 const FLOATS: f64 = 0.985;
+const DRY_FLOATS: f64 = 0.9;
+/// An engine this ill never runs. What is left below counts how far a jet in
+/// the water has filled up, which takes this long, seconds (estimated).
+const DEAD_ENGINE: f64 = 0.05;
+const FILLS_S: f64 = 14.0;
 /// How much more than sliding over earth it hurts to be stopped by water along
 /// the surface, and to fall flat into it (estimated: 18 m/s downwards break the
 /// jet, and so do 98 m/s along the surface).
@@ -111,6 +117,9 @@ pub(super) fn harder(a: Option<Impact>, b: Impact) -> Option<Impact> {
     })
 }
 
+/// More than this is a blow, and [`Impact`] counts what it breaks, g.
+const FELT_G: f64 = 3.0;
+
 /// Stops the hull at the ground.
 pub(super) fn scrape<F>(
     spec: &AircraftSpec,
@@ -154,6 +163,7 @@ where
         _ => RUB,
     };
 
+    let before = state.vel_ned_mps;
     let mut hardest: Option<Impact> = None;
     for _ in 0..ROUNDS {
         for (_, arm, part) in &found {
@@ -172,6 +182,10 @@ where
             );
         }
     }
+    // The ground carries the jet now, and the pilot feels it.
+    let push = state.att.inverse() * (state.vel_ned_mps - before) / (SIM_DT_S * GRAVITY_MPS2);
+    state.nz_g += (-push.z).clamp(0.0, FELT_G);
+
     let depth = found[0].0;
     let lift = (depth - DEEP_M).max(((depth - REST_M) * 0.2).clamp(0.0, 0.03));
     state.pos_ned_m += normal * lift;
@@ -269,6 +283,12 @@ where
     let mass = state.total_mass_kg(spec);
     let surface_m = ground_m(state.pos_ned_m.y, -state.pos_ned_m.x);
     let before = state.vel_ned_mps;
+    let dry = (state.engine.health / DEAD_ENGINE).clamp(0.0, 1.0);
+    let floats = if state.gear.crashed {
+        FLOATS
+    } else {
+        FLOATS + DRY_FLOATS * dry
+    };
     let volume = |b: &HullBox| b.half_m.iter().product::<f64>();
     let whole: f64 = hull.boxes.iter().map(volume).sum();
     let mut lowest: Option<(f64, DVec3, HitPart)> = None;
@@ -306,10 +326,11 @@ where
             let skims = wet * (1.0 - 0.8 * wet) * SKIM_CL * 0.5 * WATER_KG_M3 * ahead * face.z;
             push(spec, state, arm, DVec3::NEG_Z, skims * SIM_DT_S);
         }
-        let carried = FLOATS * mass * crate::GRAVITY_MPS2 * wet * volume(part) / whole;
+        let carried = floats * mass * GRAVITY_MPS2 * wet * volume(part) / whole;
         push(spec, state, arm, DVec3::NEG_Z, carried * SIM_DT_S);
         if wet > 0.4 && part.part == HitPart::Engine {
-            state.engine.health = 0.0;
+            let left = state.engine.health.min(DEAD_ENGINE);
+            state.engine.health = (left - DEAD_ENGINE * SIM_DT_S / FILLS_S).max(0.0);
         }
         if part.part == HitPart::Cockpit && surface_m > -b.centre.z + reach + DROWNED_M {
             state.gear.crashed = true;

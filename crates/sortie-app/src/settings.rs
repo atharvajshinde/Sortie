@@ -206,6 +206,8 @@ pub struct PilotSettings {
     pub horizon_tilt_percent: u8,
     /// Grey-out, blackout and red-out.
     pub g_vision: bool,
+    /// The scene before a crash that cannot be prevented, and the dark after it.
+    pub last_seconds: bool,
     pub show_body: bool,
     /// What the mouse does outside free look.
     pub mouse_steering: MouseSteering,
@@ -240,6 +242,7 @@ impl Default for PilotSettings {
             head_movement_percent: 100,
             horizon_tilt_percent: 100,
             g_vision: true,
+            last_seconds: true,
             show_body: true,
             mouse_steering: MouseSteering::default(),
             mouse_steer_percent: 100,

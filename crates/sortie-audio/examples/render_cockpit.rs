@@ -93,6 +93,7 @@ fn main() -> std::io::Result<()> {
                         effort: ((g - 2.0) / 5.0).clamp(0.0, 1.0),
                         faint,
                         suit: ((g - 2.0) / 6.0).clamp(0.0, 1.0),
+                        fear: 0.0,
                     },
                     ..AudioFrameInput::default()
                 },

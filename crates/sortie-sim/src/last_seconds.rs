@@ -15,8 +15,9 @@ use crate::fbw::FbwMode;
 /// How far ahead it looks, seconds, and in what steps.
 const AHEAD_S: f64 = 4.0;
 const STEP_S: f64 = 1.0 / 60.0;
-/// The ground counts as this much lower than it is, metres. An escape that was
-/// flown a little better than here must never be called impossible.
+/// Every way out is flown twice: over the ground as it is, and over ground this
+/// much lower, metres. An escape that was flown a little better than here must
+/// never be called impossible.
 const DOUBT_M: f64 = 2.0;
 /// Ways out: bank, degrees, and pull.
 const WAYS: [(f64, f64); 9] = [
@@ -106,6 +107,10 @@ where
     if rolls && now.vel_ned_mps.length() < 30.0 {
         return false;
     }
+    // It floats and goes down slowly: no fall, and there is time to eject.
+    if now.gear.over_water && now.agl_m < 3.0 && now.vel_ned_mps.length() < 50.0 {
+        return false;
+    }
     (0..=8).any(|k| {
         let t = AHEAD_S * f64::from(k) / 8.0;
         let p = now.pos_ned_m + now.vel_ned_mps * t;
@@ -113,11 +118,21 @@ where
     })
 }
 
-fn fly<F>(world: &CombatWorld, (bank_deg, pull): (f64, f64), ground_m: &F) -> End
+fn fly<F>(world: &CombatWorld, way: (f64, f64), ground_m: &F) -> End
 where
     F: Fn(f64, f64) -> f64,
 {
-    let lower = |x: f64, z: f64| ground_m(x, z) - DOUBT_M;
+    // A jet that touches the ground already would only fall onto the lower one.
+    match fly_over(world, way, &|x, z| ground_m(x, z) - DOUBT_M) {
+        End::Dead(_) => fly_over(world, way, ground_m),
+        saved => saved,
+    }
+}
+
+fn fly_over<F>(world: &CombatWorld, (bank_deg, pull): (f64, f64), ground_m: &F) -> End
+where
+    F: Fn(f64, f64) -> f64,
+{
     let jet = world.player();
     let (mut s, mut damage) = (jet.state, jet.damage);
     let hands = jet.last_inputs;
@@ -126,7 +141,7 @@ where
     for k in 1..=steps {
         let t = f64::from(k) * STEP_S;
         let inputs = way_out(&s, &hands, bank_deg.to_radians(), pull);
-        let hit = world.fly_alone(&mut s, &inputs, world.sim_time_s + t, &lower, STEP_S);
+        let hit = world.fly_alone(&mut s, &inputs, world.sim_time_s + t, ground_m, STEP_S);
         if let Some(h) = hit {
             h.harm(&mut damage);
             touched_s.get_or_insert(t);
@@ -138,7 +153,7 @@ where
         if touched_s.is_some_and(|since| t - since > 1.0) {
             return End::Saved;
         }
-        if touched_s.is_none() && s.vel_ned_mps.z < -8.0 && clear_ahead(&s, &lower) {
+        if touched_s.is_none() && s.vel_ned_mps.z < -8.0 && clear_ahead(&s, ground_m) {
             return End::Saved;
         }
     }
@@ -189,3 +204,6 @@ fn way_out(s: &AircraftState, hands: &ControlInputs, bank_rad: f64, pull: f64) -
         ..*hands
     }
 }
+
+#[cfg(test)]
+mod tests;

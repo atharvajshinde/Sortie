@@ -21,6 +21,8 @@ pub struct PilotControls {
     pub faint: f32,
     /// Pressure of the G-suit, `0..=1`.
     pub suit: f32,
+    /// Afraid for their life, `0..=1`.
+    pub fear: f32,
 }
 
 /// Two-pole resonator for noise, unit gain at its middle.
@@ -115,6 +117,7 @@ impl PilotVoice {
             effort: controls.effort.clamp(0.0, 1.0),
             faint: controls.faint.clamp(0.0, 1.0),
             suit: controls.suit.clamp(0.0, 1.0),
+            fear: controls.fear.clamp(0.0, 1.0),
         };
         if self.master < 1e-4 {
             self.now = self.target;
@@ -138,6 +141,7 @@ impl PilotVoice {
         n.effort += (t.effort - n.effort) * dt / 0.5;
         n.faint += (t.faint - n.faint) * dt / 0.3;
         n.suit += (t.suit - n.suit) * dt / 0.15;
+        n.fear += (t.fear - n.fear) * dt / 0.4;
         let now = self.now;
         self.suit_was += (now.suit - self.suit_was) * dt / 0.5;
 
@@ -179,9 +183,10 @@ impl PilotVoice {
     }
 
     fn heart(&mut self, now: PilotControls, dt: f32) -> f32 {
-        let hz = 1.15 + 0.75 * now.effort + 0.5 * now.faint;
+        let hz = 1.15 + 0.75 * now.effort + 0.5 * now.faint + 1.1 * now.fear;
         self.beat = (self.beat + hz * dt).fract();
-        let loud = (0.9 * now.faint + 0.22 * (now.effort - 0.5).max(0.0)).min(0.9);
+        let loud =
+            (0.9 * now.faint + 0.22 * (now.effort - 0.5).max(0.0) + 0.75 * now.fear).min(0.9);
         if loud < 1e-3 {
             return 0.0;
         }
@@ -280,6 +285,7 @@ mod tests {
             effort: 1.0,
             faint: 1.0,
             suit: 1.0,
+            fear: 1.0,
         };
         assert_eq!(level(loud, false), 0.0);
     }

@@ -181,6 +181,9 @@ fn open_game(
         if opts.dogfight_demo {
             game.setup_dogfight_demo();
         }
+        if let Some(demo) = opts.crash_demo {
+            game.setup_crash_demo(demo);
+        }
         if opts.bomb_demo {
             game.setup_bomb_demo();
         }

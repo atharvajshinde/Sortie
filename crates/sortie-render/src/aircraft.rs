@@ -230,6 +230,8 @@ pub struct CockpitControls {
     pub canopy_open: f32,
     /// Landing gear lever: up or down.
     pub gear_lever_down: bool,
+    /// It was blown off for an ejection.
+    pub canopy_gone: bool,
 }
 
 /// First-person 3D cockpit state anchored at `eye_point_cockpit`.

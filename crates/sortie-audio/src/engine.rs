@@ -50,6 +50,12 @@ pub struct AudioFrameInput {
     pub trigger_explosion: bool,
     /// One-shot trigger: a bomb left its rack.
     pub trigger_release: bool,
+    /// The canopy goes and the ejection seat fires.
+    pub trigger_eject: bool,
+    /// The ground is near and nothing helps: the alarm hurries.
+    pub alarm_hurries: bool,
+    /// Nothing at all is heard, from this frame on.
+    pub silent: bool,
     /// One-shot trigger: a round of the player's struck something.
     pub trigger_hit: bool,
     /// Loudness of a sonic boom that arrives in this frame, 0 for none.
@@ -219,6 +225,9 @@ pub struct FighterMixer {
     warning_cooldown_s: f32,
     music: MusicVoice,
     levels: AudioLevels,
+    /// Nothing is heard, and how far the sound has come back since.
+    silent: bool,
+    gate: f32,
 }
 
 impl std::fmt::Debug for FighterMixer {
@@ -235,6 +244,8 @@ impl FighterMixer {
     /// Builds a new mixer at the given device output sample rate and channel count.
     pub fn new(out_rate: u32, channels: u8) -> Self {
         Self {
+            silent: false,
+            gate: 1.0,
             out_rate: f64::from(out_rate.max(8_000)),
             channels: usize::from(channels.max(1)),
             jet: JetVoice::new(f64::from(out_rate.max(8_000))),
@@ -278,6 +289,10 @@ impl FighterMixer {
 
     /// Updates target loop gains/rates and triggers one-shot effects for one game frame.
     pub fn apply_frame(&mut self, input: &AudioFrameInput, dt_s: f32) {
+        self.silent = input.silent;
+        if input.silent {
+            self.one_shots.clear();
+        }
         // Music gives way to sounds the pilot must hear. It plays on in menus.
         self.music.set_ducked(
             !input.paused && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
@@ -369,6 +384,10 @@ impl FighterMixer {
             );
         }
 
+        if input.trigger_eject {
+            self.spawn_one_shot(self.explosion_sfx.clone(), 0.9 * self.levels.weapons);
+            self.spawn_one_shot(self.missile_aboard_sfx.clone(), 1.2 * self.levels.weapons);
+        }
         if input.trigger_release {
             self.spawn_one_shot(self.release_sfx.clone(), 0.75 * self.levels.weapons);
         }
@@ -424,7 +443,7 @@ impl FighterMixer {
         self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
         if input.warning_active && self.warning_cooldown_s <= 0.0 {
             self.spawn_one_shot(self.warning_sfx.clone(), 0.35 * self.levels.warnings);
-            self.warning_cooldown_s = 0.75;
+            self.warning_cooldown_s = if input.alarm_hurries { 0.30 } else { 0.75 };
         }
     }
 
@@ -466,15 +485,20 @@ impl FighterMixer {
             let jet = self.through_the_helmet(jet, sum, smooth_alpha);
             let sum = self.pilot.next_sample() * self.levels.pilot;
 
+            // Silence comes at once and goes slowly.
+            self.gate = if self.silent {
+                0.0
+            } else {
+                self.gate + (1.0 - self.gate) * smooth_alpha * 0.05
+            };
+            let master = self.levels.master * self.gate;
             // Weapons and tones are mono; the jet and music are stereo.
             let music = self.music.next_frame(self.out_rate, smooth_alpha);
             if let [mono] = frame {
-                *mono = limit(
-                    self.levels.master * (sum + 0.5 * (jet[0] + jet[1] + music[0] + music[1])),
-                );
+                *mono = limit(master * (sum + 0.5 * (jet[0] + jet[1] + music[0] + music[1])));
             } else {
                 for (c, sample) in frame.iter_mut().enumerate() {
-                    *sample = limit(self.levels.master * (sum + jet[c % 2] + music[c % 2]));
+                    *sample = limit(master * (sum + jet[c % 2] + music[c % 2]));
                 }
             }
         }
