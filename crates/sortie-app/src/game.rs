@@ -838,9 +838,9 @@ impl Game {
     }
 
     /// The computer taxis the jet, for screenshots.
-    pub fn setup_taxi_demo(&mut self, start_m: f64) {
+    pub fn setup_taxi_demo(&mut self, start_m: f64, flies: bool) {
         if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
-            f.session.setup_taxi_demo(t, start_m);
+            f.session.setup_taxi_demo(t, start_m, flies);
         }
     }
 
@@ -1753,6 +1753,7 @@ impl Game {
             f.session.g_vision = self.settings.pilot.g_vision;
             f.session.show_body = self.settings.pilot.show_body;
             f.session.ramp.show_line = self.settings.taxi_line;
+            f.session.ramp.tier = self.tier;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);
             f.session.air.realistic = air == AirEffects::Realistic;
             let rig = &mut f.session.camera;

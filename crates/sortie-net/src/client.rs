@@ -397,7 +397,7 @@ impl<T: Transport> Client<T> {
     }
 
     /// The map is loaded; ask for an aircraft. `world` gets the wind of the
-    /// game; its pavements are the caller's to set. Loading may have taken
+    /// game; its airfields are the caller's to set. Loading may have taken
     /// longer than the time-out, so the silence is counted from `now_s`.
     pub fn loaded(&mut self, world: &mut CombatWorld, fleet: impl Into<Fleet>, now_s: f64) {
         let fleet = fleet.into();

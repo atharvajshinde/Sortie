@@ -35,6 +35,7 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
+use crate::solids::{Impact, Solids};
 use crate::stores::{StoreKind, StoresState};
 use crate::wind::Wind;
 
@@ -321,6 +322,8 @@ pub struct CombatTickEvents {
     pub missile_detonations: Vec<MissileDetonation>,
     /// Aircraft/ordnance explosions spawned this tick.
     pub explosions: Vec<ExplosionEvent>,
+    /// Aircraft that ran into something on an airbase, by id.
+    pub impacts: Vec<(u32, Impact)>,
 }
 
 /// Complete deterministic headless combat simulation world.
@@ -353,6 +356,8 @@ pub struct CombatWorld {
     pub explosions: Vec<ActiveExplosion>,
     /// Hard ground; without any, all ground is hard.
     pub pavements: Vec<Pavement>,
+    /// What stands beside the first of them.
+    pub solids: Solids,
     /// The moving air.
     pub wind: Wind,
     /// How far the clock of the wind is ahead of `sim_time_s`, for a client
@@ -433,6 +438,7 @@ impl CombatWorld {
             flares: Vec::with_capacity(32),
             explosions: Vec::with_capacity(16),
             pavements: Vec::new(),
+            solids: Solids::default(),
             wind: Wind::default(),
             wind_ahead_s: 0.0,
             clouds: Clouds::default(),
@@ -763,6 +769,13 @@ impl CombatWorld {
         self.wind.steady_ned_mps(altitude_m, agl_m)
     }
 
+    /// Lays out a map's airfields. The first has the base with its buildings
+    /// and parked jets.
+    pub fn set_airfields(&mut self, pavements: Vec<Pavement>) {
+        self.solids = pavements.first().map(Solids::of).unwrap_or_default();
+        self.pavements = pavements;
+    }
+
     /// Whether the wheels of an aircraft would meet grass or sand.
     fn is_soft(&self, state: &AircraftState) -> bool {
         let at = state.pos_ned_m;
@@ -789,7 +802,9 @@ impl CombatWorld {
         let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
         state.gear.soft_ground = self.is_soft(state);
         let spec = &self.player().airframe.spec;
+        let from = state.pos_ned_m;
         step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
+        self.solids.stop(spec, state, from, ground_height_m);
     }
 
     /// What flying does to a damaged or overstressed aircraft in one tick. It
@@ -869,6 +884,10 @@ impl CombatWorld {
                         ground_height_m,
                         dt_s,
                     );
+                    let from = ac.prev_pose.pos_ned_m;
+                    let hit =
+                        (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
+                    events.impacts.extend(hit.map(|h| (ac_id, h)));
                 }
                 continue;
             }
@@ -888,6 +907,10 @@ impl CombatWorld {
                     ground_height_m,
                     dt_s,
                 );
+                let from = ac.prev_pose.pos_ned_m;
+                let hit =
+                    (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
+                events.impacts.extend(hit.map(|h| (ac_id, h)));
                 let seeker = evaluate_seeker(
                     &self.aim9_spec,
                     ac_id,
@@ -1043,6 +1066,10 @@ impl CombatWorld {
                         ground_height_m,
                         dt_s,
                     );
+                    let from = ac.prev_pose.pos_ned_m;
+                    let hit =
+                        (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
+                    events.impacts.extend(hit.map(|h| (ac_id, h)));
                     let ac = &self.aircraft[idx];
                     let left = f64::from(ac.aim120_count % 2) * 2.0 - 1.0;
                     let pylon = match ac.airframe.bays {
@@ -1203,6 +1230,11 @@ impl CombatWorld {
             step_flares(&mut self.flares, &air, ground_height_m, dt_s);
             self.age_explosions(dt_s);
             return events;
+        }
+        for (id, impact) in &events.impacts {
+            if let Some(ac) = self.aircraft.iter_mut().find(|a| a.id == *id) {
+                impact.harm(&mut ac.damage);
+            }
         }
         self.strike_ground_targets(&mut events);
         self.step_bombs(&air, ground_height_m, &mut events, dt_s);

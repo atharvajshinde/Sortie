@@ -449,6 +449,7 @@ impl Hangar {
                 forced_lod: Some(0),
                 agl_m: None,
             }],
+            people: Vec::new(),
             cockpit: None,
             hud: None,
             effects: EffectScene::default(),

@@ -52,6 +52,8 @@ sections! {
     Scenery "scenery",
     /// Outsides of the jets.
     Jets "jets",
+    /// People on the ground.
+    People "people",
     /// Solid parts of the cockpit.
     Cockpit "cockpit",
     /// Sky, stars and lights of the ground.

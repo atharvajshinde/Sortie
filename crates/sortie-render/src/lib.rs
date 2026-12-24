@@ -43,6 +43,7 @@ pub mod mesh;
 pub mod motion;
 pub mod night;
 pub mod overlay;
+pub mod people;
 pub mod pilot_body;
 pub mod post;
 pub mod profiler;
@@ -57,6 +58,8 @@ pub mod sections;
 mod shaders;
 pub mod sky;
 pub mod sky_model;
+#[cfg(test)]
+mod solids_test;
 pub mod stores;
 pub mod stroke_font;
 pub mod sun_map;

@@ -185,7 +185,10 @@ fn open_game(
             game.setup_bomb_demo();
         }
         if let Some(m) = opts.taxi_demo {
-            game.setup_taxi_demo(m);
+            game.setup_taxi_demo(m, false);
+        }
+        if opts.trip_demo {
+            game.setup_taxi_demo(0.0, true);
         }
         game.place_free_camera(opts.view.is_some().then(|| start_camera(opts)));
     }

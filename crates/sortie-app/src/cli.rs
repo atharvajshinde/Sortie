@@ -84,6 +84,8 @@ pub struct Options {
     pub bomb_demo: bool,
     /// Metres along the taxi route.
     pub taxi_demo: Option<f64>,
+    /// The taxi demo goes on: round the field and back to the stand.
+    pub trip_demo: bool,
     /// Folder for a picture of every frame.
     pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
@@ -143,6 +145,7 @@ impl Default for Options {
             aim: None,
             bomb_demo: false,
             taxi_demo: None,
+            trip_demo: false,
             record: None,
             show_beat: None,
             render_scale: None,
@@ -164,6 +167,7 @@ impl Options {
             || self.dogfight_demo
             || self.bomb_demo
             || self.taxi_demo.is_some()
+            || self.trip_demo
             || self.mission.is_some()
             || self.camera.is_some()
             || self.frames.is_some()
@@ -229,6 +233,7 @@ Options:
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
                                parking spot with the ground crew
+  --trip-demo                  Watch it taxi out, fly once round the field, land and come back to the stand
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -488,6 +493,7 @@ where
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,
             "--bomb-demo" => opts.bomb_demo = true,
+            "--trip-demo" => opts.trip_demo = true,
             "--taxi-demo" => {
                 let v = value("--taxi-demo")?;
                 let m = v.parse::<f64>().ok();

@@ -1206,7 +1206,7 @@ Numbers are in `docs/perf-log.md`. D-497 to D-509 were taken, so these start at 
 
 ## Liveries (2026-12-23)
 
-Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `tools/blender/README.md`.
+Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`, made by `scripts/livery_sheet.py`. How to add one: `tools/blender/README.md`.
 
 - **D-580: The far models carry no pictures.** The game always drew LOD1 to LOD3 with the pictures of LOD0, so the copies
   inside the 18 far files were never seen. `sortie-tools bake` leaves them out now, and `bake --strip-far` took them out of
@@ -1398,6 +1398,87 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
 - **D-593: The F-22A and F-35A have the same four added liveries as the older jets.** The small parts of D-591 take their colour
   from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
   surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
+
+## People of the airbase (2026-12-24)
+
+- **D-660: Bodies come from MakeHuman, everything else is made here.** Base mesh, skeleton, weights and body shapes are CC0.
+  Clothes, equipment and pictures are made by `tools/blender/people.py`. Skin under clothes is cut away before a file is
+  written. Nobody is modelled on a real person, and there are no names, unit badges or company marks.
+- **D-661: Six people share one atlas and one draw.** They are posed on the CPU, two joints per vertex, and drawn together;
+  their contact shadows are a second draw. Nothing is loaded while a scene has no people.
+- **D-662: LOD2 of thin things is a shape of its own.** Thinning by script shredded caps, ear cups, rifle, wands and cable.
+  They now have small hand-set shapes in `people_gear.py`. LOD2 is all that Potato ever shows, so it is seen from close by.
+  Pockets are only paint at LOD2.
+- **D-663: Two weights per vertex must change smoothly.** The third weight is subtracted from the others instead of being cut
+  off, which made cloth jump and tear at the hip and the armpit.
+- **D-664: Hands are posed by the direction of the fingers and of the thumb**, not by an angle of roll, which was guesswork.
+- **D-665: The build runs three people at a time.** Six at once ran a PC with 16 GB out of memory beside other work.
+
+## The airbase from a few metres (2026-12-24)
+
+- **D-670: The airbase has a simple shape for afar and a detailed one for close by.** The two change over by complementary dither, so
+  neither shows through the other. Close detail is seen to 60 m on Potato, 100 m on Medium and 200 m on High; at 90 m and
+  140 m the lower two tiers were over their limits of 5,000 and 60,000 triangles.
+- **D-671: Both shapes are cut into cells, and cells out of view are not drawn.** That frees about 9,000 triangles in the F-16C's
+  cockpit view on the stand, which had 50 left.
+- **D-672: Nothing civilian is left.** Cars and the car park became a fenced park for military vehicles in olive, tan and grey.
+  Vehicles are types, not copies of a maker's model, and carry no maker's name. Sizes are estimates.
+- **D-673: Gear stands in the lanes between the stands and touches no jet.** Parked jets are of the player's own type, so a ladder
+  or cover fitted to one jet would be wrong on the next.
+- **D-674: Stores on trailers are marked inert with a blue band.** The markings of the squadron are invented.
+- **D-675: Lamps of the base light the ground and the base in the shader** (`base_lights.frag`): four flood lights and six posts at
+  fixed places, at night only. A test compares the flood lights and the open shelter with the model. Strengths are set by eye. Jets and crew are not lit by them.
+- **D-676: Contact shadows and paint are blended quads in at most two draws**, pulled 0.8 % towards the eye against flicker.
+- **D-677: Things that let the sun through cast a lighter shadow.** Sun shadows are the outlines of footprints, and a full one under
+  a ladder looked like a slab. The share is an estimate for each kind.
+- **D-678: Runway edge lamps are sunk where a link joins the runway**, so nothing stands within the path of the wings.
+- **D-679: The footprint of the open hangar and the open shelter is the whole building.** Their doorways therefore count as solid, though
+  they look open.
+
+## Solid things on the airbase (2026-12-24)
+
+- **D-680: What stops a jet is a second list of boxes, in `sortie-core/src/solids.rs`.** The simulation must not depend on the
+  renderer, and a server has none. Tests in `sortie-render` (`solids_test.rs`) compare the list with the drawn base both ways:
+  a drawn point above 0.7 m that is not solid fails, and so does a box with nothing drawn at it. Edge lights, distance signs,
+  approach lights and windsocks are made to break off on real airfields, so they stop nothing.
+- **D-681: A jet is about 20 boxes, measured from its model by `tools/aero/hulls.py`.** The hit volumes for shells are the
+  F-16C's scaled by span and miss the nose by metres, so they stay for shells only. Landing gear is not in the hull.
+- **D-682: Contacts are swept and answered with an impulse** (`sortie-sim/src/solids.rs`). The way of one tick is tested against
+  every box near by with separating axes, so a wall of any thickness stops a jet of any speed, and a caught wingtip turns the
+  jet. A jet bounces with 5% of its speed and rubs with a friction of 0.4 (both estimated).
+- **D-683: Damage goes with the square of the speed of the touch.** Below 0.7 m/s it is a scratch. A wing or tail is torn off
+  about 13 m/s faster than that, and the body breaks at 16 m/s. All estimated: no public figures were found.
+- **D-684: The parked jets are of the kind that each pilot flies, also for the server.** They are drawn that way (the rest of the
+  squadron), so two players online can see different jets on the same stand. Each hits what that player sees.
+- **D-685: Protocol version 9.** No message changed, but a client of version 8 would fly through a wall that its server holds
+  it at, and be pulled back every tick. A client works out contacts and bent wings itself; the server alone takes from the
+  airframe, as with shells.
+- **D-686: Rolling and braking stay as they were.** Measured on level concrete with 90% fuel: full brakes from 10 m/s stop the
+  five jets in 11.4 to 13.3 m. After 60 s of idle thrust the F-16C rolls at 5.6 m/s, the F-15C at 2.7, the F-22A at 2.5 and
+  the F-35A at 0.2; the F/A-18C needs a touch of throttle to start. The idle thrusts behind this are estimates.
+- **D-687: The solid list follows the detailed base, object by object.** Carts, trailers, walls of concrete and baskets, posts, nets,
+  the radar and the vehicle park are one table of footprints in `solids.rs`; `solids_test.rs` compares it with the drawn base, now also
+  with the detail that is only drawn close up. Taxiway signs break off, so they stop nothing. The open hangar and the open shelter are
+  solid as whole buildings (see D-679). The protocol stays at version 9: no release was made with the shorter list.
+
+## The ground crew at work (2026-12-24)
+
+- **D-688: The crew is scenery, stepped by the picture and not by the simulation.** It reads where the jet is and never answers, so
+  there is no change to the protocol, and a film shows the same people as the flight. Nothing is random; steps are 1/120 s long
+  whatever the frame rate. Tests compare two frame rates.
+- **D-689: The simple state machine was extended, not replaced.** `CrewState` got the return: receiving and stopped. Four people
+  look after the jet: crew chief, marshaller and two who handle the chocks.
+- **D-690: Signals are those of ICAO Annex 2, ninth edition (1990), Appendix 1, 5.1**, read in the copy at law.resource.org, in our own
+  words in `people/motion.rs`. The annex has no salute at the end; ours is the ordinary military one.
+- **D-691: Feet stay where they are put.** Legs are solved from the places of the feet on the ground, so nothing slides: a test
+  allows 6 mm in 1/30 s. Arms, trunk and head are posed by the act and blended from the last one.
+- **D-692: The marshaller shows what the jet must do next.** That follows from the taxi route, its place and its speed: turn, slow
+  down above the taxi speed, stop when the jet leaves the route or reaches the mark. The marshaller stands where the pilot sees them, but
+  never within reach of a wing: tests taxi all five jets out by both routes and in by four, and nobody comes within 0.5 m of the hull.
+- **D-693: The others walk fixed rounds** (`crew/rounds.rs`): 16 on High, 8 on Medium, 2 on Potato, beside the four. Anybody
+  steps aside for a jet that comes. A test walks every round against the solid shapes.
+- **D-694: A computer pilot flies a whole circuit** (`sortie-sim/src/circuit.rs`), for the test of all five jets and for
+  `--trip-demo`: stand, runway, take-off, landing and back to the stand.
 
 ## XF-15 Altair, a fictional jet (2026-12-24)
 

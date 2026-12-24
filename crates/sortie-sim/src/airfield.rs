@@ -28,6 +28,14 @@ const CONNECTOR_PART: f64 = 2.0 * CONNECTOR_AT_LENGTH;
 const HOLD_ACROSS_M: f64 = 80.0;
 /// Radius of a turn's middle line. Keeps the widest wing over the pavement.
 const TURN_RADIUS_M: f64 = 20.0;
+/// Radius of the turn round on the stand after a flight, near the least that
+/// every jet can do at walking speed.
+const STAND_TURN_M: f64 = 7.5;
+/// How far from the stand's line, towards the free middle of the apron, a
+/// returning jet drives in.
+const COME_IN_BESIDE_M: f64 = 22.0;
+/// Where the turn round ends, behind the stand's centre.
+const TURNED_BEFORE_M: f64 = 5.0;
 /// How far the route goes on along the runway after the last turn.
 const LINE_UP_M: f64 = 40.0;
 /// Distance between two points of a route.
@@ -42,6 +50,8 @@ pub const TURN_LIMIT_MPS: f64 = 5.1;
 const STRAIGHT_MPS: f64 = 12.0;
 /// Speed advised on the stand (estimated).
 const STAND_MPS: f64 = 4.0;
+/// Speed advised for the turn round on the stand (estimated).
+const STAND_TURN_MPS: f64 = 2.0;
 /// Gentle braking and speeding up on the way, m/s² (estimated).
 const EASY_MPS2: f64 = 0.6;
 
@@ -83,6 +93,15 @@ impl RunwayEnd {
             Self::Far => field.heading_rad + PI,
         }
     }
+}
+
+/// The way off the runway after a landing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Exit {
+    /// The link opposite the apron's middle.
+    Middle,
+    /// The link at the end of the landing run.
+    Last,
 }
 
 /// One point of a taxi route.
@@ -170,14 +189,62 @@ pub fn taxi_route(field: &Pavement, spot: &ParkingSpot, end: RunwayEnd) -> TaxiR
         DVec2::new(0.0, connector),
         DVec2::new(0.0, line_up),
     ];
+    route_through(field, &corners, &[TURN_RADIUS_M; 3], Some(connector))
+}
+
+/// The way from the runway to `spot` after a landing whose run went as a
+/// take-off from `run` does. It drives in beside the stand and turns round on
+/// it, so that the nose points at the taxiway again.
+pub fn arrival_route(
+    field: &Pavement,
+    spot: &ParkingSpot,
+    run: RunwayEnd,
+    exit: Exit,
+) -> TaxiRoute {
+    let (across, along) = field.runway_space(spot.ground_m[0], spot.ground_m[1]);
+    let come_in = along + COME_IN_BESIDE_M;
+    let round = across + TURNED_BEFORE_M + STAND_TURN_M;
+    let off = match exit {
+        Exit::Middle => 0.0,
+        Exit::Last => run.sign() * CONNECTOR_PART * field.half_length_m,
+    };
+    let mut corners = vec![
+        DVec2::new(0.0, off - run.sign() * (TURN_RADIUS_M + LINE_UP_M)),
+        DVec2::new(0.0, off),
+    ];
+    // The middle link leads straight to the way in.
+    if (off - come_in).abs() > 1.0 {
+        corners.push(DVec2::new(TAXI_OFFSET_M, off));
+        corners.push(DVec2::new(TAXI_OFFSET_M, come_in));
+    }
+    let wide = corners.len() - 1;
+    corners.extend([
+        DVec2::new(round, come_in),
+        DVec2::new(round, along),
+        DVec2::new(across, along),
+    ]);
+    let mut radii = vec![TURN_RADIUS_M; wide];
+    radii.extend([STAND_TURN_M; 2]);
+    route_through(field, &corners, &radii, None)
+}
+
+/// The route along `corners` with these radii, and the place to wait before
+/// the runway on the link at `hold_on`.
+fn route_through(
+    field: &Pavement,
+    corners: &[DVec2],
+    radii: &[f64],
+    hold_on: Option<f64>,
+) -> TaxiRoute {
     let mut points: Vec<RoutePoint> = Vec::new();
     let mut hold_m = 0.0;
     let mut last = corners[0];
     let mut distance_m = 0.0;
-    for (at, dir, turning) in rounded(&corners) {
+    for (at, dir, radius) in rounded(corners, radii) {
         distance_m += last.distance(at);
         last = at;
-        let on_connector = !turning && (at.y - connector).abs() < 1e-6;
+        let on_connector =
+            radius.is_none() && hold_on.is_some_and(|along| (at.y - along).abs() < 1e-6);
         if on_connector && at.x >= HOLD_ACROSS_M {
             hold_m = distance_m;
         }
@@ -185,10 +252,10 @@ pub fn taxi_route(field: &Pavement, spot: &ParkingSpot, end: RunwayEnd) -> TaxiR
             ground_m: field.world_xz(at.x, at.y),
             heading_rad: (field.heading_rad + dir.x.atan2(dir.y)).rem_euclid(2.0 * PI),
             distance_m,
-            speed_mps: if turning {
-                TURN_LIMIT_MPS
-            } else {
-                STRAIGHT_MPS
+            speed_mps: match radius {
+                Some(r) if r < TURN_RADIUS_M => STAND_TURN_MPS,
+                Some(_) => TURN_LIMIT_MPS,
+                None => STRAIGHT_MPS,
             },
         });
     }
@@ -196,32 +263,33 @@ pub fn taxi_route(field: &Pavement, spot: &ParkingSpot, end: RunwayEnd) -> TaxiR
     TaxiRoute { points, hold_m }
 }
 
-/// The line through `corners` with round turns: point, direction, and whether
-/// it lies in a turn.
-fn rounded(corners: &[DVec2]) -> Vec<(DVec2, DVec2, bool)> {
+/// The line through `corners` with round turns: point, direction, and the
+/// radius of the turn that it lies in.
+fn rounded(corners: &[DVec2], radii: &[f64]) -> Vec<(DVec2, DVec2, Option<f64>)> {
     let mut out = Vec::new();
     let mut from = corners[0];
     for (k, w) in corners.windows(2).enumerate() {
+        let radius = radii.get(k).copied().unwrap_or(TURN_RADIUS_M);
         let dir = (w[1] - w[0]).normalize();
         let next = corners.get(k + 2).map(|c| (*c - w[1]).normalize());
         let to = if next.is_some() {
-            w[1] - dir * TURN_RADIUS_M
+            w[1] - dir * radius
         } else {
             w[1]
         };
         let steps = (from.distance(to) / STEP_M).ceil().max(1.0) as usize;
         let last = steps + usize::from(next.is_none());
-        out.extend((0..last).map(|i| (from.lerp(to, i as f64 / steps as f64), dir, false)));
+        out.extend((0..last).map(|i| (from.lerp(to, i as f64 / steps as f64), dir, None)));
         // Every turn is a right angle, so its centre lies one radius on.
         if let Some(next) = next {
-            let centre = to + next * TURN_RADIUS_M;
-            let steps = (FRAC_PI_2 * TURN_RADIUS_M / STEP_M).ceil() as usize;
+            let centre = to + next * radius;
+            let steps = (FRAC_PI_2 * radius / STEP_M).ceil() as usize;
             out.extend((0..steps).map(|i| {
                 let (s, c) = (FRAC_PI_2 * i as f64 / steps as f64).sin_cos();
-                let at = centre + (dir * s - next * c) * TURN_RADIUS_M;
-                (at, dir * c + next * s, true)
+                let at = centre + (dir * s - next * c) * radius;
+                (at, dir * c + next * s, Some(radius))
             }));
-            from = w[1] + next * TURN_RADIUS_M;
+            from = w[1] + next * radius;
         }
     }
     out
@@ -398,6 +466,36 @@ mod tests {
             let hold = route.at(route.hold_m).expect("hold").ground_m;
             let (across, _) = f.runway_space(hold[0], hold[1]);
             assert!((HOLD_ACROSS_M..HOLD_ACROSS_M + STEP_M).contains(&across));
+        }
+    }
+
+    #[test]
+    fn ways_back_end_on_the_stand_with_the_nose_to_the_taxiway() {
+        for f in fields() {
+            let spot = parking_spot(&f, WIDEST_JET_M).expect("spot");
+            for run in [RunwayEnd::Near, RunwayEnd::Far] {
+                for exit in [Exit::Middle, Exit::Last] {
+                    let route = arrival_route(&f, &spot, run, exit);
+                    let (first, last) = (route.points[0], route.points[route.points.len() - 1]);
+                    let off = (first.heading_rad - run.heading_rad(&f)).cos();
+                    assert!(off > 0.999 && f.on_runway(first.ground_m[0], first.ground_m[1]));
+                    let gap = DVec2::from(last.ground_m).distance(DVec2::from(spot.ground_m));
+                    assert!(gap < 1e-6, "{run:?} {exit:?}: {gap}");
+                    assert!((last.heading_rad - spot.heading_rad).cos() > 0.999);
+                    for w in route.points.windows(2) {
+                        let step = DVec2::from(w[0].ground_m).distance(DVec2::from(w[1].ground_m));
+                        assert!((0.3..=STEP_M + 0.01).contains(&step), "{step}");
+                    }
+                    for p in &route.points {
+                        let (s, c) = p.heading_rad.sin_cos();
+                        let half = 0.5 * WIDEST_JET_M + 1.0;
+                        for right in [0.0, half, -half] {
+                            let [x, z] = p.ground_m;
+                            assert!(f.covers(x + c * right, z + s * right), "{run:?} {exit:?}");
+                        }
+                    }
+                }
+            }
         }
     }
 

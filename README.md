@@ -39,10 +39,11 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
 | **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
-| **Cold start and taxi**: battery to generator by hand or by one key, ground crew, and a line to the runway | Both engines of a twin start together |
+| **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
+| **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Campaign**: the nine fights in a row with five aircraft to lose | Films kept after you leave the flight |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
-| **Hangar** with four loadouts, five liveries each for the F-16C, F-15C and F/A-18C, and moving parts | Liveries for the F-22A and F-35A. A download for Linux: you build it yourself for now |
+| **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |
@@ -334,7 +335,10 @@ the landing:
 3. Fuel on. Wait for idle.
 4. Generator on. The screens test themselves and come up.
 5. Exterior lights on, canopy shut, taxi light on. The ground crew pulls the chocks.
-6. Release the parking brake. Follow the blue line to the runway below 15 m/s, and slower in turns.
+6. Release the parking brake. The marshaller shows you out: come ahead, turn, slow down or stop. Follow the blue line to the
+   runway below 15 m/s, and slower in turns.
+
+After a landing taxi back to your stand. The marshaller waits there and stops you on the mark.
 
 `I` does all of it but the brake. Fuel too early gives a hung start: cut it and crank again. The steps follow real jets,
 but most of the times are estimates ([sources](docs/reference-notes/cold-start.md)). For free flight choose

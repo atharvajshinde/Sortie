@@ -5,7 +5,6 @@
 
 pub(crate) mod close;
 mod clutter;
-mod crew;
 mod forest;
 mod ramp;
 
@@ -29,6 +28,7 @@ const SCENERY_VERT: &str = include_str!("../../../data/shaders/scenery.vert");
 const SCENERY_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/scenery.frag"),
 );
 
@@ -193,22 +193,7 @@ impl TreeGround {
             Some(outer) if !self.hf.contains(x, z) => outer,
             _ => &self.hf,
         };
-        let cell = cell_m.max(hf.spacing_m());
-        let g = (DVec2::new(x, z) - hf.origin_m()) / cell;
-        let c = g.floor();
-        let (u, v) = (g.x - c.x, g.y - c.y);
-        let h = |i: f64, j: f64| {
-            let p = hf.origin_m() + (c + DVec2::new(i, j)) * cell;
-            hf.height_at(p.x, p.y)
-        };
-        let (ha, hd) = (h(0.0, 0.0), h(1.0, 1.0));
-        if u >= v {
-            let hb = h(1.0, 0.0);
-            ha + (hb - ha) * u + (hd - hb) * v
-        } else {
-            let hc = h(0.0, 1.0);
-            ha + (hc - ha) * v + (hd - hc) * u
-        }
+        drawn_height(hf, x, z, cell_m)
     }
 
     /// Whether land use at world `(x, z)` grows trees.
@@ -220,6 +205,26 @@ impl TreeGround {
         } else {
             false
         }
+    }
+}
+
+/// Height of `hf` as drawn near the camera with cells of `cell_m` metres.
+pub(crate) fn drawn_height(hf: &Heightfield, x: f64, z: f64, cell_m: f64) -> f64 {
+    let cell = cell_m.max(hf.spacing_m());
+    let g = (DVec2::new(x, z) - hf.origin_m()) / cell;
+    let c = g.floor();
+    let (u, v) = (g.x - c.x, g.y - c.y);
+    let h = |i: f64, j: f64| {
+        let p = hf.origin_m() + (c + DVec2::new(i, j)) * cell;
+        hf.height_at(p.x, p.y)
+    };
+    let (ha, hd) = (h(0.0, 0.0), h(1.0, 1.0));
+    if u >= v {
+        let hb = h(1.0, 0.0);
+        ha + (hb - ha) * u + (hd - hb) * v
+    } else {
+        let hc = h(0.0, 1.0);
+        ha + (hc - ha) * v + (hd - hc) * u
     }
 }
 
@@ -249,7 +254,40 @@ pub(crate) enum Finish {
     /// Glide-slope lamp: white above its angle (alpha, in 1/50 degree), red
     /// below.
     Papi = 9,
+    /// Shines at night: lenses of flood lights and lit signs.
+    Lit = 10,
+    /// Courses of sandbags.
+    Sandbag = 11,
+    /// Wire baskets filled with earth.
+    Basket = 12,
+    /// Camouflage net, with holes.
+    Net = 13,
+    /// Coils of razor wire seen from the side; `uv` 0 to 1 across them.
+    Razor = 14,
+    /// Slats of a grille or a roller shutter.
+    Louvre = 15,
+    /// Canvas over bows 1 m apart.
+    Canvas = 16,
+    /// Yellow and black stripes.
+    Hazard = 17,
+    // The rest are for ground marks and panes, which are blended.
+    /// Soft contact shadow; `uv` runs from -1 to 1 and the normal's x and z
+    /// hold the soft share of each half side.
+    Soft = 20,
+    /// Paint on the ground, lit like it.
+    Paint = 21,
+    /// Clear glass.
+    Pane = 22,
+    /// Shadow of a building in the sun.
+    Shade = 23,
 }
+
+/// Added to the finish of the simple shapes that close detail replaces: they
+/// dissolve where it appears.
+pub(crate) const STAND_IN: u8 = 32;
+/// Added to the finish of what stands inside a building: no sun, little sky,
+/// and the lamps under the roof.
+pub(crate) const INDOOR: u8 = 64;
 
 /// Vertex writer for the shared layout. Faces are drawn double-sided, so
 /// winding does not matter; each face's normal is turned away from
@@ -257,6 +295,8 @@ pub(crate) enum Finish {
 pub(crate) struct Mesh {
     pub(crate) bytes: Vec<u8>,
     pub(crate) inside: Vec3,
+    /// [`STAND_IN`], [`INDOOR`] or 0 for what is written next.
+    pub(crate) flag: u8,
 }
 
 impl Mesh {
@@ -264,6 +304,7 @@ impl Mesh {
         Self {
             bytes: Vec::new(),
             inside: Vec3::ZERO,
+            flag: 0,
         }
     }
 
@@ -279,13 +320,13 @@ impl Mesh {
         self.finished(p, n, color, uv, Finish::Plain);
     }
 
-    fn finished(&mut self, p: Vec3, n: Vec3, color: [u8; 4], uv: Vec2, finish: Finish) {
+    pub(crate) fn finished(&mut self, p: Vec3, n: Vec3, color: [u8; 4], uv: Vec2, finish: Finish) {
         for f in [p.x, p.y, p.z] {
             self.bytes.extend_from_slice(&f.to_ne_bytes());
         }
         let q = |c: f32| (c.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
         self.bytes
-            .extend_from_slice(&[q(n.x), q(n.y), q(n.z), finish as u8]);
+            .extend_from_slice(&[q(n.x), q(n.y), q(n.z), finish as u8 | self.flag]);
         self.bytes.extend_from_slice(&color);
         for f in [uv.x, uv.y] {
             self.bytes.extend_from_slice(&f.to_ne_bytes());
@@ -326,8 +367,8 @@ impl Mesh {
 }
 
 /// Ground shadows of `footprints` for a sun towards `sun_dir`: the convex
-/// hull of each footprint and its copy shifted along the sunlight, drawn
-/// 0.2 m above the ground. Parked jets drop the outline in `silhouettes`
+/// hull of each footprint and its copy shifted along the sunlight, on the
+/// ground. Parked jets drop the outline in `silhouettes`
 /// instead. All fade out as the sun gets low (see [`low_sun_fade`]).
 fn building_shadows(
     footprints: &[Footprint],
@@ -349,20 +390,22 @@ fn building_shadows(
         if hull.len() < 3 {
             continue;
         }
-        let y = (f.ground_m + 0.2) as f32;
+        // The vertex shader brings it nearer to the eye than the ground.
+        let y = (f.ground_m + 0.02) as f32;
+        let alpha = (f32::from(alpha) * f.shade) as u8;
         let v = |p: DVec2| Vec3::new(p.x as f32, y, p.y as f32);
         for k in 1..hull.len() - 1 {
             // Upward-facing (counter-clockwise seen from above).
             let (a, b, c) = (v(hull[0]), v(hull[k]), v(hull[k + 1]));
             for p in [a, c, b] {
-                mesh.vertex(p, Vec3::Y, [0, 0, 0, alpha], Vec2::ZERO);
+                mesh.finished(p, Vec3::Y, [0, 0, 0, alpha], Vec2::ZERO, Finish::Shade);
             }
         }
     }
     for t in silhouettes {
         for p in t.map(|p| p + shift * JET_SHADOW_HEIGHT_M) {
-            let at = Vec3::new(p.x as f32, 0.12, p.y as f32);
-            mesh.vertex(at, Vec3::Y, [0, 0, 0, jet_alpha], Vec2::ZERO);
+            let at = Vec3::new(p.x as f32, 0.02, p.y as f32);
+            mesh.finished(at, Vec3::Y, [0, 0, 0, jet_alpha], Vec2::ZERO, Finish::Shade);
         }
     }
     mesh.bytes
@@ -472,7 +515,13 @@ pub struct SceneryLayer {
     u_origin_rel_m: Uniform,
     u_mode: Uniform,
     u_fade_end_m: Uniform,
+    u_base_rel_m: Uniform,
+    u_rwy_dir: Uniform,
+    /// Direction of the first runway in x and z; zero without an airfield.
+    rwy_dir: [f32; 2],
     buildings: Batch,
+    /// Pieces of `buildings`, so that what is behind the camera is left out.
+    building_cells: Vec<close::Cell>,
     shadows: Batch,
     footprints: Vec<Footprint>,
     /// The airbase's part of `buildings` and `footprints`; the rest is the
@@ -508,12 +557,12 @@ impl SceneryLayer {
         let mut silhouettes = Vec::new();
         let mut base_mesh = Vec::new();
         let mut close = None;
+        let mut rwy_dir = [0.0; 2];
         if let Some(af) = terrain.desc.airfields.first() {
             let base = build_airbase(terrain, af, tier);
-            buildings.set(
-                &base.mesh,
-                DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
-            )?;
+            buildings.origin = DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m);
+            let (s, c) = af.heading_deg.to_radians().sin_cos();
+            rwy_dir = [s as f32, -c as f32];
             base_mesh = base.mesh;
             close = Some(close::CloseLayer::new(
                 gl,
@@ -524,6 +573,9 @@ impl SceneryLayer {
             footprints = base.footprints;
             silhouettes = base.silhouettes;
         }
+        let (bytes, building_cells) = close::far_cells(&base_mesh);
+        let origin = buildings.origin;
+        buildings.set(&bytes, origin)?;
         let dp = terrain.desc.palette.distant_plain;
         tracing::info!(
             "scenery: {} building triangles, {} footprints",
@@ -540,8 +592,12 @@ impl SceneryLayer {
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
             u_mode: program.uniform("u_mode"),
             u_fade_end_m: program.uniform("u_fade_end_m"),
+            u_base_rel_m: program.uniform("u_base_rel_m"),
+            u_rwy_dir: program.uniform("u_rwy_dir"),
+            rwy_dir,
             program,
             buildings,
+            building_cells,
             shadows,
             base_mesh,
             base_footprints: footprints.len(),
@@ -570,7 +626,9 @@ impl SceneryLayer {
             mesh.bytes.clone_from(&self.base_mesh);
             let origin = self.buildings.origin;
             build_range(&self.range, origin, &mut mesh, &mut self.footprints);
-            self.buildings.set(&mesh.bytes, origin)?;
+            let (bytes, cells) = close::far_cells(&mesh.bytes);
+            self.buildings.set(&bytes, origin)?;
+            self.building_cells = cells;
             self.shadow_sun = None;
         }
         let sun = scene.view.sun_dir;
@@ -610,31 +668,54 @@ impl SceneryLayer {
         let cam = scene.camera_pos_m;
         let rel = |b: &Batch| (b.origin - cam).as_vec3().to_array();
 
+        let eye = (cam - self.buildings.origin).as_vec3();
+        p.set_vec3(&self.u_base_rel_m, rel(&self.buildings));
+        p.set_vec2(&self.u_rwy_dir, self.rwy_dir);
+        let range_m = self.close.as_ref().map_or(0.0, |c| c.range_m());
+        let blended = |mode: BlendMode| {
+            gl.set_blend(mode);
+            gl.set_depth(DepthMode::TestOnly);
+            p.set_f32(&self.u_mode, 2.0);
+        };
+
+        // On the ground: paint and contact shadows, then the sun's shadows on
+        // top of the paint, then the guide line.
+        blended(BlendMode::Alpha);
+        if let Some(close) = &self.close {
+            p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
+            p.set_f32(&self.u_fade_end_m, range_m);
+            close.marks.draw(gl, eye, &view_proj, range_m)?;
+            p.set_f32(&self.u_fade_end_m, 0.0);
+        }
         for b in [&self.shadows, &self.ramp.marks] {
             if b.count == 0 {
                 continue;
             }
-            gl.set_blend(BlendMode::Alpha);
-            gl.set_depth(DepthMode::TestOnly);
-            p.set_f32(&self.u_mode, 2.0);
             p.set_vec3(&self.u_origin_rel_m, rel(b));
             gl.draw_triangles(&b.vao, 0, b.count)?;
         }
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         p.set_f32(&self.u_mode, 0.0);
-        for b in [&self.buildings, &self.ramp.solid] {
-            if b.count > 0 {
-                p.set_vec3(&self.u_origin_rel_m, rel(b));
-                gl.draw_triangles(&b.vao, 0, b.count)?;
-            }
+        p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
+        // Below zero, only the simple shapes make way for the close ones.
+        p.set_f32(&self.u_fade_end_m, -range_m);
+        for (first, count) in close::visible(&self.building_cells, eye, &view_proj, f32::MAX, 3) {
+            gl.draw_triangles(&self.buildings.vao, first, count)?;
         }
         if let Some(close) = &self.close {
-            p.set_f32(&self.u_fade_end_m, close.range_m());
-            close.draw(gl, cam, || {
-                p.set_vec3(&self.u_origin_rel_m, rel(close.batch()));
-            })?;
-            p.set_f32(&self.u_fade_end_m, 0.0);
+            p.set_f32(&self.u_fade_end_m, range_m);
+            close.solid.draw(gl, eye, &view_proj, range_m)?;
+            blended(BlendMode::Alpha);
+            close.panes.draw(gl, eye, &view_proj, range_m)?;
+            gl.set_blend(BlendMode::Opaque);
+            gl.set_depth(DepthMode::TestAndWrite);
+            p.set_f32(&self.u_mode, 0.0);
+        }
+        p.set_f32(&self.u_fade_end_m, 0.0);
+        if self.ramp.solid.count > 0 {
+            p.set_vec3(&self.u_origin_rel_m, rel(&self.ramp.solid));
+            gl.draw_triangles(&self.ramp.solid.vao, 0, self.ramp.solid.count)?;
         }
         gl.set_cull(CullMode::Back);
         Ok(())
@@ -656,6 +737,7 @@ mod tests {
             ],
             height_m: 10.0,
             ground_m: 0.0,
+            shade: 1.0,
         };
         let bytes = building_shadows(&[f], &[], Vec3::new(1.0, 1.0, 0.0).normalize());
         let n = bytes.len() / STRIDE;

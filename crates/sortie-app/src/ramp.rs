@@ -2,17 +2,22 @@
 //!
 //! Lamp and chocks are switches of the pilot's inputs; the crew follows them.
 
-use glam::DVec3;
-use sortie_core::ramp::{CrewState, LandingLight};
+use glam::{DVec2, DVec3};
+use sortie_core::ramp::LandingLight;
+use sortie_render::QualityTier;
 use sortie_render::lamp::OwnLight;
-use sortie_render::ramp::{CrewScene, RampScene, Stand};
+use sortie_render::people::PersonInstance;
+use sortie_render::ramp::RampScene;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
-use sortie_sim::airfield::{ParkingSpot, RunwayEnd, TaxiRoute, parking_spot, taxi_route};
+use sortie_sim::airfield::{Exit, RunwayEnd, TaxiRoute, arrival_route, parking_spot, taxi_route};
+use sortie_sim::circuit::{Circuit, Leg};
 use sortie_sim::frames;
 use sortie_sim::gear::Pavement;
-use sortie_sim::ground_crew::{GroundPlace, chock_places, crew_place, taxis_too_fast};
+use sortie_sim::ground_crew::taxis_too_fast;
 use sortie_sim::taxi_driver::drive;
 use sortie_terrain::Terrain;
+
+use crate::crew::{Crew, Jet};
 
 /// Farther beside the route than this the line would only confuse, metres.
 const LOST_M: f64 = 30.0;
@@ -22,19 +27,30 @@ const SHOWN_M: f64 = 500.0;
 const STEP_M: f64 = 4.0;
 /// Height of the line above the ground, metres.
 const LIFT_M: f64 = 0.02;
-/// The crew leaves the picture when the jet is this far away, metres.
-const CREW_LEFT_M: f64 = 160.0;
-/// This long after the chocks are out the crew waves the jet forward, seconds.
-const CLEAR_AFTER_S: f64 = 7.0;
+/// Farther than this from the field nobody sees the base's people, metres.
+const FAR_M: f64 = 3_000.0;
+/// After this long in the air a jet has flown, and its next way is back to
+/// the stand, seconds.
+const FLOWN_S: f64 = 4.0;
+/// A landing jet leaves the runway where it can slow down to this speed, m/s,
+/// with this braking, m/s² (estimated: easy braking).
+const TURN_OFF_MPS: f64 = 8.0;
+const EASY_BRAKING_MPS2: f64 = 1.8;
+/// The way back is shown on the runway below this speed, m/s.
+const ROLLED_OUT_MPS: f64 = 40.0;
 /// When the chocks go and when the jet rolls in the demo, seconds.
 const DEMO_S: [f64; 2] = [7.0, 20.0];
+/// The demo's driver takes over from its pilot below this speed, m/s.
+const TAKE_OVER_MPS: f64 = 14.0;
+/// It calls for the chocks after standing this long, seconds.
+const HOME_S: f64 = 6.0;
 
-/// The crew where it was called to, and since when.
-#[derive(Debug, Clone, Copy)]
-struct Crew {
-    state: CrewState,
-    for_s: f64,
-    spot: ParkingSpot,
+/// Where a route leads, and the wingspan that it is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    Out(RunwayEnd),
+    /// Back after a landing.
+    Back(RunwayEnd, Exit),
 }
 
 /// Taxiing as the session keeps it.
@@ -42,44 +58,56 @@ struct Crew {
 pub struct Ramp {
     /// Draw the line to the runway: the player's setting.
     pub show_line: bool,
+    /// The tier decides how many people are shown.
+    pub tier: QualityTier,
     /// The end of the runway that the line leads to.
     pub end: RunwayEnd,
     /// Tell the pilot to slow down.
     pub too_fast: bool,
     field: Option<Pavement>,
-    route: Option<(f64, RunwayEnd, TaxiRoute)>,
+    route: Option<(f64, Way, TaxiRoute)>,
+    /// Everybody on the base, from the first frame of a flight on.
     crew: Option<Crew>,
+    /// Seconds in the air, and the way back once it has landed.
+    airborne_s: f64,
+    back: Option<(RunwayEnd, Exit)>,
     /// Seconds of the taxi demo.
     demo_s: Option<f64>,
+    /// The demo goes on into the air and back to the stand.
+    trip: Option<Circuit>,
+    /// Seconds that it has stood on the stand again.
+    home_s: f64,
+    lined_up: bool,
+    /// Height of the field, for the demo, metres.
+    elevation_m: f64,
 }
 
 impl Ramp {
     pub fn new(fields: &[Pavement]) -> Self {
         Self {
             show_line: true,
+            tier: QualityTier::High,
             end: RunwayEnd::default(),
             too_fast: false,
             field: fields.first().copied(),
             route: None,
             crew: None,
+            airborne_s: 0.0,
+            back: None,
             demo_s: None,
+            trip: None,
+            home_s: 0.0,
+            lined_up: false,
+            elevation_m: 0.0,
         }
     }
 
     /// Another flight begins.
     pub fn reset(&mut self) {
         (self.crew, self.demo_s) = (None, None);
+        (self.airborne_s, self.back) = (0.0, None);
+        (self.trip, self.home_s, self.lined_up) = (None, 0.0, false);
         self.too_fast = false;
-    }
-
-    /// Has the crew do something at the jet, which must be standing.
-    fn call_crew(&mut self, state: CrewState, jet: &AircraftState) {
-        let spot = self.crew.map_or_else(|| standing(jet), |c| c.spot);
-        self.crew = Some(Crew {
-            state,
-            for_s: 0.0,
-            spot,
-        });
     }
 
     /// Whether the demo drives the jet.
@@ -89,8 +117,8 @@ impl Ramp {
 
     /// What the crew is doing.
     #[cfg(test)]
-    fn crew(&self) -> CrewState {
-        self.crew.map_or(CrewState::Away, |c| c.state)
+    fn crew(&self) -> sortie_core::ramp::CrewState {
+        self.crew.as_ref().map(Crew::state).unwrap_or_default()
     }
 
     /// Follows the jet and its chocks for one frame.
@@ -102,35 +130,100 @@ impl Ramp {
         online: bool,
         dt_s: f64,
     ) {
-        let next = match self.crew.map(|c| (c.state, c.for_s)) {
-            None if chocks => Some(CrewState::ChocksIn),
-            Some((CrewState::ChocksIn, _)) if !chocks => Some(CrewState::ChocksOut),
-            Some((CrewState::ChocksOut, s)) if s > CLEAR_AFTER_S => Some(CrewState::ClearToTaxi),
-            _ => None,
-        };
-        if let Some(state) = next {
-            self.call_crew(state, jet);
-        }
         self.too_fast = taxis_too_fast(self.field.as_slice(), jet, self.too_fast);
-        if let Some(c) = &mut self.crew {
-            c.for_s += dt_s;
-            let at = jet.render_pos_m();
-            let [x, z] = c.spot.ground_m;
-            let gone = (at.x - x).hypot(at.z - z) > CREW_LEFT_M;
-            if gone || online {
-                self.crew = None;
-            }
-        }
+        self.see_landing(jet, dt_s);
         self.plan(spec);
+        let Some(field) = self.field else { return };
+        let mut crew = match self.crew.take() {
+            Some(c) => c,
+            None => match parking_spot(&field, spec.aero.wingspan_m) {
+                Some(spot) => Crew::new(&field, spot),
+                None => return,
+            },
+        };
+        let seen = self.jet(spec, jet, chocks, online);
+        let far = seen.at_m.distance(DVec2::from(field.centre_m)) > FAR_M;
+        if !far {
+            crew.step(&field, &seen, dt_s);
+        }
+        if crew.state() == sortie_core::ramp::CrewState::ClearToTaxi {
+            // Off again: the next way is out.
+            (self.back, self.airborne_s) = (None, 0.0);
+        }
+        self.crew = Some(crew);
+    }
+
+    /// The jet as the crew sees it.
+    fn jet(&self, spec: &AircraftSpec, jet: &AircraftState, chocks: bool, online: bool) -> Jet<'_> {
+        let at = jet.render_pos_m();
+        let [main, side, _] = spec.gear.main_r.contact_body_m;
+        Jet {
+            at_m: DVec2::new(at.x, at.z),
+            heading_rad: jet.euler_rad().0,
+            speed_mps: jet.vel_ned_mps.truncate().length(),
+            on_ground: jet.gear.weight_on_wheels && !jet.gear.crashed,
+            engine_runs: jet.engine.n2 > 0.4,
+            chocks,
+            half_span_m: 0.5 * spec.aero.wingspan_m,
+            nose_m: spec.gear.nose.contact_body_m[0],
+            main_m: (main, side),
+            route: self.route.as_ref().map(|(_, _, r)| r),
+            comes_in: self.back.is_some(),
+            online,
+        }
+    }
+
+    /// Notices a flight and its end, and chooses where to leave the runway.
+    fn see_landing(&mut self, jet: &AircraftState, dt_s: f64) {
+        if !jet.gear.weight_on_wheels {
+            self.airborne_s += dt_s;
+            self.back = None;
+            return;
+        }
+        let Some(field) = self.field.filter(|_| self.airborne_s > FLOWN_S) else {
+            if self.back.is_none() {
+                self.airborne_s = 0.0;
+            }
+            return;
+        };
+        let at = jet.render_pos_m();
+        if !field.on_runway(at.x, at.z) {
+            return;
+        }
+        let heading = jet.euler_rad().0;
+        let ahead = |e: RunwayEnd| (e.heading_rad(&field) - heading).cos();
+        let run = if ahead(RunwayEnd::Near) > ahead(RunwayEnd::Far) {
+            RunwayEnd::Near
+        } else {
+            RunwayEnd::Far
+        };
+        // Way to the middle, where the first link leaves the runway.
+        let (_, along) = field.runway_space(at.x, at.z);
+        let forward = (heading - field.heading_rad).cos().signum();
+        let v = jet.vel_ned_mps.truncate().length();
+        let needs = (v * v - TURN_OFF_MPS * TURN_OFF_MPS).max(0.0) / (2.0 * EASY_BRAKING_MPS2);
+        let exit = if -along * forward > needs + 25.0 {
+            Exit::Middle
+        } else {
+            Exit::Last
+        };
+        self.back = Some((run, exit));
     }
 
     /// The route for this jet, unless it is there already.
     fn plan(&mut self, spec: &AircraftSpec) -> Option<&TaxiRoute> {
         let span = spec.aero.wingspan_m;
-        if !matches!(&self.route, Some((s, e, _)) if *s == span && *e == self.end) {
+        let way = self
+            .back
+            .map_or(Way::Out(self.end), |(r, e)| Way::Back(r, e));
+        if !matches!(&self.route, Some((s, w, _)) if *s == span && *w == way) {
             let field = self.field?;
             let spot = parking_spot(&field, span)?;
-            self.route = Some((span, self.end, taxi_route(&field, &spot, self.end)));
+            let route = match way {
+                Way::Out(end) => taxi_route(&field, &spot, end),
+                Way::Back(run, exit) => arrival_route(&field, &spot, run, exit),
+            };
+            self.route = Some((span, way, route));
         }
         self.route.as_ref().map(|(_, _, r)| r)
     }
@@ -144,7 +237,8 @@ impl Ramp {
         let hidden = !self.show_line
             || !jet.gear.weight_on_wheels
             || jet.gear.crashed
-            || field.on_runway(at.x, at.z);
+            || (field.on_runway(at.x, at.z)
+                && (self.back.is_none() || jet.vel_ned_mps.truncate().length() > ROLLED_OUT_MPS));
         let nose = jet.att * DVec3::X * spec.gear.nose.contact_body_m[0];
         let front = at + frames::ned_to_render_vec(nose);
         let place = route.nearest(front.x, front.z);
@@ -183,21 +277,13 @@ impl Ramp {
         terrain: &Terrain,
         eye_m: DVec3,
     ) -> RampScene {
-        let stand = |p: GroundPlace| {
-            let [x, z] = p.ground_m;
-            Stand {
-                at_m: DVec3::new(x, terrain.height_at(x, z), z),
-                heading_rad: p.heading_rad,
-            }
-        };
+        let props = self.crew.as_ref().map(|c| {
+            let seen = self.jet(spec, jet, false, false);
+            c.props(self.tier, &seen, |x, z| terrain.height_at(x, z))
+        });
         RampScene {
             line: self.line(spec, jet, terrain),
-            crew: self.crew.map(|c| CrewScene {
-                state: c.state,
-                for_s: c.for_s as f32,
-                person: stand(crew_place(spec, &c.spot)),
-                chocks: chock_places(spec, &c.spot).map(stand),
-            }),
+            props: props.unwrap_or_default(),
             light: Some(OwnLight {
                 setting: lamp,
                 position_rel_m: (jet.render_pos_m() - eye_m).as_vec3(),
@@ -205,6 +291,14 @@ impl Ramp {
                 gear_down: jet.gear.deploy as f32,
             }),
         }
+    }
+
+    /// The people of the base, seen from `eye_m`.
+    pub fn people(&self, terrain: &Terrain, eye_m: DVec3) -> Vec<PersonInstance> {
+        let crew = self.crew.as_ref();
+        crew.map_or_else(Vec::new, |c| {
+            c.people(self.tier, eye_m, |x, z| terrain.height_at(x, z))
+        })
     }
 
     /// Begins the taxi demo `start_m` along the route, 0 with the crew on the
@@ -219,8 +313,14 @@ impl Ramp {
         let p = self.plan(spec)?.at(start_m)?;
         let [x, z] = p.ground_m;
         let jet = AircraftState::on_runway(spec, x, z, elevation_m, p.heading_rad, fuel);
+        self.elevation_m = elevation_m;
         self.demo_s = Some(if start_m > 0.0 { DEMO_S[1] } else { 0.0 });
         Some(jet)
+    }
+
+    /// Lets the demo take off, fly round the field and come back.
+    pub fn fly_round(&mut self) {
+        self.trip = Some(Circuit::new(self.end));
     }
 
     /// The controls of the demo's driver, who waits for the crew.
@@ -233,6 +333,40 @@ impl Ramp {
         let t = self.demo_s? + dt_s;
         self.demo_s = Some(t);
         let (_, _, route) = self.route.as_ref()?;
+        if let (Some(pilot), Some(field), true) = (&mut self.trip, &self.field, t > DEMO_S[1]) {
+            let at = jet.render_pos_m();
+            let speed = jet.vel_ned_mps.length();
+            let on_runway = field.on_runway(at.x, at.z);
+            let mut inputs = if self.back.is_some() && (speed < TAKE_OVER_MPS || !on_runway) {
+                drive(spec, jet, route)
+            } else if on_runway || !jet.gear.weight_on_wheels {
+                let lines_up = self.back.is_none()
+                    && jet.gear.weight_on_wheels
+                    && speed < TAKE_OVER_MPS
+                    && pilot.leg() == Leg::TakeOff
+                    && !self.lined_up;
+                if lines_up {
+                    let c = drive(spec, jet, route);
+                    self.lined_up = c.brake_l >= 1.0 && speed < 0.05;
+                    c
+                } else {
+                    pilot.fly(spec, field, self.elevation_m, jet)
+                }
+            } else {
+                drive(spec, jet, route)
+            };
+            if self.back.is_some() && !on_runway && speed < 0.05 && inputs.brake_l >= 1.0 {
+                self.home_s += dt_s;
+            }
+            // The brakes hold it until the crew has put the chocks in.
+            inputs.switches.chocks = self.home_s > HOME_S;
+            inputs.switches.landing_light = if jet.gear.weight_on_wheels {
+                LandingLight::Taxi
+            } else {
+                LandingLight::Landing
+            };
+            return Some(inputs);
+        }
         let mut inputs = if t < DEMO_S[1] {
             ControlInputs {
                 throttle: 0.0,
@@ -247,16 +381,6 @@ impl Ramp {
         inputs.switches.chocks = t < DEMO_S[0];
         inputs.switches.landing_light = LandingLight::Taxi;
         Some(inputs)
-    }
-}
-
-/// The place under a standing jet.
-fn standing(jet: &AircraftState) -> ParkingSpot {
-    let at = jet.render_pos_m();
-    ParkingSpot {
-        ground_m: [at.x, at.z],
-        heading_rad: jet.euler_rad().0,
-        stand: 0,
     }
 }
 
@@ -322,37 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn the_crew_follows_the_chocks_and_stays_until_the_jet_is_gone() {
-        let (terrain, spec, mut ramp) = sierra();
-        let jet = at(&mut ramp, &spec, 0.0);
-        ramp.reset();
-        ramp.step(&spec, &jet, false, false, 1.0);
-        assert_eq!(ramp.crew(), CrewState::Away, "no chocks, nobody");
-        let place = |ramp: &Ramp, jet: &AircraftState| {
-            ramp.scene(LandingLight::Off, &spec, jet, &terrain, DVec3::ZERO)
-                .crew
-        };
-        ramp.step(&spec, &jet, true, false, 1.0);
-        assert_eq!(ramp.crew(), CrewState::ChocksIn);
-        let first = place(&ramp, &jet).expect("crew").person;
-        let mut rolling = jet;
-        rolling.pos_ned_m.x += 40.0;
-        ramp.step(&spec, &rolling, false, false, 0.5);
-        assert_eq!(ramp.crew(), CrewState::ChocksOut);
-        let now = place(&ramp, &rolling).expect("crew");
-        assert_eq!((now.person, now.for_s), (first, 0.5));
-        for _ in 0..8 {
-            ramp.step(&spec, &rolling, false, false, 1.0);
-        }
-        assert_eq!(ramp.crew(), CrewState::ClearToTaxi);
-        rolling.pos_ned_m.x += 200.0;
-        ramp.step(&spec, &rolling, false, false, 0.5);
-        assert_eq!(ramp.crew(), CrewState::Away);
-        ramp.step(&spec, &jet, true, true, 0.5);
-        assert_eq!(ramp.crew(), CrewState::Away, "never online");
-    }
-
-    #[test]
     fn the_demo_waits_for_the_crew_and_then_drives() {
         let (_, spec, mut ramp) = sierra();
         let jet = at(&mut ramp, &spec, 0.0);
@@ -365,7 +458,7 @@ mod tests {
                 seen.push(ramp.crew());
             }
         }
-        use CrewState::{ChocksIn, ChocksOut, ClearToTaxi};
+        use sortie_core::ramp::CrewState::{ChocksIn, ChocksOut, ClearToTaxi};
         assert_eq!(seen, [ChocksIn, ChocksOut, ClearToTaxi]);
     }
 }

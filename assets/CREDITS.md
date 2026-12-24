@@ -72,6 +72,13 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 | **Pilot's bodies for the six jets** (clothes, equipment, textures) | `data/aircraft/{f16c,f15c,fa18c,f22a,f35a,xf15}/*_pilot_*.glb` | Made for Sortie by `tools/blender/pilot_f16c.py` | `MIT OR Apache-2.0`, as Sortie |
 | **Hands**, posed and given gloves by that script | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton and weights | CC0 1.0 |
 
+## People of the airbase
+
+| Asset | Local Path | Origin | Licence |
+|-------|------------|--------|---------|
+| **Six people** (clothes, equipment, textures, poses) | `data/people/` | Made for Sortie by `tools/blender/people.py` | `MIT OR Apache-2.0`, as Sortie |
+| **Bodies** they are built from | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton, weights and body shapes | CC0 1.0 |
+
 ## Fonts (M5)
 
 | Font | Local Path | Author | Licence |
@@ -92,6 +99,11 @@ under the project's licence. The lettering is set in B612 (above).
 The crew member, the wheel chocks and the taxi line are shapes made in code (`crates/sortie-render/src/scenery/crew.rs`,
 `ramp.rs`). The start-up, switch and taxi sounds are synthesised (`crates/sortie-audio/src/start_voice.rs`, `switches.rs`).
 No recording, model or picture was used. All of it is under the project's licence.
+
+## Airbase
+
+Buildings, vehicles, flight line equipment, signs and markings are shapes made in code (`crates/sortie-render/src/airbase/`). No
+model, picture, real unit's insignia or maker's mark was used. All of it is under the project's licence.
 
 ## Modifications Made
 

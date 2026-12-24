@@ -136,7 +136,8 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 11. **Shader permutations** are few and explicit (feature flags compiled on demand and cached), never a giant uber-shader with dynamic branching on Potato.
 12. **Level-of-detail for everything** with hysteresis to prevent flicker: terrain, aircraft, trees, buildings, effects (smoke/fire particle counts scale with tier).
 13. **Cockpit rendering budget:** the 3D cockpit is rendered only in cockpit views; exterior views use a cheap proxy interior.
-14. **Pre-warm everything:** shader compile, texture upload and mesh upload happen during loading screens, never mid-flight (no hitches).
+14. **The airbase and its people have shapes for near and far:** close detail is drawn within 60, 100 or 200 m by tier, people have three levels of detail and share one draw (D-660, D-670).
+15. **Pre-warm everything:** shader compile, texture upload and mesh upload happen during loading screens, never mid-flight (no hitches).
 
 ### 5.4 Art direction (the anti-"samey" rules)
 Crisp modern aviation realism: natural daylight colour with clean atmospheric depth, warm key light, cool shadows, long visible horizon haze, strong value contrast between tactical-grey/aggressor aircraft and background so jets read at distance, plus crisp contrails and incandescent afterburner plumes. Fixed palette per theatre (Temperate Europe, Desert/Arid, Mountain/Alpine, Maritime/Island, Winter) defined in `terrain.ron` and sky presets: sun colour, sky zenith/horizon colours, fog colour, terrain tints. No flat default skyboxes, no default-grey lighting, no unlit "test-looking" materials in any shipped scene. Every milestone with visuals ends with a **screenshot critique** against `docs/art-bible.md` and iterate.
@@ -201,7 +202,7 @@ Start with **three modern hero fighters** chosen for diversity and public aerody
 - **Fly-by-wire (FBW) / Flight Control System:** pitch G-command / rate-command law, roll-rate command, yaw damper and turn coordination, AoA and structural G limiters, automatic leading-edge flap schedule, plus Direct Law fallback on battle damage or pilot override.
 - **Atmosphere:** full ISA 0–25 km (troposphere + lower/upper stratosphere) with density, pressure, temperature and speed-of-sound vs altitude; Mach/CAS/EAS/TAS; optional wind, gusts and turbulence.
 - **Turbofan jet propulsion:** dry military thrust + afterburner (reheat) thrust vs altitude and Mach number, realistic spool-up/spool-down lag, TSFC fuel flow (dry vs afterburner), variable exhaust nozzle area, overheat/fire/flameout state.
-- **Ground handling:** spring-damper tricycle gear contacts (steerable nosewheel + main gear with differential brakes), taxi, takeoff, aerodynamic braking and landing, belly landings, tailhook/arrestor hook for carrier jets. Stands and taxi routes are plain data (`airfield.rs`), followed by the taxi line and a scripted driver (D-640 to D-644).
+- **Ground handling:** spring-damper tricycle gear contacts (steerable nosewheel + main gear with differential brakes), taxi, takeoff, aerodynamic braking and landing, belly landings, tailhook/arrestor hook for carrier jets. Stands and taxi routes are plain data (`airfield.rs`), followed by the taxi line and a scripted driver (D-640 to D-644). Buildings, vehicles and parked jets are solid: boxes in `sortie-core/src/solids.rs`, swept against the hull of the jet, with damage by speed, the same on server and client (D-680 to D-687).
 - **Structural/g-loads:** over-g damage, pilot g-effects (grey-out, blackout, red-out, G-suit tolerance) as an option.
 - **Data-driven:** all aircraft values in `aircraft.ron`, each with `source` and `estimated` flags.
 - **Validation tests (acceptance gates, automated):** for each aircraft the headless runner measures max level Mach/speed at sea level and altitude, initial climb rate, stall/approach speed, sustained and instantaneous turn rate, and takeoff roll, and asserts they land within ±5% (hard) of published data and within ±2% (target) where authoritative published data exists. Failure fails CI.
@@ -213,7 +214,7 @@ Internal rotary/revolver autocannons (e.g. M61A1 20mm Vulcan) with ballistics (m
 Behaviour-tree/state-machine pilots: patrol, intercept, attack, defend, evade, return to base, formation flying, bomber defence and escort. Difficulty scales perception, reaction time and gunnery, **not** physics cheating. AI flies the real flight model through the same controls.
 
 ### 7.4 World
-Terrain collision (fast heightfield queries with a per-tile spatial cache), airfields with runways and facilities, destructible ground targets and strategic airfield objectives (as in LAC), day/night and weather presets.
+Terrain collision (fast heightfield queries with a per-tile spatial cache), airfields with runways and facilities, destructible ground targets and strategic airfield objectives (as in LAC), day/night and weather presets. The base has a ground crew and up to 20 people at work (`sortie-app/src/crew.rs`). They are scenery on the player's own machine and change nothing in the simulation (D-660 to D-665, D-688 to D-694).
 
 ---
 
