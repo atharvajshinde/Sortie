@@ -113,7 +113,7 @@ Reference devices, in descending order of ambition: Steam Deck/modern iGPU (High
 | Lighting | per-vertex diffuse + baked AO, spec from baked map | per-pixel lite-PBR | per-pixel lite-PBR + env reflections |
 | Anti-aliasing | none (alpha-to-coverage on foliage off) | FXAA | MSAA 4× or FXAA |
 | Terrain detail | geomipmap, 1 texture layer + baked macro colour | + detail texture, distance blend | + normal detail, tessellation-free displacement via mesh density |
-| Water | flat tint + sky gradient + fresnel | + scrolling normal | + planar-ish reflection via env cube + foam at shoreline |
+| Water | flat sea with waves in the shader, sky mirror and shoreline, without the smallest waves (D-770 to D-778) | + smallest waves near the camera | as Medium |
 | Clouds | sprite-billboard cloud layer (few dozen) | + cloud shadows on terrain | ray-marched volumetric cumulus, plus mountain shadows (D-164, D-165) |
 | Post | none (all in forward shader) | tonemap + sun glare | + bloom (half-res) |
 | View distance | 15 km with haze hiding the edge | 30 km | 50 km+ |
@@ -128,7 +128,7 @@ All tiers share art direction. **Potato must not look broken; it must look simpl
 4. **Trees, buildings, props via instancing** (core in GL 3.3 and GLES 3.0, which is why 3.3 is the desktop minimum, D-512). Trees are crossed cards built in the vertex shader from 16 bytes each, in fixed tiles that are culled against the view. Buildings are one static mesh; clutter has its own tiles.
 5. **Sky:** analytic gradient from sun elevation (cheap Preetham/Hosek-style or lookup-table version), a sun disc and glare sprite, and a small baked sky **cubemap (64² per face) used for aircraft ambient and reflections**. This is the current sky; `docs/sky-plan.md` replaces the gradient with a physically based one and adds time of day, more cloud layers, weather and night.
 6. **Clouds** (Potato and Medium; High ray-marches them, D-164) are camera-facing billboard clusters with soft lighting baked from sun direction, sorted back to front on a distance budget, with fade near the camera.
-7. **Water:** a large single mesh around the coast with depth-tint from a baked shoreline distance map, a fresnel blend of sky colour and deep colour, and (Medium+) a scrolling normal map and sparkle.
+7. **Water:** the sea is flat ground on every tier, drawn by one function (`data/shaders/sea.frag`) in the terrain and sky shaders: waves, a mirror of the sky, the sun's glitter, and a shoreline from distances worked out when the map loads. It replaced the planned mesh around the coast, because nothing shows where the map ends (D-770 to D-778).
 8. **Dynamic resolution scaling** driven by a rolling GPU/CPU frame-time average; render to an offscreen target when scaling is active (single FBO, no MSAA on Potato) and upscale with a sharpening pass.
 9. **State sorting and batching:** sort by shader, then texture, then mesh; state cache in `sortie-gl` removes redundant GL calls; texture atlases for decals, UI, sprites and foliage.
 10. **Texture compression:** ship PNG/KTX2 sources, bake to **S3TC (DXT1/5)** for desktop and **ETC2** for GLES at install/first-run, with mip chains; fall back to uncompressed on missing support. Cap anisotropy by tier.
@@ -254,7 +254,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 
 **M9 — Missions and campaign.** Tutorials and combat missions in Lua (offence, defence, escort, strategic airfield attack), mission selection UI, gun-camera film recording and replay, debrief screen.
 *Accept:* at least four narrated tutorials and a set of combat missions across theatres playable start to finish.
-*Status (2026-12-24):* nine training flights and ten combat missions, an escort among them, on both maps, each flown by the computer in the tests. A campaign of the ten fights with five jets, saved between sessions. Nobody has flown them by hand. A film of the flight can be watched from any camera, from the pause menu and the debrief. **Left:** keeping films on disk, narration by voice.
+*Status (2026-12-24):* nine training flights and 13 combat missions, an escort among them, on three maps, each flown by the computer in the tests. A campaign of the ten fights over the Sierra and the Vale with five jets, saved between sessions. Nobody has flown them by hand. A film of the flight can be watched from any camera, from the pause menu and the debrief. **Left:** keeping films on disk, narration by voice.
 
 ### Phase D — Multiplayer and release
 **M10 — Netcode.** Sortie-native UDP protocol: join, state sync, interpolation, dead reckoning, lag-compensated hits, head-to-head mode, dedicated server built on headless `sortie-sim`.

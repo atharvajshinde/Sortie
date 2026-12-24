@@ -109,6 +109,11 @@ SHOTS = {
              f"--scene aircraft-chase --time 2 --frames 5 {DUSK}"),
 }
 
+# Places on a map, taken by sortie-tools, which draws no HUD. name: (map, pose as X,ALT,Z,HDG,PITCH)
+MAP_SHOTS = {
+    "nordland": ("nordland", "1500,260,13800,60,-6"),
+    "lofoten": ("nordland", "-47000,900,-57000,300,-4"),
+}
 
 # Wide pictures for the website only, in one light each: (window, crop, arguments)
 WEB_SHOTS = {
@@ -200,9 +205,28 @@ def shoot_livery(name):
     return out
 
 
+def shoot_map(name, theme):
+    """One place on a map, in the morning or at dusk."""
+    terrain, pose = MAP_SHOTS[name]
+    sky = "morning" if theme == "light" else "dusk"
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(
+            [TOOLS, "map-views", "--size", "3200x1800", "--tier", "high", "--map", terrain, "--sky", sky,
+             "--out", tmp, "--pose", f"{name}:{pose}"],
+            cwd=ROOT, env=os.environ | {"SDL_VIDEODRIVER": "offscreen"}, check=True, timeout=300,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        picture = Image.open(next(Path(tmp).rglob("*.png"))).convert("RGB")
+    out = OUT / f"{name}_{theme}.jpg"
+    picture.resize((2400, 1350), Image.Resampling.LANCZOS).save(out, quality=86, optimize=True, progressive=True)
+    return out
+
+
 def shoot(job):
     """Takes one screenshot and writes it."""
     name, theme = job
+    if name in MAP_SHOTS:
+        return shoot_map(name, theme)
     if name in LIVERY_SHOTS:
         return shoot_livery(name)
     if theme == "web":
@@ -255,9 +279,9 @@ def shoot(job):
 
 
 def main():
-    wanted = sys.argv[1:] or ["logo", *SHOTS, "web"]
+    wanted = sys.argv[1:] or ["logo", *SHOTS, *MAP_SHOTS, "web"]
     web = [*WEB_SHOTS, *LIVERY_SHOTS]
-    known = ["logo", "web", *SHOTS, *(f"web:{name}" for name in web)]
+    known = ["logo", "web", *SHOTS, *MAP_SHOTS, *(f"web:{name}" for name in web)]
     unknown = [w for w in wanted if w not in known]
     if unknown:
         sys.exit(f"unknown picture: {', '.join(unknown)}")
@@ -267,7 +291,7 @@ def main():
         for name, theme in THEMES.items():
             (OUT / f"logo_{name}.svg").write_text(logo(theme))
         ICON.write_text(icon(THEMES["light"]))
-    jobs = [(w, theme) for w in wanted if w in SHOTS for theme in THEMES]
+    jobs = [(w, theme) for w in wanted if w in SHOTS or w in MAP_SHOTS for theme in THEMES]
     jobs += [(name, "web") for name in web if "web" in wanted or f"web:{name}" in wanted]
     with ThreadPoolExecutor(PARALLEL) as pool:
         for out in pool.map(shoot, jobs):
