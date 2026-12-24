@@ -1131,3 +1131,30 @@ Flown by the tests with half fuel, beside the jets it borrows from:
 | Pitch, roll, yaw in 1.5 s at 90 m/s | 36, 174, 25 degrees | 27, 105, 15 degrees | 23, 99, 15 degrees |
 
 Without afterburner it holds Mach 1.78 at 12 km. Rolling when slow is only a little better than in the F-16C (171 degrees).
+
+## The sea of Nordland (2026-12-24)
+
+`--bench`, 1280x720, sun 205/20, offscreen driver, one heavy job at a time. Old and new in turn, two runs each; both runs are given,
+frame cost in ms. "Old" is the build before the sea with the same map drawn as lakes. 200 frames on Intel Iris Xe, 25 on llvmpipe.
+
+| View | Tier, renderer | Old | New | Draws | Triangles |
+|---|---|---|---|---|---|
+| Sierra, valley | Potato, Iris Xe | 4.0, 4.0 | 3.4, 3.4 | 45 | 98,519 |
+| Sierra, valley | Potato, llvmpipe | 25.6, 26.2 | 26.4, 25.0 | 45 | 98,519 |
+| Sierra, valley | High, Iris Xe | 5.7, 5.7 | 5.7, 5.7 | 126 | 250,853 |
+| Nordland, open sea at 60 m | Potato, Iris Xe | 3.6, 3.7 | 3.7, 3.8 | 41 | 76,219 |
+| Nordland, open sea at 60 m | Potato, llvmpipe | 20.9, 21.0 | 21.7, 21.8 | 41 | 76,219 |
+| Nordland, open sea at 60 m | High, Iris Xe | 4.3, 4.3 | 7.4, 4.6 | 66 | 132,897 |
+| Nordland, coast | Potato, Iris Xe | 4.1, 5.8 | 4.2, 4.6 | 43 | 90,127 |
+| Nordland, coast | Potato, llvmpipe | 27.7, 26.5 | 30.2, 30.5 | 43 | 90,127 |
+| Nordland, coast | High, Iris Xe | 5.1, 5.1 | 5.9, 5.9 | 122 | 239,841 |
+| Nordland, fjord | Potato, Iris Xe | 4.4, 4.2 | 4.3, 4.3 | 51 | 92,415 |
+| Nordland, fjord | Potato, llvmpipe | 43.7, 35.9 | 29.3, 29.1 | 51 | 92,415 |
+| Nordland, fjord | High, Iris Xe | 5.9, 5.9 | 6.6, 6.4 | 129 | 245,149 |
+
+- Sierra compiles the same shader text as before and draws the same, so its differences are noise or come from starting the two
+  builds in different ways (`--map` is new). The 7.4 and 43.7 ms are single runs that other work on the PC disturbed.
+- The sea costs 0.3 to 0.8 ms on High, at most 0.2 ms on Potato with the Iris Xe, and 1 to 4 ms on llvmpipe.
+- Textures: 0.33 MB more, the wave patch. Potato uses 52.8 MB on the Iris Xe and 84.8 MB on llvmpipe (limit 128 MB), High 411.5 MB.
+- Shimmer, camera still, two frames 1/60 s apart, 1280x720: the 20 rows below the horizon change by 0.01 of 255 on average, the
+  20 rows from 30 below it by at most 0.09.
