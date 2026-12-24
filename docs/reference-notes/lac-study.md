@@ -1,6 +1,6 @@
 # Reference study: Linux Air Combat (LAC)
 
-*Written for Sortie milestone M0. These notes describe what LAC does and how, in our own words, so we can decide what Sortie needs. Nothing here is LAC code, LAC data or LAC prose. Where we mention LAC's numbers we label them as LAC's values, and they are for cross-checking only. They are never a source for Sortie (CLAUDE.md §2).*
+*Written for Sortie milestone M0. These notes describe what LAC does and how, in our own words, so we can decide what Sortie needs. Nothing here is LAC code, LAC data or LAC prose. Where we mention LAC's numbers we label them as LAC's values, and they are for cross-checking only. They are never a source for Sortie (`docs/decisions.md` D-001).*
 
 Version studied: **LAC 9.94f** (source tarball `Lac09p94f.tar.gz`, October 2026 beta) plus the author's online FAQ and changelog. Read on 2026-11-28.
 

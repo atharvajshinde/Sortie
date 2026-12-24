@@ -50,10 +50,10 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 allow-workspace = false
-# Heavy engine frameworks are out of scope by project decision (CLAUDE.md §6).
+# Heavy engine frameworks are out of scope by project decision (PLAN.md §2).
 deny = [
-    { crate = "bevy", reason = "No heavy engine frameworks (CLAUDE.md §6)" },
-    { crate = "wgpu", reason = "Default path is GL 3.1/GLES 3.0 via glow (CLAUDE.md §3)" },
+    { crate = "bevy", reason = "No heavy engine frameworks (PLAN.md §2)" },
+    { crate = "wgpu", reason = "Default path is GL 3.3/GLES 3.0 via glow (PLAN.md §2)" },
 ]
 skip = []
 skip-tree = []

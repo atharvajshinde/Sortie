@@ -23,8 +23,8 @@ Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat 
 
 | Area | Choice | Reason |
 |------|--------|--------|
-| Language | **Rust** | Memory safety without a GC, no hitches from garbage collection, excellent tooling (`cargo`, `clippy`, `rustfmt`, tests built in). The compiler acts as a guardrail against the bug classes AI-written code is prone to (aliasing, lifetimes, data races, forgotten error paths). Straightforward cross-compilation to ARM (Pi). |
-| Why not C++ | Close second | Slightly more mature game-dev ecosystem, but a vibe-coded C++ codebase accumulates UB, ABI and build-system problems; Rust catches most at compile time. |
+| Language | **Rust** | Memory safety without a GC, no hitches from garbage collection, excellent tooling (`cargo`, `clippy`, `rustfmt`, tests built in). The compiler acts as a guardrail against common bug classes (aliasing, lifetimes, data races, forgotten error paths). Straightforward cross-compilation to ARM (Pi). |
+| Why not C++ | Close second | Slightly more mature game-dev ecosystem, but a fast-moving C++ codebase accumulates UB, ABI and build-system problems; Rust catches most at compile time. |
 | Why not C#/Java | Rejected | Runtime and GC overhead and a heavier install on the very machines we are targeting; worse for tight real-time loops and tiny binaries on a Pi. |
 | Windowing/input | **SDL2** | Best joystick/HOTAS/gamepad support (essential for flight sims), force feedback, hotplug, Wayland and X11, works everywhere. |
 | Graphics API | **OpenGL (GL 3.3 / GLES 3.0 common subset) via `glow`** | Runs on the widest range of old hardware and drivers: ancient Intel iGPUs, Mesa on Pi 4/5, and software rasterisers. Vulkan and wgpu exclude too many of the machines we care about. A thin renderer abstraction leaves room for a second backend later. |
@@ -45,7 +45,6 @@ Working name: **Sortie**. A standalone, modern replacement for Linux Air Combat 
 ```
 sortie/
 ├── Cargo.toml                 # workspace
-├── CLAUDE.md                  # = SORTIE_PROMPT.md
 ├── PLAN.md                    # this file
 ├── NOTICE                     # acknowledgements (LAC as inspiration)
 ├── docs/
@@ -295,7 +294,7 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 | Detailed aircraft take too long to author | Source verified CC0/CC-BY artist-made `.glb`/`.gltf` models (hero-three first) and run them through an automated headless-Blender + `meshopt` optimisation/LOD/rigging pipeline (`sortie-tools bake` + `validate-model`) |
 | Flight model "feels wrong" despite passing numbers | Numeric gates plus real-pilot-style qualitative test flights logged per aircraft; tune derivatives, not just performance points |
 | Accidentally copying LAC code or assets | Rule in §1; notes in our own words; asset credits audit before release |
-| AI-generated code drift and sprawl | Strict crate boundaries, lint-gated CI, one-milestone-per-session rule, decisions log, separate review pass for sim/net |
+| Code drift and sprawl | Strict crate boundaries, lint-gated CI, one milestone at a time, decisions log, separate review pass for sim/net |
 | Performance claims untestable without the actual old hardware | llvmpipe as a proxy, per-frame budget counters (draw calls, tris, VRAM), and real runs on whatever low-end machines/Pi are available |
 
 ---

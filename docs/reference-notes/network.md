@@ -13,7 +13,7 @@
 **Status.** Built in `crates/sortie-net`. Where the code differs from this note, `docs/decisions.md` D-400 to D-407 says
 how and why.
 
-**Sources.** These notes are original, written from general, public game-networking literature listed in §15. No code or text from those sources is reproduced. Nothing from LAC's protocol is reused (CLAUDE.md §2, `docs/decisions.md` D-001); `lac-study.md` §2 and §8 are referred to only for what players valued and what went wrong. **(est.)** marks a number that M10 must measure and may change.
+**Sources.** These notes are original, written from general, public game-networking literature listed in §15. No code or text from those sources is reproduced. Nothing from LAC's protocol is reused (`docs/decisions.md` D-001); `lac-study.md` §2 and §8 are referred to only for what players valued and what went wrong. **(est.)** marks a number that M10 must measure and may change.
 
 SI units internally (m, s, rad). Bit widths and byte counts are wire-format facts. Rates are in Hz; bandwidth is quoted in kbit/s and includes IPv4 and UDP headers (28 bytes per datagram) unless stated.
 

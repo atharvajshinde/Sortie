@@ -327,7 +327,7 @@ Design in `docs/reference-notes/network.md`.
   biome-blended shading in `terrain.frag`. Pre-baking offline also cuts terrain
   load time by ~10× while keeping Potato strictly inside budget. (M2)
 
-## Controls, combat, scripting and audio (M5–M6, Gemini)
+## Controls, combat, scripting and audio (M5–M6)
 
 - **D-120: Rebindable input system in `sortie-input` with SDL2 hot-plug and RON persistence.**
   Separates logical flight/combat actions (8 `AxisAction`s, 21 `ButtonAction`s) from raw keyboard, mouse, gamepad and joystick/HOTAS inputs. Applies bipolar/unipolar deadzone, saturation, exponential curve and axis invert calibration; persists user bindings to `$XDG_CONFIG_HOME/sortie/controls.ron` with an in-game `F2` rebind/calibration overlay (`rebind_ui.rs` + `ui_overlay.rs`). (M5)

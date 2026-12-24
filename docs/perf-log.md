@@ -154,7 +154,7 @@ Observations:
 
 ---
 
-## M5–M6 — Controls, cameras, combat effects, Lua missions & audio (Gemini, `m5-flight`)
+## M5–M6 — Controls, cameras, combat effects, Lua missions & audio (`m5-flight`)
 
 Release build (`target/release/sortie`, `--tier potato --size 1280x720 --no-vsync --no-profiler --bench`, `glFinish()` every frame) on headless `SDL_VIDEODRIVER=offscreen`, `LIBGL_ALWAYS_SOFTWARE=1` (Mesa llvmpipe LLVM 23.1.7, GL 4.6 / GLSL 140):
 
