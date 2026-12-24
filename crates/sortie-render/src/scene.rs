@@ -21,6 +21,7 @@ use crate::color::Rgba8;
 use crate::effects::EffectScene;
 use crate::hud::HudState;
 use crate::lit::MeshInstance;
+use crate::people::PersonInstance;
 use crate::pilot_body::PilotPose;
 use crate::ramp::RampScene;
 use crate::range::RangeProp;
@@ -62,6 +63,9 @@ pub struct Scene {
     pub test_mesh: Option<MeshInstance>,
     /// External glTF aircraft instances (camera-relative).
     pub aircraft: Vec<AircraftInstance>,
+    /// People on the ground. Their models are loaded when somebody is here
+    /// for the first time.
+    pub people: Vec<PersonInstance>,
     /// First-person 3D cockpit anchored at `eye_point_cockpit`.
     pub cockpit: Option<CockpitInstance>,
     /// Optional fighter Head-Up Display telemetry (external/chase views).
@@ -203,6 +207,7 @@ impl TestScene {
                 show_terrain: false,
                 test_mesh: None,
                 aircraft: Vec::new(),
+                people: Vec::new(),
                 cockpit: None,
                 hud: None,
                 effects: EffectScene::default(),
@@ -238,6 +243,7 @@ impl TestScene {
                         rotation: tilt * spin,
                     }),
                     aircraft: Vec::new(),
+                    people: Vec::new(),
                     cockpit: None,
                     hud: None,
                     effects: EffectScene::default(),
@@ -274,6 +280,7 @@ impl TestScene {
                     show_terrain: true,
                     test_mesh: None,
                     aircraft: Vec::new(),
+                    people: Vec::new(),
                     cockpit: None,
                     hud: None,
                     effects: EffectScene::default(),
@@ -336,6 +343,7 @@ impl TestScene {
                         forced_lod: Some(0),
                         agl_m: None,
                     }],
+                    people: Vec::new(),
                     cockpit: None,
                     hud: Some(HudState {
                         heading_deg: 302.0,
@@ -420,6 +428,7 @@ impl TestScene {
                     show_terrain: true,
                     test_mesh: None,
                     aircraft: Vec::new(),
+                    people: Vec::new(),
                     cockpit: Some(CockpitInstance {
                         g_effect: 0.0,
                         rotation: jet_rot,
@@ -537,6 +546,7 @@ impl TestScene {
                     show_terrain: true,
                     test_mesh: None,
                     aircraft,
+                    people: Vec::new(),
                     cockpit: None,
                     hud: None,
                     effects: EffectScene::default(),
