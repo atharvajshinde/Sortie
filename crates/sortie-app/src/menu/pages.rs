@@ -2187,6 +2187,12 @@ fn credits() -> Vec<Row> {
         fact("F-16C cockpit", "Sortie contributors"),
         heading("Map data"),
         fact("Sierra Range", "U.S. Geological Survey, public domain"),
+        fact("Nordland, heights", "Kartverket, CC BY 4.0"),
+        fact(
+            "Nordland, colours",
+            "Sentinel-2 cloudless 2016 by EOX, with Copernicus data, CC BY 4.0",
+        ),
+        fact("Nordland, land cover", "ESA WorldCover 2021, CC BY 4.0"),
         fact("The Vale", "Sortie contributors"),
         heading("Lettering"),
         fact("B612", "The B612 Project Authors, OFL 1.1"),
