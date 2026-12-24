@@ -1,0 +1,4 @@
+range 11.8 14.4
+shake 3
+cam 0 56 fix r 85 32 16 r 0 0 8
+cam 20 56 fix r 85 32 16 r 0 0 8

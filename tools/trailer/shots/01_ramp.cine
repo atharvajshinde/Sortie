@@ -1,0 +1,4 @@
+range 1 5
+shake 0.3
+cam 0 40 rel p 21 9 -0.9 p 2 0 0.2
+cam 5 34 rel p 19 3.5 -1.1 p 2 0 0.5

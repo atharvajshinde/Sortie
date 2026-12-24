@@ -1,0 +1,7 @@
+range 1.2 3.4
+start 9400 -80 4000 340 300 0 0
+follow 0 99 30
+fly 0 0 0 0 1
+cam 0 58 rel p -22 9 4 p 6 0 0
+cam 2.2 46 rel p -2 21 2 p 1 0 0
+cam 3.4 40 rel p 17 15 0 p 0 0 0

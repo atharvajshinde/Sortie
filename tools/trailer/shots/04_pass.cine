@@ -1,0 +1,11 @@
+range 0.9 2.9
+start 9400 -40 4000 340 310 0 0
+follow 0 99 17
+fly 0 0 0 0 1
+shake 1.5
+wing f16c -26 15 3
+wing f16c -26 -15 3
+cam 0 9 fix p 560 5 -12 p 0 0 0
+cam 1.45 12 fix p 560 5 -12 p 0 0 0
+cam 1.8 72 fix p 560 5 -12 p 0 0 0
+cam 2.9 30 fix p 560 5 -12 p 0 0 0

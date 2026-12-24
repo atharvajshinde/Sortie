@@ -1,0 +1,5 @@
+range 0.5 2.9
+follow 0 99 40
+fly 0 0 0 0 1
+cam 0 46 rel p 16 24 1 p 2 0 0
+cam 2.9 40 rel p 24 15 2 p 1 0 0

@@ -1,0 +1,9 @@
+range 2.9 6.2
+start 9400 2900 4000 340 260 0 0
+enemy 1500 60 40 0 215 0 passive
+fly 0 0 0 0 0.9
+mode 0.1 aim9
+fox 1.5
+shake 2
+cam 0 46 rel e1 24 11 2 e1 -8 0 0
+cam 9 50 rel e1 24 17 5 e1 -8 0 0

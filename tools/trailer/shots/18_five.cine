@@ -1,0 +1,10 @@
+range 1 5.4
+company f15c,fa18c,f22a,f35a
+start 9400 2500 4000 300 230 0 0
+fly 0 0 0 0 1
+wing f22a -13 14 0
+wing f35a -13 -14 0
+wing f15c -27 28 0
+wing fa18c -27 -28 0
+cam 0 46 rel p 26 -22 9 p -13 0 0
+cam 5.4 46 rel p 32 10 13 p -13 0 0

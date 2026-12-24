@@ -1,0 +1,20 @@
+range 1 3
+start 9400 2700 4000 340 250 8 0
+fly 0 0.8 0 0 1
+fly 3 0.6 0.4 0 1
+flare 0.7
+flare 0.85
+flare 1
+flare 1.15
+flare 1.3
+flare 1.45
+flare 1.6
+flare 1.75
+flare 1.9
+flare 2.05
+flare 2.2
+flare 2.35
+flare 2.5
+flare 2.65
+cam 0 50 rel p 20 -15 -6 p -9 0 -2
+cam 3 50 rel p 25 11 -7 p -9 0 -2

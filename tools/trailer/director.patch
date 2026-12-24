@@ -1,0 +1,418 @@
+diff --git a/crates/sortie-app/src/app_loop.rs b/crates/sortie-app/src/app_loop.rs
+index 1a0a95d..c332d8b 100644
+--- a/crates/sortie-app/src/app_loop.rs
++++ b/crates/sortie-app/src/app_loop.rs
+@@ -158,6 +158,10 @@ fn open_game(
+         game.start_show(None, Some(beat), renderer)?;
+         return Ok(game);
+     }
++    if std::env::var("SHOW_FROM").is_ok() {
++        game.start_show(None, None, renderer)?;
++        return Ok(game);
++    }
+     if opts.host || opts.join.is_some() {
+         game.page_online.clone_from(&opts.open_screen);
+         game.go_online(opts.join.as_deref());
+@@ -325,6 +329,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
+     if interactive
+         && !opts.bench
+         && opts.show_beat.is_none()
++        && opts.record.is_none()
+         && let Mode::Game(g) = &mut mode
+     {
+         opening = g.require_song(&mut music, opts.open_screen.is_none() && !online);
+@@ -367,6 +372,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
+     let mut scripted_keys = opts.keys.iter().copied();
+     let mut fps = FpsCounter::default();
+     let mut frame: u64 = 0;
++    let mut shown: u64 = 0;
+     let mut previous_start: Option<Instant> = None;
+     let run_started = Instant::now();
+     'main: loop {
+@@ -378,7 +384,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
+         let interval = previous_start.map(|p| start - p);
+         previous_start = Some(start);
+         let dt_s = if opts.record.is_some() {
+-            RECORD_STEP_S
++            crate::cine::record_step_s(RECORD_STEP_S) * crate::cine::get().map_or(1.0, |c| {
++                let now = crate::cine::STATE.lock().unwrap().now;
++                c.speed(now)
++            })
+         } else if opts.fixed_step {
+             FIXED_STEP_S
+         } else {
+@@ -581,6 +590,28 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
+             (width, height),
+             window.window().size(),
+         );
++        if let Some(c) = crate::cine::get() {
++            let now = crate::cine::STATE.lock().unwrap().now;
++            if now < c.begin {
++                continue;
++            }
++            if now > c.end {
++                break;
++            }
++            scene.hud = None;
++            if let Some(c) = &mut scene.cockpit {
++                (c.hud.show_panel, c.hud.show_hints, c.hud.steering) = (false, false, None);
++                c.hud.gaze = None;
++            }
++            scene.ui_overlay = None;
++        }
++        shown += 1;
++        if shown % crate::cine::stride() != 0 {
++            continue;
++        }
++        if std::env::var("NOBARS").is_ok() {
++            scene.ui_overlay = None;
++        }
+         renderer.prepare_sky_cube(&scene)?;
+         renderer.render(width, height, &scene)?;
+         renderer.profiler.sections.enter(Section::Finish);
+diff --git a/crates/sortie-app/src/cine.rs b/crates/sortie-app/src/cine.rs
+new file mode 100644
+index 0000000..caf876d
+--- /dev/null
++++ b/crates/sortie-app/src/cine.rs
+@@ -0,0 +1,122 @@
++//! Trailer director (scratch only): scripted flying and cameras from the file in $CINE.
++use glam::DVec3;
++use std::sync::{Mutex, OnceLock};
++
++#[derive(Debug, Clone, Copy)]
++pub enum Space { Rel, Body, Fix }
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum Who { Player, Jet(usize), Missile, Bomb, Boom, Range, Ground(usize) }
++#[derive(Debug, Clone, Copy)]
++pub struct Key { pub t: f64, pub fov: f64, pub space: Space, pub from: Who, pub eye: DVec3, pub at: Who, pub to: DVec3 }
++#[derive(Debug, Clone)]
++pub struct Enemy { pub off: DVec3, pub hdg: f64, pub speed: f64, pub flares: u32, pub passive: bool, pub friendly: bool }
++#[derive(Debug, Default)]
++pub struct Cine {
++    pub begin: f64, pub end: f64,
++    pub shots: Vec<Vec<Key>>,
++    pub slow: Vec<[f64; 2]>,
++    pub fly: Vec<[f64; 5]>,
++    pub follow: Vec<[f64; 3]>,
++    pub gun: Vec<[f64; 2]>, pub fox: Vec<f64>, pub flare: Vec<f64>, pub bomb: Vec<f64>,
++    pub mode: Vec<(f64, String)>,
++    pub enemies: Vec<Enemy>,
++    pub start: Option<[f64; 7]>,
++    pub wings: Vec<(String, DVec3)>,
++    pub company: Vec<String>,
++    pub ai: bool, pub shake: f64, pub roll: Vec<[f64; 2]>,
++}
++#[derive(Default)]
++pub struct State { pub prev: f64, pub init: bool, pub anchor: Option<(usize, DVec3, [DVec3; 3])>, pub now: f64 }
++pub static STATE: Mutex<State> = Mutex::new(State { prev: -1.0, init: false, anchor: None, now: 0.0 });
++
++fn who(s: &str) -> Who {
++    match s { "p" => Who::Player, "m" => Who::Missile, "b" => Who::Bomb, "x" => Who::Boom, "r" => Who::Range,
++        _ if s.starts_with('g') => Who::Ground(s[1..].parse().unwrap()),
++        _ => Who::Jet(s[1..].parse().unwrap()) }
++}
++pub fn get() -> Option<&'static Cine> {
++    static C: OnceLock<Option<Cine>> = OnceLock::new();
++    C.get_or_init(|| {
++        let text = std::fs::read_to_string(std::env::var("CINE").ok()?).expect("CINE file");
++        let mut c = Cine { end: 5.0, shake: 1.0, ..Cine::default() };
++        for line in text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
++            let w: Vec<&str> = line.split_whitespace().collect();
++            let n = |i: usize| -> f64 { w[i].parse().unwrap_or_else(|_| panic!("number: {line}")) };
++            match w[0] {
++                "range" => { c.begin = n(1); c.end = n(2) }
++                "cut" => c.shots.push(vec![]),
++                "cam" => {
++                    let space = match w[3] { "rel" => Space::Rel, "body" => Space::Body, _ => Space::Fix };
++                    if c.shots.is_empty() { c.shots.push(vec![]) }
++                    c.shots.last_mut().unwrap().push(Key { t: n(1), fov: n(2), space, from: who(w[4]),
++                        eye: DVec3::new(n(5), n(6), n(7)), at: who(w[8]), to: DVec3::new(n(9), n(10), n(11)) });
++                }
++                "slow" => c.slow.push([n(1), n(2)]),
++                "roll" => c.roll.push([n(1), n(2)]),
++                "fly" => c.fly.push([n(1), n(2), n(3), n(4), n(5)]),
++                "follow" => c.follow.push([n(1), n(2), n(3)]),
++                "gun" => c.gun.push([n(1), n(2)]),
++                "fox" => c.fox.push(n(1)), "flare" => c.flare.push(n(1)), "bomb" => c.bomb.push(n(1)),
++                "mode" => c.mode.push((n(1), w[2].to_owned())),
++                "enemy" | "friend" => c.enemies.push(Enemy { off: DVec3::new(n(1), n(2), n(3)), hdg: n(4), speed: n(5),
++                    flares: n(6) as u32, passive: w.get(7) == Some(&"passive"), friendly: w[0] == "friend" }),
++                "start" => c.start = Some([n(1), n(2), n(3), n(4), n(5), n(6), n(7)]),
++                "wing" => c.wings.push((w[1].to_owned(), DVec3::new(n(2), n(3), n(4)))),
++                "company" => c.company = w[1].split(',').map(str::to_owned).collect(),
++                "ai" => c.ai = true,
++                "shake" => c.shake = n(1),
++                o => panic!("unknown {o}"),
++            }
++        }
++        Some(c)
++    }).as_ref()
++}
++pub fn lerp_keys<const N: usize>(k: &[[f64; N]], t: f64) -> [f64; N] {
++    let i = k.partition_point(|k| k[0] <= t);
++    if i == 0 { return k[0] }
++    if i == k.len() { return k[i - 1] }
++    let (a, b) = (k[i - 1], k[i]);
++    let f = (t - a[0]) / (b[0] - a[0]);
++    std::array::from_fn(|j| a[j] + (b[j] - a[j]) * f)
++}
++impl Cine {
++    pub fn speed(&self, t: f64) -> f64 { if self.slow.is_empty() { 1.0 } else { lerp_keys(&self.slow, t)[1] } }
++    /// Eye, target and field of view. `find` gives position and axes (forward, right, up).
++    pub fn view(&self, t: f64, find: &mut dyn FnMut(Who, bool) -> Option<(DVec3, [DVec3; 3])>) -> Option<(DVec3, DVec3, f64, bool)> {
++        let i = self.shots.iter().rposition(|s| s[0].t <= t + 1e-6)?;
++        let s = &self.shots[i];
++        let k = s.partition_point(|k| k.t <= t).max(1) - 1;
++        let (a, b) = (s[k], s[(k + 1).min(s.len() - 1)]);
++        let f = if b.t > a.t { (t - a.t) / (b.t - a.t) } else { 0.0 };
++        let (z, d) = (s[k.max(1) - 1], s[(k + 2).min(s.len() - 1)]);
++        let cr = |z: DVec3, a: DVec3, b: DVec3, d: DVec3| {
++            if s.len() < 3 { return a.lerp(b, f) }
++            let (f2, f3) = (f * f, f * f * f);
++            0.5 * ((2.0 * a) + (b - z) * f + (2.0 * z - 5.0 * a + 4.0 * b - d) * f2 + (3.0 * a - z - 3.0 * b + d) * f3)
++        };
++        let eye_off = cr(z.eye, a.eye, b.eye, d.eye);
++        let to_off = cr(z.to, a.to, b.to, d.to);
++        let mut st = STATE.lock().unwrap();
++        let body = matches!(a.space, Space::Body);
++        let (base, ax) = if matches!(a.space, Space::Fix) {
++            if st.anchor.is_none_or(|x| x.0 != i) { let p = find(a.from, false)?; st.anchor = Some((i, p.0, p.1)); }
++            let x = st.anchor?; (x.1, x.2)
++        } else { find(a.from, body)? };
++        let eye = base + ax[0] * eye_off.x + ax[1] * eye_off.y + ax[2] * eye_off.z;
++        let look = |w: Who, find: &mut dyn FnMut(Who, bool) -> Option<(DVec3, [DVec3; 3])>| {
++            let (p, x) = find(w, body)?;
++            Some(p + x[0] * to_off.x + x[1] * to_off.y + x[2] * to_off.z)
++        };
++        let mut to = look(a.at, find)?;
++        if b.at != a.at { let g = f * f * (3.0 - 2.0 * f); to = to.lerp(look(b.at, find)?, g); }
++        Some((eye, to, a.fov + (b.fov - a.fov) * f, body))
++    }
++}
++/// Every how many frames one is drawn, for quick previews.
++pub fn stride() -> u64 {
++    std::env::var("STRIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
++}
++/// Game time between two pictures: `$RECORD_FPS` a second, else the usual.
++pub fn record_step_s(usual: f64) -> f64 {
++    std::env::var("RECORD_FPS").ok().and_then(|v| v.parse::<f64>().ok()).map_or(usual, |f| 1.0 / f)
++}
+diff --git a/crates/sortie-app/src/game.rs b/crates/sortie-app/src/game.rs
+index ccc2123..4878bde 100644
+--- a/crates/sortie-app/src/game.rs
++++ b/crates/sortie-app/src/game.rs
+@@ -421,7 +421,7 @@ impl Game {
+                     .collect()
+             }
+             Launch::Online => ONLINE_JETS.to_vec(),
+-            Launch::Free { .. } => Vec::new(),
++            Launch::Free { .. } => crate::cine::get().map_or_else(Vec::new, |c| c.company.iter().map(String::as_str).collect()),
+         };
+         wanted.sort_unstable();
+         wanted.dedup();
+diff --git a/crates/sortie-app/src/main.rs b/crates/sortie-app/src/main.rs
+index d0c661d..7bf54e6 100644
+--- a/crates/sortie-app/src/main.rs
++++ b/crates/sortie-app/src/main.rs
+@@ -11,6 +11,7 @@ mod app_loop;
+ mod bench;
+ mod boom;
+ mod cameras;
++mod cine;
+ mod campaign;
+ mod cli;
+ mod cockpit;
+diff --git a/crates/sortie-app/src/session.rs b/crates/sortie-app/src/session.rs
+index d5817c3..d13b82f 100644
+--- a/crates/sortie-app/src/session.rs
++++ b/crates/sortie-app/src/session.rs
+@@ -625,6 +625,133 @@ impl FlightSession {
+         )
+     }
+ 
++    /// Flies the trailer script.
++    fn fly_cine(&mut self, ground: &impl Fn(f64, f64) -> f64) {
++        let Some(c) = crate::cine::get() else { return };
++        let t = f64::from(self.time_s);
++        let mut st = crate::cine::STATE.lock().unwrap();
++        st.now = t;
++        if !st.init {
++            st.init = true;
++            self.film = None;
++            self.master_arm = true;
++            if let Some([x, alt, z, hdg, speed, pitch, roll]) = c.start {
++                let alt = if alt < 0.0 { ground(x, z) - alt } else { alt };
++                let p = &mut self.world.player_mut().state;
++                p.pos_ned_m = frames::render_to_ned_pos(DVec3::new(x, alt, z));
++                p.att = frames::quat_from_euler_ned(hdg.to_radians(), pitch.to_radians(), roll.to_radians());
++                p.vel_ned_mps = p.att * DVec3::X * speed;
++            }
++            let p = self.world.player().state;
++            let h = p.vel_ned_mps.y.atan2(p.vel_ned_mps.x);
++            let (f, r) = (DVec3::new(h.cos(), h.sin(), 0.0), DVec3::new(-h.sin(), h.cos(), 0.0));
++            for (k, e) in c.enemies.iter().enumerate() {
++                let at = p.pos_ned_m + f * e.off.x + r * e.off.y - DVec3::Z * e.off.z;
++                let state = AircraftState::airborne(&self.world.airframe.spec, at, h + e.hdg.to_radians(), e.speed, START_FUEL_FRACTION, 1.0);
++                let id = self.world.spawn_ai(format!("J{k}"), e.friendly, state, p.pos_ned_m);
++                if let Some(b) = self.world.aircraft.iter_mut().find(|a| a.id == id) {
++                    b.flares_left = e.flares as _;
++                    if e.passive { b.ai = None; }
++                }
++                if !e.friendly && self.locked_target_id.is_none() { self.locked_target_id = Some(id); }
++            }
++            if c.ai { self.demo_pilot = Some(AiPilot::new(p.pos_ned_m)); }
++        }
++        let hit = |at: f64| st.prev < at && t >= at;
++        for (at, m) in &c.mode {
++            if hit(*at) {
++                self.hud_mode = match m.as_str() { "gun" => HudMode::Gun, "aim9" => HudMode::Aim9, "aim120" => HudMode::Aim120, "bomb" => HudMode::Bomb, _ => HudMode::Nav };
++            }
++        }
++        if !c.gun.is_empty() { self.pending_fire_gun = c.gun.iter().any(|g| (g[0]..g[1]).contains(&t)); }
++        if c.fox.iter().any(|a| hit(*a)) {
++            if self.locked_target_id.is_none() {
++                self.locked_target_id = self.world.aircraft.iter().find(|a| !a.friendly && !a.is_player && a.is_alive()).map(|a| a.id);
++            }
++            self.pending_fire_missile = true;
++        }
++        if c.flare.iter().any(|a| hit(*a)) { self.pending_deploy_flare = true; }
++        if c.bomb.iter().any(|a| hit(*a)) { self.pending_drop_bomb = true; }
++        st.prev = t;
++        drop(st);
++        if !c.fly.is_empty() {
++            let [_, pitch, roll, yaw, throttle] = crate::cine::lerp_keys(&c.fly, t);
++            (self.inputs.pitch, self.inputs.roll, self.inputs.yaw, self.inputs.throttle) = (pitch, roll, yaw, throttle);
++            self.inputs.gear_down = self.world.player().state.agl_m < 6.0;
++        }
++        if let Some(fo) = c.follow.iter().find(|f| (f[0]..f[1]).contains(&t)) {
++            let s = &self.world.player().state;
++            let (pos, vel) = (s.render_pos_m(), frames::ned_to_render_vec(s.vel_ned_mps));
++            let speed = vel.length().max(50.0);
++            // The steepest climb any ground ahead asks for.
++            let want = (1..=16).map(|k| {
++                let ahead = f64::from(k) * 0.25;
++                let g = ground(pos.x + vel.x * ahead, pos.z + vel.z * ahead);
++                (g + fo[2] - pos.y) / (ahead + 0.6)
++            }).fold(f64::MIN, f64::max);
++            let rate = (want - vel.y) / speed;
++            self.inputs.pitch = (rate * 5.0).clamp(-0.35, 0.9);
++        }
++    }
++
++    /// Puts the camera where the trailer script wants it.
++    fn cine_pose(&self, pose: &mut CameraPose, blend: Blend, ground: &impl Fn(f64, f64) -> f64) {
++        use crate::cine::Who;
++        let Some(c) = crate::cine::get() else { return };
++        let t = f64::from(self.time_s);
++        let axes = |v: DVec3, up: DVec3| {
++            let f = v.normalize_or(DVec3::X);
++            let r = f.cross(up).normalize_or(DVec3::X);
++            [f, r, r.cross(f)]
++        };
++        let keep = |slot: usize, now: Option<(DVec3, DVec3)>| {
++            // What is gone stays where it was last seen.
++            static LAST: std::sync::Mutex<[Option<(DVec3, DVec3)>; 3]> = std::sync::Mutex::new([None; 3]);
++            let mut l = LAST.lock().unwrap();
++            if now.is_some() { l[slot] = now; }
++            l[slot]
++        };
++        let render = |p: DVec3, v: DVec3| (frames::ned_to_render_pos(p), frames::ned_to_render_vec(v));
++        let w = &self.world;
++        let m = keep(0, w.missiles.first().map(|m| render(m.prev_pos_ned_m.lerp(m.pos_ned_m, 1.0), m.vel_ned_mps)));
++        let b = keep(1, w.bombs.first().map(|b| render(blend.bomb(b), b.vel_ned_mps)));
++        let x = keep(2, w.explosions.last().map(|e| render(e.pos_ned_m, DVec3::X)));
++        let mut find = |who: Who, body: bool| {
++            let jet = |i: usize| w.aircraft.get(i).map(|a| {
++                let s = if a.is_player { self.drawn_player(blend) } else { blend.aircraft(a) };
++                let v = frames::ned_to_render_vec(s.vel_ned_mps);
++                let (_, u, f) = frames::sim_quat_to_render_basis(s.att);
++                let d = |a: [f32; 3]| DVec3::from(a.map(f64::from));
++                (s.render_pos_m(), if body { axes(d(f), d(u)) } else { axes(if v.length() > 15.0 { v } else { d(f) }, DVec3::Y) })
++            });
++            match who {
++                Who::Player => jet(0),
++                Who::Jet(i) => jet(i),
++                Who::Missile => m.map(|(p, v)| (p, axes(v, DVec3::Y))).or_else(|| jet(0)),
++                Who::Bomb => b.map(|(p, v)| (p, axes(v, DVec3::Y))).or_else(|| jet(0)),
++                Who::Boom => x.map(|(p, v)| (p, axes(v, DVec3::Y))).or_else(|| jet(0)),
++                Who::Range => self.range.center_m.map(|p| (p, axes(DVec3::NEG_Z, DVec3::Y))),
++                Who::Ground(i) => w.ground_targets.get(i).map(|g| (frames::ned_to_render_pos(g.pos_ned_m), axes(DVec3::X, DVec3::Y))),
++            }
++        };
++        let Some((mut eye, mut to, fov, body)) = c.view(t, &mut find) else { return };
++        let floor = ground(eye.x, eye.z) + 1.5;
++        eye.y = eye.y.max(floor);
++        let near = (45.0 / eye.distance(find(Who::Player, false).map_or(eye, |p| p.0)).max(6.0)).min(2.0);
++        let reach = eye.distance(to) * fov.to_radians() * 0.004 * c.shake * (1.0 + if body { 0.3 } else { near });
++        let n = |f: f64, p: f64| (t * f + p).sin() + 0.6 * (t * f * 2.3 + p * 1.9).sin();
++        let side = (to - eye).cross(DVec3::Y).normalize_or_zero();
++        to += side * reach * n(5.1, 0.3) + DVec3::Y * reach * n(6.3, 1.7);
++        let up = if body { find(Who::Player, true).map_or(DVec3::Y, |p| p.1[2]) } else { DVec3::Y };
++        let tilt = if c.roll.is_empty() { 0.0 } else { crate::cine::lerp_keys(&c.roll, t)[1].to_radians() };
++        let look = (to - eye).normalize_or(DVec3::X);
++        let up = up * tilt.cos() + look.cross(up) * tilt.sin();
++        pose.pos_m = eye;
++        pose.basis = sortie_render::camera::CameraBasis::look_at(eye, to, up);
++        pose.vertical_fov_rad = (fov as f32).to_radians();
++        pose.draw_cockpit = false;
++    }
++
+     /// Stick, throttle and flares of the demo's pilot for this frame.
+     fn fly_demo(&mut self, ground: &impl Fn(f64, f64) -> f64, dt_s: f64) {
+         let Some(pilot) = &mut self.demo_pilot else {
+@@ -1025,6 +1152,7 @@ impl FlightSession {
+         self.accumulator_s = (self.accumulator_s + clamped_dt * pace).min(0.1);
+         let ground = |x: f64, z: f64| terrain.height_at(x, z);
+         self.fly_demo(&ground, clamped_dt);
++        self.fly_cine(&ground);
+         self.fly_bomb_demo(&ground);
+         let airframe = Arc::clone(&self.world.airframe);
+         let jet = &self.world.player().state;
+@@ -1565,6 +1693,7 @@ impl FlightSession {
+             // Heard from afar, only the engine carries.
+             self.shaking = Heard::default();
+         }
++        self.cine_pose(&mut pose, blend, &ground);
+         let wind = frames::ned_to_render_vec(self.world.known_wind(p_state.pos_ned_m, &ground));
+         let airspeed_mps = if rides {
+             (jet_vel_render - wind).as_vec3()
+@@ -2009,6 +2138,25 @@ impl FlightSession {
+                     agl_m: Some(ac.state.agl_m as f32),
+                 });
+             }
++            if let Some(c) = crate::cine::get()
++                && let Some(lead) = list.first().copied()
++            {
++                let v = jet_vel_render.normalize_or(DVec3::X);
++                let r = v.cross(DVec3::Y).normalize_or(DVec3::X);
++                let u = r.cross(v);
++                for (k, (kind, off)) in c.wings.iter().enumerate() {
++                    let (t, ph) = (self.world.sim_time_s, k as f64 * 2.1 + 0.7);
++                    let up = off.z + 0.35 * (t * 1.3 + ph).sin() + 0.2 * (t * 2.3 + ph).sin();
++                    let side = off.y + 0.3 * (t * 1.1 + ph * 1.7).sin();
++                    let p = jet_pos + v * off.x + r * side + u * up;
++                    let mut a = lead;
++                    a.position_rel_m = (p - cam_pos).as_vec3();
++                    a.model = self.models.iter().position(|m| m == kind).unwrap_or(0) as u8;
++                    if a.model != 0 { a.livery = 0; }
++                    a.rotation = a.rotation * glam::Quat::from_rotation_z((0.03 * (t * 1.1 + ph * 1.7).cos()) as f32);
++                    list.push(a);
++                }
++            }
+             list.extend(self.parked_instances(cam_pos));
+             list
+         };
+diff --git a/crates/sortie-app/src/show.rs b/crates/sortie-app/src/show.rs
+index 2257df1..f044425 100644
+--- a/crates/sortie-app/src/show.rs
++++ b/crates/sortie-app/src/show.rs
+@@ -310,7 +310,7 @@ impl Show {
+             pos += level(heading_rad(at(i) + 0.5 / SAMPLES as f64)) * SPEED_MPS * dt_s;
+         }
+         let mut show = Self {
+-            clock: SongClock::default(),
++            clock: SongClock { song_s: std::env::var("SHOW_FROM").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) * BEAT_S },
+             frozen,
+             lead,
+             fan: Default::default(),

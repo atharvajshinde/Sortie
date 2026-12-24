@@ -1,0 +1,9 @@
+range 0.8 2.6
+start 9400 2900 4000 340 260 0 0
+enemy 420 0 4 0 265 0 passive
+fly 0 0 0 0 1
+mode 0.1 gun
+gun 0.9 9
+shake 2
+cam 0 52 rel p -15 -6 3.5 p 40 0 0
+cam 2.6 48 rel p -15 -4 2.5 p 40 0 0
