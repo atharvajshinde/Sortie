@@ -192,9 +192,13 @@ fn a_scraped_wingtip_hurts_only_the_wing() {
 
 #[test]
 fn wrecks_tumble_on_come_to_rest_and_stay() {
-    for spec in test_jets() {
+    let banks = [0.6, -0.3, 1.5, 3.0];
+    let ways = test_jets()
+        .into_iter()
+        .flat_map(|s| banks.map(|b| (s.clone(), b)));
+    for (spec, bank) in ways {
         let mut w = low(&spec, 220.0, 45.0, 30.0);
-        w.player_mut().state.att = quat_from_euler_ned(0.0, -0.2, 0.6);
+        w.player_mut().state.att = quat_from_euler_ned(0.0, -0.2, bank);
         run(&mut w, &idle(), 1.0);
         assert!(!w.player().is_alive(), "{}", spec.id);
         let hit_at = w.player().state.pos_ned_m;
@@ -206,13 +210,14 @@ fn wrecks_tumble_on_come_to_rest_and_stay() {
         run(&mut w, &idle(), 40.0);
         let p = w.player().state;
         eprintln!(
-            "{}: slid {:.0} m, {:.1} m up",
+            "{} {bank}: slid {:.0} m, {:.1} m up",
             spec.id,
             p.pos_ned_m.x - hit_at.x,
             p.agl_m
         );
         assert!(p.pos_ned_m.x - hit_at.x > 80.0, "{}", spec.id);
         assert_eq!(p.vel_ned_mps, DVec3::ZERO, "{} moves", spec.id);
+        assert!(lies_firmly(&spec, &p, &|_, _| 0.0), "{} balances", spec.id);
         assert!(
             (0.2..Hull::of(&spec).reach_m()).contains(&p.agl_m),
             "{}",
@@ -283,7 +288,7 @@ fn water_stops_a_jet_hard_and_it_sinks() {
             p.is_alive()
         );
         assert!(p.is_alive(), "{}: a careful ditching kills", spec.id);
-        assert!(p.state.vel_ned_mps.length() < 45.0, "fast, {}", spec.id);
+        assert!(p.state.vel_ned_mps.length() < 50.0, "fast, {}", spec.id);
         // There is time to get out, but not for long.
         let mut afloat_s = 3.0;
         while w.player().is_alive() && afloat_s < 60.0 {

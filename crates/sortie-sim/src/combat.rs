@@ -37,7 +37,7 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
-use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide};
+use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly};
 use crate::stores::{StoreKind, StoresState};
 use crate::wind::Wind;
 
@@ -845,12 +845,13 @@ impl CombatWorld {
         };
         step_aircraft(spec, state, &inputs, blowing, ground_height_m, dt_s);
         let hit = self.solids.stop(spec, state, from, ground_height_m);
-        let held = hit.is_some() || state.gear.weight_on_wheels;
         let slow = state.vel_ned_mps.length() < 0.4 && state.omega_body_rad_s.length() < 0.15;
+        // It is slow too while it stands on its nose, before it falls over.
+        let held = || state.gear.weight_on_wheels || lies_firmly(spec, state, ground_height_m);
         let at = state.pos_ned_m;
         let deep_m = ground_height_m(at.y, -at.x) + at.z;
         let sunk = state.gear.over_water && deep_m > SUNK_M;
-        if sunk || (held && slow && !state.gear.over_water) {
+        if sunk || (slow && !state.gear.over_water && held()) {
             state.vel_ned_mps = DVec3::ZERO;
             state.omega_body_rad_s = DVec3::ZERO;
         }

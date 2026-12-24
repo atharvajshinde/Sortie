@@ -117,8 +117,40 @@ pub(super) fn harder(a: Option<Impact>, b: Impact) -> Option<Impact> {
     })
 }
 
+/// Points this close to the ground bear a jet that lies on it, metres.
+const BEARS_M: f64 = 0.10;
+
+/// Whether the hull lies on points all round its middle, so that it cannot tip
+/// over any more.
+pub fn lies_firmly<F>(spec: &AircraftSpec, state: &AircraftState, ground_m: &F) -> bool
+where
+    F: Fn(f64, f64) -> f64,
+{
+    let mut ways: Vec<f64> = Vec::new();
+    for p in Hull::of(spec).points {
+        let arm = state.att * DVec3::from(p.at_m);
+        let at = state.pos_ned_m + arm;
+        if ground_m(at.y, -at.x) + at.z > -BEARS_M {
+            ways.push(arm.y.atan2(arm.x));
+        }
+    }
+    ways.sort_by(f64::total_cmp);
+    let (Some(first), Some(last)) = (ways.first(), ways.last()) else {
+        return false;
+    };
+    let round = first + std::f64::consts::TAU - last;
+    let widest = ways.windows(2).map(|w| w[1] - w[0]).fold(round, f64::max);
+    widest <= std::f64::consts::PI
+}
+
 /// More than this is a blow, and [`Impact`] counts what it breaks, g.
 const FELT_G: f64 = 3.0;
+
+/// The ground or the water carries the jet now, and the pilot feels it.
+fn feel_push(state: &mut AircraftState, before_mps: DVec3) {
+    let push = state.att.inverse() * (state.vel_ned_mps - before_mps);
+    state.nz_g += (-push.z / (SIM_DT_S * GRAVITY_MPS2)).clamp(0.0, FELT_G);
+}
 
 /// Stops the hull at the ground.
 pub(super) fn scrape<F>(
@@ -182,9 +214,7 @@ where
             );
         }
     }
-    // The ground carries the jet now, and the pilot feels it.
-    let push = state.att.inverse() * (state.vel_ned_mps - before) / (SIM_DT_S * GRAVITY_MPS2);
-    state.nz_g += (-push.z).clamp(0.0, FELT_G);
+    feel_push(state, before);
 
     let depth = found[0].0;
     let lift = (depth - DEEP_M).max(((depth - REST_M) * 0.2).clamp(0.0, 0.03));
@@ -337,6 +367,7 @@ where
         }
     }
     let (_, pos_ned_m, part) = lowest?;
+    feel_push(state, before);
     let after = state.vel_ned_mps;
     let lost = |a: DVec3, b: DVec3| 0.5 * (a.length_squared() - b.length_squared()).max(0.0);
     let along = lost(before.with_z(0.0), after.with_z(0.0));

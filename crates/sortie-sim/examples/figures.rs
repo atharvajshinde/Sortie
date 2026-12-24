@@ -11,6 +11,7 @@ use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, JETS};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::flight_test::{FlightTestReport, run_flight_tests, verify_targets};
+use sortie_sim::last_seconds::{LastSeconds, doomed};
 
 /// Rolling ground, so that looking a height up costs what it does in the game.
 fn hills(x: f64, z: f64) -> f64 {
@@ -46,6 +47,41 @@ fn tick_us(spec: &AircraftSpec, others: u32, agl_m: f64) -> f64 {
         .collect();
     spans.sort_by(f64::total_cmp);
     spans[spans.len() / 2]
+}
+
+/// Microseconds of the jobs that only the end of a flight needs: a tick of a
+/// jet that slides on its belly, one look for a way out, and the look at all
+/// of them that starts the last seconds.
+fn ending_us(spec: &AircraftSpec) -> [f64; 3] {
+    let flat = |_: f64, _: f64| 0.0;
+    let world = |high_m: f64, vel: DVec3| {
+        let at = DVec3::new(0.0, 0.0, -high_m);
+        let mut s = AircraftState::airborne(spec, at, 0.0, vel.length(), 0.2, 0.5);
+        s.vel_ned_mps = vel;
+        CombatWorld::new(spec.clone(), s, 7)
+    };
+    let mean = |times: u32, job: &mut dyn FnMut()| {
+        let begin = Instant::now();
+        for _ in 0..times {
+            job();
+        }
+        begin.elapsed().as_secs_f64() * 1e6 / f64::from(times)
+    };
+    let mut slides = world(1.6, DVec3::new(75.0, 0.0, 0.5));
+    let hands = ControlInputs::default();
+    let none = PlayerCombatCommands::default();
+    let slide = mean(480, &mut || {
+        slides.step_tick(&hands, &none, &flat, SIM_DT_S);
+    });
+    let falls = world(400.0, DVec3::new(100.0, 0.0, 200.0));
+    let mut watch = LastSeconds::default();
+    let look = mean(8, &mut || {
+        watch.watch(&falls, &flat);
+    });
+    let all = mean(20, &mut || {
+        std::hint::black_box(doomed(&falls, &flat));
+    });
+    [slide, look, all]
 }
 
 fn main() {
@@ -85,4 +121,7 @@ fn main() {
     ] {
         println!("{what}: {:.1} us per tick", tick_us(f16, others, agl_m));
     }
+    let [slide, look, all] = ending_us(f16);
+    println!("sliding on the belly: {slide:.1} us per tick");
+    println!("one look for a way out: {look:.0} us, all of them: {all:.0} us");
 }
