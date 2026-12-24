@@ -91,6 +91,12 @@ class Base:
             ids, w = np.array([p[0] for p in pairs], int), np.array([p[1] for p in pairs])
             np.add.at(self.w[:, joint_of(bone)], ids, w)
         self.w /= np.maximum(self.w.sum(1, keepdims=True), 1e-9)
+        # A shoulder that drops must not leave a step beside the neck.
+        near = 1 - smooth(0.3, 1.0, np.abs(self.v[:, 0]))
+        for s in "LR":
+            part = self.w[:, JOINT["Shoulder" + s]] * near
+            self.w[:, JOINT["Shoulder" + s]] -= part
+            self.w[:, JOINT["Chest"]] += part
 
     def target(self, name):
         d = np.zeros_like(self.v)
@@ -118,17 +124,21 @@ class Base:
 
     def curl(self, v, bends, thumb):
         """Bends the fingers of both hands of `v`. `bends` are degrees for the three joints of a finger; `thumb`
-        is how far the thumb closes over them."""
-        out = v.copy()
+        is how far the thumb closes over them. The fingers of the base mesh are spread like a fan; they come
+        together first. `grip` keeps the middle of the ring that each finger makes."""
+        out, self.grip = v.copy(), {}
         for side, s in ((".L", 1.0), (".R", -1.0)):
             knuckle = {k: self.bone(v, f"finger{k}-1{side}") for k in (2, 3, 4, 5)}
             wrist = self.bone(v, "wrist" + side)
             across = unit(knuckle[5] - knuckle[2])
             along = unit(np.mean(list(knuckle.values()), 0) - wrist)
-            palm = np.cross(along, across) * s  # Points out of the palm.
+            palm = unit(np.cross(across, along)) * s  # Points out of the palm.
             total, moved = np.zeros(len(v)), np.zeros_like(v)
             for k in (1, 2, 3, 4, 5):
-                m = np.eye(4)
+                m, ring = np.eye(4), []
+                d = self.bone(v, f"finger{k}-3{side}") - self.bone(v, f"finger{k}-1{side}")
+                fan = math.degrees(math.atan2(np.cross(along, d) @ palm, along @ d))
+                together = turn(palm, s * 0.8 * (3.5 - k) - fan) if k > 1 else np.eye(3)
                 for b in (1, 2, 3):
                     name = f"finger{k}-{b}{side}"
                     head = self.bone(v, name)
@@ -139,13 +149,16 @@ class Base:
                         # Outer fingers close a little more, as in a real relaxed hand.
                         axis, deg = np.cross(along, palm), bends[b - 1] * (1.0 + 0.07 * (k - 3))
                     r = np.eye(4)
-                    r[:3, :3] = turn(axis, deg)
+                    r[:3, :3] = turn(axis, deg) @ (together if b == 1 else np.eye(3))
                     r[:3, 3] = head - r[:3, :3] @ head
+                    ring.append(m[:3, :3] @ head + m[:3, 3])
                     m = m @ r
+                    end = m[:3, :3] @ self.bone(v, name, "tail") + m[:3, 3]
                     pairs = self.bone_weights.get(name, [])
                     ids, w = np.array([p[0] for p in pairs], int), np.array([p[1] for p in pairs])
                     moved[ids] += w[:, None] * (v[ids] @ m[:3, :3].T + m[:3, 3])
                     total[ids] += w
+                self.grip[k, side[1]] = np.mean([*ring, end], 0)
             t = np.minimum(total, 1.0)[:, None]
             out = np.where(total[:, None] > 0, v * (1 - t) + moved, out)
         return out
@@ -294,7 +307,8 @@ def patch(m: Mesh, field, high, edge, sink=0.002, soft=0, lift=None) -> Mesh:
         a, fa = weld(a, fa)
     n = a.normals()
     if soft:
-        rim = (fa < edge * 0.5).astype(float) * 0.0
+        # The border stays on the cloth. Free, it would draw in and leave a gap.
+        rim = (fa < edge * 0.5).astype(float)
         a.p = relax(a.p, a.t, soft, rim)
         n = unit(relax(n, a.t, soft))
     h = high(a.c) if callable(high) else high
@@ -508,10 +522,38 @@ def thin(m: Mesh, count, keep=None) -> Mesh:
     drop(ob)
     tree = BVHTree.FromPolygons(m.p.tolist(), m.t.tolist())
     hit = [tree.find_nearest(q) for q in p.tolist()]
+    uv = same_island(m, p, t, uv, tree)
     tri = m.t[[h[2] for h in hit]]
     at = np.array([h[0][:] for h in hit])
     k = barycentric(at, m.p[tri])
     return Mesh(p, t, (m.c[tri] * k[..., None]).sum(1), (m.w[tri] * k[..., None]).sum(1), uv)
+
+
+def same_island(m: Mesh, p, t, uv, tree):
+    """Texture corners of the thinned triangles `t`. Blender pulls some corners across seams. A triangle that has
+    one more than a centimetre from its place takes all three from the one island of `m` under its middle."""
+    from mathutils.bvhtree import BVHTree
+
+    isle = islands(m)
+    under = isle[[tree.find_nearest(q)[2] for q in p[t].mean(1).tolist()]]
+    out = uv.copy()
+    side = lambda u: (u[..., 1, 0] - u[..., 0, 0]) * (u[..., 2, 1] - u[..., 0, 1]) - (u[..., 1, 1] - u[..., 0, 1]) * (u[..., 2, 0] - u[..., 0, 0])  # noqa: E731
+    solid = 0.5 * np.linalg.norm(np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]]), axis=1).sum()
+    scale = math.sqrt(solid / max(0.5 * np.abs(side(m.uv)).sum(), 1e-12))
+    for k in np.unique(under):
+        mine = np.nonzero(isle == k)[0]
+        own = BVHTree.FromPolygons(m.p.tolist(), m.t[mine].tolist())
+        way = np.sign(side(m.uv[mine]).sum())
+        for i in np.nonzero(under == k)[0]:
+            new = np.zeros((3, 2))
+            for j in range(3):
+                at, _, f, _ = own.find_nearest(p[t[i, j]].tolist())
+                b = barycentric(np.array([at[:]]), m.p[m.t[mine[f]]][None])
+                new[j] = b[0] @ m.uv[mine[f]]
+            off = np.linalg.norm(new - uv[i], axis=1).max() * scale
+            if off > 0.010 and side(new) * way > 0:
+                out[i] = new
+    return out
 
 
 def barycentric(q, tri):
@@ -688,9 +730,14 @@ def write_glb(path: Path, meshes: dict, skeletons: dict, extras: dict) -> None:
 
 
 def two_weights(w):
-    """The two strongest joints of each vertex, their weights adding up to one."""
-    j = np.argsort(-w, axis=1, kind="stable")[:, :2]
+    """The two strongest joints of each vertex, their weights adding up to one. The third weight is taken off both:
+    where the second and third joint change places both are then zero, so that neighbours never jump from one
+    joint to another and tear the cloth between them."""
+    j = np.argsort(-w, axis=1, kind="stable")[:, :3]
     k = np.take_along_axis(w, j, 1)
+    k = np.maximum(k[:, :2] - k[:, 2:], 0)
+    j = j[:, :2]
+    k[:, 0] = np.maximum(k[:, 0], 1e-6)
     k = k / np.maximum(k.sum(1, keepdims=True), 1e-9)
     k[:, 1] = 1.0 - k[:, 0]
     return j, k

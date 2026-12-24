@@ -164,29 +164,34 @@ def sweep(path, across, w, h) -> Mesh:
 # --------------------------------------------------------------------------
 # Headgear, in canonical decimetres
 # --------------------------------------------------------------------------
+def cap_rim(a):
+    """Lower edge of the cap, `a` from the front: above the brows and just over the ears."""
+    return 7.86 - 0.20 * (0.5 - 0.5 * math.cos(a))
+
+
 def cap(s: Skin):
     """Field cap: a soft crown with a flat top and a stiff peak."""
     n = 40
     th = np.arange(n) * 2 * math.pi / n
-
-    def rim(a):
-        return 7.94 - 0.20 * (0.5 - 0.5 * math.cos(a))
-
+    rim = cap_rim
     rows = []
-    for k, (up, out) in enumerate(((-0.03, 0.03), (0.0, 0.085), (0.20, 0.10), (0.24, 0.085), (0.42, 0.11), (0.55, 0.07))):
-        r = np.array([max(s.reach(a, min(rim(a) + up, 8.05)), 0.72) for a in th])
-        r = pk.V(*[np.mean([r[(i + j) % n] for j in (-1, 0, 1)]) for i in range(n)]) + out
-        rows.append([(math.sin(a) * q, rim(a) + up, 0.25 + math.cos(a) * q) for a, q in zip(th, r)])
+    # Height over the rim, room over the head, and how far the soft sides fall in.
+    for up, out, k in ((-0.02, 0.02, 1.0), (0.0, 0.075, 1.0), (0.19, 0.085, 1.0), (0.22, 0.072, 1.0), (0.40, 0.08, 0.985), (0.55, 0.07, 0.95), (0.64, 0.05, 0.88)):
+        r = np.array([max(s.reach(a, rim(a) + 0.04), 0.70) for a in th])
+        r = V(*[np.mean([r[(i + j) % n] for j in (-1, 0, 1)]) for i in range(n)]) * k + out
+        # Cloth, not card: the sides wave a little.
+        r += 0.016 * smooth(0.22, 0.5, up) * np.sin(5 * th + 1.0) * np.cos(2 * th)
+        rows.append([(math.sin(a) * q, rim(a) * (1 - 0.6 * smooth(0.2, 0.6, up)) + 0.6 * smooth(0.2, 0.6, up) * 7.80 + up, 0.25 + math.cos(a) * q) for a, q in zip(th, r)])
     top = np.array(rows[-1])
     mid = V(0, 8.60, 0.22)
-    for f, y in ((0.93, 0.045), (0.7, 0.075), (0.35, 0.09), (0.0, 0.095)):
+    for f, y in ((0.85, 0.75), (0.6, 0.96), (0.3, 1.0), (0.0, 0.985)):
         q = mid + (top - mid) * V(f, 0, f)
-        q[:, 1] = top[:, 1] * f + mid[1] * (1 - f) + y - 0.03 * (1 - f)
+        q[:, 1] = top[:, 1] + (mid[1] - top[:, 1]) * y
         rows.append(q)
     crown = pk.grid(rows, close=True)
     # Peak: a thin shell, curved down at the sides.
     a = np.linspace(-1.02, 1.02, 15)
-    r = np.array([s.reach(q, 7.95) + 0.07 for q in a])
+    r = np.array([s.reach(q, 7.90) + 0.06 for q in a])
     under, over = [], []
     for f in (0.0, 0.5, 1.0):
         long = 0.66 * np.sqrt(np.maximum(1 - (a / 1.04) ** 2, 0))
@@ -214,7 +219,7 @@ def shell(s: Skin, out, rim, n=44, m=9, lip=0.10) -> Mesh:
     for _ in range(4):
         r = 0.4 * r + 0.15 * (np.roll(r, 1, 1) + np.roll(r, -1, 1) + np.r_[r[:1], r[:-1]] + np.r_[r[1:], r[-1:]])
     p = mid + dirs * (r + out)[..., None]
-    inner = [mid + dirs[0] * (r[0] + out - lip)[:, None] + V(0, k, 0) for k in (0.02, 0.35)]
+    inner = [mid + dirs[k] * (r[k] + out - lip)[:, None] for k in (0, 2)]
     edge = mid + dirs[0] * (r[0] + out - 0.02)[:, None] - V(0, 0.035, 0)
     return pk.grid([inner[1], inner[0], edge, *p, [p[-1].mean(0) + V(0, 0.004, 0)] * n], close=True)
 
@@ -251,7 +256,7 @@ def boom(s: Skin) -> Mesh:
 
 def goggles(s: Skin):
     """Clear eye protection pushed up on the shell, with its strap."""
-    a = np.linspace(-0.80, 0.80, 13)
+    a = np.linspace(-0.68, 0.68, 13)
     rows = []
     for y, out in ((8.03, 0.21), (8.06, 0.33), (8.32, 0.31), (8.35, 0.17)):
         rows.append([V(math.sin(q), 0, math.cos(q)) * (s.reach(q, min(y, 8.05)) + out - 0.5 * max(y - 8.1, 0)) + V(0, y, 0.25) for q in a])
@@ -498,43 +503,57 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
     c, w = cloth.c, cloth.w
     hat = {"vest": "cap", "utility": "cap", "guard": "helmet", "rolled": "cranial"}.get(outfit, "cap" if look.woman else "")
 
+    pressed = np.full(len(c), -1.0)
+    if outfit == "vest":
+        pressed = vest_shape(c, w)
+    if outfit == "guard":
+        pressed = np.maximum.reduce([plate(c, w, 1), plate(c, w, -1), straps(c, w), ring(c, w, 3.30, 0.62)])
+
+    def sewn(field, *a, **k):
+        """A layer on the clothes. The cloth under it gives way, or it would show through where both are coarse."""
+        nonlocal pressed
+        pressed = np.maximum(pressed, field)
+        return pk.patch(cloth, field, *a, **k)
+
     # Clothes, without what the vest or the armour hides.
     hide = np.full(len(c), -1.0)
     if outfit == "vest":
-        hide = vest_shape(c, w) - 0.012
+        hide = vest_shape(c, w) - 0.030
     if outfit == "guard":
-        hide = np.maximum(plate(c, w, 1), plate(c, w, -1)) - 0.014
-    edge = np.minimum.reduce([-DM * (collar(c) + 0.02), -DM * 3 * (forearm(c, w) - (0.93 if outfit != "rolled" else 0.12)), DM * (c[:, 1] + (6.95 if outfit != "coverall" else 7.42)), -hide])
-    body_cloth, _ = pk.clip(cloth, edge)
-    fine = pk.weld(body_cloth)
+        hide = np.maximum(plate(c, w, 1), plate(c, w, -1)) - 0.030
+    edge = np.minimum.reduce([-DM * (collar(c) - 0.10), -DM * 3 * (forearm(c, w) - (0.93 if outfit != "rolled" else 0.12)), DM * (c[:, 1] + (6.95 if outfit != "coverall" else 7.42)), -hide])
     suit = "coverall" if outfit == "coverall" else "camo"
-    add("cloth", halves(fine), suit, (3500, 860, 184))
 
     # Pockets and flaps lie on the cloth and follow its folds.
     if outfit in ("coverall", "utility", "rolled", "vest"):
         for s in (1, -1):
             if outfit != "vest":
-                add("pocket", flat(pk.patch(cloth, chest_pocket(c, w, s), 0.0045, 0.004, soft=2)), suit, (110, 24, 0))
-                add("flap", flat(pk.patch(cloth, chest_flap(c, w, s), 0.0085, 0.003, soft=2)), suit, (80, 14, 0))
+                add("pocket", flat(sewn(chest_pocket(c, w, s), 0.0045, 0.004, soft=8)), suit, (110, 24, 0))
+                add("flap", flat(sewn(chest_flap(c, w, s), 0.0095, 0.003, soft=8)), suit, (80, 14, 0))
     for s in (1, -1):
-        add("cargo", flat(pk.patch(cloth, cargo(c, w, s), 0.012, 0.007, soft=2)), suit, (130, 30, 0))
-        add("cargo flap", flat(pk.patch(cloth, cargo_flap(c, w, s), 0.017, 0.004, soft=2)), suit, (80, 14, 0))
+        add("cargo", flat(sewn(cargo(c, w, s), 0.012, 0.007, soft=8)), suit, (130, 30, 0))
+        add("cargo flap", flat(sewn(cargo_flap(c, w, s), 0.018, 0.004, soft=8)), suit, (80, 14, 0))
     if outfit != "rolled":
         for s, n in ((1, "L"), (-1, "R")):
             cuff = np.where(w[:, JOINT["Forearm" + n]] + w[:, JOINT["Hand" + n]] > 0.5, DM * 2.9 * (0.055 - np.abs(forearm(c, w) - 0.885)), -1.0)
-            add("cuff", flat(pk.patch(cloth, cuff, 0.004, 0.003, soft=3)), suit, (90, 24, 0))
+            add("cuff", flat(pk.patch(cloth, cuff, 0.006, 0.003, soft=3)), suit, (90, 24, 0))
     else:
         for s, n in ((1, "L"), (-1, "R")):
             roll = np.where(w[:, JOINT["Forearm" + n]] + w[:, JOINT["UpperArm" + n]] > 0.6, DM * 2.4 * (0.105 - np.abs(along(c, pb.ELBOW, pb.WRIST) - 0.03)), -1.0)
-            add("roll", flat(pk.patch(cloth, roll, 0.012, 0.012, soft=4)), suit, (150, 40, 10))
+            add("roll", flat(sewn(roll, 0.012, 0.012, soft=4)), suit, (150, 40, 10))
     if outfit != "coverall":
         # Hem of the jacket over the trousers.
         hem = ring(c, w, *((0.24, 0.24) if outfit == "vest" else (0.62, 0.62)))
         fade = lambda q: 0.011 * smooth(1.24, 0.7, q[:, 1])  # noqa: E731
-        add("hem", halves(pk.patch(cloth, hem, fade, 0.003, soft=4)), suit, (320, 80, 26))
+        add("hem", halves(sewn(hem, fade, 0.003, soft=4)), suit, (320, 80, 26))
     else:
-        add("belt", halves(pk.patch(cloth, ring(c, w, 1.05, 0.20), 0.005, 0.003, soft=6)), "suitbelt", (200, 50, 0))
+        add("belt", halves(sewn(ring(c, w, 1.05, 0.20), 0.005, 0.003, soft=6)), "suitbelt", (200, 50, 0))
     add("collar", flat(neck_collar(body, skin)), suit, (300, 80, 14))
+
+    under = cloth.copy()
+    under.p = under.p - cloth.normals() * (0.007 * smooth(0.002, 0.010, pressed))[:, None]
+    under, _ = pk.clip(under, edge)
+    parts.insert(0, Part("cloth", halves(pk.weld(under)), suit, (3500, 860, 184)))
 
     # Boots.
     boot = Boot(base)
@@ -567,10 +586,16 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
 
     # Head.
     m = skin.cut(body, skin.head)
-    hidden = {"cap": DM * (m.c[:, 1] - 8.08), "helmet": DM * (m.c[:, 1] - 8.05), "cranial": DM * (m.c[:, 1] - 8.05), "": np.full(len(m.p), -1.0)}[hat]
-    m, _ = pk.clip(m, np.minimum(-hidden, DM * (m.c[:, 1] - 5.45)))
+    under = np.array([cap_rim(q) for q in np.arctan2(m.c[:, 0], m.c[:, 2] - 0.25)]) + 0.10
+    hidden = {"cap": DM * (m.c[:, 1] - under), "helmet": DM * (m.c[:, 1] - 8.05), "cranial": DM * (m.c[:, 1] - 8.05), "": np.full(len(m.p), -1.0)}[hat]
+    # The neck ends inside the collar.
+    m, _ = pk.clip(m, np.minimum.reduce([-hidden, DM * (m.c[:, 1] - 5.45), DM * (collar(m.c) + 0.14 - 0.22 * smooth(0.9, 0.2, m.c[:, 2]))]))
     face = smooth(0.7, 1.2, m.c[:, 2]) * smooth(6.1, 6.5, m.c[:, 1])
     add("head", m, "skin", (2900, 600, 104), 3.0, keep=0.15 + 0.85 * face)
+    # The mouth of the base mesh is open to the inside. This closes it a few millimetres behind the lips.
+    x = np.linspace(-0.27, 0.27, 9)
+    rows = [[body.at((q, y, 1.515 - 1.9 * q * q - back)) for q in x] for y, back in ((6.53, 0.09), (6.615, 0.035), (6.70, 0.09))]
+    add("mouth", flat(Mesh(pk.grid(rows).p, pk.grid(rows).t).rigid("Head")), "mouth", (32, 16, 0), 1.0, "mouth")
     for t, u in skin.eye:
         e = Mesh(body.v, t, base.v, base.w, base.uv[u]).tidy()
         e, _ = pk.clip(e, DM * (e.c[:, 2] - 1.19))
@@ -584,7 +609,8 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
         add("hair", flat(hm), "hair", (420, 110, 26), 1.2)
     if look.woman:
         b = lathe([(0, -0.26), (0.20, -0.22), (0.33, -0.08), (0.34, 0.06), (0.22, 0.20), (0, 0.25)], 14)
-        b.p = b.p @ pk.turn((1, 0, 0), 74).T + V(0, 7.18, -0.92)
+        # Half sunk into the hair at the back of the head.
+        b.p = b.p @ pk.turn((1, 0, 0), 74).T + V(0, 7.14, 0.25 - skin.reach(math.pi, 7.14) - 0.13)
         add("bun", flat(head(b)), "hair", (120, 36, 10), 1.2)
 
     if hat == "cap":
@@ -621,10 +647,10 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
 
     kit(body, look, cloth, add)
     if outfit == "vest":
-        vest = pk.patch(cloth, vest_shape(c, w), 0.017, 0.006, soft=14)
-        add("vest", halves(vest), "vest", (1100, 260, 62))
+        vest = pk.patch(cloth, vest_shape(c, w), 0.013, 0.006, soft=14)
+        add("vest", halves(vest), "vest", (1100, 260, 62), 1.4)
         for s, n in ((1, "L"), (-1, "R")):
-            add("wand", flat(wand(body, s)), "wand", (150, 60, 18), 0.8)
+            add("wand", flat(wand(body, s)), "wand", (190, 60, 18), 0.8)
     if outfit == "guard":
         armour(body, cloth, add)
     return within_budget(parts)
@@ -647,24 +673,15 @@ def mirror(m: Mesh, side) -> Mesh:
 
 
 def palm(body: pb.Body, side):
-    """Middle of the closed hand, the direction a held stick points in, and that of the knuckles."""
-    b, v, s = body.base, body.v, ".L"
-    k = {i: b.bone(v, f"finger{i}-2{s}") for i in (2, 5)}
-    knuckle = np.mean([b.bone(v, f"finger{i}-1{s}") for i in (2, 3, 4, 5)], 0)
-    # `curl` bends the vertices but not the skeleton's helper cubes, so use bent finger vertices instead.
-    ids = [i for f in (2, 3, 4, 5) for i, q in b.bone_weights[f"finger{f}-3{s}"] if q > 0.5]
-    tip = v[ids].mean(0)
-    wrist = b.bone(v, "wrist" + s)
-    axis = unit(k[2] - k[5])
-    mid = 0.5 * (knuckle + tip)
-    if side < 0:
-        mid, axis, knuckle, wrist = (q * V(-1, 1, 1) for q in (mid, axis, knuckle, wrist))
-    return mid, axis, unit(knuckle - wrist)
+    """Middle of the closed hand, and the direction in which a held stick leaves it on the side of the thumb."""
+    ring = [body.base.grip[k, "L"] for k in (2, 3, 4, 5)]
+    mid, axis = np.mean(ring, 0), unit(ring[0] - ring[3])
+    return (mid, axis) if side > 0 else (mid * V(-1, 1, 1), axis * V(-1, 1, 1))
 
 
 def wand(body: pb.Body, side) -> Mesh:
     """Lit marshalling wand in the closed hand."""
-    mid, axis, _ = palm(body, side)
+    mid, axis = palm(body, side)
     m = lathe([(0, -0.085), (0.014, -0.083), (0.0155, -0.06), (0.0155, 0.055), (0.0205, 0.062), (0.0205, 0.082), (0.0175, 0.086), (0.0175, 0.30), (0.013, 0.318), (0, 0.322)], 14)
     r = pk.unit(np.stack([np.cross(axis, V(0, 0, 1)), axis, np.cross(np.cross(axis, V(0, 0, 1)), axis)], 0)).T
     o = Mesh(m.p @ r.T + mid, m.t, m.p / DM)

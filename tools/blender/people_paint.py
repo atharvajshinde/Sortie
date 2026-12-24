@@ -46,7 +46,7 @@ def camouflage(c):
     q = q + bend
     a, b, d = N1.layers(q + 3.1, 1.05, 3), N2.layers(q + 9.7, 1.35, 3), N3.layers(q + 5.3, 2.3, 3)
     col = np.broadcast_to(CAMO[0], (*a.shape, 3)).astype(np.float32)
-    s = 0.035
+    s = 0.05
     col = mix(col, CAMO[1], smooth(-s, s, a - 0.02))
     col = mix(col, CAMO[2], smooth(-s, s, b - 0.17))
     return mix(col, CAMO[3], smooth(-s, s, d - 0.27))
@@ -96,10 +96,10 @@ def paint(mat: str, t: Texels):
         col, rough, h = cloth(t, camouflage(c))
     elif mat == "cap":
         col, rough, h = cloth(t, camouflage(c * 1.15 + 4), False)
-        col *= (1 - 0.3 * line((c[:, 1] - 8.13) * 0.1, 0.0009, t.m))[:, None]
+        col *= (1 - 0.3 * line((c[:, 1] - 8.06) * 0.1, 0.0009, t.m))[:, None]
     elif mat == "cap olive":
         col, rough, h = cloth(t, rgb(92, 97, 74), False)
-        col *= (1 - 0.3 * line((c[:, 1] - 8.13) * 0.1, 0.0009, t.m))[:, None]
+        col *= (1 - 0.3 * line((c[:, 1] - 8.06) * 0.1, 0.0009, t.m))[:, None]
     elif mat == "helmet":
         col, rough, h = cloth(t, camouflage(c * 1.1 + 11), False)
         col = mix(col, rgb(52, 48, 38), 0.8 * line(np.abs(np.abs(c[:, 0]) - 0.46) * 0.1, 0.0012, t.m))
@@ -117,6 +117,8 @@ def paint(mat: str, t: Texels):
         return (*eye(t), glow)
     elif mat == "hair":
         col, rough, h = hair(t)
+    elif mat == "mouth":
+        col, rough, h = np.broadcast_to(rgb(46, 22, 20), c.shape).copy(), np.full(len(c), 0.6), np.zeros(len(c))
     elif mat == "glove":
         col = np.broadcast_to(rgb(86, 82, 66), c.shape).copy()
         f = pb.forearm(c, t.w)
@@ -180,14 +182,15 @@ def vest(t: Texels):
     a = np.minimum(np.abs(c[:, 1] - 1.25), np.abs(c[:, 1] - 2.75))
     up = np.where(c[:, 1] > 2.75, np.abs(np.abs(c[:, 0]) - 0.92), 9.0)
     d = np.minimum(a, up)
-    band, edge = smooth(0.26, 0.245, d), smooth(0.40, 0.385, d)
+    soft = max(0.008, 7.0 * t.m)
+    band, edge = smooth(0.255 + soft, 0.255 - soft, d), smooth(0.395 + soft, 0.395 - soft, d)
     col = mix(col, rgb(226, 96, 30), edge)
     glass = 1 + 0.05 * N1(t.p, 500.0)
     col = mix(col, rgb(188, 191, 190) * glass[:, None], band)
     zip_ = np.where(c[:, 2] > 0.4, np.abs(c[:, 0]) * 0.1, 1.0)
     col = mix(col, rgb(40, 42, 40), line(zip_, 0.0035, t.m))
     hem = pg.vest_shape(c, t.w)
-    col = mix(col, rgb(48, 52, 46), smooth(0.011, 0.009, hem))
+    col = mix(col, rgb(48, 52, 46), smooth(0.008 + 0.5 * t.m, 0.008 - 0.5 * t.m, hem))
     return col, rough - 0.45 * band, h + 0.0006 * edge
 
 
@@ -204,7 +207,7 @@ def hair(t: Texels):
     return col, np.full(len(c), 0.62) - 0.1 * strand, 0.0007 * strand
 
 
-BROW = np.array([(0.115, 7.455), (0.20, 7.515), (0.30, 7.548), (0.40, 7.545), (0.50, 7.505), (0.585, 7.44)])
+BROW = np.array([(0.125, 7.465), (0.20, 7.495), (0.30, 7.520), (0.40, 7.518), (0.50, 7.482), (0.58, 7.425)])
 
 
 def skin(t: Texels, mat):
@@ -261,7 +264,7 @@ def skin(t: Texels, mat):
         tint = rgb(*look.hair) * 0.55 + base * 0.32
         col = mix(col, tint, 0.62 * look.stubble * np.maximum(jaw, lip) * (1 - lips) * hairs)
     # Hair roots, where a cap leaves the shaved sides visible.
-    root = smooth(-0.004, 0.004, pg.hairline(c, look.woman))
+    root = smooth(-0.009, 0.005, pg.hairline(c, look.woman) + 0.006 * N1(c * V(1.0, 0.25, 1.0), 38.0) + 0.003 * N2(c, 12.0))
     col = mix(col, rgb(*look.hair) * (0.9 + 0.3 * N1(c * V(1, 0.3, 1), 30.0))[:, None], 0.9 * root)
     # Eyebrows: short hairs along an arch.
     seg, best, at = BROW[1:] - BROW[:-1], np.full(len(c), 9.0), np.zeros(len(c))
@@ -269,10 +272,14 @@ def skin(t: Texels, mat):
         s = np.clip(((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d @ d), 0, 1)
         r = np.hypot(x - a[0] - s * d[0], y - a[1] - s * d[1])
         at, best = np.where(r < best, (k + s) / len(seg), at), np.minimum(r, best)
-    wide = np.interp(at, [0, 0.25, 0.7, 1], [0.034, 0.046, 0.034, 0.008]) * (0.78 if look.woman else 1.12)
-    hairs = N1(np.stack([x * 1.0 + y * 0.7, y * 0.35, z * 0], 1), 62.0)
-    brow = smooth(1.25, 0.55, best / wide + 0.35 * hairs) * front
-    col = mix(col, rgb(*look.hair) * (0.75 if look.age < 0.5 else 0.9), (0.88 - 0.2 * look.age) * brow)
+    wide = np.interp(at, [0, 0.12, 0.35, 0.7, 1], [0.020, 0.036, 0.038, 0.027, 0.006]) * (0.74 if look.woman else 1.05)
+    # Hairs lean outwards along the arch. They thin the edge and never break the arch up; what is finer than a
+    # texel is left out.
+    lean = np.stack([(x - 0.9 * y) * 1.0, 0.18 * (y + 0.9 * x), np.where(c[:, 0] > 0, 0.0, 5.0)], 1)
+    hairs = N1(lean, 55.0) * float(smooth(0.0022, 0.0008, t.m))
+    soft = 0.35 + 0.5 * t.m * 10 / 0.03
+    brow = smooth(1.0 + soft, 1.0 - soft, best / wide + 0.22 * hairs) * front
+    col = mix(col, rgb(*look.hair) * (0.75 if look.age < 0.5 else 0.9), (0.80 - 0.2 * look.age + 0.10 * hairs) * brow)
     # Lash line and the fold over it.
     lash = LASHES
     near = np.nonzero((np.abs(x - 0.33) < 0.32) & (np.abs(y - 7.28) < 0.22) & (z > 0.9))[0]

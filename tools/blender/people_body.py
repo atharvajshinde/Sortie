@@ -29,15 +29,15 @@ class Look:
     age: float  # 0 young to 1 old: lines and grey.
     outfit: str
     iris: tuple = (70, 46, 30)
-    curl: tuple = (24, 34, 20)
-    thumb: tuple = (4, 10, 12)
+    curl: tuple = (15, 24, 14)
+    thumb: tuple = (5, 10, 10)
     seed: int = 1
     woman: bool = False
     stubble: float = 0.0
     gear: dict = field(default_factory=dict)
 
 
-GRIP = {"curl": (62, 82, 44), "thumb": (14, 26, 30)}
+GRIP = {"curl": (60, 78, 44), "thumb": (16, 30, 34)}
 
 LOOKS = [
     Look("Marshaller", 1.80, {
@@ -69,7 +69,7 @@ LOOKS = [
         M + "african-male-young": 0.45, M + "caucasian-male-young": 0.55, FIT_M + "maxmuscle-averageweight": 0.6,
         M + "height/male-young-averagemuscle-averageweight-maxheight": 0.25, "head/head-rectangular": 0.5, "chin/chin-width-incr": 0.4,
         "chin/chin-height-incr": 0.2, "nose/nose-scale-vert-incr": 0.2, "eyebrows/eyebrows-trans-down": 0.5, "neck/neck-scale-horiz-incr": 0.4},
-        (138, 94, 68), (20, 16, 14), 0.15, "guard", iris=(58, 38, 24), seed=30, stubble=0.45, curl=(38, 50, 28), thumb=(8, 16, 18)),
+        (138, 94, 68), (20, 16, 14), 0.15, "guard", iris=(58, 38, 24), seed=30, stubble=0.45, curl=(22, 32, 18), thumb=(6, 12, 14)),
 ]
 
 
@@ -144,6 +144,10 @@ def collar(c):
 EASE = {"coverall": (20, 15, 20, 26), "utility": (17, 14, 19, 25), "vest": (17, 14, 19, 25), "rolled": (15, 12, 19, 25), "guard": (15, 14, 19, 25)}
 
 
+def chest_front(c, w):
+    return smooth(2.4, 3.0, c[:, 1]) * smooth(5.2, 4.7, c[:, 1]) * smooth(0.3, 0.7, c[:, 2]) * smooth(0.5, 0.2, arm_part(w))
+
+
 def cloth(body: Body, frames=26) -> Mesh:
     """The clothes as one surface: the body without head, hands and feet, blown up by the air under the cloth and
     then dropped on the body by Blender's cloth solver with more cloth than body, so that it folds by itself."""
@@ -164,12 +168,15 @@ def cloth(body: Body, frames=26) -> Mesh:
     low = smooth(-3.0, -4.6, c[:, 1])
     ease = torso + (sleeve - torso) * arm_part(w) + ((thigh + (shin - thigh) * low) - torso) * leg
     # Cloth hides the forms of the body and hangs straight from the seat and the chest.
-    chest = smooth(2.4, 3.0, c[:, 1]) * smooth(5.2, 4.7, c[:, 1]) * smooth(0.3, 0.7, c[:, 2]) * smooth(0.5, 0.2, arm_part(w))
+    chest = chest_front(c, w)
     flat = pk.relax(pk.relax(p, t, 22), t, 50, 1.0 - chest)
     # The base mesh has rings round the breasts. Even them out, or pockets placed there would be bent.
-    c = pk.relax(c, t, 60, 1.0 - chest)
-    n = pk.normals(flat, t)
-    room = ((p - flat) * n).sum(1)
+    c = pk.relax(c, t, 300, 1.0 - chest)
+    n = unit(pk.relax(pk.normals(flat, t), t, 8))
+    room = pk.relax(((p - flat) * n).sum(1)[:, None], t, 10)[:, 0]
+    # A jacket lies on the shoulder; only below it is there air in the sleeve.
+    top = np.linalg.norm(np.abs(c) * V(1, 0, 0) + c * V(0, 1, 1) - (SHOULDER + V(-0.15, 0.35, 0)), axis=1)
+    ease = ease * (1 - 0.65 * smooth(1.7, 0.7, top))
     start = flat + n * (ease + np.maximum(room, 0))[:, None]
     start = pk.relax(start, t, 3)
 
@@ -185,9 +192,37 @@ def cloth(body: Body, frames=26) -> Mesh:
     faces, (start, c, w, hold) = pk.subdivided(quads, [start, c, w, hold[:, None]])
     settled = drape(faces, start, np.clip(hold[:, 0], 0, 1), body, frames)
     t = np.array([t for f in faces for t in ((f[0], f[1], f[2]), (f[0], f[2], f[3]))])
-    settled = pk.relax(settled, t, 1, amount=0.35)
-    w = np.clip(w, 0, None)
-    return Mesh(settled, t, c, w / w.sum(1, keepdims=True))
+    settled = pk.relax(settled, t, 2, amount=0.35)
+    # The base mesh has dense rings on the chest, which the cloth inherits as knots. Pockets lie there.
+    settled = pk.relax(settled, t, 220, 1.0 - chest_front(c, w))
+    # Folding moved the cloth sideways too. Let places follow the folded shape evenly, or seams and pockets wave.
+    shift = pk.relax(c - settled / body.scale, t, 40)
+    c = settled / body.scale + shift
+    return Mesh(settled, t, c, w)
+
+
+def bending(m: Mesh) -> Mesh:
+    """Weights for cloth. It slides over the joints, so it bends over a much longer stretch than the skin does."""
+    c, t, w = m.c, m.t, np.clip(m.w, 0, None)
+    arm = arm_part(w)
+
+    def give(a, b, share):
+        moved = w[:, JOINT[a]] * share
+        w[:, JOINT[a]] -= moved
+        w[:, JOINT[b]] += moved
+
+    # Trousers hang on the hips: not on the spine, and not from one thigh straight to the other.
+    give("Spine", "Hips", smooth(2.0, 0.9, c[:, 1]))
+    fork = smooth(1.5, 0.1, np.abs(c[:, 0])) * smooth(-3.0, -1.2, c[:, 1])
+    give("ThighL", "Hips", fork)
+    give("ThighR", "Hips", fork)
+    w = pk.relax(w, t, 10)
+    legs = smooth(-4.2, -2.6, c[:, 1]) * smooth(2.8, 1.6, c[:, 1]) * smooth(0.4, 0.1, arm)
+    w = pk.relax(w, t, 90, 1.0 - legs)
+    side = np.abs(c) * V(1, 0, 0) + c * V(0, 1, 1)
+    pit = smooth(1.6, 0.8, np.linalg.norm(side - SHOULDER + V(0.1, 0.7, 0), axis=1))
+    w = np.clip(pk.relax(w, t, 30, 1.0 - pit), 0, None)
+    return Mesh(m.p, t, c, w / w.sum(1, keepdims=True))
 
 
 def drape(faces, start, hold, body: Body, frames):
@@ -218,8 +253,8 @@ def drape(faces, start, hold, body: Body, frames):
     s = mod.settings
     s.quality, s.mass, s.air_damping = 6, 0.30, 3.0
     s.tension_stiffness = s.compression_stiffness = 18.0
-    s.shear_stiffness, s.bending_stiffness = 6.0, 0.35
-    s.shrink_min = -0.075  # More cloth than room: this is what makes the folds.
+    s.shear_stiffness, s.bending_stiffness = 6.0, 0.18
+    s.shrink_min = -0.09  # More cloth than room: this is what makes the folds.
     s.vertex_group_mass, s.pin_stiffness = "hold", 1.0
     mod.collision_settings.distance_min = 0.004
     mod.collision_settings.collision_quality = 2
