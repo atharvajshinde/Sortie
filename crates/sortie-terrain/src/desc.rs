@@ -66,6 +66,8 @@ pub enum SkyPreset {
     Temperate,
     /// Clear, dry mountain air.
     HighDesert,
+    /// Clean, cool air over a northern sea.
+    Nordic,
 }
 
 /// Place used by maps that name none: central Germany.
@@ -129,6 +131,10 @@ pub struct TerrainDesc {
     /// heightfield blends down to it, and the sky pass draws flat ground at
     /// this level out to the horizon.
     pub base_level_m: f64,
+    /// Height of the open sea in metres, for maps on a coast. The ground
+    /// beyond the map is then sea at this level instead of a plain.
+    #[serde(default)]
+    pub sea_level_m: Option<f64>,
     /// Width of the band along the map edge where colours blend into the
     /// distant-plain albedo, in metres.
     pub edge_blend_m: f64,
@@ -253,7 +259,18 @@ impl TerrainDesc {
                 desc.edge_blend_m
             )));
         }
+        if desc.sea_level_m.is_some_and(|m| !m.is_finite()) {
+            return Err(TerrainError::Invalid(format!(
+                "sea_level_m {:?}",
+                desc.sea_level_m
+            )));
+        }
         Ok(desc)
+    }
+
+    /// Level of the ground beyond the map: the sea where there is one.
+    pub fn beyond_level_m(&self) -> f64 {
+        self.sea_level_m.unwrap_or(self.base_level_m)
     }
 
     /// Serialises to pretty RON.

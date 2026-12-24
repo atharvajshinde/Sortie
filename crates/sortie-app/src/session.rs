@@ -63,7 +63,7 @@ use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
 use crate::ramp::Ramp;
-use crate::range::{Range, cover_at};
+use crate::range::{Range, at_sea, cover_at};
 use crate::start_place::StartPlace;
 use crate::steering::Steering;
 use crate::tap_hold::TapHold;
@@ -903,6 +903,16 @@ impl FlightSession {
         self.snap_camera();
     }
 
+    /// Wrecks the player's jet when its wheels meet the sea: to the simulation
+    /// that is only flat ground, and it would roll out on it.
+    fn ditch(&mut self, terrain: &Terrain) {
+        let st = &mut self.world.player_mut().state;
+        let at = st.render_pos_m();
+        if st.gear.weight_on_wheels && at_sea(terrain, at.x, at.z) {
+            st.gear.crashed = true;
+        }
+    }
+
     /// Begins again at this place of the map.
     pub fn reset(&mut self, start: StartPlace, terrain: &Terrain) {
         self.film = (!self.online).then(|| Film::new(start));
@@ -1069,7 +1079,9 @@ impl FlightSession {
                 }
                 ev
             } else {
-                self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S)
+                let ev = self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S);
+                self.ditch(terrain);
+                ev
             };
             if let Some((tick, _)) = shown {
                 // At the same moment as in the flight itself.
@@ -1127,6 +1139,9 @@ impl FlightSession {
         let surface = |p: DVec3| {
             if self.pavements.iter().any(|a| a.covers(p.x, p.z)) {
                 return Surface::Firm;
+            }
+            if at_sea(terrain, p.x, p.z) {
+                return Surface::Water;
             }
             match cover_at(terrain, p.x, p.z) {
                 Some(LandUse::Water) => Surface::Water,
@@ -2168,6 +2183,7 @@ fn climate(terrain: &Terrain) -> Climate {
     let (surface_humidity, cloud_base_m) = match terrain.desc.sky {
         SkyPreset::HighDesert => (0.32, 4_790.0),
         SkyPreset::Temperate => (0.72, 3_500.0),
+        SkyPreset::Nordic => (0.76, 3_000.0),
     };
     Climate {
         surface_humidity,
@@ -2265,6 +2281,7 @@ pub fn sky_palette(terrain: &Terrain, haze: f32) -> SkyPalette {
     let mut palette = match terrain.desc.sky {
         SkyPreset::Temperate => SkyPalette::temperate(),
         SkyPreset::HighDesert => SkyPalette::sierra(),
+        SkyPreset::Nordic => SkyPalette::nordic(),
     };
     palette.haze_density_per_m *= haze;
     palette
@@ -2468,6 +2485,31 @@ mod tests {
         assert!(field.runway_space(p.x, p.z).1 < along - 5.0, "went through");
         assert!(told && heard > 0.9, "told {told}, heard {heard}");
         assert!(own.is_alive() && own.damage.airframe_hp < 0.99);
+    }
+
+    #[test]
+    fn wheels_do_not_roll_on_the_sea() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/nordland")).expect("nordland");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            StartPlace::Runway,
+            CameraMode::Cockpit,
+        );
+        let hold = s.inputs;
+        ride(&mut s, &terrain, 1.0, hold);
+        assert!(s.world.player().is_alive(), "on the runway");
+        // The same jet, as gently, on open water.
+        let st = &mut s.world.player_mut().state;
+        let above_m = -st.pos_ned_m.z - terrain.desc.airfields[0].elevation_m;
+        st.pos_ned_m = DVec3::new(-60_000.0, -60_000.0, -above_m);
+        ride(&mut s, &terrain, 1.0, hold);
+        assert!(!s.world.player().is_alive(), "on the sea");
     }
 
     #[test]

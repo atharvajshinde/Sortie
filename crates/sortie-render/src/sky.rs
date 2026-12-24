@@ -51,6 +51,12 @@ impl SkyPalette {
     pub fn sierra() -> Self {
         Self::new(Srgb8::new(136, 130, 116), 2.2e-5, 2_000.0)
     }
+
+    /// Norwegian coast in clean Arctic air: about 95 km visibility at sea
+    /// level. ESTIMATED: the haze and how fast it thins out with height.
+    pub fn nordic() -> Self {
+        Self::new(Srgb8::new(40, 62, 74), 2.7e-5, 1_500.0)
+    }
 }
 
 /// Where the sky is viewed from.
