@@ -806,6 +806,7 @@ impl<T: Transport> Client<T> {
                 START_FUEL_FRACTION,
                 0.78,
             );
+            world.leave_wreck(PLAYER_ID);
             let player = world.player_mut();
             player.damage = DamageState::default();
             player.destroyed_age_s = 0.0;
@@ -869,18 +870,15 @@ impl<T: Transport> Client<T> {
         }
         let mut s = start;
         let wreck = !world.player().is_alive();
-        let dead = ControlInputs {
-            throttle: 0.0,
-            ..ControlInputs::default()
-        };
         for p in self.past.iter_mut().filter(|p| p.tick >= tick) {
             p.state = Some(s);
-            if wreck && s.gear.crashed {
-                continue;
-            }
-            let inputs = if wreck { dead } else { p.command.inputs() };
             let time_s = f64::from(p.tick) * SIM_DT_S;
-            world.fly_alone(&mut s, &inputs, time_s, &ground, SIM_DT_S);
+            if wreck {
+                let spec = &world.player().airframe.spec;
+                world.step_wreck(spec, &mut s, time_s, &ground, SIM_DT_S);
+            } else {
+                world.fly_alone(&mut s, &p.command.inputs(), time_s, &ground, SIM_DT_S);
+            }
             world.wear(&mut s, &world.player().damage, SIM_DT_S);
             s.vel_ned_mps += p.kick;
         }
@@ -915,11 +913,16 @@ impl<T: Transport> Client<T> {
             Some(*id) != own && t.newest().is_some_and(|n| f64::from(n) + 480.0 > view)
         });
         let known: Vec<u16> = self.roster.iter().map(|e| e.aircraft).collect();
-        world.aircraft.retain(|a| {
-            a.id == PLAYER_ID
-                || u16::try_from(a.id - REMOTE_BASE)
+        let there = |a: u32| {
+            a == PLAYER_ID
+                || u16::try_from(a - REMOTE_BASE)
                     .is_ok_and(|id| self.tracks.contains_key(&id) && known.contains(&id))
-        });
+        };
+        let gone: Vec<u32> = world.aircraft.iter().map(|a| a.id).collect();
+        for id in gone.into_iter().filter(|id| !there(*id)) {
+            world.leave_wreck(id);
+        }
+        world.aircraft.retain(|a| there(a.id));
         let mut ids: Vec<u16> = self.tracks.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {

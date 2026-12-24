@@ -1,6 +1,8 @@
 //! Prints how every jet flies and what a tick of the world costs, to compare
 //! two versions: `cargo run --release -p sortie-sim --example figures`.
 
+#![allow(clippy::print_stdout)] // The table is its whole purpose.
+
 use std::path::Path;
 use std::time::Instant;
 

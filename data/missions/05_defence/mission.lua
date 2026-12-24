@@ -45,6 +45,10 @@ function step(ctx)
         return finish("won", "Missile defence complete",
             string.format("%d missiles beaten, %d flares left.", escaped, p.flares))
     end
+    -- A missile that lost its way without following the jet counts for nobody.
+    if ctx.groups[1] and ctx.enemies_alive > 0 and ctx.enemy_missiles == 0 then
+        return finish("won", "Missile defence complete", "The enemies have no missiles left.")
+    end
     if ctx.groups[1] and ctx.enemies_alive == 0 then
         return finish("won", "Both bandits down", "You shot them down instead. That works too.")
     end

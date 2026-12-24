@@ -824,31 +824,6 @@ mod tests {
         assert!(grass_free_s < 0.6 * hard_free_s);
     }
 
-    #[test]
-    fn a_jet_on_its_back_has_crashed() {
-        let spec = load_f16c();
-        let mut st = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.3);
-        step_aircraft(
-            &spec,
-            &mut st,
-            &ControlInputs::default(),
-            DVec3::ZERO,
-            &|_, _| 0.0,
-            SIM_DT_S,
-        );
-        assert!(!st.gear.crashed);
-        st.att = quat_from_euler_ned(0.0, 0.0, 2.6);
-        step_aircraft(
-            &spec,
-            &mut st,
-            &ControlInputs::default(),
-            DVec3::ZERO,
-            &|_, _| 0.0,
-            SIM_DT_S,
-        );
-        assert!(st.gear.crashed);
-    }
-
     /// Seconds until the pilot's view is all dark, holding `nz_g`.
     fn dark_after_s(nz_g: f64) -> f64 {
         let spec = load_f16c();

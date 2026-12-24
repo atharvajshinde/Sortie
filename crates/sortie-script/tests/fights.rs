@@ -395,7 +395,10 @@ fn survive(id: &str, wins: usize) {
                 // Nothing in the air: fly on, a fair target.
                 let s = &f.world.player().state;
                 let mut to = s.pos_ned_m + s.vel_ned_mps * 20.0;
-                to.z = -3_000.0;
+                // Some peaks are higher than that.
+                let highest = (0..=8).map(|k| s.pos_ned_m + s.vel_ned_mps * f64::from(k) * 3.0);
+                let highest = highest.map(|p| ground(p.y, -p.x)).fold(0.0, f64::max);
+                to.z = -(highest + 1_200.0).max(3_000.0);
                 inputs = point_at(f, to, 230.0);
             }
             let only_flares = PlayerCombatCommands {

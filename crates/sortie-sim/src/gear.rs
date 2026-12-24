@@ -1,5 +1,5 @@
 //! Tricycle landing gear: oleo spring-damper struts, nosewheel steering,
-//! differential brakes, tyres that bend before they slip, and ground contact.
+//! differential brakes, tyres that bend before they slip, and legs that fold.
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
@@ -76,8 +76,8 @@ pub struct GearSpec {
     /// The same at walking speed; `max_steer_rad` if left out.
     #[serde(default)]
     pub taxi_steer_rad: Option<f64>,
-    /// Minimum fuselage belly height below CG in metres (for crash / belly contact).
-    pub belly_clearance_m: f64,
+    /// How fast a wheel may meet the ground before its leg folds, m/s.
+    pub leg_breaks_mps: f64,
 }
 
 impl GearSpec {
@@ -158,6 +158,13 @@ impl Pavement {
     }
 }
 
+/// A leg folds past this share of its stroke if the wheel still moves this share
+/// of the speed it can bear at first touch (estimated).
+const DEEP_STROKE: f64 = 0.55;
+const LEFT_DEEP: f64 = 0.7;
+/// How far out a folded leg still shows, of its whole travel (by eye).
+const FOLDED: f64 = 0.12;
+
 /// Live landing-gear state (deployment, compression per strut, weight-on-wheels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GearState {
@@ -175,7 +182,11 @@ pub struct GearState {
     pub soft_ground: bool,
     /// True if any wheel is carrying ground load.
     pub weight_on_wheels: bool,
-    /// True if fuselage impacted terrain (gear up or excessive sink rate).
+    /// Over water, which carries no wheels; set by the world before each step.
+    pub over_water: bool,
+    /// Legs that have folded `[nose, main_l, main_r]`.
+    pub broken: [bool; 3],
+    /// True once it hit something so hard that nobody aboard lives.
     pub crashed: bool,
 }
 
@@ -189,8 +200,19 @@ impl GearState {
             prev_compression_m: [0.0; 3],
             tyre_bend_m: [[0.0; 2]; 3],
             soft_ground: false,
+            over_water: false,
+            broken: [false; 3],
             weight_on_wheels: false,
             crashed: false,
+        }
+    }
+
+    /// How far out one leg is, for the picture.
+    pub fn leg_out(&self, leg: usize) -> f64 {
+        if self.broken[leg] {
+            self.deploy.min(FOLDED)
+        } else {
+            self.deploy
         }
     }
 
@@ -212,7 +234,7 @@ pub struct GearOutput {
     pub moment_body_nm: DVec3,
 }
 
-/// Evaluates landing gear extension, strut contacts, tire friction and belly impact.
+/// Evaluates landing gear extension, strut contacts, tire friction and legs that fold.
 #[allow(clippy::too_many_arguments)]
 pub fn step_gear<F>(
     spec: &GearSpec,
@@ -244,6 +266,10 @@ where
     let mut total_force_ned = DVec3::ZERO;
     let mut total_moment_body = DVec3::ZERO;
     let mut any_wow = false;
+    let height = |ned: DVec3| {
+        let at = frames::ned_to_render_pos(ned);
+        ground_height_m(at.x, at.z)
+    };
 
     let struts = [
         (&spec.nose, 0usize, 0.0),
@@ -254,14 +280,17 @@ where
     let att_inv = att.conjugate();
     let omega_ned = att * omega_body_rad_s;
 
-    if state.deploy > 0.85 {
+    if state.deploy > 0.85 && !state.over_water {
         for (strut, idx, brake) in struts {
+            if state.broken[idx] {
+                state.compression_m[idx] = 0.0;
+                continue;
+            }
             let r_body = DVec3::from_array(strut.contact_body_m);
             let r_ned = att * r_body;
             let wheel_ned = pos_ned_m + r_ned;
             // Query terrain elevation at render (x=east, z=-north)
-            let wheel_render = frames::ned_to_render_pos(wheel_ned);
-            let ground_y = ground_height_m(wheel_render.x, wheel_render.z);
+            let ground_y = height(wheel_ned);
             let wheel_alt = -wheel_ned.z;
             let comp = (ground_y - wheel_alt).max(0.0);
 
@@ -278,6 +307,22 @@ where
             // Vertical wheel velocity (+ downwards into ground).
             let wheel_vel_ned = vel_ned_mps + omega_ned.cross(r_ned);
             let v_down = wheel_vel_ned.z;
+            // Rising ground meets the wheel sooner than level ground.
+            let over_m = 2.0;
+            let level = wheel_vel_ned.with_z(0.0);
+            // It folds deep in its stroke, when it has taken about half of the push.
+            let left_mps = spec.leg_breaks_mps * LEFT_DEEP;
+            let deep = comp > DEEP_STROKE * strut.max_stroke_m;
+            let fast = deep && (comp - prev) / dt_s.max(1e-5) > left_mps;
+            let rise = level.try_normalize().filter(|_| fast).map_or(0.0, |d| {
+                let step = d * over_m;
+                (height(wheel_ned + step) - height(wheel_ned - step)) / (2.0 * over_m)
+            });
+            if fast && v_down + rise * level.length() > left_mps {
+                state.broken[idx] = true;
+                state.compression_m[idx] = 0.0;
+                continue;
+            }
             let damp = if v_down > 0.0 {
                 strut.damp_compress_ns_per_m
             } else {
@@ -370,21 +415,6 @@ where
     }
 
     state.weight_on_wheels = any_wow;
-
-    // Check fuselage belly ground contact / crash.
-    let cg_render = frames::ned_to_render_pos(pos_ned_m);
-    let ground_y = ground_height_m(cg_render.x, cg_render.z);
-    let agl = (-pos_ned_m.z) - ground_y;
-    if agl < spec.belly_clearance_m {
-        if state.deploy < 0.85 || vel_ned_mps.z > 8.5 {
-            state.crashed = true;
-        }
-        // Soft belly-stop reaction so crashed airframes rest on terrain instead of falling to -inf.
-        let pen = (spec.belly_clearance_m - agl).max(0.0);
-        let f_up = (pen * 800_000.0 + vel_ned_mps.z.max(0.0) * 120_000.0).max(0.0);
-        let drag = -DVec3::new(vel_ned_mps.x, vel_ned_mps.y, 0.0) * 15_000.0;
-        total_force_ned += DVec3::new(drag.x, drag.y, -f_up);
-    }
 
     GearOutput {
         force_body_n: att_inv * total_force_ned,

@@ -44,6 +44,7 @@ use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
+use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_sim::systems::Power;
 use sortie_sim::wind::Wind;
@@ -55,7 +56,7 @@ use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::cockpit::{Cockpit, Eye, Role};
 use crate::drawn::Blend;
-use crate::effects_sim::{CombatEffects, Surface};
+use crate::effects_sim::{CombatEffects, Surface, burnt};
 use crate::film::{Film, Projector, Tick};
 use crate::flexing::Flexing;
 use crate::input::apply_flight_axes;
@@ -78,11 +79,15 @@ pub use panel::DueTask;
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
 const NEW_JET_M: f64 = 200.0;
+/// Slower contacts are sliding, not a bump, m/s.
+const BUMP_MPS: f64 = 2.5;
 
 /// Live playable F-16C flight and combat session.
 pub struct FlightSession {
     /// Hard ground of the map's airfields.
     pavements: Vec<Pavement>,
+    /// Its trees and water.
+    cover: Arc<dyn GroundCover>,
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
     /// Player stick/throttle/gear/airbrake control inputs.
@@ -240,6 +245,7 @@ impl FlightSession {
         let airfield = terrain.desc.airfields.first();
         let mut session = Self {
             pavements: sortie_net::host::pavements(terrain),
+            cover: sortie_net::host::cover(terrain),
             parked: airfield.map_or(Vec::new(), |af| parked_jets(af).to_vec()),
             parked_detail_m: 110.0,
             parked_range_m: 4_000.0,
@@ -323,6 +329,7 @@ impl FlightSession {
     /// Hangs the chosen loadout on the player's jet, full.
     fn equip(&mut self) {
         self.world.set_airfields(self.pavements.clone());
+        self.world.set_cover(Some(Arc::clone(&self.cover)));
         self.world.clouds.clone_from(&self.clouds);
         if self.online {
             self.equip_online();
@@ -873,12 +880,18 @@ impl FlightSession {
             || self.ran_into().is_some()
     }
 
+    /// Whether the player's jet slides along on its skin.
+    fn scrapes(&self) -> bool {
+        let me = self.world.player().id;
+        (self.frame_events.impacts.iter()).any(|(id, hit)| *id == me && hit.rubbed_j_per_kg > 0.0)
+    }
+
     /// Speed at which the player's jet ran into something this frame, m/s,
     /// if it was more than a scratch.
     fn ran_into(&self) -> Option<f64> {
         let me = self.world.player().id;
         (self.frame_events.impacts.iter())
-            .filter(|(id, hit)| *id == me && hit.hurts())
+            .filter(|(id, hit)| *id == me && hit.hurts() && hit.speed_mps > BUMP_MPS)
             .map(|(_, hit)| hit.speed_mps)
             .max_by(f64::total_cmp)
     }
@@ -1326,7 +1339,8 @@ impl FlightSession {
     /// The jets on the apron, on their wheels, near enough to matter.
     /// The livery of an aircraft of this flight.
     fn livery_of(&self, ac: &CombatAircraft) -> &str {
-        if ac.is_player {
+        // Its wreck stays behind when the player gets a new jet.
+        if ac.id == self.world.player().id {
             return &self.squad.player;
         }
         let named = self.mission.as_ref().and_then(|m| m.livery_of(ac.id));
@@ -1546,13 +1560,14 @@ impl FlightSession {
             self.camera.strike(self.boom * felt);
         }
         self.camera.tremble(&mut pose, dt_s);
-        let rolls = p_state.gear.weight_on_wheels && !p_state.gear.crashed && player.is_alive();
+        let scrapes = self.scrapes();
+        let rolls = (p_state.gear.weight_on_wheels || scrapes) && player.is_alive();
         let over_ground = p_state.vel_ned_mps.truncate().length() as f32;
         self.shaking = self.tremor.step(
             self.time_s,
             &Forces {
                 rolling_mps: rolls.then_some(over_ground),
-                soft_ground: p_state.gear.soft_ground,
+                soft_ground: p_state.gear.soft_ground || scrapes,
                 touchdown_mps: touchdown_mps.max(self.ran_into().unwrap_or(0.0)) as f32,
                 afterburner: p_state.engine.afterburner as f32,
                 rush: self.rush,
@@ -1947,11 +1962,9 @@ impl FlightSession {
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
         let collect_aircraft = |cam_pos: DVec3, include_player: bool| -> Vec<AircraftInstance> {
             let mut list = Vec::with_capacity(self.world.aircraft.len());
-            for ac in &self.world.aircraft {
+            let flying = self.world.aircraft.iter().filter(|a| a.is_alive());
+            for ac in flying.chain(self.world.shown_wrecks()) {
                 if ac.is_player && !include_player {
-                    continue;
-                }
-                if ac.damage.destroyed && ac.destroyed_age_s > 6.0 {
                     continue;
                 }
                 let drawn = if ac.is_player {
@@ -1976,7 +1989,9 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
-                anim.lights_off = ac.is_player && !lit;
+                anim.lights_off = !ac.is_manned() || (ac.is_player && !lit);
+                anim.ejected = ac.state.ejection.is_some();
+                anim.burnt = burnt(ac);
                 anim.flex = self.flex_of(ac.id, Flexing::shape);
                 let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
                 (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);

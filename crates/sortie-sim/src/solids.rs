@@ -3,11 +3,15 @@
 //!
 //! Jet and obstacles are boxes. A tick's movement is swept, so a fast jet
 //! cannot jump over a thin wall. A contact is an impulse at the point of
-//! touch, so a jet that catches a wingtip turns about it. Everything here
+//! touch, so a jet that catches a wingtip turns about it. The same boxes meet
+//! the ground, trees, water and other jets. Everything here
 //! follows from the aircraft's state alone: a client that flies a tick again
 //! gets what the server got.
 
+mod ground;
 mod hull_table;
+
+use std::sync::Arc;
 
 use glam::{DMat3, DQuat, DVec2, DVec3};
 use sortie_core::airfield::{PARKED_STANDS, stand_m};
@@ -19,6 +23,8 @@ use crate::frames;
 use crate::gear::Pavement;
 use crate::gun::HitPart;
 
+pub use ground::{GroundCover, SUNK_M, TreeTrunk};
+
 /// How far a parked jet's struts are pressed in.
 const SQUAT_M: f64 = 0.06;
 /// Nothing on a base is higher than this above the ground.
@@ -29,6 +35,10 @@ const BOUNCE: f64 = 0.05;
 const RUB: f64 = 0.4;
 /// Room left between two things that touched, metres.
 const GAP_M: f64 = 0.001;
+/// Sliding that uses up this much energy wears the jet out, J for each of its
+/// kilograms (estimated): all of it from 155 m/s. A landing on the belly at
+/// 70 m/s costs a fifth.
+const WORN_OUT_J_PER_KG: f64 = 12_000.0;
 /// How fast two overlapping things are pushed apart, metres per tick.
 const PUSH_M: f64 = 0.02;
 /// Contacts looked at in one tick.
@@ -55,6 +65,15 @@ pub struct HullBox {
     pub half_m: [f64; 3],
 }
 
+/// A point that stands out from the jet, in body axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullPoint {
+    /// What is hurt when it touches something.
+    pub part: HitPart,
+    /// Where it is, metres.
+    pub at_m: [f64; 3],
+}
+
 /// The outside of a kind of jet as boxes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hull {
@@ -64,6 +83,8 @@ pub struct Hull {
     pub tail_from_m: f64,
     /// Its boxes.
     pub boxes: &'static [HullBox],
+    /// What touches flat ground first, whichever way the jet lies.
+    pub points: &'static [HullPoint],
 }
 
 impl Hull {
@@ -71,6 +92,17 @@ impl Hull {
     pub fn of(spec: &AircraftSpec) -> &'static Self {
         let known = hull_table::HULLS.iter().find(|h| h.id == spec.id);
         known.unwrap_or(&hull_table::HULLS[0])
+    }
+
+    /// What is hurt when one of its boxes is touched at `arm` from the centre
+    /// of gravity, NED metres.
+    fn part_at(&self, touched: HitPart, arm: DVec3, state: &AircraftState) -> HitPart {
+        let wing = matches!(touched, HitPart::WingLeft | HitPart::WingRight);
+        if wing && (state.att.conjugate() * arm).x < self.tail_from_m {
+            HitPart::Stabilator
+        } else {
+            touched
+        }
     }
 
     /// Distance from the centre of gravity to its farthest corner, metres.
@@ -205,6 +237,8 @@ fn sweep(moving: &WorldBox, way: DVec3, still: &WorldBox) -> Option<Meeting> {
 pub struct Impact {
     /// Speed at which the jet ran into the thing, m/s.
     pub speed_mps: f64,
+    /// Energy lost to sliding, J for each kilogram of the jet.
+    pub rubbed_j_per_kg: f64,
     /// Part of the jet that hit it.
     pub part: HitPart,
     /// Where, NED metres.
@@ -217,6 +251,11 @@ impl Impact {
         ((self.speed_mps - SCRATCH_MPS).max(0.0) / breaks_mps).powi(2)
     }
 
+    /// Part of a whole jet that the sliding wore away.
+    fn worn(&self) -> f64 {
+        self.rubbed_j_per_kg / WORN_OUT_J_PER_KG
+    }
+
     /// Whether it did more than scratch the paint.
     pub fn hurts(&self) -> bool {
         self.speed_mps > SCRATCH_MPS
@@ -226,7 +265,7 @@ impl Impact {
     /// the server does.
     fn bend(&self, state: &mut AircraftState) {
         let less = |health: &mut f64, by: f64| *health = (*health - by).max(0.0);
-        let sheared = self.share(SHEAR_MPS);
+        let sheared = self.share(SHEAR_MPS) + self.worn();
         match self.part {
             HitPart::WingLeft => less(&mut state.health.wing_l, sheared),
             HitPart::WingRight => less(&mut state.health.wing_r, sheared),
@@ -235,16 +274,23 @@ impl Impact {
                 state.health.hurt_tail(on_jet.y, sheared);
             }
             HitPart::Fin => less(&mut state.health.fin, sheared),
-            HitPart::Engine => less(&mut state.engine.health, self.share(CRUSH_MPS)),
+            HitPart::Engine => {
+                less(
+                    &mut state.engine.health,
+                    self.share(CRUSH_MPS) + self.worn(),
+                );
+            }
             HitPart::Fuselage | HitPart::Cockpit => {}
         }
-        state.gear.crashed |= self.speed_mps > WRECK_MPS;
+        if self.speed_mps > WRECK_MPS {
+            state.gear.crashed = true;
+        }
     }
 
     /// What it does to the airframe as a whole, which only the machine that
     /// decides about damage works out.
     pub fn harm(&self, damage: &mut DamageState) {
-        if damage.destroyed || !self.hurts() {
+        if damage.destroyed {
             return;
         }
         let body = matches!(
@@ -252,14 +298,14 @@ impl Impact {
             HitPart::Fuselage | HitPart::Cockpit | HitPart::Engine
         );
         let share = self.share(CRUSH_MPS);
-        let by = if body { share } else { 0.4 * share };
+        let by = if body { share } else { 0.4 * share } + self.worn();
         damage.airframe_hp = (damage.airframe_hp - by).max(0.0);
         // Fuel is in the wings and the body (estimated).
         if by > 0.06 {
             damage.fuel_leak_kg_s += 4.0 * by;
         }
         damage.flcs_degraded |= !body && self.share(SHEAR_MPS) > 0.35;
-        damage.hits_taken += 1;
+        damage.hits_taken += u32::from(self.hurts());
     }
 }
 
@@ -284,6 +330,8 @@ pub struct Solids {
     parked: Vec<(DVec2, f64)>,
     /// A circle round everything: north and east of its middle, and radius.
     around: (DVec2, f64),
+    /// Trees and water of the map; without it there are none.
+    pub cover: Option<Arc<dyn GroundCover>>,
 }
 
 impl Solids {
@@ -322,6 +370,7 @@ impl Solids {
             boxes,
             parked,
             around: (middle, radius),
+            cover: None,
         }
     }
 
@@ -354,9 +403,52 @@ impl Solids {
         out
     }
 
+    /// Whether the jet flies or lies over water.
+    pub fn over_water(&self, at_ned_m: DVec3) -> bool {
+        ground::over_water(self.cover.as_deref(), at_ned_m)
+    }
+
     /// Stops a jet that ran into something in the last tick, which it began
-    /// at `from_ned_m`, and bends what hit it. `None` if it touched nothing.
+    /// at `from_ned_m`: buildings, trees, the ground or water. It bends what
+    /// hit, and returns the hardest touch, or `None` if there was none.
     pub fn stop<F>(
+        &self,
+        spec: &AircraftSpec,
+        state: &mut AircraftState,
+        from_ned_m: DVec3,
+        ground_m: &F,
+    ) -> Option<Impact>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let at = state.pos_ned_m;
+        let above_m = -at.z - ground_m(at.y, -at.x);
+        let hull = Hull::of(spec);
+        // Nothing stands this high, and steep ground is still far below.
+        if above_m > HIGHEST_M.max(3.0 * hull.reach_m()) {
+            return None;
+        }
+        let mut hardest = self.stop_at_things(spec, state, from_ned_m, ground_m);
+        if let Some(cover) = self.cover.as_deref() {
+            let felled = ground::fell_trees(cover, spec, state, from_ned_m, ground_m);
+            hardest = felled.map_or(hardest, |f| ground::harder(hardest, f));
+        }
+        let under = if self.over_water(state.pos_ned_m) {
+            ground::wade(spec, state, ground_m)
+        } else {
+            ground::scrape(spec, state, ground_m)
+        };
+        if let Some(u) = under {
+            u.bend(state);
+            hardest = ground::harder(hardest, u);
+        }
+        if state.gear.crashed {
+            state.gear.broken = [true; 3];
+        }
+        hardest
+    }
+
+    fn stop_at_things<F>(
         &self,
         spec: &AircraftSpec,
         state: &mut AircraftState,
@@ -369,7 +461,7 @@ impl Solids {
         let hull = Hull::of(spec);
         let reach = hull.reach_m() + from_ned_m.distance(state.pos_ned_m);
         let away = self.around.0.distance(from_ned_m.truncate());
-        if self.boxes.is_empty() || state.agl_m > HIGHEST_M || away > self.around.1 + reach {
+        if self.boxes.is_empty() || away > self.around.1 + reach {
             return None;
         }
         let near = self.near(spec, from_ned_m, reach, ground_m);
@@ -400,20 +492,15 @@ impl Solids {
             }
             let Some((m, part)) = found else { break };
             let arm = m.point - (from_ned_m + way * m.at);
-            let speed_mps = bounce(spec, state, arm, m.normal);
+            let (speed_mps, rubbed_j) = bounce(spec, state, arm, m.normal, RUB);
             // Takes back the way into the obstacle and leaves the way along it.
             let into = (-way.dot(m.normal)).max(0.0) * (1.0 - m.at);
             state.pos_ned_m += m.normal * (into + m.depth_m.min(PUSH_M) + GAP_M);
             if hardest.is_none_or(|h| speed_mps > h.speed_mps) {
-                let on_jet = state.att.conjugate() * arm;
-                let wing = matches!(part.part, HitPart::WingLeft | HitPart::WingRight);
                 hardest = Some(Impact {
                     speed_mps,
-                    part: if wing && on_jet.x < hull.tail_from_m {
-                        HitPart::Stabilator
-                    } else {
-                        part.part
-                    },
+                    rubbed_j_per_kg: rubbed_j / state.total_mass_kg(spec),
+                    part: hull.part_at(part.part, arm, state),
                     pos_ned_m: m.point,
                 });
             }
@@ -435,35 +522,113 @@ fn hull_at(hull: &'static Hull, pos: DVec3, att: DQuat) -> impl Iterator<Item = 
     })
 }
 
+/// Speed of the point at `arm` from the centre of gravity, NED m/s.
+fn speed_at(state: &AircraftState, arm: DVec3) -> DVec3 {
+    state.vel_ned_mps + (state.att * state.omega_body_rad_s).cross(arm)
+}
+
+/// Turning that an impulse of 1 N s along `dir` at `arm` makes, body rad/s.
+fn turn(spec: &AircraftSpec, state: &AircraftState, arm: DVec3, dir: DVec3) -> DVec3 {
+    let scale = state.total_mass_kg(spec) / spec.mass.inertia_ref_mass_kg;
+    (state.att.conjugate() * arm.cross(dir)) / (DVec3::from(spec.mass.inertia_kg_m2) * scale)
+}
+
+/// Change of the speed of that point along `dir` for the same impulse.
+fn give(spec: &AircraftSpec, state: &AircraftState, arm: DVec3, dir: DVec3) -> f64 {
+    let spin = state.att * turn(spec, state, arm, dir);
+    1.0 / state.total_mass_kg(spec) + spin.cross(arm).dot(dir)
+}
+
+/// Pushes the jet at `arm` along `dir`, N s.
+fn push(spec: &AircraftSpec, state: &mut AircraftState, arm: DVec3, dir: DVec3, impulse: f64) {
+    state.vel_ned_mps += dir * (impulse / state.total_mass_kg(spec));
+    state.omega_body_rad_s += turn(spec, state, arm, dir) * impulse;
+}
+
 /// Changes the jet's movement by the push of a contact at `arm` from its
-/// centre of gravity. Returns how fast it ran in, m/s.
-fn bounce(spec: &AircraftSpec, state: &mut AircraftState, arm: DVec3, normal: DVec3) -> f64 {
-    let mass = state.total_mass_kg(spec);
-    let inertia = DVec3::from(spec.mass.inertia_kg_m2) * (mass / spec.mass.inertia_ref_mass_kg);
-    let (att, back) = (state.att, state.att.conjugate());
-    // Turning that an impulse of 1 N s along `dir` makes, body rad/s.
-    let turn = |dir: DVec3| (back * arm.cross(dir)) / inertia;
-    // Change of the speed of the point along `dir` for the same impulse.
-    let give = |dir: DVec3| 1.0 / mass + (att * turn(dir)).cross(arm).dot(dir);
-    let speed = |s: &AircraftState| s.vel_ned_mps + (s.att * s.omega_body_rad_s).cross(arm);
-    let into = -speed(state).dot(normal);
+/// centre of gravity. Returns how fast it ran in, m/s, and the energy that
+/// went into rubbing, J.
+fn bounce(
+    spec: &AircraftSpec,
+    state: &mut AircraftState,
+    arm: DVec3,
+    normal: DVec3,
+    rub: f64,
+) -> (f64, f64) {
+    let into = -speed_at(state, arm).dot(normal);
     if into <= 0.0 {
-        return 0.0;
+        return (0.0, 0.0);
     }
-    let push = |state: &mut AircraftState, dir: DVec3, impulse: f64| {
-        state.vel_ned_mps += dir * (impulse / mass);
-        state.omega_body_rad_s += turn(dir) * impulse;
-    };
-    let hard = (1.0 + BOUNCE) * into / give(normal);
-    push(state, normal, hard);
-    let v = speed(state);
+    let hard = (1.0 + BOUNCE) * into / give(spec, state, arm, normal);
+    push(spec, state, arm, normal, hard);
+    let v = speed_at(state, arm);
     let along = v - normal * v.dot(normal);
     let slip = along.length();
-    if slip > 1e-6 {
-        let dir = -along / slip;
-        push(state, dir, (RUB * hard).min(slip / give(dir)));
+    if slip <= 1e-6 {
+        return (into, 0.0);
     }
-    into
+    let dir = -along / slip;
+    let brake = (rub * hard).min(slip / give(spec, state, arm, dir));
+    push(spec, state, arm, dir, brake);
+    (into, brake * slip)
+}
+
+/// Parts two jets that ran into each other in the last tick, which each began
+/// at the place given with it, and bends both. The first impact is what the
+/// first jet took.
+pub fn collide(
+    a: (&AircraftSpec, &mut AircraftState, DVec3),
+    b: (&AircraftSpec, &mut AircraftState, DVec3),
+) -> Option<(Impact, Impact)> {
+    let ((spec_a, a, from_a), (spec_b, b, from_b)) = (a, b);
+    let (hull_a, hull_b) = (Hull::of(spec_a), Hull::of(spec_b));
+    let way = (a.pos_ned_m - from_a) - (b.pos_ned_m - from_b);
+    let reach = hull_a.reach_m() + hull_b.reach_m() + way.length();
+    if from_a.distance_squared(from_b) > reach * reach {
+        return None;
+    }
+    let still: Vec<WorldBox> = hull_at(hull_b, from_b, b.att).collect();
+    let mut found: Option<(Meeting, &HullBox, &HullBox)> = None;
+    for (part_a, moving) in hull_a.boxes.iter().zip(hull_at(hull_a, from_a, a.att)) {
+        let far = moving.half.length() + way.length();
+        for (part_b, s) in hull_b.boxes.iter().zip(&still) {
+            if moving.centre.distance(s.centre) > far + s.half.length() {
+                continue;
+            }
+            let Some(m) = sweep(&moving, way, s) else {
+                continue;
+            };
+            if found.as_ref().is_none_or(|(f, _, _)| m.at < f.at) {
+                found = Some((m, part_a, part_b));
+            }
+        }
+    }
+    let (m, part_a, part_b) = found?;
+    let arm_a = m.point - (from_a + way * m.at);
+    let arm_b = m.point - from_b;
+    let into = -(speed_at(a, arm_a) - speed_at(b, arm_b)).dot(m.normal);
+    if into > 0.0 {
+        let gives = give(spec_a, a, arm_a, m.normal) + give(spec_b, b, arm_b, m.normal);
+        let impulse = (1.0 + BOUNCE) * into / gives;
+        push(spec_a, a, arm_a, m.normal, impulse);
+        push(spec_b, b, arm_b, -m.normal, impulse);
+    }
+    let apart = m.normal * (0.5 * m.depth_m.min(PUSH_M) + GAP_M);
+    a.pos_ned_m += apart;
+    b.pos_ned_m -= apart;
+    let impact = |part| Impact {
+        speed_mps: into.max(0.0),
+        rubbed_j_per_kg: 0.0,
+        part,
+        pos_ned_m: m.point,
+    };
+    let hits = (
+        impact(hull_a.part_at(part_a.part, arm_a, a)),
+        impact(hull_b.part_at(part_b.part, arm_b, b)),
+    );
+    hits.0.bend(a);
+    hits.1.bend(b);
+    Some(hits)
 }
 
 #[cfg(test)]

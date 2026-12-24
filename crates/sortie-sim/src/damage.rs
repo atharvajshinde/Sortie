@@ -232,20 +232,30 @@ pub fn step_damage(
     evaluate_destruction(state, damage)
 }
 
+/// Whether nothing holds the jet, or the pilot, together any more.
+pub fn is_lost(state: &AircraftState, damage: &DamageState) -> bool {
+    let wing_sheared = state.health.wing_l < 0.12 || state.health.wing_r < 0.12;
+    let tail_sheared = state.health.tail() < 0.10;
+    damage.airframe_hp <= 0.0 || wing_sheared || tail_sheared || state.gear.crashed
+}
+
 fn evaluate_destruction(
     state: &mut AircraftState,
     damage: &mut DamageState,
 ) -> Option<ExplosionEvent> {
-    let wing_sheared = state.health.wing_l < 0.12 || state.health.wing_r < 0.12;
-    let tail_sheared = state.health.tail() < 0.10;
-    if !damage.destroyed
-        && (damage.airframe_hp <= 0.0 || wing_sheared || tail_sheared || state.gear.crashed)
-    {
+    if !damage.destroyed && is_lost(state, damage) {
         damage.destroyed = true;
         damage.smoking = true;
         damage.on_fire = true;
         state.engine.health = 0.0;
         state.engine.running = false;
+        // Nobody and nothing steers it any more.
+        state.health.hydraulics = 0.0;
+    }
+    if damage.destroyed && state.gear.over_water && state.agl_m < 3.0 {
+        // Water puts the fire out, and nothing explodes.
+        damage.exploded = true;
+        (damage.on_fire, damage.smoking) = (false, false);
     }
     if damage.destroyed && !damage.exploded {
         damage.exploded = true;

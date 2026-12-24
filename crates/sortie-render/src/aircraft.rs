@@ -181,6 +181,10 @@ pub struct AircraftAnim {
     pub head_pitch_rad: f32,
     /// Bending of wings, tailplanes and fins.
     pub flex: AirframeFlex,
+    /// The pilot has left, and the canopy went first.
+    pub ejected: bool,
+    /// How black a fire has made it, `0..=1`.
+    pub burnt: f32,
 }
 
 impl AircraftAnim {
@@ -497,6 +501,7 @@ impl AircraftGpu {
         Paint {
             images: &self.images,
             livery: livery.and_then(|i| self.liveries.get(i)),
+            light: 1.0 - 0.88 * inst.anim.burnt.clamp(0.0, 1.0),
         }
     }
 
@@ -527,6 +532,8 @@ struct Paint<'a> {
     images: &'a [Texture2d],
     /// Replaces the material's own colour picture and roughness.
     livery: Option<&'a LiveryGpu>,
+    /// Share of its colour that soot leaves.
+    light: f32,
 }
 
 pub(crate) fn upload_model_images(
@@ -892,6 +899,7 @@ fn animated_external_matrix(prim: &GpuPrimitive, anim: &AircraftAnim) -> Option<
         }
         "airbrake_L" => dr = Quat::from_rotation_y(anim.airbrake_l_rad),
         "airbrake_R" => dr = Quat::from_rotation_y(-anim.airbrake_r_rad),
+        "canopy" if anim.ejected => return None,
         "canopy" => dr = Quat::from_rotation_x(-anim.canopy_open * 0.68),
         "tailhook" => dr = Quat::from_rotation_x(anim.tailhook_deploy * 0.55),
         "nozzle" | "nozzle_L" | "nozzle_R" => {
@@ -1705,6 +1713,7 @@ fn draw_store(
         Paint {
             images: &stores.images,
             livery: None,
+            light: 1.0,
         },
     )
 }
@@ -1718,7 +1727,11 @@ fn draw_with_material(
     (vao, index_count): (&VertexArray, usize),
     model: Mat4,
     mat: Option<&MaterialData>,
-    Paint { images, livery }: Paint<'_>,
+    Paint {
+        images,
+        livery,
+        light,
+    }: Paint<'_>,
 ) -> Result<(), GlError> {
     let normal_mat = Mat3::from_mat4(model).inverse().transpose();
     let double_sided = mat.is_none_or(|m| m.double_sided);
@@ -1728,7 +1741,8 @@ fn draw_with_material(
         CullMode::Back
     });
 
-    let base_color = mat.map_or([1.0; 4], |m| m.base_color_factor);
+    let [r, g, b, a] = mat.map_or([1.0; 4], |m| m.base_color_factor);
+    let base_color = [r * light, g * light, b * light, a];
     let base_tex = mat
         .and_then(|m| m.base_color_tex)
         .and_then(|i| images.get(i));

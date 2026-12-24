@@ -1549,3 +1549,23 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-733: Computer pilots move the gunsight along with 88 to 95% of a target's turn.** The old law made them pull a little too
   little in turns; with the new one they hit a hard-turning jet five times as often as a straight one. The share was tuned
   until turning was a defence again.
+- **D-734: What touches the ground is the hull itself.** `tools/aero/hulls.py` now also writes the 15 to 20 points of each model that
+  stand out farthest. They meet the ground one by one with push and friction, up to twelve in a tick. The belly spring and the
+  wingtip check are gone. The boxes stay for buildings, trees, water and other jets: their corners stick out of the real shape by up to
+  0.5 m, and scraped the runway in normal landings.
+- **D-735: A leg folds deep in its stroke.** Land jets are designed for 3 m/s at landing weight (MIL-A-8862). Here a leg
+  bears 5.5 m/s, and 7.5 m/s on the F/A-18C, which is built for decks. Each leg is judged by itself. What they bear beyond the design
+  figure is an estimate.
+- **D-736: Sliding wears a jet away.** 12 kJ for each kilogram destroys it, so a belly landing at 70 m/s costs about a quarter to a half.
+  A jet that slides on its canopy kills its pilot. Water brakes harder, lets the bow ride up while it is fast, and
+  floods the engine; a jet put down gently floats for some seconds and then sinks. All of it is estimated.
+- **D-737: Wrecks stay for the flight, six at most.** They slide and tumble with the same physics until they lie still, burn for 150 s and then
+  smoulder. In water nothing burns. The oldest goes first. Nothing breaks off. Server and client keep them by themselves; the
+  protocol only carries which legs are folded and whether a jet is empty.
+- **D-738: Computer pilots turn away from a jet they are about to hit, and level off in time.** Jets now collide in the air. They look
+  1.6 s ahead and keep 28 m. They also count the height that a dive costs, and roll upright before they pull.
+- **D-739: The seat follows the published table of the ACES II** (height by pitch, bank, speed and sink rate). `needed_height_m` is within 10%
+  of seven of its rows, and 600 knots is the fastest. The F/A-18C and F-35A have Martin-Baker seats; that they need the same is an estimate.
+- **D-740: Network protocol 11 and film format 3.** The flight itself changed and there is one more switch, so older films no longer play.
+- **D-741: A missile defence flight also ends when the enemies have no missiles left.** One of them can lose its way without ever
+  following the player, and then the mission never ended. Scripts can read `ctx.enemy_missiles`.

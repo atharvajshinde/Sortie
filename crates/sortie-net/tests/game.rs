@@ -54,6 +54,7 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
         pavements: Vec::new(),
+        cover: None,
         clouds: Default::default(),
     }
 }

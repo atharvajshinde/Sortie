@@ -189,6 +189,8 @@ fn packets_and_messages_come_back_unchanged() {
             destroyed: false,
             on_ground: false,
             stores_gone: 0b10101,
+            broken: [false, true, false],
+            empty: false,
         }],
         missiles: vec![
             MissileRecord {
@@ -312,6 +314,7 @@ fn a_game_survives_damaged_packets() {
         arena: (0.0, 0.0),
         bytes_per_s: 40_000.0,
         pavements: Vec::new(),
+        cover: None,
         clouds: Default::default(),
     };
     let end = |i| net.endpoint(at(i), LinkProfile::LAN);

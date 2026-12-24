@@ -443,7 +443,7 @@ impl Rig {
                 bones[usize::from(b)] = *m;
             }
         }
-        if let Some(h) = self.head {
+        if let Some(h) = self.head.filter(|_| !anim.ejected) {
             let turn = Quat::from_rotation_y(-anim.head_yaw_rad.clamp(-HEAD_YAW_RAD, HEAD_YAW_RAD))
                 * Quat::from_rotation_x(
                     -anim
@@ -519,6 +519,7 @@ fn aim_z(m: Mat4, to: Vec3) -> Mat4 {
 fn hidden(motion: Motion, a: &AircraftAnim) -> bool {
     match motion {
         Motion::Missile(n) => a.missiles_fired >= n,
+        Motion::Canopy => a.ejected,
         Motion::Swing(leg)
         | Motion::Oleo { leg, .. }
         | Motion::Wheel { leg, .. }

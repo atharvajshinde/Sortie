@@ -394,7 +394,7 @@ impl MissionRuntime {
         )?;
         pt.set("on_ground", p.state.gear.weight_on_wheels)?;
         pt.set("crashed", p.state.gear.crashed)?;
-        pt.set("destroyed", p.damage.destroyed)?;
+        pt.set("destroyed", !p.is_manned())?;
         let (heading, pitch, roll) = p.state.euler_rad();
         pt.set("heading_deg", heading.to_degrees().rem_euclid(360.0))?;
         pt.set("pitch_deg", pitch.to_degrees())?;
@@ -449,6 +449,15 @@ impl MissionRuntime {
                 }
             }
         }
+        // What the enemies can still hurt with: on their rails and in the air.
+        let foes = || world.aircraft.iter().filter(|a| !a.friendly);
+        let carried: u32 = foes()
+            .filter(|a| a.is_alive())
+            .map(|a| u32::from(a.aim9_count) + u32::from(a.aim120_count))
+            .sum();
+        let flying = (world.missiles.iter())
+            .filter(|m| m.track != MissileTrack::Lost && foes().any(|a| a.id == m.shooter_id));
+        ctx.set("enemy_missiles", carried as usize + flying.count())?;
         ctx.set("enemies_alive", enemies_alive)?;
         ctx.set("enemies_total", enemies_total)?;
         ctx.set("bandit_dist_m", nearest_enemy_m)?;
