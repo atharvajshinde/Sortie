@@ -60,7 +60,7 @@ pub struct EnemySpawn {
     pub heading_deg: f64,
     /// Initial airspeed in m/s.
     pub speed_mps: f64,
-    /// Flare count carried by this aircraft.
+    /// Flares carried by this aircraft, and as many bundles of chaff.
     pub flares: u16,
     /// AIM-9 count carried by this aircraft.
     pub aim9_count: u8,

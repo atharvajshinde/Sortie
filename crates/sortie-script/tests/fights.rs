@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 use sortie_script::desc::MissionEntry;
 use sortie_script::{MissionOutcome, MissionRuntime, PlayerStart, discover_missions};
 use sortie_sim::SIM_DT_S;
@@ -135,7 +135,9 @@ fn fight(
             d(a.state.pos_ned_m).total_cmp(&d(b.state.pos_ned_m))
         });
     let threat = f.world.missiles.iter().find(|m| {
-        m.track == MissileTrack::Aircraft(PLAYER_ID) && (m.pos_ned_m - at).length() < 4_500.0
+        m.track == MissileTrack::Aircraft(PLAYER_ID)
+            && !m.is_heard_by(PLAYER_ID)
+            && (m.pos_ned_m - at).length() < 4_500.0
     });
     let lock = enemy.map(|e| e.id);
     let sit = AiSituation {
@@ -193,12 +195,28 @@ fn point_at(f: &Flight, aim: DVec3, mps: f64) -> ControlInputs {
     }
 }
 
+/// A ground attack under way.
+#[derive(Default)]
+struct Passes {
+    /// On the way out for the next one.
+    away: bool,
+    flown: u32,
+}
+
+impl Passes {
+    fn over(&mut self) {
+        self.flown += u32::from(!self.away);
+        self.away = true;
+    }
+}
+
 /// Attacks the ground targets: shallow dives with bombs, then the gun, with a
-/// climb away to `out` after every pass.
+/// climb away after every pass. Each pass comes from another side, or one that
+/// failed would be flown again just the same.
 fn strike(
     f: &mut Flight,
     ground: Ground<'_>,
-    away: &mut bool,
+    passes: &mut Passes,
 ) -> (ControlInputs, PlayerCombatCommands) {
     let s = f.world.player().state;
     let live = f.world.ground_targets.iter().filter(|t| !t.destroyed());
@@ -217,10 +235,10 @@ fn strike(
         master_arm: true,
         ..PlayerCombatCommands::default()
     };
-    if *away {
+    if passes.away {
         // Out and up, then round again.
         if dist > 5_500.0 {
-            *away = false;
+            passes.away = false;
         }
         if s.agl_m < 900.0 {
             // Out of the dive first, straight ahead.
@@ -229,13 +247,14 @@ fn strike(
             return (point_at(f, up, 260.0), cmds);
         }
         let out = ((s.pos_ned_m - target) * flat).normalize_or(DVec3::X);
+        let out = DQuat::from_rotation_z(0.6 * f64::from(passes.flown % 3)) * out;
         let mut p = s.pos_ned_m + out * 4_000.0;
         p.z = target.z - 1_500.0;
         return (point_at(f, p, 240.0), cmds);
     }
     let floor_m = if f.bombs > 0 { 300.0 } else { 150.0 };
     if s.agl_m < floor_m || (dist < 550.0 && f.bombs == 0) {
-        *away = true;
+        passes.over();
     }
     let wind = |p: DVec3| f.world.known_wind(p, &ground);
     if f.bombs > 0 {
@@ -253,9 +272,9 @@ fn strike(
             if short.length() < 9.0 && f.world.bombs.is_empty() {
                 cmds.drop_bomb = Some(RACK);
                 f.bombs -= 1;
-                *away = true;
+                passes.over();
             } else if s.agl_m < 520.0 {
-                *away = true;
+                passes.over();
             }
         }
         return (point_at(f, aim, 220.0), cmds);
@@ -355,14 +374,24 @@ fn heat_seekers() {
     dogfight("04_missiles", 420.0, true, TRIES);
 }
 
-/// Evades with flares and turns, and never shoots back.
 #[test]
 fn missile_defence() {
-    let id = "05_defence";
-    tries(id, TRIES, |gusts| {
+    survive("05_defence", TRIES);
+}
+
+#[test]
+fn radar_missile_defence() {
+    survive("17_radar_defence", 3);
+}
+
+/// Evades with flares, chaff and turns, and never shoots back.
+fn survive(id: &str, wins: usize) {
+    tries(id, wins, |gusts| {
         play(id, 420.0, gusts, |f, ground| {
             let (mut inputs, cmds) = fight(f, ground, None, false);
-            if !cmds.deploy_flare && f.world.missiles.is_empty() {
+            let heard = f.world.heard_missile(PLAYER_ID).is_some();
+            let seen = f.world.missiles.iter().any(|m| m.radar.is_none());
+            if !cmds.deploy_flare && !heard && !seen {
                 // Nothing in the air: fly on, a fair target.
                 let s = &f.world.player().state;
                 let mut to = s.pos_ned_m + s.vel_ned_mps * 20.0;
@@ -381,7 +410,7 @@ fn missile_defence() {
 /// A ground attack; the AI pilot first deals with any fighters.
 fn attack(id: &str, limit_s: f64) {
     tries(id, 1, |gusts| {
-        let mut away = false;
+        let mut passes = Passes::default();
         play(id, limit_s, gusts, |f, ground| {
             let fighters = f.world.aircraft.iter().any(|a| !a.friendly && a.is_alive());
             if fighters {
@@ -393,7 +422,7 @@ fn attack(id: &str, limit_s: f64) {
                 let to = frames::render_to_ned_pos(at);
                 return (point_at(f, to, 240.0), PlayerCombatCommands::default());
             }
-            strike(f, ground, &mut away)
+            strike(f, ground, &mut passes)
         })
     });
 }
