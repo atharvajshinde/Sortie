@@ -1398,3 +1398,24 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
 - **D-593: The F-22A and F-35A have the same four added liveries as the older jets.** The small parts of D-591 take their colour
   from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
   surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
+
+## The airbase from a few metres (2026-12-24)
+
+- **D-670: The airbase has a simple shape for afar and a detailed one for close by.** The two change over by complementary dither, so
+  neither shows through the other. Close detail is seen to 60 m on Potato, 100 m on Medium and 200 m on High; at 90 m and
+  140 m the lower two tiers were over their limits of 5,000 and 60,000 triangles.
+- **D-671: Both shapes are cut into cells, and cells out of view are not drawn.** That frees about 9,000 triangles in the F-16C's
+  cockpit view on the stand, which had 50 left.
+- **D-672: Nothing civilian is left.** Cars and the car park became a fenced park for military vehicles in olive, tan and grey.
+  Vehicles are types, not copies of a maker's model, and carry no maker's name. Sizes are estimates.
+- **D-673: Gear stands in the lanes between the stands and touches no jet.** Parked jets are of the player's own type, so a ladder
+  or cover fitted to one jet would be wrong on the next.
+- **D-674: Stores on trailers are marked inert with a blue band.** The markings of the squadron are invented.
+- **D-675: Lamps of the base light the ground and the base in the shader** (`base_lights.frag`): four flood lights and six posts at
+  fixed places, at night only. A test compares the flood lights and the open shelter with the model. Strengths are set by eye. Jets and crew are not lit by them.
+- **D-676: Contact shadows and paint are blended quads in at most two draws**, pulled 0.8 % towards the eye against flicker.
+- **D-677: Things that let the sun through cast a lighter shadow.** Sun shadows are the outlines of footprints, and a full one under
+  a ladder looked like a slab. The share is an estimate for each kind.
+- **D-678: Runway edge lamps are sunk where a link joins the runway**, so nothing stands within the path of the wings.
+- **D-679: The footprint of the open hangar and the open shelter is the whole building.** Their doorways therefore count as solid, though
+  they look open.
