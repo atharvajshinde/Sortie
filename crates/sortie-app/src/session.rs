@@ -2861,4 +2861,81 @@ mod tests {
         assert_eq!(s.stores.used(StoreKind::Mk82), 2);
         assert_eq!(format!("{:?}", end(&again)), format!("{:?}", end(&s)));
     }
+    /// A crash demo of free flight, until the dark is over or time is up.
+    /// Returns the seconds in the cockpit, in the dark and with sound in it.
+    fn end_of(demo: CrashDemo, on: bool) -> (FlightSession, [f64; 3]) {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("sierra terrain");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            StartPlace::Air,
+            CameraMode::Chase,
+        );
+        s.setup_crash_demo(demo, &terrain);
+        s.ending.on = on;
+        let (mut scene, mut dark, mut loud) = (0.0, 0.0, 0.0);
+        let dt = 1.0 / 60.0 + 1e-9;
+        for _ in 0..900 {
+            let hold = s.inputs;
+            ride(&mut s, &terrain, dt, hold);
+            if s.ending.is_falling() {
+                scene += dt;
+                assert_eq!(s.camera.mode, CameraMode::Cockpit);
+            }
+            if s.ending.is_dark() {
+                dark += dt;
+                loud += if s.audio_frame(false).silent { 0.0 } else { dt };
+            }
+            if s.ending.is_over() {
+                break;
+            }
+        }
+        (s, [scene, dark, loud])
+    }
+
+    #[test]
+    fn a_hopeless_dive_ends_in_the_cockpit_and_then_in_the_dark() {
+        let (mut s, [scene, dark, loud]) = end_of(CrashDemo::Dive, true);
+        assert!(!s.world.player().is_alive());
+        assert!((1.0..5.0).contains(&scene), "{scene:.1} s of scene");
+        assert!(
+            (2.9..3.2).contains(&dark) && loud == 0.0,
+            "{dark:.1} s dark"
+        );
+        s.take_new_jet();
+        assert_eq!(s.camera.mode, CameraMode::Chase, "the view is not back");
+        assert!(!s.ending.is_running());
+
+        let (s, [scene, dark, _]) = end_of(CrashDemo::Dive, false);
+        assert!(!s.world.player().is_alive());
+        assert_eq!((scene, dark), (0.0, 0.0), "it was turned off");
+        assert_eq!(s.camera.mode, CameraMode::Chase);
+    }
+
+    #[test]
+    fn leaving_the_jet_ends_in_the_dark_with_the_scene_on_or_off() {
+        for on in [true, false] {
+            let (s, [scene, dark, loud]) = end_of(CrashDemo::Eject, on);
+            assert_eq!(scene, 0.0);
+            assert!(
+                (2.9..3.2).contains(&dark) && loud == 0.0,
+                "{dark:.1} s dark"
+            );
+            let me = s.world.player();
+            assert!(me.is_alive() && !me.is_manned(), "the jet flies on");
+        }
+    }
+
+    #[test]
+    fn a_landing_without_wheels_shows_no_scene() {
+        let (s, [scene, dark, _]) = end_of(CrashDemo::Belly, true);
+        assert!(s.world.player().is_alive());
+        assert_eq!((scene, dark), (0.0, 0.0));
+        assert_eq!(s.camera.mode, CameraMode::Chase);
+    }
 }
