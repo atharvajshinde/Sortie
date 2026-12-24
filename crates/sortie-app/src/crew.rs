@@ -163,7 +163,7 @@ impl Crew {
     }
 
     /// The other way round: `(ahead, right)`.
-    fn from_stand(&self, p: Vec2) -> Vec2 {
+    fn seen_from_stand(&self, p: Vec2) -> Vec2 {
         let h = self.spot.heading_rad as f32;
         let d = p - self.on_stand(0.0, 0.0);
         Vec2::new(d.dot(forward(h)), d.dot(Vec2::new(h.cos(), h.sin())))
@@ -312,7 +312,7 @@ impl Crew {
 
     /// A way round the jets on the stands: between them if need be.
     fn way(&self, from: Vec2, to: Vec2) -> Vec<Vec2> {
-        let (a, b) = (self.from_stand(from), self.from_stand(to));
+        let (a, b) = (self.seen_from_stand(from), self.seen_from_stand(to));
         let row = |ahead: f32| -> i32 { i32::from(ahead > 11.0) - i32::from(ahead < -13.0) };
         let same_side = a.y.signum() == b.y.signum();
         if row(a.x) == row(b.x) && (row(a.x) != 0 || same_side) {
@@ -400,7 +400,7 @@ impl Crew {
             && self.chocks == [Chocks::Hand; 2]
             && HANDLERS
                 .iter()
-                .all(|k| self.from_stand(self.people[*k].walker.at).y.abs() > out)
+                .all(|k| self.seen_from_stand(self.people[*k].walker.at).y.abs() > out)
     }
 
     fn work(&mut self, who: usize, jet: &Jet<'_>) {

@@ -181,13 +181,13 @@ fn departure(end: RunwayEnd, turn: Act) {
     every_jet(|id| {
         let mut t = Trip::new(id, |f, s| taxi_route(f, s, end), false);
         t.wait(8.0);
-        assert_eq!(t.crew.state(), CrewState::ChocksIn);
+        assert_eq!(t.crew.state(), ChocksIn);
         assert_eq!(t.crew.chocks, [Chocks::Wheel; 2]);
         t.chocks = false;
         t.wait(14.0);
-        assert_eq!(t.crew.state(), CrewState::ClearToTaxi, "{id}");
+        assert_eq!(t.crew.state(), ClearToTaxi, "{id}");
         assert_eq!(t.crew.chocks, [Chocks::Hand; 2]);
-        t.drive_until(90.0, |t| t.crew.state() == CrewState::Away);
+        t.drive_until(90.0, |t| t.crew.state() == Away);
         t.wait(45.0);
         let acts = t.acts();
         let find = |a: Act| acts.iter().position(|b| *b == a);
