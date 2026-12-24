@@ -125,8 +125,8 @@ footer p{margin:0}
   .sky .full img{object-position:50% 50%}
   /* Two rows of three. */
   .sheet{--m:calc((100vw - 2*var(--gut))/43)}
-  .jets{flex-wrap:wrap}
-  .jets label{flex:0 0 calc(14*var(--m))}
+  .jets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 4px}
+  .jets label{width:auto}
   .jets b{border-bottom:1px solid var(--ink)}
   .jets label:nth-of-type(n+4) b{border-bottom:0}
   .block dl{display:grid;grid-template-columns:1fr 1fr;padding:0}
