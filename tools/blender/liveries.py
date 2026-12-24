@@ -65,6 +65,7 @@ class Jet:
     fin_w = 0.62  # half-width around `fin_x` that counts as vertical fin
     skins = ("fus", "wing", "fin")  # surface names whose greys `old_grey` knows
     small = ()  # surfaces of small parts, whose greys are too close to the skin's to tell apart
+    stained = False  # whether skin is also looked for under heat stain and shade
     swatch_z = None  # small parts take their colour from one swatch each, at this height on the axis
 
     def at(self, p):
@@ -242,6 +243,7 @@ class Stealth(Twin):
 
 class F22(Stealth):
     name = "f22a"
+    stained = True  # access panels on the back, tail booms, the sting between the nozzles
     cg = np.array([0.0, 2.05, -1.53])
     nozzles, radome_z = [(0.665, 1.85, -7.45)], 8.05
     nose, tail, half = 11.0, -7.94, 6.78
@@ -637,6 +639,7 @@ class Canvas:
         order = np.argsort(chart, kind="stable")
         ends = np.searchsorted(chart[order], np.arange(chart.max() + 2))
         skins, what = len(jet.skins), np.zeros(chart.max() + 1, int)
+        stain = self.stain() if jet.stained else None
         for i in range(chart.max() + 1):
             e = np.median(near[order[ends[i] : ends[i + 1]]], 0)
             what[i] = e[:skins].argmin()
@@ -653,6 +656,8 @@ class Canvas:
                 what[i] = names.index("fus")
             elif what[i] < skins and jet.is_nozzle(tx.p[own].mean(0)):
                 what[i] = skins + e[skins:].argmin()
+            if what[i] >= skins and stain is not None and is_shaded(stain[own]):
+                what[i] = names.index("fus")
         kind = what[chart]
         hardware = moving("missile", "nozzle_petal", "nozzle_flap", "tailhook", "gear_nose", "gear_main")
         self.skin = (kind < skins) & ~hardware
@@ -665,6 +670,15 @@ class Canvas:
         self.zones.edge = np.maximum(0.7 * self.px, 0.004)
         log(f"{self.skin.mean():.0%} of the texels are painted skin")
         return np.stack(plain)[np.minimum(kind, skins - 1), np.arange(len(kind))]
+
+    def stain(self):
+        """Today's picture over body paint with the heat stain on it, as logarithms."""
+        t = self.as_surface("fus")
+        col, rough, *_ = fp.base_colours(t, t.names)
+        self.jet.old_grey(t, col, rough, self.n4)
+        hot, metal = self.jet.hot(t, self.n4)
+        col = mix(col, lin(metal), np.asarray(hot, np.float32))
+        return np.log((self.today[self.mask] + 0.004) / (col + 0.004))
 
     def spread(self, value, hole):
         """Fills the texels in `hole` from around them, on the atlas."""
@@ -760,6 +774,13 @@ def texels(names, mat, p, n):
     t = fp.Texels()
     t._cache, t.names, t.mat, t.p, t.n = {}, names, mat, p, n
     return t
+
+
+def is_shaded(stain):
+    """Whether a chart is body paint that only lies in shade. Shade darkens
+    red, green and blue alike. Hardware has a hue of its own, or is darker."""
+    hue = np.median(stain - stain.mean(1, keepdims=True), 0)
+    return np.abs(hue).max() < 0.01 and np.exp(np.median(stain)) > 0.57
 
 
 def as_classes(canvas):
