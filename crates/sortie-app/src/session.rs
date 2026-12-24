@@ -1012,6 +1012,7 @@ impl FlightSession {
             && !self.camera.free_look_on()
             && !self.pointer_free()
             && self.demo_pilot.is_none()
+            && !self.ramp.drives()
             && own.is_alive()
             && !own.state.gear.crashed;
         let nose = own.state.att * DVec3::X;

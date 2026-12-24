@@ -323,6 +323,11 @@ impl Ramp {
         self.trip = Some(Circuit::new(self.end));
     }
 
+    /// The demo's driver has the controls, and the mouse has not.
+    pub fn drives(&self) -> bool {
+        self.demo_s.is_some()
+    }
+
     /// The controls of the demo's driver, who waits for the crew.
     pub fn demo_inputs(
         &mut self,
