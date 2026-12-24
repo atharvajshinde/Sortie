@@ -295,7 +295,7 @@ impl Stance {
                 }
             }
             Self::Kneeling => {
-                m.root = v(0.0, -0.459, 0.0);
+                m.root = v(0.0, -0.457, 0.0);
                 m.turn(Joint::Hips, 6.0, 0.0, 0.0);
                 m.turn(Joint::Spine, 9.0, 0.0, 0.0);
                 m.turn(Joint::Chest, 9.0, 0.0, 0.0);
