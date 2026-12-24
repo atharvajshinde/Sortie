@@ -34,6 +34,8 @@ pub struct PeopleViewsArgs {
     pub stance: Stance,
     pub looks_only: bool,
     pub poses_only: bool,
+    /// Every motion as a row of moments, instead of the other sheets.
+    pub motions: bool,
 }
 
 /// `cockpit-views` options.
@@ -348,6 +350,7 @@ where
                 stance: Stance::Relaxed,
                 looks_only: false,
                 poses_only: false,
+                motions: false,
             };
             let mut it = extra.into_iter();
             while let Some(a) = it.next() {
@@ -370,6 +373,7 @@ where
                         out.stance = stance.ok_or_else(|| format!("unknown stance `{v}`"))?;
                     }
                     "--looks-only" => out.looks_only = true,
+                    "--motions" => out.motions = true,
                     "--poses-only" => out.poses_only = true,
                     _ => return Err(format!("unknown argument `{a}`")),
                 }

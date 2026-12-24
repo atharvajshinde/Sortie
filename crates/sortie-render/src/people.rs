@@ -29,6 +29,8 @@ use crate::scene::Scene;
 use crate::shaders;
 use crate::texcomp::compress_srgba_mips;
 
+pub mod motion;
+
 /// Who somebody is and what they wear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]

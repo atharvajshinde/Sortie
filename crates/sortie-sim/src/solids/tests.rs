@@ -1,7 +1,7 @@
 use super::*;
 use crate::SIM_DT_S;
 use crate::aircraft::{ControlInputs, test_jets};
-use crate::airfield::{RunwayEnd, parking_spot, taxi_route};
+use crate::airfield::{Exit, RunwayEnd, TaxiRoute, arrival_route, parking_spot, taxi_route};
 use crate::combat::{CombatWorld, PlayerCombatCommands};
 use crate::flight_test::land_north;
 use crate::taxi_driver::drive;
@@ -93,32 +93,62 @@ fn every_jet_has_a_hull_of_its_own_as_wide_as_its_wings() {
     }
 }
 
+/// Drives a jet along a route beside the base and checks that it touches
+/// nothing and stops at the end.
+fn taxi(jet: &AircraftSpec, f: Pavement, route: &TaxiRoute, name: &str) {
+    let start = route.points[0];
+    let [x, z] = start.ground_m;
+    let st = AircraftState::on_runway(jet, x, z, 0.0, start.heading_rad, 0.9);
+    let mut w = CombatWorld::new(jet.clone(), st, 5);
+    w.set_airfields(vec![f]);
+    let mut seconds = 0.0;
+    loop {
+        let inputs = drive(jet, &w.player().state, route);
+        let hits = tick(&mut w, &inputs);
+        assert!(hits.is_empty(), "{} {name}: {hits:?}", jet.id);
+        seconds += SIM_DT_S;
+        let p = w.player().state.pos_ned_m;
+        let place = route.nearest(p.y, -p.x).expect("place");
+        assert!(place.right_m.abs() < 4.0, "{} {name}: {place:?}", jet.id);
+        let still = w.player().state.vel_ned_mps.length() < 0.05;
+        if inputs.brake_l >= 1.0 && still && seconds > 30.0 {
+            break;
+        }
+        assert!(seconds < 420.0, "{} {name}: {place:?}", jet.id);
+    }
+    let end = route.points[route.points.len() - 1];
+    let st = w.player().state;
+    let gap = DVec2::new(st.pos_ned_m.y, -st.pos_ned_m.x).distance(DVec2::from(end.ground_m));
+    let turned = (st.euler_rad().0 - end.heading_rad).cos().clamp(-1.0, 1.0);
+    let turned = turned.acos().to_degrees();
+    assert!(
+        gap < 4.5 && turned < 12.0,
+        "{} {name}: {gap:.1} m, {turned:.0} deg",
+        jet.id
+    );
+}
+
 #[test]
 fn both_ways_to_the_runway_are_free_for_every_jet() {
     let f = field();
     for jet in test_jets() {
+        let spot = parking_spot(&f, jet.aero.wingspan_m).expect("spot");
         for end in [RunwayEnd::Near, RunwayEnd::Far] {
-            let spot = parking_spot(&f, jet.aero.wingspan_m).expect("spot");
-            let route = taxi_route(&f, &spot, end);
-            let [x, z] = spot.ground_m;
-            let st = AircraftState::on_runway(&jet, x, z, 0.0, spot.heading_rad, 0.9);
-            let mut w = CombatWorld::new(jet.clone(), st, 5);
-            w.set_airfields(vec![f]);
-            let mut seconds = 0.0;
-            loop {
-                let inputs = drive(&jet, &w.player().state, &route);
-                let hits = tick(&mut w, &inputs);
-                assert!(hits.is_empty(), "{} {end:?}: {hits:?}", jet.id);
-                seconds += SIM_DT_S;
-                if inputs.brake_l >= 1.0
-                    && w.player().state.vel_ned_mps.length() < 0.05
-                    && seconds > 30.0
-                {
-                    break;
-                }
-                assert!(seconds < 300.0, "{} {end:?}", jet.id);
+            taxi(&jet, f, &taxi_route(&f, &spot, end), &format!("to {end:?}"));
+        }
+    }
+}
+
+#[test]
+fn every_way_back_to_the_stand_is_free_for_every_jet() {
+    let f = field();
+    for jet in test_jets() {
+        let spot = parking_spot(&f, jet.aero.wingspan_m).expect("spot");
+        for run in [RunwayEnd::Near, RunwayEnd::Far] {
+            for exit in [Exit::Middle, Exit::Last] {
+                let route = arrival_route(&f, &spot, run, exit);
+                taxi(&jet, f, &route, &format!("back, {run:?} {exit:?}"));
             }
-            assert!(f.on_runway(w.player().state.pos_ned_m.y, -w.player().state.pos_ned_m.x));
         }
     }
 }

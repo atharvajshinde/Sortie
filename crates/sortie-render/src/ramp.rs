@@ -1,31 +1,31 @@
-//! What a frame shows of taxiing: the line to follow, the ground crew with
-//! its chocks, and the light of the player's own jet.
+//! What a frame shows of taxiing: the line to follow, what the ground crew
+//! handles, and the light of the player's own jet. The people themselves are
+//! in [`crate::scene::Scene::people`].
 
 use glam::DVec3;
-use sortie_core::ramp::CrewState;
 
 use crate::lamp::OwnLight;
 
-/// A place on the ground and a direction.
+/// Things that people move about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropKind {
+    /// A pair of chocks before and behind a wheel, joined by a rope.
+    Chocks,
+    /// The same pair hanging by its rope from a hand.
+    ChocksInHand,
+    /// A steel toolbox hanging by its handle from a hand.
+    Toolbox,
+}
+
+/// One of them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stand {
-    /// Render world, metres.
+pub struct Prop {
+    /// What it is.
+    pub kind: PropKind,
+    /// Render world, metres: the ground under the wheel, or the hand.
     pub at_m: DVec3,
     /// 0 = north, clockwise, radians.
     pub heading_rad: f64,
-}
-
-/// The crew member and the chocks of the player's jet.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CrewScene {
-    /// Not `Away`.
-    pub state: CrewState,
-    /// Seconds in this state.
-    pub for_s: f32,
-    /// Where the crew member stands and looks.
-    pub person: Stand,
-    /// Under the left and the right main wheel.
-    pub chocks: [Stand; 2],
 }
 
 /// Everything about taxiing in one frame. The default shows nothing.
@@ -34,8 +34,8 @@ pub struct RampScene {
     /// The way to the runway from the jet on, on the ground. It fades in at
     /// its first metres and out at its last.
     pub line: Vec<DVec3>,
-    /// The ground crew, while it is there.
-    pub crew: Option<CrewScene>,
+    /// What the ground crew handles.
+    pub props: Vec<Prop>,
     /// The landing or taxi light of the player's jet, for the ground.
     pub light: Option<OwnLight>,
 }

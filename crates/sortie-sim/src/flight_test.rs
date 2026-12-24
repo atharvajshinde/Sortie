@@ -361,42 +361,7 @@ pub fn check_determinism(spec: &AircraftSpec) -> bool {
 /// to a stop, from an approach with the gear down.
 #[cfg(test)]
 pub(crate) fn land_north(st: &AircraftState) -> ControlInputs {
-    let agl = st.agl_m;
-    let (_, _, roll) = st.euler_rad();
-    let wheels = st.gear.weight_on_wheels;
-    let track_err = -(st.pos_ned_m.y * 0.012 + st.vel_ned_mps.y * 0.06);
-    let bank = (track_err * 0.9).clamp(-0.35, 0.35);
-    let sink = if agl < 14.0 { 1.2 } else { 4.2 };
-    let vs_err = -sink - st.climb_rate_mps();
-    ControlInputs {
-        pitch: if wheels {
-            0.0
-        } else {
-            (vs_err * 0.12).clamp(-0.4, 0.6)
-        },
-        roll: if wheels {
-            0.0
-        } else {
-            ((bank - roll) * 1.2).clamp(-0.5, 0.5)
-        },
-        yaw: if wheels {
-            let (hdg, _, _) = st.euler_rad();
-            let hdg = hdg.sin();
-            (-hdg * 5.0 - st.omega_body_rad_s.z * 2.0 - st.pos_ned_m.y * 0.01).clamp(-1.0, 1.0)
-        } else {
-            0.0
-        },
-        throttle: if wheels || agl < 5.0 {
-            0.0
-        } else {
-            (0.45 + (80.0 - st.tas_mps) * 0.04).clamp(0.0, 1.0)
-        },
-        gear_down: true,
-        airbrake: if wheels { 1.0 } else { 0.0 },
-        brake_l: if wheels { 0.7 } else { 0.0 },
-        brake_r: if wheels { 0.7 } else { 0.0 },
-        ..ControlInputs::default()
-    }
+    crate::circuit::land(st, st.pos_ned_m.y, 0.0)
 }
 
 #[cfg(test)]

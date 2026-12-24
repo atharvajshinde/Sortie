@@ -1,15 +1,13 @@
-//! Draws the taxi line and the ground crew: one blended draw for the line and
-//! the shadows on the ground, and one solid draw for the crew and the chocks.
+//! Draws the taxi line, and what the ground crew handles: one blended draw
+//! for the line and one solid draw for chocks and toolboxes.
 
 use glam::{DVec3, Vec2, Vec3};
-use sortie_core::ramp::CrewState;
 use sortie_gl::{Gl, GlError};
 
-use super::crew::build_person;
 use super::{Batch, Finish, Mesh};
 use crate::air::luminance;
 use crate::color::Srgb8;
-use crate::ramp::{CrewScene, RampScene, Stand};
+use crate::ramp::{PropKind, RampScene};
 use crate::scene::Scene;
 
 /// Half the width of the line, metres, and at least this angle, so that it
@@ -31,17 +29,20 @@ const STRAIGHT_COS: f64 = 0.9998;
 /// Marks are drawn this much nearer to the eye than the ground they lie on.
 /// That moves nothing on the screen and wins the depth test.
 const NEARER: f32 = 0.992;
-/// The crew is not drawn farther away than this, metres.
-const CREW_FAR_M: f32 = 400.0;
+/// Chocks and toolboxes are not drawn farther away than this, metres.
+const PROPS_FAR_M: f32 = 120.0;
 
 /// Chocks: half length along the wheel's axle, height and depth, metres.
 const CHOCK: (f32, f32, f32) = (0.26, 0.17, 0.20);
 /// From the middle of the wheel to the near side of a chock (estimated, for
 /// tyres of 0.6 to 0.9 m).
 const CHOCK_GAP_M: f32 = 0.30;
-/// How far to the side the chocks are pulled, metres, and how long it takes.
-const PULL_M: f32 = 1.3;
-const PULL_S: f32 = 1.4;
+/// Rope from the hand to the chocks, metres.
+const HANG_M: f32 = 0.34;
+/// Toolbox: half its length, height and half its width, metres.
+const TOOLBOX: (f32, f32, f32) = (0.25, 0.20, 0.10);
+const STEEL_RED: [u8; 4] = [138, 34, 28, 255];
+const STEEL: [u8; 4] = [120, 122, 124, 255];
 const RUBBER: [u8; 4] = [204, 158, 34, 255];
 const ROPE: [u8; 4] = [196, 190, 170, 255];
 
@@ -61,7 +62,7 @@ impl RampLayer {
     }
 
     pub(super) fn prepare(&mut self, scene: &Scene) -> Result<(), GlError> {
-        let RampScene { line, crew, .. } = &scene.ramp;
+        let RampScene { line, props, .. } = &scene.ramp;
         let eye = scene.camera_pos_m;
         let light = &scene.palette.light;
         let day =
@@ -69,14 +70,20 @@ impl RampLayer {
         let mut marks = Mesh::new();
         taxi_line(&mut marks, line, eye, line_colour(day));
         let mut solid = Mesh::new();
-        let near = |c: &&CrewScene| (c.person.at_m - eye).length() < f64::from(CREW_FAR_M);
-        if let Some(c) = crew.as_ref().filter(near) {
-            // Soft daylight still darkens the ground under a person.
-            let dark = (110.0 * (day * 4.0).min(1.0)) as u8;
-            blob(&mut marks, (c.person.at_m - eye).as_vec3(), 0.42, dark);
-            build_person(&mut solid, &c.person, eye, c.state, c.for_s);
-            for (stand, out) in c.chocks.iter().zip([-1.0, 1.0]) {
-                chocks(&mut solid, stand, eye, out * pulled_m(c.state, c.for_s));
+        for prop in props {
+            let at = (prop.at_m - eye).as_vec3();
+            if at.length() > PROPS_FAR_M {
+                continue;
+            }
+            let axes = axes(prop.heading_rad);
+            match prop.kind {
+                PropKind::Chocks => chocks(&mut solid, at, axes, CHOCK_GAP_M),
+                PropKind::ChocksInHand => {
+                    let low = at - Vec3::Y * (HANG_M + CHOCK.1);
+                    chocks(&mut solid, low, axes, 0.03);
+                    strap(&mut solid, low + Vec3::Y * CHOCK.1, at, axes);
+                }
+                PropKind::Toolbox => toolbox(&mut solid, at, axes),
             }
         }
         self.marks.set(&marks.bytes, eye)?;
@@ -89,18 +96,6 @@ fn line_colour(daylight: f32) -> [u8; 3] {
     let part = (daylight / (daylight + 0.10)).clamp(0.16, 1.0);
     let Srgb8([r, g, b]) = Srgb8(LINE);
     [r, g, b].map(|c| (f32::from(c) * (0.35 + 0.65 * part)) as u8)
-}
-
-/// How far the chocks have been pulled to the side.
-fn pulled_m(state: CrewState, for_s: f32) -> f32 {
-    match state {
-        CrewState::Away | CrewState::ChocksIn => 0.0,
-        CrewState::ChocksOut => {
-            let t = (for_s / PULL_S).clamp(0.0, 1.0);
-            PULL_M * t * t * (3.0 - 2.0 * t)
-        }
-        CrewState::ClearToTaxi => PULL_M,
-    }
 }
 
 /// The points a line needs: close together in turns and where it fades in,
@@ -176,34 +171,18 @@ fn taxi_line(mesh: &mut Mesh, points: &[DVec3], eye: DVec3, colour: [u8; 3]) {
     }
 }
 
-/// A round soft shadow.
-fn blob(mesh: &mut Mesh, at: Vec3, radius_m: f32, alpha: u8) {
-    const SIDES: usize = 10;
-    let rim = |k: usize| {
-        let (s, c) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
-        (at + Vec3::new(c, 0.0, s) * radius_m) * NEARER
-    };
-    for k in 0..SIDES {
-        mesh.vertex(at * NEARER, Vec3::Y, [0, 0, 0, alpha], Vec2::ZERO);
-        mesh.vertex(rim(k), Vec3::Y, [0; 4], Vec2::ZERO);
-        mesh.vertex(rim(k + 1), Vec3::Y, [0; 4], Vec2::ZERO);
-    }
-}
-
 /// Forward and right on the ground for a heading.
-pub(super) fn axes(heading_rad: f64) -> (Vec3, Vec3) {
+fn axes(heading_rad: f64) -> (Vec3, Vec3) {
     let (s, c) = (heading_rad.sin() as f32, heading_rad.cos() as f32);
     (Vec3::new(s, 0.0, -c), Vec3::new(c, 0.0, s))
 }
 
-/// A pair of wedges before and behind a wheel with the rope between them,
-/// `right_m` beside it.
-fn chocks(mesh: &mut Mesh, wheel: &Stand, eye: DVec3, right_m: f32) {
-    let (fwd, right) = axes(wheel.heading_rad);
-    let base = (wheel.at_m - eye).as_vec3() + right * right_m;
+/// A pair of wedges before and behind `base`, each `gap_m` away from it, with
+/// the rope between them.
+fn chocks(mesh: &mut Mesh, base: Vec3, (fwd, right): (Vec3, Vec3), gap_m: f32) {
     let (half, height, depth) = CHOCK;
     for way in [fwd, -fwd] {
-        let near = base + way * CHOCK_GAP_M;
+        let near = base + way * gap_m;
         let (l, r) = (near - right * half, near + right * half);
         let up = Vec3::Y * height;
         // Steep towards the wheel, sloping away from it.
@@ -216,12 +195,8 @@ fn chocks(mesh: &mut Mesh, wheel: &Stand, eye: DVec3, right_m: f32) {
         mesh.triangle(l, lt, lf, RUBBER);
         mesh.triangle(r, rt, rf, RUBBER);
     }
-    // The rope lies on the outer side.
-    let side = right * (if right_m < 0.0 { -1.0 } else { 1.0 } * (half + 0.03));
-    let (a, b) = (
-        base + side + fwd * CHOCK_GAP_M,
-        base + side - fwd * CHOCK_GAP_M,
-    );
+    let side = right * (half + 0.03);
+    let (a, b) = (base + side + fwd * gap_m, base + side - fwd * gap_m);
     mesh.inside = base + side - Vec3::Y;
     let (w, y) = (right * 0.012, Vec3::Y * 0.02);
     mesh.face(
@@ -229,6 +204,66 @@ fn chocks(mesh: &mut Mesh, wheel: &Stand, eye: DVec3, right_m: f32) {
         [Vec2::ZERO; 4],
         ROPE,
         Finish::Plain,
+    );
+}
+
+/// A rope from the chocks up to the hand, seen from both sides.
+fn strap(mesh: &mut Mesh, low: Vec3, hand: Vec3, (fwd, right): (Vec3, Vec3)) {
+    for (wide, out) in [(fwd * 0.012, right), (right * 0.012, fwd)] {
+        for way in [out, -out] {
+            mesh.inside = low - way;
+            mesh.quad(low - wide, low + wide, hand + wide, hand - wide, ROPE);
+        }
+    }
+}
+
+/// A box with a lid that slopes to both sides, and a handle in the hand.
+fn toolbox(mesh: &mut Mesh, hand: Vec3, (fwd, right): (Vec3, Vec3)) {
+    let (long, high, wide) = TOOLBOX;
+    let top = hand - Vec3::Y * 0.07;
+    let at = |f: f32, r: f32, y: f32| top + fwd * (f * long) + right * (r * wide) + Vec3::Y * y;
+    mesh.inside = top - Vec3::Y * (0.5 * high);
+    let (low, rim) = (-high, -0.05);
+    for s in [-1.0, 1.0] {
+        mesh.quad(
+            at(-1.0, s, low),
+            at(1.0, s, low),
+            at(1.0, s, rim),
+            at(-1.0, s, rim),
+            STEEL_RED,
+        );
+        mesh.quad(
+            at(s, -1.0, low),
+            at(s, 1.0, low),
+            at(s, 1.0, rim),
+            at(s, -1.0, rim),
+            STEEL_RED,
+        );
+        mesh.quad(
+            at(-1.0, s, rim),
+            at(1.0, s, rim),
+            at(1.0, 0.0, 0.0),
+            at(-1.0, 0.0, 0.0),
+            STEEL_RED,
+        );
+        mesh.triangle(
+            at(s, -1.0, rim),
+            at(s, 1.0, rim),
+            at(s, 0.0, 0.0),
+            STEEL_RED,
+        );
+    }
+    for s in [-0.4, 0.4] {
+        strap(mesh, at(s, 0.0, 0.0), hand + fwd * (s * long), (fwd, right));
+    }
+    let (a, b) = (hand - fwd * (0.42 * long), hand + fwd * (0.42 * long));
+    mesh.inside = hand - Vec3::Y;
+    mesh.quad(
+        a - right * 0.012,
+        a + right * 0.012,
+        b + right * 0.012,
+        b - right * 0.012,
+        STEEL,
     );
 }
 
@@ -265,10 +300,12 @@ mod tests {
     }
 
     #[test]
-    fn chocks_slide_out_once_and_stay_there() {
-        assert_eq!(pulled_m(CrewState::ChocksIn, 9.0), 0.0);
-        assert_eq!(pulled_m(CrewState::ChocksOut, 0.0), 0.0);
-        assert_eq!(pulled_m(CrewState::ChocksOut, 5.0), PULL_M);
-        assert_eq!(pulled_m(CrewState::ClearToTaxi, 0.0), PULL_M);
+    fn what_people_carry_costs_little() {
+        let mut m = Mesh::new();
+        chocks(&mut m, Vec3::ZERO, axes(0.3), 0.03);
+        strap(&mut m, Vec3::ZERO, Vec3::Y, axes(0.3));
+        toolbox(&mut m, Vec3::Y, axes(0.3));
+        let tris = m.bytes.len() / STRIDE / 3;
+        assert!((40..80).contains(&tris), "{tris}");
     }
 }

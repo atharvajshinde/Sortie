@@ -16,6 +16,7 @@ mod cli;
 mod cockpit;
 mod contrails;
 mod crash;
+mod crew;
 mod drawn;
 mod effects_sim;
 mod film;
