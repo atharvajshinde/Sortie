@@ -19,6 +19,7 @@ use sortie_core::rng::SplitMix64;
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
 use crate::clouds::Clouds;
+use crate::echo::{Chaff, Echo};
 use crate::radar_missile::RadarGuide;
 use crate::table::Table1D;
 
@@ -179,6 +180,8 @@ pub struct IrAircraftSource {
     pub rpm_frac: f64,
     /// True if alive and burning.
     pub alive: bool,
+    /// How strongly it echoes the radar of a missile.
+    pub echo: Echo,
 }
 
 impl IrAircraftSource {
@@ -556,6 +559,8 @@ pub struct MissileScene<'a> {
     pub targets: &'a [IrAircraftSource],
     /// Burning flares.
     pub flares: &'a [Flare],
+    /// Clouds of chaff.
+    pub chaff: &'a [Chaff],
     /// Shooter and target of each pair in which the shooter's radar sees the
     /// target.
     pub links: &'a [(u32, u32)],
@@ -645,8 +650,15 @@ where
             MissileTrack::Aircraft(tid) if m.radar.is_some() => {
                 let target = targets.iter().find(|t| t.id == tid && t.alive);
                 let linked = scene.links.contains(&(m.shooter_id, tid));
+                // Chaff gets a chance ten times a second, as flares do.
+                let mut luck = None;
+                if m.decoy_check_accum_s >= 0.10 {
+                    m.decoy_check_accum_s -= 0.10;
+                    luck = Some(&mut m.rng);
+                }
                 m.radar.as_mut().and_then(|g| {
-                    g.look(m.pos_ned_m, target, linked, ground_height_m, dt_s)
+                    let decoys = (scene.chaff, luck);
+                    g.look(m.pos_ned_m, target, linked, decoys, ground_height_m, dt_s)
                         .then_some((g.believed_pos_ned_m, g.believed_vel_ned_mps))
                 })
             }
@@ -817,6 +829,7 @@ mod tests {
             aim120: aim9,
             targets,
             flares,
+            chaff: &[],
             links: &[],
             clouds,
         }
@@ -838,6 +851,7 @@ mod tests {
             afterburner: 1.0,
             rpm_frac: 1.0,
             alive: true,
+            echo: Echo::default(),
         };
         let flat = |_: f64, _: f64| 0.0;
         let st = evaluate_seeker(
@@ -915,6 +929,7 @@ mod tests {
             afterburner: 0.8,
             rpm_frac: 1.0,
             alive: true,
+            echo: Echo::default(),
         };
         let mut missiles = vec![ActiveMissile::launch(
             1,
@@ -977,6 +992,7 @@ mod tests {
             afterburner: 1.0,
             rpm_frac: 1.0,
             alive: true,
+            echo: Echo::default(),
         };
         let mut missiles = vec![ActiveMissile::launch(
             1,
@@ -1022,6 +1038,7 @@ mod tests {
             afterburner: 0.0, // Defender throttled back out of afterburner
             rpm_frac: 0.75,
             alive: true,
+            echo: Echo::default(),
         };
         let mut missiles = vec![ActiveMissile::launch(
             1,

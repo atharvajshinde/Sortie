@@ -32,6 +32,7 @@ pub mod clouds;
 pub mod combat;
 pub mod contrail;
 pub mod damage;
+pub mod echo;
 pub mod fbw;
 pub mod flight_test;
 pub mod frames;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::SimError;
 use crate::aircraft::AircraftSpec;
 use crate::bays::BaySpec;
+use crate::echo::EchoSpec;
 use crate::gun::{HitVolume, hit_volumes};
 use crate::stores::StoresSpec;
 
@@ -24,6 +25,8 @@ pub struct Airframe {
     pub pair_in_model: bool,
     /// Bays that hold its missiles, if it has any.
     pub bays: Option<BaySpec>,
+    /// How it echoes a radar, unless it does so like any ordinary jet.
+    pub radar_echo: Option<EchoSpec>,
     /// External and bay stores and loadouts, when loaded from `stores.ron`.
     pub stores: Option<StoresSpec>,
     /// Where rounds and fragments can hit it.
@@ -43,6 +46,7 @@ impl Airframe {
             rail_half_span_m: stores.pair_pos_m.0,
             pair_in_model: stores.pair_in_model,
             bays: stores.bays,
+            radar_echo: stores.radar_echo.clone(),
             stores: Some(stores.clone()),
             ..Self::from(spec)
         }
@@ -70,6 +74,7 @@ impl From<AircraftSpec> for Airframe {
             rail_half_span_m: WINGTIP_RAIL_M,
             pair_in_model: true,
             bays: None,
+            radar_echo: None,
             stores: None,
             hit_volumes: hit_volumes(spec.aero.wingspan_m),
             spec,

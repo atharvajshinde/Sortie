@@ -1074,6 +1074,7 @@ impl<T: Transport> Server<T> {
             self.world.missiles.clear();
             self.world.bombs.clear();
             self.world.flares.clear();
+            self.world.chaff.clear();
             self.alive.clear();
             self.blame.clear();
             for p in self.pilots.values_mut() {

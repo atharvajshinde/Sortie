@@ -32,7 +32,8 @@ pub struct AiSituation {
     pub target_pos_ned: Option<DVec3>,
     /// Current target aircraft velocity in NED m/s.
     pub target_vel_ned: Option<DVec3>,
-    /// Nearest incoming missile position in NED metres (`None` if none threatening).
+    /// Nearest missile in sight that the warning receiver does not hear, NED
+    /// metres (`None` if none threatening). It may be a heat seeker.
     pub incoming_missile_pos_ned: Option<DVec3>,
     /// Nearest radar missile whose seeker the warning receiver hears, NED
     /// metres.
@@ -48,7 +49,7 @@ pub struct AiSituation {
     pub gun_rounds: u16,
     /// Remaining AIM-9 missiles.
     pub aim9_count: u8,
-    /// Remaining flares.
+    /// Remaining flares, and bundles of chaff.
     pub flares: u16,
 }
 
@@ -61,7 +62,7 @@ pub struct AiWeaponOrders {
     pub fire_missile: bool,
     /// Launch one AIM-120 missile.
     pub fire_aim120: bool,
-    /// Dispense one IR flare.
+    /// Release one flare and one bundle of chaff.
     pub deploy_flare: bool,
 }
 
@@ -171,6 +172,10 @@ const HIT_HALF_SIZE_M: f64 = 4.0;
 const BURST_S: f64 = 0.5;
 /// Time to see what one AIM-120 does before firing the next.
 const AIM120_REST_S: f64 = 14.0;
+/// Speed towards a radar missile, or away from it, below which chaff is worth
+/// dropping, and the pause between two bundles.
+const CHAFF_BELOW_MPS: f64 = 90.0;
+const CHAFF_REST_S: f64 = 0.8;
 /// Speed of an aircraft on its way somewhere; slow, for a damaged jet.
 const TRANSIT_MPS: f64 = 165.0;
 
@@ -259,8 +264,16 @@ impl AiPilot {
             (AiTactic::Evade, break_pt, 230.0, false)
         } else if let Some(m_pos) = sit.radar_missile_pos_ned {
             // Fly across its beam, the way that takes less turning, and down:
-            // there its seeker cannot tell the jet from the ground.
+            // there its seeker cannot tell the jet from the ground, or from
+            // chaff once the jet is nearly across.
             let to_m = (m_pos - own.pos_ned_m).try_normalize().unwrap_or(DVec3::X);
+            if to_m.dot(own.vel_ned_mps).abs() < CHAFF_BELOW_MPS
+                && self.flare_cooldown_s <= 0.0
+                && sit.flares > 0
+            {
+                weapons.deploy_flare = true;
+                self.flare_cooldown_s = hand.flare_rest_s.max(CHAFF_REST_S);
+            }
             let across = to_m.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::Y);
             let side = if across.dot(own.vel_ned_mps) < 0.0 {
                 -1.0
@@ -575,6 +588,32 @@ mod tests {
                 dec.controls.throttle < 0.75,
                 "AI should cut AB when evading IR missile"
             );
+        }
+    }
+
+    #[test]
+    fn ai_stays_across_the_beam_of_a_radar_missile_until_the_end() {
+        for spec in jets() {
+            let own = AircraftState::airborne(&spec, DVec3::Z * -3000.0, 0.0, 250.0, 0.65, 0.75);
+            let mut pilot = AiPilot::new(own.pos_ned_m);
+            // 2 km to the east: the jet already flies across its path.
+            let missile = own.pos_ned_m + DVec3::Y * 2_000.0;
+            let sit = AiSituation {
+                target_pos_ned: None,
+                target_vel_ned: None,
+                incoming_missile_pos_ned: None,
+                radar_missile_pos_ned: Some(missile),
+                aim120_ready: false,
+                seeker: SeekerStatus::default(),
+                gun_aim_ned: None,
+                gun_rounds: 511,
+                aim9_count: 2,
+                flares: 30,
+            };
+            let dec = pilot.step(&own, &sit, &|_, _| 0.0, SIM_DT_S);
+            assert_eq!(dec.tactic, AiTactic::Evade);
+            assert!(dec.weapons.deploy_flare, "chaff works here");
+            assert!(dec.controls.roll.abs() < 0.3, "{}", dec.controls.roll);
         }
     }
 

@@ -19,6 +19,7 @@ use crate::damage::{
     DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
     step_over_g,
 };
+use crate::echo::{Chaff, Echo, drop_chaff, step_chaff};
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
 use crate::gun::{
@@ -41,7 +42,7 @@ use crate::wind::Wind;
 
 /// AIM-9M missiles aboard at the start of a flight.
 pub const START_AIM9: u8 = 2;
-/// Flares aboard at the start of a flight.
+/// Flares aboard at the start of a flight, and as many bundles of chaff.
 pub const START_FLARES: u16 = 30;
 
 /// Entity id reserved for the player's aircraft.
@@ -76,10 +77,8 @@ pub struct CombatAircraft {
     pub aim120_carried: u8,
     /// Stores carried on stations or in weapon bays.
     pub stores: StoresState,
-    /// Remaining IR flares.
+    /// Remaining flares. A bundle of chaff leaves with each.
     pub flares_left: u16,
-    /// Remaining chaff bundles.
-    pub chaff_left: u16,
     /// Battle damage state.
     pub damage: DamageState,
     /// Optional AI pilot (`None` for player).
@@ -137,7 +136,7 @@ impl CombatAircraft {
         if !self.airframe.armed() {
             self.gun.rounds_left = 0;
             (self.aim9_count, self.aim9_carried) = (0, 0);
-            (self.flares_left, self.chaff_left) = (0, 0);
+            self.flares_left = 0;
             self.stores = StoresState::none();
         }
         self
@@ -163,6 +162,12 @@ impl CombatAircraft {
         }
     }
 
+    /// How strongly it echoes a radar now.
+    fn echo(&self) -> Echo {
+        let doors = self.state.bays.open.iter().sum::<f64>() / 2.0;
+        Echo::of(self.airframe.radar_echo.as_ref(), self.state.att, doors)
+    }
+
     /// What a radar sees of it.
     pub fn sensor_target(&self) -> SensorTarget {
         SensorTarget {
@@ -171,6 +176,7 @@ impl CombatAircraft {
             vel_ned_mps: self.state.vel_ned_mps,
             friendly: self.friendly,
             alive: self.is_alive(),
+            echo: self.echo(),
         }
     }
 
@@ -184,6 +190,7 @@ impl CombatAircraft {
             afterburner: self.state.engine.afterburner,
             rpm_frac: self.state.engine.n2,
             alive: self.is_alive(),
+            echo: self.echo(),
         }
     }
 }
@@ -200,7 +207,7 @@ pub struct PlayerCombatCommands {
     /// Launch one AIM-120 this tick from this place on the jet, body FRD
     /// metres. It needs a target that is locked and on the radar.
     pub fire_aim120: Option<DVec3>,
-    /// Dispense one IR flare this tick.
+    /// Release one flare and one bundle of chaff this tick.
     pub deploy_flare: bool,
     /// Drop one bomb this tick from this place on the jet, body FRD metres.
     pub drop_bomb: Option<DVec3>,
@@ -352,6 +359,8 @@ pub struct CombatWorld {
     pub missiles: Vec<ActiveMissile>,
     /// Live burning IR flares.
     pub flares: Vec<Flare>,
+    /// Clouds of chaff. Only the machine that decides about missiles has them.
+    pub chaff: Vec<Chaff>,
     /// Active visual explosions.
     pub explosions: Vec<ActiveExplosion>,
     /// Hard ground; without any, all ground is hard.
@@ -414,7 +423,6 @@ impl CombatWorld {
             aim120_carried: 0,
             stores: StoresState::default(),
             flares_left: START_FLARES,
-            chaff_left: 30,
             damage: DamageState::default(),
             ai: None,
             last_inputs: ControlInputs::default(),
@@ -436,6 +444,7 @@ impl CombatWorld {
             projectiles: Vec::with_capacity(256),
             missiles: Vec::with_capacity(8),
             flares: Vec::with_capacity(32),
+            chaff: Vec::new(),
             explosions: Vec::with_capacity(16),
             pavements: Vec::new(),
             solids: Solids::default(),
@@ -502,7 +511,6 @@ impl CombatWorld {
             aim120_carried: 0,
             stores: StoresState::default(),
             flares_left: START_FLARES,
-            chaff_left: 30,
             damage: DamageState::default(),
             ai: Some(AiPilot::new(patrol_anchor_ned)),
             last_inputs: ControlInputs::default(),
@@ -748,7 +756,9 @@ impl CombatWorld {
             // Enemy radar looking at player within ~35 deg inside 14 km -> Track, else Search.
             let enemy_to_player = (-rel_ned) / dist;
             let enemy_fwd = (a.state.att * DVec3::X).normalize();
-            let tracking = enemy_fwd.dot(enemy_to_player) > 0.82 && dist < 14_000.0;
+            // It cannot track what it does not see.
+            let echoes = dist < DEFAULT_RADAR_RANGE_M * p.echo().range_share(rel_ned);
+            let tracking = enemy_fwd.dot(enemy_to_player) > 0.82 && dist < 14_000.0 && echoes;
             out.push(RwrThreatSim {
                 azimuth_rad: az,
                 strength,
@@ -979,12 +989,15 @@ impl CombatWorld {
                     .map(|e| (e.id, e.pos_ned_m, e.vel_ned_mps));
 
                 // Visual missile-plume spotting only within 4.5 km if nothing hides it.
+                // One that is heard is no heat seeker: a break against those would turn
+                // the jet back into its view.
                 let incoming_missile = self
                     .missiles
                     .iter()
                     .filter(|m| {
                         !drone
                             && m.shooter_id != ac_id
+                            && !m.is_heard_by(ac_id)
                             && (m.pos_ned_m - own_pos).length() <= 4_500.0
                             && self.clouds.let_see(own_pos, m.pos_ned_m, ground_height_m)
                     })
@@ -1202,6 +1215,12 @@ impl CombatWorld {
                     ac.state.att,
                     &mut self.rng,
                 ));
+                self.chaff.push(drop_chaff(
+                    self.next_flare_id,
+                    ac.state.pos_ned_m,
+                    ac.state.vel_ned_mps,
+                    ac.state.att,
+                ));
                 self.next_flare_id += 1;
                 if ac.is_player {
                     events.player_flare_deployed = true;
@@ -1255,8 +1274,9 @@ impl CombatWorld {
         }
         events.gun_hits = gun_hits;
 
-        // Step flares & missiles.
+        // Step flares, chaff & missiles.
         step_flares(&mut self.flares, &air, ground_height_m, dt_s);
+        step_chaff(&mut self.chaff, &air, dt_s);
         let ir_post: Vec<IrAircraftSource> = self
             .aircraft
             .iter()
@@ -1279,6 +1299,7 @@ impl CombatWorld {
                 aim120: &self.aim120_spec,
                 targets: &ir_post,
                 flares: &self.flares,
+                chaff: &self.chaff,
                 links: &links,
                 clouds: &self.clouds,
             },
@@ -2073,6 +2094,51 @@ mod tests {
             assert_eq!(world.player_radar_contacts(None, &ground).len(), 1);
             assert_eq!(world.player_rwr_threats(&ground).len(), 1);
         }
+    }
+
+    /// The player in an F-22A, nose to nose with an F-15C at this distance.
+    fn stealth_meets_eagle(range_m: f64) -> CombatWorld {
+        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        let load = |id: &str| Airframe::load(&data.join(id)).expect("airframe");
+        let (raptor, eagle) = (load("f22a"), load("f15c"));
+        let at = |north: f64| DVec3::new(north, 0.0, -6_000.0);
+        let me = AircraftState::airborne(&raptor.spec, at(0.0), 0.0, 250.0, 0.5, 0.8);
+        let south = std::f64::consts::PI;
+        let other = AircraftState::airborne(&eagle.spec, at(range_m), south, 250.0, 0.5, 0.8);
+        let mut world = CombatWorld::new(raptor, me, 5);
+        world.spawn_ai_in(Arc::new(eagle), "BANDIT 1", false, other, at(range_m));
+        world
+    }
+
+    #[test]
+    fn a_stealthy_jet_sees_first_until_it_opens_its_doors() {
+        let ground = |_: f64, _: f64| 0.0;
+        let mut world = stealth_meets_eagle(12_000.0);
+        let sees =
+            |w: &CombatWorld| CombatWorld::radar_sees(&w.aircraft[1], &w.aircraft[0], &ground);
+        assert_eq!(world.player_radar_contacts(None, &ground).len(), 1);
+        assert!(!sees(&world));
+        // Its radar is heard, but it searches and tracks nothing.
+        assert_eq!(world.player_rwr_threats(&ground)[0].level, 0);
+        world.aircraft[0].state.bays.open = [1.0, 1.0];
+        assert!(sees(&world));
+        assert_eq!(world.player_rwr_threats(&ground)[0].level, 1);
+        assert!(
+            sees(&stealth_meets_eagle(3_000.0)),
+            "close in nothing helps"
+        );
+    }
+
+    #[test]
+    fn one_press_releases_one_flare_and_one_bundle_of_chaff() {
+        let mut world = meet(Clouds::default());
+        let press = PlayerCombatCommands {
+            deploy_flare: true,
+            ..PlayerCombatCommands::default()
+        };
+        world.step_tick(&ControlInputs::default(), &press, &|_, _| 0.0, SIM_DT_S);
+        assert_eq!((world.flares.len(), world.chaff.len()), (1, 1));
+        assert_eq!(world.player().flares_left, START_FLARES - 1);
     }
 
     #[test]

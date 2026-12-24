@@ -1,5 +1,6 @@
 //! What each page says. Rows are rebuilt every frame from live state.
 
+use glam::{DQuat, DVec3};
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_net::fleet::JET_NAMES;
@@ -8,6 +9,8 @@ use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{CampaignDesc, CampaignFlight, MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
 use sortie_sim::combat::START_FLARES;
+use sortie_sim::echo::Echo;
+use sortie_sim::sensors::DEFAULT_RADAR_RANGE_M;
 use sortie_sim::stores::{StoreKind, StoresState};
 use sortie_sim::wind::WindLevel;
 
@@ -1058,7 +1061,10 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     if bombs > 0 {
         rows.push(fact("Bombs", format!("{bombs} × Mk 82")));
     }
-    rows.extend([fact("Flares", format!("{}", START_FLARES)), fuel]);
+    rows.extend([
+        fact("Flares and chaff", format!("{START_FLARES} of each")),
+        fuel,
+    ]);
     rows
 }
 
@@ -1135,6 +1141,8 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
     let u = d.settings.units;
     let s = d.spec;
     let kn = |n: f64| format!("{:.0} kN", n / 1000.0);
+    let echo = Echo::of(d.stores.radar_echo.as_ref(), DQuat::IDENTITY, 0.0);
+    let seen = |from: DVec3| u.distance(echo.range_share(from) * DEFAULT_RADAR_RANGE_M);
     let about = if s.free_flight_only {
         "A fictional experimental F-15: no such jet was ever built. It has canards, two \
          stronger engines and nozzles that swivel every way, and nothing to fire. For free \
@@ -1160,6 +1168,10 @@ fn overview(d: &MenuData<'_>) -> Vec<Row> {
         heading("Limits"),
         fact("Load", format!("{} g", s.limits.max_g_pos)),
         fact("Top speed", format!("Mach {:.2}", s.limits.mach_limit)),
+        heading("Seen by radar (estimate)"),
+        fact("From ahead", seen(DVec3::X)),
+        fact("From the side", seen(DVec3::Y)),
+        fact("From behind", seen(-DVec3::X)),
     ]
 }
 
@@ -1769,7 +1781,7 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::ResetRunway => "Start again on the runway",
         ButtonAction::CycleWeapon => "Next weapon",
         ButtonAction::CycleTarget => "Next target",
-        ButtonAction::DeployFlare => "Release a flare",
+        ButtonAction::DeployFlare => "Release a flare and chaff",
         ButtonAction::CycleCamera => "Next view",
         ButtonAction::CameraCockpit => "Cockpit",
         ButtonAction::CameraChase => "Chase",
