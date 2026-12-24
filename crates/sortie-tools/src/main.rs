@@ -5,6 +5,7 @@
 //! * `golden` does the same and compares each image against the committed
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
+//! * `people-views` renders contact sheets of the people of the airbase.
 //! * `jet-views` renders an aircraft in named poses from named sides.
 //! * `sky-views` renders a contact sheet of the sky at set sun heights.
 //! * `sky-lapse` plays an evening in one view and looks for jumps.
@@ -26,6 +27,7 @@ mod font_bake;
 mod harness;
 mod jet_views;
 mod lod_check;
+mod people_views;
 mod pictures;
 mod sky_lapse;
 mod sky_views;
@@ -64,6 +66,7 @@ fn main() -> ExitCode {
         Command::SkyViews(a) => sky_views::run(&a).map(|()| true),
         Command::SkyLapse(a) => sky_lapse::run(&a),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
+        Command::PeopleViews(a) => people_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),
         Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {

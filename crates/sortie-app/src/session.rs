@@ -2055,6 +2055,7 @@ impl FlightSession {
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, false),
+                people: Vec::new(),
                 cockpit: Some(CockpitInstance {
                     rotation: jet_rot,
                     head_offset_m: pose.head_offset_m,
@@ -2106,6 +2107,7 @@ impl FlightSession {
                 show_terrain: true,
                 test_mesh: None,
                 aircraft: collect_aircraft(pose.pos_m, true),
+                people: Vec::new(),
                 cockpit: None,
                 hud: Some(hud),
                 effects,

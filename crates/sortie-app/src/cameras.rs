@@ -847,6 +847,7 @@ impl FreeCamera {
             show_terrain: true,
             test_mesh: None,
             aircraft: Vec::new(),
+            people: Vec::new(),
             cockpit: None,
             hud: None,
             effects: sortie_render::effects::EffectScene::default(),

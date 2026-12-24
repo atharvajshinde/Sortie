@@ -6,6 +6,7 @@ use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::Weather;
 use sortie_gl::ApiRequest;
 use sortie_render::QualityTier;
+use sortie_render::people::Stance;
 
 /// Options shared by the rendering commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +16,24 @@ pub struct RenderArgs {
     pub height: u32,
     pub time_s: f32,
     pub out_dir: PathBuf,
+}
+
+/// `people-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeopleViewsArgs {
+    pub render: RenderArgs,
+    /// Only this tier; otherwise Potato and High.
+    pub tier: Option<QualityTier>,
+    /// Only these people; otherwise all.
+    pub looks: Vec<String>,
+    /// Only these views; otherwise front, side and face.
+    pub views: Vec<String>,
+    /// Only this level of detail.
+    pub level: Option<usize>,
+    /// Pose on the sheet of looks.
+    pub stance: Stance,
+    pub looks_only: bool,
+    pub poses_only: bool,
 }
 
 /// `cockpit-views` options.
@@ -156,6 +175,7 @@ pub enum Command {
     Terrain(TerrainArgs),
     Golden(GoldenArgs),
     CockpitViews(CockpitViewsArgs),
+    PeopleViews(PeopleViewsArgs),
     JetViews(JetViewsArgs),
     SkyViews(SkyViewsArgs),
     SkyLapse(SkyViewsArgs),
@@ -184,6 +204,12 @@ Usage:
                              [--test-picture] [--poses] [--glass 0-3]  Render a cockpit (default f16c): forward,
                                                    down, left, right, panel, back and up
                              [--controls <n>]      Look at the controls instead, each at stop n (0 is at rest)
+  sortie-tools people-views [RENDER OPTIONS] [--tier potato|medium|high] [--look <NAME>]...
+                             [--view front|side|face|back|chest|hands|feet|far]... [--level 0-2]
+                             [--stance <NAME>] [--looks-only] [--poses-only]
+                                                   Contact sheets of the people of the airbase:
+                                                   every look at every level, every pose, and
+                                                   all together with their cost in the log
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>]
                              [--livery <id>]... [--formation] <POSE:VIEW>...
@@ -307,6 +333,48 @@ where
                 glass,
                 controls,
             }))
+        }
+        "people-views" => {
+            let (mut render, extra) = parse_render(&rest, "target/people")?;
+            if !rest.iter().any(|a| a == "--size") {
+                (render.width, render.height) = (320, 480);
+            }
+            let mut out = PeopleViewsArgs {
+                render,
+                tier: None,
+                looks: Vec::new(),
+                views: Vec::new(),
+                level: None,
+                stance: Stance::Relaxed,
+                looks_only: false,
+                poses_only: false,
+            };
+            let mut it = extra.into_iter();
+            while let Some(a) = it.next() {
+                let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
+                match a.as_str() {
+                    "--tier" => {
+                        let v = value()?;
+                        let tier = QualityTier::from_name(&v);
+                        out.tier = Some(tier.ok_or_else(|| format!("unknown tier `{v}`"))?);
+                    }
+                    "--look" => out.looks.push(value()?),
+                    "--view" => out.views.push(value()?),
+                    "--level" => {
+                        let level = value()?.parse().ok().filter(|k| *k < 3);
+                        out.level = Some(level.ok_or("--level expects 0 to 2")?);
+                    }
+                    "--stance" => {
+                        let v = value()?;
+                        let stance = Stance::ALL.into_iter().find(|s| s.name() == v);
+                        out.stance = stance.ok_or_else(|| format!("unknown stance `{v}`"))?;
+                    }
+                    "--looks-only" => out.looks_only = true,
+                    "--poses-only" => out.poses_only = true,
+                    _ => return Err(format!("unknown argument `{a}`")),
+                }
+            }
+            Ok(Command::PeopleViews(out))
         }
         "jet-views" => {
             let (render, extra) = parse_render(&rest, "target/jet")?;

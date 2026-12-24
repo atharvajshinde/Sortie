@@ -1399,6 +1399,21 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
   surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
 
+## People of the airbase (2026-12-24)
+
+- **D-660: Bodies come from MakeHuman, everything else is made here.** Base mesh, skeleton, weights and body shapes are CC0.
+  Clothes, equipment and pictures are made by `tools/blender/people.py`. Skin under clothes is cut away before a file is
+  written. Nobody is modelled on a real person, and there are no names, unit badges or company marks.
+- **D-661: Six people share one atlas and one draw.** They are posed on the CPU, two joints per vertex, and drawn together;
+  their contact shadows are a second draw. Nothing is loaded while a scene has no people.
+- **D-662: LOD2 of thin things is a shape of its own.** Thinning by script shredded caps, ear cups, rifle, wands and cable.
+  They now have small hand-set shapes in `people_gear.py`. LOD2 is all that Potato ever shows, so it is seen from close by.
+  Pockets are only paint at LOD2.
+- **D-663: Two weights per vertex must change smoothly.** The third weight is subtracted from the others instead of being cut
+  off, which made cloth jump and tear at the hip and the armpit.
+- **D-664: Hands are posed by the direction of the fingers and of the thumb**, not by an angle of roll, which was guesswork.
+- **D-665: The build runs three people at a time.** Six at once ran a PC with 16 GB out of memory beside other work.
+
 ## The airbase from a few metres (2026-12-24)
 
 - **D-670: The airbase has a simple shape for afar and a detailed one for close by.** The two change over by complementary dither, so

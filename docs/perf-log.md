@@ -981,6 +981,23 @@ Potato, looking ahead from the stand with line and crew (limits: 150 draws, 150,
 
 The F-16C was 144 over before the taxi line got points every 4 m in turns and 32 m on straights. Only 50 are left.
 
+## Six people of the airbase (2026-12-24)
+
+`sortie-tools people-views`, 1280x720, all six 8 m from the camera on the runway. The same view is drawn first without them.
+
+| Tier | Draws without | with | Triangles without | with | Textures without | with |
+|---|---|---|---|---|---|---|
+| Potato | 40 | 42 | 77,421 | 80,350 | 32.61 MB | 33.95 MB |
+| High | 100 | 102 | 201,353 | 250,218 | 135.17 MB | 177.83 MB |
+
+So they add 2 draws on both tiers, 2,929 triangles on Potato (limit 3,000) and 48,865 on High (limit 50,000). Both counts of
+triangles include the contact shadows. `data/people` is 16.3 MB. Frame times were not measured.
+
+| Triangles | LOD0 | LOD1 | LOD2 |
+|---|---|---|---|
+| Limit | 12,000 | 2,500 | 500 |
+| Most of the six | 11,970 | 2,473 | 493 |
+
 ## The airbase from a few metres (2026-12-24)
 
 Intel Iris Xe (ADL GT2), 1280x720, morning, clear, 60 frames, by `scripts/base_views.py --bench`. "Before" is commit b5c0d81.
