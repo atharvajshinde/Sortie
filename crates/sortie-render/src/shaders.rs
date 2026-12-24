@@ -18,6 +18,14 @@ pub const SKY_FRAG: &str = concat!(
     include_str!("../../../data/shaders/atmosphere.frag"),
     include_str!("../../../data/shaders/sky.frag"),
 );
+/// The same with the sea instead of the plain; needs `SEA` defined in
+/// front of it.
+pub const SKY_SEA_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/sea.frag"),
+    include_str!("../../../data/shaders/sky.frag"),
+);
 /// Lit opaque mesh, camera-relative.
 pub const LIT_VERT: &str = include_str!("../../../data/shaders/lit.vert");
 /// Key + hemisphere ambient + specular + aerial perspective.
@@ -32,6 +40,14 @@ pub const TERRAIN_VERT: &str = include_str!("../../../data/shaders/terrain.vert"
 pub const TERRAIN_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/base_lights.frag"),
+    include_str!("../../../data/shaders/terrain.frag"),
+);
+/// The same with the open sea; needs `SEA` defined in front of it.
+pub const TERRAIN_SEA_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/sea.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );

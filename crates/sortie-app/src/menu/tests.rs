@@ -172,6 +172,7 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
     });
     f.progress.done = 1;
     let mut menu = Menu::default();
+    menu.select_map(&f.maps, "sierra");
     menu.open(Page::Main);
     let mut seen = Vec::new();
     walk(&mut menu, &mut f, &mut seen);

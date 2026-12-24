@@ -64,7 +64,7 @@ use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
 use crate::ramp::Ramp;
-use crate::range::{Range, cover_at};
+use crate::range::{Range, at_sea, cover_at};
 use crate::start_place::StartPlace;
 use crate::steering::Steering;
 use crate::tap_hold::TapHold;
@@ -1182,6 +1182,7 @@ impl FlightSession {
             && !self.camera.free_look_on()
             && !self.pointer_free()
             && self.demo_pilot.is_none()
+            && !self.ramp.drives()
             && own.is_alive()
             && !own.state.gear.crashed;
         let nose = own.state.att * DVec3::X;
@@ -1314,6 +1315,9 @@ impl FlightSession {
         let surface = |p: DVec3| {
             if self.pavements.iter().any(|a| a.covers(p.x, p.z)) {
                 return Surface::Firm;
+            }
+            if at_sea(terrain, p.x, p.z) {
+                return Surface::Water;
             }
             match cover_at(terrain, p.x, p.z) {
                 Some(LandUse::Water) => Surface::Water,
@@ -1863,7 +1867,7 @@ impl FlightSession {
                     .map(|(u, v, _)| [u, v]),
                     bearing_deg: bearing,
                     distance_m: dist,
-                    label: SteerName::new("RWY34"),
+                    label: runway_name(af.heading_deg),
                 }
             })
         });
@@ -2371,6 +2375,12 @@ impl FlightSession {
     }
 }
 
+/// The name painted on a runway of this heading, `RWY34` for 340 degrees.
+fn runway_name(heading_deg: f64) -> SteerName {
+    let tens = (heading_deg / 10.0).round().rem_euclid(36.0) as u32;
+    SteerName::new(&format!("RWY{:02}", if tens == 0 { 36 } else { tens }))
+}
+
 /// A boom quieter than this has come far enough to lose its edges.
 const FAR_BOOM: f32 = 0.35;
 /// Within this distance the engine is at its loudest, metres.
@@ -2383,6 +2393,7 @@ fn climate(terrain: &Terrain) -> Climate {
     let (surface_humidity, cloud_base_m) = match terrain.desc.sky {
         SkyPreset::HighDesert => (0.32, 4_790.0),
         SkyPreset::Temperate => (0.72, 3_500.0),
+        SkyPreset::Nordic => (0.76, 3_000.0),
     };
     Climate {
         surface_humidity,
@@ -2480,6 +2491,7 @@ pub fn sky_palette(terrain: &Terrain, haze: f32) -> SkyPalette {
     let mut palette = match terrain.desc.sky {
         SkyPreset::Temperate => SkyPalette::temperate(),
         SkyPreset::HighDesert => SkyPalette::sierra(),
+        SkyPreset::Nordic => SkyPalette::nordic(),
     };
     palette.haze_density_per_m *= haze;
     palette
@@ -2683,6 +2695,52 @@ mod tests {
         assert!(field.runway_space(p.x, p.z).1 < along - 5.0, "went through");
         assert!(told && heard > 0.9, "told {told}, heard {heard}");
         assert!(own.is_alive() && own.damage.airframe_hp < 0.99);
+    }
+
+    #[test]
+    fn runways_are_named_by_their_heading() {
+        for (heading, name) in [(340.0, "RWY34"), (73.0, "RWY07"), (358.0, "RWY36")] {
+            assert_eq!(runway_name(heading).as_str(), name);
+        }
+    }
+
+    #[test]
+    fn a_jet_floats_on_the_sea_and_then_sinks() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/nordland")).expect("nordland");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            StartPlace::Runway,
+            CameraMode::Cockpit,
+        );
+        let hold = s.inputs;
+        ride(&mut s, &terrain, 1.0, hold);
+        assert!(s.world.player().is_alive(), "on the runway");
+        // A careful ditching on the open sea, without wheels.
+        let hold = ControlInputs {
+            gear_down: false,
+            throttle: 0.0,
+            pitch: 0.05,
+            ..hold
+        };
+        let st = &mut s.world.player_mut().state;
+        st.gear.deploy = 0.0;
+        st.att = frames::quat_from_euler_ned(0.0, 8.0_f64.to_radians(), 0.0);
+        st.omega_body_rad_s = DVec3::ZERO;
+        st.vel_ned_mps = DVec3::new(74.0, 0.0, 0.8);
+        st.pos_ned_m = DVec3::new(-60_000.0, -60_000.0, -2.6);
+        ride(&mut s, &terrain, 5.0, hold);
+        assert!(s.world.player().state.gear.over_water, "on the sea");
+        assert!(s.world.player().is_alive(), "time to eject");
+        ride(&mut s, &terrain, 50.0, hold);
+        assert!(!s.world.player().is_alive(), "it stays afloat");
+        // The sea goes on where the map ends.
+        assert!(s.cover.is_water(-300_000.0, 0.0));
     }
 
     #[test]

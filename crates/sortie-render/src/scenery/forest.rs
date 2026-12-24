@@ -473,20 +473,65 @@ mod tests {
 
     #[test]
     fn the_trees_that_stop_a_jet_are_those_one_sees() {
-        let t = sierra();
-        let woods = sortie_terrain::woods::Woods::new(&t);
-        let (x, z) = (-1600.0, -9280.0);
-        let near = |tr: &Tree| (tr.base_m.x - x).hypot(tr.base_m.z - z) < 200.0;
-        let mut seen = trees_around(&TreeGround::new(&t), x, z);
-        let mut solid = Vec::new();
-        woods.trees_near(x, z, 200.0, &|x, z| t.height_at(x, z), |tr| solid.push(tr));
-        seen.retain(near);
-        solid.retain(near);
-        let by_place = |a: &Tree, b: &Tree| a.base_m.x.total_cmp(&b.base_m.x);
-        seen.sort_by(by_place);
-        solid.sort_by(by_place);
-        assert!(seen.len() > 50, "{}", seen.len());
-        assert_eq!(seen, solid);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let nordland = Terrain::load(&dir.join("../../data/terrain/nordland")).expect("nordland");
+        // Nordland's place is a wooded shore, where trees keep off the water.
+        for (t, x, z, reach_m) in [
+            (sierra(), -1600.0, -9280.0, 200.0),
+            (nordland, 3_000.0, 12_000.0, 3_000.0),
+        ] {
+            let ground = TreeGround::new(&t);
+            let woods = sortie_terrain::woods::Woods::new(&t);
+            let near = |tr: &Tree| (tr.base_m.x - x).hypot(tr.base_m.z - z) < reach_m;
+            let mut seen = Vec::new();
+            let block = |v: f64| (v / BLOCK_M).floor() as i64;
+            for bz in block(z - reach_m)..=block(z + reach_m) {
+                for bx in block(x - reach_m)..=block(x + reach_m) {
+                    plant(&ground, bx, bz, &mut seen);
+                }
+            }
+            let mut solid = Vec::new();
+            woods.trees_near(x, z, reach_m, &|x, z| t.height_at(x, z), |tr| {
+                solid.push(tr)
+            });
+            seen.retain(near);
+            solid.retain(near);
+            let by_place = |a: &Tree, b: &Tree| {
+                (a.base_m.x.total_cmp(&b.base_m.x)).then(a.base_m.z.total_cmp(&b.base_m.z))
+            };
+            seen.sort_by(by_place);
+            solid.sort_by(by_place);
+            assert!(seen.len() > 50, "{}", seen.len());
+            assert!(seen == solid, "{} seen, {} solid", seen.len(), solid.len());
+        }
+    }
+
+    #[test]
+    fn nothing_stands_in_the_sea() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let t = Terrain::load(&dir.join("../../data/terrain/nordland")).expect("nordland");
+        let g = TreeGround::new(&t);
+        let texel_m = t.heightfield.extent_m() / f64::from(t.land_use.size());
+        let water = |x: f64, z: f64| {
+            let at = |v: f64, o: f64| ((v - o) / texel_m).floor() as i64;
+            let o = t.heightfield.origin_m();
+            t.land_use.get(at(x, o.x), at(z, o.y)).class() == sortie_terrain::LandUse::Water
+        };
+        // Every few metres over 40 km2 of wooded shore round the airfield.
+        let mut checked = 0;
+        for k in 0..1_000 {
+            for i in 0..1_000 {
+                let (x, z) = (f64::from(i) * 6.3, 9_000.0 + f64::from(k) * 6.3);
+                if !g.wooded(x, z) && g.open_rock(x, z).is_none() {
+                    continue;
+                }
+                checked += 1;
+                for (dx, dz) in [(9.0, 0.0), (-9.0, 0.0), (0.0, 9.0), (0.0, -9.0)] {
+                    assert!(!water(x + dx, z + dz), "water beside {x}, {z}");
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
     }
 
     #[test]

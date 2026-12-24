@@ -23,6 +23,7 @@ pub mod landuse;
 pub mod lod;
 pub mod noise;
 mod par;
+pub mod sea;
 pub mod woods;
 
 pub use desc::{

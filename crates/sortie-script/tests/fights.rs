@@ -212,11 +212,13 @@ impl Passes {
 
 /// Attacks the ground targets: shallow dives with bombs, then the gun, with a
 /// climb away after every pass. Each pass comes from another side, or one that
-/// failed would be flown again just the same.
+/// failed would be flown again just the same. Where the target lies in a
+/// valley with this heading, radians, passes follow it and are longer.
 fn strike(
     f: &mut Flight,
     ground: Ground<'_>,
     passes: &mut Passes,
+    valley_rad: Option<f64>,
 ) -> (ControlInputs, PlayerCombatCommands) {
     let s = f.world.player().state;
     let live = f.world.ground_targets.iter().filter(|t| !t.destroyed());
@@ -237,7 +239,7 @@ fn strike(
     };
     if passes.away {
         // Out and up, then round again.
-        if dist > 5_500.0 {
+        if dist > valley_rad.map_or(5_500.0, |_| 9_000.0) {
             passes.away = false;
         }
         if s.agl_m < 900.0 {
@@ -249,6 +251,11 @@ fn strike(
         let out = ((s.pos_ned_m - target) * flat).normalize_or(DVec3::X);
         let out = DQuat::from_rotation_z(0.6 * f64::from(passes.flown % 3)) * out;
         let mut p = s.pos_ned_m + out * 4_000.0;
+        if let Some(valley) = valley_rad {
+            let turn = 0.08 * (f64::from(passes.flown % 3) - 1.0);
+            let along = DVec3::new((valley + turn).cos(), (valley + turn).sin(), 0.0);
+            p = target + along * 12_000.0 * along.dot(s.vel_ned_mps).signum();
+        }
         p.z = target.z - 1_500.0;
         return (point_at(f, p, 240.0), cmds);
     }
@@ -269,7 +276,9 @@ fn strike(
         } else if let Some(h) = hit {
             let short = (target - h.pos_ned_m) * flat;
             aim += short.clamp_length_max(900.0) * 1.6;
-            if short.length() < 9.0 && f.world.bombs.is_empty() {
+            // Passes along one line meet the same crosswind every time.
+            let near_m = valley_rad.map_or(9.0, |_| 18.0);
+            if short.length() < near_m && f.world.bombs.is_empty() {
                 cmds.drop_bomb = Some(RACK);
                 f.bombs -= 1;
                 passes.over();
@@ -425,7 +434,7 @@ fn attack(id: &str, limit_s: f64) {
                 let to = frames::render_to_ned_pos(at);
                 return (point_at(f, to, 240.0), PlayerCombatCommands::default());
             }
-            strike(f, ground, &mut passes)
+            strike(f, ground, &mut passes, None)
         })
     });
 }
@@ -485,6 +494,138 @@ fn vale_depot() {
     attack("13_vale_depot", 900.0);
 }
 
+/// Follows the fjord low down, then attacks and leaves by the other one.
+#[test]
+fn below_the_ridges() {
+    // Along the middle of the water, render `(x, z)`.
+    const FJORD: [(f64, f64); 8] = [
+        (30_000.0, -27_500.0),
+        (37_500.0, -21_500.0),
+        (43_000.0, -16_800.0),
+        (50_000.0, -14_900.0),
+        (51_500.0, -10_500.0),
+        (53_800.0, -3_000.0),
+        (54_500.0, 1_500.0),
+        (51_000.0, 6_100.0),
+    ];
+    let id = "18_below_the_ridges";
+    tries(id, 1, |gusts| {
+        let (mut next, mut passes) = (0, Passes::default());
+        let mut highest_m = 0.0_f64;
+        let flown = play(id, 900.0, gusts, |f, ground| {
+            let s = f.world.player().state;
+            let at = s.render_pos_m();
+            let to = |x: f64, z: f64, up: f64| frames::render_to_ned_pos(DVec3::new(x, up, z));
+            // Up the fjord it only follows the water.
+            if next < FJORD.len() {
+                let (x, z) = FJORD[next];
+                let left = (x - at.x).hypot(z - at.z);
+                if left < if next == 7 { 4_500.0 } else { 1_500.0 } {
+                    next += 1;
+                }
+                highest_m = highest_m.max(at.y);
+                return (point_at(f, to(x, z, 430.0), 230.0), Default::default());
+            }
+            if f.rt.latest.completed_stages >= 3 {
+                let w = &f.rt.desc.waypoints[3];
+                let out = to(w.render_x_m, w.render_z_m, 1_100.0);
+                return (point_at(f, out, 250.0), Default::default());
+            }
+            let near = f.world.aircraft.iter().any(|a| {
+                !a.friendly && a.is_alive() && a.state.pos_ned_m.distance(s.pos_ned_m) < 9_000.0
+            });
+            if near {
+                return fight(f, ground, None, true);
+            }
+            strike(f, ground, &mut passes, Some(35f64.to_radians()))
+        });
+        assert!(highest_m < 700.0, "{highest_m:.0} m, over the walls");
+        flown
+    });
+}
+
+/// Takes off from Nordland Air Base first.
+#[test]
+fn from_the_sea() {
+    let id = "19_from_the_sea";
+    tries(id, 1, |gusts| {
+        let mut up = false;
+        play(id, 700.0, gusts, |f, ground| {
+            let s = f.world.player().state;
+            up |= s.agl_m > 350.0;
+            if up {
+                return fight(f, ground, None, true);
+            }
+            let (_, pitch, roll) = s.euler_rad();
+            let rotate = s.tas_mps > 80.0;
+            let inputs = ControlInputs {
+                pitch: if rotate {
+                    ((0.24 - pitch) * 3.0).clamp(-0.2, 0.55)
+                } else {
+                    0.0
+                },
+                roll: if s.gear.weight_on_wheels {
+                    0.0
+                } else {
+                    (-roll * 1.5).clamp(-0.5, 0.5)
+                },
+                throttle: 1.0,
+                gear_down: s.agl_m < 20.0,
+                ..ControlInputs::default()
+            };
+            (inputs, PlayerCombatCommands::default())
+        })
+    });
+}
+
+#[test]
+fn lofoten_wall() {
+    dogfight("20_lofoten_wall", 600.0, true, 1);
+}
+
+/// Somebody who only holds the jet where it is loses, without a shot.
+#[test]
+fn nordland_is_lost_if_nothing_is_done() {
+    for id in ["18_below_the_ridges", "19_from_the_sea", "20_lofoten_wall"] {
+        let (outcome, f) = play(id, 900.0, 0, |f, _| {
+            let s = f.world.player().state;
+            if s.gear.weight_on_wheels {
+                // Stands on the runway with the engine at idle.
+                let parked = ControlInputs {
+                    throttle: 0.0,
+                    gear_down: true,
+                    brake_l: 1.0,
+                    brake_r: 1.0,
+                    ..ControlInputs::default()
+                };
+                return (parked, PlayerCombatCommands::default());
+            }
+            // Circles over open water.
+            let start = &f.rt.desc.player_start;
+            let PlayerStart::Airborne {
+                render_x_m,
+                render_z_m,
+                ..
+            } = *start
+            else {
+                return Default::default();
+            };
+            let turn = f.world.sim_time_s * 0.033;
+            let at = DVec3::new(
+                render_x_m - 6_000.0 + 6_000.0 * turn.cos(),
+                600.0,
+                render_z_m + 6_000.0 * turn.sin(),
+            );
+            let inputs = point_at(f, frames::render_to_ned_pos(at), 200.0);
+            (inputs, PlayerCombatCommands::default())
+        });
+        let told = &f.rt.latest;
+        eprintln!("{id}: {:.0} s, {}", f.world.sim_time_s, told.objective);
+        assert_eq!(outcome, MissionOutcome::Lost, "{id}: {told:?}");
+        assert!(!f.world.player().state.gear.crashed, "{id}: {told:?}");
+    }
+}
+
 #[test]
 fn every_mission_is_lost_with_the_aircraft() {
     let ids: Vec<String> = discover_missions(&data())
@@ -507,6 +648,11 @@ fn nothing_starts_inside_a_hill() {
     for e in discover_missions(&data()).expect("missions") {
         let map = data().join("terrain").join(&e.desc.theatre);
         let terrain = Terrain::load(&map).expect("map");
+        for t in &e.desc.ground_targets {
+            let ground = terrain.height_at(t.render_x_m, t.render_z_m);
+            let sea = terrain.desc.sea_level_m.unwrap_or(f64::MIN);
+            assert!(ground > sea + 0.5, "{}: {t:?} stands in the sea", e.desc.id);
+        }
         for a in &e.desc.enemies {
             // The first seconds of flight, and the circle it goes to.
             let hdg = a.heading_deg.to_radians();

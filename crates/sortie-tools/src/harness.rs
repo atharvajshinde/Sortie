@@ -68,6 +68,9 @@ pub struct Harness {
     width: u32,
     height: u32,
     loaded_tier: Option<QualityTier>,
+    /// Map to show instead of the scene's own.
+    map: Option<String>,
+    loaded_map: Option<String>,
     loaded_cockpit: bool,
     aircraft: String,
     liveries: Vec<String>,
@@ -137,6 +140,8 @@ impl Harness {
             height,
             loaded_tier: None,
             loaded_cockpit: false,
+            map: None,
+            loaded_map: None,
             aircraft: "f16c".to_owned(),
             liveries: Vec::new(),
             control_stop: 0,
@@ -147,6 +152,11 @@ impl Harness {
     pub fn label(&self) -> String {
         let caps = self.renderer.gl().caps();
         format!("{} [{}]", caps.renderer, caps.api_label())
+    }
+
+    /// Shows this map (a folder in `data/terrain/`) whatever the scene asks for.
+    pub fn use_map(&mut self, id: &str) {
+        self.map = Some(id.to_owned());
     }
 
     /// Chooses the aircraft whose models the scenes use. Call before rendering.
@@ -223,17 +233,14 @@ impl Harness {
         frame: &Scene,
     ) -> Result<RgbaImage, HarnessError> {
         let tier_changed = self.loaded_tier != Some(tier);
-        if scene.needs_terrain() && (!self.renderer.has_terrain() || tier_changed) {
+        let map = self.map.clone().unwrap_or_else(|| scene.map().to_owned());
+        let map_changed = self.loaded_map.as_ref() != Some(&map);
+        if scene.needs_terrain() && (map_changed || tier_changed) {
             let data_dir =
                 sortie_core::paths::find_data_dir().ok_or(HarnessError::MissingDataDir)?;
-            let sierra = data_dir.join("terrain/sierra");
-            let terrain_dir = if sierra.join("terrain.ron").is_file() {
-                sierra
-            } else {
-                data_dir.join("terrain/vale")
-            };
-            let terrain = Terrain::load(&terrain_dir)?;
+            let terrain = Terrain::load(&data_dir.join("terrain").join(&map))?;
             self.renderer.load_terrain(&terrain, tier)?;
+            self.loaded_map = Some(map);
         }
         let need_ac = scene.needs_aircraft();
         let need_cp = scene.needs_cockpit();

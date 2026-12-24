@@ -17,6 +17,10 @@ uniform float u_plain_y_m;        // altitude of the plain
 uniform float u_sun_disc;         // 1 draws the sun disc, 0 leaves it out
 uniform vec3 u_disc_color;        // sunlight at the camera's altitude
 uniform vec2 u_plain_km;          // flat radius of the plain, Earth radius
+#ifdef SEA
+uniform vec2 u_sea_eye;           // camera x and z in world metres
+const float OPEN_SEA_M = 1000.0;  // from any shore
+#endif
 
 // Glare around the sun as a camera or eye sees it: a bright core a few
 // degrees wide and six faint spikes. Drawn only on sky pixels, so terrain,
@@ -67,6 +71,9 @@ void main() {
     float sun_angle = length(d - u_sun_dir);
     float sun_aa = 1.5 * fwidth(sun_angle);
 
+#ifdef SEA
+    float px = max(length(dFdx(d)), length(dFdy(d)));
+#endif
     float height = u_camera_y_m - u_plain_y_m;
     float dist = plain_distance(d, height);
     vec3 c;
@@ -81,7 +88,11 @@ void main() {
         c += u_disc_color * 6.0 * disc * u_sun_disc;
         c = mix(c, through_murk(c, d, 200000.0), u_murk_top.y);
     } else {
+#ifdef SEA
+        vec3 ground = sea_light(u_sea_eye + d.xz * dist, d, dist, px, OPEN_SEA_M, 1.0);
+#else
         vec3 ground = light_matte(u_plain_albedo, vec3(0.0, 1.0, 0.0), 1.0, 1.0);
+#endif
         c = through_murk(ground, d, dist);
         c = fade_into_air(c, d, air_transmittance(dist, -height));
     }

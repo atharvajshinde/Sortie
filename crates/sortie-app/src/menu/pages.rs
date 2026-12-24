@@ -984,6 +984,8 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
             &sentence_case(&e.callsign),
             if e.drone {
                 "Target drone, unarmed".to_owned()
+            } else if e.escorted {
+                "Raider, flies straight on".to_owned()
             } else {
                 let gun = if e.rounds == Some(0) { "No gun" } else { "Gun" };
                 let missiles = match e.aim9_count {
@@ -994,7 +996,11 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
             },
         ));
     }
-    let escorted = desc.enemies.iter().filter(|e| e.escorted).count();
+    let escorted = desc
+        .enemies
+        .iter()
+        .filter(|e| e.friendly && e.escorted)
+        .count();
     if escorted > 0 {
         rows.push(fact("To protect", format!("{escorted} aircraft")));
     }
@@ -2207,7 +2213,13 @@ fn credits() -> Vec<Row> {
         fact("F-16C cockpit", "Sortie contributors"),
         heading("Map data"),
         fact("Sierra Range", "U.S. Geological Survey, public domain"),
+        fact("Nordland, heights", "Kartverket, CC BY 4.0"),
+        fact("Nordland, colours", "EOX and Copernicus, CC BY 4.0"),
+        fact("Nordland, land cover", "ESA WorldCover, CC BY 4.0"),
         fact("The Vale", "Sortie contributors"),
+        text(
+            "Nordland: heights (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
+        ),
         heading("Lettering"),
         fact("B612", "The B612 Project Authors, OFL 1.1"),
     ]

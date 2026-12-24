@@ -411,7 +411,7 @@ impl Game {
             }
         }
         Launch::Free {
-            map: self.maps.iter().position(|m| m.id == HOME_MAP).unwrap_or(0),
+            map: self.first_map(opts.map.as_deref()),
             start: opts.start,
         }
     }
@@ -623,6 +623,21 @@ impl Game {
             self.terrain = Some((map, t));
         }
         Ok(())
+    }
+
+    /// The map asked for on the command line, or the one at home.
+    fn first_map(&self, asked: Option<&str>) -> usize {
+        let of = |id: &str| self.maps.iter().position(|m| m.id == id);
+        asked
+            .and_then(|id| {
+                let found = of(id);
+                if found.is_none() {
+                    tracing::warn!("unknown map `{id}`; flying at home");
+                }
+                found
+            })
+            .or_else(|| of(HOME_MAP))
+            .unwrap_or(0)
     }
 
     fn home_map(&self) -> Option<usize> {

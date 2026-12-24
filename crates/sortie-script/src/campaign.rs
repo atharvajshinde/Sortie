@@ -63,7 +63,7 @@ mod tests {
     use crate::desc::{MissionKind, discover_missions};
 
     #[test]
-    fn the_campaign_flies_every_combat_mission_once() {
+    fn the_campaign_flies_every_fight_of_its_two_maps_once() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let missions = discover_missions(&data).expect("missions");
         let c = CampaignDesc::load(&data, &missions)
@@ -73,7 +73,8 @@ mod tests {
         flown.sort();
         let mut fights: Vec<_> = missions
             .iter()
-            .filter(|m| m.desc.kind == MissionKind::Combat)
+            // Nordland's fights stand on their own.
+            .filter(|m| m.desc.kind == MissionKind::Combat && m.desc.theatre != "nordland")
             .map(|m| m.desc.id.clone())
             .collect();
         fights.sort();

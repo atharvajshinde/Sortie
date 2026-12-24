@@ -594,6 +594,11 @@ fn standing(roster: &[RosterEntry], me: u8, map: Option<&MapInfo>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+    use sortie_sim::aircraft::{AircraftState, ControlInputs};
+    use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+    use sortie_terrain::Terrain;
+
     use super::*;
 
     fn entry(player: u8, name: &str, side: Side, kills: u16) -> RosterEntry {
@@ -648,6 +653,77 @@ mod tests {
         assert!(lobby.active());
         lobby.leave();
         assert!(!lobby.active());
+    }
+
+    #[test]
+    fn a_server_and_a_player_fly_over_nordland() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let any = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let free = Udp::bind(any).and_then(|s| s.local_addr());
+        let port = free.expect("a port").port();
+        let options = HostOptions {
+            name: "Test".to_owned(),
+            map: MapInfo {
+                theatre: "nordland".to_owned(),
+                sky: "noon".to_owned(),
+                weather: Weather::default(),
+                mode: Mode::FreeForAll,
+                score_limit: 0,
+                seed: 1,
+                wind: WindLevel::Light,
+            },
+            port,
+            places: 2,
+            bots: 3,
+        };
+        let host = Hosted::start(data.clone(), options).expect("thread");
+        let mut lobby = Lobby::default();
+        let to = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        lobby.join(&data, to, "nordland", "Ann");
+        assert!(lobby.active(), "{}", lobby.view().message);
+
+        let terrain = Terrain::load(&data.join("terrain/nordland")).expect("map");
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        let fleet = Fleet::load(&data).expect("jets");
+        let airframe = std::sync::Arc::clone(fleet.get(0));
+        let state =
+            AircraftState::airborne(&airframe.spec, DVec3::NEG_Z * 9_000.0, 0.0, 200.0, 0.5, 0.8);
+        let mut world = CombatWorld::new(airframe, state, 1);
+        let mut fleet = Some(fleet);
+        let began = Instant::now();
+        let flies = |l: &Lobby, w: &CombatWorld| {
+            matches!(&l.step, Step::Joined(c, _) if c.flying() && c.stats().snapshots > 30)
+                && w.aircraft.len() == 4
+        };
+        while !flies(&lobby, &world) && began.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            match lobby.poll(&data, "Ann", 1.0 / 120.0) {
+                Some(Event::Load(map)) => {
+                    assert_eq!(map, "nordland");
+                    let fleet = fleet.take().expect("asked for once");
+                    lobby.loaded(&mut world, fleet, 0, "standard");
+                }
+                Some(Event::Over) => panic!("{}", lobby.view().message),
+                None => {}
+            }
+            if let Some(c) = lobby.client()
+                && *c.phase() == Phase::Playing
+            {
+                let hands_off = ControlInputs::default();
+                c.step(
+                    &mut world,
+                    &hands_off,
+                    &PlayerCombatCommands::default(),
+                    &ground,
+                );
+            }
+        }
+        assert!(flies(&lobby, &world), "{}", lobby.view().message);
+        for a in world.aircraft.iter().filter(|a| a.is_alive()) {
+            let p = a.state.render_pos_m();
+            assert!(p.y > ground(p.x, p.z), "{} is under the ground", a.id);
+        }
+        drop(host);
     }
 
     #[test]

@@ -110,6 +110,16 @@ pub fn tree_at(soil: &impl Soil, gx: i64, gz: i64) -> Option<Tree> {
     })
 }
 
+/// Whether texel `k` of `lu` or one of the eight around it is water. On a map
+/// with a sea nothing grows there: the shoreline is drawn smoother than its
+/// texels.
+pub fn next_to_water(lu: &LandUseMap, k: usize) -> bool {
+    let n = lu.size() as usize;
+    let (x, y) = (k % n, k / n);
+    let around = |c: usize| c.saturating_sub(1)..=(c + 1).min(n - 1);
+    around(y).any(|j| around(x).any(|i| lu.texels()[j * n + i].class() == LandUse::Water))
+}
+
 /// One bit per land-use texel over a square of the map.
 #[derive(Debug, Clone, PartialEq)]
 struct Mask {
@@ -117,10 +127,10 @@ struct Mask {
 }
 
 impl Mask {
-    fn new(lu: &LandUseMap, wanted: impl Fn(LandUse) -> bool) -> Self {
+    fn new(lu: &LandUseMap, wanted: impl Fn(usize, LandUse) -> bool) -> Self {
         let mut bits = vec![0u64; lu.texels().len().div_ceil(64)];
         for (k, cover) in lu.texels().iter().enumerate() {
-            if wanted(cover.class()) {
+            if wanted(k, cover.class()) {
                 bits[k / 64] |= 1 << (k % 64);
             }
         }
@@ -143,13 +153,13 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(corner_m: DVec2, side_m: f64, lu: &LandUseMap) -> Self {
+    fn new(corner_m: DVec2, side_m: f64, lu: &LandUseMap, coast: bool) -> Self {
         Self {
             corner_m,
             side_m,
             size: i64::from(lu.size()),
-            wood: Mask::new(lu, LandUse::is_canopy),
-            water: Mask::new(lu, |c| c == LandUse::Water),
+            wood: Mask::new(lu, |k, c| c.is_canopy() && !(coast && next_to_water(lu, k))),
+            water: Mask::new(lu, |_, c| c == LandUse::Water),
         }
     }
 
@@ -167,6 +177,8 @@ impl Layer {
 pub struct Woods {
     core: Layer,
     outer: Option<Layer>,
+    /// The map has a sea, which goes on beyond its edge.
+    sea: bool,
 }
 
 struct WithHeights<'a, F> {
@@ -193,12 +205,14 @@ impl Woods {
     /// Reads the land use of a map.
     pub fn new(terrain: &Terrain) -> Self {
         let hf = &terrain.heightfield;
+        let sea = terrain.desc.sea_level_m.is_some();
         Self {
-            core: Layer::new(hf.origin_m(), hf.extent_m(), &terrain.land_use),
+            core: Layer::new(hf.origin_m(), hf.extent_m(), &terrain.land_use, sea),
             outer: terrain.outer.as_ref().map(|o| {
                 let hf = &o.heightfield;
-                Layer::new(hf.origin_m(), hf.extent_m(), &o.land_use)
+                Layer::new(hf.origin_m(), hf.extent_m(), &o.land_use, sea)
             }),
+            sea,
         }
     }
 
@@ -207,9 +221,9 @@ impl Woods {
         of(&self.core).or_else(|| self.outer.as_ref().and_then(of))
     }
 
-    /// Whether `(x, z)` is water.
+    /// Whether `(x, z)` is water. A sea has no end.
     pub fn is_water(&self, x: f64, z: f64) -> bool {
-        self.look(x, z).is_some_and(|(l, k)| l.water.get(k))
+        self.look(x, z).map_or(self.sea, |(l, k)| l.water.get(k))
     }
 
     /// Calls `each` with every tree within `reach_m` of `(x, z)`, on ground of

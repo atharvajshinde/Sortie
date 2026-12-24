@@ -1585,3 +1585,62 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-747: The pilot feels the ground.** The push of the ground on the hull counts in the G reading, up to 3 G. Harder than that is a blow.
 - **D-748: Smoke and dust fade close to the eye**, because one flat picture there covered the whole cockpit.
 - **D-749: `--crash-demo belly|wreck|water|dive|eject`** shows each ending, for pictures and to try it. It draws no HUD.
+
+## Nordland, a map with a sea (2026-12-24)
+
+- **D-760: Nordland is baked by a script of its own**, `scripts/fetch_nordland.py`. It borrows what fits from `fetch_terrain.py` and leaves
+  that and Sierra alone. Heights are Kartverket's NHM, colour is Sentinel-2 cloudless 2016 (the only year under CC BY), land cover and
+  water are ESA WorldCover 2021. Its UTM formulas agree with Kartverket's transformation service to under 1 mm at four points.
+- **D-761: Height sample 0 is the sea, exactly 0 m.** Dry ground starts at 0.6 m (our choice), so no land shares the sea's height. What is
+  sea comes from the land cover together with the heights: WorldCover alone takes asphalt for water, and the heights have holes at sea.
+- **D-762: The height server sends sparse TIFF files.** Pillow reads the file's header as heights where a tile is missing, so the
+  script has a small reader that marks those tiles as empty.
+- **D-763: A lake is the water whose neighbours differ by less than 0.25 m.** It gets one level. Rivers that leave it stay on their slope.
+- **D-764: The shore along the east and south edge is invented.** Beyond the map there is only sea, so land there goes down to it over about
+  10 km, valleys first. Lakes on ground that slopes for this reason are left out; the largest is Storglomvatnet beside Svartisen.
+- **D-765: The runway is not the real one of Bodø.** It lies at x 3600, z 11150, heading 073, because the base's buildings need 446 m on its
+  south side. Of the places tried this one is dry throughout, needs 1.7 m of levelling on average and has 10 m or more of room
+  under a 3 degree approach at both ends. The real runway is painted over with grass.
+- **D-766: Colours are graded with two reference tones**, woods and bare rock, matched to the same classes in Sierra. The sea has one deep
+  blue, so the seam of the mosaic is gone; pale shallows are kept where the satellite saw them. Water is alpha 0 exactly where land use says Water.
+- **D-767: On the 80 m map ridges keep their own height** instead of an average, which cost summits up to 39 m. An island smaller
+  than the grid keeps one point.
+- **D-768: The licence of the colour layer is taken from the layer itself.** EOX's WMS capabilities (read 2026-12-24) say of
+  `s2cloudless`, "layer for 2016", that it is released under CC BY 4.0. Their general licence page of the same day describes only
+  non-commercial and paid use and does not mention 2016. We use the 2016 layer only, with the wording that its entry gives.
+
+### The sea of Nordland
+
+- **D-770: The sea is compiled in, not switched on.** `GroundLook` (`sortie-render/src/sea.rs`) puts definitions in front of the terrain and
+  sky shaders of a map with `sea_level_m`. Sierra and Vale get the same shader text as before, so their pictures and cost cannot change.
+- **D-771: Terrain and sky draw the sea with one function** (`data/shaders/sea.frag`), from world position and pixel size, never from texture
+  coordinates of a map. That is why no line shows where the map ends. The surface is flat on every tier.
+- **D-772: Waves too small for a pixel become roughness.** The wave patch keeps the squares of its slopes; their average in the mip chain,
+  less the square of the average slope, is what was lost. It widens the glitter and dulls the mirror (Bruneton et al. 2010, eq. 26).
+  Steepness is that of a wind of about 7 m/s (Cox & Munk 1954). The waves of the patch follow k^-4 (Phillips 1958).
+- **D-773: The shoreline comes from distances, not from texels.** The spare alpha of the surface map holds the metres to the shore, worked out
+  from the land use when a map loads. It costs no memory, has no steps, and also gives shallows, wet rock, a broken swash line and
+  calmer water behind land. There is no depth data: pale shallows are a guess from the distance to land.
+- **D-774: Where coarse ground rises out of the sea before the shore, it is drawn as wet rock**, near the camera. Otherwise the water would
+  climb hillsides on Potato, whose finest cells are 80 m.
+- **D-775: The Nordic haze is a measured clear day.** Its optical depth is 0.048, as measured at ALOMAR, Andenes, in the first days of July 2005
+  (AMS conference paper 120185); the yearly mean there is about 0.1. That gives 85 km of visibility. ESTIMATED: the scale height of
+  1,500 m, the humidity and the height of the cloud base.
+- **D-776: Lasting snow shows from 450 to 700 m on a Nordic map**, not 2,550 to 2,850 m. Bushes and rocks there have their own colours, by eye.
+- **D-777: Plants and rocks keep one land-use texel away from water** on maps with a sea, since the drawn shoreline is smoother than the texels.
+- **D-778: The sun's glitter is held back** (`g / (1 + 0.55 g)`), because the real one would burn out every wave in it.
+
+### Flying and fighting in Nordland
+
+- **D-780: The sea is water to the simulation, also beyond the map.** A jet put down gently floats and then sinks (D-746), for the
+  player, computer pilots and the server alike. This replaces a check in the game's session that wrecked it at the first touch.
+  The trees that stop a jet keep off the shore like the drawn ones (D-777), by the same function.
+- **D-781: `--map` chooses the map of the first flight**, so that a start on any runway can be photographed and tried from the command line.
+- **D-782: Nordland's three fights are not in the campaign.** It is written for the Sierra and the Vale. Its test now asks for every
+  fight of those two maps.
+- **D-783: Mission 18 is flown by a rule, not by a model of a radar.** Above 700 m for more than 8 s in all, the radar has the jet and two
+  fighters come. The mission says so in its briefing. 700 m is about the height of the walls of the fjord.
+- **D-784: Raiders are `escorted` aircraft of the enemy**: they fly straight to their goal and never fight. Scripts get `escorted.first_m`,
+  the way that the first one still has. They are F/A-18Cs, since the game has no bombers, and no ships are faked.
+- **D-785: "Dusk" in Nordland is the midnight sun**, and "Dark night" is a twilight. The skies keep their dates in June and August, and
+  the sun is worked out for 67.4 degrees north, where it does not set in June. That is right, so no sky was changed.

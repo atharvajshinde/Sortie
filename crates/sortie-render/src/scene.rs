@@ -131,20 +131,59 @@ pub enum TestScene {
     AircraftCockpit,
     /// 16-aircraft Potato formation stress test spanning LOD0..LOD3 (M4).
     AircraftFormation,
+    /// Open sea off Nordland, low, towards the sun.
+    NordlandSea,
+    /// The coast at the airfield of Nordland.
+    NordlandCoast,
+    /// Up a fjord of Nordland.
+    NordlandFjord,
+    /// High over the islands of Nordland.
+    NordlandHigh,
+}
+
+/// Where the camera of a Nordland scene is and how the sun stands.
+struct NordlandView {
+    at_m: [f64; 3],
+    heading_deg: f32,
+    pitch_deg: f32,
+    /// Compass direction and height of the sun, degrees.
+    sun_deg: [f32; 2],
+}
+
+/// The air of a map with this preset.
+pub fn map_air(sky: sortie_terrain::SkyPreset) -> SkyPalette {
+    use sortie_terrain::SkyPreset;
+    match sky {
+        SkyPreset::Temperate => SkyPalette::temperate(),
+        SkyPreset::HighDesert => SkyPalette::sierra(),
+        SkyPreset::Nordic => SkyPalette::nordic(),
+    }
 }
 
 impl TestScene {
     /// Original M0/M1/M2 golden-image baseline scenes.
     pub const GOLDEN_BASE: [Self; 3] = [Self::Sky, Self::LitMesh, Self::Terrain];
 
+    /// Scenes of the Nordland map, with golden images of their own.
+    pub const GOLDEN_NORDLAND: [Self; 4] = [
+        Self::NordlandSea,
+        Self::NordlandCoast,
+        Self::NordlandFjord,
+        Self::NordlandHigh,
+    ];
+
     /// Every verification scene, in harness order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::Sky,
         Self::LitMesh,
         Self::Terrain,
         Self::AircraftChase,
         Self::AircraftCockpit,
         Self::AircraftFormation,
+        Self::NordlandSea,
+        Self::NordlandCoast,
+        Self::NordlandFjord,
+        Self::NordlandHigh,
     ];
 
     /// Stable name used on the command line and in golden-image file names.
@@ -156,15 +195,42 @@ impl TestScene {
             Self::AircraftChase => "aircraft-chase",
             Self::AircraftCockpit => "aircraft-cockpit",
             Self::AircraftFormation => "aircraft-formation",
+            Self::NordlandSea => "nordland-sea",
+            Self::NordlandCoast => "nordland-coast",
+            Self::NordlandFjord => "nordland-fjord",
+            Self::NordlandHigh => "nordland-high",
+        }
+    }
+
+    /// The map it shows: a folder name in `data/terrain/`.
+    pub fn map(self) -> &'static str {
+        match self.nordland() {
+            Some(_) => "nordland",
+            None => "sierra",
+        }
+    }
+
+    fn nordland(self) -> Option<NordlandView> {
+        let view = |at_m, heading_deg, pitch_deg, sun_deg| {
+            Some(NordlandView {
+                at_m,
+                heading_deg,
+                pitch_deg,
+                sun_deg,
+            })
+        };
+        match self {
+            Self::NordlandSea => view([-42_000.0, 60.0, 5_000.0], 215.0, -3.0, [205.0, 16.0]),
+            Self::NordlandCoast => view([-1_500.0, 450.0, 13_500.0], 60.0, -9.0, [200.0, 22.0]),
+            Self::NordlandFjord => view([3_000.0, 900.0, 19_500.0], 75.0, -9.0, [205.0, 20.0]),
+            Self::NordlandHigh => view([-12_000.0, 9_500.0, 30_000.0], 20.0, -22.0, [205.0, 20.0]),
+            _ => None,
         }
     }
 
     /// True if this scene requires a loaded terrain map.
     pub fn needs_terrain(self) -> bool {
-        matches!(
-            self,
-            Self::Terrain | Self::AircraftChase | Self::AircraftCockpit | Self::AircraftFormation
-        )
+        !matches!(self, Self::Sky | Self::LitMesh)
     }
 
     /// True if this scene requires the baked F-16C external aircraft bundle.
@@ -196,6 +262,23 @@ impl TestScene {
         let sun_dir = direction(32f32.to_radians(), 24f32.to_radians());
         let sierra_sun = direction(118f32.to_radians(), 28f32.to_radians());
         match self {
+            Self::NordlandSea | Self::NordlandCoast | Self::NordlandFjord | Self::NordlandHigh => {
+                let base = Self::Terrain.frame(time_s, width, height);
+                self.nordland().map_or(base.clone(), |v| Scene {
+                    view: SkyView {
+                        camera: CameraBasis::from_heading_pitch(
+                            v.heading_deg.to_radians(),
+                            v.pitch_deg.to_radians(),
+                        ),
+                        camera_altitude_m: v.at_m[1] as f32,
+                        sun_dir: direction(v.sun_deg[0].to_radians(), v.sun_deg[1].to_radians()),
+                        ..base.view
+                    },
+                    camera_pos_m: DVec3::from_array(v.at_m),
+                    palette: SkyPalette::nordic(),
+                    ..base
+                })
+            }
             Self::Sky => Scene {
                 view: SkyView {
                     camera: CameraBasis::from_heading_pitch(0.0, 10f32.to_radians()),

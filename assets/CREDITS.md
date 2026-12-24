@@ -31,6 +31,18 @@ by any of their owners, and `MIT OR Apache-2.0` does not cover the marks.
 | **USGS The National Map Imagery** (`USGSImageryOnly`, core 10 m + outer 40 m) | `data/terrain/sierra/{albedo,outer_albedo,landuse,outer_landuse}.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer |
 | **Poly Haven Terrain Micro-Detail** (`aerial_rocks_02`, `aerial_grass_rock`, `sand_01`, `snow_02`) | `data/terrain/sierra/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
 
+## Terrain Data (Nordland)
+
+All of it is changed: levelled, recoloured and, along the land edges of the map, given an invented shore
+(`scripts/fetch_nordland.py`). Each attribution below is the wording its licence page asks for.
+
+| Asset | Local Path | Attribution | Licence | Source URL |
+|-------|------------|-------------|---------|------------|
+| **NHM terrain model** (heights, core 20 m + outer 80 m, EPSG:25833) | `data/terrain/nordland/{height,outer_height,normal_ao,outer_normal_ao}.png` | ©Kartverket | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.kartverket.no |
+| **Sentinel-2 cloudless 2016** (colour, core 10 m + outer 40 m) | `data/terrain/nordland/{albedo,outer_albedo,landuse,outer_landuse}.png` | EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (2016 only; later years are non-commercial and are not used) | https://cloudless.eox.at |
+| **ESA WorldCover 2021 v200** (land cover and water) | `data/terrain/nordland/{landuse,outer_landuse,albedo,outer_albedo,height,outer_height}.png` | © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://esa-worldcover.org |
+| **Poly Haven Terrain Micro-Detail** (same file as Sierra) | `data/terrain/nordland/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
+
 ## Stars (sky plan S5)
 
 | Asset | Local Path | Author | Licence | Source URL |

@@ -24,8 +24,8 @@
 
 </div>
 
-Fly an F-16C, F-15C, F/A-18C, F-22A or F-35A over 164 x 164 km of the real Sierra Nevada, built from US Geological Survey heights and satellite
-pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
+Fly an F-16C, F-15C, F/A-18C, F-22A or F-35A over 164 x 164 km of the real Sierra Nevada or of the Norwegian coast around Bodø, built from
+survey heights and satellite pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
 missiles. There is also one jet that never existed, the [XF-15 Altair](#the-jet-that-never-was), for free flight only.
 
 Sortie is written from scratch in Rust. It targets 60 fps on old Intel graphics, a Raspberry Pi 5 or a Steam Deck. That
@@ -39,12 +39,13 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
-| **19 missions**: nine training flights and ten fights over two maps, plus free flight | Spoken radio calls |
+| **22 missions**: nine training flights and 13 fights over three maps, plus free flight | Spoken radio calls |
+| **Three maps**: the Sierra Nevada, Nordland with open sea, fjords and the end of the Lofoten islands, and the Vale, which is invented | Ships |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
 | **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |
-| **Campaign**: the ten fights in a row with five aircraft to lose | |
+| **Campaign**: ten fights over the Sierra and the Vale in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -85,6 +86,22 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
   <img src="docs/media/hangar_light.jpg" width="400" alt="The hangar loadout page, with the F-16C carrying missiles and drop tanks" />
 </picture>
 <br><sub>The hangar, where you choose what hangs under the wings.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/nordland_dark.jpg">
+  <img src="docs/media/nordland_light.jpg" width="400" alt="The air base on the Nordland coast beside the open sea, with hills behind it" />
+</picture>
+<br><sub>Nordland Air Base on the coast at Bodø.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/lofoten_dark.jpg">
+  <img src="docs/media/lofoten_light.jpg" width="400" alt="Steep green peaks of the Lofoten islands rising from the sea" />
+</picture>
+<br><sub>The end of the Lofoten islands, across the water from the base.</sub>
 </td>
 </tr>
 <tr>
@@ -379,8 +396,9 @@ Press `H` in flight for key hints. In free flight `R` starts again in the air an
 in a mission both start it again.
 
 The other training flights cover the cannon, missiles, defence and bombs. The fights run from a pair of bandits to an
-ace, a convoy, a depot at dawn and two damaged jets to bring home. **Campaign** flies all ten in order with five
-jets: a lost one is not replaced. Nobody has yet tried by hand how hard they are.
+ace, a convoy, a depot at dawn and two damaged jets to bring home. Three more are flown over Nordland: up a fjord below
+the ridges, from the runway against raiders over the sea, and among the Lofoten peaks. **Campaign** flies the other ten in
+order with five jets: a lost one is not replaced. Nobody has yet tried by hand how hard they are.
 
 ## Play online
 
@@ -556,7 +574,8 @@ changes.
 
 ## Credits
 
-The map uses public-domain data from the US Geological Survey. The five airframes are based on CC0 models by `mgg8`, and
+The Sierra uses public-domain data from the US Geological Survey. Nordland uses heights by Kartverket, colours from EOxCloudless
+(modified Copernicus Sentinel data 2016) and land cover from ESA WorldCover, all CC BY 4.0 and changed for the game. The five airframes are based on CC0 models by `mgg8`, and
 the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
 licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
 

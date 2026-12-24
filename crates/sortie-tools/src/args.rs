@@ -99,6 +99,22 @@ pub struct SkyViewsArgs {
     pub effects: SkyEffects,
 }
 
+/// `map-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapViewsArgs {
+    pub render: RenderArgs,
+    pub tier: QualityTier,
+    /// Folder in `data/terrain/`.
+    pub map: String,
+    /// Name, then x, altitude and z in metres, heading and pitch in degrees.
+    pub poses: Vec<(String, [f64; 5])>,
+    /// Compass direction and height of the sun, degrees.
+    pub sun_deg: [f32; 2],
+    /// File in `data/sky`; its hour replaces `sun_deg`.
+    pub sky: Option<String>,
+    pub weather: Option<Weather>,
+}
+
 /// `golden` options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoldenArgs {
@@ -181,6 +197,7 @@ pub enum Command {
     JetViews(JetViewsArgs),
     SkyViews(SkyViewsArgs),
     SkyLapse(SkyViewsArgs),
+    MapViews(MapViewsArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -231,6 +248,8 @@ Usage:
                                                    --sky shows a day of data/sky as it is, with
                                                    its moon if that gives the light
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
+  sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID]
+                         --pose NAME:X,ALT,Z,HDG,PITCH ... [--sun AZ,EL] [--sky NAME] [--weather NAME]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
   sortie-tools title-card [RENDER OPTIONS]         The opening card at five moments
@@ -516,6 +535,37 @@ where
                 Command::SkyViews(args)
             })
         }
+        "map-views" => {
+            let (render, extra) = parse_render(&rest, "target/map-views")?;
+            let mut a = MapViewsArgs {
+                render,
+                tier: QualityTier::High,
+                map: "nordland".to_owned(),
+                poses: Vec::new(),
+                sun_deg: [200.0, 20.0],
+                sky: None,
+                weather: None,
+            };
+            let mut it = extra.into_iter();
+            while let Some(flag) = it.next() {
+                let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                let bad = || format!("unknown {flag} value `{v}`");
+                match flag.as_str() {
+                    "--tier" => a.tier = QualityTier::from_name(&v).ok_or_else(bad)?,
+                    "--map" => a.map = v,
+                    "--sky" => a.sky = Some(v),
+                    "--weather" => a.weather = Some(Weather::named(&v).ok_or_else(bad)?),
+                    "--sun" => a.sun_deg = numbers(&v).ok_or_else(bad)?.map(|n| n as f32),
+                    "--pose" => {
+                        let (name, at) = v.split_once(':').ok_or_else(bad)?;
+                        a.poses
+                            .push((name.to_owned(), numbers(at).ok_or_else(bad)?));
+                    }
+                    other => return Err(format!("unknown argument `{other}`")),
+                }
+            }
+            Ok(Command::MapViews(a))
+        }
         "golden" => {
             let (render, extra) = parse_render(&rest, "target/golden")?;
             let mut golden_dir = PathBuf::from("tests/golden");
@@ -593,6 +643,12 @@ where
         }
         other => Err(format!("unknown command `{other}`")),
     }
+}
+
+/// Exactly `N` numbers with commas between them.
+fn numbers<const N: usize>(v: &str) -> Option<[f64; N]> {
+    let parts: Result<Vec<f64>, _> = v.split(',').map(|p| p.trim().parse()).collect();
+    parts.ok()?.try_into().ok()
 }
 
 fn parse_tier(v: &str) -> Result<BakeTier, String> {
@@ -792,6 +848,17 @@ mod tests {
         assert_eq!((r.width, r.height), (DEFAULT_WIDTH, DEFAULT_HEIGHT));
         assert_eq!(r.out_dir, PathBuf::from("target/shots"));
         assert_eq!(p(&[]), Ok(Command::Help));
+    }
+
+    #[test]
+    fn map_view_options() {
+        let c = p(&["map-views", "--pose", "low:1,2,-3,40,-5", "--sun", "200,8"]);
+        let Ok(Command::MapViews(a)) = c else {
+            panic!("map-views should parse");
+        };
+        assert_eq!(a.poses, [("low".to_owned(), [1.0, 2.0, -3.0, 40.0, -5.0])]);
+        assert_eq!((a.sun_deg, a.map.as_str()), ([200.0, 8.0], "nordland"));
+        assert!(p(&["map-views", "--pose", "low:1,2"]).is_err());
     }
 
     #[test]

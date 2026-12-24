@@ -111,7 +111,7 @@ pub struct MissionRuntime {
     wingmen: Vec<u32>,
     /// Liveries that the mission names, by aircraft.
     liveries: BTreeMap<u32, String>,
-    /// Aircraft to protect, and where each is going.
+    /// Aircraft to protect and enemy raiders, and where each is going.
     escorted: Vec<(u32, DVec3)>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
@@ -472,8 +472,8 @@ impl MissionRuntime {
         }
         ctx.set("groups", groups)?;
 
-        // Aircraft to protect: how many are left, and how far the last of them
-        // has to go over the ground.
+        // Aircraft to protect, or raiders to stop: how many are left, and how
+        // far the last and the first of them have to go over the ground.
         let left: Vec<f64> = self
             .escorted
             .iter()
@@ -487,6 +487,8 @@ impl MissionRuntime {
         escorted.set("total", self.escorted.len())?;
         escorted.set("alive", left.len())?;
         escorted.set("dist_m", left.iter().copied().fold(0.0, f64::max))?;
+        // Absent when none is left.
+        escorted.set("first_m", left.iter().copied().min_by(f64::total_cmp))?;
         ctx.set("escorted", escorted)?;
 
         // The mission's own targets come first in the world's list.
