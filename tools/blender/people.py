@@ -26,6 +26,7 @@ import pickle
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import bpy
@@ -57,15 +58,20 @@ def person(k: int, again: bool) -> None:
         pickle.dump((parts, body.joints), out)
 
 
+# Each needs up to 1 GB. Six together ran a PC with 16 GB out of memory beside other work.
+AT_ONCE = 3
+
+
 def one_process_each(jobs: list[list[str]]) -> None:
-    """Runs this script once per person: the cloth solver and the painting use one core."""
+    """Runs this script once per person, `AT_ONCE` at a time: the cloth solver and the painting use one core."""
     env = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"}
     # Inside Blender `sys.executable` is its Python, which has no `bpy`.
     blender = bpy.app.binary_path
     run = [blender, "--background", "--python-exit-code", "1", "--python", __file__, "--"] if blender else [sys.executable, __file__]
-    busy = [subprocess.Popen([*run, *j], env=env, stdout=subprocess.DEVNULL) for j in jobs]
-    if any([b.wait() for b in busy]):
-        raise SystemExit("a person failed")
+    one = lambda j: subprocess.run([*run, *j], env=env, stdout=subprocess.DEVNULL).returncode  # noqa: E731
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        if any(list(pool.map(one, jobs))):
+            raise SystemExit("a person failed")
 
 
 def all_people(again: bool, only: list[int]) -> dict:
@@ -199,6 +205,12 @@ def paint_person(k: int, px: int) -> None:
         shade = ao[rows, cols]
         if p.mat == "eye":
             shade = np.maximum(shade, 0.8)
+        elif p.name == "cloth":
+            # What the pockets cover shows only where they are left out: with their outline, and without their shade.
+            for d in pg.left_out(t.c, t.w, look.outfit):
+                shade = np.where(d > -0.004, np.maximum(shade, 0.80), shade)
+                col = col * (1 - 0.40 * np.exp(-((d / max(0.0025, 0.7 * texel)) ** 2)))[:, None]
+            shade = 0.18 + 0.82 * shade
         elif p.mat == "skin":
             # Light goes some way into skin, and the collar's shade must not end in a line.
             shade = 0.30 + 0.70 * shade
@@ -216,7 +228,7 @@ def thin_person(k: int) -> None:
     name = pb.LOOKS[k].name
     parts = pickle.loads((WORK / f"{name}_packed.pkl").read_bytes())
     pk.clear()
-    levels = [[pk.thin(p.mesh, p.count[lv], p.keep) if p.count[lv] else None for p in parts] for lv in range(3)]
+    levels = [[None if not p.count[lv] else pk.tinted(p.low, p.mesh) if lv == 2 and p.low else pk.thin(p.mesh, p.count[lv], p.keep) for p in parts] for lv in range(3)]
     (WORK / f"{name}_levels.pkl").write_bytes(pickle.dumps(levels))
 
 

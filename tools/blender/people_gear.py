@@ -27,6 +27,12 @@ class Part:
     density: float = 1.0  # Texels per metre against the clothes.
     share: str = ""  # Parts with one name here have one piece of the atlas.
     keep: np.ndarray | None = None  # Where triangles matter most.
+    low: Mesh | None = None  # Shape for LOD2. Thinning would shred what is thin or made of pieces.
+
+    def coarse(self, low: Mesh) -> "Part":
+        self.low = low
+        self.count = (*self.count[:2], len(low.t))
+        return self
 
 
 # --------------------------------------------------------------------------
@@ -70,6 +76,14 @@ def ring(c, w, at, half):
 def vest_shape(c, w):
     neck = -DM * (collar(c) + 0.22 + 0.62 * smooth(0.2, 1.0, c[:, 2]) * smooth(0.9, 0.0, np.abs(c[:, 0])))
     return np.minimum.reduce([neck, 0.16 * (0.36 - arm_part(w)), DM * (c[:, 1] - 0.35)])
+
+
+def left_out(c, w, outfit):
+    """Above zero under the pockets, flaps, cuffs and the belt that LOD2 has only as paint. Metres to their border."""
+    own = [f(c, w, s) for f in (cargo, cargo_flap, *(() if outfit in ("vest", "guard") else (chest_pocket, chest_flap))) for s in (1, -1)]
+    if outfit == "coverall":
+        own.append(ring(c, w, 1.05, 0.20))
+    return own
 
 
 def plate(c, w, sign):
@@ -246,21 +260,102 @@ def headband(s: Skin, out, z=0.16, w=0.20, h=0.055) -> Mesh:
     return sweep(path, (0, 0, 1), w, h)
 
 
-def boom(s: Skin) -> Mesh:
+def boom(s: Skin, low=False) -> Mesh:
     ear = s.reach(math.pi / 2, 7.25)
     path = spline([(ear + 0.26, 7.10, 0.42), (ear + 0.20, 6.86, 0.85), (ear - 0.12, 6.70, 1.36), (0.34, 6.60, 1.66), (0.15, 6.58, 1.74)], 5)
+    if low:
+        return tube(path[[0, 10, -1]], (0.035, 0.035, 0.09), 3, caps=False)
     mic = lathe([(0, -0.13), (0.075, -0.11), (0.095, 0), (0.075, 0.11), (0, 0.13)], 10)
     mic = Mesh(mic.p @ pk.turn((0, 0, 1), 90).T + V(0.10, 6.58, 1.75), mic.t)
     return pk.join([tube(path, 0.026, 6), mic])
 
 
-def goggles(s: Skin):
+def goggles(s: Skin, low=False):
     """Clear eye protection pushed up on the shell, with its strap."""
+    if low:
+        # Further out, as the coarse shell is.
+        near = lambda q, y, out: V(math.sin(q), 0, math.cos(q)) * (s.reach(q, 8.03) + out) + V(0, y, 0.25)  # noqa: E731
+        return few([[near(q, y, out) for q in np.linspace(-0.68, 0.68, 5)] for y, out in ((8.02, 0.22), (8.06, 0.42), (8.36, 0.34), (8.40, 0.10))], close=False)
     a = np.linspace(-0.68, 0.68, 13)
     rows = []
     for y, out in ((8.03, 0.21), (8.06, 0.33), (8.32, 0.31), (8.35, 0.17)):
         rows.append([V(math.sin(q), 0, math.cos(q)) * (s.reach(q, min(y, 8.05)) + out - 0.5 * max(y - 8.1, 0)) + V(0, y, 0.25) for q in a])
     return pk.grid([*rows, rows[0]])
+
+
+# --------------------------------------------------------------------------
+# Shapes for LOD2
+# --------------------------------------------------------------------------
+def few(rows, close=True) -> Mesh:
+    return pk.grid(rows, close=close)
+
+
+def low_cap(s: Skin, n=9):
+    """Crown and peak of `cap`, a little larger so that no hair or skin comes through the flat sides."""
+    th = np.arange(n) * 2 * math.pi / n
+    r = np.array([max(s.reach(a, cap_rim(a) + 0.04), 0.70) for a in th]) / math.cos(math.pi / n) + 0.13
+    rim = [(math.sin(a) * q, cap_rim(a) - 0.02, 0.25 + math.cos(a) * q) for a, q in zip(th, r)]
+    top = [(math.sin(a) * q, 8.46, 0.25 + math.cos(a) * q) for a, q in zip(th, r * 0.95)]
+    a = np.linspace(-0.95, 0.95, 5)
+    q = np.array([s.reach(k, 7.90) + 0.06 for k in a])
+    long = 0.62 * np.sqrt(np.maximum(1 - (a / 1.04) ** 2, 0))
+    near = [(math.sin(k) * x, cap_rim(k) + 0.02, 0.25 + math.cos(k) * x) for k, x in zip(a, q)]
+    far = [(math.sin(k) * x, cap_rim(k) - 0.15 - 0.14 * k * k, 0.25 + math.cos(k) * x + f) for k, x, f in zip(a, q, long)]
+    peak = few([near, far], close=False)
+    if peak.normals()[:, 1].mean() < 0:
+        peak.t = peak.t[:, ::-1]
+    return few([rim, top, [(0, 8.60, 0.22)] * n]), peak
+
+
+def low_shell(s: Skin, out, rim, n=8) -> Mesh:
+    mid, rows = V(0, 7.60, 0.22), []
+    for f in (0.0, 0.5):
+        row = []
+        for a in np.arange(n) * 2 * math.pi / n:
+            low = math.atan2(rim(a) - mid[1], 1.0)
+            e = low + (math.pi / 2 - low) * f
+            d = V(math.sin(a) * math.cos(e), math.sin(e), math.cos(a) * math.cos(e))
+            row.append(mid + d * (s.dome(d) / math.cos(math.pi / n) + out))
+        rows.append(row)
+    return few([*rows, [(0, 7.60 + s.dome((0, 1, 0)) + out, 0.22)] * n])
+
+
+def low_cup(s: Skin, side) -> Mesh:
+    x = s.reach(math.pi / 2, 7.25)
+    ring = [[(side * (x + o), 7.25 + 0.42 * k * math.cos(a), 0.20 + 0.36 * k * math.sin(a)) for a in np.arange(6) * math.pi / 3] for o, k in ((0.02, 1.0), (0.30, 0.9))]
+    return few([*ring, [(side * (x + 0.36), 7.25, 0.20)] * 6])
+
+
+def low_eye(ball: Mesh) -> Mesh:
+    """The visible part of an eye as a flat hexagon just in front of the lids, which are too coarse to frame it."""
+    x = 0.31 * np.sign(ball.c[:, 0].mean())
+    ring = [(x + 0.135 * math.cos(a), 7.285 + 0.058 * math.sin(a)) for a in np.arange(6) * math.pi / 3]
+    p = []
+    for q in [(x, 7.285), *ring]:
+        d = np.linalg.norm(ball.c[:, :2] - V(*q), axis=1)
+        i = np.argsort(np.where(ball.c[:, 2] > 1.2, d, 9.0))[:3]
+        k = 1 / (d[i] + 1e-3)
+        p.append((ball.p[i] * k[:, None]).sum(0) / k.sum() + V(0, 0, 0.0055))
+    return Mesh(p, [(0, 1 + i, 1 + (i + 1) % 6) for i in range(6)])
+
+
+def low_box(size) -> Mesh:
+    """Box without its back."""
+    x, y, z = (0.5 * k for k in size)
+    a = [(-x, -y), (x, -y), (x, y), (-x, y)]
+    return Mesh([(*q, -z) for q in a] + [(*q, z) for q in a], [t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))] + [(4, 5, 6), (4, 6, 7)])
+
+
+def low_rifle() -> Mesh:
+    def beam(a, b, w, h):
+        """Four sides from `a` to `b` on the line of the barrel, or down from it."""
+        a, b = V(*a), V(*b)
+        side = V(1, 0, 0)
+        up = unit(np.cross(side, b - a))
+        return few([[q + side * x * w / 2 + up * y * h / 2 for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for q in (a, b)])
+
+    return pk.join([beam((0, 0.004, -0.10), (0, 0.004, 0.30), 0.040, 0.062), beam((0, 0.010, 0.30), (0, 0.010, 0.47), 0.022, 0.022),
+                    beam((0, -0.010, -0.30), (0, 0.0, -0.10), 0.038, 0.075), beam((0, -0.02, 0.045), (0, -0.17, 0.09), 0.024, 0.056), beam((0, 0.03, 0.02), (0, 0.09, 0.02), 0.036, 0.062)])
 
 
 # --------------------------------------------------------------------------
@@ -487,10 +582,12 @@ BUDGET = (12000, 2500, 500)
 def within_budget(parts: list[Part]) -> list[Part]:
     """Thins all parts of a person evenly if they are over a level's budget."""
     for lv, most in enumerate(BUDGET):
-        n = sum(min(len(p.mesh.t), p.count[lv]) for p in parts)
-        if n > most:
-            for p in parts:
-                p.count = tuple(int(min(len(p.mesh.t), q) * (most - 8) / n) if i == lv else q for i, q in enumerate(p.count))
+        fixed = [lv == 2 and p.low is not None for p in parts]
+        given = sum(p.count[lv] for p, f in zip(parts, fixed) if f)
+        n = sum(min(len(p.mesh.t), p.count[lv]) for p, f in zip(parts, fixed) if not f)
+        for p, f in zip(parts, fixed):
+            if n + given > most and not f:
+                p.count = tuple(int(min(len(p.mesh.t), q) * (most - 8 - given) / n) if i == lv else q for i, q in enumerate(p.count))
     return parts
 
 
@@ -498,7 +595,11 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
     """All parts of one person, full detail, not yet in the atlas."""
     skin, head = Skin(base), Head(body)
     parts: list[Part] = []
-    add = lambda *a, **k: parts.append(Part(*a, **k))  # noqa: E731
+
+    def add(*a, **k) -> Part:
+        parts.append(Part(*a, **k))
+        return parts[-1]
+
     outfit = look.outfit
     c, w = cloth.c, cloth.w
     hat = {"vest": "cap", "utility": "cap", "guard": "helmet", "rolled": "cranial"}.get(outfit, "cap" if look.woman else "")
@@ -553,7 +654,10 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
     under = cloth.copy()
     under.p = under.p - cloth.normals() * (0.007 * smooth(0.002, 0.010, pressed))[:, None]
     under, _ = pk.clip(under, edge)
-    parts.insert(0, Part("cloth", halves(pk.weld(under)), suit, (3500, 860, 184)))
+    suit_mesh = halves(pk.weld(under))
+    q = np.abs(suit_mesh.c) * V(1, 0, 0) + suit_mesh.c * V(0, 1, 1)
+    near = np.min([np.linalg.norm(q - j, axis=1) / k for j, k in ((pb.ELBOW, 0.8), (pb.KNEE, 0.9), (pb.SHOULDER, 1.0), (pb.HIP, 1.3))], axis=0)
+    parts.insert(0, Part("cloth", suit_mesh, suit, (3500, 860, 184), keep=0.45 + 0.4 * smooth(1.3, 0.7, near)))
 
     # Boots.
     boot = Boot(base)
@@ -585,7 +689,7 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
         add("hand", mirror(m, s), "glove" if gloves else "hand", (860, 150, 24), 1.5, ("hand short glove" if outfit == "rolled" else "hand glove") if gloves else "hand " + look.name, keep)
 
     # Head.
-    m = skin.cut(body, skin.head)
+    m = lips_shut(skin.cut(body, skin.head))
     under = np.array([cap_rim(q) for q in np.arctan2(m.c[:, 0], m.c[:, 2] - 0.25)]) + 0.10
     hidden = {"cap": DM * (m.c[:, 1] - under), "helmet": DM * (m.c[:, 1] - 8.05), "cranial": DM * (m.c[:, 1] - 8.05), "": np.full(len(m.p), -1.0)}[hat]
     # The neck ends inside the collar.
@@ -599,7 +703,7 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
     for t, u in skin.eye:
         e = Mesh(body.v, t, base.v, base.w, base.uv[u]).tidy()
         e, _ = pk.clip(e, DM * (e.c[:, 2] - 1.19))
-        add("eye", pk.metric(e.rigid("Head")), "eye", (84, 24, 6), 5.0)
+        add("eye", pk.metric(e.rigid("Head")), "eye", (84, 24, 0), 5.0).coarse(low_eye(e).rigid("Head"))
     hair, _ = pk.clip(m, np.minimum(hairline(m.c, look.woman) + 0.001, DM * 9))
     hm = hair.copy()
     hm.uv = None
@@ -615,12 +719,13 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
 
     if hat == "cap":
         crown, peak = cap(skin)
+        lows = low_cap(skin)
         olive = "" if suit == "camo" else " olive"
-        for n, q, count in (("crown", crown, (560, 130, 30)), ("peak", peak, (112, 40, 10))):
-            add("cap " + n, head(flat(q)), "cap" + olive, count, 1.1, f"cap {n}{olive}")
+        for n, q, count, low in (("crown", crown, (560, 130, 0), lows[0]), ("peak", peak, (112, 56, 0), lows[1])):
+            add("cap " + n, head(flat(q)), "cap" + olive, count, 1.1, f"cap {n}{olive}").coarse(head(low))
     if hat == "helmet":
         rim = lambda a: 7.98 - 0.42 * smooth(0.7, 1.15, abs(wrap(a))) + 0.10 * smooth(1.15, 1.5, abs(wrap(a))) * smooth(2.2, 1.8, abs(wrap(a))) - 0.34 * smooth(1.9, 2.6, abs(wrap(a)))  # noqa: E731
-        add("helmet", head(flat(shell(skin, 0.24, rim))), "helmet", (900, 200, 44), 1.0)
+        add("helmet", head(flat(shell(skin, 0.24, rim))), "helmet", (900, 200, 0), 1.0).coarse(head(low_shell(skin, 0.24, rim)))
         y0 = skin.reach(0.0, 8.05) + 0.25 + 0.24
         add("mount", head(flat(pk.join([block((0.34, 0.36, 0.10), 0.03, (0, 8.30, y0 - 0.06)), block((0.20, 0.16, 0.16), 0.03, (0, 8.24, y0))]))), "black", (60, 24, 0))
         full = skin.cut(body, skin.head)
@@ -632,28 +737,57 @@ def dress(base: pk.Base, look: pb.Look, body: pb.Body, cloth: Mesh) -> list[Part
         add("chin strap", flat(largest(pk.patch(full, band, 0.0028, 0.0015, soft=2), 8)), "strap", (220, 50, 10))
     if hat == "cranial":
         rim = lambda a: 8.00 - 0.50 * smooth(0.75, 1.2, abs(wrap(a))) - 0.32 * smooth(1.9, 2.6, abs(wrap(a)))  # noqa: E731
-        add("cranial", head(flat(shell(skin, 0.17, rim, lip=0.08))), "cranial", (760, 180, 40), 1.0)
-        add("goggles", head(flat(goggles(skin))), "lens", (100, 40, 8))
+        add("cranial", head(flat(shell(skin, 0.17, rim, lip=0.08))), "cranial", (760, 180, 0), 1.0).coarse(head(low_shell(skin, 0.17, rim)))
+        add("goggles", head(flat(goggles(skin))), "lens", (100, 40, 0)).coarse(head(goggles(skin, True)))
     if outfit in ("vest", "rolled") or look.name == "CrewChief":
         mat = {"vest": "defender", "rolled": "defender dark"}.get(outfit, "headset")
         for s in (1, -1):
             m = flat(cups(skin, s))
-            add("cup", head(m), mat, (260, 64, 14), 1.0, f"{mat} {s}")
+            add("cup", head(m), mat, (260, 64, 0), 1.0, f"{mat} {s}").coarse(head(low_cup(skin, s)))
         if outfit != "rolled":
             add("headband", head(flat(headband(skin, 0.17 if hat else 0.09))), mat, (200, 60, 14))
     if look.name == "CrewChief":
-        add("boom", head(flat(boom(skin))), "black", (260, 60, 8))
-        add("cable", flat(cable(body, head)), "black", (560, 130, 24))
+        add("boom", head(flat(boom(skin))), "black", (260, 60, 0)).coarse(head(boom(skin, True)))
+        add("cable", flat(cable(body, head)), "black", (560, 130, 0)).coarse(cable(body, head, True))
 
     kit(body, look, cloth, add)
     if outfit == "vest":
         vest = pk.patch(cloth, vest_shape(c, w), 0.013, 0.006, soft=14)
         add("vest", halves(vest), "vest", (1100, 260, 62), 1.4)
         for s, n in ((1, "L"), (-1, "R")):
-            add("wand", flat(wand(body, s)), "wand", (190, 60, 18), 0.8)
+            add("wand", flat(wand(body, s)), "wand", (190, 60, 0), 0.8).coarse(wand(body, s, True))
     if outfit == "guard":
         armour(body, cloth, add)
     return within_budget(parts)
+
+
+def lips_shut(m: Mesh) -> Mesh:
+    """Joins the lips. In the base mesh they stand 3 mm apart, and every coarser level would tear them open."""
+    e = np.sort(np.concatenate([m.t[:, [0, 1]], m.t[:, [1, 2]], m.t[:, [2, 0]]]), 1)
+    e, n = np.unique(e, axis=0, return_counts=True)
+    rim = np.unique(e[n == 1])
+    rim = rim[(np.abs(m.c[rim, 0]) < 0.3) & (np.abs(m.c[rim, 1] - 6.62) < 0.08) & (m.c[rim, 2] > 1.3)]
+    up, low = rim[m.c[rim, 1] > 6.614], rim[m.c[rim, 1] <= 6.614]
+    partner = up[np.argmin(np.abs(m.c[low, 0][:, None] - m.c[up, 0][None]), axis=1)]
+    x = np.argsort(m.p[up, 0])
+    line = np.argsort(m.p[low, 0])
+    mid = 0.5 * (m.p[up, 1] + np.interp(m.p[up, 0], m.p[low[line], 0], m.p[low[line], 1]))
+    assert len(x) > 8 and len(low) > 5
+    m.p[up, 1] = mid
+    # The upper lip has more points. One left without a partner would leave a slit, so it joins its neighbour.
+    used = np.unique(partner)
+    joined = used[np.argmin(np.abs(m.c[up, 0][:, None] - m.c[used, 0][None]), axis=1)]
+    m.p[up] = m.p[joined]
+    m.p[low] = m.p[partner]
+    # The picture closes too. Coarser levels span the lips and would show what lies between them.
+    place = np.zeros((len(m.p), 2))
+    place[m.t.ravel()] = m.uv.reshape(-1, 2)
+    line = place.copy()
+    for k in used:
+        line[k] = 0.5 * (place[k] + place[low[partner == k]].mean(0))
+    place[up], place[low] = line[joined], line[partner]
+    m.uv = np.where(np.isin(m.t, rim)[..., None], place[m.t], m.uv)
+    return pk.weld(m)
 
 
 def wrap(a):
@@ -679,22 +813,23 @@ def palm(body: pb.Body, side):
     return (mid, axis) if side > 0 else (mid * V(-1, 1, 1), axis * V(-1, 1, 1))
 
 
-def wand(body: pb.Body, side) -> Mesh:
+def wand(body: pb.Body, side, low=False) -> Mesh:
     """Lit marshalling wand in the closed hand."""
     mid, axis = palm(body, side)
     m = lathe([(0, -0.085), (0.014, -0.083), (0.0155, -0.06), (0.0155, 0.055), (0.0205, 0.062), (0.0205, 0.082), (0.0175, 0.086), (0.0175, 0.30), (0.013, 0.318), (0, 0.322)], 14)
+    if low:
+        m = lathe([(0.017, -0.085), (0.017, 0.066), (0.020, 0.074), (0.018, 0.322)], 4)
     r = pk.unit(np.stack([np.cross(axis, V(0, 0, 1)), axis, np.cross(np.cross(axis, V(0, 0, 1)), axis)], 0)).T
     o = Mesh(m.p @ r.T + mid, m.t, m.p / DM)
     return pk.outward(o).rigid("Hand" + ("L" if side > 0 else "R"))
 
 
-def cable(body: pb.Body, head: Head) -> Mesh:
+def cable(body: pb.Body, head: Head, low=False) -> Mesh:
     """From the left ear cup over the shoulder and down to a box on the belt."""
     a = V(0.98, 6.95, 0.10) * head.k + head.o
     pts = [a, a + V(0.022, -0.075, -0.012), body.at((0.95, 5.72, 0.45)) + V(0.004, 0.034, 0.03), body.at((0.98, 5.1, 0.95)) + V(0, 0.01, 0.036),
            body.at((0.92, 3.9, 1.45)) + V(0, 0, 0.040), body.at((1.05, 2.4, 1.25)) + V(0, 0, 0.040), body.at((1.42, 1.35, 0.95)) + V(0.01, 0, 0.038), body.at((1.62, 0.95, 0.55)) + V(0.032, 0, 0.018)]
-    path = spline(pts, 8)
-    m = tube(path, 0.0034, 6)
+    m = tube(np.array(pts)[[0, 1, 2, 4, 5, 7]], 0.0045, 3, caps=False) if low else tube(spline(pts, 8), 0.0034, 6)
     m.c = m.p / DM
     y = m.p[:, 1]
     top, low = a[1] - 0.02, body.at((0.95, 5.72, 0.45))[1] + 0.02
@@ -729,7 +864,7 @@ def kit(body: pb.Body, look: pb.Look, cloth: Mesh, add) -> None:
         flap = block((0.110, 0.055, 0.010), 0.004)
         flap.c = flap.p / DM
         flap.p = (flap.p + V(0, 0.032, 0.027)) @ r.T + mid
-        add("tool pouch", flat(pk.join([m, flap.rigid("Hips")])), "leather", (88, 44, 12))
+        add("tool pouch", flat(pk.join([m, flap.rigid("Hips")])), "leather", (88, 44, 0)).coarse(low_box((0.105, 0.150, 0.056)).moved(r, mid).rigid("Hips"))
         tools = []
         for x, l, rad in ((-0.034, 0.070, 0.0095), (-0.008, 0.055, 0.011), (0.020, 0.080, 0.008), (0.040, 0.048, 0.006)):
             t = lathe([(0, 0), (rad * 0.7, 0), (rad, 0.02), (rad, l - 0.012), (rad * 0.6, l), (0, l)], 9)
@@ -744,12 +879,12 @@ def kit(body: pb.Body, look: pb.Look, cloth: Mesh, add) -> None:
         knob = lathe([(0, 0), (0.008, 0), (0.008, 0.012), (0, 0.013)], 8)
         knob.c = knob.p / DM
         knob.p = (knob.p + V(-0.016, 0.054, 0)) @ r.T + mid
-        add("box", flat(pk.join([m, knob.rigid("Hips")])), "black", (76, 28, 6))
-        rag, _, _ = on_belt(body, cloth, (-1.55, 0.15, -0.35), (0.085, 0.17, 0.016), 0.007, 6)
-        add("rag", flat(rag), "rag", (44, 20, 6))
+        add("box", flat(pk.join([m, knob.rigid("Hips")])), "black", (76, 28, 0)).coarse(low_box((0.066, 0.110, 0.036)).moved(r, mid).rigid("Hips"))
+        rag, mid, r = on_belt(body, cloth, (-1.55, 0.15, -0.35), (0.085, 0.17, 0.016), 0.007, 6)
+        add("rag", flat(rag), "rag", (44, 20, 0)).coarse(low_box((0.085, 0.17, 0.016)).moved(r, mid).rigid("Hips"))
     if outfit == "rolled":
-        m, _, _ = on_belt(body, cloth, (-1.70, 0.25, 0.35), (0.080, 0.130, 0.040), 0.009)
-        add("pouch", flat(m), "leather", (44, 20, 6))
+        m, mid, r = on_belt(body, cloth, (-1.70, 0.25, 0.35), (0.080, 0.130, 0.040), 0.009)
+        add("pouch", flat(m), "leather", (44, 20, 0)).coarse(low_box((0.080, 0.130, 0.040)).moved(r, mid).rigid("Hips"))
 
 
 def armour(body: pb.Body, cloth: Mesh, add) -> None:
@@ -774,7 +909,9 @@ def armour(body: pb.Body, cloth: Mesh, add) -> None:
         m = pk.join([m, lid]) if mat == "carrier" else m
         m.c = m.p / DM
         m.p = m.p @ r.T + a + n * (size[2] / 2 - 0.003)
-        add(name, flat(m.rigid("Chest")), mat, count)
+        part = add(name, flat(m.rigid("Chest")), mat, count)
+        if count[2]:
+            part.coarse(low_box(size).moved(r, a + n * (size[2] / 2 - 0.003)).rigid("Chest"))
 
     for k, x in enumerate((-0.84, 0.0, 0.84)):
         pouch("magazines", x, 3.02, (0.078, 0.125, 0.034), (88, 40, 10))
@@ -791,7 +928,7 @@ def armour(body: pb.Body, cloth: Mesh, add) -> None:
         r[:, 0] *= -1
     at = mid(-0.05, 2.75) + V(0.0, 0.0, 0.070)
     g.p = g.p @ r.T + at
-    add("rifle", flat(g.rigid("Chest")), "rifle", (620, 180, 40), 1.0)
+    add("rifle", flat(g.rigid("Chest")), "rifle", (620, 200, 0), 1.0).coarse(low_rifle().moved(r, at).rigid("Chest"))
     butt, fore = r @ V(0, 0.0, -0.285) + at, r @ V(0, -0.012, 0.20) + at
     pts = [fore, body.at((1.62, 3.3, 1.05)) + V(0.012, 0, 0.040), body.at((1.30, 4.6, 0.95)) + V(0.004, 0.012, 0.034), body.at((0.95, 5.45, 0.30)) + V(0.004, 0.034, 0.008),
            body.at((0.60, 5.05, -0.42)) + V(0, 0.01, -0.040), body.at((-0.45, 4.1, -0.62)) + V(0, 0, -0.060), body.at((-1.40, 3.0, -0.25)) + V(-0.016, 0, -0.036), body.at((-1.60, 2.7, 0.45)) + V(-0.030, 0, 0.01),

@@ -535,7 +535,9 @@ def same_island(m: Mesh, p, t, uv, tree):
     from mathutils.bvhtree import BVHTree
 
     isle = islands(m)
-    under = isle[[tree.find_nearest(q)[2] for q in p[t].mean(1).tolist()]]
+    # From a little outside, or a thin peak or flap would take the island of its other side.
+    out = unit(np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])) * 0.004
+    under = isle[[tree.find_nearest(q)[2] for q in (p[t].mean(1) + out).tolist()]]
     out = uv.copy()
     side = lambda u: (u[..., 1, 0] - u[..., 0, 0]) * (u[..., 2, 1] - u[..., 0, 1]) - (u[..., 1, 1] - u[..., 0, 1]) * (u[..., 2, 0] - u[..., 0, 0])  # noqa: E731
     solid = 0.5 * np.linalg.norm(np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]]), axis=1).sum()
@@ -554,6 +556,48 @@ def same_island(m: Mesh, p, t, uv, tree):
             if off > 0.010 and side(new) * way > 0:
                 out[i] = new
     return out
+
+
+def tinted(low: Mesh, m: Mesh) -> Mesh:
+    """`low` with the picture of `m`. Each triangle continues the picture as it lies on the full mesh around its
+    middle. Where it would leave that island of the picture it moves a little or shows a smaller piece."""
+    from mathutils.bvhtree import BVHTree
+
+    tree, isle = BVHTree.FromPolygons(m.p.tolist(), m.t.tolist()), islands(m)
+    o = low.copy()
+    o.uv = np.zeros((len(low.t), 3, 2))
+    d, e = m.uv[:, 1] - m.uv[:, 0], m.uv[:, 2] - m.uv[:, 0]
+    den = d[:, 0] * e[:, 1] - d[:, 1] * e[:, 0]
+    den = np.where(np.abs(den) < 1e-14, 1e-14, den)
+
+    def inside(q, mine):
+        a = q[:, None] - m.uv[mine, 0][None]
+        u = (a[..., 0] * e[mine, 1] - a[..., 1] * e[mine, 0]) / den[mine]
+        v = (d[mine, 0] * a[..., 1] - d[mine, 1] * a[..., 0]) / den[mine]
+        return bool(((u > -0.01) & (v > -0.01) & (u + v < 1.01)).any(1).all())
+
+    for i, t in enumerate(low.t):
+        q = low.p[t]
+        at, _, f, _ = tree.find_nearest(q.mean(0).tolist())
+        spot = barycentric(np.array([at[:]]), m.p[m.t[f]][None])[0] @ m.uv[f]
+        mine = np.nonzero(isle == isle[f])[0]
+        size = np.linalg.norm(q - q.mean(0), axis=1).max()
+        p, uv = m.p[m.t[mine]].reshape(-1, 3), m.uv[mine].reshape(-1, 2)
+        w = np.exp(-((np.linalg.norm(p - np.array(at[:]), axis=1) / (0.6 * size)) ** 2)) + 1e-6
+        x = unit(q[1] - q[0])
+        plane = np.stack([x, np.cross(unit(np.cross(q[1] - q[0], q[2] - q[0])), x)], 1)
+        a = np.concatenate([(p - np.array(at[:])) @ plane, np.ones((len(p), 1))], 1) * w[:, None]
+        turn = np.linalg.lstsq(a, uv * w[:, None], rcond=None)[0][:2]
+        corners = (q - q.mean(0)) @ plane @ turn
+        near = mine[np.argsort(np.linalg.norm(m.p[m.t[mine]].mean(1) - np.array(at[:]), axis=1))[:150]]
+        # A place close by that has room is better than a spot: cloth looks the same there.
+        spots = [spot, *m.uv[near].mean(1)]
+        tries = [(spot, k) for k in (1.0, 0.8)] + [(s, k) for k in (0.8, 0.6, 0.4) for s in spots] + [(spot, 0.2), (spot, 0.0)]
+        for s, k in tries:
+            o.uv[i] = s + k * corners
+            if inside(o.uv[i], mine):
+                break
+    return o
 
 
 def barycentric(q, tri):
