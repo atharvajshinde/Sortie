@@ -6,17 +6,26 @@
 //! are in `sortie_core::airfield`. The pavement, roads and markings underneath
 //! are painted by `terrain.frag`, so other positions must agree with it.
 
+mod buildings;
+mod defence;
+mod gear;
+mod kit;
+mod signs;
+mod vehicles;
+
 use std::f64::consts::{PI, TAU};
 
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use sortie_terrain::Terrain;
 use sortie_terrain::desc::AirfieldDesc;
 
-use sortie_core::airfield::{PARKED_STANDS, TAXI_OFFSET_M, stand_m};
+use sortie_core::airfield::{CONNECTOR_AT_LENGTH, PARKED_STANDS, TAXI_OFFSET_M, stand_m};
 
 use crate::atmosphere::QualityTier;
 use crate::scenery::close::ClosePart;
-use crate::scenery::{Finish, Mesh};
+use crate::scenery::{Finish, Mesh, STAND_IN, drawn_height};
+use buildings::{Hall, dress, window_shift};
+use vehicles::{GREY, TAN, Vehicle};
 
 /// A building footprint in runway space and its height, for its shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +36,9 @@ pub struct Footprint {
     pub height_m: f64,
     /// Ground height relative to the airfield elevation.
     pub ground_m: f64,
+    /// Share of the sun it keeps off the ground: 1 for a building, less for
+    /// ladders and boards on legs.
+    pub shade: f32,
 }
 
 /// Mesh and shadow casters of the airbase, relative to the airfield centre.
@@ -156,6 +168,9 @@ const LAMP_BLUE: [u8; 4] = rgb(70, 110, 255);
 /// Builder for the airbase in runway space.
 struct Base<'a> {
     mesh: Mesh,
+    /// Blended marks on the ground and clear panes, only in close detail.
+    marks: Mesh,
+    panes: Mesh,
     frame: Frame,
     terrain: &'a Terrain,
     center: DVec3,
@@ -166,44 +181,50 @@ struct Base<'a> {
 }
 
 impl Base<'_> {
-    /// Builds something about `(across, along)` that is only drawn close up.
-    /// Its triangles do not count against the base seen from the air.
+    /// Builds something that stands on the ground about `(across, along)` and
+    /// is only drawn close up. Its triangles do not count against the base
+    /// seen from the air.
     fn close_up(&mut self, at: (f64, f64), build: impl FnOnce(&mut Self)) {
+        self.close_part(at, true, build);
+    }
+
+    /// The same for a part of a building.
+    fn close_on(&mut self, at: (f64, f64), build: impl FnOnce(&mut Self)) {
+        self.close_part(at, false, build);
+    }
+
+    fn close_part(&mut self, at: (f64, f64), stands: bool, build: impl FnOnce(&mut Self)) {
         let far = std::mem::replace(&mut self.mesh, Mesh::new());
         build(self);
         let near = std::mem::replace(&mut self.mesh, far);
         self.close.push(ClosePart {
             at_m: self.p(at.0, at.1, self.ground(at.0, at.1)),
             bytes: near.bytes,
+            marks: std::mem::take(&mut self.marks.bytes),
+            panes: std::mem::take(&mut self.panes.bytes),
+            stands,
         });
     }
 
-    /// Sides of a round thing seen from a few metres.
-    fn sides(&self) -> usize {
-        match self.tier {
-            QualityTier::Potato => 6,
-            QualityTier::Medium => 10,
-            QualityTier::High => 16,
-        }
+    /// Builds a simple shape that makes way for close detail.
+    fn stand_in(&mut self, build: impl FnOnce(&mut Self)) {
+        self.mesh.flag = STAND_IN;
+        build(self);
+        self.mesh.flag = 0;
     }
 
-    /// Round bar or drum from `a` to `b` with flat ends.
-    fn tube(&mut self, a: Vec3, b: Vec3, radius_m: f32, color: [u8; 4]) {
-        let axis = (b - a).normalize_or_zero();
-        let u = axis.any_orthonormal_vector() * radius_m;
-        let v = axis.cross(u);
-        let n = self.sides();
-        self.mesh.inside = (a + b) * 0.5;
-        let rim = |k: usize| {
-            let t = std::f32::consts::TAU * k as f32 / n as f32;
-            u * t.cos() + v * t.sin()
-        };
-        for k in 0..n {
-            let (p, q) = (rim(k), rim(k + 1));
-            self.mesh.quad(a + p, a + q, b + q, b + p, color);
-            self.mesh.triangle(a, a + p, a + q, color);
-            self.mesh.triangle(b, b + p, b + q, color);
-        }
+    /// Close detail on the ground that a jet could hit: half its length and
+    /// width.
+    fn standing(
+        &mut self,
+        at: (f64, f64),
+        turn_deg: f64,
+        height_m: f64,
+        half: (f64, f64),
+        build: impl FnOnce(&mut kit::Kit<'_, '_>),
+    ) {
+        self.close_up(at, |b| build(&mut b.kit(at, turn_deg)));
+        self.turned_footprint(at, turn_deg, half, height_m);
     }
 
     /// Local ground height (relative to the airfield) under a runway point.
@@ -211,7 +232,14 @@ impl Base<'_> {
         let p = self.frame.xz(across, along);
         let (x, z) = (self.center.x + p.x, self.center.z + p.y);
         if self.terrain.contains(x, z) {
-            self.terrain.height_at(x, z) - self.center.y
+            // As drawn near the camera, so that nothing floats or sinks.
+            let hf = &self.terrain.heightfield;
+            let cell_m = match self.tier {
+                QualityTier::Potato => 80.0,
+                QualityTier::Medium => 40.0,
+                QualityTier::High => 20.0,
+            };
+            drawn_height(hf, x, z, cell_m) - self.center.y
         } else {
             0.0
         }
@@ -234,7 +262,15 @@ impl Base<'_> {
             corners,
             height_m,
             ground_m,
+            shade: 1.0,
         });
+    }
+
+    /// Says that sunlight passes the last footprint, all but `shade` of it.
+    fn airy(&mut self, shade: f32) {
+        if let Some(f) = self.footprints.last_mut() {
+            f.shade = shade;
+        }
     }
 
     /// Vertical wall between two ground points, `y0..y1` above `ground`.
@@ -247,7 +283,14 @@ impl Base<'_> {
             self.p(b.0, b.1, ground + y.0),
         ];
         let (v0, v1) = (y.0 as f32, y.1 as f32);
-        let uv = [(0.0, v0), (0.0, v1), (len, v1), (len, v0)].map(|(u, v)| Vec2::new(u, v));
+        // Whole windows only.
+        let from = if skin.1 == Finish::Windows {
+            -window_shift(f64::from(len)) as f32
+        } else {
+            0.0
+        };
+        let to = from + len;
+        let uv = [(from, v0), (from, v1), (to, v1), (to, v0)].map(|(u, v)| Vec2::new(u, v));
         self.mesh.face(pts, uv, skin.0, skin.1);
     }
 
@@ -276,7 +319,7 @@ impl Base<'_> {
     }
 
     /// Flat-roofed building: walls, parapet, roof plant and a shadow.
-    fn building(&mut self, at: Plan, height: f64, wall: Skin) {
+    fn building(&mut self, at: Plan, height: f64, wall: Skin, sign: &str) {
         let m = at.mid();
         let g = self.ground(m.0, m.1);
         self.solid(at, g, (-1.0, height), wall, (ROOF, Finish::Panels));
@@ -308,19 +351,21 @@ impl Base<'_> {
         let canopy = Plan::about(at.a0 - 1.2, m.1, (2.6, 4.2));
         self.cube(canopy, g, (2.7, 2.95), CONCRETE_DARK);
         self.footprint(at, height, g);
+        dress(self, at, height, wall.1 == Finish::Windows, Some(sign));
     }
 
     /// Arched shell over `at` whose open end faces the apron, with the door
     /// set back behind a frame.
     fn arch(&mut self, at: Plan, rise: f64, wall_h: f64, shell: Skin, door: Door) {
-        const SEG: usize = 14;
+        // Twice as fine where the shell is seen from close by.
+        let seg = if self.rich() { 28 } else { 14 };
         let (ma, ml) = at.mid();
         let g = self.ground(ma, ml);
         let half = 0.5 * (at.l1 - at.l0);
         let ring = |scale: f64| -> Vec<(f64, f64)> {
             let mut v = vec![(ml - half * scale, -1.0)];
-            v.extend((0..=SEG).map(|s| {
-                let t = PI * s as f64 / SEG as f64;
+            v.extend((0..=seg).map(|s| {
+                let t = PI * s as f64 / seg as f64;
                 (
                     ml - half * scale * t.cos(),
                     (wall_h + rise * t.sin()) * scale,
@@ -381,21 +426,28 @@ impl Base<'_> {
             ];
             let uv = [(ia, -1.0), (ia, ja), (ib, jb), (ib, -1.0)]
                 .map(|(l, y)| Vec2::new((l - ml) as f32, y as f32));
+            // The room behind an open door takes the place of the dark.
+            self.mesh.flag = if open { STAND_IN } else { 0 };
             self.mesh.face(d, uv, skin.0, skin.1);
+            self.mesh.flag = 0;
         }
         self.footprint(at, (wall_h + rise) * 0.8, g);
     }
 
     /// Vertical cylinder `y.0..y.1` above `ground` with a low cone on top.
     fn cylinder(&mut self, at: (f64, f64), radius: f64, ground: f64, y: (f64, f64), skin: Skin) {
-        const SIDES: usize = 14;
+        let sides = match self.tier {
+            QualityTier::Potato => 14,
+            QualityTier::Medium => 28,
+            QualityTier::High => 48,
+        };
         self.mesh.inside = self.p(at.0, at.1, ground + 0.5 * (y.0 + y.1));
         let top = self.p(at.0, at.1, ground + y.1 + 0.08 * radius);
         let ring = |s: usize| {
-            let t = TAU * s as f64 / SIDES as f64;
+            let t = TAU * s as f64 / sides as f64;
             (at.0 + radius * t.cos(), at.1 + radius * t.sin())
         };
-        for s in 0..SIDES {
+        for s in 0..sides {
             let (a, b) = (ring(s), ring(s + 1));
             self.wall(a, b, ground, y, skin);
             let (ta, tb) = (
@@ -468,73 +520,10 @@ impl Base<'_> {
     /// Apron floodlight: a pole with a bank of lights facing the stands.
     fn floodlight(&mut self, across: f64, along: f64) {
         let g = self.ground(across, along);
-        self.cube(
-            Plan::about(across, along, (0.4, 0.4)),
-            g,
-            (0.0, 17.0),
-            STEEL,
-        );
-        self.cube(
-            Plan::about(across - 0.3, along, (0.6, 4.6)),
-            g,
-            (16.4, 17.6),
-            WHITE,
-        );
-        self.cube(
-            Plan::about(across - 0.65, along, (0.1, 4.2)),
-            g,
-            (16.6, 17.4),
-            GLASS,
-        );
-    }
-
-    /// Vehicle about a point, nose along `along` (`turned`: along `across`).
-    fn vehicle(&mut self, at: (f64, f64), turned: bool, kind: Vehicle, color: [u8; 4]) {
-        let g = self.ground(at.0, at.1);
-        // Part: from and to along its length, width, bottom, top.
-        let mut part = |x0: f64, x1: f64, w: f64, y0: f64, y1: f64, c: [u8; 4]| {
-            let p = if turned {
-                plan(at.0 + x0, at.0 + x1, at.1 - 0.5 * w, at.1 + 0.5 * w)
-            } else {
-                plan(at.0 - 0.5 * w, at.0 + 0.5 * w, at.1 + x0, at.1 + x1)
-            };
-            self.cube(p, g, (y0, y1), c);
-        };
-        let (len, height) = match kind {
-            Vehicle::Car => {
-                part(-2.2, 2.2, 1.8, 0.35, 0.95, color);
-                part(-1.5, 0.9, 1.55, 0.95, 1.5, GLASS);
-                (4.4, 1.3)
-            }
-            Vehicle::Pickup => {
-                part(-2.7, 2.7, 1.9, 0.45, 1.1, color);
-                part(-0.3, 1.4, 1.75, 1.1, 1.85, GLASS);
-                (5.4, 1.5)
-            }
-            Vehicle::Tanker => {
-                part(-4.8, 4.8, 2.3, 0.6, 1.0, BLACK);
-                part(-4.8, 2.0, 2.4, 1.0, 2.9, color);
-                part(2.4, 4.8, 2.4, 1.0, 2.8, color);
-                part(3.6, 4.85, 2.2, 1.8, 2.6, GLASS);
-                (9.6, 2.8)
-            }
-            Vehicle::FireTruck => {
-                part(-4.6, 4.6, 2.6, 0.6, 3.0, color);
-                part(3.0, 4.65, 2.5, 1.7, 2.7, GLASS);
-                part(-4.2, 2.4, 1.0, 3.0, 3.4, STEEL);
-                (9.2, 3.0)
-            }
-            Vehicle::Tug => {
-                part(-1.6, 1.6, 1.8, 0.3, 1.1, color);
-                part(-1.0, -0.2, 1.3, 1.1, 1.7, BLACK);
-                (3.2, 1.2)
-            }
-        };
-        for x in [-0.32, 0.32] {
-            part(x * len - 0.4, x * len + 0.4, 2.0, 0.0, 0.75, BLACK);
-        }
-        let size = if turned { (len, 2.1) } else { (2.1, len) };
-        self.footprint(Plan::about(at.0, at.1, size), height, g);
+        let pole = Plan::about(across, along, (0.4, 0.4));
+        self.cube(pole, g, (0.0, 17.0), STEEL);
+        signs::flood_head(self, across, along);
+        self.footprint(pole.grown(0.4), 17.0, g);
     }
 
     /// One seven-segment digit facing a viewer who looks along `s`.
@@ -590,16 +579,6 @@ impl Base<'_> {
     }
 }
 
-/// Kinds of ground vehicle.
-#[derive(Debug, Clone, Copy)]
-enum Vehicle {
-    Car,
-    Pickup,
-    Tanker,
-    FireTruck,
-    Tug,
-}
-
 /// Door of an arched building.
 #[derive(Debug, Clone, Copy)]
 struct Door {
@@ -612,6 +591,8 @@ struct Door {
 pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc, tier: QualityTier) -> Airbase {
     let mut b = Base {
         mesh: Mesh::new(),
+        marks: Mesh::new(),
+        panes: Mesh::new(),
         frame: Frame::new(af),
         terrain,
         center: DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m),
@@ -624,6 +605,9 @@ pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc, tier: QualityT
     tower(&mut b);
     support_area(&mut b);
     vehicles(&mut b);
+    gear::flight_line(&mut b);
+    defence::build(&mut b);
+    defence::plant(&mut b);
     runway_furniture(&mut b, af);
     Airbase {
         mesh: b.mesh.bytes,
@@ -633,6 +617,11 @@ pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc, tier: QualityT
     }
 }
 
+/// Row of the flood lights; `base_lights.frag` has it too.
+const FLOOD_ACROSS_M: f64 = 219.0;
+/// The shelter whose door stands open.
+const OPEN_SHELTER_ALONG_M: f64 = -235.0;
+
 /// Shelters, hangars, floodlights and parked jets' shadows by the apron.
 fn flight_line(b: &mut Base<'_>) {
     let shut = Door {
@@ -641,19 +630,33 @@ fn flight_line(b: &mut Base<'_>) {
     };
     for along in [-290.0, -235.0, 235.0, 290.0] {
         let at = plan(232.0, 266.0, along - 12.0, along + 12.0);
-        b.arch(at, 9.0, 0.0, (CONCRETE, Finish::Panels), shut);
+        // One shelter stands open.
+        let door = if along == OPEN_SHELTER_ALONG_M {
+            Door {
+                open_half_m: 8.0,
+                ..shut
+            }
+        } else {
+            shut
+        };
+        b.arch(at, 9.0, 0.0, (CONCRETE, Finish::Panels), door);
+        if door.open_half_m > 0.0 {
+            let hall = Hall {
+                at,
+                rise: 9.0,
+                wall_h: 0.0,
+                open_half_m: door.open_half_m,
+            };
+            buildings::shelter_inside(b, hall);
+        }
         // Blast walls beside the door.
         for s in [-1.0, 1.0] {
             let l = along + s * 14.5;
             let g = b.ground(228.0, l);
             let wall = (CONCRETE, Finish::Panels);
-            b.solid(
-                plan(222.0, 236.0, l - 0.5, l + 0.5),
-                g,
-                (-1.0, 3.6),
-                wall,
-                wall,
-            );
+            let side = plan(222.0, 236.0, l - 0.5, l + 0.5);
+            b.solid(side, g, (-1.0, 3.6), wall, wall);
+            b.footprint(side, 3.6, g);
         }
     }
     for (along, open) in [(-120.0, 15.0), (120.0, 0.0)] {
@@ -663,6 +666,15 @@ fn flight_line(b: &mut Base<'_>) {
             open_half_m: open,
         };
         b.arch(at, 7.0, 7.0, (METAL, Finish::Ribbed), door);
+        if open > 0.0 {
+            let hall = Hall {
+                at,
+                rise: 7.0,
+                wall_h: 7.0,
+                open_half_m: open,
+            };
+            buildings::hangar_inside(b, hall);
+        }
         // Lean-to workshop along the side away from the middle of the base.
         let l = along + 32.0 * f64::signum(along);
         let side = Plan::about(254.0, l, (36.0, 8.0));
@@ -670,6 +682,7 @@ fn flight_line(b: &mut Base<'_>) {
         let wall = (METAL_TAN, Finish::Windows);
         b.solid(side, g, (-1.0, 4.4), wall, (ROOF, Finish::Ribbed));
         b.footprint(side, 4.4, g);
+        dress(b, side, 4.4, true, None);
         // Roof ridge vents.
         for a in [238.0, 253.0, 268.0] {
             let vent = Plan::about(a, along, (5.0, 2.4));
@@ -683,48 +696,23 @@ fn flight_line(b: &mut Base<'_>) {
         }
     }
     for along in [-200.0, -78.0, 78.0, 200.0] {
-        b.floodlight(219.0, along);
+        b.floodlight(FLOOD_ACROSS_M, along);
     }
     for stand in PARKED_STANDS {
         let (across, along) = stand_m(stand);
         b.jet_silhouette(across, along);
-        fire_bottle(b, across - 7.5, along + 6.5);
     }
-}
-
-/// Wheeled fire bottle beside a stand, handle away from the jet.
-fn fire_bottle(b: &mut Base<'_>, across: f64, along: f64) {
-    b.close_up((across, along), |b| {
-        let g = b.ground(across, along);
-        let at = |b: &Base<'_>, a: f64, l: f64, y: f64| b.p(across + a, along + l, g + y);
-        // Tank, neck and valve.
-        let (foot, top) = (at(b, 0.0, 0.0, 0.16), at(b, 0.0, 0.0, 1.12));
-        b.tube(foot, top, 0.17, RED);
-        b.tube(top, at(b, 0.0, 0.0, 1.24), 0.07, STEEL);
-        // Two wheels on an axle behind the tank.
-        for s in [-1.0, 1.0] {
-            let (i, o) = (at(b, s * 0.22, 0.12, 0.2), at(b, s * 0.31, 0.12, 0.2));
-            b.tube(i, o, 0.2, BLACK);
-            let (low, high) = (at(b, s * 0.19, 0.12, 0.2), at(b, s * 0.19, 0.3, 1.3));
-            b.tube(low, high, 0.018, STEEL);
-        }
-        let (l, r) = (at(b, -0.19, 0.3, 1.3), at(b, 0.19, 0.3, 1.3));
-        b.tube(l, r, 0.018, STEEL);
-        // Hose coiled on its front, and the nozzle.
-        for k in 0..3 {
-            let y = 0.62 + 0.07 * f64::from(k);
-            let (l, r) = (at(b, -0.19, -0.19, y), at(b, 0.19, -0.19, y));
-            b.tube(l, r, 0.022, BLACK);
-        }
-        let (l, r) = (at(b, 0.21, -0.12, 0.5), at(b, 0.21, -0.12, 0.95));
-        b.tube(l, r, 0.03, BLACK);
-    });
 }
 
 /// Control tower: base building, shaft, glazed cab, gallery and aerials.
 fn tower(b: &mut Base<'_>) {
     let g = b.ground(250.0, 0.0);
-    b.building(plan(240.0, 262.0, -20.0, 4.0), 7.0, (WALL, Finish::Windows));
+    b.building(
+        plan(240.0, 262.0, -20.0, 4.0),
+        7.0,
+        (WALL, Finish::Windows),
+        "AIR OPS",
+    );
     let shaft = plan(245.5, 252.5, 7.0, 14.0);
     b.solid(
         shaft,
@@ -759,8 +747,15 @@ fn tower(b: &mut Base<'_>) {
             b.p(l1.0, l1.1, g + 22.6),
         ];
         let uv = [(0.1, 0.1), (0.1, 2.9), (3.1, 2.9), (3.1, 0.1)].map(|(u, v)| Vec2::new(u, v));
+        // Clear panes and a room behind them take their place close by.
+        b.mesh.flag = if b.rich() { STAND_IN } else { 0 };
         b.mesh.face(pts, uv, GLASS, Finish::Glass);
+        b.mesh.flag = 0;
     }
+    if b.rich() {
+        buildings::tower_cab(b, (ma, ml), g, &ring);
+    }
+    buildings::tower_shaft(b, shaft, g);
     b.cylinder((ma, ml), 5.6, g, (25.6, 26.3), (WALL_PALE, Finish::Plain));
     b.cube(Plan::about(ma, ml, (2.4, 2.4)), g, (26.3, 28.2), METAL);
     for (da, dl, h) in [(-2.6, 0.0, 33.0), (2.2, 2.0, 31.0), (1.4, -2.6, 30.0)] {
@@ -779,47 +774,60 @@ fn tower(b: &mut Base<'_>) {
 /// Everything behind the flight line, east of the service road.
 fn support_area(b: &mut Base<'_>) {
     // Operations, workshops, stores, headquarters.
-    for (at, h, wall) in [
+    let windows = |c| (c, Finish::Windows);
+    let ribbed = |c| (c, Finish::Ribbed);
+    for (at, h, wall, sign) in [
         (
             plan(300.0, 336.0, -60.0, -20.0),
             7.2,
-            (WALL, Finish::Windows),
+            windows(WALL),
+            "SQUADRON OPS",
         ),
         (
             plan(300.0, 340.0, 170.0, 200.0),
             8.0,
-            (METAL_TAN, Finish::Ribbed),
+            ribbed(METAL_TAN),
+            "ENGINE SHOP",
         ),
         (
             plan(300.0, 322.0, -200.0, -168.0),
             5.0,
-            (METAL, Finish::Ribbed),
+            ribbed(METAL),
+            "STORES",
         ),
         (
             plan(352.0, 380.0, -40.0, 30.0),
             7.2,
-            (WALL_PALE, Finish::Windows),
+            windows(WALL_PALE),
+            "BASE HQ",
         ),
         (
             plan(296.0, 312.0, 360.0, 400.0),
             4.5,
-            (WALL, Finish::Windows),
+            windows(WALL),
+            "FUELS",
         ),
     ] {
-        b.building(at, h, wall);
+        b.building(at, h, wall, sign);
     }
-    // Fire station: a hall with three red doors to the road.
+    // Fire station: a hall with four grey doors to the road.
     let hall = plan(306.0, 332.0, 20.0, 60.0);
     let g = b.ground(319.0, 40.0);
-    b.building(hall, 6.5, (WALL_PALE, Finish::Panels));
+    b.building(hall, 6.5, (WALL_PALE, Finish::Panels), "FIRE STATION");
     for l in [27.0, 34.0, 46.0, 53.0] {
         let d = Plan::about(305.9, l, (0.3, 5.0));
-        b.solid(d, g, (0.0, 4.6), (RED, Finish::Door), (RED, Finish::Plain));
+        b.solid(
+            d,
+            g,
+            (0.0, 4.6),
+            (GREY, Finish::Door),
+            (GREY, Finish::Plain),
+        );
     }
     // Two-storey quarters.
     for along in [-150.0, -118.0, 180.0, 212.0] {
         let at = plan(402.0, 430.0, along - 7.0, along + 7.0);
-        b.building(at, 7.2, (WALL, Finish::Windows));
+        b.building(at, 7.2, (WALL, Finish::Windows), "QUARTERS");
     }
     // Fuel farm inside a low wall.
     for (k, along) in [430.0, 462.0, 494.0].into_iter().enumerate() {
@@ -876,88 +884,23 @@ fn support_area(b: &mut Base<'_>) {
     }
     b.cylinder((414.0, 90.0), 5.5, g, (20.0, 26.0), (WHITE, Finish::Panels));
     b.footprint(Plan::about(414.0, 90.0, (8.0, 8.0)), 26.0, g);
-    fence(b);
 }
 
-/// Chain-link fence round the landward side, with a gate on the road.
-fn fence(b: &mut Base<'_>) {
-    let corners: [(f64, f64); 4] = [
-        (300.0, -440.0),
-        (446.0, -440.0),
-        (446.0, 548.0),
-        (300.0, 548.0),
-    ];
-    for w in corners.windows(2) {
-        let (p, q) = (w[0], w[1]);
-        let len = (q.0 - p.0).hypot(q.1 - p.1);
-        let n = (len / 13.0).round() as usize;
-        let at = |k: usize| {
-            let t = k as f64 / n as f64;
-            (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t)
-        };
-        for k in 0..n {
-            let (s, e) = (at(k), at(k + 1));
-            // The gate where the cross road leaves the base.
-            if s.0 > 445.0 && (62.0..82.0).contains(&(0.5 * (s.1 + e.1))) {
-                continue;
-            }
-            let (gs, ge) = (b.ground(s.0, s.1), b.ground(e.0, e.1));
-            let step = (e.0 - s.0).hypot(e.1 - s.1) as f32;
-            let pts = [
-                b.p(s.0, s.1, gs),
-                b.p(s.0, s.1, gs + 2.6),
-                b.p(e.0, e.1, ge + 2.6),
-                b.p(e.0, e.1, ge),
-            ];
-            let uv = [(0.0, 0.0), (0.0, 2.6), (step, 2.6), (step, 0.0)];
-            let uv = uv.map(|(u, v)| Vec2::new(u, v));
-            b.mesh.face(pts, uv, STEEL, Finish::Fence);
-        }
-    }
-}
-
-/// Vehicles about the apron, the fire station and the car park.
+/// Vehicles at work about the apron and the roads.
 fn vehicles(b: &mut Base<'_>) {
-    b.vehicle((206.0, 33.0), false, Vehicle::Tanker, OLIVE);
-    b.vehicle((224.0, -170.0), true, Vehicle::Tanker, OLIVE);
-    b.vehicle((204.0, -28.0), false, Vehicle::Tug, YELLOW);
-    b.vehicle((222.0, -108.0), true, Vehicle::Tug, YELLOW);
-    b.vehicle((208.0, -55.0), true, Vehicle::Pickup, WHITE);
-    b.vehicle((224.0, 60.0), false, Vehicle::Pickup, OLIVE);
-    b.vehicle((299.0, 27.0), true, Vehicle::FireTruck, RED);
-    b.vehicle((299.0, 53.0), true, Vehicle::FireTruck, RED);
-    b.vehicle((288.0, -230.0), false, Vehicle::Pickup, OLIVE);
-    b.vehicle((288.0, 330.0), false, Vehicle::Tanker, OLIVE);
-    // The car park's bays are 3 m wide, in two rows (`terrain.frag`).
-    let paint = [
-        WHITE,
-        STEEL,
-        RED,
-        BLACK,
-        rgb(52, 78, 112),
-        rgb(170, 160, 140),
-    ];
-    for k in 0..44_usize {
-        // About half the bays, in no visible order.
-        let mix = (k * 7 + k * k * 3) % 11;
-        if mix < 5 {
-            continue;
-        }
-        let (row, bay) = (k / 22, k % 22);
-        let across = if row == 0 { 351.0 } else { 381.0 };
-        let along = 84.0 + 3.0 * (bay as f64 + 0.5);
-        let kind = if mix == 7 {
-            Vehicle::Pickup
-        } else {
-            Vehicle::Car
-        };
-        b.vehicle(
-            (across, along),
-            true,
-            kind,
-            paint[(k * 5 + mix) % paint.len()],
-        );
+    b.vehicle((206.0, 33.0), 0.0, Vehicle::Tanker, OLIVE, "302");
+    b.vehicle((224.0, -170.0), 90.0, Vehicle::Tanker, TAN, "305");
+    b.vehicle((204.0, -29.0), 0.0, Vehicle::Tug, OLIVE, "411");
+    if b.rich() {
+        b.vehicle((222.0, -100.0), 90.0, Vehicle::Tug, GREY, "414");
     }
+    b.vehicle((204.0, -4.0), -25.0, Vehicle::Loader, OLIVE, "520");
+    b.vehicle((209.5, -52.0), 180.0, Vehicle::Utility, TAN, "107");
+    b.vehicle((224.5, 20.0), 0.0, Vehicle::Utility, OLIVE, "112");
+    b.vehicle((299.0, 27.0), -90.0, Vehicle::Fire, TAN, "601");
+    b.vehicle((299.0, 53.0), -90.0, Vehicle::Fire, TAN, "602");
+    b.vehicle((286.0, -230.0), 180.0, Vehicle::Cargo, OLIVE, "215");
+    b.vehicle((290.0, 330.0), 0.0, Vehicle::Tanker, OLIVE, "308");
 }
 
 /// Lights, distance signs, glide-slope lamps and windsocks of the runway.
@@ -969,8 +912,14 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
     for k in 0..=n {
         let along = -half_len + af.length_m * f64::from(k) / f64::from(n);
         for s in [-1.0, 1.0] {
-            let at = b.p(s * (half_w + 1.5), along, 0.45);
+            // Sunk into the pavement where a link joins the runway.
+            let link = CONNECTOR_AT_LENGTH * af.length_m;
+            let sunk = s > 0.0 && (along.abs() < 20.0 || (along.abs() - link).abs() < 20.0);
+            let at = b.p(s * (half_w + 1.5), along, if sunk { 0.03 } else { 0.45 });
             b.mesh.lamp(at, Vec3::Y, LAMP_WHITE, Finish::Lamp);
+            if !sunk {
+                signs::edge_lamp(b, s * (half_w + 1.5), along, false);
+            }
         }
         // Blue taxiway lights, not across the connectors or the apron.
         let conn = 0.48 * af.length_m;
@@ -984,6 +933,7 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
             for off in sides {
                 let at = b.p(TAXI_OFFSET_M + off, along, 0.4);
                 b.mesh.lamp(at, Vec3::Y, LAMP_BLUE, Finish::Lamp);
+                signs::edge_lamp(b, TAXI_OFFSET_M + off, along, true);
             }
         }
     }
@@ -1053,6 +1003,14 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
         }
         windsock(b, -s * (half_w + 42.0), end + s * 380.0);
     }
+    // Named like the painted numbers, by the heading in tens of degrees.
+    let tens = |deg: f64| match (deg / 10.0).round().rem_euclid(36.0) as u32 {
+        0 => 36,
+        n => n,
+    };
+    let (a, c) = (tens(af.heading_deg), tens(af.heading_deg + 180.0));
+    let runway = format!("{}-{}", a.min(c), a.max(c));
+    signs::taxi_signs(b, af.length_m, &runway);
 }
 
 /// Orange and white sock on a mast, in the light wind down the valley.
@@ -1110,11 +1068,20 @@ mod tests {
         assert!((3_000..12_000).contains(&tris), "{tris} triangles");
         let frame = Frame::new(af);
         for f in &base.footprints {
-            let tall = f.height_m > 3.2;
             for c in f.corners {
-                let across = c.dot(frame.right);
+                let (across, along) = (c.dot(frame.right), c.dot(frame.along));
                 // Nothing on the runway or taxiway, no building on the apron.
-                assert!(across > if tall { 215.0 } else { 195.0 }, "{across:.0} m");
+                let paved = sortie_core::airfield::paved(
+                    across,
+                    along,
+                    0.5 * af.length_m,
+                    0.5 * af.width_m,
+                );
+                assert!(!paved || across > 170.0, "{across:.0}, {along:.0} m");
+                assert!(
+                    f.height_m < 3.2 || across > 215.0,
+                    "{across:.0}, {along:.0} m"
+                );
             }
         }
     }
@@ -1133,8 +1100,9 @@ mod tests {
                 let (across, along) = stand_m(stand);
                 let xz = Frame::new(af).xz(across, along);
                 let eye = Vec3::new(xz.x as f32, 2.0, xz.y as f32);
+                let size = |p: &ClosePart| p.bytes.len() + p.marks.len() + p.panes.len();
                 let near = |p: &&ClosePart| p.at_m.distance(eye) < close::range_m(tier);
-                let bytes: usize = base.close.iter().filter(near).map(|p| p.bytes.len()).sum();
+                let bytes: usize = base.close.iter().filter(near).map(size).sum();
                 let tris = bytes / 28 / 3;
                 assert!(tris > 0 && tris <= most, "{tier:?}, stand {stand}: {tris}");
             }
@@ -1168,32 +1136,139 @@ mod tests {
                 half_length_m: 0.5 * af.length_m,
                 half_width_m: 0.5 * af.width_m,
             };
-            // What is lower than this passes under a wing, as edge lamps do.
+            // What is lower than this passes under a wing, as edge lamps do,
+            // but not under a wheel.
             const LOW_M: f32 = 0.6;
-            let base = build_airbase(&t, af, QualityTier::High);
-            let f = |v: &[u8], k: usize| f32::from_ne_bytes([v[k], v[k + 1], v[k + 2], v[k + 3]]);
-            let solid: Vec<DVec2> = (base.mesh.chunks(28))
-                .filter(|v| f(v, 4) > LOW_M)
-                .map(|v| DVec2::new(f64::from(f(v, 0)), f64::from(f(v, 8))))
-                .chain(parked_jets(af).iter().map(|j| {
-                    DVec2::new(j.ground_m.x - af.center_x_m, j.ground_m.z - af.center_z_m)
-                }))
-                .collect();
-            let spot = airfield::parking_spot(&field, WIDEST_JET_M).expect("spot");
-            for end in [RunwayEnd::Near, RunwayEnd::Far] {
-                let route = airfield::taxi_route(&field, &spot, end);
-                for p in &route.points {
-                    let [x, z] = p.ground_m;
-                    let at = DVec2::new(x - af.center_x_m, z - af.center_z_m);
-                    let near = solid
-                        .iter()
-                        .map(|s| s.distance(at))
-                        .fold(f64::MAX, f64::min);
-                    // The jet's nose and tail reach farther than its wings.
-                    assert!(near > 10.0, "{near:.1} m at {:.0} m, {end:?}", p.distance_m);
+            const FLAT_M: f32 = 0.05;
+            let local = |x: f64, z: f64| DVec2::new(x - af.center_x_m, z - af.center_z_m);
+            for tier in [QualityTier::Potato, QualityTier::High] {
+                let base = build_airbase(&t, af, tier);
+                let mut places: Vec<Vec3> = (base.close.iter().flat_map(|p| places(&p.bytes)))
+                    .chain(places(&base.mesh))
+                    .collect();
+                // One of those that share 10 cm of ground is enough, the highest.
+                let cell = |p: &Vec3| ((p.x * 10.0) as i32, (p.z * 10.0) as i32);
+                places.sort_by(|a, b| cell(a).cmp(&cell(b)).then(b.y.total_cmp(&a.y)));
+                places.dedup_by_key(|p| cell(p));
+                let flat = |p: &Vec3| DVec2::new(f64::from(p.x), f64::from(p.z));
+                let above = |y: f32| places.iter().filter(move |p| p.y > y).map(flat);
+                let jets = parked_jets(af);
+                let solid: Vec<DVec2> = above(LOW_M)
+                    .chain(jets.iter().map(|j| local(j.ground_m.x, j.ground_m.z)))
+                    .chain(base.footprints.iter().flat_map(|f| f.corners))
+                    .collect();
+                let lying: Vec<DVec2> = above(FLAT_M).collect();
+                let least = |of: &[DVec2], at: DVec2| {
+                    of.iter().map(|s| s.distance(at)).fold(f64::MAX, f64::min)
+                };
+                for span_m in [WIDEST_JET_M, 9.96] {
+                    let spot = airfield::parking_spot(&field, span_m).expect("spot");
+                    for end in [RunwayEnd::Near, RunwayEnd::Far] {
+                        let route = airfield::taxi_route(&field, &spot, end);
+                        for p in &route.points {
+                            let at = local(p.ground_m[0], p.ground_m[1]);
+                            let near = least(&solid, at);
+                            // The jet's nose and tail reach farther than its wings.
+                            assert!(near > 10.0, "{near:.1} m at {:.0} m, {end:?}", p.distance_m);
+                            let near = least(&lying, at);
+                            assert!(near > 4.0, "{near:.1} m at {:.0} m, {end:?}", p.distance_m);
+                        }
+                    }
+                }
+                // Both free stands, from the taxiway to behind the tail.
+                let frame = Frame::new(af);
+                for stand in [-1, 2] {
+                    let (across, along) = stand_m(stand);
+                    let half = 0.5 * WIDEST_JET_M + 3.0;
+                    for s in &lying {
+                        let (a, l) = (s.dot(frame.right), s.dot(frame.along));
+                        let on =
+                            (TAXI_OFFSET_M..across + 12.0).contains(&a) && (l - along).abs() < half;
+                        assert!(!on, "something on stand {stand}: {a:.1}, {l:.1}");
+                    }
                 }
             }
         }
+    }
+
+    /// Where the corners of a mesh are.
+    fn places(bytes: &[u8]) -> impl Iterator<Item = Vec3> + '_ {
+        bytes.chunks(28).map(|v| {
+            let f = |k: usize| f32::from_ne_bytes([v[k], v[k + 1], v[k + 2], v[k + 3]]);
+            Vec3::new(f(0), f(4), f(8))
+        })
+    }
+
+    #[test]
+    fn close_detail_rests_on_the_ground() {
+        let t = sierra();
+        let af = t.desc.airfields.first().expect("airfield");
+        let mut faults = Vec::new();
+        for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
+            let base = build_airbase(&t, af, tier);
+            for part in &base.close {
+                // Triangles that touch, by the boxes round them, hold each
+                // other up. The search starts from what stands on the ground.
+                const ROOM: Vec3 = Vec3::splat(0.03);
+                let of = |bytes: &[u8]| -> Vec<(Vec3, Vec3)> {
+                    let p: Vec<Vec3> = places(bytes).collect();
+                    let round = |t: &[Vec3]| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+                    p.chunks(3).map(round).collect()
+                };
+                let boxes = of(&part.bytes);
+                let ground = part.at_m.y;
+                let place = {
+                    let frame = Frame::new(af);
+                    let p = DVec2::new(f64::from(part.at_m.x), f64::from(part.at_m.z));
+                    (p.dot(frame.right).round(), p.dot(frame.along).round())
+                };
+                for m in of(&part.marks) {
+                    let off = (m.0.y - ground).abs();
+                    assert!(
+                        off < 0.05 || !part.stands,
+                        "{tier:?} {place:?}: mark {off:.2} m off"
+                    );
+                }
+                if !part.stands || boxes.is_empty() {
+                    continue;
+                }
+                let lowest = boxes
+                    .iter()
+                    .map(|b| b.0.y - ground)
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    lowest.abs() < 0.05,
+                    "{tier:?} {place:?}: lowest at {lowest:.2} m"
+                );
+                let mut held: Vec<bool> = boxes.iter().map(|b| b.0.y - ground < 0.05).collect();
+                let mut open: Vec<usize> = (0..boxes.len()).filter(|i| held[*i]).collect();
+                while let Some(i) = open.pop() {
+                    let (lo, hi) = (boxes[i].0 - ROOM, boxes[i].1 + ROOM);
+                    for (j, b) in boxes.iter().enumerate() {
+                        if !held[j] && b.0.cmple(hi).all() && b.1.cmpge(lo).all() {
+                            held[j] = true;
+                            open.push(j);
+                        }
+                    }
+                }
+                if let Some(i) = held.iter().position(|h| !h) {
+                    let at = (boxes[i].0 + boxes[i].1) * 0.5 - part.at_m;
+                    faults.push(format!("{tier:?} {place:?}: floating at {at:.2}"));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{faults:#?}");
+    }
+
+    #[test]
+    fn shaders_light_the_ground_where_the_lamps_stand() {
+        let text = include_str!("../../../data/shaders/base_lights.frag");
+        for along in [-200.0, -78.0, 78.0, 200.0_f64] {
+            assert!(text.contains(&format!("{:.1}", along.abs())), "{along}");
+        }
+        let across = format!("FLOOD_ACROSS_M = {FLOOD_ACROSS_M:.1};");
+        assert!(text.contains(&across));
+        assert!(text.contains(&format!("{OPEN_SHELTER_ALONG_M:.1}")));
     }
 
     #[test]

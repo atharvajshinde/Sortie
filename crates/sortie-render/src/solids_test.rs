@@ -22,6 +22,8 @@ struct Drawn {
     base: Airbase,
     frame: Frame,
     triangles: Vec<[DVec3; 3]>,
+    /// Detail that is only drawn close up.
+    close: Vec<[DVec3; 3]>,
 }
 
 /// Things lower than this pass under a jet.
@@ -41,15 +43,20 @@ fn draw() -> Drawn {
         let p = DVec2::new(x, z);
         DVec3::new(p.dot(frame.right), p.dot(frame.along), y - ground)
     };
-    let triangles = (base.mesh.chunks(28 * 3))
-        .map(|t| [point(&t[..28]), point(&t[28..56]), point(&t[56..])])
-        // The runway's lights, signs and windsocks break off.
-        .filter(|t| t.iter().all(|p| p.x > 195.0))
-        .collect();
+    let shapes = |mesh: &[u8]| -> Vec<[DVec3; 3]> {
+        (mesh.chunks(28 * 3))
+            .map(|t| [point(&t[..28]), point(&t[28..56]), point(&t[56..])])
+            .collect()
+    };
+    let mut triangles = shapes(&base.mesh);
+    // The runway's lights, signs and windsocks break off.
+    triangles.retain(|t| t.iter().all(|p| p.x > 195.0));
+    let close = base.close.iter().flat_map(|p| shapes(&p.bytes)).collect();
     Drawn {
         base,
         frame,
         triangles,
+        close,
     }
 }
 
@@ -117,7 +124,7 @@ fn nothing_is_solid_that_is_not_drawn() {
     for s in base() {
         let slack = 0.5 + 0.12 * s.half_m.0.min(s.half_m.1);
         let (low, high) = s.height_m;
-        let near: Vec<_> = (drawn.triangles.iter())
+        let near: Vec<_> = (drawn.triangles.iter().chain(&drawn.close))
             .filter(|t| t.iter().any(|p| p.z >= low - 1.5) && t.iter().any(|p| p.z <= high + 1.5))
             .collect();
         let (sin, cos) = s.turn_rad.sin_cos();
@@ -147,10 +154,16 @@ fn every_footprint_is_solid() {
             .corners
             .map(|c| DVec2::new(c.dot(drawn.frame.right), c.dot(drawn.frame.along)));
         let middle = corners.iter().sum::<DVec2>() / 4.0;
-        // Round things have a square footprint, so not quite to the corners.
+        // Signs at the taxiway break off.
+        if middle.x < 170.0 {
+            continue;
+        }
+        // Round things have a square footprint, so not quite to the corners,
+        // and light passes things that are open between their corners.
+        let reach = if f.shade < 1.0 { 0.0 } else { 0.75 };
         for c in corners
             .iter()
-            .map(|c| middle + (*c - middle) * 0.75)
+            .map(|c| middle + (*c - middle) * reach)
             .chain([middle])
         {
             // At any height: domes and tanks on legs stand out above.
