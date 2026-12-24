@@ -71,6 +71,15 @@ pub struct FbwSpec {
     /// Tail angle in degrees that holds the jet at `max_aoa_deg`: about zero for
     /// a neutral airframe, well nose up (negative) for a stable one.
     pub tail_at_limit_deg: f64,
+    /// Angle of attack at which full stick begins to ask for less roll, and
+    /// that at which only a quarter is left, degrees.
+    #[serde(default = "roll_fade_deg")]
+    pub roll_fade_deg: (f64, f64),
+}
+
+/// The fade of a jet whose fins lose their grip near 30 degrees.
+fn roll_fade_deg() -> (f64, f64) {
+    (15.0, 28.0)
 }
 
 /// Persistent internal state of the FLCS integrators and servo actuators.
@@ -249,8 +258,10 @@ impl FbwState {
                 };
 
                 // --- Roll axis: roll-rate command with high-AoA rolloff ---
+                let (fade_from, fade_to) = fbw.roll_fade_deg;
                 let aoa_roll_scale = (1.0
-                    - (s.alpha_rad.to_degrees().abs() - 15.0).max(0.0) / 13.0)
+                    - (s.alpha_rad.to_degrees().abs() - fade_from).max(0.0)
+                        / (fade_to - fade_from))
                     .clamp(0.25, 1.0);
                 let p_cmd = roll_in * fbw.max_roll_rate_deg_s.to_radians() * aoa_roll_scale;
                 // On the wheels it holds the wings level: a side wind tips a jet
@@ -335,6 +346,12 @@ impl FbwState {
         surf.flap_frac += (target_flap - surf.flap_frac) * a_slow;
         surf.airbrake_frac += (cmd.airbrake.clamp(0.0, 1.0) - surf.airbrake_frac) * a_slow;
         surf.gear_frac = cmd.gear_frac.clamp(0.0, 1.0);
+        if let Some(c) = &aero.canards {
+            let targets = c.targets_rad(surf.shares(aero), s.alpha_rad);
+            for (now, target) in surf.canard_rad.iter_mut().zip(targets) {
+                toward(now, target, a_fast, c.rate_deg_s);
+            }
+        }
         *surf
     }
 }

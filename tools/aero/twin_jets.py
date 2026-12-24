@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes data/aircraft/{f15c,fa18c,f22a,f35a}/aircraft.ron.
+"""Writes data/aircraft/{f15c,fa18c,f22a,f35a,xf15}/aircraft.ron.
 
 F/A-18C: the aerodynamics are the published fits to NASA's F/A-18 HARV data in
 Chakraborty, Seiler and Balas, "Applications of Linear and Nonlinear Robustness
@@ -21,6 +21,11 @@ so that the jets reach the published figures. Inertias are scaled from the
 F-15's and F/A-18's by mass and size. The limit on the angle of attack is the
 game's own: the real jets go to 50 degrees and beyond, where nothing public
 says how they handle.
+
+XF-15 Altair: a fictional jet. It is the F-15C above with two F119-class
+engines, canards and round nozzles that swing every way, as on NASA's F-15
+ACTIVE. Nothing about it was ever measured: every number is the F-15C's, or an
+estimate with its reason beside it, and what it can do is what comes out.
 
 All effects of Mach number are estimates, set so that the jets reach their
 published speeds. Run from the repository root after changing anything here.
@@ -282,6 +287,72 @@ def lightning():
     return j
 
 
+def altair():
+    """Fictional. What differs from the F-15C, and why."""
+    j = eagle()
+    # Empty weight, item by item, kg.
+    changes = [
+        ("two F119-class engines for two F100s, 1,770 kg for 1,467 kg each", 606),
+        ("no gun, drum or feed", -240),
+        ("no radar", -225),
+        ("no pylons, launchers or wiring for them", -300),
+        ("canards, their actuators and a stronger intake shoulder", 420),
+        ("nozzles that swing every way", 300),
+        ("titanium and steel skin on nose, intakes, edges and tail", 700),
+        ("intakes with longer ramps", 180),
+        ("test instruments, and ballast in the nose against the heavier engines", 350),
+    ]
+    empty = j["empty"] + sum(kg for _, kg in changes)
+    half = empty + 0.5 * j["fuel"]
+    j.update(
+        id="xf15", name="XF-15 Altair", free_flight_only=True,
+        sources=[
+            "Fictional aircraft. It never existed, and no figure here was measured on one",
+            "Airframe: the F-15C of this game (NASA CR-186019 and estimates) without gun, radar and weapon mounts",
+            "Idea of the canards and nozzles: NASA fact sheet on the F-15 ACTIVE (NF-15B 837)",
+        ],
+        empty=float(empty), stores=0.0,
+        inertia=scaled(j["inertia"], half / 20412, 1.0, 1.0),
+        ref_mass=float(half),
+        mass_source="Estimate. F-15C 12,700 kg, then: " + "; ".join(f"{what} {kg:+,} kg" for what, kg in changes) + ". Inertia: the F-15C's, scaled by mass",
+        # Pylons and missiles off, canards on: the same below Mach 0.9, a little
+        # more in the drag rise. Beyond 2.5 the curve goes on falling as before.
+        cd0=[(0, 0.0198), (0.7, 0.0201), (0.85, 0.0223), (0.95, 0.0338), (1.05, 0.0450), (1.2, 0.0460), (1.5, 0.0408), (1.8, 0.0372), (2.2, 0.0341), (2.5, 0.0326), (2.8, 0.0314), (3.2, 0.0302)],
+        k=[(0, 0.130), (0.8, 0.135), (1.05, 0.21), (1.4, 0.28), (2.0, 0.36), (2.5, 0.42), (3.2, 0.50)],
+        mach_cl=[(0, 1.0), (0.85, 1.07), (1.05, 1.03), (1.4, 0.88), (2.0, 0.68), (2.5, 0.56), (3.2, 0.45)],
+        canards=dict(area=8.22, arm=3.34, lateral=2.55, dihedral=20.0,
+                     cl=[(-180, 0.0), (-90, 0.0), (-50, -0.75), (-35, -0.95), (-25, -0.95), (-15, -0.72), (0, 0.0), (15, 0.72), (25, 0.95), (35, 0.95), (50, 0.75), (90, 0.0), (180, 0.0)],
+                     k=0.20, up=15.0, down=35.0, rate=60.0, follow=1.0, mix=(15.0, 8.0, 8.0),
+                     source="Size, raised tips and travel: NASA F-15 ACTIVE, whose canards were F/A-18 tailplanes (88 sq ft together). Place: measured on the model. Lift: a swept wing of aspect ratio 2.4, estimate. Rate and mixing: estimates"),
+        count=2, engine="2 × F119-class turbofan",
+        engine_source="Fictional installation. Thrust as the F-22A here: 35,000 lbf class with afterburner, each, and an estimated 26,000 lbf dry; both together here",
+        taxi_steer="45 deg, estimated = true: as the F-15C",
+        start=(0.25, 9.0, 0.20, 20.0,
+               "Estimated: as the F-22A. Both engines start together here"),
+        thrust=(6000.0, 231300.0, 311400.0), spool=(1.8, 0.8, 1.1, 0.30), tsfc=(2.2e-5, 5.4e-5, 0.32),
+        # Up to Mach 1.6 as in the F-22A. Beyond, that jet's fixed intakes choke
+        # its engines; these have the F-15's moving ramps, so the thrust goes on
+        # growing as the F-15C's does here: at Mach 2.5 to 1.25 times that jet's,
+        # though the engines are 1.47 times as strong at rest, because the
+        # intakes can only be widened so far. The compressor's
+        # inlet passes 250 C near Mach 2.7, where the control system cuts back.
+        dry=[(0, 1.0), (0.3, 0.95), (0.7, 0.99), (0.9, 1.02), (1.2, 1.03), (1.6, 1.22), (2.0, 1.25), (2.5, 1.15), (2.8, 0.95), (3.2, 0.45)],
+        ab=[(0, 1.0), (0.3, 0.98), (0.7, 1.28), (0.9, 1.38), (1.2, 1.55), (1.6, 2.10), (2.0, 2.90), (2.5, 3.90), (2.8, 3.70), (3.2, 1.80)],
+        # What the F-15C's engines meet at its published best, Mach 2.5 at 12 km,
+        # is 290 kPa. The bigger engine is taken to be built for a little less.
+        face=250000.0,
+        vectoring=dict(limit=20.0, arm=5.7, rate=60.0, fade=(9000.0, 40000.0), every_way=(0.675, 0.8, 0.7),
+                       source="NASA F-15 ACTIVE: round nozzles, up to 20 degrees in any direction. Arm to the pivot and distance from the middle: measured on the model. Rate, shares and the air pressures between which it fades: estimates"),
+        g=(9.0, -3.0), aoa=35.0, trim=-9.0, roll=280.0, roll_fade=(22.0, 42.0),
+        gains=(0.06, 0.05, 0.34), alpha_gains=(0.0, 1.8, 0.8), roll_gains=(0.30, 0.50, 0.55),
+        full_g=17800.0, load=float(empty),
+        vne=480.0, mach_limit=2.7,
+        targets=(469.0, 747.0, 422.0, 57.4, 228.0, 60.0),
+        target_source="No target was set: these are the figures that this fictional jet was measured at in the game, kept so that a change is noticed",
+    )
+    return j
+
+
 def strut(name, x, y, z, stroke, spring, damp, steer):
     return f"""StrutSpec(
             name: "{name}",
@@ -322,8 +393,46 @@ def vectoring(v):
             none_above_pa: {v['fade'][1]},
             source: "{v['source']}",
             estimated: true,
+{every_way(v.get('every_way'))}        )),
+"""
+
+
+def every_way(e):
+    if e is None:
+        return ""
+    return f"""            every_way: Some(EveryWay(
+                lateral_m: {e[0]},
+                yaw_share: {e[1]},
+                roll_share: {e[2]},
+            )),
+"""
+
+
+def canards(c):
+    if c is None:
+        return ""
+    return f"""        canards: Some(CanardSpec(
+            area_m2: {c['area']},
+            arm_m: {c['arm']},
+            lateral_m: {c['lateral']},
+            dihedral_deg: {c['dihedral']},
+            cl_deg: {table(c['cl'], 12)},
+            k_induced: {c['k']},
+            max_up_deg: {c['up']},
+            max_down_deg: {c['down']},
+            rate_deg_s: {c['rate']},
+            follow_wind: {c['follow']},
+            pitch_deg: {c['mix'][0]},
+            roll_deg: {c['mix'][1]},
+            yaw_deg: {c['mix'][2]},
+            source: "{c['source']}",
+            estimated: true,
         )),
 """
+
+
+def roll_fade(f):
+    return "" if f is None else f"        roll_fade_deg: ({f[0]}, {f[1]}),\n"
 
 
 def write(j):
@@ -341,7 +450,7 @@ AircraftSpec(
     name: "{j['name']}",
     sources: [
 {"".join(f'        "{s}",' + chr(10) for s in j['sources'])}    ],
-    mass: MassSpec(
+{"    free_flight_only: true," + chr(10) if j.get('free_flight_only') else ""}    mass: MassSpec(
         empty_mass_kg: {j['empty']},
         max_internal_fuel_kg: {j['fuel']},
         default_stores_mass_kg: {j['stores']},
@@ -390,7 +499,7 @@ AircraftSpec(
         max_rudder_rad: {rad(j['surfaces'][2])},
         max_lef_rad: {rad(j['surfaces'][3])},
         max_airbrake_rad: {rad(j['surfaces'][4])},
-    ),
+{canards(j.get('canards'))}    ),
     engine: EngineSpec(
         name: "{j['engine']}",
         source: "{j['engine_source']}",
@@ -411,7 +520,7 @@ AircraftSpec(
         angular_momentum_kg_m2_s: {j['thrust'][2] / 129400.0 * 216.9:.1f},
         mach_dry_table: {t['dry']},
         mach_ab_table: {t['ab']},
-{vectoring(j.get('vectoring'))}{start(*j['start'])}    ),
+{"        max_face_pressure_pa: Some(" + str(j['face']) + ")," + chr(10) if 'face' in j else ""}{vectoring(j.get('vectoring'))}{start(*j['start'])}    ),
     fbw: FbwSpec(
         max_g_pos: {j['g'][0]},
         max_g_neg: {j['g'][1]},
@@ -433,7 +542,7 @@ AircraftSpec(
         k_alpha_limit: {j['alpha_gains'][1]},
         k_alpha_rate: {j['alpha_gains'][2]},
         tail_at_limit_deg: {j['trim']},
-    ),
+{roll_fade(j.get('roll_fade'))}    ),
     gear: GearSpec(
         // {j['wheel_source']}
         nose: {strut("gear_nose", nose[0], 0.0, nose[1], 0.38, nose_k, nose_k * 0.19, True)},
@@ -470,3 +579,4 @@ write(hornet())
 write(eagle())
 write(raptor())
 write(lightning())
+write(altair())

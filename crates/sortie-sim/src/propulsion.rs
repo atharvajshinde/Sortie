@@ -4,6 +4,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::aero::SurfaceShares;
 use crate::atmosphere::AtmosphereSample;
 use crate::systems::StartSpec;
 use crate::table::Table1D;
@@ -63,6 +64,11 @@ pub struct EngineSpec {
     pub mach_dry_table: Table1D,
     /// Mach ram-effect thrust multiplier for afterburner augmentation.
     pub mach_ab_table: Table1D,
+    /// Highest air pressure that the engine takes at its face, Pa. Above it the
+    /// control system holds the pressure inside by burning less. Left out where
+    /// the tables of Mach number already keep the jet to its published speeds.
+    #[serde(default)]
+    pub max_face_pressure_pa: Option<f64>,
     /// Nozzles that swing the thrust up and down; most jets have none.
     #[serde(default)]
     pub vectoring: Option<VectoringSpec>,
@@ -87,6 +93,22 @@ pub struct VectoringSpec {
     pub source: String,
     /// True if any value is an estimate.
     pub estimated: bool,
+    /// Round nozzles that swing sideways too, each on its own; flat ones only
+    /// go up and down.
+    #[serde(default)]
+    pub every_way: Option<EveryWay>,
+}
+
+/// What a pair of round nozzles does besides pitching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EveryWay {
+    /// How far each nozzle lies beside the middle, metres.
+    pub lateral_m: f64,
+    /// Sideways swing at full rudder, as a share of `max_deg`.
+    pub yaw_share: f64,
+    /// How far each swings up or down against the other at full aileron, as a
+    /// share of `max_deg`.
+    pub roll_share: f64,
 }
 
 impl VectoringSpec {
@@ -96,6 +118,22 @@ impl VectoringSpec {
     fn target_rad(&self, tail_share: f64, qbar_pa: f64) -> f64 {
         let fade = (self.none_above_pa - qbar_pa) / (self.none_above_pa - self.full_below_pa);
         -self.max_deg.to_radians() * tail_share.clamp(-1.0, 1.0) * fade.clamp(0.0, 1.0)
+    }
+
+    /// Where the flight computer wants the nozzles: common pitch, common yaw and
+    /// half the difference in pitch. No nozzle goes past `max_deg` in any
+    /// direction; asked for more, all three give way alike.
+    fn targets_rad(&self, shares: SurfaceShares, qbar_pa: f64) -> [f64; 3] {
+        let pitch = self.target_rad(shares.tail, qbar_pa);
+        let Some(e) = &self.every_way else {
+            return [pitch, 0.0, 0.0];
+        };
+        // The same fade: full rudder or aileron counts as full tail does.
+        let yaw = e.yaw_share * self.target_rad(shares.rudder, qbar_pa);
+        let split = -e.roll_share * self.target_rad(shares.roll, qbar_pa);
+        let farthest = (pitch.abs() + split.abs()).hypot(yaw);
+        let share = (self.max_deg.to_radians() / farthest.max(1e-9)).min(1.0);
+        [pitch * share, yaw * share, split * share]
     }
 }
 
@@ -118,7 +156,13 @@ impl EngineSpec {
             && !((0.0..=45.0).contains(&v.max_deg)
                 && v.arm_m > 0.0
                 && v.rate_deg_s > 0.0
-                && v.none_above_pa > v.full_below_pa)
+                && v.none_above_pa > v.full_below_pa
+                && v.every_way.as_ref().is_none_or(|e| {
+                    self.count == 2
+                        && e.lateral_m > 0.0
+                        && (0.0..=1.0).contains(&e.yaw_share)
+                        && (0.0..=1.0).contains(&e.roll_share)
+                }))
         {
             return Err("invalid thrust vectoring".to_owned());
         }
@@ -126,6 +170,17 @@ impl EngineSpec {
         self.mach_ab_table.validate("mach_ab_table")?;
         self.start.validate(self.n2_idle)?;
         Ok(())
+    }
+
+    /// Share of the thrust that is left where the air is dense and fast.
+    fn pressure_limit(&self, atmo: &AtmosphereSample, mach: f64) -> f64 {
+        let Some(most_pa) = self.max_face_pressure_pa else {
+            return 1.0;
+        };
+        // Loss of a good intake with ramps, MIL-E-5007D.
+        let kept = 1.0 - 0.075 * (mach - 1.0).max(0.0).powf(1.35);
+        let face_pa = atmo.pressure_pa * (1.0 + 0.2 * mach * mach).powf(3.5) * kept.max(0.5);
+        (most_pa / face_pa).min(1.0)
     }
 
     /// Altitude lapse factor for a modern low-bypass turbofan:
@@ -185,6 +240,11 @@ pub struct EngineState {
     pub hung: bool,
     /// How far the nozzles turn the thrust, radians, positive for nose up.
     pub vector_rad: f64,
+    /// How far they turn it sideways, radians, positive for nose right.
+    pub vector_yaw_rad: f64,
+    /// How much farther than `vector_rad` the right nozzle swings, and the left
+    /// one less, radians, positive for right wing down.
+    pub vector_split_rad: f64,
 }
 
 impl EngineState {
@@ -209,6 +269,8 @@ impl EngineState {
             running: true,
             hung: false,
             vector_rad: 0.0,
+            vector_yaw_rad: 0.0,
+            vector_split_rad: 0.0,
         }
     }
 
@@ -225,27 +287,35 @@ impl EngineState {
             running: false,
             hung: false,
             vector_rad: 0.0,
+            vector_yaw_rad: 0.0,
+            vector_split_rad: 0.0,
         }
     }
 
-    /// Swings the nozzles, if they can: `tail_share` is the tail's place in
-    /// its travel, positive nose down.
+    /// Swings the nozzles, if they can, to help the surfaces.
     pub fn step_vectoring(
         &mut self,
         spec: &EngineSpec,
-        tail_share: f64,
+        shares: SurfaceShares,
         qbar_pa: f64,
         on_ground: bool,
         dt_s: f64,
     ) {
         let Some(v) = &spec.vectoring else { return };
-        let target = if on_ground || !self.running {
-            0.0
+        let targets = if on_ground || !self.running {
+            [0.0; 3]
         } else {
-            v.target_rad(tail_share, qbar_pa)
+            v.targets_rad(shares, qbar_pa)
         };
         let most = v.rate_deg_s.to_radians() * dt_s;
-        self.vector_rad += (target - self.vector_rad).clamp(-most, most);
+        let now = [
+            &mut self.vector_rad,
+            &mut self.vector_yaw_rad,
+            &mut self.vector_split_rad,
+        ];
+        for (now, target) in now.into_iter().zip(targets) {
+            *now += (target - *now).clamp(-most, most);
+        }
     }
 
     /// Thrust in body FRD axes, and its moment about the centre of gravity.
@@ -253,6 +323,17 @@ impl EngineState {
         let Some(v) = &spec.vectoring else {
             return (DVec3::new(self.thrust_n, 0.0, 0.0), DVec3::ZERO);
         };
+        if let Some(e) = &v.every_way {
+            let mut sum = (DVec3::ZERO, DVec3::ZERO);
+            for side in [-1.0, 1.0] {
+                let (sp, cp) = (self.vector_rad + side * self.vector_split_rad).sin_cos();
+                let (sy, cy) = self.vector_yaw_rad.sin_cos();
+                let force = DVec3::new(cp * cy, -cp * sy, sp) * (0.5 * self.thrust_n);
+                sum.0 += force;
+                sum.1 += DVec3::new(-v.arm_m, side * e.lateral_m, 0.0).cross(force);
+            }
+            return sum;
+        }
         let (s, c) = self.vector_rad.sin_cos();
         let force = DVec3::new(c, 0.0, s) * self.thrust_n;
         (force, DVec3::new(0.0, v.arm_m * force.z, 0.0))
@@ -332,8 +413,8 @@ impl EngineState {
 
         // Normalised dry spool fraction 0..1 above flight idle, shaped by ^2.6.
         let dry_frac = ((self.n2 - spec.n2_idle) / (1.0 - spec.n2_idle).max(1e-4)).clamp(0.0, 1.0);
-        let alt_factor = EngineSpec::altitude_lapse(atmo);
         let m = mach.max(0.0);
+        let alt_factor = EngineSpec::altitude_lapse(atmo) * spec.pressure_limit(atmo, m);
 
         let dry_sl = spec.idle_thrust_sl_n
             + (spec.mil_thrust_sl_n - spec.idle_thrust_sl_n) * dry_frac.powf(2.6);
@@ -411,6 +492,12 @@ fn egt_from_state(spec: &EngineSpec, n2: f64, ab: f64) -> f64 {
 mod tests {
     use super::*;
 
+    const NOSE_UP: SurfaceShares = SurfaceShares {
+        tail: -1.0,
+        roll: 0.0,
+        rudder: 0.0,
+    };
+
     fn f110_spec() -> EngineSpec {
         EngineSpec {
             name: "F110-GE-129".to_owned(),
@@ -445,6 +532,7 @@ mod tests {
                 (1.9, 1.72),
                 (2.2, 1.58),
             ]),
+            max_face_pressure_pa: None,
             vectoring: None,
             start: StartSpec {
                 crank_n2: 0.25,
@@ -463,7 +551,7 @@ mod tests {
         let mut spec = f110_spec();
         let mut eng = EngineState::at_throttle(&spec, 1.0);
         eng.thrust_n = 100_000.0;
-        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 1.0);
+        eng.step_vectoring(&spec, NOSE_UP, 3_000.0, false, 1.0);
         assert_eq!(eng.thrust_body(&spec).1, DVec3::ZERO);
 
         spec.vectoring = Some(VectoringSpec {
@@ -474,18 +562,64 @@ mod tests {
             none_above_pa: 20_000.0,
             source: "test".to_owned(),
             estimated: true,
+            every_way: None,
         });
         assert!(spec.validate().is_ok());
         // Tail fully nose up: the thrust pushes the back down.
-        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 0.1);
+        eng.step_vectoring(&spec, NOSE_UP, 3_000.0, false, 0.1);
         assert!((eng.vector_rad.to_degrees() - 4.0).abs() < 1e-9);
-        eng.step_vectoring(&spec, -1.0, 3_000.0, false, 1.0);
+        eng.step_vectoring(&spec, NOSE_UP, 3_000.0, false, 1.0);
         let (force, moment) = eng.thrust_body(&spec);
         assert!((eng.vector_rad.to_degrees() - 20.0).abs() < 1e-9);
         assert!((force.length() - 100_000.0).abs() < 1e-6);
         assert!(force.z > 0.0 && (moment.y - 5.0 * force.z).abs() < 1e-6);
-        eng.step_vectoring(&spec, -1.0, 40_000.0, false, 1.0);
+        eng.step_vectoring(&spec, NOSE_UP, 40_000.0, false, 1.0);
         assert_eq!(eng.vector_rad, 0.0);
+    }
+
+    #[test]
+    fn round_nozzles_turn_the_jet_about_every_axis_within_their_travel() {
+        let mut spec = f110_spec();
+        spec.count = 2;
+        spec.vectoring = Some(VectoringSpec {
+            max_deg: 20.0,
+            arm_m: 6.0,
+            rate_deg_s: 80.0,
+            full_below_pa: 9_000.0,
+            none_above_pa: 20_000.0,
+            source: "test".to_owned(),
+            estimated: true,
+            every_way: Some(EveryWay {
+                lateral_m: 0.65,
+                yaw_share: 1.0,
+                roll_share: 0.5,
+            }),
+        });
+        assert!(spec.validate().is_ok());
+        let after = |tail, roll, rudder, qbar_pa| {
+            let mut eng = EngineState::at_throttle(&spec, 1.0);
+            eng.thrust_n = 100_000.0;
+            let shares = SurfaceShares { tail, roll, rudder };
+            eng.step_vectoring(&spec, shares, qbar_pa, false, 1.0);
+            for side in [-1.0, 1.0] {
+                let pitch = eng.vector_rad + side * eng.vector_split_rad;
+                assert!(pitch.hypot(eng.vector_yaw_rad).to_degrees() < 20.0 + 1e-9);
+            }
+            eng.thrust_body(&spec).1
+        };
+        // Tail up lifts the nose, right aileron drops the right wing, and
+        // rudder to the right (negative) swings the nose right.
+        let (pitch, roll, yaw) = (
+            after(-1.0, 0.0, 0.0, 3_000.0),
+            after(0.0, 1.0, 0.0, 3_000.0),
+            after(0.0, 0.0, -1.0, 3_000.0),
+        );
+        assert!(pitch.y > 200_000.0 && pitch.x.abs() < 1.0 && pitch.z.abs() < 1.0);
+        assert!(roll.x > 10_000.0 && roll.y.abs() < 1.0 && roll.z.abs() < 1.0);
+        assert!(yaw.z > 200_000.0 && yaw.x.abs() < 1.0 && yaw.y.abs() < 1.0);
+        let all = after(-1.0, 1.0, -1.0, 3_000.0);
+        assert!(all.x > 0.0 && all.y > 0.0 && all.z > 0.0);
+        assert_eq!(after(-1.0, 1.0, -1.0, 40_000.0), DVec3::ZERO);
     }
 
     #[test]

@@ -81,6 +81,10 @@ pub struct AircraftSpec {
     pub name: String,
     /// Primary published references used to author this file.
     pub sources: Vec<String>,
+    /// Only for flying about alone: no missions, no computer pilots, no online
+    /// games.
+    #[serde(default)]
+    pub free_flight_only: bool,
     /// Mass and inertia.
     pub mass: MassSpec,
     /// Aerodynamics.
@@ -441,6 +445,10 @@ impl AircraftState {
             nozzle_open: self.engine.nozzle_open as f32,
             afterburner_plume: self.engine.afterburner as f32,
             nozzle_vector_rad: self.engine.vector_rad as f32,
+            nozzle_yaw_rad: self.engine.vector_yaw_rad as f32,
+            nozzle_split_rad: self.engine.vector_split_rad as f32,
+            canard_l_rad: s.canard_rad[0] as f32,
+            canard_r_rad: s.canard_rad[1] as f32,
             bay_side_open: self.bays.open[0] as f32,
             bay_main_open: self.bays.open[1] as f32,
             tailhook_deploy: self.tailhook_deploy as f32,
@@ -553,7 +561,7 @@ pub fn step_aircraft<F>(
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
     state.engine.step_vectoring(
         &spec.engine,
-        surfaces.stabilator_rad / spec.aero.max_stabilator_rad,
+        surfaces.shares(&spec.aero),
         qbar,
         state.gear.weight_on_wheels,
         dt_s,
@@ -731,12 +739,15 @@ fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {
     }
 }
 
+/// Every jet in the game, by its folder under `data/aircraft`, in the order
+/// the Hangar shows them.
+pub const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
+
 /// Every jet one can fly, for tests that must hold for all of them.
 #[cfg(test)]
 pub(crate) fn test_jets() -> Vec<AircraftSpec> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-    ["f16c", "f15c", "fa18c", "f22a", "f35a"]
-        .iter()
+    JETS.iter()
         .map(|id| AircraftSpec::load(&dir.join(id).join("aircraft.ron")).expect("spec"))
         .collect()
 }

@@ -101,6 +101,10 @@ pub struct Loadout {
 /// Every station, store and loadout of one aircraft type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoresSpec {
+    /// The jet carries nothing that fires or drops: no cannon, no stations, not
+    /// even the AIM-9Ms below, and no flares.
+    #[serde(default)]
+    pub unarmed: bool,
     /// Where the two AIM-9Ms of every flight hang: the port one, model axes.
     pub pair_pos_m: (f64, f64, f64),
     /// Whether the aircraft model has that pair already.
@@ -136,6 +140,15 @@ impl StoresSpec {
     fn validate(&self) -> Result<(), String> {
         if self.loadouts.is_empty() {
             return Err("no loadouts".to_owned());
+        }
+        if self.unarmed
+            && !(self.hardpoints.is_empty()
+                && self.stores.is_empty()
+                && self.racks.is_empty()
+                && self.bays.is_none()
+                && self.loadouts.len() == 1)
+        {
+            return Err("an unarmed jet has stations, stores or loadouts".to_owned());
         }
         for l in &self.loadouts {
             // Slots are bits of a `u32`; the first two are the wingtips.
@@ -208,7 +221,7 @@ impl StoresSpec {
         let (x, y, z) = self.pair_pos_m;
         let pair = [(-x, 0), (x, 1)]
             .into_iter()
-            .filter(|_| !self.pair_in_model)
+            .filter(|_| !self.pair_in_model && !self.unarmed)
             .map(|(x, slot)| {
                 let part = StoreKind::Aim9m.part().to_owned();
                 (part, DVec3::new(x, y, z), Some(slot))
@@ -244,6 +257,8 @@ pub struct StoresState {
     /// Index of the loadout in [`StoresSpec::loadouts`]; `None` for the bare
     /// wingtip pair.
     pub loadout: Option<usize>,
+    /// What the jet's own `default_stores_mass_kg` counts of these.
+    counted_mass_kg: f64,
     rack_mass_kg: f64,
     rack_drag_area_m2: f64,
 }
@@ -261,6 +276,7 @@ impl Default for StoresState {
         Self {
             slots: vec![tip(1.0), tip(-1.0)],
             loadout: None,
+            counted_mass_kg: f64::from(WINGTIP_SLOTS) * AIM9M_MASS_KG,
             rack_mass_kg: 0.0,
             rack_drag_area_m2: 0.0,
         }
@@ -268,8 +284,22 @@ impl Default for StoresState {
 }
 
 impl StoresState {
+    /// Those of an unarmed jet.
+    pub fn none() -> Self {
+        Self {
+            slots: Vec::new(),
+            loadout: None,
+            counted_mass_kg: 0.0,
+            rack_mass_kg: 0.0,
+            rack_drag_area_m2: 0.0,
+        }
+    }
+
     /// Full stores of loadout `index`; the wingtip pair if there is none such.
     pub fn new(spec: &StoresSpec, index: usize) -> Self {
+        if spec.unarmed {
+            return Self::none();
+        }
         let mut s = Self::default();
         let (x, y, z) = spec.pair_pos_m;
         for (slot, side) in s.slots.iter_mut().zip([1.0, -1.0]) {
@@ -366,7 +396,7 @@ impl StoresState {
             .filter(|s| s.loaded)
             .map(|s| s.mass_kg)
             .sum();
-        on + self.rack_mass_kg - f64::from(WINGTIP_SLOTS) * AIM9M_MASS_KG
+        on + self.rack_mass_kg - self.counted_mass_kg
     }
 
     /// Subsonic drag area beyond the airframe's own, m^2.

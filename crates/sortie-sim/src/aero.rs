@@ -9,6 +9,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::canard::{self, CanardSpec};
 use crate::table::Table1D;
 
 /// Aerodynamic reference geometry and stability/control tables for an aircraft.
@@ -94,6 +95,9 @@ pub struct AeroSpec {
     pub max_lef_rad: f64,
     /// Maximum speedbrake opening angle in radians.
     pub max_airbrake_rad: f64,
+    /// Small wings ahead of the main one; most jets have none.
+    #[serde(default)]
+    pub canards: Option<CanardSpec>,
 }
 
 impl AeroSpec {
@@ -121,6 +125,9 @@ impl AeroSpec {
             (&self.cn_r_deg, "cn_r_deg"),
         ] {
             table.validate(name)?;
+        }
+        if let Some(c) = &self.canards {
+            c.validate()?;
         }
         Ok(())
     }
@@ -168,6 +175,32 @@ pub struct SurfaceDeflections {
     pub airbrake_frac: f64,
     /// Landing gear deployment fraction (`0..=1`).
     pub gear_frac: f64,
+    /// Left and right canard, radians (+ leading edge up, which lifts the nose).
+    pub canard_rad: [f64; 2],
+}
+
+/// Where tail, ailerons and rudder stand, each as a share of its travel. The
+/// nozzles and canards follow these, so that whoever knows the surfaces of a
+/// jet knows them too.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SurfaceShares {
+    /// Tail, positive nose down.
+    pub tail: f64,
+    /// Ailerons, positive right wing down.
+    pub roll: f64,
+    /// Rudder, positive nose left.
+    pub rudder: f64,
+}
+
+impl SurfaceDeflections {
+    /// These deflections as shares of what `spec` allows.
+    pub fn shares(&self, spec: &AeroSpec) -> SurfaceShares {
+        SurfaceShares {
+            tail: self.stabilator_rad / spec.max_stabilator_rad,
+            roll: self.aileron_rad / spec.max_flaperon_rad,
+            rudder: self.rudder_rad / spec.max_rudder_rad,
+        }
+    }
 }
 
 /// Evaluated aerodynamic forces and moments in body FRD axes plus diagnostics.
@@ -317,7 +350,19 @@ pub fn evaluate(
         + spec.cn_da * surfaces.aileron_rad * wing_avg * ctrl_mach
         + spec.cn_dr * surfaces.rudder_rad * fin_blank * ctrl_mach;
 
-    let moment_body_nm = DVec3::new(cl_mom * b, cm * cbar, cn_mom * b) * (qbar * s * v_fade);
+    let mut force_body_n = force_body_n;
+    let mut moment_body_nm = DVec3::new(cl_mom * b, cm * cbar, cn_mom * b) * (qbar * s * v_fade);
+    if let Some(c) = &spec.canards {
+        let (force, moment) = canard::evaluate(
+            c,
+            surfaces.canard_rad,
+            vel_air_body_mps,
+            omega_body_rad_s,
+            qbar * v_fade * ctrl_mach,
+        );
+        force_body_n += force;
+        moment_body_nm += moment;
+    }
 
     AeroOutput {
         force_body_n,

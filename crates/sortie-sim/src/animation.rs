@@ -50,6 +50,15 @@ pub struct AircraftAnimationState {
     pub afterburner_plume: f32,
     /// How far nozzles that can swing turn the thrust, radians, positive for nose up.
     pub nozzle_vector_rad: f32,
+    /// How far they turn it sideways, radians, positive for nose right.
+    pub nozzle_yaw_rad: f32,
+    /// How much farther than `nozzle_vector_rad` the right nozzle swings, and
+    /// the left one less, radians.
+    pub nozzle_split_rad: f32,
+    /// Left canard (`canard_L`), radians (+ leading edge up).
+    pub canard_l_rad: f32,
+    /// Right canard (`canard_R`), radians (+ leading edge up).
+    pub canard_r_rad: f32,
     /// Side weapon bay doors, `0.0` shut .. `1.0` open.
     pub bay_side_open: f32,
     /// Main weapon bay doors, `0.0` shut .. `1.0` open.

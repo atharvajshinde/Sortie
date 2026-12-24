@@ -48,6 +48,11 @@ impl Airframe {
         }
     }
 
+    /// False for a jet that has nothing to fire or drop, and no flares.
+    pub fn armed(&self) -> bool {
+        self.stores.as_ref().is_none_or(|s| !s.unarmed)
+    }
+
     /// Number of valid loadouts for this jet (at least 1: the bare pair).
     pub fn loadout_count(&self) -> usize {
         self.stores.as_ref().map_or(1, |s| s.loadouts.len())

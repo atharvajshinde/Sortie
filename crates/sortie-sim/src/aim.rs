@@ -191,7 +191,15 @@ mod tests {
                 fbw_mode: mode,
                 ..ControlInputs::default()
             };
-            step_aircraft(spec, &mut s, &inputs, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            // Far below: a quick jet dives 3 km in the time.
+            step_aircraft(
+                spec,
+                &mut s,
+                &inputs,
+                DVec3::ZERO,
+                &|_, _| -9000.0,
+                SIM_DT_S,
+            );
             let nose = s.att * DVec3::X;
             out.error_deg.push(nose.angle_between(aim).to_degrees());
             out.bank_deg.push(s.euler_rad().2.to_degrees());
