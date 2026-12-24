@@ -3,6 +3,8 @@
 //!
 //! One sheet has every look at every level of detail from the front, from the
 //! side and with the face close up; the other has every look in every pose.
+//! A third picture has all six together. The same view is drawn without them
+//! first, so the log says what they add in draws, triangles and textures.
 
 use glam::{DVec3, Quat, Vec3};
 use sortie_core::paths::find_data_dir;
@@ -66,6 +68,10 @@ const SUN_ELEVATION_DEG: f32 = 38.0;
 /// Place on the runway, away from its painted marks.
 const ALONG_M: f64 = 260.0;
 const ACROSS_M: f64 = 9.0;
+/// Camera and spacing of the picture with everybody.
+const GROUP_DISTANCE_M: f32 = 8.0;
+const GROUP_STEP_M: f32 = 1.1;
+const GROUP_FOV_DEG: f32 = 32.0;
 /// Gap between cells, pixels.
 const GAP_PX: usize = 3;
 
@@ -132,6 +138,37 @@ impl Studio {
         }];
         scene
     }
+
+    /// Everybody side by side as somebody on the ground sees them, or the
+    /// same view of the empty runway.
+    fn group(&self, looks: &[Look], there: bool) -> Scene {
+        let heading_rad = FACING_DEG.to_radians();
+        let facing = Quat::from_rotation_y(std::f32::consts::PI - heading_rad);
+        let eye = facing * Vec3::new(0.0, 1.7, GROUP_DISTANCE_M);
+        let at = self.ground + eye.as_dvec3();
+        let mut scene = self.base.clone();
+        scene.view.camera =
+            CameraBasis::look_at(at, self.ground + DVec3::new(0.0, 1.0, 0.0), DVec3::Y);
+        scene.view.vertical_fov_rad = GROUP_FOV_DEG.to_radians();
+        scene.view.camera_altitude_m = at.y as f32;
+        scene.camera_pos_m = at;
+        let middle = (looks.len() as f32 - 1.0) / 2.0;
+        let stances = Stance::ALL.into_iter().cycle();
+        if there {
+            scene.people = looks
+                .iter()
+                .zip(stances)
+                .enumerate()
+                .map(|(i, (&look, stance))| PersonInstance {
+                    look,
+                    position_rel_m: facing * Vec3::X * ((i as f32 - middle) * GROUP_STEP_M) - eye,
+                    heading_rad,
+                    pose: stance.pose(),
+                })
+                .collect();
+        }
+        scene
+    }
 }
 
 /// Puts equal pictures into rows of `columns`.
@@ -159,7 +196,8 @@ fn sheet(cells: &[RgbaImage], columns: usize) -> Option<RgbaImage> {
     })
 }
 
-/// Writes `looks_<tier>.png` and `poses_<tier>.png` for each tier.
+/// Writes `group_<tier>.png`, `looks_<tier>.png` and `poses_<tier>.png` for
+/// each tier.
 pub fn run(a: &PeopleViewsArgs) -> Result<(), HarnessError> {
     let r = &a.render;
     let studio = Studio::new(r.width, r.height)?;
@@ -191,6 +229,12 @@ pub fn run(a: &PeopleViewsArgs) -> Result<(), HarnessError> {
     for tier in tiers {
         let mut draw =
             |frame: &Scene, level: Option<usize>| harness.render_people(tier, frame, level);
+        if !a.poses_only && !a.looks_only {
+            // Before anybody else is drawn: people load with the first of them.
+            draw(&studio.group(&looks, false), a.level)?;
+            let all = draw(&studio.group(&looks, true), a.level)?;
+            write(format!("group_{}.png", tier.name()), Some(all))?;
+        }
         if !a.poses_only {
             let mut cells = Vec::new();
             for &look in &looks {
