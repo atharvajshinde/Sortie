@@ -64,6 +64,8 @@ class Jet:
     side_line = 0.05  # height of the display scheme's side line over `belly_y`
     fin_w = 0.62  # half-width around `fin_x` that counts as vertical fin
     skins = ("fus", "wing", "fin")  # surface names whose greys `old_grey` knows
+    small = ()  # surfaces of small parts, whose greys are too close to the skin's to tell apart
+    swatch_z = None  # small parts take their colour from one swatch each, at this height on the axis
 
     def at(self, p):
         return np.asarray(p, float) - self.cg
@@ -211,6 +213,11 @@ class Stealth(Twin):
     """A jet painted by `stealth_jets_paint.py`."""
 
     skins = ("fus", "nac", "wing", "fin", "stab")
+    # The build script lists the bolted panels here. Without them their bolts
+    # count as wear, which every livery keeps.
+    bolted = ()
+    small = ("flapmetal", "flaptile", "strip", "slat", "hydraulic", "bolt", "seam")
+    swatch_z = -1.0  # `SWATCH_Z` of stealth_jets_detail.py
 
     def old_grey(self, tx, col, rough, n4):
         sp.camouflage(self, tx, col, rough)
@@ -609,7 +616,7 @@ class Canvas:
         """Finds what each chart of the atlas is: the surface whose colour in
         the paint scripts is nearest to today's. Gives today's clean greys."""
         jet, tx, today = self.jet, self.tx, self.today[self.mask]
-        names = list(jet.skins) + [n for n in fp.SURF if n not in jet.skins and n != "flapmetal"]
+        names = list(jet.skins) + [n for n in fp.SURF if n not in jet.skins and n not in jet.small]
         near, plain = [], []
         for name in names:
             t = self.as_surface(name)
@@ -649,6 +656,8 @@ class Canvas:
         kind = what[chart]
         hardware = moving("missile", "nozzle_petal", "nozzle_flap", "tailhook", "gear_nose", "gear_main")
         self.skin = (kind < skins) & ~hardware
+        if jet.swatch_z is not None:
+            self.skin &= ~((np.abs(y) < 0.001) & (np.abs(z - jet.swatch_z) < 0.07))
         # `zones` is for new paint, `kind` for taking the old one off.
         self.zones = texels(["body", "fin", "stab", "wing"], zone, tx.p, tx.n)
         self.kinds = texels(names, kind, tx.p, tx.n)

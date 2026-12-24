@@ -1395,3 +1395,6 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
   body are still straight cuts; the saw teeth are thin plates on the door that cover them.
 - **D-592: Bays and inner sides of doors have a least brightness.** Light is baked with the weapon doors shut, which left both
   black once the doors opened.
+- **D-593: The F-22A and F-35A have the same four added liveries as the older jets.** The small parts of D-591 take their colour
+  from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
+  surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
