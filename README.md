@@ -36,12 +36,12 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | Moving exhaust nozzles on the F-15C and F/A-18C |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Bombs, take-off and landing online. Stealth: radars see all five jets equally well |
-| **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | AIM-120s online: there every jet carries two AIM-9s |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. Stealth: radars see all five jets equally well |
+| **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares and battle damage. Mk 82 bombs and a range to drop them on | |
 | **18 missions**: eight training flights and ten fights over two maps, plus free flight | Spoken radio calls |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
-| **Campaign**: the nine fights in a row with five aircraft to lose | Films kept after you leave the flight |
+| **Campaign**: the ten fights in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -360,7 +360,7 @@ Press `H` in flight for key hints. In free flight `R` starts again in the air an
 in a mission both start it again.
 
 The other training flights cover the cannon, missiles, defence and bombs. The fights run from a pair of bandits to an
-ace, a convoy, a depot at dawn and two damaged jets to bring home. **Campaign** flies all nine in order with five
+ace, a convoy, a depot at dawn and two damaged jets to bring home. **Campaign** flies all ten in order with five
 jets: a lost one is not replaced. Nobody has yet tried by hand how hard they are.
 
 ## Play online
@@ -370,7 +370,7 @@ Choose **Online** in the main menu.
 - **Host a game** sets the map, time of day, rules and number of computer pilots. You fly in it yourself.
 - Games on your own network appear in the list. For any other, choose to join by address.
 - Over the internet the host's router must let UDP port 47600 through to the host's computer.
-- Pick your jet on the same page. Everybody has the cannon and two AIM-9Ms, and starts in the air.
+- Pick your jet and what it carries on the same page. Everybody starts in the air.
 - Everybody needs the same version of Sortie.
 
 A computer without a screen can host too. `sortie-server --help` lists the rules it takes:

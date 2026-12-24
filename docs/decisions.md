@@ -844,7 +844,7 @@ ban and source checks (`deny.toml`); `just` for task running.
 
 ## Campaign (2026-12-22)
 
-- **D-424: The campaign is all nine fights in a fixed order with five jets.** A failed flight is flown again and a lost jet
+- **D-424: The campaign is all the fights (nine then, ten since "Long range") in a fixed order with five jets.** A failed flight is flown again and a lost jet
   is not replaced, so every flight matters without a second set of rules. Missiles and fuel are not counted.
 - **D-425: Leaving or restarting a flight costs nothing unless the jet is already lost.** Whoever restarts to save a jet
   only cheats themselves, and a crash of the program must not cost one.
