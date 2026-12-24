@@ -22,6 +22,7 @@ pub mod landuse;
 pub mod lod;
 pub mod noise;
 mod par;
+pub mod sea;
 
 pub use desc::{
     AirfieldDesc, FreeFlightStart, OuterTerrain, OuterTerrainDesc, SkyPreset, Terrain, TerrainDesc,

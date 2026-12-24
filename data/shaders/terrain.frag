@@ -47,6 +47,12 @@ uniform vec2 u_rwy_size;
 uniform vec4 u_rwy_digits;
 
 const float DETAIL_FAR_M = 11000.0;
+#ifndef SNOW_FROM_M
+// Heights between which lasting snow begins, metres. Maps in the north put
+// theirs in front of this file.
+#define SNOW_FROM_M 2550.0
+#define SNOW_FULL_M 2850.0
+#endif
 const float WATER_F0 = 0.02;
 
 const float AIRFIELD_FAR_M = 5000.0;
@@ -558,6 +564,37 @@ float aircraft_sun(vec3 rel) {
 }
 #endif
 
+#ifdef SEA
+// Metres out from the shore, negative on land: undoes shore_byte() in sea.rs.
+float off_shore_m(float a) {
+    float level = a * 255.0 - 128.0;
+    return level + 7.0 * sign(level) * max(abs(level) - 80.0, 0.0);
+}
+
+// Sunlight that reaches the water through the clouds, past the mountains and
+// the aircraft.
+float sun_on_water(vec2 cloud_dx, vec2 cloud_dy) {
+    float sun = 1.0;
+#ifdef CLOUD_SHADOWS
+    vec2 at = v_world_xz + u_clouds_ray.xy * u_clouds_ray.z - u_clouds_rect.xy;
+    float top = textureGrad(u_clouds, at * u_clouds_rect.z, cloud_dx, cloud_dy).r;
+    top *= top * u_clouds_depth_m;
+    float dark = mix(u_clouds_rect.w, min(1.3 * u_clouds_rect.w, 1.0), smoothstep(800.0, 2500.0, top));
+    sun *= 1.0 - dark * smoothstep(240.0, 660.0, top);
+#ifdef RICH
+    vec2 uv = (v_world_xz - u_sun_map_rect.xy) * u_sun_map_rect.z;
+    vec2 d = abs(uv - vec2(0.5));
+    vec2 two = textureLod(u_sun_map, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rg;
+    sun *= mix(mix(two.r, two.g, u_sun_map_rect.w), 1.0, smoothstep(0.40, 0.50, max(d.x, d.y)));
+#endif
+#endif
+#ifdef AIRCRAFT_SHADOW
+    sun *= aircraft_sun(v_rel_pos);
+#endif
+    return sun;
+}
+#endif
+
 void main() {
     float dist = length(v_rel_pos);
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
@@ -591,6 +628,34 @@ void main() {
     vec2 suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
     vec4 surf = texture(u_surface, suv);
 #endif
+#ifdef SEA
+    vec2 world_dx = dFdx(v_world_xz);
+    vec2 world_dy = dFdy(v_world_xz);
+    vec3 facet = cross(dFdx(v_rel_pos), dFdy(v_rel_pos));
+    float px = max(length(dFdx(view_dir)), length(dFdy(view_dir)));
+#ifdef CLOUD_SHADOWS
+    vec2 cloud_dx = world_dx * u_clouds_rect.z;
+    vec2 cloud_dy = world_dy * u_clouds_rect.z;
+#else
+    vec2 cloud_dx = vec2(0.0);
+    vec2 cloud_dy = vec2(0.0);
+#endif
+    // Pixels are long towards the horizon: half their mean size on the sea.
+    float reach_m = 0.5 * px * dist / sqrt(max(-view_dir.y, 0.004));
+    // Coves and spits smaller than the 20 m the distance is known at.
+    float off_m = off_shore_m(surf.a);
+    if (abs(off_m) < 30.0) {
+        off_m += 7.0 * (soft_noise(v_world_xz * (1.0 / 17.0)) - 0.5) + 3.0 * (soft_noise(v_world_xz * (1.0 / 4.7)) - 0.5);
+    }
+    float edge_m = max(reach_m, 0.7);
+    if (off_m > 3.0 * edge_m + 20.0) {
+        // Out at sea nothing below is needed. Next to the pixels that go on
+        // from here all is water too, so their derivatives do not matter.
+        vec3 open_sea = sea_light(v_world_xz, view_dir, dist, px, off_m, sun_on_water(cloud_dx, cloud_dy));
+        frag_color = encode_output(apply_aerial(open_sea, view_dir, dist));
+        return;
+    }
+#endif
     vec2 nxz = surf.rg * 2.0 - 1.0;
     vec3 n = vec3(nxz.x, sqrt(max(1.0 - dot(nxz, nxz), 0.0)), nxz.y);
     float ao = surf.b;
@@ -600,11 +665,19 @@ void main() {
     // Gate snow by alpine altitude so bilinear blending between forest (1.0)
     // and scrub (0.5) never triggers snow rings around low-elevation trees.
     float h_m = v_rel_pos.y + u_camera_alt_m;
+#ifdef SEA
+    // Coarse ground climbs out of the sea before the shore: that is rock.
+    float level = mix(1.0, smoothstep(0.93, 0.985, abs(facet.y) / max(length(facet), 1.0e-9)),
+                      1.0 - smoothstep(3000.0, 6000.0, dist));
+    float water = smoothstep(-edge_m, edge_m, off_m) * level;
+    float washed = smoothstep(-4.0 - edge_m, 2.0, off_m);
+#else
     float water = 1.0 - smoothstep(0.02, 0.14, mac.a);
+#endif
     float forest = smoothstep(0.84, 0.97, mac.a);
     float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784)))
         * smoothstep(0.55, 0.92, n.y)
-        * smoothstep(2550.0, 2850.0, h_m);
+        * smoothstep(SNOW_FROM_M, SNOW_FULL_M, h_m);
     float slope = clamp(1.0 - n.y, 0.0, 1.0);
     float rock_mat = 1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25));
     float rock = clamp(max(rock_mat, smoothstep(0.045, 0.18, slope)) * (1.0 - water) * (1.0 - snow), 0.0, 1.0);
@@ -644,8 +717,18 @@ void main() {
     float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     float alpine = smoothstep(2700.0, 3700.0, h_m) * (1.0 - snow) * (1.0 - water);
     albedo = mix(albedo, luma * vec3(0.95, 1.0, 1.08), 0.25 * alpine);
+#ifndef SEA
     albedo *= mix(vec3(1.0), vec3(1.04, 1.0, 0.93), smoothstep(1700.0, 1250.0, h_m) * sand);
+#endif
     albedo *= mix(vec3(1.0), vec3(0.86, 0.83, 0.80), smoothstep(0.25, 0.65, slope) * (1.0 - snow));
+
+#ifdef SEA
+    // Texels of water that the shoreline leaves on land, and rock kept wet
+    // and dark by the waves.
+    float wet_texel = 1.0 - smoothstep(0.02, 0.22, mac.a);
+    albedo = mix(albedo, vec3(0.082, 0.084, 0.074) * (1.0 + 0.6 * detail), wet_texel);
+    albedo *= 1.0 - 0.45 * washed;
+#endif
 
     // Airfield pavement and markings near the ground.
     vec2 rwy_rel = v_world_xz - u_rwy_center;
@@ -699,6 +782,10 @@ void main() {
 #endif
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
     vec3 even = broad * dot(albedo, LUM) / max(dot(broad, LUM), 1e-3);
+#ifdef SEA
+    // Near the shore that average is half sea, which would tint the land.
+    even = mix(even, albedo, smoothstep(-450.0, -200.0, off_m));
+#endif
     albedo = mix(albedo, even, 0.75 * close * sand);
     // The satellite colour is hazy itself; give it back some depth.
     float rich_l = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
@@ -764,6 +851,21 @@ void main() {
         land += u_sun_color * snow_spec;
     }
 
+#ifdef SEA
+    vec3 c = land;
+    if (water > 0.0) {
+        float sun = sun_on_water(cloud_dx, cloud_dy);
+        vec3 wet = sea_light(v_world_xz, view_dir, dist, px, off_m, sun);
+        // Swash: a thin broken line that comes and goes along the shore.
+        float beat = sin(0.55 * u_sea_time_s + 5.0 * soft_noise(v_world_xz * (1.0 / 60.0)));
+        float lace = soft_noise(v_world_xz * 0.9 + 0.12 * u_sea_time_s);
+        float swash = (1.0 - smoothstep(0.0, 2.6 + 1.0 * beat + 0.5 * reach_m, off_m))
+            * smoothstep(0.40, 0.80, lace) * smoothstep(0.30, 0.62, soft_noise(v_world_xz * (1.0 / 85.0)));
+        swash *= 1.0 - smoothstep(1.5, 9.0, reach_m);
+        wet = mix(wet, vec3(0.62, 0.66, 0.68) * (u_sky_ambient + u_sun_color * (max(u_sun_dir.y, 0.0) * sun)), 0.55 * swash);
+        c = water >= 1.0 ? wet : mix(land, wet, water);
+    }
+#else
     // Water: mirror-like mountain lake / river with sky-cube fresnel reflection & sun glint.
     // Flat water is only visible when looking down onto the surface (view_dir.y < 0).
     // Only water pixels pay for the reflection; the sky cube is smooth, so
@@ -780,5 +882,6 @@ void main() {
         vec3 wet = mix(body, reflected, fresnel) + u_sun_color * glint;
         c = mix(land, wet, water_vis);
     }
+#endif
     frag_color = encode_output(apply_aerial(c, view_dir, dist));
 }

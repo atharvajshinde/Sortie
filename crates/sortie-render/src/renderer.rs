@@ -26,8 +26,9 @@ use crate::overlay::Overlay;
 use crate::people::PeoplePass;
 use crate::profiler::Profiler;
 use crate::scene::Scene;
+use crate::sea::GroundLook;
 use crate::sections::Section;
-use crate::sky::{SKY_CUBE_SIZE, SkyPalette, SkyPass};
+use crate::sky::{SKY_CUBE_SIZE, SeaBeyond, SkyPalette, SkyPass};
 use crate::terrain::{TerrainGpu, TerrainPass};
 use crate::title_card::TitleCard;
 use crate::vision::VisionPass;
@@ -88,6 +89,8 @@ impl SkyCubeLight {
 pub struct Renderer {
     gl: Gl,
     sky: SkyPass,
+    /// Replaces it over a map with a sea.
+    sky_sea: Option<SkyPass>,
     air: crate::air::AirState,
     sky_cube: CubeTarget,
     sky_cube_key: Option<(SkyCubeKey, SkyCubeLight)>,
@@ -137,7 +140,7 @@ impl Renderer {
         let sky = SkyPass::new(&gl)?;
         let air = crate::air::AirState::new(&gl)?;
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
-        let terrain_pass = TerrainPass::new(&gl)?;
+        let terrain_pass = TerrainPass::new(&gl, GroundLook::default())?;
         let aircraft_pass = AircraftPass::new(&gl)?;
         let jet_lights = JetLightPass::new(&gl)?;
         let cockpit_pass = CockpitPass::new(&gl)?;
@@ -156,6 +159,7 @@ impl Renderer {
         Ok(Self {
             gl,
             sky,
+            sky_sea: None,
             air,
             sky_cube,
             sky_cube_key: None,
@@ -204,6 +208,15 @@ impl Renderer {
         self.scenery = None;
         let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
         self.terrain_gpu = Some(gpu);
+        let look = GroundLook::of(terrain, tier);
+        if self.terrain_pass.look() != look {
+            self.terrain_pass = TerrainPass::new(&self.gl, look)?;
+            self.sky_sea = if look.has_sea() {
+                Some(SkyPass::with_sea(&self.gl, look)?)
+            } else {
+                None
+            };
+        }
         self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
         self.night = Some(NightPass::new(&self.gl, tier)?);
         self.scenery = Some(crate::scenery::SceneryLayer::new(&self.gl, terrain, tier)?);
@@ -794,12 +807,28 @@ impl Renderer {
 
         self.profiler.sections.enter(Section::Sky);
         if scene.studio.is_none() {
-            self.sky.draw(
+            let beyond = self
+                .terrain_gpu
+                .as_ref()
+                .filter(|_| scene.show_terrain)
+                .and_then(TerrainGpu::sea)
+                .map(|sea| SeaBeyond {
+                    sea,
+                    time_s: scene.time_s,
+                    eye_xz_m: [scene.camera_pos_m.x as f32, scene.camera_pos_m.z as f32],
+                });
+            let sky = self
+                .sky_sea
+                .as_ref()
+                .filter(|_| beyond.is_some())
+                .unwrap_or(&self.sky);
+            sky.draw(
                 &self.gl,
                 &scene.view,
                 &scene.palette,
                 plain_albedo,
                 plain_y_m,
+                beyond,
             )?;
             if let Some(night) = self.night.as_ref().filter(|_| scene.show_terrain) {
                 night.draw(&self.gl, scene, view_proj, sun_dir, (rw, rh))?;

@@ -9,6 +9,7 @@ use crate::air::{AirLight, PLAIN_FLAT_M};
 use crate::atmosphere::AtmosphereUniforms;
 use crate::camera::CameraBasis;
 use crate::color::Srgb8;
+use crate::sea::{GroundLook, Sea, WAVES_UNIT};
 use crate::shaders;
 use crate::sky_model::EARTH_RADIUS_M;
 
@@ -131,15 +132,39 @@ pub struct SkyPass {
     u_sun_disc: Uniform,
     u_disc_color: Uniform,
     u_plain_km: Uniform,
+    u_waves: Uniform,
+    u_sea_time_s: Uniform,
+    u_sea_eye: Uniform,
+}
+
+/// The sea beyond the map, as the sky pass draws it.
+#[derive(Debug, Clone, Copy)]
+pub struct SeaBeyond<'a> {
+    /// Its waves.
+    pub sea: &'a Sea,
+    /// Time that moves them, seconds.
+    pub time_s: f32,
+    /// Camera x and z, world metres.
+    pub eye_xz_m: [f32; 2],
 }
 
 impl SkyPass {
-    /// Compiles the sky program.
+    /// Compiles the sky program with a plain below the horizon.
     pub fn new(gl: &Gl) -> Result<Self, GlError> {
+        Self::compile(gl, "sky", shaders::SKY_FRAG)
+    }
+
+    /// Compiles the sky program with the sea of `look` below the horizon.
+    pub fn with_sea(gl: &Gl, look: GroundLook) -> Result<Self, GlError> {
+        let fragment = format!("{}{}", look.defines(), shaders::SKY_SEA_FRAG);
+        Self::compile(gl, "sky-sea", &fragment)
+    }
+
+    fn compile(gl: &Gl, label: &'static str, fragment: &str) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
-            label: "sky",
+            label,
             vertex: shaders::FULLSCREEN_VERT,
-            fragment: shaders::SKY_FRAG,
+            fragment,
             attributes: &[],
             fragment_output: "frag_color",
         })?;
@@ -156,13 +181,16 @@ impl SkyPass {
             u_sun_disc: program.uniform("u_sun_disc"),
             u_disc_color: program.uniform("u_disc_color"),
             u_plain_km: program.uniform("u_plain_km"),
+            u_waves: program.uniform("u_waves"),
+            u_sea_time_s: program.uniform("u_sea_time_s"),
+            u_sea_eye: program.uniform("u_sea_eye"),
             program,
         })
     }
 
     /// Draws the sky and distant plain over uncovered pixels (at the far depth
     /// plane, using `DepthMode::TestOnly` so early-Z skips pixels already drawn
-    /// by opaque terrain or meshes).
+    /// by opaque terrain or meshes). `beyond` goes with [`Self::with_sea`].
     pub fn draw(
         &self,
         gl: &Gl,
@@ -170,9 +198,16 @@ impl SkyPass {
         palette: &SkyPalette,
         plain_albedo_linear: [f32; 3],
         plain_y_m: f32,
+        beyond: Option<SeaBeyond<'_>>,
     ) -> Result<(), GlError> {
         let p = &self.program;
         p.bind();
+        if let Some(b) = beyond {
+            b.sea.bind()?;
+            p.set_i32(&self.u_waves, WAVES_UNIT as i32);
+            p.set_f32(&self.u_sea_time_s, b.time_s);
+            p.set_vec2(&self.u_sea_eye, b.eye_xz_m);
+        }
         self.atmo.apply(p, view, palette, plain_albedo_linear);
         let tan_v = (view.vertical_fov_rad * 0.5).tan();
         p.set_vec2(&self.u_tan_half_fov, [tan_v * view.aspect, tan_v]);

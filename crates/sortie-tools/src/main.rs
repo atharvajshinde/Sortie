@@ -27,6 +27,7 @@ mod font_bake;
 mod harness;
 mod jet_views;
 mod lod_check;
+mod map_views;
 mod people_views;
 mod pictures;
 mod sky_lapse;
@@ -64,6 +65,7 @@ fn main() -> ExitCode {
         Command::JetViews(a) if a.check_lods => lod_check::run(&a),
         Command::JetViews(a) => jet_views::run(&a).map(|()| true),
         Command::SkyViews(a) => sky_views::run(&a).map(|()| true),
+        Command::MapViews(a) => map_views::run(&a).map(|()| true),
         Command::SkyLapse(a) => sky_lapse::run(&a),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::PeopleViews(a) => people_views::run(&a).map(|()| true),
@@ -139,7 +141,11 @@ fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
     let tol = Tolerance::CROSS_DRIVER;
     let label = harness.label();
     let mut all_ok = true;
-    for scene in sortie_render::scene::TestScene::GOLDEN_BASE {
+    use sortie_render::scene::TestScene;
+    let scenes = TestScene::GOLDEN_BASE
+        .into_iter()
+        .chain(TestScene::GOLDEN_NORDLAND);
+    for scene in scenes {
         let actual = harness.render(scene, a.render.time_s)?;
         let golden_path = a.golden_dir.join(format!("{}.png", scene.name()));
         if a.update {

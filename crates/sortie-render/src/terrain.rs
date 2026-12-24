@@ -19,6 +19,7 @@ use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::clouds::GroundShade;
 use crate::color::Srgb8;
 use crate::scene::Scene;
+use crate::sea::{GroundLook, Sea, WAVES_UNIT};
 use crate::shaders;
 
 /// Attribute location of the shared grid coordinates + skirt flag.
@@ -157,6 +158,7 @@ pub struct TerrainGpu {
     surface_tex: Texture2d,
     outer_tex: Option<OuterTextures>,
     detail_tex: Texture2d,
+    sea: Option<Sea>,
     origin_m: DVec2,
     extent_m: f64,
     base_level_m: f32,
@@ -238,6 +240,7 @@ impl TerrainGpu {
         let max_surface = tier.max_terrain_surface_size().min(max_tex);
         let anisotropy = tier.terrain_anisotropy();
 
+        let has_sea = terrain.desc.sea_level_m.is_some();
         // Decode, downsample and upload one texture at a time to keep peak RAM low.
         let macro_tex = {
             let r = downsample_to_limit(
@@ -251,7 +254,7 @@ impl TerrainGpu {
             upload_macro(gl, &r, anisotropy)?
         };
         let surface_tex = {
-            let r = downsample_to_limit(
+            let mut r = downsample_to_limit(
                 bake::load_or_bake_surface(terrain).map_err(|e| GlError::Create {
                     kind: "terrain surface texture",
                     message: e.to_string(),
@@ -259,6 +262,10 @@ impl TerrainGpu {
                 max_surface,
                 false,
             );
+            if has_sea {
+                let extent_m = terrain.heightfield.extent_m();
+                crate::sea::note_shore(&mut r, &terrain.land_use, extent_m);
+            }
             gl.create_texture_2d(&TextureDesc {
                 width: r.width,
                 height: r.height,
@@ -293,7 +300,11 @@ impl TerrainGpu {
                         kind: "terrain outer surface texture",
                         message: "missing outer terrain".to_owned(),
                     })?;
-                let r = downsample_to_limit(r, max_surface, false);
+                let mut r = downsample_to_limit(r, max_surface, false);
+                if has_sea {
+                    let extent_m = outer.heightfield.extent_m();
+                    crate::sea::note_shore(&mut r, &outer.land_use, extent_m);
+                }
                 gl.create_texture_2d(&TextureDesc {
                     width: r.width,
                     height: r.height,
@@ -327,6 +338,12 @@ impl TerrainGpu {
                 anisotropy,
                 data: Some(r.bytes()),
             })?
+        };
+
+        let sea = if has_sea {
+            Some(Sea::new(gl, anisotropy)?)
+        } else {
+            None
         };
 
         let tex_bytes = macro_tex.size_bytes()
@@ -363,7 +380,8 @@ impl TerrainGpu {
             detail_tex,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
-            base_level_m: terrain.desc.base_level_m as f32,
+            sea,
+            base_level_m: terrain.desc.beyond_level_m() as f32,
             distant_plain_linear,
             runway: terrain.desc.airfields.first().map(RunwaySurface::from_desc),
             draws: Vec::with_capacity(256),
@@ -381,6 +399,11 @@ impl TerrainGpu {
     /// Elevation of the distant plain beyond the map edge, in metres.
     pub fn base_level_m(&self) -> f32 {
         self.base_level_m
+    }
+
+    /// The open sea, on maps that have one.
+    pub fn sea(&self) -> Option<&Sea> {
+        self.sea.as_ref()
     }
 
     /// Active quality tier.
@@ -434,6 +457,7 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
 /// for coarse nodes that straddle the core/outer texture boundary.
 #[derive(Debug)]
 pub struct TerrainPass {
+    look: GroundLook,
     single: ProgramSet,
     dual: ProgramSet,
 }
@@ -450,11 +474,17 @@ struct ProgramSet {
 }
 
 impl ProgramSet {
-    fn new(gl: &Gl, labels: [&'static str; 4], defines: &str) -> Result<Self, GlError> {
+    fn new(
+        gl: &Gl,
+        look: GroundLook,
+        labels: [&'static str; 4],
+        defines: &str,
+    ) -> Result<Self, GlError> {
+        let (look, body) = (look.defines(), look.terrain_shader());
         let [plain, shadowed, rich, rich_aircraft] = labels;
         let layout = sortie_core::airfield::glsl();
         let program = |label, extra: &str| {
-            let fragment = format!("{defines}{extra}{layout}{}", shaders::TERRAIN_FRAG);
+            let fragment = format!("{look}{defines}{extra}{layout}{body}");
             TerrainProgram::new(gl, label, &fragment)
         };
         Ok(Self {
@@ -525,14 +555,18 @@ struct TerrainProgram {
     u_rwy_dir: Uniform,
     u_rwy_size: Uniform,
     u_rwy_digits: Uniform,
+    u_waves: Uniform,
+    u_sea_time_s: Uniform,
 }
 
 impl TerrainPass {
-    /// Compiles the terrain program variants.
-    pub fn new(gl: &Gl) -> Result<Self, GlError> {
+    /// Compiles the terrain program variants for maps of this look.
+    pub fn new(gl: &Gl, look: GroundLook) -> Result<Self, GlError> {
         Ok(Self {
+            look,
             single: ProgramSet::new(
                 gl,
+                look,
                 [
                     "terrain",
                     "terrain-cloud-shadows",
@@ -543,6 +577,7 @@ impl TerrainPass {
             )?,
             dual: ProgramSet::new(
                 gl,
+                look,
                 [
                     "terrain-dual",
                     "terrain-cloud-shadows-dual",
@@ -552,6 +587,11 @@ impl TerrainPass {
                 "#define DUAL_MAPS 1\n",
             )?,
         })
+    }
+
+    /// The look its programs were compiled for.
+    pub fn look(&self) -> GroundLook {
+        self.look
     }
 }
 
@@ -601,6 +641,8 @@ impl TerrainProgram {
             u_rwy_dir: program.uniform("u_rwy_dir"),
             u_rwy_size: program.uniform("u_rwy_size"),
             u_rwy_digits: program.uniform("u_rwy_digits"),
+            u_waves: program.uniform("u_waves"),
+            u_sea_time_s: program.uniform("u_sea_time_s"),
             program,
         })
     }
@@ -859,6 +901,11 @@ fn bind_common_uniforms(
         None => p.set_vec2(&tp.u_rwy_size, [0.0, 0.0]),
     }
 
+    if let Some(sea) = &terrain.sea {
+        sea.bind()?;
+        p.set_i32(&tp.u_waves, WAVES_UNIT as i32);
+        p.set_f32(&tp.u_sea_time_s, scene.time_s);
+    }
     terrain.detail_tex.bind(2)?;
     sky_cube.bind(3)?;
     p.set_i32(&tp.u_macro, 0);
