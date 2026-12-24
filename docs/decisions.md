@@ -1398,3 +1398,25 @@ Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
 - **D-593: The F-22A and F-35A have the same four added liveries as the older jets.** The small parts of D-591 take their colour
   from swatches, which no livery repaints, so bolts and vents stay grey on every paint. `liveries.py` leaves those
   surfaces out when it works out what each part of the texture is: their greys are too close to the skin's.
+
+## Solid things on the airbase (2026-12-24)
+
+- **D-680: What stops a jet is a second list of boxes, in `sortie-core/src/solids.rs`.** The simulation must not depend on the
+  renderer, and a server has none. Tests in `sortie-render` (`solids_test.rs`) compare the list with the drawn base both ways:
+  a drawn point above 0.7 m that is not solid fails, and so does a box with nothing drawn at it. Edge lights, distance signs,
+  approach lights and windsocks are made to break off on real airfields, so they stop nothing.
+- **D-681: A jet is about 20 boxes, measured from its model by `tools/aero/hulls.py`.** The hit volumes for shells are the
+  F-16C's scaled by span and miss the nose by metres, so they stay for shells only. Landing gear is not in the hull.
+- **D-682: Contacts are swept and answered with an impulse** (`sortie-sim/src/solids.rs`). The way of one tick is tested against
+  every box near by with separating axes, so a wall of any thickness stops a jet of any speed, and a caught wingtip turns the
+  jet. A jet bounces with 5% of its speed and rubs with a friction of 0.4 (both estimated).
+- **D-683: Damage goes with the square of the speed of the touch.** Below 0.7 m/s it is a scratch. A wing or tail is torn off
+  about 13 m/s faster than that, and the body breaks at 16 m/s. All estimated: no public figures were found.
+- **D-684: The parked jets are of the kind that each pilot flies, also for the server.** They are drawn that way (the rest of the
+  squadron), so two players online can see different jets on the same stand. Each hits what that player sees.
+- **D-685: Protocol version 9.** No message changed, but a client of version 8 would fly through a wall that its server holds
+  it at, and be pulled back every tick. A client works out contacts and bent wings itself; the server alone takes from the
+  airframe, as with shells.
+- **D-686: Rolling and braking stay as they were.** Measured on level concrete with 90% fuel: full brakes from 10 m/s stop the
+  five jets in 11.4 to 13.3 m. After 60 s of idle thrust the F-16C rolls at 5.6 m/s, the F-15C at 2.7, the F-22A at 2.5 and
+  the F-35A at 0.2; the F/A-18C needs a touch of throttle to start. The idle thrusts behind this are estimates.
