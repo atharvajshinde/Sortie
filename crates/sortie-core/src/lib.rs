@@ -11,6 +11,7 @@ pub mod frame_stats;
 pub mod logging;
 pub mod night;
 pub mod paths;
+pub mod ramp;
 pub mod rng;
 pub mod sky_effects;
 pub mod sky_state;

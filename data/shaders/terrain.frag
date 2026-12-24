@@ -583,7 +583,7 @@ void main() {
     key *= 1.14;
     fill *= 0.86;
 #endif
-    vec3 land = albedo * (key + fill);
+    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit));
 
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {

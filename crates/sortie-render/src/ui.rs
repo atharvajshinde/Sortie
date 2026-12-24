@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas};
 use crate::overlay::Overlay;
-use crate::ui_overlay::{Letterbox, Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
+use crate::ui_overlay::{ControlTag, Letterbox, Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
 
 /// Colours of one card style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -979,6 +979,48 @@ pub fn draw_toast(p: &mut Painter<'_>, width: u32, below: f32, text: &str) {
         ink,
         text,
     );
+}
+
+/// Draws a ring round a control and its name on a card beside it.
+pub fn draw_control(p: &mut Painter<'_>, width: u32, height: u32, tag: &ControlTag) {
+    let (w, h, m, u) = (width as f32, height as f32, p.m, p.m.unit);
+    let (x, y) = (tag.at[0] * w, tag.at[1] * h);
+    // The ring to look for is larger and heavier than the one of the pointer.
+    let (ring, least, line) = if tag.wanted {
+        (p.t.caution, 3.0 * u, 3.2 * m.line)
+    } else {
+        (p.t.paper, 1.8 * u, 1.6 * m.line)
+    };
+    let r = (tag.radius * h).max(least);
+    // Dark under light, so it shows on any panel.
+    p.overlay
+        .circle(x, y, r, line + 1.6 * m.line, Rgba8([0, 0, 0, 170]));
+    p.overlay.circle(x, y, r, line, ring);
+    if tag.title.is_empty() {
+        return;
+    }
+    let pad = 2.0 * u;
+    let line = (m.small * 1.45).round();
+    let wide = |p: &Painter<'_>, face, text: &str| p.overlay.text_width(face, m.small, text);
+    let text_w = wide(p, Face::UiMedium, &tag.title).max(wide(p, Face::Ui, &tag.state));
+    let card = ((text_w + 2.0 * pad).ceil(), (2.0 * line + 1.5 * u).round());
+    let gap = r + 1.5 * u;
+    let right = x + gap + card.0 < w;
+    let left_x = if right { x + gap } else { x - gap - card.0 };
+    let top = (y - 0.5 * card.1).clamp(u, (h - card.1 - u).max(u));
+    let area = Rect::new(left_x.round(), top.round(), card.0, card.1);
+    p.card(area);
+    let (ink, dim) = (p.t.ink, p.t.dim);
+    let row = |i: f32| {
+        Rect::new(
+            area.x + pad,
+            area.y + 0.75 * u + i * line,
+            text_w + 1.0,
+            line,
+        )
+    };
+    p.label(row(0.0), Face::UiMedium, m.small, ink, &tag.title);
+    p.label(row(1.0), Face::Ui, m.small, dim, &tag.state);
 }
 
 /// Draws cinema bars, and the fade over everything.

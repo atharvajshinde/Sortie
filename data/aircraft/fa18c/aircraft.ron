@@ -268,6 +268,15 @@ AircraftSpec(
             (1.8, 2.6000),
             (2.0, 1.6000),
         ]),
+        start: StartSpec(
+            crank_n2: 0.22,
+            crank_s: 10.0,
+            light_off_n2: 0.1,
+            run_up_s: 26.0,
+            starter_ceiling_m: 6100.0,
+            source: "Estimated; no public manual found that confirms the figures (docs/reference-notes/cold-start.md). Both engines start together here",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 7.5,
@@ -334,6 +343,7 @@ AircraftSpec(
         ),
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
+        taxi_steer_rad: Some(0.7854), // 45 deg, estimated = true: less than the 75 deg quoted for the high gain, which needs a button held
         belly_clearance_m: 0.87,
     ),
     limits: LimitsSpec(

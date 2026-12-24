@@ -5,7 +5,9 @@
 
 pub(crate) mod close;
 mod clutter;
+mod crew;
 mod forest;
+mod ramp;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3};
 use sortie_gl::{
@@ -483,6 +485,7 @@ pub struct SceneryLayer {
     close: Option<close::CloseLayer>,
     forest: forest::Forest,
     clutter: clutter::ClutterLayer,
+    ramp: ramp::RampLayer,
 }
 
 impl SceneryLayer {
@@ -549,6 +552,7 @@ impl SceneryLayer {
             close,
             forest: forest::Forest::new(gl, tier)?,
             clutter: clutter::ClutterLayer::new(gl, terrain, tier)?,
+            ramp: ramp::RampLayer::new(gl)?,
         })
     }
 
@@ -558,6 +562,7 @@ impl SceneryLayer {
         let cam = scene.camera_pos_m;
         self.forest.prepare(&self.ground, cam)?;
         self.clutter.prepare(&self.ground, cam)?;
+        self.ramp.prepare(scene)?;
         if scene.ordnance.range != self.range {
             self.range.clone_from(&scene.ordnance.range);
             self.footprints.truncate(self.base_footprints);
@@ -582,7 +587,8 @@ impl SceneryLayer {
         Ok(())
     }
 
-    /// Draws clutter, building shadows, buildings and trees. Call after the
+    /// Draws clutter, building shadows, the taxi line, buildings, the ground
+    /// crew and trees. Call after the
     /// terrain.
     pub fn draw(&self, gl: &Gl, scene: &Scene, view_proj: Mat4) -> Result<(), GlError> {
         self.clutter
@@ -604,18 +610,25 @@ impl SceneryLayer {
         let cam = scene.camera_pos_m;
         let rel = |b: &Batch| (b.origin - cam).as_vec3().to_array();
 
-        if self.shadows.count > 0 {
+        for b in [&self.shadows, &self.ramp.marks] {
+            if b.count == 0 {
+                continue;
+            }
             gl.set_blend(BlendMode::Alpha);
             gl.set_depth(DepthMode::TestOnly);
             p.set_f32(&self.u_mode, 2.0);
-            p.set_vec3(&self.u_origin_rel_m, rel(&self.shadows));
-            gl.draw_triangles(&self.shadows.vao, 0, self.shadows.count)?;
+            p.set_vec3(&self.u_origin_rel_m, rel(b));
+            gl.draw_triangles(&b.vao, 0, b.count)?;
         }
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         p.set_f32(&self.u_mode, 0.0);
-        p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
-        gl.draw_triangles(&self.buildings.vao, 0, self.buildings.count)?;
+        for b in [&self.buildings, &self.ramp.solid] {
+            if b.count > 0 {
+                p.set_vec3(&self.u_origin_rel_m, rel(b));
+                gl.draw_triangles(&b.vao, 0, b.count)?;
+            }
+        }
         if let Some(close) = &self.close {
             p.set_f32(&self.u_fade_end_m, close.range_m());
             close.draw(gl, cam, || {

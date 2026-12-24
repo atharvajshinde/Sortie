@@ -3,6 +3,7 @@
 
 use glam::{Mat4, Vec3};
 use sortie_assets::ModelAsset;
+use sortie_core::ramp::LandingLight;
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Gl, GlError,
     Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
@@ -11,6 +12,7 @@ use sortie_gl::{
 use crate::aircraft::{AircraftGpu, AircraftInstance};
 use crate::camera::CameraBasis;
 use crate::effects::{EFFECTS_FRAG, EFFECTS_VERT};
+use crate::lamp::GEAR_DOWN;
 
 const STRIDE: usize = 24;
 
@@ -21,8 +23,6 @@ const MIN_ANGLE_RAD: f32 = 0.0015;
 const BEACON_PERIOD_S: f32 = 1.2;
 /// Length of one flash, seconds.
 const BEACON_FLASH_S: f32 = 0.14;
-/// The landing light comes on when the nose gear is this far down.
-const LANDING_LIGHT_GEAR: f32 = 0.98;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -65,11 +65,23 @@ impl JetLights {
         .collect();
         Self { lamps }
     }
+
+    /// Where the landing light is, if the model has one.
+    pub(crate) fn landing_lamp_m(&self) -> Option<Vec3> {
+        let lamp = self.lamps.iter().find(|(k, _)| *k == Kind::Landing);
+        lamp.map(|(_, at)| *at)
+    }
 }
 
 /// `to_eye` is the unit direction from the lamp to the observer in the
 /// aircraft frame (`+X` port, `+Y` up, `+Z` nose).
-fn glow(kind: Kind, to_eye: Vec3, gear_down: f32, time_s: f32) -> Option<Glow> {
+fn glow(
+    kind: Kind,
+    to_eye: Vec3,
+    gear_down: f32,
+    switch: LandingLight,
+    time_s: f32,
+) -> Option<Glow> {
     let fade = |from: f32, to: f32, x: f32| ((x - from) / (to - from)).clamp(0.0, 1.0);
     // Wingtip lights cover dead ahead to 110 degrees on their own side, the
     // tail light the remaining 140 degrees aft; the edges are softened.
@@ -109,12 +121,17 @@ fn glow(kind: Kind, to_eye: Vec3, gear_down: f32, time_s: f32) -> Option<Glow> {
             let beam = fade(0.82, 0.995, aim);
             Glow {
                 rgb: [1.0, 0.97, 0.90],
-                level: if gear_down >= LANDING_LIGHT_GEAR {
-                    0.25 * fade(0.2, 0.8, aim) + 0.75 * beam
-                } else {
-                    0.0
+                level: match switch {
+                    _ if gear_down < GEAR_DOWN => 0.0,
+                    LandingLight::Off => 0.0,
+                    // Wider and weaker.
+                    LandingLight::Taxi => 0.7 * fade(0.2, 0.9, aim),
+                    LandingLight::Landing => 0.25 * fade(0.2, 0.8, aim) + 0.75 * beam,
                 },
-                radius_m: 0.22 + 0.9 * beam * beam,
+                radius_m: match switch {
+                    LandingLight::Landing => 0.22 + 0.9 * beam * beam,
+                    _ => 0.22 + 0.2 * beam,
+                },
             }
         }
     };
@@ -196,7 +213,13 @@ impl JetLightPass {
                 let pos = inst.position_rel_m + inst.rotation * at;
                 let dist = pos.length().max(0.1);
                 let to_eye = inst.rotation.inverse() * (-pos / dist);
-                let Some(g) = glow(kind, to_eye, inst.anim.gear_nose_deploy, time_s) else {
+                let Some(g) = glow(
+                    kind,
+                    to_eye,
+                    inst.anim.gear_nose_deploy,
+                    inst.anim.landing_light,
+                    time_s,
+                ) else {
                     continue;
                 };
                 // Pulled towards the eye so its own lens does not cut it.
@@ -254,8 +277,22 @@ fn push_glow(buf: &mut Vec<u8>, centre: Vec3, x: Vec3, y: Vec3, rgb: [f32; 3], a
 mod tests {
     use super::*;
 
+    fn lit(kind: Kind, dir: [f32; 3], gear: f32, switch: LandingLight, t: f32) -> f32 {
+        let g = glow(kind, Vec3::from(dir).normalize(), gear, switch, t);
+        g.map_or(0.0, |g| g.level)
+    }
+
+    #[test]
+    fn the_switch_turns_the_landing_light_down_and_off() {
+        let at = |dir, switch| lit(Kind::Landing, dir, 1.0, switch, 0.0);
+        let (ahead, aside) = ([0.0, -0.07, 1.0], [0.7, 0.0, 1.0]);
+        assert_eq!(at(ahead, LandingLight::Off), 0.0);
+        assert!(at(ahead, LandingLight::Taxi) < at(ahead, LandingLight::Landing));
+        assert!(at(aside, LandingLight::Taxi) > at(aside, LandingLight::Landing));
+    }
+
     fn level(kind: Kind, dir: [f32; 3], gear: f32, t: f32) -> f32 {
-        glow(kind, Vec3::from(dir).normalize(), gear, t).map_or(0.0, |g| g.level)
+        lit(kind, dir, gear, LandingLight::Landing, t)
     }
 
     #[test]

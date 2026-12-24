@@ -4,7 +4,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use crate::frames;
+use crate::{GRAVITY_MPS2, frames};
 
 /// Stiffness of a tyre along the ground per newton of load, 1/m (estimated: a
 /// wheel slips after bending 3 to 4 cm). It must follow the load, or the light
@@ -18,6 +18,18 @@ const RELAX_M: f64 = 0.5;
 const GRASS_ROLL: f64 = 0.06;
 /// Part of the grip left there (estimated).
 const GRASS_GRIP: f64 = 0.55;
+
+/// Ground speeds between which the steering for taxiing gives way to that of
+/// a take-off run, m/s (estimated; taxiing ends at 15.4).
+const TAXI_STEER_MPS: (f64, f64) = (15.5, 35.0);
+/// Part of the sideways force that would tip the jet over which full pedal
+/// may use while taxiing (estimated).
+const TIP_SHARE: f64 = 0.6;
+/// Ground speeds between which the wheel stops lagging behind the pedals,
+/// m/s (estimated; every jet here lifts off above the second one).
+const STEER_LAG_MPS: (f64, f64) = (10.0, 60.0);
+/// How fast the nosewheel turns at walking speed, rad/s (estimated).
+const TAXI_STEER_RATE_RAD_S: f64 = 0.6;
 
 /// One retractable tricycle oleo strut specification (body FRD coordinates
 /// relative to CG).
@@ -61,8 +73,54 @@ pub struct GearSpec {
     pub cycle_time_s: f64,
     /// Maximum nosewheel steering angle at taxi speed in radians.
     pub max_steer_rad: f64,
+    /// The same at walking speed; `max_steer_rad` if left out.
+    #[serde(default)]
+    pub taxi_steer_rad: Option<f64>,
     /// Minimum fuselage belly height below CG in metres (for crash / belly contact).
     pub belly_clearance_m: f64,
+}
+
+impl GearSpec {
+    /// Largest nosewheel angle at this ground speed: wide at walking speed,
+    /// then no more than keeps the jet on its wheels, and in a take-off run
+    /// the schedule for that.
+    pub fn steer_limit_rad(&self, ground_speed_mps: f64) -> f64 {
+        // High authority at taxi, gentle at 100 kt.
+        let run =
+            self.max_steer_rad * (1.0 / (1.0 + (ground_speed_mps / 28.0).powi(2))).clamp(0.12, 1.0);
+        let wheelbase = self.nose.contact_body_m[0] - self.main_l.contact_body_m[0];
+        let curve = TIP_SHARE * self.tipping_mps2() / ground_speed_mps.powi(2).max(1e-3);
+        let taxi = self.taxi_steer_rad.unwrap_or(self.max_steer_rad);
+        let taxi = taxi.min((wheelbase * curve).atan());
+        taxi + (run - taxi) * ease(TAXI_STEER_MPS, ground_speed_mps)
+    }
+
+    /// Sideways acceleration that lifts a main wheel off level ground, m/s².
+    fn tipping_mps2(&self) -> f64 {
+        let ([nose, _, _], [main, half_track, height]) =
+            (self.nose.contact_body_m, self.main_r.contact_body_m);
+        // It tips over the line from the nosewheel to the outer main wheel.
+        let line = DVec3::new(nose - main, half_track.abs(), 0.0);
+        let arm = nose * half_track.abs() / line.length().max(1e-3);
+        GRAVITY_MPS2 * arm / height.max(0.1)
+    }
+
+    /// The nosewheel angle a step after `now_rad` with the pedals at `input`.
+    fn steer(&self, now_rad: f64, input: f64, ground_speed_mps: f64, dt_s: f64) -> f64 {
+        let goal = input.clamp(-1.0, 1.0) * self.steer_limit_rad(ground_speed_mps);
+        let lag = 1.0 - ease(STEER_LAG_MPS, ground_speed_mps);
+        if lag <= 0.0 {
+            return goal;
+        }
+        let most = TAXI_STEER_RATE_RAD_S * dt_s / lag;
+        now_rad + (goal - now_rad).clamp(-most, most)
+    }
+}
+
+/// Smooth step from 0 at `lo` to 1 at `hi`.
+fn ease((lo, hi): (f64, f64), x: f64) -> f64 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Hard ground of one airfield, in metres and radians of the render world.
@@ -79,6 +137,16 @@ pub struct Pavement {
 }
 
 impl Pavement {
+    /// Hard ground of an airfield with this runway.
+    pub fn new(centre_m: [f64; 2], heading_deg: f64, length_m: f64, width_m: f64) -> Self {
+        Self {
+            centre_m,
+            heading_rad: heading_deg.to_radians(),
+            half_length_m: 0.5 * length_m,
+            half_width_m: 0.5 * width_m,
+        }
+    }
+
     /// Whether a point lies on the runway, its shoulders, the taxiway, the
     /// connectors or the apron.
     pub fn covers(&self, x_m: f64, z_m: f64) -> bool {
@@ -170,10 +238,8 @@ where
         state.deploy = (state.deploy - rate * dt_s).max(0.0);
     }
 
-    // Speed-scheduled nosewheel steering (high authority at taxi, gentle at 100 kt).
     let ground_speed = vel_ned_mps.x.hypot(vel_ned_mps.y);
-    let steer_scale = (1.0 / (1.0 + (ground_speed / 28.0).powi(2))).clamp(0.12, 1.0);
-    state.steer_rad = steer_input.clamp(-1.0, 1.0) * spec.max_steer_rad * steer_scale;
+    state.steer_rad = spec.steer(state.steer_rad, steer_input, ground_speed, dt_s);
 
     let mut total_force_ned = DVec3::ZERO;
     let mut total_moment_body = DVec3::ZERO;

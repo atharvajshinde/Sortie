@@ -2,11 +2,14 @@
 
 use sdl2::Sdl;
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
+use sortie_core::ramp::SwitchKind;
 
 use crate::frame_voice::{FrameControls, FrameVoice};
 use crate::jet::{JetControls, JetVoice};
 use crate::music::{MusicStatus, MusicVoice, StereoPcm};
 use crate::pilot_voice::{PilotControls, PilotVoice};
+use crate::start_voice::{StartControls, StartVoice};
+use crate::switches::synth_switch;
 use crate::synth::{self, SAMPLE_RATE, SoundBuffer};
 
 /// AIM-9 seeker audio mode requested by the simulation.
@@ -78,7 +81,14 @@ pub struct AudioFrameInput {
     /// Thunder that arrives now: how near its lightning was, 0 at the edge of
     /// hearing to 1.
     pub thunder: Option<f32>,
+    /// Starter, light-off, avionics and hydraulics; all zero for none.
+    pub start: StartControls,
+    /// A control of the cockpit was moved in this frame.
+    pub switch: Option<SwitchKind>,
 }
+
+/// Loudness of the clicks of the cockpit's controls.
+const SWITCH_GAIN: f32 = 0.35;
 
 struct LoopVoice {
     buf: SoundBuffer,
@@ -178,6 +188,8 @@ pub struct FighterMixer {
     jet: JetVoice,
     pilot: PilotVoice,
     frame: FrameVoice,
+    start: StartVoice,
+    switch_sfx: [(SwitchKind, SoundBuffer); 5],
     /// How dull the world sounds as the pilot faints, `0..=1`, and how far
     /// the head is turned, `-1` left to `1`: goals and present values.
     faint: (f32, f32),
@@ -228,6 +240,8 @@ impl FighterMixer {
             jet: JetVoice::new(f64::from(out_rate.max(8_000))),
             pilot: PilotVoice::new(f64::from(out_rate.max(8_000))),
             frame: FrameVoice::new(f64::from(out_rate.max(8_000))),
+            start: StartVoice::new(f64::from(out_rate.max(8_000))),
+            switch_sfx: SwitchKind::ALL.map(|k| (k, synth_switch(k))),
             faint: (0.0, 0.0),
             turned: (0.0, 0.0),
             dulled: [[0.0; 2]; 2],
@@ -290,6 +304,7 @@ impl FighterMixer {
             (false, false) => FRAME_FROM_OUTSIDE,
         };
         self.frame.set(input.frame, creaks);
+        self.start.set(input.start, !input.paused, input.in_cockpit);
         (self.faint.0, self.turned.0) = if aboard {
             (input.pilot.faint.clamp(0.0, 1.0), input.head_yaw_rad.sin())
         } else {
@@ -392,6 +407,12 @@ impl FighterMixer {
                 });
             }
         }
+        // Nobody outside hears a switch.
+        if let Some(kind) = input.switch.filter(|_| input.in_cockpit)
+            && let Some((_, sound)) = self.switch_sfx.iter().find(|(k, _)| *k == kind)
+        {
+            self.spawn_one_shot(sound.clone(), SWITCH_GAIN * self.levels.engine);
+        }
         // Rounds land up to a hundred a second; a rattle says enough.
         self.hit_cooldown_s = (self.hit_cooldown_s - dt_s).max(0.0);
         if input.trigger_hit && self.hit_cooldown_s <= 0.0 {
@@ -425,7 +446,8 @@ impl FighterMixer {
         let ch = self.channels;
         for frame in out.chunks_mut(ch) {
             let (engine, metal) = (self.jet.next_frame(), self.frame.next_frame());
-            let jet = [0, 1].map(|ear| (engine[ear] + metal[ear]) * self.levels.engine);
+            let start = self.start.next_sample();
+            let jet = [0, 1].map(|ear| (engine[ear] + metal[ear] + start) * self.levels.engine);
             let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
                 + self.vulcan_aboard.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
@@ -789,5 +811,61 @@ mod tests {
             "paused mix should decay to near-silence, got {}",
             rms(&ext_buf)
         );
+    }
+
+    /// Level of the cockpit at idle on the ground with this much rumble.
+    fn on_the_ground(wheels: f32, start: StartControls) -> f32 {
+        let mut mixer = FighterMixer::new(44_100, 2);
+        let mut block = vec![0.0; 44_100 * 2];
+        for _ in 0..2 {
+            let input = AudioFrameInput {
+                in_cockpit: true,
+                engine_running: true,
+                rpm_frac: 0.62,
+                wheels,
+                start,
+                ..AudioFrameInput::default()
+            };
+            mixer.apply_frame(&input, 1.0);
+            mixer.mix(&mut block);
+        }
+        rms(&block)
+    }
+
+    #[test]
+    fn taxiing_is_heard_over_an_idling_engine_and_its_systems() {
+        let on = StartControls {
+            core_rpm: 0.62,
+            burning: true,
+            avionics: true,
+            hydraulics: 1.0,
+            ..StartControls::default()
+        };
+        // What `tremor.rs` gives at 10 m/s.
+        let taxi = (10.0_f32 / 75.0).powf(0.8);
+        let (stands, rolls) = (on_the_ground(0.0, on), on_the_ground(taxi, on));
+        assert!(rolls > 1.4 * stands);
+        // The systems stay behind the engine.
+        assert!(stands < 1.5 * on_the_ground(0.0, StartControls::default()));
+    }
+
+    #[test]
+    fn a_switch_clicks_in_the_cockpit_only() {
+        for kind in SwitchKind::ALL {
+            let peak = |in_cockpit| {
+                let mut mixer = FighterMixer::new(44_100, 2);
+                let input = AudioFrameInput {
+                    in_cockpit,
+                    switch: Some(kind),
+                    ..AudioFrameInput::default()
+                };
+                mixer.apply_frame(&input, 0.016);
+                let mut block = vec![0.0; 8_820];
+                mixer.mix(&mut block);
+                block.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+            };
+            assert!(peak(true) > 0.05, "{kind:?}");
+            assert!(peak(false) < 0.001, "{kind:?}");
+        }
     }
 }

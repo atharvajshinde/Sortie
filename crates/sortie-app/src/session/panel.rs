@@ -1,0 +1,538 @@
+//! The flight's side of the cockpit: what its switches read and set, the
+//! checklist, and the free pointer.
+
+use sortie_core::ramp::LandingLight;
+use sortie_input::{ActionFrame, ButtonAction};
+use sortie_render::avionics::{PanelPower, SystemsReadout};
+use sortie_render::ui_overlay::ControlTag;
+use sortie_sim::fbw::FbwMode;
+use sortie_sim::stores::StoreKind;
+use sortie_sim::systems::{BATTERY_S, Power, StarterOrder};
+
+use super::FlightSession;
+use crate::cockpit::{Places, Push, Role, Task, next_light};
+
+/// Seconds between two steps of the automatic start.
+const AUTO_STEP_S: f64 = 0.8;
+/// Seconds a short note stays beside the view.
+const NOTE_S: f64 = 2.0;
+
+/// Keys that turn something on and off, and the control that does the same.
+const TOGGLES: [(ButtonAction, Role); 6] = [
+    (ButtonAction::ToggleGear, Role::Gear),
+    (ButtonAction::ToggleCanopy, Role::Canopy),
+    (ButtonAction::ToggleHook, Role::Hook),
+    (ButtonAction::ToggleFbw, Role::FlightLaw),
+    (ButtonAction::ToggleMasterArm, Role::MasterArm),
+    (ButtonAction::ParkingBrake, Role::ParkingBrake),
+];
+
+/// The line of the checklist that is due, for the card on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueTask {
+    pub task: Task,
+    pub hint: String,
+    /// Which way to look for its control, if it is out of sight.
+    pub look: Option<&'static str>,
+    /// The control can be clicked from here.
+    pub in_reach: bool,
+}
+
+impl FlightSession {
+    /// Everything the controls of the cockpit set, as it is now.
+    pub fn places(&self) -> Places {
+        Places {
+            switches: self.inputs.switches,
+            cranking: self.world.player().state.systems.cranking(),
+            gear_down: self.inputs.gear_down,
+            hook_down: self.inputs.tailhook_down,
+            canopy_open: self.inputs.canopy_open,
+            master_arm: self.master_arm,
+            direct_law: self.inputs.fbw_mode == FbwMode::Direct,
+            weapon: self.hud_mode,
+            carries: [
+                self.carries(StoreKind::Aim120c),
+                self.carries(StoreKind::Mk82),
+            ],
+            flare: false,
+            online: self.online,
+        }
+    }
+
+    fn put(&mut self, p: &Places) {
+        self.inputs.switches = p.switches;
+        self.inputs.gear_down = p.gear_down;
+        self.inputs.tailhook_down = p.hook_down;
+        self.inputs.canopy_open = p.canopy_open;
+        self.inputs.fbw_mode = if p.direct_law {
+            FbwMode::Direct
+        } else {
+            FbwMode::Normal
+        };
+        self.master_arm = p.master_arm;
+        self.hud_mode = p.weapon;
+        self.pending_deploy_flare |= p.flare;
+    }
+
+    /// Does what keys and buttons ask of the switches.
+    pub fn apply_switches(&mut self, actions: &ActionFrame) {
+        let pressed = |b| actions.just_pressed(b);
+        let mut p = self.places();
+        for (key, role) in TOGGLES {
+            if !pressed(key) {
+                continue;
+            }
+            if p.online && role.is_system() {
+                self.note = Some(("NOT AVAILABLE ONLINE", NOTE_S));
+            } else if let Some(on) = role.is_on(&p) {
+                role.switch(&mut p, !on);
+                self.cockpit.key_moved(role);
+            }
+        }
+        if pressed(ButtonAction::LandingLight) {
+            p.switches.landing_light = next_light(p.switches.landing_light, true);
+            self.cockpit.key_moved(Role::LandingLight);
+        }
+        if pressed(ButtonAction::CycleWeapon) {
+            p.step_weapon(true);
+            self.cockpit.key_moved(Role::Weapon);
+        }
+        self.put(&p);
+        if pressed(ButtonAction::ToggleAirbrake) {
+            let out = self.inputs.airbrake > 0.5;
+            self.inputs.airbrake = if out { 0.0 } else { 1.0 };
+        }
+        if pressed(ButtonAction::ToggleHelp) {
+            self.show_help = !self.show_help;
+        }
+        if pressed(ButtonAction::AutoStart) && !self.online {
+            self.auto_start_s = match self.auto_start_s {
+                Some(_) => None,
+                None => Some(0.0),
+            };
+            let text = if self.auto_start_s.is_some() {
+                "AUTOMATIC START"
+            } else {
+                "AUTOMATIC START OFF"
+            };
+            self.note = Some((text, NOTE_S));
+        }
+    }
+
+    /// The pointer belongs to the player, who works the panel with it.
+    pub fn pointer_free(&self) -> bool {
+        self.camera.mode.is_cockpit()
+            && self.projector.is_none()
+            && self.demo_pilot.is_none()
+            && self.world.player().is_alive()
+            && self.pointer_key.on() != self.wants_pointer()
+    }
+
+    /// A jet that is not running yet is started with the pointer.
+    fn wants_pointer(&self) -> bool {
+        let jet = &self.world.player().state;
+        self.checklist || (jet.gear.weight_on_wheels && !jet.engine.running)
+    }
+
+    /// Follows the pointer key. Call before the view and the steering take
+    /// the mouse.
+    pub fn step_pointer(&mut self, actions: &ActionFrame, dt_s: f64) {
+        let wanted = self.wants_pointer();
+        if wanted != self.wanted_pointer {
+            self.wanted_pointer = wanted;
+            self.pointer_key = Default::default();
+        }
+        self.pointer_key.step(
+            actions.just_pressed(ButtonAction::Pointer),
+            actions.is_held(ButtonAction::Pointer),
+            dt_s as f32,
+        );
+        let free = self.pointer_free();
+        self.camera.keep_look(free);
+        if !free {
+            self.cockpit.let_go();
+        }
+    }
+
+    /// Notes where the pointer is, as shares of the window.
+    pub fn move_pointer(&mut self, at: [f32; 2]) {
+        self.pointer_at = Some(at);
+    }
+
+    /// Works the control under the pointer.
+    pub fn push_control(&mut self, push: Push) {
+        let mut p = self.places();
+        self.cockpit.push(push, &mut p);
+        self.put(&p);
+    }
+
+    /// Looks for the control under the pointer. Call once the frame's scene
+    /// is built.
+    pub fn aim_pointer(&mut self) {
+        let looks_round = self.camera.uses_mouse();
+        let at = self
+            .pointer_at
+            .filter(|_| self.pointer_free() && !looks_round);
+        self.cockpit.point(self.eye.as_ref(), at);
+    }
+
+    /// The task that is due; `None` once the jet is ready to roll or flies.
+    fn due(&self) -> Option<Task> {
+        let jet = &self.world.player().state;
+        Task::next(&self.places(), jet, &self.world.airframe.spec)
+    }
+
+    /// Runs the checklist, the crew and the automatic start, and moves the
+    /// panel. Call before the simulation steps.
+    pub(super) fn step_panel(&mut self, dt_s: f64) {
+        if self.projector.is_none() && !self.online {
+            let due = self.due();
+            if matches!(due, None | Some(Task::ParkingBrake)) && !self.ramp.demo() {
+                // The crew pulls the chocks once the jet is ready.
+                self.inputs.switches.chocks = false;
+            }
+            self.checklist &= due.is_some() && self.world.player().is_alive();
+            self.step_auto_start(due, dt_s);
+        }
+        let power = self.panel_power();
+        self.cockpit.step(&self.places(), power, dt_s as f32);
+    }
+
+    fn step_auto_start(&mut self, due: Option<Task>, dt_s: f64) {
+        let Some(wait_s) = &mut self.auto_start_s else {
+            return;
+        };
+        *wait_s -= dt_s;
+        if *wait_s > 0.0 {
+            return;
+        }
+        *wait_s = AUTO_STEP_S;
+        match due {
+            // The brake stays with the pilot, who must be ready to steer.
+            None | Some(Task::ParkingBrake | Task::Flat) => {
+                self.auto_start_s = None;
+                self.note = Some(("AUTOMATIC START DONE", NOTE_S));
+            }
+            Some(task) => {
+                let mut p = self.places();
+                task.perform(&mut p);
+                if p != self.places()
+                    && let Some(role) = task.role()
+                {
+                    self.cockpit.key_moved(role);
+                }
+                self.put(&p);
+            }
+        }
+    }
+
+    /// The starter's switch springs back after one tick.
+    pub(super) fn release_starter(&mut self) {
+        self.inputs.switches.starter = StarterOrder::None;
+    }
+
+    /// How the lamp on the nose gear burns: as switched, with power.
+    pub fn lamp(&self) -> LandingLight {
+        match self.panel_power() {
+            PanelPower::Dark => LandingLight::Off,
+            _ => self.inputs.switches.landing_light,
+        }
+    }
+
+    /// What has electrical power in the player's jet.
+    pub fn panel_power(&self) -> PanelPower {
+        match self.world.player().state.systems.power {
+            Power::None => PanelPower::Dark,
+            Power::Battery => PanelPower::Battery,
+            Power::Full => PanelPower::Full,
+        }
+    }
+
+    /// State of the jet's systems for their page and lamps.
+    pub(super) fn systems_readout(&self) -> SystemsReadout {
+        let jet = &self.world.player().state;
+        let s = &jet.systems;
+        SystemsReadout {
+            battery: self.inputs.switches.battery,
+            charge: (s.battery_s / BATTERY_S) as f32,
+            generator: s.power == Power::Full && !s.emergency,
+            emergency: s.emergency,
+            pressure: s.pressure as f32,
+            starter: s.cranking(),
+            hung: jet.engine.hung,
+            parking_brake: self.inputs.switches.parking_brake,
+            canopy_open: jet.canopy_open as f32,
+            hook_down: self.inputs.tailhook_down,
+        }
+    }
+
+    /// The line of the checklist that is due, while a cold jet is started.
+    pub fn due_task(&self) -> Option<DueTask> {
+        let task = self.checklist.then(|| self.due()).flatten()?;
+        let jet = &self.world.player().state;
+        let eye = self.eye.as_ref().filter(|_| self.pointer_free());
+        Some(DueTask {
+            task,
+            hint: task.hint(jet, &self.world.airframe.spec),
+            look: eye
+                .zip(task.role())
+                .and_then(|(e, r)| self.cockpit.way_to(e, r)),
+            in_reach: eye.is_some() && task.role().is_some_and(|r| self.cockpit.has(r)),
+        })
+    }
+
+    /// Labels on the panel: the control that is pointed at, and the one that
+    /// the checklist asks for.
+    pub fn control_tags(&self) -> Vec<ControlTag> {
+        let Some(eye) = self.eye.as_ref().filter(|_| self.pointer_free()) else {
+            return Vec::new();
+        };
+        let wanted = self.due_task().and_then(|d| d.task.role());
+        self.cockpit.tags(eye, &self.places(), wanted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sortie_input::{InputConfig, InputMapper, InputSnapshot};
+    use sortie_script::MissionOutcome;
+    use sortie_sim::airfield::{RunwayEnd, TAXI_LIMIT_MPS, TaxiRoute, parking_spot, taxi_route};
+    use sortie_sim::systems::Switches;
+    use sortie_sim::taxi_driver;
+    use sortie_terrain::Terrain;
+
+    use super::super::tests::mission_in;
+    use super::*;
+    use crate::cockpit::tests::{click_role, real_cockpit};
+
+    const FRAME_S: f64 = 1.0 / 60.0;
+
+    fn no_keys() -> ActionFrame {
+        InputMapper::new(InputConfig::default_profile()).evaluate(
+            &InputSnapshot::default(),
+            0.0,
+            0.0,
+        )
+    }
+
+    fn press(s: &mut FlightSession, key: ButtonAction) {
+        let mut keys = no_keys();
+        keys.pressed[key.index()] = true;
+        s.apply_switches(&keys);
+    }
+
+    fn route(s: &FlightSession) -> TaxiRoute {
+        let field = &s.pavements[0];
+        let span = s.world.airframe.spec.aero.wingspan_m;
+        let spot = parking_spot(field, span).expect("a stand");
+        taxi_route(field, &spot, RunwayEnd::Near)
+    }
+
+    /// Flies until `done`; gives the seconds it took.
+    fn fly(
+        s: &mut FlightSession,
+        terrain: &Terrain,
+        most_s: f64,
+        mut hands: impl FnMut(&mut FlightSession),
+        done: impl Fn(&FlightSession) -> bool,
+    ) -> f64 {
+        let mut seconds = 0.0;
+        while !done(s) {
+            hands(s);
+            s.step_sim(terrain, FRAME_S, None);
+            seconds += FRAME_S;
+            assert!(seconds < most_s, "due: {:?}", s.due());
+        }
+        seconds
+    }
+
+    /// From a cold jet on its stand to the end of the mission, with the
+    /// pilot's own controls, and then the same once more as a film.
+    fn from_cold_to_the_air(jet: &str) {
+        let (terrain, mut s) = mission_in(jet, "02_cold_start");
+        assert_eq!(s.panel_power(), PanelPower::Dark);
+        assert!(!s.master_arm, "{jet}: safe on the stand");
+        assert_eq!(s.due(), Some(Task::Battery));
+
+        press(&mut s, ButtonAction::AutoStart);
+        let start_s = fly(
+            &mut s,
+            &terrain,
+            120.0,
+            |_| {},
+            |s| s.due() == Some(Task::ParkingBrake) && s.auto_start_s.is_none(),
+        );
+        assert_eq!(s.panel_power(), PanelPower::Full, "{jet}");
+        assert!(!s.inputs.switches.chocks && s.checklist);
+        press(&mut s, ButtonAction::ParkingBrake);
+
+        let route = route(&s);
+        let taxi_s = fly(
+            &mut s,
+            &terrain,
+            400.0,
+            |s| {
+                let spec = &s.world.airframe.spec;
+                let hands = taxi_driver::drive(spec, &s.world.player().state, &route);
+                (s.inputs.yaw, s.inputs.throttle) = (hands.yaw, hands.throttle);
+                (s.inputs.brake_l, s.inputs.brake_r) = (hands.brake_l, hands.brake_r);
+                assert!(s.world.player().state.vel_ned_mps.length() < TAXI_LIMIT_MPS);
+            },
+            |s| s.inputs.brake_l >= 1.0 && s.world.player().state.vel_ned_mps.length() < 0.1,
+        );
+        assert!(!s.checklist, "{jet}: the checklist is done");
+
+        fly(
+            &mut s,
+            &terrain,
+            120.0,
+            |s| {
+                let jet = &s.world.player().state;
+                let climb = (0.2 - jet.euler_rad().1) * 2.0;
+                let (fast, up) = (jet.tas_mps > 80.0, jet.agl_m > 20.0);
+                s.inputs.pitch = if fast { climb.clamp(-0.3, 0.6) } else { 0.0 };
+                (s.inputs.yaw, s.inputs.throttle) = (0.0, 1.0);
+                (s.inputs.brake_l, s.inputs.brake_r) = (0.0, 0.0);
+                s.inputs.gear_down &= !up;
+            },
+            |s| s.mission_outcome() != MissionOutcome::Active,
+        );
+        assert_eq!(s.mission_outcome(), MissionOutcome::Won, "{jet}");
+        assert!(start_s > 15.0 && taxi_s > 60.0);
+
+        let end = s.world.player().state;
+        let film = s.take_film().expect("filmed");
+        let (_, mut again) = mission_in(jet, "02_cold_start");
+        again.show_film(film);
+        while !again.projector.as_ref().is_some_and(|p| p.is_over()) {
+            again.step_sim(&terrain, 0.1, None);
+        }
+        let shown = &again.world.player().state;
+        assert_eq!(shown.pos_ned_m, end.pos_ned_m, "{jet}: the film");
+        assert_eq!(shown.systems, end.systems, "{jet}: the film");
+    }
+
+    #[test]
+    fn the_f16c_goes_from_cold_to_the_air() {
+        from_cold_to_the_air("f16c");
+    }
+
+    #[test]
+    fn the_f15c_goes_from_cold_to_the_air() {
+        from_cold_to_the_air("f15c");
+    }
+
+    #[test]
+    fn the_fa18c_goes_from_cold_to_the_air() {
+        from_cold_to_the_air("fa18c");
+    }
+
+    #[test]
+    fn the_f22a_goes_from_cold_to_the_air() {
+        from_cold_to_the_air("f22a");
+    }
+
+    #[test]
+    fn the_f35a_goes_from_cold_to_the_air() {
+        from_cold_to_the_air("f35a");
+    }
+
+    /// Every step of the checklist done with the mouse on the real panel.
+    #[test]
+    fn every_jet_starts_by_clicks_alone() {
+        for jet in crate::jets::JETS {
+            let (terrain, mut s) = mission_in(jet, "02_cold_start");
+            s.cockpit = real_cockpit(jet, &s.places());
+            let mut clicked = Vec::new();
+            fly(
+                &mut s,
+                &terrain,
+                180.0,
+                |s| {
+                    let Some(role) = s.due().and_then(Task::role) else {
+                        return;
+                    };
+                    let mut places = s.places();
+                    click_role(&mut s.cockpit, role, &mut places);
+                    s.put(&places);
+                    s.cockpit.let_go();
+                    clicked.push(role);
+                },
+                |s| s.due().is_none(),
+            );
+            assert_eq!(clicked.len(), Task::STEPS.len(), "{jet}: {clicked:?}");
+            assert!(s.world.player().state.engine.running, "{jet}");
+        }
+    }
+
+    #[test]
+    fn a_dead_jet_neither_shoots_nor_sees() {
+        let (terrain, mut s) = mission_in("f16c", "02_cold_start");
+        let rounds = s.world.player().gun.rounds_left;
+        for _ in 0..60 {
+            (s.pending_fire_gun, s.pending_deploy_flare) = (true, true);
+            s.locked_target_id = Some(1);
+            s.step_sim(&terrain, FRAME_S, None);
+        }
+        assert_eq!(s.world.player().gun.rounds_left, rounds);
+        assert_eq!(s.locked_target_id, None);
+        assert!(!s.frame_events.player_flare_deployed);
+    }
+
+    #[test]
+    fn fuel_too_early_is_put_right_by_the_checklist() {
+        let (terrain, mut s) = mission_in("f16c", "02_cold_start");
+        s.inputs.switches.battery = true;
+        s.inputs.switches.fuel = true;
+        s.step_sim(&terrain, FRAME_S, None);
+        assert_eq!(s.due(), Some(Task::CutFuel));
+        press(&mut s, ButtonAction::AutoStart);
+        fly(
+            &mut s,
+            &terrain,
+            120.0,
+            |_| {},
+            |s| s.due() == Some(Task::ParkingBrake),
+        );
+    }
+
+    #[test]
+    fn a_dead_engine_is_started_again_in_the_air() {
+        let (terrain, mut s) = mission_in("f16c", "00_handling");
+        s.inputs.switches.fuel = false;
+        let hold = |s: &mut FlightSession| {
+            let up = s.world.player().state.euler_rad().1;
+            s.inputs.pitch = (-(up + 0.05) * 2.0).clamp(-0.3, 0.3);
+        };
+        fly(&mut s, &terrain, 20.0, hold, |s| {
+            s.world.player().state.engine.n2 < 0.5
+        });
+        assert!(s.world.player().state.systems.emergency);
+        assert_eq!(s.panel_power(), PanelPower::Full, "from the emergency unit");
+        press(&mut s, ButtonAction::AutoStart);
+        fly(&mut s, &terrain, 60.0, hold, |s| s.due().is_none());
+        assert!(s.world.player().state.engine.running);
+    }
+
+    #[test]
+    fn the_pointer_is_free_until_the_jet_is_ready() {
+        let (_, mut s) = mission_in("f16c", "02_cold_start");
+        s.camera.set_mode(crate::cameras::CameraMode::Cockpit);
+        assert!(s.pointer_free());
+        let mut keys = no_keys();
+        keys.pressed[ButtonAction::Pointer.index()] = true;
+        keys.held[ButtonAction::Pointer.index()] = true;
+        s.step_pointer(&keys, FRAME_S);
+        assert!(!s.pointer_free(), "the key takes it back");
+        s.step_pointer(&no_keys(), 1.0);
+        s.inputs.switches = Switches::default();
+        s.checklist = false;
+        s.world.player_mut().state.engine.running = true;
+        s.step_pointer(&no_keys(), FRAME_S);
+        assert!(!s.pointer_free());
+        s.step_pointer(&keys, FRAME_S);
+        assert!(s.pointer_free(), "and frees it in flight");
+        s.camera.set_mode(crate::cameras::CameraMode::Chase);
+        assert!(!s.pointer_free());
+    }
+}

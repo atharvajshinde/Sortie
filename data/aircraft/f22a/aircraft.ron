@@ -256,6 +256,15 @@ AircraftSpec(
             source: "Pratt & Whitney: up to 20 degrees up or down, by the flight computer. Arm: measured on the model. Rate and the air pressures between which it fades: estimates",
             estimated: true,
         )),
+        start: StartSpec(
+            crank_n2: 0.25,
+            crank_s: 9.0,
+            light_off_n2: 0.2,
+            run_up_s: 20.0,
+            starter_ceiling_m: 6100.0,
+            source: "No published figures: estimated from the F-15C. Both engines start together here",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 9.0,
@@ -322,6 +331,7 @@ AircraftSpec(
         ),
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
+        taxi_steer_rad: Some(0.7854), // 45 deg, estimated = true: as the F-15C
         belly_clearance_m: 1.0,
     ),
     limits: LimitsSpec(

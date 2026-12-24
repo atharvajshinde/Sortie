@@ -131,13 +131,14 @@ impl Stage<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::start_place::StartPlace;
 
     #[test]
     fn only_a_launch_to_the_main_menu_shows_the_card() {
         assert!(wanted(&Options::default()));
         let others = [
             Options {
-                runway: true,
+                start: StartPlace::Runway,
                 ..Options::default()
             },
             Options {

@@ -14,6 +14,8 @@ use crate::runtime::ScriptError;
 pub enum PlayerStart {
     /// Parked on the theatre's primary runway (e.g. Sierra Range AFB RWY 34), gear down.
     Runway,
+    /// On a stand of the airfield with everything switched off.
+    Parked,
     /// Airborne at render-world `(east_x, alt_msl, south_z)` metres.
     Airborne {
         render_x_m: f64,

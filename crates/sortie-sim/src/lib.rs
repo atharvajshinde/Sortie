@@ -18,6 +18,7 @@ pub mod aero;
 pub mod ai;
 pub mod aim;
 pub mod aircraft;
+pub mod airfield;
 pub mod airframe;
 pub mod animation;
 pub mod atmosphere;
@@ -32,6 +33,7 @@ pub mod flight_test;
 pub mod frames;
 pub mod gear;
 pub mod ground;
+pub mod ground_crew;
 pub mod gun;
 pub mod missile;
 pub mod moisture;
@@ -40,7 +42,11 @@ pub mod radar_missile;
 pub mod remote;
 pub mod sensors;
 pub mod stores;
+pub mod systems;
 pub mod table;
+pub mod taxi_driver;
+#[cfg(test)]
+mod taxi_test;
 pub mod wind;
 
 use std::path::PathBuf;

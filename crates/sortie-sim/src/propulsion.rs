@@ -5,7 +5,22 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::atmosphere::AtmosphereSample;
+use crate::systems::StartSpec;
 use crate::table::Table1D;
+
+/// Core speed that the air alone keeps up in a dead engine at Mach 1, the most
+/// it ever gives, and the Mach number at which it begins to (estimated).
+const WINDMILL_N2: f64 = 0.35;
+const WINDMILL_FROM_MACH: f64 = 0.1;
+/// Below this core speed there is too little air for any flame.
+const NO_FLAME_N2: f64 = 0.05;
+/// A failed start hangs at this core speed and gas temperature (estimated).
+const HUNG_N2: f64 = 0.16;
+const HUNG_EGT_C: f64 = 820.0;
+/// Extra gas temperature while an engine runs up (estimated).
+const RUN_UP_EGT_C: f64 = 240.0;
+/// A dead engine coasts down with this time constant (estimated).
+const COAST_S: f64 = 6.0;
 
 /// Static specification of one turbofan engine installation (or summed
 /// twin-engine powerplant).
@@ -51,6 +66,8 @@ pub struct EngineSpec {
     /// Nozzles that swing the thrust up and down; most jets have none.
     #[serde(default)]
     pub vectoring: Option<VectoringSpec>,
+    /// How it is started.
+    pub start: StartSpec,
 }
 
 /// Exhaust nozzles that turn in pitch and help the tail.
@@ -107,6 +124,7 @@ impl EngineSpec {
         }
         self.mach_dry_table.validate("mach_dry_table")?;
         self.mach_ab_table.validate("mach_ab_table")?;
+        self.start.validate(self.n2_idle)?;
         Ok(())
     }
 
@@ -122,6 +140,26 @@ impl EngineSpec {
             base * (atmo.density_kg_m3 / trop.density_kg_m3)
         }
     }
+}
+
+/// What the jet's systems give the engine in one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineFeed {
+    /// Fuel flows.
+    pub fuel: bool,
+    /// The igniters have power.
+    pub spark: bool,
+    /// The starter turns the core.
+    pub cranked: bool,
+}
+
+impl EngineFeed {
+    /// A running jet's: all but the starter.
+    pub const RUNNING: Self = Self {
+        fuel: true,
+        spark: true,
+        cranked: false,
+    };
 }
 
 /// Live dynamic state of the turbofan powerplant.
@@ -143,6 +181,8 @@ pub struct EngineState {
     pub health: f64,
     /// True if engine is running (has fuel and health > 0.05).
     pub running: bool,
+    /// Lit too early: it burns without speeding up, until the fuel is cut.
+    pub hung: bool,
     /// How far the nozzles turn the thrust, radians, positive for nose up.
     pub vector_rad: f64,
 }
@@ -167,6 +207,23 @@ impl EngineState {
             egt_c: egt_from_state(spec, n2, ab_cmd),
             health: 1.0,
             running: true,
+            hung: false,
+            vector_rad: 0.0,
+        }
+    }
+
+    /// An engine that has stood overnight.
+    pub fn cold() -> Self {
+        Self {
+            n2: 0.0,
+            afterburner: 0.0,
+            thrust_n: 0.0,
+            fuel_flow_kg_s: 0.0,
+            nozzle_open: 0.75,
+            egt_c: 15.0,
+            health: 1.0,
+            running: false,
+            hung: false,
             vector_rad: 0.0,
         }
     }
@@ -208,11 +265,11 @@ impl EngineState {
         throttle: f64,
         atmo: &AtmosphereSample,
         mach: f64,
-        has_fuel: bool,
+        feed: EngineFeed,
         dt_s: f64,
     ) {
         let thr = throttle.clamp(0.0, 1.0);
-        self.running = has_fuel && self.health > 0.05;
+        self.step_flame(spec, feed);
 
         let (target_n2, target_ab) = if self.running {
             let dry_cmd = (thr / spec.mil_detent).clamp(0.0, 1.0);
@@ -226,18 +283,26 @@ impl EngineState {
             (0.0, 0.0)
         };
 
-        // Exact exponential first-order lag for core N2 spool.
-        let tau_n2 = if target_n2 > self.n2 {
-            if self.n2 < 0.75 {
-                spec.spool_up_low_s
+        let run_up = self.running.then(|| run_up_share(spec, self.n2)).flatten();
+        if run_up.is_some() {
+            let rate = (spec.n2_idle - spec.start.light_off_n2) / spec.start.run_up_s;
+            self.n2 = (self.n2 + rate * dt_s).min(spec.n2_idle);
+        } else if self.running {
+            // Exact exponential first-order lag for core N2 spool.
+            let tau_n2 = if target_n2 > self.n2 {
+                if self.n2 < 0.75 {
+                    spec.spool_up_low_s
+                } else {
+                    spec.spool_up_high_s
+                }
             } else {
-                spec.spool_up_high_s
-            }
+                spec.spool_down_s
+            };
+            let alpha_n2 = 1.0 - (-dt_s / tau_n2.max(0.05)).exp();
+            self.n2 += (target_n2 - self.n2) * alpha_n2;
         } else {
-            spec.spool_down_s
-        };
-        let alpha_n2 = 1.0 - (-dt_s / tau_n2.max(0.05)).exp();
-        self.n2 += (target_n2 - self.n2) * alpha_n2;
+            self.turn_unlit(spec, feed, mach, dt_s);
+        }
 
         // Afterburner engages only once core is spooled near military RPM.
         let ab_allowed = if self.running && self.n2 >= 0.94 {
@@ -254,9 +319,14 @@ impl EngineState {
         if !self.running {
             self.afterburner = 0.0;
             self.thrust_n = 0.0;
-            self.fuel_flow_kg_s = 0.0;
             self.nozzle_open = 0.75;
-            self.egt_c += (atmo.temperature_k - 273.15 - self.egt_c) * (1.0 - (-dt_s / 8.0).exp());
+            let (flow, egt_c, tau_s) = if self.hung {
+                (0.5 * spec.idle_fuel_flow_kg_s, HUNG_EGT_C, 3.0)
+            } else {
+                (0.0, atmo.temperature_k - 273.15, 8.0)
+            };
+            self.fuel_flow_kg_s = flow;
+            self.egt_c += (egt_c - self.egt_c) * (1.0 - (-dt_s / tau_s).exp());
             return;
         }
 
@@ -278,7 +348,51 @@ impl EngineState {
         self.fuel_flow_kg_s = (ff_dry + ff_ab).max(spec.idle_fuel_flow_kg_s * alt_factor);
         self.nozzle_open = nozzle_from_state(spec, self.n2, self.afterburner);
         self.egt_c = egt_from_state(spec, self.n2, self.afterburner);
+        if let Some(share) = run_up {
+            self.thrust_n *= (self.n2 / spec.n2_idle).powi(2);
+            self.egt_c += RUN_UP_EGT_C * (1.0 - share);
+        }
     }
+
+    /// Lights the engine, lets a start hang, or puts the flame out.
+    fn step_flame(&mut self, spec: &EngineSpec, feed: EngineFeed) {
+        if !feed.fuel || self.health <= 0.05 {
+            self.running = false;
+            self.hung = false;
+        } else if !self.running && !self.hung && feed.spark && self.n2 >= NO_FLAME_N2 {
+            self.running = self.n2 >= spec.start.light_off_n2;
+            self.hung = !self.running;
+        }
+    }
+
+    /// Core speed without a proper flame: the starter, the air or the last of
+    /// its swing turns it.
+    fn turn_unlit(&mut self, spec: &EngineSpec, feed: EngineFeed, mach: f64, dt_s: f64) {
+        let wind = WINDMILL_N2
+            * ((mach - WINDMILL_FROM_MACH) / (1.0 - WINDMILL_FROM_MACH)).clamp(0.0, 1.0);
+        let held = if self.hung { wind.max(HUNG_N2) } else { wind };
+        if feed.cranked && !self.hung && self.n2 < spec.start.crank_n2 {
+            let rate = spec.start.crank_n2 / spec.start.crank_s;
+            self.n2 = (self.n2 + rate * dt_s).min(spec.start.crank_n2);
+        } else {
+            let held = if feed.cranked && !self.hung {
+                held.max(spec.start.crank_n2)
+            } else {
+                held
+            };
+            self.n2 += (held - self.n2) * (1.0 - (-dt_s / COAST_S).exp());
+            if held == 0.0 && self.n2 < 1e-3 {
+                self.n2 = 0.0;
+            }
+        }
+    }
+}
+
+/// How far a lit engine is on its way from light-off to idle, `0.0..1.0`;
+/// `None` at idle and above.
+fn run_up_share(spec: &EngineSpec, n2: f64) -> Option<f64> {
+    let low = spec.start.light_off_n2;
+    (n2 < 0.999 * spec.n2_idle).then(|| ((n2 - low) / (spec.n2_idle - low)).clamp(0.0, 1.0))
 }
 
 fn nozzle_from_state(spec: &EngineSpec, n2: f64, ab: f64) -> f64 {
@@ -332,6 +446,15 @@ mod tests {
                 (2.2, 1.58),
             ]),
             vectoring: None,
+            start: StartSpec {
+                crank_n2: 0.25,
+                crank_s: 12.0,
+                light_off_n2: 0.20,
+                run_up_s: 20.0,
+                starter_ceiling_m: 6_100.0,
+                source: "test".to_owned(),
+                estimated: true,
+            },
         }
     }
 
@@ -372,12 +495,12 @@ mod tests {
         let sl = AtmosphereSample::at_altitude(0.0);
 
         let mut eng = EngineState::at_throttle(&spec, 0.75);
-        eng.step(&spec, 0.75, &sl, 0.0, true, 1.0 / 120.0);
+        eng.step(&spec, 0.75, &sl, 0.0, EngineFeed::RUNNING, 1.0 / 120.0);
         assert!((eng.thrust_n - 76_300.0).abs() < 100.0);
         assert!(eng.nozzle_open < 0.30);
 
         let mut eng_ab = EngineState::at_throttle(&spec, 1.0);
-        eng_ab.step(&spec, 1.0, &sl, 0.0, true, 1.0 / 120.0);
+        eng_ab.step(&spec, 1.0, &sl, 0.0, EngineFeed::RUNNING, 1.0 / 120.0);
         assert!((eng_ab.thrust_n - 129_400.0).abs() < 150.0);
         assert!(eng_ab.nozzle_open > 0.95);
         assert!(eng_ab.fuel_flow_kg_s > eng.fuel_flow_kg_s * 2.5);
@@ -388,8 +511,12 @@ mod tests {
         let spec = f110_spec();
         let sl = AtmosphereSample::at_altitude(0.0);
         let mut eng = EngineState::at_throttle(&spec, 1.0);
+        let dry = EngineFeed {
+            fuel: false,
+            ..EngineFeed::RUNNING
+        };
         for _ in 0..240 {
-            eng.step(&spec, 1.0, &sl, 0.5, false, 1.0 / 120.0);
+            eng.step(&spec, 1.0, &sl, 0.5, dry, 1.0 / 120.0);
         }
         assert!(!eng.running);
         assert_eq!(eng.thrust_n, 0.0);

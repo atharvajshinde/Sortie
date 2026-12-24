@@ -9,6 +9,7 @@
 pub mod campaign;
 pub mod desc;
 pub mod runtime;
+pub mod start;
 
 pub use campaign::{CampaignDesc, CampaignFlight};
 pub use desc::{

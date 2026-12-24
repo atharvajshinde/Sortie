@@ -15,6 +15,7 @@ use sortie_sim::wind::WindLevel;
 
 use crate::online::OnlineSettings;
 use crate::pilot::{AutoLook, HeadFeel, LookSettings};
+use crate::start_place::StartPlace;
 use crate::steering::MouseSteering;
 use crate::store;
 
@@ -320,7 +321,12 @@ pub enum LastFlight {
     /// Mission id.
     Mission(String),
     /// Free flight over a map.
-    Free { map: String, runway: bool },
+    Free {
+        map: String,
+        /// Older files do not have it.
+        #[serde(default)]
+        start: StartPlace,
+    },
 }
 
 /// Everything on the Settings pages except controls and music, which have
@@ -351,6 +357,8 @@ pub struct Settings {
     pub hud_brightness_percent: u8,
     pub night_cards: bool,
     pub flight_hints: bool,
+    /// Line on the ground from the jet to the runway.
+    pub taxi_line: bool,
     /// How strongly the view reacts to speed and G, percent; 0 is rigid.
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
@@ -390,6 +398,7 @@ impl Default for Settings {
             hud_brightness_percent: 100,
             night_cards: false,
             flight_hints: true,
+            taxi_line: true,
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
             online: OnlineSettings::default(),
@@ -497,7 +506,7 @@ mod tests {
             engine_percent: 35,
             last_flight: Some(LastFlight::Free {
                 map: "vale".to_owned(),
-                runway: false,
+                start: StartPlace::Parked,
             }),
             ..Settings::default()
         };

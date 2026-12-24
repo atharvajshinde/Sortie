@@ -250,6 +250,15 @@ AircraftSpec(
             (2.5, 4.1000),
             (2.7, 2.5000),
         ]),
+        start: StartSpec(
+            crank_n2: 0.25,
+            crank_s: 12.0,
+            light_off_n2: 0.2,
+            run_up_s: 24.0,
+            starter_ceiling_m: 6100.0,
+            source: "Throttle to idle at 20 percent rpm: simulator checklists, second hand (docs/reference-notes/cold-start.md). The rest is estimated. Both engines start together here",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 9.0,
@@ -316,6 +325,7 @@ AircraftSpec(
         ),
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
+        taxi_steer_rad: Some(0.7854), // 45 deg, the manoeuvring range; estimated = true: only secondary sources quote it
         belly_clearance_m: 0.82,
     ),
     limits: LimitsSpec(

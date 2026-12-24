@@ -47,6 +47,16 @@ pub struct InputSnapshot {
 }
 
 impl InputSnapshot {
+    /// Takes the buttons of the mouse away from the flight, and its wheel if
+    /// `wheel`, while the pointer works switches. The middle button stays: it
+    /// turns the view.
+    pub fn give_up_pointer(&mut self, wheel: bool) {
+        self.mouse_buttons.retain(|b| *b == 2);
+        if wheel {
+            self.mouse_wheel = 0.0;
+        }
+    }
+
     /// Evaluates whether a digital [`BindingSource`] is currently active.
     pub fn is_source_pressed(&self, src: &BindingSource) -> bool {
         match src {

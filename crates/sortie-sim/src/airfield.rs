@@ -1,0 +1,418 @@
+//! Parking stands and taxi routes of an airfield, as plain numbers.
+//!
+//! Every airfield has the layout of `sortie_core::airfield`, in runway space (metres):
+//! `across` to the right of the runway heading and `along` it, from the
+//! runway's midpoint. `terrain.frag` paints the lines that the routes follow
+//! and `airbase.rs` in `sortie-render` puts jets, vehicles and buildings
+//! beside them; a test there checks that all of them keep clear.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use glam::DVec2;
+use sortie_core::airfield::{
+    CONNECTOR_AT_LENGTH, PARKED_STANDS, PLAYER_STAND, STAND_ACROSS_M, STAND_M, TAXI_OFFSET_M,
+};
+
+use crate::gear::Pavement;
+
+/// Stands left for the player, best first.
+const FREE_STANDS: [i32; 2] = [PLAYER_STAND, 2];
+/// Widest jet the taxiways are made for: the F-22A.
+pub const WIDEST_JET_M: f64 = 13.56;
+/// Least room between two wingtips on the stands (estimated).
+const WINGTIP_ROOM_M: f64 = 4.0;
+
+/// The outer connectors lie at this part of half the runway's length.
+const CONNECTOR_PART: f64 = 2.0 * CONNECTOR_AT_LENGTH;
+/// Where a jet waits before the runway: just short of the painted lines.
+const HOLD_ACROSS_M: f64 = 80.0;
+/// Radius of a turn's middle line. Keeps the widest wing over the pavement.
+const TURN_RADIUS_M: f64 = 20.0;
+/// How far the route goes on along the runway after the last turn.
+const LINE_UP_M: f64 = 40.0;
+/// Distance between two points of a route.
+const STEP_M: f64 = 2.0;
+
+/// Fastest a jet may taxi: 30 knots (AFMAN 11-2F-16V3, 3.3.1, as quoted
+/// publicly).
+pub const TAXI_LIMIT_MPS: f64 = 15.4;
+/// Fastest in a turn: 10 knots (the same source).
+pub const TURN_LIMIT_MPS: f64 = 5.1;
+/// Speed advised on the straights (estimated, below the limit).
+const STRAIGHT_MPS: f64 = 12.0;
+/// Speed advised on the stand (estimated).
+const STAND_MPS: f64 = 4.0;
+/// Gentle braking and speeding up on the way, m/s² (estimated).
+const EASY_MPS2: f64 = 0.6;
+
+/// A place on the apron for the player's jet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParkingSpot {
+    /// Ground under the centre of gravity, x (east) and z (south) of the
+    /// render world, metres.
+    pub ground_m: [f64; 2],
+    /// Heading of the nose: towards the taxiway.
+    pub heading_rad: f64,
+    /// Number of the stand, negative before the apron's middle.
+    pub stand: i32,
+}
+
+/// The end of the runway where the take-off run begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RunwayEnd {
+    /// The run follows the airfield's heading, as the start on the runway does.
+    #[default]
+    Near,
+    /// The run goes the other way.
+    Far,
+}
+
+impl RunwayEnd {
+    /// Direction of the run along the airfield's heading: 1 or -1.
+    fn sign(self) -> f64 {
+        match self {
+            Self::Near => 1.0,
+            Self::Far => -1.0,
+        }
+    }
+
+    /// Heading of the take-off run.
+    pub fn heading_rad(self, field: &Pavement) -> f64 {
+        match self {
+            Self::Near => field.heading_rad,
+            Self::Far => field.heading_rad + PI,
+        }
+    }
+}
+
+/// One point of a taxi route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoutePoint {
+    /// x (east) and z (south) of the render world, metres.
+    pub ground_m: [f64; 2],
+    /// Direction of the route here (0 = north, clockwise).
+    pub heading_rad: f64,
+    /// Way from the stand, metres.
+    pub distance_m: f64,
+    /// Speed that suits this place.
+    pub speed_mps: f64,
+}
+
+/// The way from a stand to the runway, a point every two metres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaxiRoute {
+    /// From the stand to the first metres of the take-off run.
+    pub points: Vec<RoutePoint>,
+    /// Way from the stand to the place before the runway where one waits.
+    pub hold_m: f64,
+}
+
+/// Where a jet is beside its route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoutePlace {
+    /// Way from the stand to the nearest point of the route, metres.
+    pub distance_m: f64,
+    /// How far to the right of the route, metres.
+    pub right_m: f64,
+}
+
+impl Pavement {
+    /// Render-world `[x, z]` of a point in runway space.
+    pub fn world_xz(&self, across_m: f64, along_m: f64) -> [f64; 2] {
+        let (s, c) = self.heading_rad.sin_cos();
+        [
+            self.centre_m[0] + c * across_m + s * along_m,
+            self.centre_m[1] + s * across_m - c * along_m,
+        ]
+    }
+
+    /// `(across, along)` of a render-world point.
+    pub fn runway_space(&self, x_m: f64, z_m: f64) -> (f64, f64) {
+        let (s, c) = self.heading_rad.sin_cos();
+        let (dx, dz) = (x_m - self.centre_m[0], z_m - self.centre_m[1]);
+        (dx * c + dz * s, dx * s - dz * c)
+    }
+
+    /// Whether a point lies on the runway itself, between its side lines.
+    pub fn on_runway(&self, x_m: f64, z_m: f64) -> bool {
+        let (across, along) = self.runway_space(x_m, z_m);
+        across.abs() <= self.half_width_m && along.abs() <= self.half_length_m
+    }
+}
+
+/// The stand for a jet of this wingspan, or `None` if it is too wide for all.
+pub fn parking_spot(field: &Pavement, wingspan_m: f64) -> Option<ParkingSpot> {
+    let room = |stand: i32| {
+        let gap = |taken: &i32| f64::from((stand - taken).unsigned_abs()) * STAND_M;
+        PARKED_STANDS.iter().map(gap).fold(f64::INFINITY, f64::min)
+            - 0.5 * (wingspan_m + WIDEST_JET_M)
+    };
+    let stand = FREE_STANDS
+        .into_iter()
+        .find(|s| room(*s) >= WINGTIP_ROOM_M)?;
+    Some(ParkingSpot {
+        ground_m: field.world_xz(STAND_ACROSS_M, f64::from(stand) * STAND_M),
+        heading_rad: (field.heading_rad - FRAC_PI_2).rem_euclid(2.0 * PI),
+        stand,
+    })
+}
+
+/// The way from `spot` along the painted lines to the start of the take-off
+/// run at `end`, with the last metres on the runway's centreline.
+pub fn taxi_route(field: &Pavement, spot: &ParkingSpot, end: RunwayEnd) -> TaxiRoute {
+    let (across, along) = field.runway_space(spot.ground_m[0], spot.ground_m[1]);
+    let connector = -end.sign() * CONNECTOR_PART * field.half_length_m;
+    let line_up = connector + end.sign() * (TURN_RADIUS_M + LINE_UP_M);
+    let corners = [
+        DVec2::new(across, along),
+        DVec2::new(TAXI_OFFSET_M, along),
+        DVec2::new(TAXI_OFFSET_M, connector),
+        DVec2::new(0.0, connector),
+        DVec2::new(0.0, line_up),
+    ];
+    let mut points: Vec<RoutePoint> = Vec::new();
+    let mut hold_m = 0.0;
+    let mut last = corners[0];
+    let mut distance_m = 0.0;
+    for (at, dir, turning) in rounded(&corners) {
+        distance_m += last.distance(at);
+        last = at;
+        let on_connector = !turning && (at.y - connector).abs() < 1e-6;
+        if on_connector && at.x >= HOLD_ACROSS_M {
+            hold_m = distance_m;
+        }
+        points.push(RoutePoint {
+            ground_m: field.world_xz(at.x, at.y),
+            heading_rad: (field.heading_rad + dir.x.atan2(dir.y)).rem_euclid(2.0 * PI),
+            distance_m,
+            speed_mps: if turning {
+                TURN_LIMIT_MPS
+            } else {
+                STRAIGHT_MPS
+            },
+        });
+    }
+    ease_speeds(&mut points);
+    TaxiRoute { points, hold_m }
+}
+
+/// The line through `corners` with round turns: point, direction, and whether
+/// it lies in a turn.
+fn rounded(corners: &[DVec2]) -> Vec<(DVec2, DVec2, bool)> {
+    let mut out = Vec::new();
+    let mut from = corners[0];
+    for (k, w) in corners.windows(2).enumerate() {
+        let dir = (w[1] - w[0]).normalize();
+        let next = corners.get(k + 2).map(|c| (*c - w[1]).normalize());
+        let to = if next.is_some() {
+            w[1] - dir * TURN_RADIUS_M
+        } else {
+            w[1]
+        };
+        let steps = (from.distance(to) / STEP_M).ceil().max(1.0) as usize;
+        let last = steps + usize::from(next.is_none());
+        out.extend((0..last).map(|i| (from.lerp(to, i as f64 / steps as f64), dir, false)));
+        // Every turn is a right angle, so its centre lies one radius on.
+        if let Some(next) = next {
+            let centre = to + next * TURN_RADIUS_M;
+            let steps = (FRAC_PI_2 * TURN_RADIUS_M / STEP_M).ceil() as usize;
+            out.extend((0..steps).map(|i| {
+                let (s, c) = (FRAC_PI_2 * i as f64 / steps as f64).sin_cos();
+                let at = centre + (dir * s - next * c) * TURN_RADIUS_M;
+                (at, dir * c + next * s, true)
+            }));
+            from = w[1] + next * TURN_RADIUS_M;
+        }
+    }
+    out
+}
+
+/// Lets the speed rise and fall gently between the slow places.
+fn ease_speeds(points: &mut [RoutePoint]) {
+    let reach = |v: f64, way_m: f64| (v * v + 2.0 * EASY_MPS2 * way_m).sqrt();
+    if let Some(first) = points.first_mut() {
+        first.speed_mps = STAND_MPS;
+    }
+    if let Some(last) = points.last_mut() {
+        last.speed_mps = STAND_MPS;
+    }
+    for i in 1..points.len() {
+        let way = points[i].distance_m - points[i - 1].distance_m;
+        points[i].speed_mps = points[i].speed_mps.min(reach(points[i - 1].speed_mps, way));
+    }
+    for i in (1..points.len()).rev() {
+        let way = points[i].distance_m - points[i - 1].distance_m;
+        points[i - 1].speed_mps = points[i - 1].speed_mps.min(reach(points[i].speed_mps, way));
+    }
+}
+
+impl TaxiRoute {
+    /// Its length in metres.
+    pub fn length_m(&self) -> f64 {
+        self.points.last().map_or(0.0, |p| p.distance_m)
+    }
+
+    /// The route `distance_m` from the stand, kept between its ends.
+    pub fn at(&self, distance_m: f64) -> Option<RoutePoint> {
+        let i = self.points.partition_point(|p| p.distance_m <= distance_m);
+        let (Some(b), Some(a)) = (self.points.get(i), self.points.get(i.wrapping_sub(1))) else {
+            return if i == 0 {
+                self.points.first().copied()
+            } else {
+                self.points.last().copied()
+            };
+        };
+        let t = (distance_m - a.distance_m) / (b.distance_m - a.distance_m).max(1e-9);
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        let turn = (b.heading_rad - a.heading_rad + PI).rem_euclid(2.0 * PI) - PI;
+        Some(RoutePoint {
+            ground_m: [
+                mix(a.ground_m[0], b.ground_m[0]),
+                mix(a.ground_m[1], b.ground_m[1]),
+            ],
+            heading_rad: a.heading_rad + turn * t,
+            distance_m,
+            speed_mps: mix(a.speed_mps, b.speed_mps),
+        })
+    }
+
+    /// The place on the route nearest to a point of the render world.
+    pub fn nearest(&self, x_m: f64, z_m: f64) -> Option<RoutePlace> {
+        let here = DVec2::new(x_m, z_m);
+        let place = |w: &[RoutePoint]| {
+            let (a, b) = (DVec2::from(w[0].ground_m), DVec2::from(w[1].ground_m));
+            let way = b - a;
+            let t = ((here - a).dot(way) / way.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let off = here - (a + way * t);
+            // Right of a direction (x, z) seen from above is (-z, x).
+            let right = off.dot(DVec2::new(-way.y, way.x).normalize_or_zero());
+            let distance_m = w[0].distance_m + t * (w[1].distance_m - w[0].distance_m);
+            (off.length_squared(), distance_m, right)
+        };
+        let (_, distance_m, right_m) = self
+            .points
+            .windows(2)
+            .map(place)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(RoutePlace {
+            distance_m,
+            right_m,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aircraft::test_jets;
+
+    /// Airfields of several headings and sizes; the first is the Sierra's.
+    fn fields() -> [Pavement; 3] {
+        [
+            (340.0, 3000.0, 45.0),
+            (75.0, 2400.0, 45.0),
+            (200.0, 3600.0, 60.0),
+        ]
+        .map(|(heading, length, width): (f64, f64, f64)| Pavement {
+            centre_m: [9840.0, 7680.0],
+            heading_rad: heading.to_radians(),
+            half_length_m: 0.5 * length,
+            half_width_m: 0.5 * width,
+        })
+    }
+
+    fn routes() -> impl Iterator<Item = (Pavement, ParkingSpot, RunwayEnd, TaxiRoute)> {
+        fields().into_iter().flat_map(|f| {
+            [RunwayEnd::Near, RunwayEnd::Far].map(|end| {
+                let spot = parking_spot(&f, WIDEST_JET_M).expect("spot");
+                (f, spot, end, taxi_route(&f, &spot, end))
+            })
+        })
+    }
+
+    #[test]
+    fn runway_space_and_back() {
+        for f in fields() {
+            let [x, z] = f.world_xz(120.0, -900.0);
+            let (across, along) = f.runway_space(x, z);
+            assert!((across - 120.0).abs() < 1e-9 && (along + 900.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn every_jet_has_a_stand_clear_of_the_parked_ones() {
+        for f in fields() {
+            for jet in test_jets() {
+                let span = jet.aero.wingspan_m;
+                assert!(span <= WIDEST_JET_M, "{}", jet.id);
+                let spot = parking_spot(&f, span).expect("spot");
+                assert!(!PARKED_STANDS.contains(&spot.stand));
+                let (_, along) = f.runway_space(spot.ground_m[0], spot.ground_m[1]);
+                for taken in PARKED_STANDS {
+                    let between = (along - f64::from(taken) * STAND_M).abs();
+                    assert!(between - 0.5 * (span + WIDEST_JET_M) >= WINGTIP_ROOM_M);
+                }
+            }
+            assert_eq!(parking_spot(&f, 40.0), None);
+        }
+    }
+
+    #[test]
+    fn routes_stay_on_pavement_with_room_for_the_widest_jet() {
+        for (f, _, end, route) in routes() {
+            for p in &route.points {
+                let (s, c) = p.heading_rad.sin_cos();
+                // Wingtips, with a metre to spare, and nose and tail.
+                let half = 0.5 * WIDEST_JET_M + 1.0;
+                for (ahead, right) in [(0.0, 0.0), (0.0, half), (0.0, -half), (6.0, 0.0)] {
+                    let x = p.ground_m[0] + s * ahead + c * right;
+                    let z = p.ground_m[1] - c * ahead + s * right;
+                    assert!(
+                        f.covers(x, z),
+                        "{end:?} at {:.0} m: {:?}",
+                        p.distance_m,
+                        f.runway_space(x, z)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn routes_run_smoothly_from_the_stand_to_the_centreline() {
+        for (f, spot, end, route) in routes() {
+            let (first, last) = (route.points[0], route.points[route.points.len() - 1]);
+            assert_eq!(first.ground_m, spot.ground_m);
+            let apart = |a: f64, b: f64| ((a - b + PI).rem_euclid(2.0 * PI) - PI).abs();
+            assert!(apart(first.heading_rad, spot.heading_rad) < 1e-9);
+            assert!(apart(last.heading_rad, end.heading_rad(&f)) < 1e-9);
+            assert!(f.on_runway(last.ground_m[0], last.ground_m[1]));
+            assert!(f.runway_space(last.ground_m[0], last.ground_m[1]).0.abs() < 1e-6);
+            for w in route.points.windows(2) {
+                let step = DVec2::from(w[0].ground_m).distance(DVec2::from(w[1].ground_m));
+                assert!((0.5..=STEP_M + 0.01).contains(&step), "{step}");
+                assert!((w[1].distance_m - w[0].distance_m - step).abs() < 1e-6);
+                assert!(apart(w[0].heading_rad, w[1].heading_rad) <= STEP_M / TURN_RADIUS_M);
+                assert!(w[1].speed_mps <= TAXI_LIMIT_MPS);
+            }
+            let hold = route.at(route.hold_m).expect("hold").ground_m;
+            let (across, _) = f.runway_space(hold[0], hold[1]);
+            assert!((HOLD_ACROSS_M..HOLD_ACROSS_M + STEP_M).contains(&across));
+        }
+    }
+
+    #[test]
+    fn a_jet_finds_its_place_on_the_route() {
+        for (_, _, _, route) in routes() {
+            for d in [0.0, 31.0, 77.7, 600.0, route.length_m() - 25.0] {
+                let p = route.at(d).expect("point");
+                let (s, c) = p.heading_rad.sin_cos();
+                let place = route
+                    .nearest(p.ground_m[0] + 3.0 * c, p.ground_m[1] + 3.0 * s)
+                    .expect("place");
+                assert!((place.distance_m - d).abs() < 0.6, "{d} {place:?}");
+                assert!((place.right_m - 3.0).abs() < 0.05, "{d} {place:?}");
+            }
+        }
+    }
+}

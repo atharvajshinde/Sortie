@@ -76,11 +76,13 @@ pub fn game_content(data: &Path, theatre: &str) -> Result<u64, HostError> {
 
 /// The hard ground of a map's airfields.
 pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
-    let hard = |af: &AirfieldDesc| Pavement {
-        centre_m: [af.center_x_m, af.center_z_m],
-        heading_rad: af.heading_deg.to_radians(),
-        half_length_m: 0.5 * af.length_m,
-        half_width_m: 0.5 * af.width_m,
+    let hard = |af: &AirfieldDesc| {
+        Pavement::new(
+            [af.center_x_m, af.center_z_m],
+            af.heading_deg,
+            af.length_m,
+            af.width_m,
+        )
     };
     terrain.desc.airfields.iter().map(hard).collect()
 }

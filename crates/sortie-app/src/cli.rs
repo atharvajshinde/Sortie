@@ -11,6 +11,7 @@ use sortie_render::scene::TestScene;
 
 use crate::menu::is_page_path;
 use crate::settings::{AirEffects, CanopyGlass, MotionBlur};
+use crate::start_place::StartPlace;
 
 /// Parsed command-line options.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,8 +31,8 @@ pub struct Options {
     pub fixed_step: bool,
     /// Explicit verification scene (`None` = playable F-16C flight mode!).
     pub scene: Option<TestScene>,
-    /// Start parked on Sierra Range AFB Runway 34 instead of airborne.
-    pub runway: bool,
+    /// Where the flight begins.
+    pub start: StartPlace,
     /// Rendering quality tier; `None` picks one for the GPU.
     pub tier: Option<QualityTier>,
     /// Start with the profiler panel hidden.
@@ -81,6 +82,8 @@ pub struct Options {
     pub aim: Option<[f64; 2]>,
     /// The jet dives at the bombing range and drops its bombs.
     pub bomb_demo: bool,
+    /// Metres along the taxi route.
+    pub taxi_demo: Option<f64>,
     /// Folder for a picture of every frame.
     pub record: Option<PathBuf>,
     /// Draw this beat of the hangar's airshow and stay on it.
@@ -113,7 +116,7 @@ impl Default for Options {
             bench: false,
             fixed_step: false,
             scene: None,
-            runway: false,
+            start: StartPlace::Air,
             tier: None,
             no_profiler: false,
             profiler: false,
@@ -139,6 +142,7 @@ impl Default for Options {
             start_at: None,
             aim: None,
             bomb_demo: false,
+            taxi_demo: None,
             record: None,
             show_beat: None,
             render_scale: None,
@@ -154,11 +158,12 @@ impl Default for Options {
 impl Options {
     /// Whether the game skips the menu and opens in a flight.
     pub fn starts_in_flight(&self) -> bool {
-        self.runway
+        self.start != StartPlace::Air
             || self.free_fly
             || self.combat_demo
             || self.dogfight_demo
             || self.bomb_demo
+            || self.taxi_demo.is_some()
             || self.mission.is_some()
             || self.camera.is_some()
             || self.frames.is_some()
@@ -187,6 +192,7 @@ With no options, opens the main menu. Missions and free flight are chosen there.
 
 Options:
   --runway                     Start on Sierra Range AFB RWY 34 ready for takeoff
+  --parked                     Start on a stand there with everything switched off
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation
   --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.3, then GLES 3.0)
@@ -219,6 +225,8 @@ Options:
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
+  --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
+                               parking spot with the ground crew
   --record <DIR>               Save every frame as PNG, 30 for each second of flight
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
@@ -241,6 +249,9 @@ Default flight keys (F2 in the game changes them):
   G                Landing gear               B                   Airbrake
   O                Canopy (on the ground)     J                   Tailhook
   K                Wheel brakes               F                   FLCS normal / direct law
+  Left Alt         Free the pointer: click cockpit switches, middle button looks round
+  I                Start a cold jet by itself Z                   Parking brake
+  0                Light: off, taxi, landing
   Space            Fire gun                   Enter               Launch missile / drop bomb
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare                 Tab                 Next target
@@ -303,7 +314,8 @@ where
             }
             "--fullscreen" => opts.fullscreen = true,
             "--no-vsync" => opts.vsync = false,
-            "--runway" => opts.runway = true,
+            "--runway" => opts.start = StartPlace::Runway,
+            "--parked" => opts.start = StartPlace::Parked,
             "--frames" => {
                 let v = value("--frames")?;
                 let n: u64 = v
@@ -474,6 +486,15 @@ where
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,
             "--bomb-demo" => opts.bomb_demo = true,
+            "--taxi-demo" => {
+                let v = value("--taxi-demo")?;
+                let m = v.parse::<f64>().ok();
+                let m = m.filter(|m| (0.0..=10_000.0).contains(m));
+                opts.taxi_demo =
+                    Some(m.ok_or_else(|| {
+                        format!("--taxi-demo expects 0 to 10000 metres, got `{v}`")
+                    })?);
+            }
             "--record" => opts.record = Some(PathBuf::from(value("--record")?)),
             "--show-beat" => {
                 let v = value("--show-beat")?;
@@ -583,7 +604,7 @@ mod tests {
         .expect("valid");
         assert_eq!(o.scene, Some(TestScene::Sky));
         assert_eq!(o.tier, Some(QualityTier::Potato));
-        assert!(o.free_fly && o.runway);
+        assert!(o.free_fly && o.start == StartPlace::Runway);
         assert_eq!(o.time_s, Some(2.5));
         assert_eq!(o.gl, GlRequest::Es);
         assert_eq!((o.width, o.height), (800, 600));

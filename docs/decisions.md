@@ -1244,3 +1244,109 @@ Pictures of all of them: `docs/aircraft-gallery/liveries.jpg`. How to add one: `
   flight-line gear.
 - **D-588: The free camera goes down to 1.2 m instead of 15 m** and moves at walking pace near the ground, so that the base
   can be inspected. `scripts/base_views.py` takes pictures and timings from fixed places at eye height.
+
+## Cockpit controls that move (2026-12-23)
+
+- **D-620: Every switch in a cockpit is a node of its own, listed in `cockpit_controls.ron`.** The nodes are called `ctl_<id>`
+  (`gear_handle` keeps its old name) and have their origin at the real hinge or shaft. The scripts in `tools/blender` write the
+  list of each jet while they build the panels, and `sortie-assets` reads and checks it. Values of the stops count from the
+  pose in the model, so the first stop is 0 and a turn by the value is all the game has to do. The gear handle alone
+  stands midway in the model, as before. Switches without a function are `ctl_ns_<number>`.
+
+## Cockpit that works, and starting cold (2026-12-23)
+
+- **D-600: The switches of the jet's systems are part of the pilot's inputs** (`ControlInputs::switches`). A film records the
+  inputs, so it repeats a cold start exactly. The default is a jet ready to fly, so AI jets, old behaviour and the online
+  protocol stay as they were. Online, the battery, generator, starter, fuel and parking brake answer "Not available online".
+- **D-601: The flight keeps what a switch sets, not the panel.** A click changes a copy of the state (`cockpit::Places`) and
+  the flight takes it over; keys do the same. The panel can never disagree with the jet. The cockpit itself only
+  remembers covers, knobs, pages and switches without a system.
+- **D-602: Battery power is not full power.** The battery feeds lamps, engine gauges and the flight computer. Screens, HUD,
+  radar, weapons and flares need the generator or, in the air, the emergency unit.
+- **D-603: Too early fuel gives a hung start, not a broken engine.** Cutting the fuel puts it right, and the checklist says so.
+- **D-604: Twins start both engines together**, because the simulation has one summed engine for them.
+- **D-605: All switches are one draw call per material** (`sortie-render/src/cockpit_switches.rs`). Their vertices are moved on the
+  CPU, and only when one moves. A draw call for each of about a hundred switches would break the Potato budget.
+- **D-606: A control is picked by a sphere round its middle**, and the pointer's distance counts in units of that sphere, so a
+  small button wins beside a large lever. No triangles are tested.
+- **D-607: Left Alt frees the pointer, while held or from a tap.** It is free by itself while a cold jet is being started. The
+  middle button turns the view, which then stays where it was put. I starts the jet, Z is the parking brake, 0 the light.
+- **D-608: The automatic start leaves the parking brake to the pilot**, who must be ready to steer.
+- **D-609: Pages of the screens are on the bottom row of buttons**, found by where they are in the model, since jets number
+  them differently. Selecting a weapon brings its page back.
+- **D-610: Holding the caution reset lights every lamp.** The real jets have a button of their own for this, but the models
+  do not name one.
+- **D-611: `LastFlight::Free` stores a start place instead of `runway: bool`.** Older settings files load and start in the air.
+- **D-612: The open canopy leaves the windscreen glass behind.** The cockpit models have both in one mesh. The renderer cuts it
+  along the lean of the bow when it loads the model (`split_canopy` in `sortie-render/src/cockpit.rs`). The canopy also
+  turned the wrong way, down through the pilot; a test now checks that it rises in all five jets.
+- **D-613: A parked jet starts with its weapons safe**, like the switch in the model. Every other start stays armed.
+- **D-614: The pilot's own switches for lamp and chocks drive the ground work.** The ground branch had a second state for each and
+  the key `I` for the lamp; both are gone.
+
+## Cockpit controls: what was built (2026-12-23)
+
+- **D-621: No shadow is baked under a moving part.** While the shadows are baked, levers stand 45 mm and covers 60 mm clear of
+  the panel. The game's own shadow map still shades them where they stand. Covers are hollow, with a bat switch
+  underneath, and the inside is baked as when it is open.
+- **D-622: The first stop is the position in a parked, cold jet**, as the session that reads the list asked, and the cockpit
+  at rest differs from before where that asks for it. Battery, generator, starter and exterior
+  lights are off, the parking brake is set, `master_arm` is safe, and knobs with a free range stand at their lowest. Switches
+  without a function keep the position they had. All stops and travels (24° either side of the middle for a bat switch, 270°
+  for a knob, 2 mm for most buttons and 0.3 mm for a touch key) are estimates.
+- **D-623: Where a jet has no such switch, it takes the closest physical place**, and the comment in its file says so. The names
+  follow public descriptions; which switch of a panel stands where is an estimate, as the panels were before. The F-35A has
+  most of them on its touch screen, so `osb_L_1` to `osb_L_5` and `osb_R_1` to `osb_R_5` are keys in the strip under each half
+  of the display. The other jets have twenty keys on each side.
+- **D-624: Keys of a display are numbered clockwise from the left end of the top row**, as in public descriptions of the F-16C.
+  On the F-15C, `osb_L` is the radar scope and `osb_R` the armament display, both on the left. On the F-22A, `osb_R` is the large
+  display in the middle.
+- **D-625: The models did not need a change of the renderer** (D-605 draws them as one batch since). It drew a node it does not know at its place in the model
+  (`crates/sortie-render/src/cockpit.rs`, `node_matrix`), so all controls appear at rest. Each costs a draw call until
+  resting ones are drawn as one batch; numbers in `docs/perf-log.md`. All of them use the materials of `cockpit_tub`.
+- **D-626: `ctl_ns_` switches are nodes on Potato too.** The largest Potato cockpit has 23,025 triangles of 35,000 allowed, so
+  nothing had to stay in the tub, and the same list serves both tiers.
+
+## Taxiing, ground crew and start-up sounds (2026-12-23)
+
+Pictures: `docs/media/ground/`. Measurements: `docs/perf-log.md`.
+
+- **D-640: One free stand, one route, all as numbers in `sortie-sim/src/airfield.rs`.** The base has six stands, four of them
+  taken. The player gets stand -1, else 2: the first with 4 m between wingtips (estimated). The route follows the painted
+  lines with turns of 20 m radius to either end of the runway. Tests check every point of it: paved under the widest wing
+  (F-22A, 13.56 m) with a metre to spare, and 10 m clear of whatever stands on the base. Of the two maps only Sierra has an
+  airfield, so the Vale has no stand and no route.
+- **D-641: Advised taxi speeds.** 30 kt at most and 10 kt in turns, from AFMAN 11-2F-16V3, 3.3.1, as players quote it
+  publicly; the document itself could not be opened. The route advises 12 m/s on straights and 4 m/s on the stand (estimated).
+- **D-642: The nosewheel turns farther at walking speed.** 45 degrees for the F-15C, F/A-18C, F-22A and F-35A (estimated: 45 is
+  quoted for the F-15's manoeuvring range, and the F/A-18's 75 needs a mode of its own). The F-16C keeps its 32. The wheel
+  now moves at up to 34 degrees a second at a walk. From 15.5 to 35 m/s all this fades into the steering that take-offs and
+  landings had before.
+- **D-643: Steering cannot tip a taxiing jet over.** Full pedal used to roll the F-16C onto a wingtip from 6 m/s on. Below
+  15.5 m/s the wheel now turns no farther than 0.6 of the sideways pull that lifts a main wheel, worked out from the track,
+  the wheelbase and the height of the centre of gravity. Above that nothing changed: full pedal at 25 m/s still tips it.
+- **D-644: A line on the ground leads to the runway** (`scenery/ramp.rs`). Pale blue, half transparent, wider than the yellow
+  paint so that it shows on both sides of it. It begins ahead of the nosewheel, shows the next 500 m, and is there only on
+  the ground, off the runway and within 30 m of the route. Settings, Interface, "Taxi line" switches it off. "SLOW DOWN"
+  appears above 15 m/s, goes below 14, and never on the runway.
+- **D-645: The landing light has a taxi setting and lights the ground** (`lamp.rs`, `lamp_light` in `atmosphere.frag`). Key `0`:
+  off, taxi, landing. Flights begin with it at landing, as it was before. The beams have the numbers of common lamps: 50 x 10
+  degrees and 75,000 cd for the taxi light, 600,000 cd for the landing light, from dealers' lists. The landing beam's 12
+  degrees and the aim are estimated. The landing beam keeps 3 degrees below the horizon while the nose is high, because
+  real ones are set for the approach. By day no beam is drawn on the ground, only the lamp itself. Terrain, plants, buildings
+  and the crew are lit; **jets are not**, since Potato lights them per vertex with other code. Only the player's own lamp
+  lights the ground.
+- **D-646: One crew member and two pairs of chocks** (`scenery/crew.rs`), posed on the processor, so no new model or skin. The
+  signals are the marshalling signals of ICAO Annex 2 as national guides describe them. Sources differ on "chocks removed";
+  the version with the arms up was taken, because it is easier to see. The chocks slide out by themselves. The crew
+  stands outside the path of the wings (tested for all jets and both ends) and is gone once the jet is 160 m away. Never online.
+- **D-647: The crew follows the chocks, which are a switch of the pilot's inputs.** They are in on a cold stand and go when only
+  the parking brake is left to do; 7 s later the crew waves the jet forward. So films show the crew too. `--taxi-demo 0`
+  shows it without a start, and `--taxi-demo <metres>` starts farther along the route.
+- **D-648: Start-up sounds follow plain values** (`start_voice.rs`): starter, light-off, avionics hum and fans, hydraulic pump. All
+  levels and pitches are estimated, except the 400 Hz of aircraft power (MIL-STD-704). The five switch sounds are made once
+  at launch (`switches.rs`). Wheels at taxi speed are 3.3 dB louder over the idling engine than without them.
+- **D-649: `sortie-render` uses `sortie-sim` in tests**, to check the routes against the base's real mesh. The game itself does
+  not get that dependency.
+- **D-650: Potato draws parked jets in detail within 20 m, not 28.** The next stand is 22 m away, and with that jet in detail the
+  view from the F-16C's cockpit on the stand was over 150,000 triangles even without line and crew.

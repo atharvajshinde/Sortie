@@ -72,6 +72,7 @@ fn fly_toward(
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
@@ -122,6 +123,7 @@ fn fly_autopilot(
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
@@ -153,6 +155,7 @@ fn fly_landing(st: &AircraftState, terrain: &Terrain, leg: &mut LandingLeg) -> C
             canopy_open: false,
             tailhook_down: false,
             fbw_mode: FbwMode::Normal,
+            ..ControlInputs::default()
         };
     }
 
@@ -254,17 +257,18 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
         canopy_open: false,
         tailhook_down: false,
         fbw_mode: FbwMode::Normal,
+        ..ControlInputs::default()
     }
 }
 
 #[test]
 fn discovers_the_shipped_missions_training_first() {
     let list = discover_missions(&data_dir()).expect("discover");
-    assert_eq!(list.len(), 17);
+    assert_eq!(list.len(), 18);
     let training = list
         .iter()
         .take_while(|m| m.desc.kind == MissionKind::Training);
-    assert_eq!(training.count(), 7);
+    assert_eq!(training.count(), 8);
     assert!(list.iter().any(|m| m.desc.id == "02_intercept"));
 }
 

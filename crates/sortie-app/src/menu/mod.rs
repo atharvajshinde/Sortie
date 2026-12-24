@@ -28,6 +28,7 @@ use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
 use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
 use crate::settings::Settings;
+use crate::start_place::StartPlace;
 
 pub use capture::BindTarget;
 use capture::Capture;
@@ -100,10 +101,10 @@ pub enum Command {
     NewCampaign,
     /// Leave the flight for the campaign page.
     ToCampaign,
-    /// Free flight over a map (index), from its runway or in the air.
+    /// Free flight over a map (index).
     StartFree {
         map: usize,
-        runway: bool,
+        start: StartPlace,
     },
     /// The airshow to a track (index) of the player's music.
     Show(usize),
@@ -201,6 +202,7 @@ enum Field {
     HudBrightness,
     NightCards,
     FlightHints,
+    TaxiLine,
     CameraShake,
     AutoLook,
     LookStrength,
@@ -1105,6 +1107,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         }
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
+        Field::TaxiLine => s.taxi_line = !s.taxi_line,
         Field::DefaultGraphics => s.reset_graphics(),
         Field::DefaultSkyEffects => s.sky_effects = SkyEffects::default(),
         Field::DefaultSound => {
@@ -1119,6 +1122,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.hud_brightness_percent = d.hud_brightness_percent;
             s.night_cards = d.night_cards;
             s.flight_hints = d.flight_hints;
+            s.taxi_line = d.taxi_line;
             s.camera_shake_percent = d.camera_shake_percent;
         }
         Field::Master

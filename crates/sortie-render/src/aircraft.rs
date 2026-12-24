@@ -17,8 +17,11 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use crate::sun_shadow::ShadowFrame;
+use std::sync::Arc;
+
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use sortie_assets::{AircraftExternalBundle, MaterialData, MeshVertex, ModelAsset};
+use sortie_core::ramp::LandingLight;
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
     DepthTarget, Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc,
@@ -164,6 +167,8 @@ pub struct AircraftAnim {
     pub stores_gone: u32,
     /// Nobody aboard: no navigation, beacon or landing lights.
     pub lights_off: bool,
+    /// Switch of the lamp on the nose gear, which burns with the gear down.
+    pub landing_light: LandingLight,
     /// Pilot's head, `+` right and `+` up.
     pub head_yaw_rad: f32,
     pub head_pitch_rad: f32,
@@ -208,7 +213,7 @@ pub struct CockpitControls {
 }
 
 /// First-person 3D cockpit state anchored at `eye_point_cockpit`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CockpitInstance {
     /// Aircraft render-space rotation (maps cockpit `+Z` forward to world nose direction).
     pub rotation: Quat,
@@ -220,6 +225,11 @@ pub struct CockpitInstance {
     pub g_effect: f32,
     /// Live control deflection for stick/throttle/pedals/canopy.
     pub controls: CockpitControls,
+    /// Place of each switch, radians or metres, in the order of the jet's
+    /// [`sortie_assets::CockpitControls`]; those left out stay as they are.
+    pub switches: Arc<[f32]>,
+    /// How far the knob of the instrument lights is turned up, `0.0..=1.0`.
+    pub panel_light: f32,
     /// Telemetry rendered onto `mfd_L`, `mfd_R`, `rwr`, and `ded`.
     pub hud: HudState,
     /// Engine, radar, threat, weapon and warning data for the cockpit.
@@ -641,6 +651,34 @@ fn upload_lod(gl: &Gl, model: &ModelAsset, merge_static: bool) -> Result<LodGpu,
     })
 }
 
+/// Layout of [`MeshVertex`], with the tag of loose screws in its padding.
+pub(crate) const MESH_ATTRIBUTES: [VertexAttribute; 4] = [
+    VertexAttribute {
+        location: 0,
+        components: 3,
+        kind: AttribKind::F32,
+        offset: 0,
+    },
+    VertexAttribute {
+        location: 1,
+        components: 3,
+        kind: AttribKind::I8Norm,
+        offset: 12,
+    },
+    VertexAttribute {
+        location: 2,
+        components: 2,
+        kind: AttribKind::F32,
+        offset: 16,
+    },
+    VertexAttribute {
+        location: 3,
+        components: 1,
+        kind: AttribKind::U8,
+        offset: 15,
+    },
+];
+
 /// Uploads a node's mesh. The byte beside each normal is attribute 3, which
 /// `tags` fills; without tags it is 0.
 #[allow(clippy::too_many_arguments)]
@@ -679,34 +717,13 @@ pub(crate) fn upload_primitive(
     vbo.upload(&vbytes)?;
     let mut ibo = gl.create_buffer(BufferKind::Index, BufferUsage::Static)?;
     ibo.upload(&ibytes)?;
-    let attrs = [
-        VertexAttribute {
-            location: 0,
-            components: 3,
-            kind: AttribKind::F32,
-            offset: 0,
-        },
-        VertexAttribute {
-            location: 1,
-            components: 3,
-            kind: AttribKind::I8Norm,
-            offset: 12,
-        },
-        VertexAttribute {
-            location: 2,
-            components: 2,
-            kind: AttribKind::F32,
-            offset: 16,
-        },
-        VertexAttribute {
-            location: 3,
-            components: 1,
-            kind: AttribKind::U8,
-            offset: 15,
-        },
-    ];
     let hinge_local = compute_hinge_local(node_name, vertices);
-    let vao = gl.create_vertex_array(&vbo, Some((&ibo, idx_type)), MeshVertex::STRIDE, &attrs)?;
+    let vao = gl.create_vertex_array(
+        &vbo,
+        Some((&ibo, idx_type)),
+        MeshVertex::STRIDE,
+        &MESH_ATTRIBUTES,
+    )?;
     Ok(GpuPrimitive {
         vao,
         _vbo: vbo,

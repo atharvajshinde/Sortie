@@ -292,7 +292,7 @@ fn the_campaign_leads_from_flight_to_flight() {
 }
 
 #[test]
-fn a_map_without_an_airfield_has_no_runway_start() {
+fn a_map_without_an_airfield_starts_in_the_air_only() {
     let mut f = Fixture::new();
     let mut menu = Menu::default();
     menu.open(Page::FreeFlight);
@@ -305,7 +305,7 @@ fn a_map_without_an_airfield_has_no_runway_start() {
             .count()
     };
     menu.select_map(&f.maps, "sierra");
-    assert_eq!(labels(&menu, &mut f), 2);
+    assert_eq!(labels(&menu, &mut f), 3);
     menu.select_map(&f.maps, "vale");
     assert_eq!(labels(&menu, &mut f), 1);
 }

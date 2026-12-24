@@ -12,7 +12,7 @@
 //! to the eye than the world's. Its depth is squeezed in front of the world's.
 
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
-use sortie_assets::{AlphaMode, MaterialData, ModelAsset};
+use sortie_assets::{AlphaMode, Control, MaterialData, MeshVertex, ModelAsset};
 use sortie_gl::{
     BlendMode, CubeTarget, CullMode, DepthMode, DepthTarget, Gl, GlError, Program, ProgramDesc,
     Texture2d, Uniform, VertexArray, Viewport,
@@ -26,6 +26,7 @@ use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cockpit_dials::instrument_rotation;
 use crate::cockpit_displays::CockpitDisplays;
 use crate::cockpit_glass::{CockpitProbe, PROBE_EYE_M, PROBE_SPAN, probe_projection, wear_texture};
+use crate::cockpit_switches::{Batch, Switches, is_switch};
 use crate::fasteners;
 use crate::pilot_body::{Controls, PilotBody, PilotPose, rows};
 use crate::shaders;
@@ -73,6 +74,13 @@ const CANOPY_CHATTER_M: f32 = 0.0012;
 
 /// Node of the canopy's clear bubble.
 const CANOPY_GLASS: &str = "canopy_glass";
+/// The part of it ahead of the canopy's frame, which belongs to the windscreen.
+const WINDSCREEN_GLASS: &str = "windscreen_glass";
+/// How far the open canopy is turned up about its hinge.
+const CANOPY_OPEN_RAD: f32 = 0.52;
+/// How far the windscreen's bow leans aft for each metre of height: 0.20 m up to
+/// its crown, 0.465 m above the hinge (`BOW_LEAN` in `cockpit_twins.py`).
+const BOW_SLOPE: f32 = 0.43;
 
 /// How the fragment shader treats a primitive (`u_mode`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +98,7 @@ pub struct CockpitGpu {
     images: Vec<Texture2d>,
     materials: Vec<MaterialData>,
     opaque: Vec<GpuPrimitive>,
+    switches: Switches,
     displays_prims: Vec<GpuPrimitive>,
     glass: Vec<GpuPrimitive>,
     /// Pilot eye in cockpit root space.
@@ -122,8 +131,12 @@ impl CockpitGpu {
         let images = upload_model_images(gl, model, aniso)?;
         let materials = model.materials.clone();
         let (mut opaque, mut displays_prims, mut glass) = (Vec::new(), Vec::new(), Vec::new());
+        let frame_front = canopy_frame_front(model);
 
         for (idx, node) in model.nodes.iter().enumerate() {
+            if is_switch(&node.name) {
+                continue;
+            }
             let rest = model.rest_world_matrix(idx);
             let parent_rest = node
                 .parent
@@ -134,19 +147,32 @@ impl CockpitGpu {
                 } else {
                     Vec::new()
                 };
-                let gpu = upload_primitive(
-                    gl,
-                    &prim.vertices,
-                    &tags,
-                    &prim.indices,
-                    prim.material,
-                    &node.name,
-                    rest,
-                    node.local_translation,
-                    node.local_rotation,
-                    node.local_scale,
-                    parent_rest,
-                )?;
+                let upload = |vertices: &[MeshVertex], indices: &[u32], name: &str| {
+                    upload_primitive(
+                        gl,
+                        vertices,
+                        &tags,
+                        indices,
+                        prim.material,
+                        name,
+                        rest,
+                        node.local_translation,
+                        node.local_rotation,
+                        node.local_scale,
+                        parent_rest,
+                    )
+                };
+                if node.name == CANOPY_GLASS {
+                    let [lifts, fixed] = split_canopy(&prim.vertices, &prim.indices, frame_front);
+                    for (part, name) in [(fixed, WINDSCREEN_GLASS), (lifts, CANOPY_GLASS)] {
+                        if !part.is_empty() {
+                            let indices: Vec<u32> = (0..part.len() as u32).collect();
+                            glass.push(upload(&part, &indices, name)?);
+                        }
+                    }
+                    continue;
+                }
+                let gpu = upload(&prim.vertices, &prim.indices, &node.name)?;
                 let material = prim.material.and_then(|m| materials.get(m));
                 let blended = material.is_some_and(|m| m.alpha_mode == AlphaMode::Blend);
                 if blended && material.is_some_and(|m| m.base_color_factor[3] < 0.01) {
@@ -166,7 +192,7 @@ impl CockpitGpu {
             .iter()
             .any(|p| p.node_name == "stick" && p.local_t.x.abs() > 0.2);
         // Farthest pane first: canopy, then the HUD glass in front of it.
-        glass.sort_by_key(|p| p.node_name != CANOPY_GLASS);
+        glass.sort_by_key(|p| !is_canopy_glass(&p.node_name));
 
         let shadow = match tier {
             QualityTier::Potato => None,
@@ -174,7 +200,7 @@ impl CockpitGpu {
             QualityTier::High => Some(gl.create_depth_target(2048)?),
         };
         let canopy =
-            if tier != QualityTier::Potato && glass.iter().any(|p| p.node_name == CANOPY_GLASS) {
+            if tier != QualityTier::Potato && glass.iter().any(|p| is_canopy_glass(&p.node_name)) {
                 Some((CockpitProbe::new(gl)?, wear_texture(gl)?))
             } else {
                 None
@@ -184,6 +210,7 @@ impl CockpitGpu {
             images,
             materials,
             opaque,
+            switches: Switches::default(),
             displays_prims,
             glass,
             eye_point_local: model.empties.eye_point_cockpit,
@@ -194,6 +221,17 @@ impl CockpitGpu {
             side_stick,
             pilot: None,
         })
+    }
+
+    /// Adds the switches that `controls` names. Without this call they are missing.
+    pub fn load_switches(
+        &mut self,
+        gl: &Gl,
+        model: &ModelAsset,
+        controls: &[Control],
+    ) -> Result<(), GlError> {
+        self.switches = Switches::upload(gl, model, controls)?;
+        Ok(())
     }
 
     /// Puts the player's body from `<id>_pilot_<tier>.glb` in the seat.
@@ -243,9 +281,10 @@ impl CockpitGpu {
             })
     }
 
-    /// Repaints the display whose turn it is. Call before
-    /// [`CockpitPass::prepare`].
-    pub fn paint_displays(&mut self, inst: &CockpitInstance) -> Result<(), GlError> {
+    /// Repaints the display whose turn it is and moves the switches. Call
+    /// before [`CockpitPass::prepare`].
+    pub fn update(&mut self, inst: &CockpitInstance) -> Result<(), GlError> {
+        self.switches.pose(&inst.switches)?;
         self.displays.update(&inst.hud, &inst.avionics)
     }
 
@@ -315,6 +354,19 @@ impl CockpitGpu {
         }
     }
 
+    fn switch_item<'a>(&'a self, batch: &'a Batch, model: Mat4) -> Item<'a> {
+        Item {
+            vao: &batch.vao,
+            index_count: batch.index_count,
+            material: batch.material.and_then(|m| self.materials.get(m)),
+            images: &self.images,
+            live: None,
+            model,
+            mode: Mode::Lit,
+            canopy: false,
+        }
+    }
+
     fn item<'a>(&'a self, prim: &'a GpuPrimitive, model: Mat4, mode: Mode) -> Item<'a> {
         Item {
             vao: &prim.vao,
@@ -324,11 +376,84 @@ impl CockpitGpu {
             live: None,
             model,
             mode,
-            canopy: prim.node_name == CANOPY_GLASS,
+            canopy: is_canopy_glass(&prim.node_name),
         }
     }
 }
 
+fn is_canopy_glass(node: &str) -> bool {
+    matches!(node, CANOPY_GLASS | WINDSCREEN_GLASS)
+}
+
+/// Front end of the canopy's frame along its node's Z axis, which points aft.
+fn canopy_frame_front(model: &ModelAsset) -> f32 {
+    model
+        .nodes
+        .iter()
+        .filter(|n| n.name == "canopy")
+        .flat_map(|n| &n.primitives)
+        .flat_map(|p| &p.vertices)
+        .map(|v| v.position[2])
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Corners of the triangles of the clear bubble that lift with the canopy, and
+/// of those ahead of the windscreen's bow, which stay. The models have both in
+/// one mesh, whose rows do not follow the bow, so triangles are cut.
+fn split_canopy(
+    vertices: &[MeshVertex],
+    indices: &[u32],
+    frame_front: f32,
+) -> [Vec<MeshVertex>; 2] {
+    let glass_front = vertices
+        .iter()
+        .map(|v| v.position[2])
+        .fold(f32::INFINITY, f32::min);
+    // Without a bow the frame goes round all of the glass.
+    let one_piece = frame_front <= glass_front;
+    let aft_of_bow = |v: &MeshVertex| v.position[2] - frame_front - BOW_SLOPE * v.position[1];
+    let mut parts = [Vec::new(), Vec::new()];
+    for triangle in indices.as_chunks::<3>().0 {
+        let corners = triangle.map(|i| vertices[i as usize]);
+        if one_piece {
+            parts[0].extend(corners);
+            continue;
+        }
+        for (part, side) in parts.iter_mut().zip([1.0, -1.0]) {
+            let kept = clip(&corners, |v| side * aft_of_bow(v));
+            for k in 2..kept.len() {
+                part.extend([kept[0], kept[k - 1], kept[k]]);
+            }
+        }
+    }
+    parts
+}
+
+/// The part of a triangle where `inside` is positive, as a convex polygon.
+fn clip(corners: &[MeshVertex; 3], inside: impl Fn(&MeshVertex) -> f32) -> Vec<MeshVertex> {
+    let mut kept = Vec::with_capacity(4);
+    for k in 0..3 {
+        let (a, b) = (&corners[k], &corners[(k + 1) % 3]);
+        let (da, db) = (inside(a), inside(b));
+        if da > 0.0 {
+            kept.push(*a);
+        }
+        if (da > 0.0) != (db > 0.0) {
+            kept.push(between(a, b, da / (da - db)));
+        }
+    }
+    kept
+}
+
+/// The point `t` of the way along the edge from `a` to `b`.
+fn between(a: &MeshVertex, b: &MeshVertex, t: f32) -> MeshVertex {
+    let mix = |p: f32, q: f32| p + (q - p) * t;
+    MeshVertex::new(
+        std::array::from_fn(|k| mix(a.position[k], b.position[k])),
+        std::array::from_fn(|k| mix(f32::from(a.normal[k]), f32::from(b.normal[k]))),
+        std::array::from_fn(|k| mix(a.uv[k], b.uv[k])),
+    )
+}
 /// How far the canopy gives way on its rails, metres.
 fn canopy_shift(w: &CockpitWorking) -> Vec3 {
     let shiver = Vec3::new(
@@ -407,7 +532,10 @@ fn control_rotation(node: &str, c: &CockpitControls, side_stick: bool) -> Option
             let down = if c.gear_lever_down { 1.0 } else { -1.0 };
             Quat::from_rotation_x((down * GEAR_LEVER_DEG).to_radians())
         }
-        "canopy" | CANOPY_GLASS => Quat::from_rotation_x(-c.canopy_open.clamp(0.0, 1.0) * 0.52),
+        "canopy" | CANOPY_GLASS => {
+            // The node faces aft, so this lifts the front.
+            Quat::from_rotation_x(c.canopy_open.clamp(0.0, 1.0) * CANOPY_OPEN_RAD)
+        }
         _ => return None,
     })
 }
@@ -688,6 +816,10 @@ impl CockpitPass {
             p.shadow.set_mat4(&p.shadow_u_model, &model.to_cols_array());
             gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
         }
+        p.shadow.set_mat4(&p.shadow_u_model, &root.to_cols_array());
+        for batch in &cockpit.switches.batches {
+            gl.draw_indexed_triangles(&batch.vao, 0, batch.index_count)?;
+        }
         if let Some((pilot, pose)) = cockpit.seated(inst) {
             let bones = pilot.skeleton.pose(&pose, &cockpit.controls(inst));
             let p = &self.body;
@@ -756,6 +888,9 @@ impl CockpitPass {
         for prim in &cockpit.opaque {
             let model = root * cockpit.node_matrix(prim, inst);
             p.draw(gl, &cockpit.item(prim, model, Mode::Lit), potato)?;
+        }
+        for batch in &cockpit.switches.batches {
+            p.draw(gl, &cockpit.switch_item(batch, root), potato)?;
         }
         for prim in &cockpit.displays_prims {
             let model = root * prim.rest_model;
@@ -831,7 +966,8 @@ impl Programs {
             p.program.set_mat4(&p.u_view_proj, &view_proj);
             p.program.set_i32(&p.u_base_tex, UNIT_BASE as i32);
             if let Some([_, u]) = &self.u_panel_light {
-                p.program.set_f32(u, panel_light(light.palette));
+                p.program
+                    .set_f32(u, inst.panel_light * panel_light(light.palette));
             }
             if let Some([_, u]) = &self.u_loose {
                 set_loose(&p.program, u, &inst.working);
@@ -846,7 +982,8 @@ impl Programs {
         p.atmo
             .apply(&p.program, light.view, light.palette, light.ground_linear);
         if let Some([u, _]) = &self.u_panel_light {
-            p.program.set_f32(u, panel_light(light.palette));
+            p.program
+                .set_f32(u, inst.panel_light * panel_light(light.palette));
         }
         if let Some([u, _]) = &self.u_loose {
             set_loose(&p.program, u, &inst.working);
@@ -952,6 +1089,63 @@ mod tests {
     use super::*;
     use crate::lit::view_projection;
     use crate::scene::TestScene;
+
+    #[test]
+    fn the_canopy_opens_upwards_and_leaves_the_windscreen() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        for (jet, one_piece) in [
+            ("f16c", true),
+            ("f22a", true),
+            ("f15c", false),
+            ("fa18c", false),
+            ("f35a", false),
+        ] {
+            let path = data.join(jet).join(format!("{jet}_cockpit_high.glb"));
+            let model = sortie_assets::load_glb(&path).expect("cockpit");
+            let front = canopy_frame_front(&model);
+            let open = CockpitControls {
+                canopy_open: 1.0,
+                ..CockpitControls::default()
+            };
+            let turn = control_rotation(CANOPY_GLASS, &open, false).expect("turns");
+            let node = model.nodes.iter().find(|n| n.name == CANOPY_GLASS);
+            let node = node.expect("glass");
+            let eye = model.empties.eye_point_cockpit;
+            for prim in &node.primitives {
+                let [lifts, fixed] = split_canopy(&prim.vertices, &prim.indices, front);
+                assert_eq!(fixed.is_empty(), one_piece, "{jet}");
+                let area = |corners: &[MeshVertex]| -> f32 {
+                    let at = |v: &MeshVertex| Vec3::from_array(v.position);
+                    let twice = |t: &[MeshVertex; 3]| {
+                        (at(&t[1]) - at(&t[0]))
+                            .cross(at(&t[2]) - at(&t[0]))
+                            .length()
+                    };
+                    corners.as_chunks::<3>().0.iter().map(twice).sum()
+                };
+                let whole: Vec<_> = prim
+                    .indices
+                    .iter()
+                    .map(|&i| prim.vertices[i as usize])
+                    .collect();
+                let cut = area(&lifts) + area(&fixed);
+                assert!(
+                    (cut / area(&whole) - 1.0).abs() < 1e-3,
+                    "{jet}: no glass is lost"
+                );
+                let place = |v: &MeshVertex, turn: Quat| {
+                    node.local_translation
+                        + node.local_rotation * (turn * Vec3::from_array(v.position))
+                };
+                for v in &lifts {
+                    let (shut, up) = (place(v, Quat::IDENTITY), place(v, turn));
+                    if shut.z > eye.z - 0.1 {
+                        assert!(up.y > shut.y + 0.1, "{jet}: {shut} goes to {up}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn cockpit_depth_stays_in_front_of_the_world() {

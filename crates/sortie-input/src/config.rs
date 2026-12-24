@@ -508,6 +508,14 @@ impl InputConfig {
             vec![BindingSource::Key("U".to_owned())],
         );
         bind(ButtonAction::Chat, vec![BindingSource::Key("Y".to_owned())]);
+        for (action, key) in [
+            (ButtonAction::Pointer, "LAlt"),
+            (ButtonAction::AutoStart, "I"),
+            (ButtonAction::ParkingBrake, "Z"),
+            (ButtonAction::LandingLight, "0"),
+        ] {
+            bind(action, vec![BindingSource::Key(key.to_owned())]);
+        }
         bind(
             ButtonAction::ToggleFbw,
             vec![BindingSource::Key("F".to_owned())],

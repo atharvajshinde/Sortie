@@ -124,6 +124,57 @@ pub struct WarningLamps {
     pub stall: bool,
 }
 
+/// What has electrical power in the cockpit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum PanelPower {
+    /// Nothing.
+    Dark,
+    /// Lamps, counters and engine gauges, but no screen and no HUD.
+    Battery,
+    /// Everything.
+    #[default]
+    Full,
+}
+
+/// Page of one of the two large screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayPage {
+    /// Radar.
+    #[default]
+    Radar,
+    /// Weapons.
+    Stores,
+    /// Engine and aircraft state.
+    Engine,
+    /// Electrical power, hydraulics, brakes and doors.
+    Systems,
+}
+
+/// The jet's own systems, for their page and their lamps.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SystemsReadout {
+    /// Battery switch.
+    pub battery: bool,
+    /// Charge of the battery, `0.0..=1.0`.
+    pub charge: f32,
+    /// A generator feeds the jet.
+    pub generator: bool,
+    /// The emergency power unit runs.
+    pub emergency: bool,
+    /// Hydraulic pressure, `0.0..=1.0` of normal.
+    pub pressure: f32,
+    /// The starter turns the engine.
+    pub starter: bool,
+    /// The start hangs.
+    pub hung: bool,
+    /// Parking brake set.
+    pub parking_brake: bool,
+    /// Canopy opening, `0.0..=1.0`.
+    pub canopy_open: f32,
+    /// The tailhook is down.
+    pub hook_down: bool,
+}
+
 /// Everything the cockpit shows beyond [`crate::hud::HudState`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AvionicsState {
@@ -139,4 +190,25 @@ pub struct AvionicsState {
     pub lamps: WarningLamps,
     /// Time since the flight began, in seconds (elapsed-time clock).
     pub elapsed_s: f32,
+    /// What has electrical power.
+    pub power: PanelPower,
+    /// How far the screens are with their start-up test, `0.0..1.0`; `None`
+    /// once they work.
+    pub booting: Option<f32>,
+    /// Pages of the left and the right screen.
+    pub pages: [DisplayPage; 2],
+    /// Every lamp is lit, to find dead ones.
+    pub lamp_test: bool,
+    /// Battery, hydraulics, starter and brakes.
+    pub systems: SystemsReadout,
+}
+
+/// Share of the start-up test after which the HUD comes on.
+const HUD_ON: f32 = 0.6;
+
+impl AvionicsState {
+    /// The HUD has power and is ready.
+    pub fn hud_on(&self) -> bool {
+        self.power == PanelPower::Full && self.booting.is_none_or(|b| b >= HUD_ON)
+    }
 }

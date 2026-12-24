@@ -389,6 +389,15 @@ AircraftSpec(
             (2.0, 1.88),
             (2.3, 1.55),
         ]),
+        start: StartSpec(
+            crank_n2: 0.25,
+            crank_s: 12.0,
+            light_off_n2: 0.20,
+            run_up_s: 22.0,
+            starter_ceiling_m: 6100.0,
+            source: "Throttle to idle at 20 percent rpm: simulator checklists, second hand (docs/reference-notes/cold-start.md). The rest is estimated",
+            estimated: true,
+        ),
     ),
     fbw: FbwSpec(
         max_g_pos: 9.0,

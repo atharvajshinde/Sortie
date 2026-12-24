@@ -13,9 +13,11 @@ use sortie_sim::combat::{CombatWorld, PLAYER_ID};
 use sortie_sim::frames;
 use sortie_sim::ground::GroundTarget;
 use sortie_sim::missile::MissileTrack;
+use sortie_sim::systems::Power;
 use sortie_terrain::Terrain;
 
 use crate::desc::{MissionDesc, PlayerStart};
+use crate::start;
 
 /// Errors returned while loading or stepping a Lua mission.
 #[derive(Debug, thiserror::Error)]
@@ -196,32 +198,12 @@ impl MissionRuntime {
     ) -> CombatWorld {
         let airframe = airframe.into();
         let spec = &airframe.spec;
-        let runway_af = terrain.desc.airfields.first();
         let player_state = match self.desc.player_start {
             PlayerStart::Runway => {
-                if let Some(af) = runway_af {
-                    let hdg = af.heading_deg.to_radians();
-                    let fx = hdg.sin();
-                    let fz = -hdg.cos();
-                    let sx = af.center_x_m - fx * (af.length_m * 0.42);
-                    let sz = af.center_z_m - fz * (af.length_m * 0.42);
-                    AircraftState::on_runway(spec, sx, sz, af.elevation_m, hdg, START_FUEL_FRACTION)
-                } else {
-                    let start = terrain.desc.free_flight;
-                    let pos = frames::render_to_ned_pos(DVec3::new(
-                        start.x_m,
-                        start.altitude_m,
-                        start.z_m,
-                    ));
-                    AircraftState::airborne(
-                        spec,
-                        pos,
-                        start.heading_deg.to_radians(),
-                        start.speed_mps,
-                        START_FUEL_FRACTION,
-                        0.78,
-                    )
-                }
+                start::on_runway(spec, terrain).unwrap_or_else(|| start::in_the_air(spec, terrain))
+            }
+            PlayerStart::Parked => {
+                start::parked(spec, terrain).unwrap_or_else(|| start::in_the_air(spec, terrain))
             }
             PlayerStart::Airborne {
                 render_x_m,
@@ -407,6 +389,15 @@ impl MissionRuntime {
         pt.set("g", p.state.nz_g)?;
         pt.set("mach", p.state.mach)?;
         pt.set("gear_down", p.state.gear.deploy > 0.5)?;
+        let systems = &p.state.systems;
+        pt.set("powered", systems.power != Power::None)?;
+        pt.set("starter_turning", systems.cranking())?;
+        pt.set("start_hung", p.state.engine.hung)?;
+        pt.set("engine_running", p.state.engine.running)?;
+        pt.set("engine_rpm_percent", p.state.engine.n2 * 100.0)?;
+        pt.set("generator_power", systems.power == Power::Full)?;
+        pt.set("canopy_open", p.state.canopy_open > 0.01)?;
+        pt.set("wheels_held", systems.wheels_held)?;
         pt.set("flares", p.flares_left)?;
         pt.set("bombs_falling", world.bombs.len())?;
         // Missiles in the air that follow this jet, not a flare.

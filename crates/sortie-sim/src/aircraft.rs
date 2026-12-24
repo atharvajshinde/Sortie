@@ -12,6 +12,7 @@ use crate::bays::BayDoors;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
+use crate::systems::{Power, Switches, SystemsState};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
 /// Share of internal fuel aboard at the start of a flight.
@@ -162,6 +163,8 @@ pub struct ControlInputs {
     pub tailhook_down: bool,
     /// Flight control law mode (`Normal` FLCS or `Direct` raw surfaces).
     pub fbw_mode: FbwMode,
+    /// Switches of the jet's systems.
+    pub switches: Switches,
 }
 
 impl Default for ControlInputs {
@@ -178,6 +181,7 @@ impl Default for ControlInputs {
             canopy_open: false,
             tailhook_down: false,
             fbw_mode: FbwMode::Normal,
+            switches: Switches::default(),
         }
     }
 }
@@ -201,6 +205,8 @@ pub struct AircraftState {
     pub stores_drag_area_m2: f64,
     /// Engine dynamic state.
     pub engine: EngineState,
+    /// Electrical power, starter and hydraulics.
+    pub systems: SystemsState,
     /// Fly-by-wire controller and actuator state.
     pub fbw: FbwState,
     /// Tricycle landing gear state.
@@ -266,6 +272,7 @@ impl AircraftState {
             stores_mass_kg: spec.mass.default_stores_mass_kg,
             stores_drag_area_m2: 0.0,
             engine: EngineState::at_throttle(&spec.engine, throttle),
+            systems: SystemsState::default(),
             fbw: FbwState::default(),
             gear: GearState::retracted(),
             health: SurfaceHealth::default(),
@@ -315,6 +322,7 @@ impl AircraftState {
             stores_mass_kg: spec.mass.default_stores_mass_kg,
             stores_drag_area_m2: 0.0,
             engine: EngineState::at_throttle(&spec.engine, 0.0),
+            systems: SystemsState::default(),
             fbw: FbwState {
                 pitch_integrator_rad: 0.0,
                 surfaces: SurfaceDeflections {
@@ -340,6 +348,30 @@ impl AircraftState {
             pilot_tired: 0.0,
             last_aero: AeroOutput::default(),
             prev_alpha_rad: 0.0,
+        }
+    }
+
+    /// The same, with everything switched off and the canopy open.
+    pub fn parked_cold(
+        spec: &AircraftSpec,
+        render_x_m: f64,
+        render_z_m: f64,
+        ground_m: f64,
+        heading_rad: f64,
+        fuel_fraction: f64,
+    ) -> Self {
+        Self {
+            engine: EngineState::cold(),
+            systems: SystemsState::cold(),
+            canopy_open: 1.0,
+            ..Self::on_runway(
+                spec,
+                render_x_m,
+                render_z_m,
+                ground_m,
+                heading_rad,
+                fuel_fraction,
+            )
         }
     }
 
@@ -416,6 +448,9 @@ impl AircraftState {
     }
 }
 
+/// Slower than this, a jet off its wheels is falling, not flying.
+const FLYING_MPS: f64 = 30.0;
+
 /// Advances one aircraft by `dt_s` (fixed `1/120` s) using semi-implicit Euler
 /// with exact exponential-map quaternion integration (`D-040`).
 ///
@@ -465,6 +500,18 @@ pub fn step_aircraft<F>(
     let alpha_dot = (d_alpha / dt_s.max(1e-5)).clamp(-8.0, 8.0);
     state.prev_alpha_rad = alpha;
 
+    // 0. Power, starter and hydraulics.
+    let ground_speed_mps = state.vel_ned_mps.truncate().length();
+    state.systems.step(
+        &spec.engine.start,
+        &inputs.switches,
+        &state.engine,
+        alt_m,
+        !state.gear.weight_on_wheels && tas > FLYING_MPS,
+        dt_s,
+    );
+    let control_power = state.systems.control_power();
+
     // 1. Update FLCS / flight control laws and control-surface actuators.
     let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
     let fbw_cmd = FbwCommand {
@@ -475,6 +522,7 @@ pub fn step_aircraft<F>(
         gear_frac: state.gear.deploy,
         weight_on_wheels: state.gear.weight_on_wheels,
         mode: inputs.fbw_mode,
+        power: control_power,
     };
     let fbw_sensors = FbwSensors {
         tas_mps: tas,
@@ -499,7 +547,7 @@ pub fn step_aircraft<F>(
         inputs.throttle,
         &atmo,
         mach,
-        state.fuel_kg > 0.0,
+        state.systems.feed(&inputs.switches, state.fuel_kg),
         dt_s,
     );
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
@@ -525,13 +573,16 @@ pub fn step_aircraft<F>(
     );
 
     // 4. Evaluate tricycle landing gear & ground contacts.
+    let gear_down = state.systems.gear_down(inputs.gear_down, state.gear.deploy);
+    let held = inputs.switches.holds_wheels(ground_speed_mps);
+    let brake = |pedal: f64| if held { 1.0 } else { pedal };
     let gear_out = gear::step_gear(
         &spec.gear,
         &mut state.gear,
-        inputs.gear_down,
-        inputs.yaw,
-        inputs.brake_l,
-        inputs.brake_r,
+        gear_down,
+        inputs.yaw * control_power,
+        brake(inputs.brake_l),
+        brake(inputs.brake_r),
         state.pos_ned_m,
         state.vel_ned_mps,
         state.att,
@@ -618,7 +669,10 @@ pub fn step_aircraft<F>(
     }
 
     // 7. Canopy & tailhook kinematic animation states.
-    let canopy_target = if inputs.canopy_open && state.gear.weight_on_wheels && tas < 20.0 {
+    let canopy_works = state.systems.power != Power::None;
+    let canopy_target = if !canopy_works && state.gear.weight_on_wheels {
+        state.canopy_open
+    } else if inputs.canopy_open && state.gear.weight_on_wheels && tas < 20.0 {
         1.0
     } else {
         0.0

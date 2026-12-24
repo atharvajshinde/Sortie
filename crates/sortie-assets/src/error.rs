@@ -59,6 +59,14 @@ pub enum AssetError {
         /// Declared or sniffed MIME type.
         mime_type: String,
     },
+    /// `cockpit_controls.ron` of a jet has a mistake.
+    #[error("bad cockpit controls in `{path}`: {detail}")]
+    CockpitControls {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        detail: String,
+    },
     /// The list of liveries of a jet is wrong.
     #[error("bad liveries in `{path}`: {detail}")]
     Liveries {

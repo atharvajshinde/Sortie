@@ -177,7 +177,8 @@ impl RemoteRecord {
         s.gear.weight_on_wheels = self.on_ground;
         s.engine.n2 = self.n2;
         s.engine.afterburner = self.afterburner;
-        s.engine.running = self.n2 > 0.05;
+        // A dead engine coasts below idle for a while.
+        s.engine.running = self.n2 > 0.5;
     }
 }
 

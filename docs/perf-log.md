@@ -914,3 +914,69 @@ shared the PC, so read the times as a trend; draws, triangles and textures are e
 | `hangar` | High | 5.20 (12.60) ms | 5.22 ms | 156 | 332,573 | 368.5 MB |
 
 These are free-camera views without a cockpit. The runway cockpit view on Potato is the tight one, at 138,828 triangles.
+
+## Cockpit controls as nodes (2026-12-23)
+
+Before and after giving every switch its own node (D-620 to D-626). Mesa llvmpipe, 1280x720 forward view of `sortie-tools
+cockpit-views`, High / Potato. "Model draws" are the meshes in the cockpit file, "scene draws" the whole frame.
+
+| Jet | Controls (simulated) | Triangles before | after | Model draws before | after | Scene draws before | after | Folder before | after |
+|---|---|---|---|---|---|---|---|---|---|
+| F-16C | 200 (58) | 54,241 / 22,117 | 55,843 / 23,025 | 26 / 25 | 225 / 224 | 154 / 76 | 353 / 275 | 58.5 MB | 53.2 MB |
+| F-15C | 169 (60) | 53,838 / 21,863 | 55,308 / 22,683 | 29 / 28 | 197 / 196 | 157 / 79 | 325 / 247 | 56.4 MB | 51.1 MB |
+| F/A-18C | 195 (60) | 51,899 / 21,302 | 52,979 / 21,898 | 22 / 21 | 216 / 215 | 150 / 72 | 344 / 266 | 55.0 MB | 49.8 MB |
+| F-22A | 189 (60) | 42,116 / 17,111 | 43,158 / 17,745 | 15 / 14 | 203 / 202 | 143 / 65 | 331 / 253 | 36.3 MB | 36.7 MB |
+| F-35A | 77 (29) | 35,805 / 12,886 | 37,825 / 14,160 | 19 / 18 | 95 / 94 | 146 / 68 | 222 / 144 | 34.8 MB | 35.3 MB |
+
+- **Until the renderer draws resting controls as one batch, four of the five cockpits are over the 150 draw calls of Potato.** All
+  controls use the materials of the tub, so a batch can take them.
+- Materials (5 on High, 4 on Potato) and texture memory are unchanged. The folders of the older three shrank because the newer
+  Blender packs the same pictures tighter.
+- Not measured: frame time on a real GPU.
+
+## Taxi line, taxi light and ground crew (2026-12-23)
+
+`--bench`, 1280x720, noon, llvmpipe on 4 shared cores. "Before" is commit 093f1fe.
+
+| View | Tier | Draws before | Draws after | Triangles before | Triangles after |
+|------|------|--------------|-------------|------------------|-----------------|
+| The apron from outside, player's jet on the runway | Potato | 59 | 59 | 96,126 | 96,126 |
+| The same | High | 139 | 139 | 306,476 | 306,476 |
+| On the runway, chase | Potato | 65 | 65 | 130,855 | 130,855 |
+| On the runway, cockpit | Potato | 88 | 88 | 139,977 | 139,977 |
+| On the stand with line and crew, F-16C chase | Potato | - | 73 | - | 136,357 |
+| The same, F-16C cockpit | Potato | - | 99 | - | 148,877 |
+| The same, F-15C cockpit (most draws and triangles of the five) | Potato | - | 103 | - | 149,057 |
+| The same, F-16C chase | High | - | 189 | - | 442,738 |
+| The same, F-16C cockpit | High | - | 244 | - | 598,798 |
+
+No flight could start on the stand before, so those views have no "before". Line, crew and chocks are two draws. The line is
+under 350 triangles; crew and chocks added about 410 in the cockpit view.
+
+The lamp's light is worked out in the fragment shaders and costs one comparison when it is off. Frame cost on the runway, two
+runs each of 150 frames, Potato: noon 58.7 and 62.6 ms before, 61.0 and 60.7 ms after; starlight (lamp lit) 59.6 and 58.7 ms
+before, 58.1 and 59.1 ms after. The runs differ more among themselves than before from after. Not measured on a real GPU.
+
+## Working switches drawn as one batch (2026-12-23)
+
+Intel Iris Xe (ADL GT2), 1280x720, cockpit of the F-16C on the runway, 900 frames, last 240 counted. "Before" is commit 093f1fe.
+Two runs each, in turns, **while another job compiled on the same PC**, so the times are upper limits and not a comparison.
+
+| Tier | Draws before | after | Triangles before | after | Frame before | after | GPU before | after |
+|---|---|---|---|---|---|---|---|---|
+| Potato | 87 | 88 | 140,066 | 140,974 | 5.8, 7.3 ms | 7.0, 7.5 ms | 4.2, 4.9 ms | 5.0, 5.0 ms |
+| High | 203 | 205 | 485,991 | 489,195 | 7.9, 11.9 ms | 12.7, 13.0 ms | 6.3, 9.1 ms | 9.7, 9.9 ms |
+
+The switches no longer cost a draw call each: the 169 to 200 extra ones in the table above are one or two.
+
+Potato, looking ahead from the stand with line and crew (limits: 150 draws, 150,000 triangles):
+
+| Jet | Draws | Triangles |
+|---|---|---|
+| F-15C | 103 | 149,776 |
+| F-16C | 99 | 149,950 |
+| F/A-18C | 95 | 148,265 |
+| F-22A | 89 | 145,198 |
+| F-35A | 92 | 141,311 |
+
+The F-16C was 144 over before the taxi line got points every 4 m in turns and 32 m on straights. Only 50 are left.
