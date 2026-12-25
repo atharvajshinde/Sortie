@@ -216,6 +216,40 @@ impl GearState {
         }
     }
 
+    /// What struts and tyres carry over from one tick to the next: how far each
+    /// strut is pressed in, then how far each tyre is bent along and across.
+    pub fn contact(&self) -> [f64; 9] {
+        let ([a, b, c], [n, l, r]) = (self.compression_m, self.tyre_bend_m);
+        [a, b, c, n[0], n[1], l[0], l[1], r[0], r[1]]
+    }
+
+    /// Takes over what [`Self::contact`] gave on another machine.
+    pub fn set_contact(&mut self, c: [f64; 9]) {
+        self.compression_m = [c[0], c[1], c[2]];
+        self.tyre_bend_m = [[c[3], c[4]], [c[5], c[6]], [c[7], c[8]]];
+    }
+
+    /// Presses the struts in as far as the ground under a jet standing here
+    /// does, for a jet that another machine flies.
+    pub fn show_struts<F>(&mut self, spec: &GearSpec, pos_ned_m: DVec3, att: DQuat, ground_m: &F)
+    where
+        F: Fn(f64, f64) -> f64 + ?Sized,
+    {
+        for (i, strut) in [&spec.nose, &spec.main_l, &spec.main_r]
+            .into_iter()
+            .enumerate()
+        {
+            let wheel = pos_ned_m + att * DVec3::from_array(strut.contact_body_m);
+            let carries = self.deploy > 0.85 && !self.broken[i] && !self.over_water;
+            self.compression_m[i] = if carries {
+                let at = frames::ned_to_render_pos(wheel);
+                (ground_m(at.x, at.z) - at.y).clamp(0.0, strut.max_stroke_m)
+            } else {
+                0.0
+            };
+        }
+    }
+
     /// Deployed and locked state (for runway spawn / approach).
     pub fn deployed() -> Self {
         Self {
@@ -425,6 +459,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_contact_survives_the_way_to_another_machine() {
+        let sent: [f64; 9] = std::array::from_fn(|i| 0.01 * i as f64);
+        let mut gear = GearState::deployed();
+        gear.set_contact(sent);
+        assert_eq!(gear.contact(), sent);
+        assert_eq!(gear.compression_m, [0.0, 0.01, 0.02]);
+    }
 
     #[test]
     fn grass_begins_beside_the_runway() {
