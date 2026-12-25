@@ -142,6 +142,17 @@ SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
   ./target/release/sortie-tools jet-views --check-lods --size 640x360 --tier high
 ```
 
+## Nozzles that move (`moving_nozzles.py`)
+
+`twin_jets_external.py` calls it for the F-15C and the F/A-18C.
+
+- Each petal is a node, `nozzle_petal_{L,R}_<k>`, exported narrow, with an `_alt` node in the wide pose. The F-15C has 15
+  on each side and the F/A-18C 12, as their engines do. The radii at both ends are estimates.
+- The petals move on every level of detail. The two farthest models have two triangles for each.
+- The empty `nozzle_exit_radii` holds the narrow radius in x and the wide one in y, metres. The game sizes the flame by it.
+- A jet may have 72 moving parts in all (`MAX_BONES`), and the F-15C uses 67.
+- `jet-views` shows them in the poses `clean` (narrow), `nozzle-open`, `afterburner` and `one-engine`.
+
 ## F-22A and F-35A exteriors (`stealth_jets_external.py`)
 
 Shares the helpers of `twin_jets_external.py`; `stealth_jets_paint.py` holds the colours and markings. The links to the two

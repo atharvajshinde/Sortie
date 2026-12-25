@@ -35,13 +35,13 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 
 | Works today | Not yet |
 |---|---|
-| **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | Moving exhaust nozzles on the F-15C and F/A-18C |
+| **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, exhaust nozzles that open and close, stall protection, moving gear, flaps and airbrakes. In the twins each engine runs, fails and is hit on its own. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | |
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
 | **22 missions**: nine training flights and 13 fights over three maps, plus free flight | Spoken radio calls |
 | **Three maps**: the Sierra Nevada, Nordland with open sea, fjords and the end of the Lofoten islands, and the Vale, which is invented | Ships |
-| **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
+| **Cold start and taxi**: battery to generator by hand or by one key, one engine of a twin after the other, and a line to the runway | |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
 | **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |

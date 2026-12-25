@@ -35,6 +35,7 @@ from mathutils.kdtree import KDTree  # noqa: E402
 import airframe_kit as ak  # noqa: E402
 import cockpit_kit as ck  # noqa: E402
 import f16c_external as fx  # noqa: E402
+import moving_nozzles  # noqa: E402
 from airframe_kit import Soup  # noqa: E402
 from f16c_external import FINE, MID, MIRROR, SIX, V, at, bx, fan, frame_x, frame_y, frame_z, lathe, log, merge, rot, sheet, shortest, tb, unit  # noqa: E402
 
@@ -282,7 +283,7 @@ def airframe_f15c(j):
         pylon(j, sx)
     for c in ((0, 3.30, 1.01), (0, 1.39, 5.01), (0, 1.43, -4.97)):
         m.skin("fuselage", ak.decimate(j.pick("iff_ventral", c).p, 60), "antenna", None, SIDES, density=0.8, lod=MID)
-    nozzles(j, lambda sx: [j.pick("aces_ii", (sx * 0.675, 2.28, -7.18), 384), j.pick("aces_ii", (sx * 0.675, 2.28, -7.87), 768)])
+    moving_nozzles.build(j, lambda sx: j.pick("aces_ii", (sx * 0.675, 2.28, -7.18), 384))
 
 
 def pylon(j, sx):
@@ -388,7 +389,7 @@ def airframe_fa18c(j):
     for c, length in (((0, 3.10, -0.82), 0.29), ((0, 1.31, 1.00), 0.26), ((0, 3.00, -2.17), 0.20)):
         m.skin("fuselage", ak.decimate(biggest(j, c, length).p, 60), "antenna", None, SIDES, density=0.8, lod=MID)
     outer_pylon(j)
-    nozzles(j, lambda sx: [j.pick("canopy_sill_1", (sx * 0.47, 1.94, -7.25), 624)])
+    moving_nozzles.build(j, lambda sx: j.pick("canopy_sill_1", (sx * 0.47, 1.94, -7.25), 624))
 
 
 def biggest(j, centre, length, strips=False):
@@ -465,7 +466,8 @@ def tailplane(j, parts, count, pivot):
 
 
 def nozzles(j, pieces):
-    """The source's nozzles with a hot section inside."""
+    """Fixed nozzles, for a jet that has no moving ones here, with a hot
+    section inside."""
     m = j.m
     for sx, c in zip((1, -1), j.d["nozzles"]):
         got = pieces(sx)
@@ -791,6 +793,7 @@ def slim(p, t, level):
 
 def far_pieces(j, level):
     m = j.m
+    petals = moving_nozzles.far_petals(m) if level in (2, 3) else []
     if level == 3:
         out = [fx.shell_piece(m.pieces, k, p, n) for p, k, n in j.shells]
         out.append(fx.shell_piece(m.pieces, ("black", "well"), fx.hull(j.glass), 16))
@@ -800,6 +803,7 @@ def far_pieces(j, level):
                 q = fx.thinned(p, 0)
                 q.p, q.n, q.uv = ak.simplify(p.p, p.n, p.uv, p.isl, 14, shape=fx.hull(p.p[r < 0.09]))
                 out.append(q)
+        out += petals
         log("LOD3 shells: " + ", ".join(f"{k[0]} {len(q.p)}/{n}" for q, (_, k, n) in zip(out, j.shells)))
         return out
     # These one-piece wings fall apart at this size, so a thinned solid
@@ -809,11 +813,13 @@ def far_pieces(j, level):
         # Its corners all lie on sharp edges, whose normals would streak it.
         face = np.cross(q.p[:, 1] - q.p[:, 0], q.p[:, 2] - q.p[:, 0])
         q.n = np.repeat((face / np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12))[:, None], 3, 1)
-    gone = lambda p: bool(solid) and p.node == "fuselage" and p.mat[0] == "wing"  # noqa: E731
+    whole = bool(solid)
+    gone = lambda p: whole and p.node == "fuselage" and p.mat[0] == "wing"  # noqa: E731
     want = [0 if gone(p) or p.close and level != "high" else len(p.p) * (1.0 if isinstance(level, str) else p.lod[level - 1]) for p in m.pieces]
     target = j.d.get("high_tris", TARGET[level]) if level == "high" else TARGET[level]
     if level == "high" and sum(want) <= target:
         return m.pieces
+    solid += petals
     room = target - sum(len(q.p) for q in solid)
     goal = room * 0.97
     for _ in range(3):
