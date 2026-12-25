@@ -39,7 +39,8 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
-| **25 missions**: nine training flights, 15 fights over two maps and a race with an eclipse, plus free flight | Spoken radio calls |
+| **25 missions**: nine training flights, 15 fights over two maps and a race with an eclipse, plus free flight | |
+| **Spoken radio calls**: your wingman or a controller calls missiles, bandits by the clock, kills and low fuel, and an instructor reads out the hints of the training flights. With subtitles, a volume slider and a switch. The voices are computer-made | The checklist of the cold start is not read out |
 | **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands. Gullies, rock, grass, roads and streams hold up close to the ground | |
 | **[Terrain packs](#terrain-packs)** for Medium and High: the measured shape of the ground every 2.5 to 5 m and the real buildings, for both maps | The two files are not online yet |
 | **Ships off Nordland**: cargo ships, fishing boats and a warship sail fixed courses with wakes, and with lamps when the sun is low. They are solid. Bombs and the gun can sink them, and every player online sees the same. **The warship shoots back** when it is hit, and in one mission from the start: a radar missile out to 11 km and two fast guns inside 1.5 km. Low water, chaff and a turn across it are the way past ([ranges are estimates](docs/decisions.md)) | |
