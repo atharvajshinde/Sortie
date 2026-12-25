@@ -6,7 +6,7 @@
     .cache/radio/venv/bin/python scripts/radio_voices.py [--all]
 
 Only missing files are made, and files that no line needs are removed; --all
-makes every file again. Needs cargo and ffmpeg. The voice models (200 MB) are
+makes every file again. Needs cargo and ffmpeg. The voice models (260 MB) are
 downloaded once into .cache/radio.
 
 Both voices come from Piper models that anybody may use for anything:
