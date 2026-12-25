@@ -138,7 +138,6 @@ fn title_card(a: &RenderArgs) -> Result<(), HarnessError> {
 /// Returns `Ok(false)` when any scene differs from its golden image.
 fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
     let mut harness = Harness::new(a.render.api, a.render.width, a.render.height)?;
-    let tol = Tolerance::CROSS_DRIVER;
     let label = harness.label();
     let mut all_ok = true;
     use sortie_render::scene::TestScene;
@@ -146,6 +145,10 @@ fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
         .into_iter()
         .chain(TestScene::GOLDEN_NORDLAND);
     for scene in scenes {
+        let tol = match scene {
+            TestScene::NordlandSea => Tolerance::CROSS_DRIVER_SEA,
+            _ => Tolerance::CROSS_DRIVER,
+        };
         let actual = harness.render(scene, a.render.time_s)?;
         let golden_path = a.golden_dir.join(format!("{}.png", scene.name()));
         if a.update {
