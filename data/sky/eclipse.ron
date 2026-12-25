@@ -1,0 +1,10 @@
+// A clear June morning with the sun low in the east, for the mission with the
+// eclipse. The moon's shadow itself is in the mission file.
+SkyState(
+    date: (year: 2026, month: 6, day: 30),
+    time: SunAt(elevation_deg: 18.0, half: Morning),
+    haze: 0.8,
+    cirrus: 0.0,
+    middle: 0.0,
+    weather: Clear,
+)

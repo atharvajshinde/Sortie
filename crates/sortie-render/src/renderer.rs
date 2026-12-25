@@ -695,7 +695,9 @@ impl Renderer {
 
         self.profiler.begin_gpu_frame();
         self.profiler.sections.enter(Section::CloudPrepare);
-        let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier)?;
+        let (rw, rh) =
+            self.post
+                .begin(&self.gl, width, height, self.tier, scene.film_look > 0.0)?;
         self.gl.set_viewport(Viewport::full(rw, rh))?;
         if let Some(studio) = &scene.studio {
             let c = studio.paper.0.map(|v| f32::from(v) / 255.0);
@@ -967,7 +969,9 @@ impl Renderer {
         // Potato's picture may be on the screen already.
         let bends = self.tier != QualityTier::Potato;
         let through = canopy.as_ref().filter(|_| bends);
-        self.post.end(&self.gl, width, height, blur, through)?;
+        let film = [scene.film_look, scene.time_s % 64.0];
+        self.post
+            .end(&self.gl, width, height, blur, through, film)?;
         if let Some(view) = canopy.filter(|_| !bends) {
             self.dazzle.draw(&self.gl, width, height, &view)?;
         }

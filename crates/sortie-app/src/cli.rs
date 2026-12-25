@@ -204,7 +204,7 @@ Usage: sortie [OPTIONS]
 With no options, opens the main menu. Missions and free flight are chosen there.
 
 Options:
-  --map <ID>                   Map of the flight: sierra (default), vale, nordland
+  --map <ID>                   Map of the flight: sierra (default), nordland
   --runway                     Start on the map's runway ready for takeoff
   --parked                     Start on a stand there with everything switched off
   --scene <NAME>               Run a verification scene: sky, lit-mesh, terrain, aircraft-chase, aircraft-cockpit, aircraft-formation

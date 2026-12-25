@@ -43,7 +43,7 @@ fn packets() -> Vec<Packet> {
             info: ServerInfo {
                 version: 1,
                 name: "Name with Ü".to_owned(),
-                theatre: "vale".to_owned(),
+                theatre: "nordland".to_owned(),
                 mode: Mode::Duel,
                 players: 1,
                 places: 2,

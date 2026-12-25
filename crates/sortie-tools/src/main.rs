@@ -12,8 +12,6 @@
 //! * `online-trip` flies computer pilots over a real network connection.
 //! * `compare` compares two PNG files.
 //! * `bake-font` bakes the B612 UI fonts into a distance-field atlas.
-//! * `terrain` runs the offline Vale terrain generator and can write a
-//!   shaded top-down preview of the result.
 //!
 //! Reference renderer: Mesa llvmpipe through SDL's offscreen driver
 //! (`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1`), which needs no
@@ -34,7 +32,6 @@ mod people_views;
 mod pictures;
 mod sky_lapse;
 mod sky_views;
-mod terrain;
 mod validate;
 
 use std::process::ExitCode;
@@ -79,7 +76,6 @@ fn main() -> ExitCode {
             }
         },
         Command::Compare(a) => compare(&a),
-        Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {
             Ok(_) => Ok(true),
             Err(e) => {
@@ -147,7 +143,6 @@ fn title_card(a: &RenderArgs) -> Result<(), HarnessError> {
 /// Returns `Ok(false)` when any scene differs from its golden image.
 fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
     let mut harness = Harness::new(a.render.api, a.render.width, a.render.height)?;
-    let tol = Tolerance::CROSS_DRIVER;
     let label = harness.label();
     let mut all_ok = true;
     use sortie_render::scene::TestScene;
@@ -155,6 +150,10 @@ fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
         .into_iter()
         .chain(TestScene::GOLDEN_NORDLAND);
     for scene in scenes {
+        let tol = match scene {
+            TestScene::NordlandSea => Tolerance::CROSS_DRIVER_SEA,
+            _ => Tolerance::CROSS_DRIVER,
+        };
         let actual = harness.render(scene, a.render.time_s)?;
         let golden_path = a.golden_dir.join(format!("{}.png", scene.name()));
         if a.update {

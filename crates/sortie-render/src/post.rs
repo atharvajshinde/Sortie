@@ -139,6 +139,7 @@ struct PostProgram {
     u_uv_scale: Uniform,
     u_mode: Uniform,
     u_sharpen: Uniform,
+    u_film: Uniform,
     blur: Option<BlurUniforms>,
     canopy: Option<CanopyUniforms>,
 }
@@ -177,6 +178,7 @@ impl PostProgram {
             u_uv_scale: program.uniform("u_uv_scale"),
             u_mode: program.uniform("u_mode"),
             u_sharpen: program.uniform("u_sharpen"),
+            u_film: program.uniform("u_film"),
             blur: blurred.then(|| BlurUniforms::new(&program)),
             canopy: canopy.then(|| CanopyUniforms::new(&program)),
             program,
@@ -285,18 +287,19 @@ impl PostPass {
 
     /// Starts a frame of `width` x `height` output pixels. Binds the
     /// offscreen target when this tier needs the pass and returns the size
-    /// the 3D scene should be drawn at.
+    /// the 3D scene should be drawn at. `film` asks for the pass on any tier.
     pub fn begin(
         &mut self,
         gl: &Gl,
         width: u32,
         height: u32,
         tier: QualityTier,
+        film: bool,
     ) -> Result<(u32, u32), GlError> {
         self.active = None;
         let mode = PostMode::for_tier(tier);
         let scale = self.scale(tier);
-        if mode == PostMode::Direct && scale >= 1.0 {
+        if mode == PostMode::Direct && scale >= 1.0 && !film {
             return Ok((width, height));
         }
         let w = ((width as f32 * scale).round() as u32).max(1);
@@ -341,7 +344,8 @@ impl PostPass {
     /// caller's framebuffer at full size. Does nothing when `begin` drew
     /// straight to the output. `blur` is the frame's motion and how much of
     /// the frame the shutter stays open for, `0..=1`. Blur and `canopy` are
-    /// left out unless [`PostPass::prepare`] was called for them.
+    /// left out unless [`PostPass::prepare`] was called for them. `film` is the
+    /// strength of the film look and the time that moves its grain.
     pub(crate) fn end(
         &mut self,
         gl: &Gl,
@@ -349,6 +353,7 @@ impl PostPass {
         height: u32,
         blur: Option<(&Motion, f32)>,
         canopy: Option<&CanopyView>,
+        film: [f32; 2],
     ) -> Result<(), GlError> {
         let (Some(a), Some(target)) = (self.active.take(), self.target.as_ref()) else {
             return Ok(());
@@ -384,6 +389,7 @@ impl PostPass {
         );
         p.set_f32(&post.u_mode, a.mode);
         p.set_f32(&post.u_sharpen, a.sharpen);
+        p.set_vec2(&post.u_film, film);
         gl.draw_triangles(&self.vao, 0, 3)
     }
 }

@@ -694,7 +694,7 @@ mod tests {
             assert!(!lobby.active(), "{bad}");
             assert!(!lobby.view().message.is_empty());
         }
-        lobby.join(&data, to, "vale", "Ann");
+        lobby.join(&data, to, "nordland", "Ann");
         assert!(lobby.active());
         lobby.leave();
         assert!(!lobby.active());

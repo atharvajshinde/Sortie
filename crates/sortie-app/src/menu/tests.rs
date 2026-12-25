@@ -433,7 +433,9 @@ fn a_map_without_an_airfield_starts_in_the_air_only() {
     };
     menu.select_map(&f.maps, "sierra");
     assert_eq!(labels(&menu, &mut f), 3);
-    menu.select_map(&f.maps, "vale");
+    for map in &mut f.maps {
+        map.airfield = None;
+    }
     assert_eq!(labels(&menu, &mut f), 1);
 }
 

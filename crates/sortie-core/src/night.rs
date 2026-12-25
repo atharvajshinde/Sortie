@@ -8,6 +8,7 @@
 
 use glam::{DMat3, DVec3};
 
+use crate::eclipse::Eclipse;
 use crate::sun::{DAY_S, Date, Place, refraction_rad, sun_position};
 
 /// Mean radius of the Earth, km.
@@ -16,7 +17,7 @@ const EARTH_RADIUS_KM: f64 = 6_371.0;
 /// seconds. It grows by less than a second a year.
 const DYNAMICAL_AHEAD_S: f64 = 70.0;
 
-/// The night side of the sky at one moment.
+/// The night side of the sky at one moment, and the moon before the sun.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NightSky {
     /// Turns directions of the star catalogue (equator and equinox of 2000)
@@ -26,6 +27,8 @@ pub struct NightSky {
     pub moon_dir: DVec3,
     /// Lit share of the moon's disc, 0 new to 1 full.
     pub moon_lit: f64,
+    /// What the moon covers of the sun, where a mission has an eclipse.
+    pub eclipse: Eclipse,
 }
 
 impl Default for NightSky {
@@ -35,6 +38,7 @@ impl Default for NightSky {
             from_catalogue: DMat3::from_cols(DVec3::X, DVec3::NEG_Z, DVec3::Y),
             moon_dir: DVec3::NEG_Y,
             moon_lit: 0.0,
+            eclipse: Eclipse::default(),
         }
     }
 }
@@ -58,6 +62,7 @@ impl NightSky {
             from_catalogue: to_world * precession(centuries),
             moon_dir: refracted(seen),
             moon_lit: 0.5 * (1.0 - from_centre.dot(sun)),
+            eclipse: Eclipse::default(),
         }
     }
 }

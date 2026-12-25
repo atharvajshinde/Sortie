@@ -1,4 +1,4 @@
--- Sweep over the Vale: three points, each cleared before the next.
+-- Sweep over the Vestfjord: three points, each cleared before the next.
 
 local stage = 0
 
@@ -41,7 +41,7 @@ function step(ctx)
         stage = stage + 1
         seen = false
         if stage == 3 then
-            return finish("won", "The Vale is clear",
+            return finish("won", "The Vestfjord is clear",
                 string.format("Three points in %.0f s, %d kills of your own.", ctx.time_s, p.kills))
         end
         wp = ctx.waypoints[stage + 1]

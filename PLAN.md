@@ -255,12 +255,12 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 
 **M9 — Missions and campaign.** Tutorials and combat missions in Lua (offence, defence, escort, strategic airfield attack), mission selection UI, gun-camera film recording and replay, debrief screen.
 *Accept:* at least four narrated tutorials and a set of combat missions across theatres playable start to finish.
-*Status (2026-12-24):* nine training flights and 13 combat missions, an escort among them, on three maps, each flown by the computer in the tests. A campaign of the ten fights over the Sierra and the Vale with five jets, saved between sessions. Nobody has flown them by hand. A film of the flight can be watched from any camera, from the pause menu and the debrief. **Left:** keeping films on disk, narration by voice.
+*Status (2026-12-25):* nine training flights and 13 combat missions, an escort among them, on two maps, each flown by the computer in the tests. One more is a race with an eclipse, flown and landed in its test as well. A campaign of the ten fights over the Sierra and Nordland with five jets, saved between sessions. Nobody has flown them by hand. A film of the flight can be watched from any camera, from the pause menu and the debrief, and kept on disk (D-655). **Left:** narration by voice.
 
 ### Phase D — Multiplayer and release
 **M10 — Netcode.** Sortie-native UDP protocol: join, state sync, interpolation, dead reckoning, lag-compensated hits, head-to-head mode, dedicated server built on headless `sortie-sim`.
 *Accept:* 2-player and 10-player sessions are stable under simulated latency, jitter and loss; server runs headless on a Pi-class machine.
-*Status (2026-12-22):* hosting, joining, a list of games on the local network, chat, scores, free for all, teams and duel work in the game and through `sortie-server`. Ten players with 22 AI pilots stay stable for ten simulated minutes on a bad link (`docs/perf-log.md`). **Left:** a run on a Raspberry Pi and between real machines, a list of servers on the internet.
+*Status (2026-12-25):* hosting, joining, a list of games on the local network, chat, scores, free for all, teams and duel work in the game and through `sortie-server`, with bombs and AIM-120s (D-651, D-652), and take-off, landing and rearming online (D-820 to D-829). The owner reports that it worked at a college (network and number of players not recorded). Ten players with 22 AI pilots stay stable for ten simulated minutes on a bad link (`docs/perf-log.md`). **Left:** a run on a Raspberry Pi, a list of servers on the internet.
 
 **M11 — Polish and compatibility.** Menus and settings, auto-quality benchmark, resolution scaling UX, accessibility, controller profile library, save/config migration, crash handling, localisation hooks.
 *Accept:* clean first-run experience on every reference machine; no known crashers; settings persist.

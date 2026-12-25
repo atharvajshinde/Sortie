@@ -33,7 +33,7 @@ use crate::start_place::StartPlace;
 
 pub use capture::BindTarget;
 use capture::Capture;
-pub use pages::DANCE_TRACK;
+pub use pages::{DANCE_TRACK, ECLIPSE_TRACKS};
 
 /// Every page of the menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

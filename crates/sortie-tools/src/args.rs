@@ -134,17 +134,6 @@ pub struct CompareArgs {
     pub diff_out: Option<PathBuf>,
 }
 
-/// `terrain` options.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TerrainArgs {
-    /// Terrain directory to write.
-    pub out_dir: PathBuf,
-    /// Where to write the top-down preview, if anywhere.
-    pub preview: Option<PathBuf>,
-    /// Generate the small test map instead of the full Vale.
-    pub test_map: bool,
-}
-
 /// Quality tier for `bake` and `validate-model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BakeTier {
@@ -193,7 +182,6 @@ impl Default for FontArgs {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Shots(RenderArgs),
-    Terrain(TerrainArgs),
     Golden(GoldenArgs),
     CockpitViews(CockpitViewsArgs),
     PeopleViews(PeopleViewsArgs),
@@ -265,8 +253,6 @@ Usage:
                                                    round, lands and is rearmed. Prints how far own
                                                    and others' jets are from the server's
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
-  sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
-                                                   Generate the Vale terrain
   sortie-tools bake <IN.glb> --id <ID> --out <DIR> [--tier high|potato] [--cockpit]
                                                    Run meshopt optimization & LOD baking
   sortie-tools bake --strip-far <DIR>              Take the pictures out of the LOD1 to LOD3 files
@@ -282,11 +268,6 @@ Render options:
   --size <WxH>            Capture size (default: 640x360)
   --time <SECONDS>        Scene time (default: 2)
   --out <DIR>             Output directory (default: target/shots, or target/golden for golden)
-
-Terrain options:
-  --out <DIR>             Terrain directory (default: data/terrain/vale)
-  --preview <PNG>         Also write a shaded top-down preview
-  --test-map              Generate the small, fast test map
 
 Golden options:
   --golden-dir <DIR>      Golden images (default: tests/golden)
@@ -651,26 +632,6 @@ where
                 diff_out,
             }))
         }
-        "terrain" => {
-            let mut t = TerrainArgs {
-                out_dir: PathBuf::from("data/terrain/vale"),
-                preview: None,
-                test_map: false,
-            };
-            let mut it = rest.into_iter();
-            while let Some(a) = it.next() {
-                match a.as_str() {
-                    "--out" => t.out_dir = PathBuf::from(it.next().ok_or("--out needs a value")?),
-                    "--preview" => {
-                        t.preview =
-                            Some(PathBuf::from(it.next().ok_or("--preview needs a value")?));
-                    }
-                    "--test-map" => t.test_map = true,
-                    other => return Err(format!("unknown argument `{other}`")),
-                }
-            }
-            Ok(Command::Terrain(t))
-        }
         "bake" => parse_bake(&rest),
         "validate-model" => parse_validate(&rest),
         "bake-font" => {
@@ -950,17 +911,6 @@ mod tests {
             panic!("compare should parse");
         };
         assert_eq!(c.diff_out, Some(PathBuf::from("d.png")));
-    }
-
-    #[test]
-    fn terrain_options() {
-        let Ok(Command::Terrain(t)) = p(&["terrain", "--preview", "p.png", "--test-map"]) else {
-            panic!("terrain should parse");
-        };
-        assert_eq!(t.out_dir, PathBuf::from("data/terrain/vale"));
-        assert_eq!(t.preview, Some(PathBuf::from("p.png")));
-        assert!(t.test_map);
-        assert!(p(&["terrain", "--bogus"]).is_err());
     }
 
     #[test]
