@@ -55,6 +55,7 @@ pub mod table;
 pub mod taxi_driver;
 #[cfg(test)]
 mod taxi_test;
+pub mod twin;
 #[cfg(test)]
 mod unchanged_test;
 pub mod wind;

@@ -3,7 +3,7 @@
 
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
-use sortie_render::avionics::{PanelPower, SystemsReadout};
+use sortie_render::avionics::{EngineReadout, PanelPower, SystemsReadout};
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
@@ -33,6 +33,8 @@ const TOGGLES: [(ButtonAction, Role); 6] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueTask {
     pub task: Task,
+    /// Its number, and how many there are.
+    pub number: (usize, usize),
     pub hint: String,
     /// Which way to look for its control, if it is out of sight.
     pub look: Option<&'static str>,
@@ -45,7 +47,7 @@ impl FlightSession {
     pub fn places(&self) -> Places {
         Places {
             switches: self.inputs.switches,
-            cranking: self.world.player().state.systems.cranking(),
+            cranking: self.world.player().state.systems.crank.map(|c| c.side),
             gear_down: self.inputs.gear_down,
             hook_down: self.inputs.tailhook_down,
             canopy_open: self.inputs.canopy_open,
@@ -147,7 +149,7 @@ impl FlightSession {
     /// A jet that is not running yet is started with the pointer.
     fn wants_pointer(&self) -> bool {
         let jet = &self.world.player().state;
-        self.checklist || (jet.gear.weight_on_wheels && !jet.engine.running)
+        self.checklist || (jet.gear.weight_on_wheels && !jet.all_engines_run())
     }
 
     /// Follows the pointer key. Call before the view and the steering take
@@ -193,7 +195,7 @@ impl FlightSession {
     }
 
     /// The task that is due; `None` once the jet is ready to roll or flies.
-    fn due(&self) -> Option<Task> {
+    pub(super) fn due(&self) -> Option<Task> {
         let jet = &self.world.player().state;
         Task::next(&self.places(), jet, &self.world.airframe.spec)
     }
@@ -244,7 +246,7 @@ impl FlightSession {
 
     /// The starter's switch springs back after one tick.
     pub(super) fn release_starter(&mut self) {
-        self.inputs.switches.starter = StarterOrder::None;
+        self.inputs.switches.starter = [StarterOrder::None; 2];
     }
 
     /// How the lamp on the nose gear burns: as switched, with power.
@@ -264,6 +266,29 @@ impl FlightSession {
         }
     }
 
+    /// Gauges of the left or only engine, and of a twin's right one.
+    pub(super) fn engine_readouts(&self) -> [Option<EngineReadout>; 2] {
+        let me = self.world.player();
+        let jet = &me.state;
+        let worst = jet.worst_engine_health();
+        std::array::from_fn(|side| {
+            let e = jet.engines().get(side)?;
+            Some(EngineReadout {
+                rpm_frac: e.n2 as f32,
+                egt_c: e.egt_c as f32,
+                nozzle_open: e.nozzle_open as f32,
+                fuel_flow_kg_s: e.fuel_flow_kg_s as f32,
+                afterburner: e.afterburner as f32,
+                running: e.running,
+                failed: !e.running || e.health < 0.35,
+                // The fire eats at the engine that is worse off.
+                on_fire: me.damage.on_fire && e.health <= worst,
+                starting: jet.systems.crank.is_some_and(|c| c.side == side),
+                hung: e.hung,
+            })
+        })
+    }
+
     /// State of the jet's systems for their page and lamps.
     pub(super) fn systems_readout(&self) -> SystemsReadout {
         let jet = &self.world.player().state;
@@ -274,8 +299,6 @@ impl FlightSession {
             generator: s.power == Power::Full && !s.emergency,
             emergency: s.emergency,
             pressure: s.pressure as f32,
-            starter: s.cranking(),
-            hung: jet.engine.hung,
             parking_brake: self.inputs.switches.parking_brake,
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,
@@ -285,11 +308,12 @@ impl FlightSession {
     /// The line of the checklist that is due, while a cold jet is started.
     pub fn due_task(&self) -> Option<DueTask> {
         let task = self.checklist.then(|| self.due()).flatten()?;
-        let jet = &self.world.player().state;
+        let (jet, spec) = (&self.world.player().state, &self.world.airframe.spec);
         let eye = self.eye.as_ref().filter(|_| self.pointer_free());
         Some(DueTask {
             task,
-            hint: task.hint(jet, &self.world.airframe.spec),
+            number: (task.number(spec), Task::steps(spec).len()),
+            hint: task.hint(jet, spec),
             look: eye
                 .zip(task.role())
                 .and_then(|(e, r)| self.cockpit.way_to(e, r)),
@@ -320,6 +344,7 @@ mod tests {
     use super::super::tests::mission_in;
     use super::*;
     use crate::cameras::CameraMode;
+    use crate::cockpit::Which;
     use crate::cockpit::tests::{click_role, real_cockpit};
     use crate::start_place::StartPlace;
 
@@ -478,8 +503,9 @@ mod tests {
                 },
                 |s| s.due().is_none(),
             );
-            assert_eq!(clicked.len(), Task::STEPS.len(), "{jet}: {clicked:?}");
-            assert!(s.world.player().state.engine.running, "{jet}");
+            let steps = Task::steps(&s.world.airframe.spec).len();
+            assert_eq!(clicked.len(), steps, "{jet}: {clicked:?}");
+            assert!(s.world.player().state.all_engines_run(), "{jet}");
         }
     }
 
@@ -549,9 +575,9 @@ mod tests {
     fn fuel_too_early_is_put_right_by_the_checklist() {
         let (terrain, mut s) = mission_in("f16c", "02_cold_start");
         s.inputs.switches.battery = true;
-        s.inputs.switches.fuel = true;
+        s.inputs.switches.fuel = [true; 2];
         s.step_sim(&terrain, FRAME_S, None);
-        assert_eq!(s.due(), Some(Task::CutFuel));
+        assert_eq!(s.due(), Some(Task::CutFuel(Which::Only)));
         press(&mut s, ButtonAction::AutoStart);
         fly(
             &mut s,
@@ -565,7 +591,7 @@ mod tests {
     #[test]
     fn a_dead_engine_is_started_again_in_the_air() {
         let (terrain, mut s) = mission_in("f16c", "00_handling");
-        s.inputs.switches.fuel = false;
+        s.inputs.switches.fuel = [false; 2];
         let hold = |s: &mut FlightSession| {
             let up = s.world.player().state.euler_rad().1;
             s.inputs.pitch = (-(up + 0.05) * 2.0).clamp(-0.3, 0.3);

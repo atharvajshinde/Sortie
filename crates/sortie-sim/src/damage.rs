@@ -9,6 +9,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::aircraft::{AircraftState, LimitsSpec};
 use crate::gun::{HitPart, ProjectileHit};
+use crate::twin;
 
 /// Battle-damage state attached to one aircraft.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,11 +121,12 @@ pub fn apply_gun_hit(
             }
         }
         HitPart::Engine => {
-            state.engine.health = (state.engine.health - base * 2.1).max(0.0);
+            let on_jet = state.att.conjugate() * (hit.pos_ned_m - state.pos_ned_m);
+            let left = state.hurt_engine(twin::side_at(on_jet.y), base * 2.1);
             leak(state, 1.5 * base);
             damage.airframe_hp = (damage.airframe_hp - base * 1.05).max(0.0);
             damage.smoking = true;
-            if state.engine.health < 0.60 && rng.next_f64() < 0.45 {
+            if left < 0.60 && rng.next_f64() < 0.45 {
                 damage.on_fire = true;
             }
         }
@@ -166,13 +168,18 @@ pub fn apply_missile_blast(
     let sev = (norm * 1.85).clamp(0.15, 1.0);
 
     damage.airframe_hp = (damage.airframe_hp - sev * 1.25).max(0.0);
-    state.engine.health = (state.engine.health - sev * 1.15).max(0.0);
     state.health.wing_l = (state.health.wing_l - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
     state.health.wing_r = (state.health.wing_r - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
     // More of the fragments meet one half of the tail than the other.
     let lean = 0.35 * (2.0 * rng.next_f64() - 1.0);
     state.health.hurt_tail(-1.0, sev * (0.75 + lean));
     state.health.hurt_tail(1.0, sev * (0.75 - lean));
+    // So it is with the engines of a twin.
+    let engines = if state.twin.is_some() { lean } else { 0.0 };
+    state.hurt_engine(Some(twin::LEFT), sev * (1.15 + engines));
+    if state.twin.is_some() {
+        state.hurt_engine(Some(twin::RIGHT), sev * (1.15 - engines));
+    }
     leak(state, 0.6 * sev);
     state.health.fin = (state.health.fin - sev * 0.75).max(0.0);
     damage.smoking = true;
@@ -210,7 +217,7 @@ pub fn leak_and_burn(state: &mut AircraftState, damage: &DamageState, dt_s: f64)
         state.fuel_kg = (state.fuel_kg - damage.fuel_leak_kg_s * dt_s).max(0.0);
     }
     if damage.on_fire && !damage.destroyed {
-        state.engine.health = (state.engine.health - 0.06 * dt_s).max(0.0);
+        state.burn_engine(0.06 * dt_s);
     }
 }
 
@@ -226,7 +233,7 @@ pub fn step_damage(
         damage.smoking = true;
         damage.airframe_hp = (damage.airframe_hp - 0.045 * dt_s).max(0.0);
     }
-    if state.engine.health < 0.70 || damage.airframe_hp < 0.75 {
+    if state.worst_engine_health() < 0.70 || damage.airframe_hp < 0.75 {
         damage.smoking = true;
     }
     evaluate_destruction(state, damage)

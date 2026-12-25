@@ -541,6 +541,7 @@ impl TestScene {
                                 nozzle_open: 0.18,
                                 fuel_flow_kg_s: 1.1,
                                 running: true,
+                                ..EngineReadout::default()
                             },
                             ..AvionicsState::default()
                         },

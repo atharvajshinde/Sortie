@@ -83,10 +83,11 @@ pub struct Switches {
     pub battery: bool,
     /// Generator on.
     pub generator: bool,
-    /// Fuel to the engine; off is the throttle's cut-off.
-    pub fuel: bool,
-    /// The starter's spring-loaded switch.
-    pub starter: StarterOrder,
+    /// Fuel to the left and to the right engine; off is the throttle's
+    /// cut-off. A jet with one engine uses the first.
+    pub fuel: [bool; 2],
+    /// The spring-loaded switches of the starter, one for each engine.
+    pub starter: [StarterOrder; 2],
     /// Parking brake set.
     pub parking_brake: bool,
     /// Chocks under the wheels.
@@ -103,8 +104,8 @@ impl Default for Switches {
         Self {
             battery: true,
             generator: true,
-            fuel: true,
-            starter: StarterOrder::None,
+            fuel: [true; 2],
+            starter: [StarterOrder::None; 2],
             parking_brake: false,
             chocks: false,
             exterior_lights: true,
@@ -119,8 +120,8 @@ impl Switches {
         Self {
             battery: false,
             generator: false,
-            fuel: false,
-            starter: StarterOrder::None,
+            fuel: [false; 2],
+            starter: [StarterOrder::None; 2],
             parking_brake: true,
             chocks: true,
             exterior_lights: false,
@@ -146,6 +147,15 @@ pub enum Power {
     Full,
 }
 
+/// A starter at work. A jet has one, so a twin's engines start in turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crank {
+    /// The engine it turns, as in [`Switches::fuel`].
+    pub side: usize,
+    /// Seconds since it began.
+    pub age_s: f64,
+}
+
 /// Live state of the systems.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SystemsState {
@@ -155,8 +165,8 @@ pub struct SystemsState {
     pub emergency_s: f64,
     /// It is running.
     pub emergency: bool,
-    /// Seconds since the starter began to turn the engine.
-    pub starter_s: Option<f64>,
+    /// The engine that the starter turns.
+    pub crank: Option<Crank>,
     /// What feeds the electrical system.
     pub power: Power,
     /// Hydraulic pressure, `0.0..=1.0` of normal.
@@ -172,7 +182,7 @@ impl Default for SystemsState {
             battery_s: BATTERY_S,
             emergency_s: EMERGENCY_S,
             emergency: false,
-            starter_s: None,
+            crank: None,
             power: Power::Full,
             pressure: 1.0,
             wheels_held: false,
@@ -193,21 +203,23 @@ impl SystemsState {
 
     /// The starter is turning the engine.
     pub fn cranking(&self) -> bool {
-        self.starter_s.is_some()
+        self.crank.is_some()
     }
 
-    /// Follows the switches and the engine for one step.
+    /// Follows the switches and the engines for one step. One engine that runs
+    /// is enough for full power and pressure.
     pub fn step(
         &mut self,
         spec: &StartSpec,
         switches: &Switches,
-        engine: &EngineState,
+        engines: &[EngineState],
         altitude_m: f64,
         airborne: bool,
         dt_s: f64,
     ) {
         self.wheels_held = switches.parking_brake || switches.chocks;
-        let engine_drives = engine.n2 >= GENERATOR_N2;
+        let fastest_n2 = engines.iter().fold(0.0, |n: f64, e| n.max(e.n2));
+        let engine_drives = fastest_n2 >= GENERATOR_N2;
         self.emergency = airborne && !engine_drives && self.emergency_s > 0.0;
         if self.emergency {
             self.emergency_s = (self.emergency_s - dt_s).max(0.0);
@@ -228,12 +240,12 @@ impl SystemsState {
             Power::Full | Power::None => {}
         }
 
-        self.step_starter(spec, switches, engine, altitude_m, dt_s);
+        self.step_starter(spec, switches, engines, altitude_m, dt_s);
 
         let target = if self.emergency {
             1.0
         } else {
-            (engine.n2 / FULL_PRESSURE_N2).min(1.0)
+            (fastest_n2 / FULL_PRESSURE_N2).min(1.0)
         };
         let most = if target > self.pressure {
             dt_s / PRESSURE_UP_S
@@ -247,25 +259,34 @@ impl SystemsState {
         &mut self,
         spec: &StartSpec,
         switches: &Switches,
-        engine: &EngineState,
+        engines: &[EngineState],
         altitude_m: f64,
         dt_s: f64,
     ) {
         let able = self.power != Power::None && altitude_m <= spec.starter_ceiling_m;
-        self.starter_s = match (self.starter_s, switches.starter) {
-            (None, StarterOrder::Start) if able && engine.n2 < STARTER_OUT_N2 => Some(0.0),
-            (Some(_), StarterOrder::Stop) | (None, _) => None,
-            (Some(age_s), _) => (able && engine.n2 < STARTER_OUT_N2 && age_s < STARTER_LIMIT_S)
-                .then_some(age_s + dt_s),
+        let turns = |side: usize| able && engines.get(side).is_some_and(|e| e.n2 < STARTER_OUT_N2);
+        self.crank = match self.crank {
+            Some(c) => {
+                let goes_on = turns(c.side)
+                    && switches.starter[c.side] != StarterOrder::Stop
+                    && c.age_s < STARTER_LIMIT_S;
+                goes_on.then_some(Crank {
+                    age_s: c.age_s + dt_s,
+                    ..c
+                })
+            }
+            None => (0..2)
+                .find(|&i| switches.starter[i] == StarterOrder::Start && turns(i))
+                .map(|side| Crank { side, age_s: 0.0 }),
         };
     }
 
-    /// What the engine gets in this step.
-    pub fn feed(&self, switches: &Switches, fuel_kg: f64) -> EngineFeed {
+    /// What the engine on this side gets in this step.
+    pub fn feed(&self, switches: &Switches, side: usize, fuel_kg: f64) -> EngineFeed {
         EngineFeed {
-            fuel: switches.fuel && fuel_kg > 0.0,
+            fuel: switches.fuel[side] && fuel_kg > 0.0,
             spark: self.power != Power::None,
-            cranked: self.cranking(),
+            cranked: self.crank.is_some_and(|c| c.side == side),
         }
     }
 
@@ -343,23 +364,30 @@ mod tests {
                     &ground,
                     SIM_DT_S,
                 );
-                self.inputs.switches.starter = StarterOrder::None;
+                self.inputs.switches.starter = Default::default();
             }
         }
 
         fn crank(&mut self) {
+            self.crank_side(0);
+        }
+
+        fn crank_side(&mut self, side: usize) {
             self.inputs.switches.battery = true;
             self.run(0.1);
-            self.inputs.switches.starter = StarterOrder::Start;
+            self.inputs.switches.starter[side] = StarterOrder::Start;
             let ready_s = self.spec.engine.start.crank_s + 1.0;
             self.run(ready_s);
         }
 
+        /// Starts every engine, one after the other.
         fn start(&mut self) {
-            self.crank();
-            self.inputs.switches.fuel = true;
-            self.inputs.switches.generator = true;
-            self.run(self.spec.engine.start.run_up_s + 8.0);
+            for side in 0..self.state.engines().len() {
+                self.crank_side(side);
+                self.inputs.switches.fuel[side] = true;
+                self.inputs.switches.generator = true;
+                self.run(self.spec.engine.start.run_up_s + 8.0);
+            }
         }
     }
 
@@ -373,12 +401,15 @@ mod tests {
             assert!(jet.state.engine.n2 < 1e-6 && jet.state.engine.thrust_n == 0.0);
             jet.crank();
             let s = &jet.spec.engine.start;
-            assert!(jet.state.engine.n2 > s.light_off_n2, "{id}");
-            assert!(!jet.state.engine.running, "{id} runs without fuel");
+            let turned = jet.state.engine_on(0);
+            assert!(turned.n2 > s.light_off_n2, "{id}");
+            assert!(!turned.running, "{id} runs without fuel");
+            assert!(jet.spec.engine.count == 1 || jet.state.engine_on(1).n2 == 0.0);
             assert!(s.crank_s + s.run_up_s < 50.0, "{id}");
             jet.start();
-            let e = &jet.state.engine;
-            assert!(e.running && e.n2 > 0.98 * jet.spec.engine.n2_idle, "{id}");
+            for e in jet.state.engines() {
+                assert!(e.running && e.n2 > 0.98 * jet.spec.engine.n2_idle, "{id}");
+            }
             assert_eq!(jet.state.systems.power, Power::Full, "{id}");
             assert_eq!(jet.state.systems.pressure, 1.0, "{id}");
             assert!(!jet.state.systems.cranking(), "{id} still cranks");
@@ -389,13 +420,13 @@ mod tests {
     fn fuel_too_early_hangs_the_start_until_it_is_cut_off() {
         for spec in test_jets() {
             let mut jet = Bench::parked(spec);
-            jet.inputs.switches.fuel = true;
+            jet.inputs.switches.fuel = [true; 2];
             jet.crank();
             jet.run(20.0);
-            let e = jet.state.engine;
+            let e = *jet.state.engine_on(0);
             assert!(e.hung && !e.running, "{}", jet.spec.id);
             assert!(e.n2 < jet.spec.engine.n2_idle * 0.6 && e.egt_c > 700.0);
-            jet.inputs.switches.fuel = false;
+            jet.inputs.switches.fuel = [false; 2];
             jet.run(1.0);
             assert!(!jet.state.engine.hung);
             jet.start();
@@ -407,8 +438,8 @@ mod tests {
     fn nothing_turns_without_a_battery_and_fuel_alone_does_nothing() {
         for spec in test_jets() {
             let mut jet = Bench::parked(spec);
-            jet.inputs.switches.fuel = true;
-            jet.inputs.switches.starter = StarterOrder::Start;
+            jet.inputs.switches.fuel = [true; 2];
+            jet.inputs.switches.starter[0] = StarterOrder::Start;
             jet.run(5.0);
             let e = jet.state.engine;
             assert!(!e.running && !e.hung && e.n2 == 0.0);
@@ -425,10 +456,10 @@ mod tests {
         let mut jet = Bench::parked(spec);
         jet.crank();
         assert!(jet.state.systems.cranking());
-        jet.inputs.switches.starter = StarterOrder::Stop;
+        jet.inputs.switches.starter[0] = StarterOrder::Stop;
         jet.run(0.1);
         assert!(!jet.state.systems.cranking());
-        jet.inputs.switches.starter = StarterOrder::Start;
+        jet.inputs.switches.starter[0] = StarterOrder::Start;
         jet.run(STARTER_LIMIT_S - 1.0);
         assert!(jet.state.systems.cranking());
         jet.run(2.0);
@@ -493,16 +524,18 @@ mod tests {
         for spec in test_jets() {
             let id = spec.id.clone();
             let mut jet = Bench::flying(spec);
-            jet.inputs.switches.fuel = false;
+            jet.inputs.switches.fuel = [false; 2];
             jet.run(20.0);
             assert!(!jet.state.engine.running && jet.state.engine.thrust_n == 0.0);
             assert!(jet.state.systems.emergency, "{id}");
             assert_eq!(jet.state.systems.control_power(), 1.0, "{id}");
-            jet.inputs.switches.starter = StarterOrder::Start;
-            jet.run(jet.spec.engine.start.crank_s + 1.0);
-            jet.inputs.switches.fuel = true;
-            jet.run(jet.spec.engine.start.run_up_s + 5.0);
-            assert!(jet.state.engine.running, "{id} did not light again");
+            for side in 0..jet.state.engines().len() {
+                jet.inputs.switches.starter[side] = StarterOrder::Start;
+                jet.run(jet.spec.engine.start.crank_s + 1.0);
+                jet.inputs.switches.fuel[side] = true;
+                jet.run(jet.spec.engine.start.run_up_s + 5.0);
+            }
+            assert!(jet.state.all_engines_run(), "{id} did not light again");
             assert!(!jet.state.systems.emergency && !jet.state.gear.crashed);
         }
     }
@@ -512,9 +545,9 @@ mod tests {
         let spec = test_jets().remove(0);
         let mut jet = Bench::flying(spec);
         jet.state.pos_ned_m.z = -12_000.0;
-        jet.inputs.switches.fuel = false;
+        jet.inputs.switches.fuel = [false; 2];
         jet.run(5.0);
-        jet.inputs.switches.starter = StarterOrder::Start;
+        jet.inputs.switches.starter[0] = StarterOrder::Start;
         jet.run(0.5);
         assert!(!jet.state.systems.cranking());
     }

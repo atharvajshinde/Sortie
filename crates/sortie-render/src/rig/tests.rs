@@ -565,6 +565,31 @@ fn bay_doors_open_downward_or_outward_and_only_for_their_own_bay() {
 }
 
 #[test]
+fn the_petals_of_a_twin_follow_their_own_engine() {
+    for (id, petals) in [("f15c", 15), ("fa18c", 12)] {
+        let (model, rig) = jet_of(id);
+        let rest = AircraftAnim::default();
+        let port_only = AircraftAnim {
+            nozzle_open: 0.5,
+            nozzle_apart: -0.5,
+            ..rest
+        };
+        let moved = |name: &str| {
+            let end = |a| tail_end(&points(&model, &rig, a, name));
+            (end(&port_only) - end(&rest)).length()
+        };
+        for k in 0..petals {
+            let (port, other) = (
+                moved(&format!("nozzle_petal_L_{k}")),
+                moved(&format!("nozzle_petal_R_{k}")),
+            );
+            assert!(port > 0.08, "{id}: petal {k} moves {port} m");
+            assert!(other < 1e-5, "{id}: petal {k} of the dead engine moves");
+        }
+    }
+}
+
+#[test]
 fn raptor_nozzles_turn_with_the_thrust() {
     let (model, rig) = jet_of("f22a");
     let rest = AircraftAnim::default();
@@ -577,7 +602,7 @@ fn raptor_nozzles_turn_with_the_thrust() {
         .iter()
         .enumerate()
         .filter(|(i, n)| {
-            matches!(rig.nodes[*i].motion, Motion::NozzleFlap(_)) && !n.primitives.is_empty()
+            matches!(rig.nodes[*i].motion, Motion::NozzleFlap(..)) && !n.primitives.is_empty()
         })
         .map(|(_, n)| n.name.as_str())
         .collect();

@@ -150,6 +150,12 @@ pub struct AircraftAnim {
     pub canopy_open: f32,
     pub nozzle_open: f32,
     pub afterburner_plume: f32,
+    /// How much farther than `nozzle_open` a twin's starboard nozzle is open,
+    /// and the port one less.
+    pub nozzle_apart: f32,
+    /// How much stronger than `afterburner_plume` its starboard flame is, and
+    /// the port one weaker.
+    pub plume_apart: f32,
     pub tailhook_deploy: f32,
     /// Turn of nozzles that swing, `+` tips the exhaust up.
     pub nozzle_vector_rad: f32,
@@ -188,6 +194,17 @@ pub struct AircraftAnim {
 }
 
 impl AircraftAnim {
+    /// How far the nozzle is open on this side: `1.0` port, `-1.0` starboard,
+    /// `0.0` in the middle.
+    pub(crate) fn nozzle_on(&self, side: f32) -> f32 {
+        (self.nozzle_open - side * self.nozzle_apart).clamp(0.0, 1.0)
+    }
+
+    /// Strength of the flame on this side.
+    pub(crate) fn plume_on(&self, side: f32) -> f32 {
+        (self.afterburner_plume - side * self.plume_apart).clamp(0.0, 1.0)
+    }
+
     /// Turn of a round nozzle about its pivot; `side` is `1.0` to port and
     /// `-1.0` to starboard.
     pub(crate) fn nozzle_turn(&self, side: f32) -> Quat {
@@ -338,6 +355,9 @@ pub struct AircraftGpu {
     afterburner_anchors: Vec<Vec3>,
     /// Half the width and height of square nozzles, metres.
     flat_nozzle_m: Option<Vec2>,
+    /// Radius of a nozzle's exit when it is narrow and when it is wide,
+    /// metres.
+    nozzle_exit_m: [f32; 2],
     /// Pivots of round nozzles that swing every way, port first.
     nozzle_pivots: Option<[Vec3; 2]>,
     /// Lamps read from the model's empties.
@@ -452,6 +472,14 @@ impl AircraftGpu {
         });
 
         let model = &bundle.lods[0];
+        let nozzle_exit_m = match (model.find_node("nozzle_exit_radii"), rig.is_some()) {
+            (Some(n), _) => {
+                let at = model.rest_world_matrix(n).w_axis;
+                [at.x, at.y]
+            }
+            (None, true) => MOVING_EXIT_M,
+            (None, false) => [FIXED_EXIT_M; 2],
+        };
         let pivot = |name: &str| {
             let n = model.find_node(name)?;
             Some(model.rest_world_matrix(n).w_axis.truncate())
@@ -471,6 +499,7 @@ impl AircraftGpu {
             stores: None,
             afterburner_anchors,
             flat_nozzle_m,
+            nozzle_exit_m,
             nozzle_pivots,
             lights: JetLights::from_model(&bundle.lods[0]),
             flex,
@@ -1503,7 +1532,6 @@ impl AircraftPass {
         time_s: f32,
         seen: &dyn Fn(Vec3) -> f32,
     ) -> Result<(), GlError> {
-        let hinged = aircraft.rig.is_some();
         let steps = match tier {
             QualityTier::Potato => 6,
             QualityTier::Medium => 14,
@@ -1511,8 +1539,8 @@ impl AircraftPass {
         };
         let mut started = false;
         for (i, inst) in of_model(instances, model) {
-            let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
-            if ab <= 0.02 {
+            let strongest = inst.anim.plume_on(1.0).max(inst.anim.plume_on(-1.0));
+            if strongest <= 0.02 {
                 continue;
             }
             let seen = seen(inst.position_rel_m);
@@ -1537,17 +1565,23 @@ impl AircraftPass {
                 gl.set_depth(DepthMode::TestOnly);
                 started = true;
             }
-            let (radius_m, length_m) = plume_size_m(hinged, inst.anim.nozzle_open, ab);
-            self.plume_prog.set_f32(&self.plume_u_intensity, ab * seen);
-            self.plume_prog
-                .set_f32(&self.plume_u_length, length_m / radius_m);
-            // A square nozzle flattens the flame and can tip it.
-            let scale_m = aircraft
-                .flat_nozzle_m
-                .map_or(Vec2::splat(radius_m), |half| half * FLAT_FLAME)
-                .extend(length_m);
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
             for &anchor in &aircraft.afterburner_anchors {
+                let side = side_of(anchor);
+                let ab = inst.anim.plume_on(side);
+                if ab <= 0.02 {
+                    continue;
+                }
+                let open = inst.anim.nozzle_on(side);
+                let (radius_m, length_m) = plume_size_m(aircraft.nozzle_exit_m, open, ab);
+                self.plume_prog.set_f32(&self.plume_u_intensity, ab * seen);
+                self.plume_prog
+                    .set_f32(&self.plume_u_length, length_m / radius_m);
+                // A square nozzle flattens the flame and can tip it.
+                let scale_m = aircraft
+                    .flat_nozzle_m
+                    .map_or(Vec2::splat(radius_m), |half| half * FLAT_FLAME)
+                    .extend(length_m);
                 let (tip, anchor) = aircraft.flame_at(&inst.anim, anchor);
                 let model = inst_mat * Mat4::from_scale_rotation_translation(scale_m, tip, anchor);
                 let eye = model.inverse().transform_point3(Vec3::ZERO);
@@ -1813,14 +1847,24 @@ const PLUME_BOUND: f32 = 1.5;
 /// Size of a flat flame against its nozzle: an ellipse that nearly fills it.
 const FLAT_FLAME: f32 = 1.12;
 
-/// Nozzle exit radius and visible flame length, metres.
-fn plume_size_m(hinged: bool, nozzle_open: f32, ab: f32) -> (f32, f32) {
-    // Hinged petals really move; the other models have a fixed exit.
-    let radius = if hinged {
-        0.32 + 0.14 * nozzle_open.clamp(0.0, 1.0)
+/// Exit radii of a model that does not give its own: the F-16C's, whose petals
+/// move, and those of models without a rig.
+const MOVING_EXIT_M: [f32; 2] = [0.32, 0.46];
+const FIXED_EXIT_M: f32 = 0.44;
+
+/// Which side of the jet a nozzle is on: `1.0` port, `-1.0` starboard and
+/// `0.0` the middle.
+fn side_of(anchor: Vec3) -> f32 {
+    if anchor.x.abs() < 0.1 {
+        0.0
     } else {
-        0.44
-    };
+        anchor.x.signum()
+    }
+}
+
+/// Nozzle exit radius and visible flame length, metres.
+fn plume_size_m([narrow, wide]: [f32; 2], nozzle_open: f32, ab: f32) -> (f32, f32) {
+    let radius = narrow + (wide - narrow) * nozzle_open.clamp(0.0, 1.0);
     (radius, 1.8 + 6.2 * ab.clamp(0.0, 1.0))
 }
 
@@ -1913,8 +1957,10 @@ mod tests {
 
     #[test]
     fn plume_grows_with_reheat_and_follows_the_petals() {
-        assert!(plume_size_m(true, 1.0, 1.0).1 > 2.0 * plume_size_m(true, 1.0, 0.2).1);
-        assert!(plume_size_m(true, 1.0, 1.0).0 > plume_size_m(true, 0.2, 1.0).0);
+        assert!(
+            plume_size_m(MOVING_EXIT_M, 1.0, 1.0).1 > 2.0 * plume_size_m(MOVING_EXIT_M, 1.0, 0.2).1
+        );
+        assert!(plume_size_m(MOVING_EXIT_M, 1.0, 1.0).0 > plume_size_m(MOVING_EXIT_M, 0.2, 1.0).0);
     }
 
     #[test]

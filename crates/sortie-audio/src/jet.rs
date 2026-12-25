@@ -24,6 +24,16 @@ const CONTROL_SAMPLES: u32 = 32;
 const BUZZ_ORDERS: usize = 12;
 const FIRST_BUZZ_ORDER: usize = 4;
 
+/// What one engine does.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EngineSound {
+    pub running: bool,
+    /// Core speed fraction, 0..=1.
+    pub n2: f32,
+    /// Afterburner level, 0..=1.
+    pub afterburner: f32,
+}
+
 /// Engine and flight values that shape the sound.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JetControls {
@@ -34,6 +44,8 @@ pub struct JetControls {
     pub n2: f32,
     /// Afterburner level, 0..=1.
     pub afterburner: f32,
+    /// The right engine of a twin; the values above are then the left one's.
+    pub right: Option<EngineSound>,
     pub cas_mps: f32,
     /// How much the air tears at the jet, 0..=1: near Mach 1, in hard
     /// turns and at the stall.
@@ -46,6 +58,18 @@ pub struct JetControls {
     pub faded: f32,
     /// Change of pitch as the jet comes or goes: 0 none, 0.5 half as high again.
     pub shift: f32,
+}
+
+impl JetControls {
+    /// Every engine, the left one first.
+    fn engines(&self) -> [Option<EngineSound>; 2] {
+        let first = EngineSound {
+            running: self.running,
+            n2: self.n2,
+            afterburner: self.afterburner,
+        };
+        [Some(first), self.right]
+    }
 }
 
 /// Two-pole state-variable filter, stable while its frequency moves.
@@ -87,14 +111,25 @@ struct Ear {
     wheels: Filter,
 }
 
-/// Values recomputed every [`CONTROL_SAMPLES`].
+/// One engine as it is heard now.
 #[derive(Debug, Clone, Copy, Default)]
-struct Levels {
+struct Spool {
+    n2: f32,
+    afterburner: f32,
+    burn: f32,
+    lit: bool,
+    fan_phase: f32,
+    core_phase: f32,
     fan_step: f32,
     core_step: f32,
     fan: f32,
     core_whine: f32,
     buzz: f32,
+}
+
+/// Values recomputed every [`CONTROL_SAMPLES`].
+#[derive(Debug, Clone, Copy, Default)]
+struct Levels {
     roar: f32,
     core_noise: f32,
     combustion: f32,
@@ -108,7 +143,33 @@ struct Levels {
     gusty: f32,
 }
 
-/// One continuously running engine voice.
+impl Spool {
+    fn tones(&mut self) -> f32 {
+        self.fan_phase = (self.fan_phase + self.fan_step).fract();
+        self.core_phase = (self.core_phase + self.core_step).fract();
+        let shaft = TAU * self.fan_phase;
+        let mut out = 0.0;
+        if self.fan > 0.0 && self.fan_step * FAN_BLADES * 2.0 < 0.5 {
+            let blade = shaft * FAN_BLADES;
+            out += self.fan * (blade.sin() + 0.35 * (2.0 * blade).sin());
+        }
+        if self.core_whine > 0.0 && self.core_step < 0.5 {
+            out += self.core_whine * (TAU * self.core_phase).sin();
+        }
+        if self.buzz > 1e-4 {
+            let mut buzz = 0.0;
+            for i in 0..BUZZ_ORDERS {
+                // Uneven levels: real blades differ slightly from one another.
+                let level = 0.35 + 0.65 * (i as f32 * 2.4).sin().abs();
+                buzz += level * (shaft * (i + FIRST_BUZZ_ORDER) as f32 + i as f32).sin();
+            }
+            out += self.buzz * buzz / BUZZ_ORDERS as f32;
+        }
+        out
+    }
+}
+
+/// The engines of one jet, sounding without a break.
 #[derive(Debug, Clone)]
 pub struct JetVoice {
     rate: f32,
@@ -116,19 +177,16 @@ pub struct JetVoice {
     target: JetControls,
     now: JetControls,
     master: f32,
-    burn: f32,
+    spools: [Spool; 2],
     cockpit: f32,
     ears: [Ear; 2],
     levels: Levels,
     until_control: u32,
-    fan_phase: f32,
-    core_phase: f32,
     drift: f32,
     swell: f32,
     rough: Filter,
     shock: f32,
     shock_decay: f32,
-    lit: bool,
     thump: f32,
     thump_phase: f32,
 }
@@ -144,19 +202,16 @@ impl JetVoice {
             target: JetControls::default(),
             now: JetControls::default(),
             master: 0.0,
-            burn: 0.0,
+            spools: [Spool::default(); 2],
             cockpit: 0.0,
             ears: [Ear::default(); 2],
             levels: Levels::default(),
             until_control: 0,
-            fan_phase: 0.0,
-            core_phase: 0.0,
             drift: 0.0,
             swell: 0.0,
             rough,
             shock: 0.0,
             shock_decay: (-1.0 / (0.0011 * rate)).exp(),
-            lit: false,
             thump: 0.0,
             thump_phase: 0.0,
         }
@@ -166,9 +221,14 @@ impl JetVoice {
         // A voice that was silent starts at the current engine state.
         if self.master < 1e-4 {
             self.now = controls;
-            self.burn = f32::from(u8::from(controls.running));
+            for (s, e) in self.spools.iter_mut().zip(controls.engines()) {
+                let e = e.unwrap_or_default();
+                s.n2 = e.n2;
+                s.afterburner = e.afterburner;
+                s.burn = f32::from(u8::from(e.running));
+                s.lit = e.afterburner > 0.04;
+            }
             self.cockpit = f32::from(u8::from(controls.in_cockpit));
-            self.lit = controls.afterburner > 0.04;
         }
         self.target = controls;
     }
@@ -180,75 +240,107 @@ impl JetVoice {
     fn update_controls(&mut self) {
         let dt = CONTROL_SAMPLES as f32 / self.rate;
         let a = 1.0 - (-dt / 0.03).exp();
-        self.now.n2 += (self.target.n2.clamp(0.0, 1.05) - self.now.n2) * a;
-        self.now.afterburner +=
-            (self.target.afterburner.clamp(0.0, 1.0) - self.now.afterburner) * a;
         self.now.cas_mps += (self.target.cas_mps.max(0.0) - self.now.cas_mps) * a;
         self.now.rush += (self.target.rush.clamp(0.0, 1.0) - self.now.rush) * a * 0.3;
         self.now.wheels += (self.target.wheels.clamp(0.0, 1.0) - self.now.wheels) * a;
         self.now.faded += (self.target.faded.clamp(0.0, 1.0) - self.now.faded) * a;
         self.now.shift += (self.target.shift.clamp(-0.6, 1.5) - self.now.shift) * a;
-        self.burn += (f32::from(u8::from(self.target.running)) - self.burn) * a * 0.2;
         self.cockpit += (f32::from(u8::from(self.target.in_cockpit)) - self.cockpit) * a;
         self.drift += (self.noise() - self.drift) * (dt * 6.0);
         self.swell += (self.noise() - self.swell) * (dt * 25.0);
 
-        let n2 = self.now.n2;
-        let ab = self.now.afterburner;
-        if ab > 0.04 && !self.lit {
-            self.lit = true;
-            self.thump = 1.6;
-            self.thump_phase = 0.0;
-        } else if ab < 0.01 {
-            self.lit = false;
-        }
-
-        let power = ((n2 - N2_IDLE) / (1.0 - N2_IDLE)).clamp(0.0, 1.0);
-        let thrust = power.powf(2.6);
-        // Below idle (after a flameout) the tones follow the rotor down.
-        let windmill = (n2 / N2_IDLE).clamp(0.0, 1.0);
-        let fan_speed = if n2 >= N2_IDLE {
-            0.36 + 0.64 * power
-        } else {
-            0.36 * windmill
-        };
-        // An engine that has just lit is far from the roar of idle.
-        let lighting = windmill.powi(2);
         let wobble = 1.0 + 0.02 * self.drift;
         let q = (self.now.cas_mps / 300.0).powi(2).min(1.6);
         let pitch = 1.0 + self.now.shift;
+
+        let engines = self.target.engines();
+        // The noises of two engines add up as powers. The gains are those of
+        // the whole jet, so each engine of a pair has half of the power.
+        let share = 1.0 / engines.iter().flatten().count() as f32;
+        let mut sum = Levels::default();
+        let (mut power_mean, mut thrust_mean, mut ab_mean, mut fastest) = (0.0, 0.0, 0.0, 0.0_f32);
+        let mut lights = false;
+        for (s, e) in self.spools.iter_mut().zip(engines) {
+            let Some(e) = e else {
+                *s = Spool::default();
+                continue;
+            };
+            s.n2 += (e.n2.clamp(0.0, 1.05) - s.n2) * a;
+            s.afterburner += (e.afterburner.clamp(0.0, 1.0) - s.afterburner) * a;
+            s.burn += (f32::from(u8::from(e.running)) - s.burn) * a * 0.2;
+            let (n2, ab) = (s.n2, s.afterburner);
+            if ab > 0.04 && !s.lit {
+                s.lit = true;
+                lights = true;
+            } else if ab < 0.01 {
+                s.lit = false;
+            }
+            let power = ((n2 - N2_IDLE) / (1.0 - N2_IDLE)).clamp(0.0, 1.0);
+            let thrust = power.powf(2.6);
+            // Below idle (after a flameout) the tones follow the rotor down.
+            let windmill = (n2 / N2_IDLE).clamp(0.0, 1.0);
+            let fan_speed = if n2 >= N2_IDLE {
+                0.36 + 0.64 * power
+            } else {
+                0.36 * windmill
+            };
+            // An engine that has just lit is far from the roar of idle.
+            let lighting = windmill.powi(2);
+            s.fan_step = FAN_MAX_HZ * fan_speed * wobble * pitch / self.rate;
+            s.core_step = CORE_MAX_HZ * CORE_BLADES * n2 * wobble * pitch / self.rate;
+            s.fan = share * (0.016 + 0.029 * power) * windmill.powi(2) * (1.0 - 0.45 * thrust);
+            s.core_whine = share * 0.022 * windmill.powi(2);
+            s.buzz = share * 0.10 * ((power - 0.55) / 0.45).clamp(0.0, 1.0);
+            let add = |sum: &mut f32, level: f32| *sum += share * level * level;
+            add(
+                &mut sum.roar,
+                s.burn * lighting * (0.16 + 0.95 * thrust + 0.80 * ab),
+            );
+            add(
+                &mut sum.core_noise,
+                s.burn * lighting * (0.11 + 0.15 * power),
+            );
+            add(&mut sum.combustion, s.burn * 2.3 * ab);
+            add(
+                &mut sum.crackle,
+                s.burn * (0.10 * thrust.powi(3) + 0.95 * ab),
+            );
+            power_mean += share * power;
+            thrust_mean += share * thrust;
+            ab_mean += share * ab;
+            fastest = fastest.max(windmill);
+        }
+        self.now.afterburner = ab_mean;
+        if lights {
+            self.thump = 1.6;
+            self.thump_phase = 0.0;
+        }
         // Slow wheels are heard over an idling engine too; at the speed of a
         // take-off this part is gone.
         let taxiing = {
             let w = self.now.wheels;
             0.36 * (1.0 - (-8.0 * w).exp()) * (1.0 - w).powi(2)
         };
-        let fan_hz = FAN_MAX_HZ * fan_speed * wobble * pitch;
         self.levels = Levels {
-            fan_step: fan_hz / self.rate,
-            core_step: CORE_MAX_HZ * CORE_BLADES * n2 * wobble * pitch / self.rate,
-            fan: (0.016 + 0.029 * power) * windmill.powi(2) * (1.0 - 0.45 * thrust),
-            core_whine: 0.022 * windmill.powi(2),
-            buzz: 0.10 * ((power - 0.55) / 0.45).clamp(0.0, 1.0),
-            roar: self.burn * lighting * (0.16 + 0.95 * thrust + 0.80 * ab),
-            core_noise: self.burn * lighting * (0.11 + 0.15 * power),
-            combustion: self.burn * 2.3 * ab,
-            crackle: self.burn * (0.10 * thrust.powi(3) + 0.95 * ab),
-            crackle_chance: (25.0 + 110.0 * ab) / self.rate,
+            roar: sum.roar.sqrt(),
+            core_noise: sum.core_noise.sqrt(),
+            combustion: sum.combustion.sqrt(),
+            crackle: sum.crackle.sqrt(),
+            crackle_chance: (25.0 + 110.0 * ab_mean) / self.rate,
             airflow: q * (1.0 + 0.9 * self.now.rush),
             wheels: 0.9 * self.now.wheels + taxiing,
-            vent: 0.055 * windmill.max(q.min(1.0)),
+            vent: 0.055 * fastest.max(q.min(1.0)),
             gusty: 0.8 + 4.5 * self.now.rush,
         };
 
         // Jet mixing noise peaks near 0.2 x exhaust speed / nozzle diameter.
-        let peak_hz = (85.0 + 150.0 * thrust - 70.0 * ab) * pitch;
+        let peak_hz = (85.0 + 150.0 * thrust_mean - 70.0 * ab_mean) * pitch;
         for ear in &mut self.ears {
             ear.roar.tune(peak_hz, 0.45, self.rate);
             ear.roar_high.tune(peak_hz * 5.0, 0.4, self.rate);
             ear.roar_top.tune(2600.0, 0.6, self.rate);
             ear.combustion.tune(62.0, 0.6, self.rate);
-            ear.core.tune(420.0 + 900.0 * power, 0.6, self.rate);
+            ear.core.tune(420.0 + 900.0 * power_mean, 0.6, self.rate);
             ear.cabin.tune(150.0, 0.6, self.rate);
             ear.airflow.tune(260.0 + 520.0 * q, 0.45, self.rate);
             ear.vent.tune(1900.0, 0.5, self.rate);
@@ -262,30 +354,10 @@ impl JetVoice {
         }
     }
 
-    /// Fan, core and buzz-saw tones.
+    /// Fan, core and buzz-saw tones. Two engines at slightly different speeds
+    /// beat against each other, as those of real twins do.
     fn tones(&mut self) -> f32 {
-        let l = self.levels;
-        self.fan_phase = (self.fan_phase + l.fan_step).fract();
-        self.core_phase = (self.core_phase + l.core_step).fract();
-        let shaft = TAU * self.fan_phase;
-        let mut out = 0.0;
-        if l.fan_step * FAN_BLADES * 2.0 < 0.5 {
-            let blade = shaft * FAN_BLADES;
-            out += l.fan * (blade.sin() + 0.35 * (2.0 * blade).sin());
-        }
-        if l.core_step < 0.5 {
-            out += l.core_whine * (TAU * self.core_phase).sin();
-        }
-        if l.buzz > 1e-4 {
-            let mut buzz = 0.0;
-            for i in 0..BUZZ_ORDERS {
-                // Uneven levels: real blades differ slightly from one another.
-                let level = 0.35 + 0.65 * (i as f32 * 2.4).sin().abs();
-                buzz += level * (shaft * (i + FIRST_BUZZ_ORDER) as f32 + i as f32).sin();
-            }
-            out += l.buzz * buzz / BUZZ_ORDERS as f32;
-        }
-        out
+        self.spools.iter_mut().map(Spool::tones).sum()
     }
 
     /// Next stereo sample pair.
@@ -390,6 +462,24 @@ mod tests {
             idle > 0.005 && mil > 2.0 * idle && ab > 1.2 * mil,
             "{idle} {mil} {ab}"
         );
+    }
+
+    #[test]
+    fn a_pair_that_runs_alike_is_as_loud_as_it_was_and_one_alone_is_softer() {
+        let level = |c| moment(&render(c, 3.0), 2).sqrt();
+        let second = |running, n2, afterburner| JetControls {
+            right: Some(EngineSound {
+                running,
+                n2,
+                afterburner,
+            }),
+            ..flying(1.0, 1.0)
+        };
+        let whole = level(flying(1.0, 1.0));
+        let pair = level(second(true, 1.0, 1.0));
+        let one = level(second(false, 0.1, 0.0));
+        assert!((pair / whole - 1.0).abs() < 0.05, "{pair} {whole}");
+        assert!(one < 0.85 * pair && one > 0.5 * pair, "{one} {pair}");
     }
 
     #[test]

@@ -42,7 +42,7 @@ use crate::menu::{self, BindTarget, Command, DANCE_TRACK, FlightInfo, Menu, Menu
 use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
-use crate::session::{CrashDemo, DueTask, FlightSession, page_opacity, sky_palette};
+use crate::session::{CrashDemo, DueTask, EngineDemo, FlightSession, page_opacity, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
 use crate::start_place::StartPlace;
@@ -853,6 +853,13 @@ impl Game {
     pub fn setup_crash_demo(&mut self, demo: CrashDemo) {
         if let (Some(f), Some((_, t))) = (&mut self.flight, &self.terrain) {
             f.session.setup_crash_demo(demo, t);
+        }
+    }
+
+    /// Shows the engines of a twin one by one, with numbers.
+    pub fn setup_engine_demo(&mut self, demo: EngineDemo) {
+        if let Some(f) = &mut self.flight {
+            f.session.setup_engine_demo(demo);
         }
     }
 
@@ -2007,12 +2014,7 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
         lines.push(format!("{k}: automatic start."));
     }
     UiBanner {
-        header: format!(
-            "{}/{}  {}",
-            due.task.number(),
-            Task::STEPS.len(),
-            due.task.title()
-        ),
+        header: format!("{}/{}  {}", due.number.0, due.number.1, due.task.title()),
         lines,
         accent: due.task == Task::Flat,
     }

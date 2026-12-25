@@ -11,8 +11,8 @@ use sortie_sim::systems::{StarterOrder, Switches};
 pub struct Places {
     /// Battery, engine, brakes and lights.
     pub switches: Switches,
-    /// The starter is turning the engine.
-    pub cranking: bool,
+    /// The engine that the starter is turning, by its side.
+    pub cranking: Option<usize>,
     pub gear_down: bool,
     pub hook_down: bool,
     pub canopy_open: bool,
@@ -35,7 +35,7 @@ impl Places {
     pub fn parked() -> Self {
         Self {
             switches: Switches::parked(),
-            cranking: false,
+            cranking: None,
             gear_down: true,
             hook_down: false,
             canopy_open: true,
@@ -66,8 +66,9 @@ impl Places {
 pub enum Role {
     Battery,
     Generator,
-    Starter,
-    Fuel,
+    /// Of the left or only engine (0) or the right one (1).
+    Starter(usize),
+    Fuel(usize),
     ParkingBrake,
     Gear,
     Hook,
@@ -106,8 +107,7 @@ impl Role {
         matches!(self, Self::MasterArm | Self::Weapon | Self::Flare)
     }
 
-    /// The role that a control's id asks for. Twins start both engines
-    /// together, so the second engine's switches do what the first's do.
+    /// The role that a control's id asks for.
     pub fn of(control: &Control) -> Self {
         if control.kind == ControlKind::Guard {
             return Self::Cover;
@@ -118,8 +118,10 @@ impl Role {
         match control.id.as_str() {
             "battery" => Self::Battery,
             "generator" => Self::Generator,
-            "starter" | "starter_2" => Self::Starter,
-            "fuel_cutoff" | "fuel_cutoff_2" => Self::Fuel,
+            "starter" => Self::Starter(0),
+            "starter_2" => Self::Starter(1),
+            "fuel_cutoff" => Self::Fuel(0),
+            "fuel_cutoff_2" => Self::Fuel(1),
             "parking_brake" => Self::ParkingBrake,
             "gear_handle" => Self::Gear,
             "hook" => Self::Hook,
@@ -147,7 +149,7 @@ impl Role {
     pub fn is_system(self) -> bool {
         matches!(
             self,
-            Self::Battery | Self::Generator | Self::Starter | Self::Fuel | Self::ParkingBrake
+            Self::Battery | Self::Generator | Self::Starter(_) | Self::Fuel(_) | Self::ParkingBrake
         )
     }
 
@@ -158,8 +160,8 @@ impl Role {
             Self::Battery => s.battery,
             Self::Generator => s.generator,
             // It is held in place until the engine runs by itself.
-            Self::Starter => p.cranking,
-            Self::Fuel => s.fuel,
+            Self::Starter(side) => p.cranking == Some(side),
+            Self::Fuel(side) => s.fuel[side],
             Self::ParkingBrake => s.parking_brake,
             Self::Gear => p.gear_down,
             Self::Hook => p.hook_down,
@@ -177,9 +179,9 @@ impl Role {
         match self {
             Self::Battery => s.battery = on,
             Self::Generator => s.generator = on,
-            Self::Starter if on => s.starter = StarterOrder::Start,
-            Self::Starter => s.starter = StarterOrder::Stop,
-            Self::Fuel => s.fuel = on,
+            Self::Starter(side) if on => s.starter[side] = StarterOrder::Start,
+            Self::Starter(side) => s.starter[side] = StarterOrder::Stop,
+            Self::Fuel(side) => s.fuel[side] = on,
             Self::ParkingBrake => s.parking_brake = on,
             Self::Gear => p.gear_down = on,
             Self::Hook => p.hook_down = on,

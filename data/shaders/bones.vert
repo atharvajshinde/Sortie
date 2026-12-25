@@ -3,7 +3,7 @@
 #define BONES 1
 
 in float a_bone;
-uniform vec4 u_bones[168]; // 56 parts, three rows each
+uniform vec4 u_bones[216]; // 72 parts, three rows each
 // Bending under load, as crates/sortie-render/src/flex.rs lays it out:
 // [0] wing root x, 1 / wing length, twist axis z, front of the tail
 // [1] tailplane root x, 1 / length, fin root y, 1 / height

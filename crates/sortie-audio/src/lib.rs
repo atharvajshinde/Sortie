@@ -30,6 +30,7 @@ pub mod synth;
 
 pub use engine::{AudioEngine, AudioFrameInput, AudioLevels, FighterMixer, SeekerAudioMode};
 pub use frame_voice::FrameControls;
+pub use jet::EngineSound;
 pub use pilot_voice::PilotControls;
 pub use player::{MusicPlayer, MusicSettings, PlayState, RepeatMode};
 pub use sortie_core::ramp::SwitchKind;

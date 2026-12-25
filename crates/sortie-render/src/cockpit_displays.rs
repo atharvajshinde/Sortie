@@ -220,18 +220,12 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
         format!("{:.0} PCT", s.charge * 100.0),
     );
     let low = |share: f32| if share < 0.5 { AMBER } else { GREEN };
-    let start = match (s.hung, s.starter, a.engine.running) {
-        (true, ..) => ("HUNG", RED),
-        (_, true, _) => ("START", AMBER),
-        (.., true) => ("RUN", GREEN),
-        _ => ("OFF", AMBER),
-    };
     let rows = [
         ("POWER", source.0, source.1),
         ("BATTERY", on(s.battery).0, on(s.battery).1),
         ("CHARGE", charge.as_str(), low(s.charge)),
         ("HYDRAULIC", pressure.as_str(), low(s.pressure)),
-        ("ENGINE", start.0, start.1),
+        ("ENGINE", "", GREEN),
         if s.parking_brake {
             ("PARK BRAKE", "SET", AMBER)
         } else {
@@ -251,6 +245,25 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
         let y = 48.0 + 23.0 * i as f32;
         c.text(26.0, y, 11.0, GREEN, name);
         c.text(150.0, y, 11.0, col, value);
+        if name != "ENGINE" {
+            continue;
+        }
+        for (side, e) in a.engines().enumerate() {
+            let (value, col) = match (e.hung, e.starting, e.running) {
+                (true, ..) => ("HUNG", RED),
+                (_, true, _) => ("START", AMBER),
+                (.., true) => ("RUN", GREEN),
+                _ => ("OFF", AMBER),
+            };
+            // A twin has them side by side.
+            if a.right_engine.is_some() {
+                let x = 122.0 + 64.0 * side as f32;
+                c.text(x, y, 11.0, GREEN, ["L", "R"][side.min(1)]);
+                c.text(x + 13.0, y, 11.0, col, value);
+            } else {
+                c.text(150.0, y, 11.0, col, value);
+            }
+        }
     }
 }
 
@@ -494,43 +507,40 @@ fn stores_page(c: &mut Canvas, a: &AvionicsState) {
 
 /// Engine and aircraft state, shown while no weapon is selected.
 fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
-    let e = &a.engine;
     button_labels(c, ["ENG", "", "FUEL", "", "FLCS"], DisplayPage::Engine);
-    let bar = |c: &mut Canvas, i: usize, name: &str, frac: f32, text: String, col: Rgb| {
-        let x = 30.0 + 52.0 * i as f32;
-        c.text_mid(x + 8.0, 38.0, 9.0, GREEN, name);
-        c.rect(x, 48.0, 16.0, 78.0, DIM);
-        let f = 76.0 * frac.clamp(0.0, 1.0);
-        c.fill(x + 1.0, 125.0 - f, 14.0, f, col);
-        c.text_mid(x + 8.0, 144.0, 10.0, col, &text);
-    };
-    let rpm = e.rpm_frac * 100.0;
-    bar(c, 0, "RPM", rpm / 110.0, format!("{rpm:.0}"), GREEN);
-    let hot = if e.egt_c > 1000.0 { RED } else { GREEN };
-    bar(
-        c,
-        1,
-        "FTIT",
-        (e.egt_c - 200.0) / 1000.0,
-        format!("{:.0}", e.egt_c),
-        hot,
-    );
-    let noz = e.nozzle_open * 100.0;
-    bar(c, 2, "NOZ", e.nozzle_open, format!("{noz:.0}"), GREEN);
-    let ab = if h.afterburner > 0.05 { AMBER } else { DIM };
-    bar(
-        c,
-        3,
-        "AB",
-        h.afterburner,
-        format!("{:.0}", h.afterburner * 100.0),
-        ab,
-    );
+    let twin = a.right_engine.is_some();
+    for (i, name) in ["RPM", "FTIT", "NOZ", "AB"].into_iter().enumerate() {
+        c.text_mid(38.0 + 52.0 * i as f32, 38.0, 9.0, GREEN, name);
+    }
+    for (side, e) in a.engines().enumerate() {
+        // The left engine's bars stand left of the right one's.
+        let (dx, wide, size) = match (twin, side) {
+            (false, _) => (0.0, 16.0, 10.0),
+            (true, 0) => (-5.0, 11.0, 8.0),
+            (true, _) => (10.0, 11.0, 8.0),
+        };
+        let bar = |c: &mut Canvas, i: usize, frac: f32, value: f32, col: Rgb| {
+            let x = 30.0 + 52.0 * i as f32 + dx;
+            c.rect(x, 48.0, wide, 78.0, DIM);
+            let f = 76.0 * frac.clamp(0.0, 1.0);
+            c.fill(x + 1.0, 125.0 - f, wide - 2.0, f, col);
+            // Two numbers of up to four digits need two lines.
+            let y = 144.0 + if twin { 11.0 * side as f32 - 4.0 } else { 0.0 };
+            c.text_mid(38.0 + 52.0 * i as f32, y, size, col, &format!("{value:.0}"));
+        };
+        let rpm = e.rpm_frac * 100.0;
+        bar(c, 0, rpm / 110.0, rpm, GREEN);
+        let hot = if e.egt_c > 1000.0 { RED } else { GREEN };
+        bar(c, 1, (e.egt_c - 200.0) / 1000.0, e.egt_c, hot);
+        bar(c, 2, e.nozzle_open, e.nozzle_open * 100.0, GREEN);
+        let ab = if e.afterburner > 0.05 { AMBER } else { DIM };
+        bar(c, 3, e.afterburner, e.afterburner * 100.0, ab);
+    }
 
     let lb = h.fuel_kg * LB_PER_KG;
     let low = if a.lamps.fuel_low { AMBER } else { GREEN };
     c.text(20.0, 172.0, 11.0, low, &format!("FUEL {lb:5.0} LB"));
-    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
+    let pph = flow_pph(a);
     c.text(20.0, 192.0, 11.0, GREEN, &format!("FLOW {pph:5.0} PPH"));
     let g_col = if h.nz_g > 7.5 { RED } else { GREEN };
     c.text(178.0, 172.0, 11.0, g_col, &format!("G {:+.1}", h.nz_g));
@@ -553,11 +563,18 @@ fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
         ("FLCS DIRECT", AMBER)
     };
     c.text(118.0, 218.0, 11.0, law.1, law.0);
-    if !e.running {
+    if a.engines().any(|e| !e.running) {
+        let text = a.engine_label("ENG OFF", |e| !e.running);
         c.fill(70.0, 76.0, 116.0, 24.0, SCREEN);
         c.rect(70.0, 76.0, 116.0, 24.0, AMBER);
-        c.text_mid(128.0, 88.0, 12.0, AMBER, "ENG OFF");
+        c.text_mid(128.0, 88.0, 12.0, AMBER, &text);
     }
+}
+
+/// Fuel flow of all engines, pounds an hour.
+fn flow_pph(a: &AvionicsState) -> f32 {
+    let kg_s: f32 = a.engines().map(|e| e.fuel_flow_kg_s).sum();
+    kg_s * LB_PER_KG * 3600.0
 }
 
 /// Radar warning receiver: stronger emitters sit nearer the centre.
@@ -745,17 +762,19 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         }
     };
     let l = &a.lamps;
-    let e = &a.engine;
     let d = derive(h, a);
     let down = h.gear_deploy > 0.99;
     let threat = a.threats.iter().flatten().next().is_some();
     lamp(c, 0, l.master_caution, AMBER, "MASTER\nCAUTION");
-    lamp(c, 1, l.engine_fire, RED, "ENG\nFIRE");
-    lamp(c, 2, l.engine_fail, RED, "ENGINE");
+    let burns = a.engine_label("ENG\nFIRE", |e| e.on_fire);
+    let failed = a.engine_label("ENGINE", |e| e.failed);
+    let fault = a.engine_label("ENGINE\nFAULT", |e| e.failed);
+    lamp(c, 1, l.engine_fire, RED, &burns);
+    lamp(c, 2, l.engine_fail, RED, &failed);
     lamp(
         c,
         3,
-        !e.running || a.systems.pressure < 0.5,
+        a.engines().any(|e| !e.running) || a.systems.pressure < 0.5,
         RED,
         "HYD/OIL\nPRESS",
     );
@@ -770,14 +789,14 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     }
     let caution = [
         ("FLCS\nFAULT", l.flcs_fault),
-        ("ENGINE\nFAULT", l.engine_fail),
+        (fault.as_str(), l.engine_fail),
         ("AVIONICS\nFAULT", false),
         ("SEAT NOT\nARMED", false),
         (
             "ELEC\nSYS",
             a.power != PanelPower::Full || a.systems.emergency,
         ),
-        ("SEC", a.systems.hung),
+        ("SEC", a.engines().any(|e| e.hung)),
         ("EQUIP\nHOT", false),
         ("NWS\nFAIL", false),
         ("PROBE\nHEAT", false),
@@ -840,7 +859,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         &format!("{:05.0}", (h.altitude_m * FT_PER_M).max(0.0)),
     );
     digits(50, 1, &format!("{:4.2}", h.mach));
-    let pph = e.fuel_flow_kg_s * LB_PER_KG * 3600.0;
+    let pph = flow_pph(a);
     digits(51, 1, &format!("{:05.0}", (pph / 100.0).round() * 100.0));
     digits(52, 1, &format!("{:04.0}", h.fuel_kg * LB_PER_KG));
     digits(53, 1, &format!("{:02}", a.stores.chaff));
@@ -1154,6 +1173,26 @@ pub(crate) mod tests {
         assert!(derive(&h, &a).landing_config);
         h.cas_kt = 260.0;
         assert!(!derive(&h, &a).landing_config);
+    }
+
+    #[test]
+    fn a_twin_says_which_engine_is_out() {
+        let label = |left, right: Option<bool>| {
+            let engine = |failed| crate::avionics::EngineReadout {
+                failed,
+                ..Default::default()
+            };
+            let a = AvionicsState {
+                engine: engine(left),
+                right_engine: right.map(engine),
+                ..AvionicsState::default()
+            };
+            a.engine_label("ENGINE", |e| e.failed)
+        };
+        assert_eq!(label(true, None), "ENGINE");
+        assert_eq!(label(true, Some(false)), "L ENGINE");
+        assert_eq!(label(false, Some(true)), "R ENGINE");
+        assert_eq!(label(true, Some(true)), "ENGINE");
     }
 
     #[test]

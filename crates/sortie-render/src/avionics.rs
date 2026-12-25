@@ -20,8 +20,18 @@ pub struct EngineReadout {
     pub nozzle_open: f32,
     /// Fuel flow in kg/s.
     pub fuel_flow_kg_s: f32,
+    /// Afterburner, `0.0..=1.0`.
+    pub afterburner: f32,
     /// True while the engine is running.
     pub running: bool,
+    /// It stands still or is badly hurt.
+    pub failed: bool,
+    /// It burns where it should not.
+    pub on_fire: bool,
+    /// The starter turns it.
+    pub starting: bool,
+    /// Its start hangs.
+    pub hung: bool,
 }
 
 /// One aircraft seen by the player's radar.
@@ -176,10 +186,6 @@ pub struct SystemsReadout {
     pub emergency: bool,
     /// Hydraulic pressure, `0.0..=1.0` of normal.
     pub pressure: f32,
-    /// The starter turns the engine.
-    pub starter: bool,
-    /// The start hangs.
-    pub hung: bool,
     /// Parking brake set.
     pub parking_brake: bool,
     /// Canopy opening, `0.0..=1.0`.
@@ -191,8 +197,10 @@ pub struct SystemsReadout {
 /// Everything the cockpit shows beyond [`crate::hud::HudState`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AvionicsState {
-    /// Engine gauges.
+    /// Gauges of the only engine, or of a twin's left one.
     pub engine: EngineReadout,
+    /// Gauges of the right engine of a twin.
+    pub right_engine: Option<EngineReadout>,
     /// Radar contacts; empty slots are `None`.
     pub contacts: [Option<RadarContact>; MAX_CONTACTS],
     /// RWR threats; empty slots are `None`.
@@ -226,5 +234,25 @@ impl AvionicsState {
     /// The HUD has power and is ready.
     pub fn hud_on(&self) -> bool {
         self.power == PanelPower::Full && self.booting.is_none_or(|b| b >= HUD_ON)
+    }
+}
+
+impl AvionicsState {
+    /// Every engine of the jet, the left one first.
+    pub fn engines(&self) -> impl Iterator<Item = &EngineReadout> + Clone {
+        std::iter::once(&self.engine).chain(&self.right_engine)
+    }
+
+    /// `text` after an `L` or an `R` if only one of a twin's engines is meant.
+    pub(crate) fn engine_label(&self, text: &str, of: fn(&EngineReadout) -> bool) -> String {
+        match self
+            .right_engine
+            .as_ref()
+            .map(|r| (of(&self.engine), of(r)))
+        {
+            Some((true, false)) => format!("L {text}"),
+            Some((false, true)) => format!("R {text}"),
+            _ => text.to_owned(),
+        }
     }
 }

@@ -98,16 +98,18 @@ def hornet():
         drags=(0.075, 0.036, 0.045, 0.70),
         surfaces=(24, 25, 30, 34, 60),
         engine="2 × General Electric F404-GE-400",
+        negative_g=(10.0, "10 s, with 10 s between two such flights: NATOPS A1-F18AC-NFM-000 (2000). That the engines then go out: estimate"),
+        pair=(0.68, "NASA TM-107601: 18.9 in beside the middle 232.5 in behind the centre of gravity, turned 1.98 degrees outward ahead, so the thrust passes 26.9 in from it", "false"),
         engine_source="GE Aerospace: 10,700 lbf dry and 17,700 lbf with afterburner, each; both together here",
         taxi_steer="45 deg, estimated = true: less than the 75 deg quoted for the high gain, which needs a button held",
         start=(0.22, 10.0, 0.10, 26.0,
-               "Estimated; no public manual found that confirms the figures (docs/reference-notes/cold-start.md). Both engines start together here"),
+               "Estimated; no public manual found that confirms the figures (docs/reference-notes/cold-start.md)"),
         thrust=(2600.0, 97800.0, 157400.0), spool=(1.7, 0.8, 1.1, 0.3), tsfc=(2.3e-5, 5.2e-5, 0.16),
         dry=[(0, 1.0), (0.3, 0.93), (0.7, 0.98), (0.85, 1.0), (0.95, 1.0), (1.1, 1.0), (1.2, 1.0), (1.8, 0.9), (2.0, 0.7)],
         ab=[(0, 1.0), (0.3, 0.94), (0.7, 0.97), (0.85, 1.0), (0.95, 1.12), (1.1, 1.34), (1.2, 1.42), (1.4, 1.90), (1.6, 2.35), (1.8, 2.60), (2.0, 1.60)],
         g=(7.5, -3.0), aoa=25.0, trim=-20.3, roll=220.0, gains=(0.05, 0.04, 0.40), roll_gains=(0.24, 0.70, 0.30),
         lag=0.033, rates=(40.0, 100.0, 61.0, 18.0), full_g=17700.0, alpha_gains=(0.0, 1.0, 0.4),
-        wheels=((4.71, 2.05), (-0.80, 1.55, 2.05)), wheel_source="Measured on the model; how far the centre of gravity lies above and ahead of the main wheels is an estimate.", belly=0.87, load=13300.0,
+        wheels=((4.71, 2.05), (-0.80, 1.55, 2.05)), wheel_source="Measured on the model; how far the centre of gravity lies above and ahead of the main wheels is an estimate.", load=13300.0,
         vne=386.0, mach_limit=1.8,
         targets=(367.0, 531.0, 228.0, 67.6, 430.0, 74.0),
         target_source="Mach 1.8 and 45,000 ft/min: US Navy. Sea level speed (Mach 1.08) and take-off roll: estimates. Rotation speed: estimate. Stall: the lift above at the trimmed limit of 25 degrees",
@@ -160,16 +162,18 @@ def eagle():
         drags=(0.070, 0.028, 0.030, 0.60),
         surfaces=(25, 20, 30, 0.1, 45),
         engine="2 × Pratt & Whitney F100-PW-220",
+        negative_g=(10.0, "10 s at any power: F-15E flight manual as quoted second hand. That the engines then go out, and the time to refill: estimates"),
+        pair=(0.675, "Measured on the model's nozzles. NASA TP-3627 says only that they lie close to the middle", "true"),
         engine_source="Pratt & Whitney: 14,590 lbf dry and 23,770 lbf with afterburner, each; both together here",
         taxi_steer="45 deg, the manoeuvring range; estimated = true: only secondary sources quote it",
         start=(0.25, 12.0, 0.20, 24.0,
-               "Throttle to idle at 20 percent rpm: simulator checklists, second hand (docs/reference-notes/cold-start.md). The rest is estimated. Both engines start together here"),
+               "Throttle to idle at 20 percent rpm: simulator checklists, second hand (docs/reference-notes/cold-start.md). The rest is estimated"),
         thrust=(4200.0, 129800.0, 211400.0), spool=(2.0, 0.9, 1.3, 0.35), tsfc=(2.05e-5, 5.6e-5, 0.24),
         dry=[(0, 1.0), (0.3, 0.94), (0.7, 0.94), (0.9, 0.97), (1.2, 1.12), (1.6, 1.2), (2.0, 1.2), (2.5, 1.0), (2.7, 0.8)],
         ab=[(0, 1.0), (0.3, 0.96), (0.7, 1.06), (0.9, 1.14), (1.2, 1.42), (1.6, 2.30), (2.0, 3.00), (2.2, 3.60), (2.5, 4.10), (2.7, 2.50)],
         g=(9.0, -3.0), aoa=27.5, trim=-17.6, roll=220.0, gains=(0.06, 0.04, 0.30), roll_gains=(0.30, 0.42, 0.55),
         lag=0.05, rates=(46.0, 100.0, 105.0, 25.0), full_g=17600.0, alpha_gains=(0.0, 1.8, 0.6),
-        wheels=((4.55, 2.30), (-0.77, 1.375, 2.30)), wheel_source="Measured on the model; how far the centre of gravity lies above and ahead of the main wheels is an estimate.", belly=0.82, load=16450.0,
+        wheels=((4.55, 2.30), (-0.77, 1.375, 2.30)), wheel_source="Measured on the model; how far the centre of gravity lies above and ahead of the main wheels is an estimate.", load=16450.0,
         vne=411.5, mach_limit=2.5,
         targets=(408.0, 737.0, 254.0, 59.4, 275.0, 60.0),
         target_source="Mach 2.5 and 50,000 ft/min: USAF. Mach 1.2 at sea level and take-off roll of 900 ft: common published figures. Rotation speed: estimate. Stall: the lift above at 27.5 degrees",
@@ -222,17 +226,19 @@ def raptor():
         # against each other are taken to give.
         drags=(0.050, 0.026, 0.030, 0.60),
         count=2, engine="2 × Pratt & Whitney F119-PW-100",
+        negative_g=None,  # none was published
+        pair=(0.665, "Measured on the model's nozzles", "true"),
         engine_source="Lockheed Martin product card: 35,000 lbf class with afterburner, each; both together here. Dry thrust of 26,000 lbf each: estimate",
         taxi_steer="45 deg, estimated = true: as the F-15C",
         start=(0.25, 9.0, 0.20, 20.0,
-               "No published figures: estimated from the F-15C. Both engines start together here"),
+               "No published figures: estimated from the F-15C"),
         thrust=(6000.0, 231300.0, 311400.0), spool=(1.8, 0.8, 1.1, 0.30), tsfc=(2.2e-5, 5.4e-5, 0.32),
         dry=[(0, 1.0), (0.3, 0.95), (0.7, 0.99), (0.9, 1.02), (1.2, 1.03), (1.6, 1.22), (2.0, 1.20), (2.5, 0.9)],
         ab=[(0, 1.0), (0.3, 0.98), (0.7, 1.28), (0.9, 1.38), (1.2, 1.38), (1.6, 1.70), (2.0, 1.80), (2.5, 1.20)],
         vectoring=dict(limit=20.0, arm=5.75, rate=40.0, fade=(9000.0, 20000.0),
                        source="Pratt & Whitney: up to 20 degrees up or down, by the flight computer. Arm: measured on the model. Rate and the air pressures between which it fades: estimates"),
         trim=-9.5, g=(9.0, -3.0), aoa=27.5, roll=220.0, alpha_gains=(0.0, 1.8, 0.8), full_g=16500.0,
-        wheels=((5.28, 2.05), (-0.80, 1.62, 2.05)), belly=1.00, load=19659.0,
+        wheels=((5.28, 2.05), (-0.80, 1.62, 2.05)), load=19659.0,
         vne=411.5, mach_limit=2.05,
         targets=(405.0, 590.0, 315.0, 59.0, 330.0, 64.0),
         target_source="Mach 2 at height: USAF, Mach 2 class. 62,000 ft/min: often printed, not official. Speed at sea level, rotation and take-off roll: estimates. Stall: the lift above at the limit of 27.5 degrees",
@@ -271,6 +277,7 @@ def lightning():
         surfaces=(25, 25, 30, 30, 30),
         drags=(0.055, 0.032, 0.035, 0.60),
         count=1, engine="Pratt & Whitney F135-PW-100",
+        negative_g=None,  # none was published
         engine_source="Lockheed Martin product card: 25,000 lbf dry and 40,000 lbf with afterburner",
         taxi_steer="45 deg, estimated = true: as the F-15C",
         start=(0.25, 9.0, 0.20, 22.0,
@@ -279,7 +286,7 @@ def lightning():
         dry=[(0, 1.0), (0.3, 0.94), (0.7, 0.96), (0.9, 0.98), (1.2, 1.04), (1.6, 1.02), (2.0, 0.70)],
         ab=[(0, 1.0), (0.3, 0.96), (0.7, 1.06), (0.9, 1.12), (1.2, 1.40), (1.6, 1.90), (2.0, 1.20)],
         trim=-16.0, g=(9.0, -3.0), aoa=27.5, roll=220.0, alpha_gains=(0.0, 1.6, 0.8), full_g=17800.0,
-        wheels=((5.15, 1.95), (-0.75, 1.72, 1.95)), belly=1.02, load=13290.0,
+        wheels=((5.15, 1.95), (-0.75, 1.72, 1.95)), load=13290.0,
         vne=360.0, mach_limit=1.6,
         targets=(360.0, 472.0, 203.0, 69.0, 480.0, 74.0),
         target_source="Mach 1.6: Lockheed Martin. 700 knots at sea level: Edwards AFB, F-35 pushes the envelope (2012). 40,000 ft/min: often printed, not official. Rotation and take-off roll: estimates. Stall: the lift above at the limit of 27.5 degrees",
@@ -325,10 +332,12 @@ def altair():
                      k=0.20, up=15.0, down=35.0, rate=60.0, follow=1.0, mix=(15.0, 8.0, 8.0),
                      source="Size, raised tips and travel: NASA F-15 ACTIVE, whose canards were F/A-18 tailplanes (88 sq ft together). Place: measured on the model. Lift: a swept wing of aspect ratio 2.4, estimate. Rate and mixing: estimates"),
         count=2, engine="2 × F119-class turbofan",
+        negative_g=None,  # none was published
+        pair=(0.675, "Measured on the model's nozzles", "true"),
         engine_source="Fictional installation. Thrust as the F-22A here: 35,000 lbf class with afterburner, each, and an estimated 26,000 lbf dry; both together here",
         taxi_steer="45 deg, estimated = true: as the F-15C",
         start=(0.25, 9.0, 0.20, 20.0,
-               "Estimated: as the F-22A. Both engines start together here"),
+               "Estimated: as the F-22A"),
         thrust=(6000.0, 231300.0, 311400.0), spool=(1.8, 0.8, 1.1, 0.30), tsfc=(2.2e-5, 5.4e-5, 0.32),
         # Up to Mach 1.6 as in the F-22A. Beyond, that jet's fixed intakes choke
         # its engines; these have the F-15's moving ramps, so the thrust goes on
@@ -341,8 +350,8 @@ def altair():
         # What the F-15C's engines meet at its published best, Mach 2.5 at 12 km,
         # is 290 kPa. The bigger engine is taken to be built for a little less.
         face=250000.0,
-        vectoring=dict(limit=20.0, arm=5.7, rate=60.0, fade=(9000.0, 40000.0), every_way=(0.675, 0.8, 0.7),
-                       source="NASA F-15 ACTIVE: round nozzles, up to 20 degrees in any direction. Arm to the pivot and distance from the middle: measured on the model. Rate, shares and the air pressures between which it fades: estimates"),
+        vectoring=dict(limit=20.0, arm=5.7, rate=60.0, fade=(9000.0, 40000.0), every_way=(0.8, 0.7),
+                       source="NASA F-15 ACTIVE: round nozzles, up to 20 degrees in any direction. Arm to the pivot: measured on the model. Rate, shares and the air pressures between which it fades: estimates"),
         g=(9.0, -3.0), aoa=35.0, trim=-9.0, roll=280.0, roll_fade=(22.0, 42.0),
         gains=(0.06, 0.05, 0.34), alpha_gains=(0.0, 1.8, 0.8), roll_gains=(0.30, 0.50, 0.55),
         full_g=17800.0, load=float(empty),
@@ -382,6 +391,18 @@ def start(crank_n2, crank_s, light_off_n2, run_up_s, source):
 """
 
 
+def pair(j):
+    if j.get("count", 2) != 2:
+        return ""
+    p = j["pair"]
+    return f"""        pair: Some(PairSpec(
+            lateral_m: {p[0]},
+            source: "{p[1]}",
+            estimated: {p[2]},
+        )),
+"""
+
+
 def vectoring(v):
     if v is None:
         return ""
@@ -397,13 +418,25 @@ def vectoring(v):
 """
 
 
+def negative_g(n):
+    if n is None:
+        return ""
+    return f"""        negative_g: Some(NegativeGSpec(
+            afterburner_s: {n[0]},
+            dry_s: {n[0]},
+            refill_s: {n[0]},
+            source: "{n[1]}",
+            estimated: true,
+        )),
+"""
+
+
 def every_way(e):
     if e is None:
         return ""
     return f"""            every_way: Some(EveryWay(
-                lateral_m: {e[0]},
-                yaw_share: {e[1]},
-                roll_share: {e[2]},
+                yaw_share: {e[0]},
+                roll_share: {e[1]},
             )),
 """
 
@@ -433,6 +466,18 @@ def canards(c):
 
 def roll_fade(f):
     return "" if f is None else f"        roll_fade_deg: ({f[0]}, {f[1]}),\n"
+
+
+LAND_LEGS = """        // Land jets are designed for 10 ft/s (3 m/s) at landing weight (MIL-A-8862). What a leg bears beyond it is
+        // an estimate.
+        leg_breaks_mps: 5.5,"""
+DECK_LEGS = """        // Built for decks: 24 ft/s (7.3 m/s) is the usual design figure of carrier jets. What a leg bears beyond
+        // it is an estimate.
+        leg_breaks_mps: 7.5,"""
+HOLDS_NOSE = """        // "Naturally a pitch-rate-command system": D. Canin, Lockheed Martin, in
+        // Avionics Magazine, December 2012. A centred stick then asks for none.
+        hands_off: HoldsNose,
+"""
 
 
 def write(j):
@@ -504,7 +549,7 @@ AircraftSpec(
         name: "{j['engine']}",
         source: "{j['engine_source']}",
         count: {j.get('count', 2)},
-        idle_thrust_sl_n: {j['thrust'][0]},
+{pair(j)}        idle_thrust_sl_n: {j['thrust'][0]},
         mil_thrust_sl_n: {j['thrust'][1]},
         ab_thrust_sl_n: {j['thrust'][2]},
         mil_detent: 0.75,
@@ -520,7 +565,7 @@ AircraftSpec(
         angular_momentum_kg_m2_s: {j['thrust'][2] / 129400.0 * 216.9:.1f},
         mach_dry_table: {t['dry']},
         mach_ab_table: {t['ab']},
-{"        max_face_pressure_pa: Some(" + str(j['face']) + ")," + chr(10) if 'face' in j else ""}{vectoring(j.get('vectoring'))}{start(*j['start'])}    ),
+{"        max_face_pressure_pa: Some(" + str(j['face']) + ")," + chr(10) if 'face' in j else ""}{vectoring(j.get('vectoring'))}{negative_g(j['negative_g'])}{start(*j['start'])}    ),
     fbw: FbwSpec(
         max_g_pos: {j['g'][0]},
         max_g_neg: {j['g'][1]},
@@ -542,7 +587,7 @@ AircraftSpec(
         k_alpha_limit: {j['alpha_gains'][1]},
         k_alpha_rate: {j['alpha_gains'][2]},
         tail_at_limit_deg: {j['trim']},
-{roll_fade(j.get('roll_fade'))}    ),
+{roll_fade(j.get('roll_fade'))}{HOLDS_NOSE if j['id'] == 'f35a' else ''}    ),
     gear: GearSpec(
         // {j['wheel_source']}
         nose: {strut("gear_nose", nose[0], 0.0, nose[1], 0.38, nose_k, nose_k * 0.19, True)},
@@ -551,7 +596,7 @@ AircraftSpec(
         cycle_time_s: 6.0,
         max_steer_rad: 0.5585,
         taxi_steer_rad: Some(0.7854), // {j['taxi_steer']}
-        belly_clearance_m: {j['belly']},
+{DECK_LEGS if j['id'] == 'fa18c' else LAND_LEGS}
     ),
     limits: LimitsSpec(
         max_g_pos: {j['g'][0]},

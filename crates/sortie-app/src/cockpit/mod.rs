@@ -18,6 +18,8 @@ use sortie_render::hud::HudMode;
 use sortie_render::ui_overlay::ControlTag;
 
 pub use checklist::Task;
+#[cfg(test)]
+pub use checklist::Which;
 pub use pointing::Eye;
 pub use role::{Places, Role, next_light};
 
@@ -213,7 +215,7 @@ impl Cockpit {
 
     fn target(&self, i: usize, places: &Places) -> f32 {
         let c = self.control(i);
-        if !c.spring_back || self.roles[i] == Role::Starter {
+        if !c.spring_back || matches!(self.roles[i], Role::Starter(_)) {
             return place(c, self.stop(i, places));
         }
         let (stop, left_s) = self.pressed[i];

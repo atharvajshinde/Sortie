@@ -38,7 +38,11 @@ In the air a dead engine turns in the wind, more with Mach number, and the emerg
 
 ## What is simpler than the real jet
 
-- Twins start both engines together, as one summed engine. The second starter and fuel switches move with the first.
+- One starter serves both engines of a twin, so they start in turn. The real F-15's JFS and F/A-18's APU, which drive it, have
+  switches in the cockpit that do nothing here: the battery alone runs it.
+- The checklist starts the right engine first, as the F-15 procedure in [5] does. That is second hand, and the same order
+  for the other twins is a guess. By hand either may come first.
+- One running engine gives full electrical power and hydraulic pressure.
 - The F-16's generator has no switch of its own in the real jet; the game adds one so that the step can be seen.
 - No external power, no inertial alignment, no flight control test, no hot start.
 

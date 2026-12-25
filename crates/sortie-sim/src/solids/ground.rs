@@ -359,6 +359,7 @@ where
         let carried = floats * mass * GRAVITY_MPS2 * wet * volume(part) / whole;
         push(spec, state, arm, DVec3::NEG_Z, carried * SIM_DT_S);
         if wet > 0.4 && part.part == HitPart::Engine {
+            // Water does not ask which engine of a twin it fills.
             let left = state.engine.health.min(DEAD_ENGINE);
             state.engine.health = (left - DEAD_ENGINE * SIM_DT_S / FILLS_S).max(0.0);
         }

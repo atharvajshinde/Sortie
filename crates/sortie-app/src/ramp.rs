@@ -162,7 +162,7 @@ impl Ramp {
             heading_rad: jet.euler_rad().0,
             speed_mps: jet.vel_ned_mps.truncate().length(),
             on_ground: jet.gear.weight_on_wheels && !jet.gear.crashed,
-            engine_runs: jet.engine.n2 > 0.4,
+            engine_runs: jet.engines().iter().any(|e| e.n2 > 0.4),
             chocks,
             half_span_m: 0.5 * spec.aero.wingspan_m,
             nose_m: spec.gear.nose.contact_body_m[0],

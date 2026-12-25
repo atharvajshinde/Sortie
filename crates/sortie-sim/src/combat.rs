@@ -395,6 +395,10 @@ pub struct CombatWorld {
     /// Another machine decides about damage, missiles and flares; this world
     /// only flies the player's aircraft and shows the rest.
     pub follower: bool,
+    /// This world is a server's. Its messages have room for one engine of
+    /// each jet, so here and at a [`Self::follower`] both engines of a twin
+    /// are one, and nobody has to guess which of them was hit.
+    serves: bool,
     /// Total enemy kills scored by the player.
     pub player_kills: u32,
     /// Total hits landed by the player.
@@ -469,6 +473,7 @@ impl CombatWorld {
             clouds: Clouds::default(),
             sim_time_s: 0.0,
             follower: false,
+            serves: false,
             player_kills: 0,
             player_hits: 0,
             next_aircraft_id: 2,
@@ -547,6 +552,7 @@ impl CombatWorld {
         let start = AircraftState::airborne(&airframe.spec, DVec3::ZERO, 0.0, 200.0, 0.5, 0.75);
         let mut world = Self::new(airframe, start, seed);
         world.aircraft.clear();
+        world.serves = true;
         world
     }
 
@@ -939,6 +945,9 @@ impl CombatWorld {
         let p = state.pos_ned_m;
         let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
         self.feel_ground(state);
+        if self.follower {
+            state.twin = None;
+        }
         let spec = &self.player().airframe.spec;
         let from = state.pos_ned_m;
         step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
@@ -979,6 +988,9 @@ impl CombatWorld {
         // Record pre-step poses for swept projectile collision.
         for ac in &mut self.aircraft {
             ac.prev_pose = ac.pose();
+            if self.serves || self.follower {
+                ac.state.twin = None;
+            }
         }
 
         // Collect decisions & step every aircraft through the real 6-DOF flight model.
@@ -995,6 +1007,8 @@ impl CombatWorld {
 
             if let Remote::Puppet(p) = self.aircraft[idx].remote {
                 self.aircraft[idx].state = p.next;
+                // Only the whole came with the message.
+                self.aircraft[idx].state.twin = None;
                 if alive {
                     fire_orders.push(FireOrder {
                         idx,
