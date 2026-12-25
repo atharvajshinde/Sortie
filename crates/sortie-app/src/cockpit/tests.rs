@@ -346,6 +346,10 @@ fn nothing_pretends_to_work() {
     assert_eq!(seat.label("battery"), "Not available online");
     seat.click("gear_handle");
     assert!(!seat.places.gear_down);
+    // The brake holds the jet while the crew fills it.
+    let set = seat.places.switches.parking_brake;
+    seat.click("parking_brake");
+    assert_ne!(seat.places.switches.parking_brake, set);
 }
 
 #[test]

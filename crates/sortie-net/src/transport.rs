@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use sortie_core::rng::SplitMix64;
 
@@ -132,6 +133,114 @@ impl LinkProfile {
     };
 }
 
+impl LinkProfile {
+    /// The profile with this name, as in `bad_wifi`.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "lan" => Self::LAN,
+            "broadband" => Self::BROADBAND,
+            "bad_wifi" => Self::BAD_WIFI,
+            "long_haul" => Self::LONG_HAUL,
+            "hostile" => Self::HOSTILE,
+            _ => return None,
+        })
+    }
+
+    /// What happens to one packet: the delay of each copy that arrives,
+    /// seconds; none if it is lost. `in_burst` is the memory of the link.
+    fn ways(&self, in_burst: &mut bool, rng: &mut SplitMix64) -> Vec<f64> {
+        let lost = if self.bursty {
+            // Two states (Gilbert): everything is lost in the bad one.
+            let leave = 1.0 / BURST_LEN;
+            let enter = leave * self.loss / (1.0 - self.loss);
+            let change = rng.next_f64() < if *in_burst { leave } else { enter };
+            *in_burst ^= change;
+            *in_burst
+        } else {
+            rng.next_f64() < self.loss
+        };
+        if lost {
+            return Vec::new();
+        }
+        let copies = 1 + u32::from(rng.next_f64() < self.repeat);
+        let mut delay = || {
+            let u = rng.next_f64().max(1e-12);
+            let v = rng.next_f64() * std::f64::consts::TAU;
+            let normal = (-2.0 * u.ln()).sqrt() * v.cos();
+            let mut delay = self.delay_s + self.jitter_s * normal.clamp(-2.5, 4.0);
+            if rng.next_f64() < self.reorder {
+                delay += 0.05;
+            }
+            delay.max(0.0005)
+        };
+        (0..copies).map(|_| delay()).collect()
+    }
+}
+
+/// A real connection made worse, both ways, to try a bad network on one
+/// computer. It keeps real time.
+#[derive(Debug)]
+pub struct Worse<T> {
+    inner: T,
+    profile: LinkProfile,
+    rng: SplitMix64,
+    /// Runs of losses on the way out and in.
+    in_burst: [bool; 2],
+    out: Vec<(Instant, SocketAddr, Vec<u8>)>,
+    back: Vec<(Instant, SocketAddr, Vec<u8>)>,
+}
+
+impl<T: Transport> Worse<T> {
+    /// Sends and receives through `inner` as if the link were like `profile`.
+    pub fn new(inner: T, profile: LinkProfile, seed: u64) -> Self {
+        Self {
+            inner,
+            profile,
+            rng: SplitMix64::new(seed),
+            in_burst: [false; 2],
+            out: Vec::new(),
+            back: Vec::new(),
+        }
+    }
+
+    /// Sends what is due.
+    fn flush(&mut self, now: Instant) {
+        self.out.sort_by_key(|p| p.0);
+        let due = self.out.partition_point(|p| p.0 <= now);
+        for (_, to, data) in self.out.drain(..due) {
+            self.inner.send(to, &data);
+        }
+    }
+}
+
+impl<T: Transport> Transport for Worse<T> {
+    fn send(&mut self, to: SocketAddr, data: &[u8]) {
+        let now = Instant::now();
+        for delay in self.profile.ways(&mut self.in_burst[0], &mut self.rng) {
+            let due = now + Duration::from_secs_f64(delay);
+            self.out.push((due, to, data.to_vec()));
+        }
+        self.flush(now);
+    }
+
+    fn receive(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
+        let now = Instant::now();
+        self.flush(now);
+        while let Some((from, data)) = self.inner.receive() {
+            for delay in self.profile.ways(&mut self.in_burst[1], &mut self.rng) {
+                let due = now + Duration::from_secs_f64(delay);
+                self.back.push((due, from, data.clone()));
+            }
+        }
+        let next = (self.back.iter().enumerate())
+            .filter(|(_, p)| p.0 <= now)
+            .min_by_key(|(_, p)| p.0)
+            .map(|(i, _)| i)?;
+        let (_, from, data) = self.back.swap_remove(next);
+        Some((from, data))
+    }
+}
+
 #[derive(Debug)]
 struct InFlight {
     due_s: f64,
@@ -221,32 +330,15 @@ impl Transport for SimEndpoint {
         let (a, b) = (link(&self.address), link(&to));
         let p = if a.delay_s >= b.delay_s { a } else { b };
 
-        let lost = if p.bursty {
-            // Two states (Gilbert): everything is lost in the bad one.
-            let leave = 1.0 / BURST_LEN;
-            let enter = leave * p.loss / (1.0 - p.loss);
-            let bad = net.in_burst.entry((self.address, to)).or_default();
-            let change = net.rng.next_f64() < if *bad { leave } else { enter };
-            *bad ^= change;
-            *bad
-        } else {
-            net.rng.next_f64() < p.loss
-        };
-        if lost || data.len() > MAX_DATAGRAM {
+        let bad = net.in_burst.entry((self.address, to)).or_default();
+        let ways = p.ways(bad, &mut net.rng);
+        if data.len() > MAX_DATAGRAM {
             return;
         }
-        let copies = 1 + u32::from(net.rng.next_f64() < p.repeat);
-        for _ in 0..copies {
-            let u = net.rng.next_f64().max(1e-12);
-            let v = net.rng.next_f64() * std::f64::consts::TAU;
-            let normal = (-2.0 * u.ln()).sqrt() * v.cos();
-            let mut delay = p.delay_s + p.jitter_s * normal.clamp(-2.5, 4.0);
-            if net.rng.next_f64() < p.reorder {
-                delay += 0.05;
-            }
+        for delay in ways {
             net.order += 1;
             net.flying.push(InFlight {
-                due_s: net.now_s + delay.max(0.0005),
+                due_s: net.now_s + delay,
                 order: net.order,
                 from: self.address,
                 to,
@@ -267,5 +359,29 @@ impl Transport for SimEndpoint {
             .map(|(i, _)| i)?;
         let p = net.flying.swap_remove(next);
         Some((p.from, p.data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worse_link_delays_and_loses_about_as_much_as_it_says() {
+        let p = LinkProfile::BAD_WIFI;
+        let (mut bad, mut rng) = (false, SplitMix64::new(3));
+        let (mut lost, mut sum, mut came) = (0, 0.0, 0);
+        for _ in 0..50_000 {
+            let ways = p.ways(&mut bad, &mut rng);
+            lost += u32::from(ways.is_empty());
+            came += ways.len();
+            sum += ways.iter().sum::<f64>();
+        }
+        let share = f64::from(lost) / 50_000.0;
+        assert!((share - p.loss).abs() < 0.006, "{share}");
+        let mean = sum / came as f64;
+        assert!((mean - p.delay_s).abs() < 0.003, "{mean}");
+        assert_eq!(LinkProfile::named("bad_wifi"), Some(p));
+        assert_eq!(LinkProfile::named("wire"), None);
     }
 }

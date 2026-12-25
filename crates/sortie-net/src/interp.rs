@@ -142,6 +142,7 @@ fn between(a: &RemoteRecord, b: &RemoteRecord, t0: f64, t1: f64, t: f64) -> Remo
         omega_body_rad_s: a.omega_body_rad_s.lerp(b.omega_body_rad_s, u),
         surfaces_rad: a.surfaces_rad.lerp(b.surfaces_rad, u),
         parts,
+        steer_rad: mix(a.steer_rad, b.steer_rad),
         n2: mix(a.n2, b.n2),
         afterburner: mix(a.afterburner, b.afterburner),
         hp: late.hp,
@@ -154,6 +155,7 @@ fn between(a: &RemoteRecord, b: &RemoteRecord, t0: f64, t1: f64, t: f64) -> Remo
         broken: late.broken,
         empty: late.empty,
         torn: late.torn,
+        safe: late.safe,
     }
 }
 
@@ -175,6 +177,7 @@ mod tests {
             omega_body_rad_s: DVec3::new(0.0, 0.0, w),
             surfaces_rad: DVec3::ZERO,
             parts: [0.0; 7],
+            steer_rad: 0.0,
             n2: 1.0,
             afterburner: 1.0,
             hp: 1.0,
@@ -187,6 +190,7 @@ mod tests {
             broken: [false; 3],
             empty: false,
             torn: Default::default(),
+            safe: false,
         }
     }
 

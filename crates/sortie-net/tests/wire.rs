@@ -11,7 +11,8 @@ use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
 use sortie_net::packet::{Header, MAX_DATAGRAM, PADDED, Packet, Refusal};
 use sortie_net::protocol::{
-    Cause, ClientMessage, MapInfo, Mode, RosterEntry, ServerInfo, ServerMessage, Side,
+    Cause, ClientMessage, MapInfo, Mode, RosterEntry, ServerInfo, ServerMessage, Side, SpawnPlace,
+    Start,
 };
 use sortie_net::server::{Server, ServerConfig};
 use sortie_net::snapshot::{BombRecord, MissileRecord, RemoteRecord, Snapshot};
@@ -31,6 +32,7 @@ fn map() -> MapInfo {
         score_limit: 10,
         seed: u64::MAX,
         wind: WindLevel::Strong,
+        start: Start::Runway,
     }
 }
 
@@ -116,10 +118,14 @@ fn packets_and_messages_come_back_unchanged() {
         ServerMessage::Spawned {
             aircraft: 4,
             tick: 100_000,
-            pos_ned_m,
-            heading_rad: 1.25,
-            speed_mps: 240.0,
+            place: SpawnPlace {
+                pos_ned_m,
+                heading_rad: 1.25,
+                speed_mps: 240.0,
+                start: Start::Runway,
+            },
         },
+        ServerMessage::Serviced,
         ServerMessage::Hit {
             target: 4,
             rounds: 3,
@@ -197,6 +203,7 @@ fn packets_and_messages_come_back_unchanged() {
             omega_body_rad_s: DVec3::ZERO,
             surfaces_rad: DVec3::ZERO,
             parts: [0.0; 7],
+            steer_rad: 0.5,
             n2: 0.9,
             afterburner: 0.0,
             hp: 1.0,
@@ -209,6 +216,7 @@ fn packets_and_messages_come_back_unchanged() {
             broken: [false, true, false],
             empty: false,
             torn: sortie_core::breakup::Sections::from_bits(0b100_0010),
+            safe: true,
         }],
         missiles: vec![
             MissileRecord {

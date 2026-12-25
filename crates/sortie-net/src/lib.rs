@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod airfield;
 pub mod browse;
 pub mod channel;
 pub mod client;

@@ -12,6 +12,7 @@ use glam::DVec3;
 use sortie_core::rng::SplitMix64;
 use sortie_core::ships::Ship;
 
+use crate::aero::SurfaceHealth;
 use crate::ai::{AiPilot, AiSituation, keep_clear};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
 use crate::airframe::Airframe;
@@ -37,6 +38,7 @@ use crate::missile::{
     ActiveMissile, Dlz, Flare, IrAircraftSource, MissileDetonation, MissileScene, MissileSpec,
     MissileTrack, SeekerStatus, evaluate_seeker, step_flares, step_missiles,
 };
+use crate::propulsion::EngineState;
 use crate::radar_missile::{SEEKER_RANGE_M, launch_zone};
 use crate::remote::{PoseHistory, Remote};
 use crate::sea_targets::{Decks, nearest_m, strike_with_bomb, strike_with_rounds};
@@ -46,6 +48,7 @@ use crate::sensors::{
 };
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
+use crate::twin;
 use crate::wind::Wind;
 
 /// AIM-9M missiles aboard at the start of a flight.
@@ -114,6 +117,9 @@ pub struct CombatAircraft {
     pub remote: Remote,
     /// Recent poses, kept while other machines take part.
     pub history: PoseHistory,
+    /// It has just been put on the ground of an online game: nothing harms it,
+    /// no seeker follows it, and other jets pass through it.
+    pub safe: bool,
 }
 
 impl CombatAircraft {
@@ -148,6 +154,50 @@ impl CombatAircraft {
         stores.apply(&self.airframe.spec, &mut self.state);
         self.stores = stores;
         true
+    }
+
+    /// Whether a ground crew would find something to do on it. Fuel counts
+    /// once a tenth of `fuel_fraction` of the tanks is gone.
+    pub fn wants_service(&self, gun: &GunSpec, fuel_fraction: f64) -> bool {
+        let spec = &self.airframe.spec;
+        let h = &self.state.health;
+        let parts = [h.wing_l, h.wing_r, h.tail_l, h.tail_r, h.fin, h.hydraulics];
+        let hurt = self.damage != DamageState::default()
+            || parts.iter().any(|p| *p < 1.0)
+            || self.state.worst_engine_health() < 1.0
+            || !self.state.all_engines_run();
+        let shot = self.stores.gone_mask() != 0
+            || (self.airframe.armed()
+                && (self.gun.rounds_left < gun.capacity_rounds || self.flares_left < START_FLARES));
+        let full_kg = spec.mass.max_internal_fuel_kg * fuel_fraction;
+        // What has broken off, like a folded leg, needs a new jet.
+        self.state.torn.is_empty() && (hurt || shot || self.state.fuel_kg < 0.9 * full_kg)
+    }
+
+    /// Fills, arms and repairs it where it stands, with the engine running.
+    /// Folded legs stay folded: that needs a new jet.
+    pub fn refit(&mut self, gun: &GunSpec, loadout: usize, fuel_fraction: f64) {
+        let spec = &self.airframe.spec;
+        let full_kg = spec.mass.max_internal_fuel_kg * fuel_fraction;
+        let state = &mut self.state;
+        state.fuel_kg = state.fuel_kg.max(full_kg);
+        state.health = SurfaceHealth::default();
+        if state.all_engines_run() {
+            state.engine.health = 1.0;
+            for e in state.twin.iter_mut().flatten() {
+                e.health = 1.0;
+            }
+        } else {
+            state.engine = EngineState::at_throttle(&spec.engine, 0.0);
+            state.twin = state.twin.map(|_| twin::alike(&state.engine));
+        }
+        self.damage = DamageState::default();
+        if self.airframe.armed() {
+            self.gun.rounds_left = gun.capacity_rounds;
+            self.flares_left = START_FLARES;
+        }
+        self.next_rail_side = 1.0;
+        self.equip_loadout(loadout);
     }
 
     /// Takes everything off a jet that is not built to carry it.
@@ -213,7 +263,7 @@ impl CombatAircraft {
             forward_ned: (self.state.att * DVec3::X).normalize(),
             afterburner: self.state.engine.afterburner,
             rpm_frac: self.state.engine.n2,
-            alive: self.is_alive(),
+            alive: self.is_alive() && !self.safe,
             echo: self.echo(),
         }
     }
@@ -468,6 +518,7 @@ impl CombatWorld {
             escape: None,
             remote: Remote::None,
             history: PoseHistory::default(),
+            safe: false,
         };
         Self {
             airframe,
@@ -561,6 +612,7 @@ impl CombatWorld {
             escape: None,
             remote: Remote::None,
             history: PoseHistory::default(),
+            safe: false,
         };
         self.aircraft.push(ac.built());
         id
@@ -920,7 +972,7 @@ impl CombatWorld {
             for k in i + 1..self.aircraft.len() {
                 let (head, tail) = self.aircraft.split_at_mut(k);
                 let (a, b) = (&mut head[i], &mut tail[0]);
-                if !a.is_alive() && !b.is_alive() {
+                if (!a.is_alive() && !b.is_alive()) || a.safe || b.safe {
                     continue;
                 }
                 let from = (a.prev_pose.pos_ned_m, b.prev_pose.pos_ned_m);
@@ -1117,6 +1169,7 @@ impl CombatWorld {
                         !drone
                             && other.friendly != own_friendly
                             && other.is_manned()
+                            && !other.safe
                             && other.state.agl_m >= 80.0
                     })
                     .map(CombatAircraft::sensor_target)
@@ -1683,7 +1736,7 @@ impl CombatWorld {
     fn hit_targets(&self, lag_ticks: f64) -> Vec<HitTarget<'_>> {
         self.aircraft
             .iter()
-            .filter(|a| a.is_alive())
+            .filter(|a| a.is_alive() && !a.safe)
             .filter_map(|a| {
                 let (pose_start, pose_end) = if lag_ticks > 0.0 {
                     (
@@ -1803,7 +1856,7 @@ impl CombatWorld {
                 }
                 for i in 0..self.aircraft.len() {
                     let ac = &mut self.aircraft[i];
-                    if !ac.is_alive() {
+                    if !ac.is_alive() || ac.safe {
                         continue;
                     }
                     let d = (ac.state.pos_ned_m - impact.pos_ned_m).length();
@@ -2111,6 +2164,97 @@ mod tests {
         }
         assert_eq!(sunk, 1);
         assert!(world.ships[0].is_sinking());
+    }
+
+    #[test]
+    fn a_jet_just_put_on_the_runway_is_neither_hurt_nor_followed() {
+        let spec = load_f16c();
+        let start = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.6);
+        for safe in [true, false] {
+            let mut world = CombatWorld::new(spec.clone(), start, 4);
+            world.player_mut().safe = safe;
+            // One jet rolls through it, and a bomb lands beside it.
+            let mut other = AircraftState::on_runway(&spec, 0.0, 14.0, 0.0, 0.0, 0.6);
+            other.vel_ned_mps = DVec3::X * 60.0;
+            world.spawn_ai("ROLLER", false, other, DVec3::ZERO);
+            let [pos, down] = [DVec3::new(0.0, 25.0, -200.0), DVec3::Z * 60.0];
+            let att = DQuat::from_rotation_y(-1.5);
+            world.bombs.push(Bomb::release(
+                &world.bomb_spec,
+                2,
+                DVec3::ZERO,
+                pos,
+                down,
+                att,
+            ));
+            world.bombs[0].age_s = 60.0;
+            assert_eq!(world.player().ir_source().alive, !safe);
+            for _ in 0..600 {
+                world.step_tick(
+                    &ControlInputs {
+                        throttle: 0.0,
+                        gear_down: true,
+                        ..ControlInputs::default()
+                    },
+                    &PlayerCombatCommands::default(),
+                    &|_, _| 0.0,
+                    SIM_DT_S,
+                );
+            }
+            let whole = world.player().damage == DamageState::default();
+            assert_eq!(whole, safe, "{:?}", world.player().damage);
+        }
+    }
+
+    #[test]
+    fn a_refit_gives_back_all_that_was_used() {
+        let spec = load_f16c();
+        let start = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.6);
+        let mut world = CombatWorld::new(spec, start, 4);
+        let gun = world.gun_spec.clone();
+        assert!(!world.player().wants_service(&gun, 0.6));
+        let ac = world.player_mut();
+        ac.state.fuel_kg *= 0.2;
+        ac.state.health.wing_l = 0.5;
+        ac.state.engine.health = 0.0;
+        ac.state.engine.running = false;
+        ac.damage.airframe_hp = 0.4;
+        ac.damage.on_fire = true;
+        ac.gun.rounds_left = 3;
+        ac.flares_left = 0;
+        ac.stores.release(StoreKind::Aim9m);
+        ac.aim9_count = 1;
+        assert!(ac.wants_service(&gun, 0.6));
+        ac.refit(&gun, 0, 0.6);
+        assert!(!ac.wants_service(&gun, 0.6));
+        assert_eq!(ac.aim9_count, START_AIM9);
+        assert_eq!(ac.gun.rounds_left, gun.capacity_rounds);
+        assert!(ac.state.engine.running && ac.state.engine.health == 1.0);
+        assert!((ac.state.fuel_kg - start.fuel_kg).abs() < 1e-9);
+        // Nobody puts a wing back on.
+        ac.flares_left = 0;
+        ac.state.torn.add(sortie_core::breakup::Section::WingL);
+        assert!(!ac.wants_service(&gun, 0.6));
+    }
+
+    #[test]
+    fn a_refit_mends_the_dead_engine_of_a_twin() {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/aircraft/f15c/aircraft.ron"
+        );
+        let spec = AircraftSpec::load(std::path::Path::new(dir)).expect("F-15C");
+        let start = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.6);
+        let mut world = CombatWorld::new(spec, start, 4);
+        let gun = world.gun_spec.clone();
+        let ac = world.player_mut();
+        assert!(!ac.wants_service(&gun, 0.6));
+        ac.state.hurt_engine(Some(twin::LEFT), 1.0);
+        ac.state.twin.as_mut().expect("a twin")[twin::LEFT].running = false;
+        assert!(ac.wants_service(&gun, 0.6));
+        ac.refit(&gun, 0, 0.6);
+        assert!(ac.state.all_engines_run() && ac.state.worst_engine_health() == 1.0);
+        assert!(!ac.wants_service(&gun, 0.6));
     }
 
     #[test]

@@ -814,6 +814,7 @@ dependencies = [
  "sortie-assets",
  "sortie-core",
  "sortie-gl",
+ "sortie-net",
  "sortie-render",
  "sortie-sim",
  "sortie-terrain",

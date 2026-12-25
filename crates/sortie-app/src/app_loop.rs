@@ -165,6 +165,9 @@ fn open_game(
     if opts.host || opts.join.is_some() {
         game.page_online.clone_from(&opts.open_screen);
         game.go_online(opts.join.as_deref());
+        if opts.view.is_some() {
+            game.place_free_camera(Some(start_camera(opts)));
+        }
         return Ok(game);
     }
     let page = opts.open_screen.as_deref();
@@ -390,7 +393,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         renderer.profiler.sections.enter(Section::Events);
         let interval = previous_start.map(|p| start - p);
         previous_start = Some(start);
-        let dt_s = if opts.record.is_some() {
+        // A server does not wait for the pictures of a slow machine.
+        let online = opts.host || opts.join.is_some();
+        let dt_s = if opts.record.is_some() && !online {
             RECORD_STEP_S
         } else if opts.fixed_step {
             FIXED_STEP_S

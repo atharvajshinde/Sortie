@@ -574,22 +574,29 @@ impl AircraftGpu {
 
     /// Where the flames of `inst` burn, as one lamp.
     pub(crate) fn reheat(&self, inst: &AircraftInstance) -> Option<Reheat> {
-        let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
-        let engines = self.afterburner_anchors.len();
-        if ab <= 0.02 || engines == 0 {
+        // Each engine counts by its own flame, so that a twin with one dead
+        // engine shines on the side of the other.
+        let mut burning = 0.0;
+        let mut sum = Vec3::ZERO;
+        for &anchor in &self.afterburner_anchors {
+            let side = side_of(anchor);
+            let ab = inst.anim.plume_on(side);
+            if ab <= 0.02 {
+                continue;
+            }
+            // The brightest part ends a third of the way down the flame.
+            let open = inst.anim.nozzle_on(side);
+            let (_, length_m) = plume_size_m(self.nozzle_exit_m, open, ab);
+            let (tip, at) = self.flame_at(&inst.anim, anchor);
+            sum += ab * (at + tip * Vec3::NEG_Z * (0.33 * length_m));
+            burning += ab;
+        }
+        if burning <= 0.0 {
             return None;
         }
-        // The brightest part ends a third of the way down the flame.
-        let (_, length_m) = plume_size_m(self.rig.is_some(), inst.anim.nozzle_open, ab);
-        let sum: Vec3 = (self.afterburner_anchors.iter())
-            .map(|a| {
-                let (tip, at) = self.flame_at(&inst.anim, *a);
-                at + tip * Vec3::NEG_Z * (0.33 * length_m)
-            })
-            .sum();
         Some(Reheat {
-            at_rel_m: inst.position_rel_m + inst.rotation * (sum / engines as f32),
-            burning: ab * engines as f32,
+            at_rel_m: inst.position_rel_m + inst.rotation * (sum / burning),
+            burning,
             low: inst.agl_m.is_some_and(|h| h < 150.0),
         })
     }

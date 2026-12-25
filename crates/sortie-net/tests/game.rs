@@ -14,7 +14,7 @@ use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
 use sortie_net::fleet::{Fleet, ONLINE_JETS};
 use sortie_net::packet::Refusal;
-use sortie_net::protocol::{MapInfo, Mode};
+use sortie_net::protocol::{MapInfo, Mode, Start};
 use sortie_net::server::{Server, ServerConfig};
 use sortie_net::transport::{LinkProfile, SimEndpoint, SimNetwork};
 use sortie_sim::SIM_DT_S;
@@ -49,6 +49,7 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
             score_limit: 0,
             seed: 9,
             wind: WindLevel::Strong,
+            start: Start::Air,
         },
         places: 12,
         bots,
@@ -958,4 +959,195 @@ fn everybody_sees_the_same_ships_and_those_who_join_later_see_what_was_sunk() {
         }
         assert!((own_s - server.sim_time_s).abs() < 1.0, "player {i}");
     }
+}
+
+fn runway_config(mode: Mode, bots: u8) -> ServerConfig {
+    let mut c = config(mode, bots);
+    c.map.start = Start::Runway;
+    c.pavements = vec![Pavement::new([0.0, 0.0], 0.0, 3_000.0, 45.0)];
+    c
+}
+
+fn brakes() -> ControlInputs {
+    ControlInputs {
+        throttle: 0.0,
+        gear_down: true,
+        brake_l: 1.0,
+        brake_r: 1.0,
+        ..ControlInputs::default()
+    }
+}
+
+/// Own jets, as the players see them, that are farther than this from the
+/// server's, metres. Nobody moves, so the delay does not matter.
+fn off_by(game: &Game) -> f64 {
+    let on_server = |i: usize| {
+        let id = game.seats[i].client.own_id().map(u32::from);
+        let all = &game.server.world().aircraft;
+        all.iter().find(|a| Some(a.id) == id).expect("a jet")
+    };
+    (0..game.seats.len())
+        .map(|i| {
+            let mine = game.seats[i].world.player().state.pos_ned_m;
+            mine.distance(on_server(i).state.pos_ned_m)
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn players_stand_still_on_places_of_their_own() {
+    let mut game = Game::new(runway_config(Mode::Teams, 2), &[LinkProfile::BAD_WIFI; 6]);
+    game.run(12.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
+    let flying = |s: &Seat| s.client.flying() && s.world.player().state.gear.weight_on_wheels;
+    assert!(game.seats.iter().all(flying));
+    assert!(off_by(&game) < 0.02, "{}", off_by(&game));
+    let jets: Vec<_> = game.server.world().aircraft.iter().collect();
+    let standing: Vec<_> = jets
+        .iter()
+        .filter(|a| a.state.gear.weight_on_wheels)
+        .collect();
+    assert_eq!(standing.len(), 6);
+    assert_eq!(jets.len(), 8, "the two AI pilots began in the air");
+    for (i, a) in standing.iter().enumerate() {
+        assert!(a.safe && a.damage.hits_taken == 0);
+        for b in &standing[i + 1..] {
+            assert!(a.state.pos_ned_m.distance(b.state.pos_ned_m) > 22.0);
+        }
+    }
+    // Others see them standing on their wheels, and know that they are safe.
+    let seen = &game.seats[0].world.aircraft;
+    let shown: Vec<_> = seen[1..].iter().filter(|a| a.safe).collect();
+    assert_eq!(shown.len(), 5);
+    assert!(shown.iter().all(|a| a.state.gear.compression_m[1] > 0.0));
+    assert!(shown.iter().all(|a| (0.5..4.0).contains(&a.state.agl_m)));
+    // The time runs out for those who stay.
+    game.run(20.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
+    assert!(game.server.world().aircraft.iter().all(|a| !a.safe));
+}
+
+#[test]
+fn a_take_off_is_foretold_on_a_bad_link() {
+    let mut game = Game::new(
+        runway_config(Mode::FreeForAll, 0),
+        &[LinkProfile::BAD_WIFI; 2],
+    );
+    let mut worst: f64 = 0.0;
+    for _ in 0..30 {
+        game.run(1.0, |_, w, t| {
+            let s = &w.player().state;
+            let inputs = if t < 6.0 {
+                brakes()
+            } else {
+                let (_, pitch, roll) = s.euler_rad();
+                let up = if s.tas_mps > 80.0 { 0.17 } else { 0.0 };
+                ControlInputs {
+                    throttle: 1.0,
+                    gear_down: s.gear.weight_on_wheels,
+                    pitch: ((up - pitch) * 2.0).clamp(-0.2, 0.5),
+                    roll: (-roll).clamp(-0.4, 0.4),
+                    ..ControlInputs::default()
+                }
+            };
+            (inputs, PlayerCombatCommands::default())
+        });
+        for s in &game.seats {
+            let c = s.client.stats();
+            worst = worst.max(c.corrections as f64 / c.snapshots.max(1) as f64);
+        }
+    }
+    for s in &game.seats {
+        assert!(!s.world.player().state.gear.weight_on_wheels, "it flies");
+        assert!(!s.world.player().safe);
+        assert!(s.world.player().is_alive());
+    }
+    assert!(worst < 0.1, "{worst} of the snapshots corrected something");
+}
+
+#[test]
+fn a_jet_that_stands_at_home_is_filled_and_armed() {
+    let mut game = Game::new(
+        runway_config(Mode::FreeForAll, 0),
+        &[LinkProfile::BROADBAND],
+    );
+    let burst = PlayerCombatCommands {
+        master_arm: true,
+        fire_gun: true,
+        ..PlayerCombatCommands::default()
+    };
+    game.run(6.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
+    let full = game.seats[0].world.player().gun.rounds_left;
+    game.run(1.0, |_, _, _| (brakes(), burst));
+    game.run(3.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
+    let seat = &game.seats[0];
+    assert!(seat.world.player().gun.rounds_left < full);
+    assert!(!seat.world.player().safe, "a shot ends the protection");
+    assert!(seat.client.service().is_some_and(|p| p < 0.6));
+    game.run(12.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
+    let seat = &game.seats[0];
+    assert_eq!(seat.world.player().gun.rounds_left, full);
+    assert_eq!(seat.client.service(), None);
+    let told = seat.news.iter().filter(|n| **n == News::Serviced).count();
+    assert_eq!(told, 1);
+}
+
+#[test]
+fn a_map_without_an_airfield_starts_everybody_in_the_air() {
+    let mut c = runway_config(Mode::FreeForAll, 0);
+    c.pavements.clear();
+    let mut game = Game::new(c, &[LinkProfile::LAN]);
+    game.weave(5.0);
+    let s = &game.seats[0].world.player().state;
+    assert!(game.seats[0].client.flying() && s.agl_m > 1_000.0);
+}
+
+/// A stall of the network makes the client set its clock. The jet must go on
+/// from where it is, also at take-off speed.
+#[test]
+fn a_jump_of_the_clock_does_not_throw_the_jet_back() {
+    let mut game = Game::new(
+        runway_config(Mode::FreeForAll, 0),
+        &[LinkProfile::LONG_HAUL],
+    );
+    let mut last: Option<DVec3> = None;
+    let mut worst: f64 = 0.0;
+    game.run(60.0, |_, w, t| {
+        let s = &w.player().state;
+        if t > 8.0 {
+            // What is not explained by its own speed.
+            let way = last.map_or(0.0, |p| (s.pos_ned_m - p).length());
+            worst = worst.max((way - s.vel_ned_mps.length() * SIM_DT_S).abs());
+        }
+        last = Some(s.pos_ned_m);
+        // Up and down the runway at a fast taxi.
+        let on = s.vel_ned_mps.length() < 25.0 && t > 4.0 && s.pos_ned_m.x < 1_000.0;
+        let inputs = if on {
+            ControlInputs {
+                throttle: 0.6,
+                gear_down: true,
+                ..ControlInputs::default()
+            }
+        } else {
+            brakes()
+        };
+        (inputs, PlayerCombatCommands::default())
+    });
+    // At 25 m/s a clock that is wrong by the round trip would mean 7.5 m.
+    assert!(worst < 4.0, "{worst} m in one tick");
+}
+
+/// A client that got too far ahead was once told that it was late, and ran
+/// away for good.
+#[test]
+fn commands_find_their_time_on_a_hostile_link() {
+    let mut g = Game::new(config(Mode::FreeForAll, 0), &[LinkProfile::HOSTILE; 2]);
+    g.weave(60.0);
+    let before = g.server.stats();
+    g.weave(60.0);
+    let now = g.server.stats();
+    let on_time = now.commands_on_time - before.commands_on_time;
+    let missing = now.commands_missing - before.commands_missing;
+    assert!(
+        on_time > 2 * missing,
+        "{on_time} on time, {missing} missing"
+    );
 }

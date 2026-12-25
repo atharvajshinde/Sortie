@@ -9,6 +9,7 @@
 //! * `jet-views` renders an aircraft in named poses from named sides.
 //! * `sky-views` renders a contact sheet of the sky at set sun heights.
 //! * `sky-lapse` plays an evening in one view and looks for jumps.
+//! * `online-trip` flies computer pilots over a real network connection.
 //! * `compare` compares two PNG files.
 //! * `bake-font` bakes the B612 UI fonts into a distance-field atlas.
 //!
@@ -26,6 +27,7 @@ mod harness;
 mod jet_views;
 mod lod_check;
 mod map_views;
+mod online_trip;
 mod people_views;
 mod pictures;
 mod sky_lapse;
@@ -66,6 +68,13 @@ fn main() -> ExitCode {
         Command::SkyLapse(a) => sky_lapse::run(&a),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::PeopleViews(a) => people_views::run(&a).map(|()| true),
+        Command::OnlineTrip(a) => match online_trip::run(&a) {
+            Ok(good) => Ok(good),
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::from(2);
+            }
+        },
         Command::Compare(a) => compare(&a),
         Command::Bake(a) => match bake::run(&a) {
             Ok(_) => Ok(true),

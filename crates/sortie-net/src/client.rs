@@ -27,6 +27,7 @@ use crate::interp::Track;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
     ClientMessage, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, STANDARD, ServerMessage,
+    SpawnPlace, Start,
 };
 use crate::snapshot::{BombRecord, MissileRecord, OwnerRecord, Snapshot};
 use crate::transport::Transport;
@@ -88,6 +89,8 @@ pub enum News {
     RoundOver(Option<String>),
     /// A new round starts.
     RoundStart,
+    /// The ground crew has filled, armed and repaired the player's aircraft.
+    Serviced,
 }
 
 /// Counters for the network display and for tests.
@@ -215,7 +218,13 @@ pub struct Client<T> {
     /// Leads are ignored until this local tick.
     deaf_until: u64,
     own: Option<u16>,
-    pending_spawn: Option<(u16, u32, AircraftStart)>,
+    /// The own aircraft began on the runway.
+    from_runway: bool,
+    /// How the newest aircraft began, until it has been asked for.
+    new_jet: Option<Start>,
+    /// Progress of the ground crew, in fifteenths.
+    service: u8,
+    pending_spawn: Option<(u16, u32, SpawnPlace)>,
     newest_own: Option<(u32, OwnerRecord)>,
     applied_own: u32,
     tracks: HashMap<u16, Track>,
@@ -230,13 +239,6 @@ pub struct Client<T> {
     news: VecDeque<News>,
     rng: SplitMix64,
     stats: ClientStats,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct AircraftStart {
-    pos_ned_m: DVec3,
-    heading_rad: f64,
-    speed_mps: f64,
 }
 
 impl<T> std::fmt::Debug for Client<T> {
@@ -281,6 +283,9 @@ impl<T: Transport> Client<T> {
             leads: VecDeque::new(),
             deaf_until: 0,
             own: None,
+            from_runway: false,
+            new_jet: None,
+            service: 0,
             pending_spawn: None,
             newest_own: None,
             applied_own: 0,
@@ -348,6 +353,28 @@ impl<T: Transport> Client<T> {
     /// True while the player has an aircraft.
     pub fn flying(&self) -> bool {
         self.own.is_some()
+    }
+
+    /// How the player's aircraft began, once after each new one.
+    pub fn take_new_jet(&mut self) -> Option<Start> {
+        self.new_jet.take()
+    }
+
+    /// How far the ground crew has come with the player's aircraft, 0 to 1;
+    /// `None` while it does not work.
+    pub fn service(&self) -> Option<f64> {
+        (self.service > 0).then(|| f64::from(self.service) / 15.0)
+    }
+
+    /// Tick at whose beginning the player's aircraft is where the world has it
+    /// now, on the server's clock.
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    /// Entity of the player's aircraft on the server.
+    pub fn own_id(&self) -> Option<u16> {
+        self.own
     }
 
     /// The next thing to tell the player.
@@ -593,16 +620,9 @@ impl<T: Transport> Client<T> {
             ServerMessage::Spawned {
                 aircraft,
                 tick,
-                pos_ned_m,
-                heading_rad,
-                speed_mps,
+                place,
             } => {
-                let start = AircraftStart {
-                    pos_ned_m,
-                    heading_rad,
-                    speed_mps,
-                };
-                self.pending_spawn = Some((aircraft, tick, start));
+                self.pending_spawn = Some((aircraft, tick, place));
                 self.news.push_back(News::Spawned);
             }
             ServerMessage::Hit { rounds, .. } => self.news.push_back(News::Hit(rounds)),
@@ -636,6 +656,7 @@ impl<T: Transport> Client<T> {
                 let from = from.map(|p| self.name_of(p));
                 self.news.push_back(News::Chat(from, text));
             }
+            ServerMessage::Serviced => self.news.push_back(News::Serviced),
             ServerMessage::Round { running, winner } => {
                 let teams = self.map.as_ref().is_some_and(|m| m.mode == Mode::Teams);
                 self.news.push_back(if running {
@@ -703,10 +724,7 @@ impl<T: Transport> Client<T> {
             && self.leads.len() >= 10
             && !(-6.0..=60.0).contains(&least)
         {
-            self.tick = self
-                .tick
-                .saturating_add_signed((SPARE_TICKS - least) as i32);
-            self.past.clear();
+            self.jump(world, (SPARE_TICKS - least) as i32, ground);
             self.go_deaf();
         }
         let view = self.clock.advance(self.local_ticks as f64);
@@ -736,33 +754,35 @@ impl<T: Transport> Client<T> {
             &lock,
             self.counts,
             lag.clamp(0.0, MAX_VIEW_LAG_TICKS),
-        );
+        )
+        .meant_for(self.own.map(u32::from));
 
         // Gusts come from the server's clock, so both sides fly through the
         // same ones.
         world.wind_ahead_s = (f64::from(self.tick) - 1.0) * SIM_DT_S - world.sim_time_s;
         self.show_ships(world);
         self.settle_own(world, ground);
-        self.pose_others(world, view);
+        self.pose_others(world, view, ground);
 
         // The own aircraft flies with exactly what the server will use.
+        let flown = self.flown(command);
         let before = self.own.map(|_| world.player().state);
         let local = PlayerCombatCommands {
-            master_arm: command.master_arm(),
-            fire_gun: command.gun(),
+            master_arm: flown.master_arm(),
+            fire_gun: flown.gun(),
             fire_missile: false,
             fire_aim120: None,
             deploy_flare: false,
             drop_bomb: None,
             ..*cmds
         };
-        let mut events = world.step_tick(&command.inputs(), &local, &ground, SIM_DT_S);
+        let mut events = world.step_tick(&flown.inputs(), &local, &ground, SIM_DT_S);
         let mut kick = DVec3::ZERO;
         if let Some(mut plain) = before
             && world.player().is_alive()
         {
             let time_s = f64::from(self.tick) * SIM_DT_S;
-            world.fly_alone(&mut plain, &command.inputs(), time_s, &ground, SIM_DT_S);
+            world.fly_alone(&mut plain, &flown.inputs(), time_s, &ground, SIM_DT_S);
             kick = world.player().state.vel_ned_mps - plain.vel_ned_mps;
         }
         self.past.push_back(Past {
@@ -787,6 +807,14 @@ impl<T: Transport> Client<T> {
         events
     }
 
+    /// What the own aircraft does with a command, as the server sees it.
+    fn flown(&self, command: Command) -> Command {
+        match self.own {
+            Some(id) if self.from_runway => command.on_runway(u32::from(id)),
+            _ => command,
+        }
+    }
+
     fn send_packet(&mut self) {
         let mut w = BitWriter::new();
         let header = self
@@ -803,17 +831,13 @@ impl<T: Transport> Client<T> {
     /// Takes over a new aircraft, and compares the own flight with the
     /// newest word from the server.
     fn settle_own(&mut self, world: &mut CombatWorld, ground: &dyn Fn(f64, f64) -> f64) {
-        if let Some((id, tick, start)) = self.pending_spawn.take() {
+        if let Some((id, tick, place)) = self.pending_spawn.take() {
             self.own = Some(id);
+            self.from_runway = place.start == Start::Runway;
+            self.new_jet = Some(place.start);
+            self.service = 0;
             self.tracks.remove(&id);
-            let state = AircraftState::airborne(
-                &world.airframe.spec,
-                start.pos_ned_m,
-                start.heading_rad,
-                start.speed_mps,
-                START_FUEL_FRACTION,
-                0.78,
-            );
+            let state = place.aircraft(&world.airframe.spec);
             world.leave_wreck(PLAYER_ID);
             let player = world.player_mut();
             player.damage = DamageState::default();
@@ -821,6 +845,7 @@ impl<T: Transport> Client<T> {
             player.gun.rounds_left = 0;
             player.state = state;
             player.equip_loadout(usize::from(self.loadout));
+            player.safe = self.from_runway;
             let equipped = player.state;
             for p in &mut self.past {
                 p.state = None;
@@ -837,6 +862,7 @@ impl<T: Transport> Client<T> {
             return;
         }
         self.applied_own = tick;
+        self.service = record.service;
         record.apply_combat(world.player_mut());
         let mut truth = match self.past.iter().find(|p| p.tick == tick) {
             Some(Past { state: Some(s), .. }) => {
@@ -850,16 +876,61 @@ impl<T: Transport> Client<T> {
         record.apply(&mut truth);
         self.stats.corrections += 1;
         if let Some(now) = self.replay(world, tick, truth, ground) {
-            let player = world.player_mut();
-            let shift = player.state.pos_ned_m + self.fade.0 - now.pos_ned_m;
-            self.stats.last_shift_m = (player.state.pos_ned_m - now.pos_ned_m).length();
-            self.fade = if shift.length() > SNAP_M {
-                (DVec3::ZERO, DQuat::IDENTITY)
-            } else {
-                let turn = (self.fade.1 * player.state.att * now.att.conjugate()).normalize();
-                (shift, turn)
-            };
-            player.state = now;
+            self.stats.last_shift_m = (world.player().state.pos_ned_m - now.pos_ned_m).length();
+            self.move_own(world, now);
+        }
+    }
+
+    /// Puts the own aircraft somewhere else, and lets the picture follow.
+    fn move_own(&mut self, world: &mut CombatWorld, now: AircraftState) {
+        let player = world.player_mut();
+        let shift = player.state.pos_ned_m + self.fade.0 - now.pos_ned_m;
+        self.fade = if shift.length() > SNAP_M {
+            (DVec3::ZERO, DQuat::IDENTITY)
+        } else {
+            let turn = (self.fade.1 * player.state.att * now.att.conjugate()).normalize();
+            (shift, turn)
+        };
+        player.state = now;
+    }
+
+    /// Sets the own clock forward or back by some ticks, and the own aircraft
+    /// with it: a jet that kept its place would be wrong by its way in that
+    /// time, and be pulled about until the server's answer comes.
+    fn jump(&mut self, world: &mut CombatWorld, ticks: i32, ground: &dyn Fn(f64, f64) -> f64) {
+        let was = self.tick;
+        self.tick = was.saturating_add_signed(ticks);
+        // Or nothing would be sent until the old time comes round again.
+        self.sent_tick = self.sent_tick.min(self.tick);
+        let last = self.past.back().filter(|p| p.tick + 1 == was).copied();
+        let now = match last {
+            Some(last) if ticks >= 0 && (ticks as usize) < PAST_TICKS => {
+                // The server repeats the last command where none came.
+                self.past.extend((was..self.tick).map(|tick| Past {
+                    tick,
+                    state: None,
+                    command: last.command,
+                    kick: DVec3::ZERO,
+                }));
+                while self.past.len() > PAST_TICKS {
+                    self.past.pop_front();
+                }
+                self.own
+                    .and_then(|_| self.replay(world, was, world.player().state, ground))
+            }
+            Some(_) if ticks < 0 && self.past.iter().any(|p| p.tick == self.tick) => {
+                let then = self.past.iter().find(|p| p.tick == self.tick);
+                let state = then.and_then(|p| p.state);
+                self.past.retain(|p| p.tick < self.tick);
+                state.filter(|_| self.own.is_some())
+            }
+            _ => {
+                self.past.clear();
+                None
+            }
+        };
+        if let Some(now) = now {
+            self.move_own(world, now);
         }
     }
 
@@ -878,6 +949,7 @@ impl<T: Transport> Client<T> {
         }
         let mut s = start;
         let wreck = !world.player().is_alive();
+        let (own, from_runway) = (self.own.map(u32::from), self.from_runway);
         for p in self.past.iter_mut().filter(|p| p.tick >= tick) {
             p.state = Some(s);
             let time_s = f64::from(p.tick) * SIM_DT_S;
@@ -885,7 +957,11 @@ impl<T: Transport> Client<T> {
                 let spec = &world.player().airframe.spec;
                 world.step_wreck(spec, &mut s, time_s, &ground, SIM_DT_S);
             } else {
-                world.fly_alone(&mut s, &p.command.inputs(), time_s, &ground, SIM_DT_S);
+                let command = match own {
+                    Some(id) if from_runway => p.command.on_runway(id),
+                    _ => p.command,
+                };
+                world.fly_alone(&mut s, &command.inputs(), time_s, &ground, SIM_DT_S);
             }
             world.wear(&mut s, &world.player().damage, SIM_DT_S);
             s.vel_ned_mps += p.kick;
@@ -906,7 +982,12 @@ impl<T: Transport> Client<T> {
     }
 
     /// Places every other aircraft for the coming tick.
-    fn pose_others(&mut self, world: &mut CombatWorld, view: Option<f64>) {
+    fn pose_others(
+        &mut self,
+        world: &mut CombatWorld,
+        view: Option<f64>,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) {
         let Some(view) = view else { return };
         let my_side = self
             .roster
@@ -975,7 +1056,7 @@ impl<T: Transport> Client<T> {
                 }
             };
             let ac = &mut world.aircraft[at];
-            show_as(ac, &r, guessed);
+            show_as(ac, &r, guessed, ground);
             ac.friendly = friendly;
         }
     }
@@ -1153,9 +1234,26 @@ impl<T: Transport> Client<T> {
 }
 
 /// Makes an aircraft of the local world show a record.
-fn show_as(ac: &mut CombatAircraft, r: &crate::snapshot::RemoteRecord, guessed: bool) {
+fn show_as(
+    ac: &mut CombatAircraft,
+    r: &crate::snapshot::RemoteRecord,
+    guessed: bool,
+    ground: &dyn Fn(f64, f64) -> f64,
+) {
     let mut next = ac.state;
     r.apply(&mut next);
+    // The struts are not sent: they follow from the ground under the wheels.
+    if r.on_ground {
+        let (pos, att) = (next.pos_ned_m, next.att);
+        next.gear
+            .show_struts(&ac.airframe.spec.gear, pos, att, ground);
+    } else {
+        next.gear.compression_m = [0.0; 3];
+    }
+    ac.safe = r.safe;
+    // Without it no other jet near the ground would cast a shadow.
+    let at = next.render_pos_m();
+    next.agl_m = at.y - ground(at.x, at.z);
     next.tas_mps = next.vel_ned_mps.length();
     let atmosphere = sortie_sim::atmosphere::AtmosphereSample::at_altitude(next.altitude_m());
     next.mach = atmosphere.mach(next.tas_mps);

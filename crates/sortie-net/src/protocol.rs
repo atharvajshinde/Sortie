@@ -4,6 +4,8 @@
 use glam::DVec3;
 use sortie_core::ships::{Harm, Sinking};
 use sortie_core::sky_state::Weather;
+use sortie_sim::aircraft::{AircraftSpec, AircraftState, START_FUEL_FRACTION};
+use sortie_sim::frames;
 use sortie_sim::wind::{Wind, WindLevel};
 
 use crate::fleet::JET_BITS;
@@ -81,6 +83,30 @@ impl Mode {
     }
 }
 
+/// Where players begin, and begin again after a loss. AI pilots always begin
+/// in the air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Start {
+    /// In the air, near the fight.
+    #[default]
+    Air,
+    /// On the runway with the engine running.
+    Runway,
+}
+
+impl Start {
+    /// Every start, in menu order.
+    pub const ALL: [Self; 2] = [Self::Air, Self::Runway];
+
+    /// Name on screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Air => "In the air",
+            Self::Runway => "On the runway",
+        }
+    }
+}
+
 /// A side. In a free for all it only separates people from AI pilots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -117,6 +143,8 @@ pub struct MapInfo {
     pub seed: u64,
     /// How much the air moves.
     pub wind: WindLevel,
+    /// Where players begin.
+    pub start: Start,
 }
 
 impl MapInfo {
@@ -135,6 +163,7 @@ impl MapInfo {
         w.uint(self.seed, 64);
         let i = WindLevel::ALL.iter().position(|l| *l == self.wind);
         w.uint(i.unwrap_or(0) as u64, 2);
+        w.flag(self.start == Start::Runway);
     }
 
     pub(crate) fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -159,11 +188,13 @@ impl MapInfo {
             wind: *WindLevel::ALL
                 .get(usize::from(r.u8(2)?))
                 .ok_or(WireError::Invalid("wind"))?,
+            start: if r.flag()? { Start::Runway } else { Start::Air },
         })
     }
 }
 
-/// Answer to a query, for a list of servers.
+/// Answer to a query, for a list of servers. Its bytes stay as they are in every
+/// version, so that programs of other versions can say why they cannot join.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfo {
     /// Protocol the server speaks.
@@ -306,6 +337,50 @@ pub struct RosterEntry {
     pub ping_ms: u16,
 }
 
+/// Where a new aircraft appears. Server and client make the same aircraft
+/// from it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpawnPlace {
+    /// Its centre in the air, or the ground under it on a runway, NED metres.
+    pub pos_ned_m: DVec3,
+    /// Heading, radians.
+    pub heading_rad: f64,
+    /// Speed, m/s.
+    pub speed_mps: f64,
+    /// Whether it stands on its wheels or flies.
+    pub start: Start,
+}
+
+impl SpawnPlace {
+    /// The new aircraft, before its loadout is hung on.
+    pub fn aircraft(&self, spec: &AircraftSpec) -> AircraftState {
+        match self.start {
+            Start::Air => AircraftState::airborne(
+                spec,
+                self.pos_ned_m,
+                self.heading_rad,
+                self.speed_mps,
+                START_FUEL_FRACTION,
+                SPAWN_THROTTLE,
+            ),
+            Start::Runway => {
+                let at = frames::ned_to_render_pos(self.pos_ned_m);
+                AircraftState::on_runway(
+                    spec,
+                    at.x,
+                    at.z,
+                    at.y,
+                    self.heading_rad,
+                    START_FUEL_FRACTION,
+                )
+            }
+        }
+    }
+}
+
+/// Throttle of a jet that appears in the air.
+const SPAWN_THROTTLE: f64 = 0.78;
+
 /// Reliable messages from the server.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
@@ -317,12 +392,8 @@ pub enum ServerMessage {
         aircraft: u16,
         /// Server tick at which it appears.
         tick: u32,
-        /// Position, NED metres.
-        pos_ned_m: DVec3,
-        /// Heading, radians.
-        heading_rad: f64,
-        /// Speed, m/s.
-        speed_mps: f64,
+        /// Where and how it appears.
+        place: SpawnPlace,
     },
     /// You hit something.
     Hit {
@@ -377,6 +448,8 @@ pub enum ServerMessage {
         /// Everything that happened to it so far.
         harm: Harm,
     },
+    /// The ground crew has filled, armed and repaired your aircraft.
+    Serviced,
 }
 
 /// Reliable messages from a client.
@@ -461,18 +534,17 @@ impl ServerMessage {
             Self::Spawned {
                 aircraft,
                 tick,
-                pos_ned_m,
-                heading_rad,
-                speed_mps,
+                place,
             } => {
                 w.uint(1, 4);
                 w.uint(u64::from(*aircraft), 16);
                 w.uint(u64::from(*tick), 32);
-                for v in pos_ned_m.to_array() {
+                for v in place.pos_ned_m.to_array() {
                     w.f64(v);
                 }
-                w.f64(*heading_rad);
-                w.f64(*speed_mps);
+                w.f64(place.heading_rad);
+                w.f64(place.speed_mps);
+                w.flag(place.start == Start::Runway);
             }
             Self::Hit {
                 target,
@@ -530,6 +602,7 @@ impl ServerMessage {
                     w.flag(s.to_port);
                 }
             }
+            Self::Serviced => w.uint(9, 4),
         }
         w.finish()
     }
@@ -564,9 +637,12 @@ impl ServerMessage {
             1 => Self::Spawned {
                 aircraft: r.u16(16)?,
                 tick: r.u32(32)?,
-                pos_ned_m: DVec3::new(r.f64()?, r.f64()?, r.f64()?),
-                heading_rad: r.f64()?,
-                speed_mps: r.f64()?,
+                place: SpawnPlace {
+                    pos_ned_m: DVec3::new(r.f64()?, r.f64()?, r.f64()?),
+                    heading_rad: r.f64()?,
+                    speed_mps: r.f64()?,
+                    start: if r.flag()? { Start::Runway } else { Start::Air },
+                },
             },
             2 => Self::Hit {
                 target: r.u16(16)?,
@@ -604,6 +680,7 @@ impl ServerMessage {
                 ship: r.u8(8)?,
                 harm: read_harm(r)?,
             },
+            9 => Self::Serviced,
             _ => return Err(WireError::Invalid("server message")),
         })
     }
