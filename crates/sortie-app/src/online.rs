@@ -14,7 +14,7 @@ use sortie_net::fleet::Fleet;
 use sortie_net::host::{HostOptions, Hosted, game_content};
 use sortie_net::packet::Refusal;
 use sortie_net::protocol::{
-    DEFAULT_PORT, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, ServerInfo, Side,
+    DEFAULT_PORT, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry, ServerInfo, Side, Start,
 };
 use sortie_net::random_u64;
 use sortie_net::transport::Udp;
@@ -43,6 +43,14 @@ enum ModeDef {
     Duel,
 }
 
+/// Where players begin, for the settings file.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Start")]
+enum StartDef {
+    Air,
+    Runway,
+}
+
 /// What the player chose for online play.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +65,9 @@ pub struct OnlineSettings {
     pub weather: Weather,
     #[serde(with = "ModeDef")]
     pub mode: Mode,
+    /// Where players begin. A map without an airfield has only the air.
+    #[serde(with = "StartDef")]
+    pub start: Start,
     pub bots: u8,
     /// Kills that end a round; 0 for no end.
     pub score: u16,
@@ -71,6 +82,7 @@ impl Default for OnlineSettings {
             sky: "noon".to_owned(),
             weather: Weather::default(),
             mode: Mode::FreeForAll,
+            start: Start::Air,
             bots: 4,
             score: 10,
         }
@@ -266,6 +278,7 @@ impl Lobby {
             score_limit: s.score,
             seed: random_u64(),
             wind,
+            start: s.start,
         };
         let options = HostOptions {
             name: format!("{}'s game", s.name),
@@ -487,6 +500,7 @@ impl Lobby {
                     self.round_over = Some(line);
                     continue;
                 }
+                News::Serviced => "Fuel, weapons and repairs are done.".to_owned(),
                 News::RoundStart => {
                     self.round_over = None;
                     "A new round begins.".to_owned()
@@ -514,9 +528,18 @@ impl Lobby {
         self.round_over.is_some()
     }
 
-    /// The card at the top left: the standing, then the news.
-    pub fn banner(&self, alive: bool) -> UiBanner {
+    /// The card at the top left: the standing, what goes on around the
+    /// player's jet on the ground, then the news. `safe` says that nothing
+    /// harms the jet yet.
+    pub fn banner(&self, alive: bool, safe: bool) -> UiBanner {
         let mut lines: Vec<String> = self.lines.iter().map(|l| l.0.clone()).collect();
+        let service = match &self.step {
+            Step::Joined(c, _) if alive => c.service(),
+            _ => None,
+        };
+        if let Some(line) = ground_line(service, safe && alive) {
+            lines.insert(0, line);
+        }
         let quiet_s = match &self.step {
             Step::Joined(c, _) => c.silent_s(),
             _ => 0.0,
@@ -548,6 +571,19 @@ pub fn cannot_join(info: &ServerInfo) -> Option<&'static str> {
         Some(Refusal::Full.sentence())
     } else {
         None
+    }
+}
+
+/// What the player should know about a jet that stands on the ground.
+fn ground_line(service: Option<f64>, safe: bool) -> Option<String> {
+    match service {
+        Some(part) => {
+            let percent = (part * 100.0).round();
+            Some(format!(
+                "Fuel, weapons and repairs: {percent}%. Keep the brakes on."
+            ))
+        }
+        None => safe.then(|| "Nobody can harm you until you roll or shoot.".to_owned()),
     }
 }
 
@@ -631,12 +667,21 @@ mod tests {
             score_limit: 10,
             seed: 0,
             wind: WindLevel::Calm,
+            start: Start::Air,
         };
         assert_eq!(standing(&list, 0, Some(&map)), "You 3, Bo 5, first to 10");
         map.mode = Mode::Teams;
         map.score_limit = 0;
         assert_eq!(standing(&list, 0, Some(&map)), "Blue 3, Red 6");
         assert_eq!(standing(&[], 0, None), "You 0");
+    }
+
+    #[test]
+    fn a_jet_on_the_ground_is_told_what_goes_on() {
+        assert_eq!(ground_line(None, false), None);
+        assert!(ground_line(None, true).is_some_and(|l| l.contains("until you roll")));
+        let work = ground_line(Some(0.4), true).expect("a line");
+        assert!(work.contains("40%"), "{work}");
     }
 
     #[test]
@@ -671,6 +716,7 @@ mod tests {
                 score_limit: 0,
                 seed: 1,
                 wind: WindLevel::Light,
+                start: Start::Air,
             },
             port,
             places: 2,
@@ -730,11 +776,13 @@ mod tests {
     fn settings_survive_the_file() {
         let s = OnlineSettings {
             mode: Mode::Teams,
+            start: Start::Runway,
             ..OnlineSettings::default()
         };
         let text = ron::to_string(&s).expect("written");
         assert_eq!(ron::from_str::<OnlineSettings>(&text).expect("read"), s);
         let partial = ron::from_str::<OnlineSettings>("(name:\"Ann\")").expect("read");
         assert_eq!(partial.bots, OnlineSettings::default().bots);
+        assert_eq!(partial.start, Start::Air, "older files know no start");
     }
 }

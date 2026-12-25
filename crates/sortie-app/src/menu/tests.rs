@@ -740,13 +740,16 @@ fn a_name_and_an_address_can_be_typed() {
 
 #[test]
 fn a_game_is_hosted_with_the_chosen_rules() {
-    use sortie_net::protocol::Mode;
+    use sortie_net::protocol::{Mode, Start};
     let mut f = Fixture::new();
     let mut menu = Menu::default();
     menu.open_path("online/host");
     go_to(&mut menu, &mut f, "Rules");
     press(&mut menu, &mut f, Keycode::Right);
     assert_eq!(f.settings.online.mode, Mode::Teams);
+    go_to(&mut menu, &mut f, "Players begin");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.online.start, Start::Runway);
     go_to(&mut menu, &mut f, "AI pilots");
     for _ in 0..5 {
         press(&mut menu, &mut f, Keycode::Left);

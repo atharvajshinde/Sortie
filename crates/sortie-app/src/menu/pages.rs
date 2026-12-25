@@ -4,7 +4,7 @@ use glam::{DQuat, DVec3};
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_net::fleet::JET_NAMES;
-use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side};
+use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side, Start};
 use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{CampaignDesc, CampaignFlight, MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
@@ -687,6 +687,21 @@ fn online_host(d: &MenuData<'_>) -> Vec<Row> {
             },
         ),
     ];
+    if map.is_none_or(|m| m.airfield.is_some()) {
+        rows.push(choice(
+            "Players begin",
+            s.start.label(),
+            set(HostField::Start),
+            match s.start {
+                Start::Air => "1,800 m above the ground, near the fight.",
+                Start::Runway => {
+                    "Lined up with the engine running. Each side has its own end. AI pilots begin in the air."
+                }
+            },
+        ));
+    } else {
+        rows.push(text("Players begin in the air: this map has no airfield."));
+    }
     if s.mode != Mode::Duel {
         rows.push(choice(
             "AI pilots",

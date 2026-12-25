@@ -9,7 +9,7 @@ use glam::DVec3;
 use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
 use sortie_net::host::{HostOptions, Hosted, game_content};
-use sortie_net::protocol::{MapInfo, Mode};
+use sortie_net::protocol::{MapInfo, Mode, Start};
 use sortie_net::transport::Udp;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
@@ -39,6 +39,7 @@ fn two_players_meet_on_a_hosted_server() {
             score_limit: 0,
             seed: 1,
             wind: WindLevel::Light,
+            start: Start::Air,
         },
         port,
         places: 4,

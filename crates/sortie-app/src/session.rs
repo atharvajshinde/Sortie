@@ -9,6 +9,7 @@ use sortie_core::ramp::LandingLight;
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
+use sortie_net::protocol::Start;
 use sortie_net::transport::Udp;
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
@@ -79,9 +80,8 @@ pub use ending::page_opacity;
 use ending::{Ending, seen_from_seat};
 pub use panel::DueTask;
 
-/// A jump of the player's jet longer than this within one tick means that the
-/// server gave it a new place, metres.
-const NEW_JET_M: f64 = 200.0;
+/// Throttle at which the pilot of an online jet lets go of the brakes.
+const OFF_THE_BRAKES: f64 = 0.1;
 /// Slower contacts are sliding, not a bump, m/s.
 const BUMP_MPS: f64 = 2.5;
 
@@ -242,6 +242,9 @@ pub struct FlightSession {
     drawn_offset: (DVec3, DQuat),
     /// The player got another jet from the server in this frame.
     pub new_jet: bool,
+    /// The brakes hold a jet that the server put on the runway until its
+    /// pilot opens the throttle: at idle it would roll into the one in front.
+    feet_on_brakes: bool,
     /// Rounds of the player's struck, as the server reports.
     pub server_hit: bool,
     /// The flight so far. Demos and online games are not filmed: more than
@@ -357,6 +360,7 @@ impl FlightSession {
             online: false,
             drawn_offset: (DVec3::ZERO, DQuat::IDENTITY),
             new_jet: false,
+            feet_on_brakes: false,
             server_hit: false,
             film: None,
             models: Vec::new(),
@@ -883,13 +887,20 @@ impl FlightSession {
     }
 
     /// The server gave the player another jet, somewhere else.
-    fn take_new_jet(&mut self) {
+    fn take_new_jet(&mut self, start: Start) {
         self.new_jet = true;
         self.forget_ending();
         self.inputs = ControlInputs {
             fbw_mode: self.inputs.fbw_mode,
-            ..StartPlace::Air.inputs()
+            ..match start {
+                Start::Air => StartPlace::Air,
+                Start::Runway => StartPlace::Runway,
+            }
+            .inputs()
         };
+        self.feet_on_brakes = start == Start::Runway;
+        // The way back that was shown belongs to the jet before.
+        self.ramp.reset();
         self.locked_target_id = None;
         self.effects.clear();
         self.air.clear();
@@ -1243,12 +1254,15 @@ impl FlightSession {
                 None => self.fly_tick(),
             };
             let ev = if let Some(c) = &mut server {
-                let was = self.world.player().state.pos_ned_m;
-                let ev = c.step(&mut self.world, &self.inputs, &cmds, &ground);
+                let mut inputs = self.inputs;
+                self.feet_on_brakes &= inputs.throttle < OFF_THE_BRAKES;
+                if self.feet_on_brakes {
+                    (inputs.brake_l, inputs.brake_r) = (1.0, 1.0);
+                }
+                let ev = c.step(&mut self.world, &inputs, &cmds, &ground);
                 self.drawn_offset = c.drawn_offset();
-                // No jet flies this far in a tick.
-                if self.world.player().state.pos_ned_m.distance(was) > NEW_JET_M {
-                    self.take_new_jet();
+                if let Some(start) = c.take_new_jet() {
+                    self.take_new_jet(start);
                 }
                 ev
             } else {
@@ -2965,7 +2979,10 @@ mod tests {
             (2.9..3.2).contains(&dark) && loud == 0.0,
             "{dark:.1} s dark"
         );
-        s.take_new_jet();
+        s.take_new_jet(Start::Runway);
+        assert!(s.feet_on_brakes, "it must not roll into the one in front");
+        s.take_new_jet(Start::Air);
+        assert!(!s.feet_on_brakes);
         assert_eq!(s.camera.mode, CameraMode::Chase, "the view is not back");
         assert!(!s.ending.is_running());
 

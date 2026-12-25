@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::Weather;
 use sortie_gl::ApiRequest;
+use sortie_net::transport::LinkProfile;
 use sortie_render::QualityTier;
 use sortie_render::people::Stance;
+
+use crate::online_trip::OnlineTripArgs;
 
 /// Options shared by the rendering commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +201,7 @@ pub enum Command {
     SkyViews(SkyViewsArgs),
     SkyLapse(SkyViewsArgs),
     MapViews(MapViewsArgs),
+    OnlineTrip(OnlineTripArgs),
     Compare(CompareArgs),
     Bake(BakeArgs),
     ValidateModel(ValidateArgs),
@@ -253,6 +257,13 @@ Usage:
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
   sortie-tools title-card [RENDER OPTIONS]         The opening card at five moments
+  sortie-tools online-trip [--map ID] [--jet <id>]... [--ai <n>] [--csv <FILE>]
+                         [--link lan|broadband|bad_wifi|long_haul|hostile]
+                         [--connect <IP:PORT>] [--wait <S>] [--most <S>] [--repeat]
+                                                   Computer pilots play over UDP on this machine:
+                                                   all take off from the runway, the first flies
+                                                   round, lands and is rearmed. Prints how far own
+                                                   and others' jets are from the server's
   sortie-tools compare <A.png> <B.png> [--diff <OUT.png>]
   sortie-tools terrain [--out <DIR>] [--preview <PNG>] [--test-map]
                                                    Generate the Vale terrain
@@ -585,6 +596,39 @@ where
                 golden_dir,
                 update,
             }))
+        }
+        "online-trip" => {
+            let mut a = OnlineTripArgs::default();
+            let mut jets = Vec::new();
+            let mut it = rest.into_iter();
+            while let Some(flag) = it.next() {
+                if flag == "--repeat" {
+                    a.repeat = true;
+                    continue;
+                }
+                let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                let bad = || format!("bad value `{v}` for {flag}");
+                let seconds = || {
+                    v.parse::<f64>()
+                        .ok()
+                        .filter(|s| (0.0..=7_200.0).contains(s))
+                };
+                match flag.as_str() {
+                    "--link" => a.link = LinkProfile::named(&v).ok_or_else(bad)?,
+                    "--ai" => a.bots = v.parse().map_err(|_| bad())?,
+                    "--connect" => a.connect = Some(v.parse().map_err(|_| bad())?),
+                    "--wait" => a.wait_s = seconds().ok_or_else(bad)?,
+                    "--most" => a.most_s = seconds().ok_or_else(bad)?,
+                    "--csv" => a.csv = Some(PathBuf::from(v)),
+                    "--jet" => jets.push(v),
+                    "--map" => a.map = v,
+                    _ => return Err(format!("unknown option `{flag}`")),
+                }
+            }
+            if !jets.is_empty() {
+                a.jets = jets;
+            }
+            Ok(Command::OnlineTrip(a))
         }
         "compare" => {
             let mut positional = Vec::new();

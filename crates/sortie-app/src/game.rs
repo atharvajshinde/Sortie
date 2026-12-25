@@ -961,8 +961,14 @@ impl Game {
         let online = &self.settings.online;
         match command {
             Command::HostGame => {
+                let mut rules = online.clone();
+                let map = self.maps.iter().find(|m| m.id == rules.map);
+                if map.is_some_and(|m| m.airfield.is_none()) {
+                    // The menu says so where the start is chosen.
+                    rules.start = sortie_net::protocol::Start::Air;
+                }
                 self.lobby
-                    .host(&self.data_dir, online, self.settings.pilot.wind);
+                    .host(&self.data_dir, &rules, self.settings.pilot.wind);
             }
             Command::Join { address, theatre } => {
                 self.lobby
@@ -1854,7 +1860,7 @@ impl Game {
                 let objective = if let Some(b) = eject_card(&f.session, io.config) {
                     Some(b)
                 } else if online {
-                    let mut b = self.lobby.banner(alive);
+                    let mut b = self.lobby.banner(alive, f.session.world.player().safe);
                     if writing {
                         // No card: whoever writes still flies.
                         b.lines.push(format!("Say: {}_", self.menu.chat_line()));

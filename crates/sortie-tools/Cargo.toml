@@ -16,6 +16,7 @@ ab_glyph.workspace = true
 sortie-assets.workspace = true
 sortie-core.workspace = true
 sortie-gl.workspace = true
+sortie-net.workspace = true
 sortie-render.workspace = true
 sortie-sim.workspace = true
 sortie-terrain.workspace = true

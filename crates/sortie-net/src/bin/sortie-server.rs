@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use sortie_core::sky_state::Weather;
 use sortie_net::host::{self, HostOptions};
-use sortie_net::protocol::{DEFAULT_PORT, MAX_PLAYERS, MapInfo, Mode};
+use sortie_net::protocol::{DEFAULT_PORT, MAX_PLAYERS, MapInfo, Mode, Start};
 use sortie_net::random_u64;
 use sortie_sim::wind::WindLevel;
 
@@ -27,6 +27,8 @@ Usage: sortie-server [options]
   --ai <n>           AI pilots, 0 to 24 (default: 4)
   --score <n>        kills that end a round, 0 for no end (default: 10)
   --wind <level>     calm, light or strong (default: light)
+  --start <place>    air or runway: where players begin (default: air). AI
+                     pilots always begin in the air
   --help             this text
 
 The data folder is found beside the program, or set SORTIE_DATA.
@@ -43,6 +45,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
             score_limit: 10,
             seed: random_u64(),
             wind: WindLevel::Light,
+            start: Start::Air,
         },
         port: DEFAULT_PORT,
         places: 10,
@@ -77,6 +80,13 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<HostOptions>, 
                     "teams" => Mode::Teams,
                     "duel" => Mode::Duel,
                     _ => return Err(format!("unknown mode `{value}`: ffa, teams or duel")),
+                }
+            }
+            "--start" => {
+                o.map.start = match value.as_str() {
+                    "air" => Start::Air,
+                    "runway" => Start::Runway,
+                    _ => return Err(format!("unknown start `{value}`: air or runway")),
                 }
             }
             "--wind" => {
@@ -128,10 +138,11 @@ fn main() -> ExitCode {
         }
     };
     tracing::info!(
-        "{}: {} on {}, UDP port {}, {} places, {} AI",
+        "{}: {} on {}, start {}, UDP port {}, {} places, {} AI",
         options.name,
         options.map.mode.label(),
         options.map.theatre,
+        options.map.start.label().to_lowercase(),
         options.port,
         options.places,
         options.bots

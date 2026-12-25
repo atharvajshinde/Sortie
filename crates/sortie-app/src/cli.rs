@@ -245,7 +245,8 @@ Options:
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
                                parking spot with the ground crew
   --trip-demo                  Watch it taxi out, fly once round the field, land and come back to the stand
-  --record <DIR>               Save every frame as PNG, 30 for each second of flight
+  --record <DIR>               Save every frame as PNG, 30 for each second of flight;
+                               online as many as the machine draws
   --show-beat <0-64>           Draw one beat of the airshow, without its song (for screenshots)
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)

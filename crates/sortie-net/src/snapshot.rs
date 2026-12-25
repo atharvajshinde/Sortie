@@ -30,6 +30,11 @@ const OMEGA: Signed = Signed {
     bits: 13,
     per_unit: 400.0,
 };
+/// The nosewheel turns up to 1.55 radians.
+const STEER: Signed = Signed {
+    bits: 6,
+    per_unit: 20.0,
+};
 const SURFACE: Signed = Signed {
     bits: 6,
     per_unit: 31.0 / SURFACE_MAX_RAD,
@@ -53,6 +58,8 @@ pub struct RemoteRecord {
     /// Flaps, airbrake, gear, canopy, nozzle, and the side and main weapon
     /// bays, 0 to 1.
     pub parts: [f64; 7],
+    /// Nosewheel, radians.
+    pub steer_rad: f64,
     /// Core speed, 0 to 1.
     pub n2: f64,
     /// Afterburner, 0 to 1.
@@ -75,11 +82,13 @@ pub struct RemoteRecord {
     pub empty: bool,
     /// Bit mask of store slots already spent.
     pub stores_gone: u16,
+    /// Just put on the runway: nothing harms it yet.
+    pub safe: bool,
 }
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 16;
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 16 + 6 + 1;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -101,6 +110,7 @@ impl RemoteRecord {
                 s.bays.open[0],
                 s.bays.open[1],
             ],
+            steer_rad: s.gear.steer_rad,
             n2: s.engine.n2,
             afterburner: s.engine.afterburner,
             hp: ac.damage.airframe_hp,
@@ -112,6 +122,7 @@ impl RemoteRecord {
             broken: s.gear.broken,
             empty: s.ejection.is_some(),
             stores_gone: ac.stores.gone_mask() as u16,
+            safe: ac.safe,
         }
     }
 
@@ -125,6 +136,7 @@ impl RemoteRecord {
         for p in self.parts {
             write_unit(w, p, 4);
         }
+        STEER.write(w, self.steer_rad);
         write_unit(w, self.n2, 7);
         write_unit(w, self.afterburner, 5);
         write_unit(w, self.hp, 5);
@@ -142,6 +154,7 @@ impl RemoteRecord {
             w.flag(b);
         }
         w.uint(u64::from(self.stores_gone), 16);
+        w.flag(self.safe);
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -163,6 +176,7 @@ impl RemoteRecord {
             omega_body_rad_s,
             surfaces_rad,
             parts,
+            steer_rad: STEER.read(r)?,
             n2: read_unit(r, 7)?,
             afterburner: read_unit(r, 5)?,
             hp: read_unit(r, 5)?,
@@ -174,6 +188,7 @@ impl RemoteRecord {
             broken: [r.flag()?, r.flag()?, r.flag()?],
             empty: r.flag()?,
             stores_gone: r.u16(16)?,
+            safe: r.flag()?,
         })
     }
 
@@ -196,6 +211,7 @@ impl RemoteRecord {
         ] = self.parts;
         f.gear_frac = s.gear.deploy;
         s.gear.weight_on_wheels = self.on_ground;
+        s.gear.steer_rad = self.steer_rad;
         s.gear.broken = self.broken;
         s.ejection = self.empty.then(|| left(s, false));
         s.engine.n2 = self.n2;
@@ -356,14 +372,28 @@ pub struct OwnerRecord {
     pub stores_gone: u16,
     /// Hits taken.
     pub hits_taken: u16,
+    /// How far the ground crew has come, in fifteenths; 0 while none works.
+    pub service: u8,
     flags: u16,
+    /// Struts and tyres, see [`sortie_sim::gear::GearState::contact`]. It is
+    /// sent only with weight on the wheels: a standing jet hangs on its bent
+    /// tyres, and would creep away from the server's without them.
+    contact: [f32; CONTACT_VALUES],
 }
 
 const OWNER_VALUES: usize = 41;
+const CONTACT_VALUES: usize = 9;
 
 impl OwnerRecord {
-    /// Bits of one record.
-    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 16;
+    /// Most bits of one record: those of a jet on its wheels.
+    pub const BITS: usize =
+        16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 4 + 16 + CONTACT_VALUES * 32;
+
+    /// Bits of this record.
+    pub fn bits(&self) -> usize {
+        let contact = if self.flag(0) { 0 } else { CONTACT_VALUES * 32 };
+        Self::BITS - contact
+    }
 
     /// Describes an aircraft for its own pilot.
     pub fn of(ac: &CombatAircraft) -> Self {
@@ -430,6 +460,7 @@ impl OwnerRecord {
             s.ejection.is_some(),
             s.ejection.is_some_and(|e| e.verdict == Verdict::Lived),
             s.ejection.is_some_and(|e| e.verdict == Verdict::TooFast),
+            ac.safe,
         ];
         Self {
             id: ac.id as u16,
@@ -442,11 +473,22 @@ impl OwnerRecord {
             flares: ac.flares_left.min(255) as u8,
             stores_gone: ac.stores.gone_mask() as u16,
             hits_taken: d.hits_taken.min(65_535) as u16,
+            service: 0,
+            contact: if s.gear.weight_on_wheels {
+                s.gear.contact().map(|v| v as f32)
+            } else {
+                [0.0; CONTACT_VALUES]
+            },
             flags: flags
                 .iter()
                 .enumerate()
                 .fold(0, |acc, (i, b)| acc | u16::from(*b) << i),
         }
+    }
+
+    /// Adds how far the ground crew has come, in fifteenths.
+    pub fn with_service(self, service: u8) -> Self {
+        Self { service, ..self }
     }
 
     /// Velocity, NED m/s.
@@ -506,9 +548,19 @@ impl OwnerRecord {
             && near(28, s.health.fin, 0.001)
             && near(31, s.stores_mass_kg, 0.5)
             && near(35, s.stores_drag_area_m2, 0.001)
+            && self.stands_like(s)
             && self.flag(1) == s.gear.crashed
             && [8, 9, 10].map(|i| self.flag(i)) == s.gear.broken
             && self.verdict() == s.ejection.map(|e| e.verdict)
+    }
+
+    /// Whether struts and tyres carry the jet as they do in `s`.
+    fn stands_like(&self, s: &AircraftState) -> bool {
+        let wheels = self.flag(0);
+        wheels == s.gear.weight_on_wheels
+            && (!wheels
+                || (self.contact.iter().zip(s.gear.contact()))
+                    .all(|(sent, own)| (f64::from(*sent) - own).abs() <= 0.005))
     }
 
     /// Overwrites `s` with the server's truth. Values the record does not
@@ -537,6 +589,9 @@ impl OwnerRecord {
         s.gear.deploy = v(23);
         s.gear.steer_rad = v(24);
         s.gear.weight_on_wheels = self.flag(0);
+        if self.flag(0) {
+            s.gear.set_contact(self.contact.map(f64::from));
+        }
         s.gear.crashed = self.flag(1);
         s.gear.broken = [8, 9, 10].map(|i| self.flag(i));
         s.ejection = self.verdict().map(|verdict| Ejection {
@@ -568,6 +623,7 @@ impl OwnerRecord {
         ac.stores.set_gone_mask(u32::from(self.stores_gone));
         ac.state.bays.open[0] = self.value(36);
         ac.state.bays.open[1] = self.value(37);
+        ac.safe = self.flag(14);
         let d = &mut ac.damage;
         d.airframe_hp = self.value(32);
         d.fuel_leak_kg_s = self.value(33);
@@ -594,7 +650,13 @@ impl OwnerRecord {
         w.uint(u64::from(self.flares), 8);
         w.uint(u64::from(self.stores_gone), 16);
         w.uint(u64::from(self.hits_taken), 16);
+        w.uint(u64::from(self.service & 0x0f), 4);
         w.uint(u64::from(self.flags), 16);
+        if self.flag(0) {
+            for v in self.contact {
+                w.f32(v);
+            }
+        }
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -604,7 +666,7 @@ impl OwnerRecord {
         for v in &mut values {
             *v = r.f32()?;
         }
-        Ok(Self {
+        let mut record = Self {
             id,
             pos_ned_m,
             values,
@@ -615,8 +677,16 @@ impl OwnerRecord {
             flares: r.u8(8)?,
             stores_gone: r.u16(16)?,
             hits_taken: r.u16(16)?,
+            service: r.u8(4)?,
             flags: r.u16(16)?,
-        })
+            contact: [0.0; CONTACT_VALUES],
+        };
+        if record.flag(0) {
+            for v in &mut record.contact {
+                *v = r.f32()?;
+            }
+        }
+        Ok(record)
     }
 }
 

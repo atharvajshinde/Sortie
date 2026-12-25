@@ -19,7 +19,7 @@ use sortie_terrain::woods::Woods;
 use sortie_terrain::{AirfieldDesc, Terrain, TerrainError};
 
 use crate::fleet::{self, Fleet};
-use crate::protocol::{MapInfo, content_hash};
+use crate::protocol::{MapInfo, Start, content_hash};
 use crate::server::{Server, ServerConfig};
 use crate::transport::Udp;
 
@@ -40,6 +40,9 @@ pub enum HostError {
         /// The system's answer.
         source: io::Error,
     },
+    /// Players were to begin on a runway that the map does not have.
+    #[error("the map {0} has no airfield to start from")]
+    NoAirfield(String),
 }
 
 /// What the owner of a server chooses.
@@ -135,6 +138,9 @@ pub fn clouds(terrain: &Terrain, weather: Weather, wind: Wind) -> Clouds {
 pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError> {
     let content = game_content(data, &options.map.theatre)?;
     let terrain = Terrain::load(&data.join("terrain").join(&options.map.theatre))?;
+    if options.map.start == Start::Runway && terrain.desc.airfields.is_empty() {
+        return Err(HostError::NoAirfield(options.map.theatre.clone()));
+    }
     let fleet = Fleet::load(data)?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, options.port));
     let socket = Udp::bind(address).map_err(|source| HostError::Io {

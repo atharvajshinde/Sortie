@@ -44,6 +44,14 @@ pub struct Command {
     /// How far in the past the client drew the other aircraft, eighths of a
     /// tick.
     view_lag: u8,
+    /// Which aircraft it is for, see [`life_of`]. 0 is none.
+    life: u8,
+}
+
+/// Short mark of an aircraft: 1 to 31. A new aircraft on the runway must not
+/// get the stick and throttle that its pilot held in the last one.
+pub fn life_of(aircraft: u32) -> u8 {
+    (aircraft % 31) as u8 + 1
 }
 
 impl Default for Command {
@@ -55,7 +63,8 @@ impl Default for Command {
 }
 
 const PACKED_BITS: u32 = 12 * 3 + 10 + 6 + 6;
-const SWITCH_BITS: u32 = 8;
+const SWITCH_BITS: u32 = 9;
+const LIFE_BITS: u32 = 5;
 
 impl Command {
     /// Rounds the controls. The one-shot counts (`[aim9, aim120, bomb, flare]`,
@@ -84,6 +93,7 @@ impl Command {
             cmds.master_arm,
             cmds.master_arm && cmds.fire_gun,
             inputs.eject,
+            inputs.switches.parking_brake,
         ] {
             w.flag(b);
         }
@@ -99,6 +109,29 @@ impl Command {
             bombs: counts[2] & 0x0f,
             flares: counts[3] & 0x0f,
             view_lag: (view_lag_ticks.clamp(0.0, MAX_VIEW_LAG_TICKS) / LAG_STEP).round() as u8,
+            life: 0,
+        }
+    }
+
+    /// Marks it as meant for this aircraft.
+    pub fn meant_for(self, aircraft: Option<u32>) -> Self {
+        let life = aircraft.map_or(0, life_of);
+        Self { life, ..self }
+    }
+
+    /// What an aircraft that began on the runway does with this command: one
+    /// that was given for an earlier aircraft only holds it with the brakes.
+    /// Server and client both ask this, so they agree on the first ticks.
+    pub fn on_runway(self, aircraft: u32) -> Self {
+        if self.life == life_of(aircraft) {
+            return self;
+        }
+        let standing = Self::new(&hold_still(), &PlayerCombatCommands::default(), [0; 4], 0.0);
+        Self {
+            packed: standing.packed,
+            switches: standing.switches,
+            lock: 0,
+            ..self
         }
     }
 
@@ -129,7 +162,10 @@ impl Command {
                 FbwMode::Normal
             },
             // Online every jet comes with its systems running.
-            switches: Switches::default(),
+            switches: Switches {
+                parking_brake: self.switch(8),
+                ..Switches::default()
+            },
             eject: self.switch(7),
         }
     }
@@ -166,6 +202,7 @@ impl Command {
         w.uint(u64::from(self.bombs & 0x0f), 4);
         w.uint(u64::from(self.flares & 0x0f), 4);
         w.uint(u64::from(self.view_lag), 8);
+        w.uint(u64::from(self.life), LIFE_BITS);
     }
 
     fn read(r: &mut BitReader<'_>, last: Option<Self>) -> Result<Self, WireError> {
@@ -181,7 +218,19 @@ impl Command {
             bombs: r.u8(4)?,
             flares: r.u8(4)?,
             view_lag: r.u8(8)?,
+            life: r.u8(LIFE_BITS)?,
         })
+    }
+}
+
+/// Idle, wheels down and brakes on.
+pub(crate) fn hold_still() -> ControlInputs {
+    ControlInputs {
+        throttle: 0.0,
+        gear_down: true,
+        brake_l: 1.0,
+        brake_r: 1.0,
+        ..ControlInputs::default()
     }
 }
 
@@ -217,7 +266,7 @@ pub fn read_commands(r: &mut BitReader<'_>) -> Result<Vec<(u32, Command)>, WireE
     for i in 0..n {
         let c = Command::read(r, last)?;
         last = Some(c);
-        if let Some(tick) = (last_tick + 1).checked_sub(n - i) {
+        if let Some(tick) = last_tick.checked_sub(n - 1 - i) {
             out.push((tick, c));
         }
     }
@@ -278,6 +327,53 @@ mod tests {
         assert_eq!(back[0], (102, all[2]));
         assert_eq!(back[7], (109, all[9]));
         assert!(size < 48, "{size} bytes");
+    }
+
+    #[test]
+    fn a_jet_on_the_runway_ignores_commands_for_the_one_before() {
+        let full = ControlInputs {
+            throttle: 1.0,
+            eject: true,
+            ..ControlInputs::default()
+        };
+        let cmds = PlayerCombatCommands {
+            master_arm: true,
+            fire_gun: true,
+            ..PlayerCombatCommands::default()
+        };
+        let c = Command::new(&full, &cmds, [1, 2, 3, 4], 5.0).meant_for(Some(7));
+        assert_eq!(c.on_runway(7), c);
+        let held = c.on_runway(8);
+        let i = held.inputs();
+        assert_eq!((i.throttle, i.brake_l, i.brake_r), (0.0, 1.0, 1.0));
+        assert!(i.gear_down && !i.eject && !held.gun());
+        // The counters go on, or a launch would be repeated.
+        assert_eq!((held.missiles, held.flares), (1, 4));
+        // Before the first aircraft there was none.
+        let none = Command::default().meant_for(None);
+        assert!((0..100).all(|id| none.on_runway(id).inputs().brake_l == 1.0));
+    }
+
+    #[test]
+    fn the_parking_brake_reaches_the_server() {
+        let mut inputs = ControlInputs::default();
+        inputs.switches.parking_brake = true;
+        let c = Command::new(&inputs, &PlayerCombatCommands::default(), [0; 4], 0.0);
+        let mut w = BitWriter::new();
+        write_commands(&mut w, 9, &[c]);
+        let bytes = w.finish();
+        let back = read_commands(&mut BitReader::new(&bytes)).expect("reads");
+        assert_eq!(back, [(9, c)]);
+        assert!(back[0].1.inputs().switches.parking_brake);
+    }
+
+    #[test]
+    fn the_last_tick_of_all_does_not_overflow() {
+        let mut w = BitWriter::new();
+        write_commands(&mut w, u32::MAX, &[Command::default(); 2]);
+        let bytes = w.finish();
+        let list = read_commands(&mut BitReader::new(&bytes)).expect("reads");
+        assert_eq!((list[0].0, list[1].0), (u32::MAX - 1, u32::MAX));
     }
 
     #[test]

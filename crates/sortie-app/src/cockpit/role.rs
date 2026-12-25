@@ -147,7 +147,7 @@ impl Role {
     pub fn is_system(self) -> bool {
         matches!(
             self,
-            Self::Battery | Self::Generator | Self::Starter | Self::Fuel | Self::ParkingBrake
+            Self::Battery | Self::Generator | Self::Starter | Self::Fuel
         )
     }
 

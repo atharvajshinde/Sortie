@@ -16,13 +16,14 @@ use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::{SIM_DT_S, frames};
 
+use crate::airfield::{FirstMoments, Places, Service, Work};
 use crate::channel::Channel;
-use crate::command::{Command, read_commands};
+use crate::command::{Command, hold_still, read_commands};
 use crate::fleet::Fleet;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
     Cause, ClientMessage, MAX_PLAYERS, MAX_ROSTER, MapInfo, Mode, PROTOCOL_VERSION, RosterEntry,
-    STANDARD, ServerInfo, ServerMessage, Side, clean,
+    STANDARD, ServerInfo, ServerMessage, Side, SpawnPlace, Start, clean,
 };
 use crate::snapshot::{BombRecord, MissileRecord, OwnerRecord, RemoteRecord, Snapshot};
 use crate::transport::Transport;
@@ -75,6 +76,12 @@ const HELLO_PER_S: f64 = 100.0;
 const SPAWN_AGL_M: f64 = 1_800.0;
 /// Speed of new aircraft, m/s.
 const SPAWN_MPS: f64 = 240.0;
+/// A pilot waits this long for a free place on the runway, then begins in the
+/// air, seconds.
+const PLACE_WAIT_S: f64 = 10.0;
+/// Aircraft higher than this above the airfield are not in anybody's way,
+/// metres.
+const OVERHEAD_M: f64 = 60.0;
 /// Seconds a client may take to load the map. It may be silent meanwhile.
 const LOADING_S: f64 = 60.0;
 
@@ -150,6 +157,15 @@ struct Pilot {
     kills: u16,
     deaths: u16,
     respawn_at_s: f64,
+    /// The present aircraft began on the runway.
+    from_runway: bool,
+    /// Its protection, while it lasts.
+    first_moments: Option<FirstMoments>,
+    /// It used a weapon in this tick.
+    shoots: bool,
+    service: Service,
+    /// Progress of the ground crew, in fifteenths.
+    serviced: u8,
 }
 
 #[derive(Debug)]
@@ -164,6 +180,10 @@ struct Client {
     last: Command,
     starved: u32,
     newest: u32,
+    /// Tick of the last command, if that was too early to be kept. The client
+    /// has to hear of it, or it would take itself for late and run further
+    /// ahead.
+    too_early: Option<u32>,
     /// One-shot presses already carried out (`[aim9, aim120, bomb, flare]`,
     /// mod 16); unknown for a new aircraft until its first command, because
     /// old commands may still arrive.
@@ -183,6 +203,7 @@ pub struct Server<T> {
     ground: Ground,
     world: CombatWorld,
     fleet: Fleet,
+    places: Places,
     tick: u32,
     now_s: f64,
     secret: RandomState,
@@ -222,12 +243,18 @@ impl<T: Transport> Server<T> {
         config.bots = config.bots.min((MAX_ROSTER - MAX_PLAYERS) as u8);
         let mut world = CombatWorld::without_player(Arc::clone(fleet.get(0)), config.map.seed);
         world.wind = config.map.air();
+        let places = Places::new(&config.pavements);
+        if config.map.start == Start::Runway && places.is_empty() {
+            tracing::warn!("this map has no airfield: everybody begins in the air");
+            config.map.start = Start::Air;
+        }
         world.set_airfields(std::mem::take(&mut config.pavements));
         world.set_cover(config.cover.take());
         world.clouds = std::mem::take(&mut config.clouds);
         let mut server = Self {
             world,
             fleet,
+            places,
             rng: SplitMix64::new(config.map.seed ^ 0x5E4E4),
             net,
             ground,
@@ -328,6 +355,8 @@ impl<T: Transport> Server<T> {
         );
         self.tick += 1;
         self.judge(&events);
+        self.guard_starts();
+        self.service_jets();
         self.clear_wrecks();
         self.run_round();
         if self.tick.is_multiple_of(SNAPSHOT_TICKS) {
@@ -382,6 +411,10 @@ impl<T: Transport> Server<T> {
                 };
                 match read_commands(r) {
                     Ok(list) => {
+                        if let Some((last, _)) = list.last() {
+                            let limit = self.tick + MAX_LEAD_TICKS;
+                            c.too_early = (*last > limit).then_some(*last);
+                        }
                         for (tick, cmd) in list {
                             if tick >= self.tick && tick <= self.tick + MAX_LEAD_TICKS {
                                 c.commands.insert(tick, cmd);
@@ -538,6 +571,7 @@ impl<T: Transport> Server<T> {
                 last: Command::default(),
                 starved: 0,
                 newest: 0,
+                too_early: None,
                 done: None,
                 urgency: HashMap::new(),
                 hits: HashMap::new(),
@@ -685,6 +719,8 @@ impl<T: Transport> Server<T> {
                         p.jet = jet;
                         p.loadout = loadout;
                         p.livery = livery;
+                        // The wait for a place on the runway begins now.
+                        p.respawn_at_s = self.now_s;
                     }
                     self.roster_changed = true;
                 }
@@ -743,6 +779,11 @@ impl<T: Transport> Server<T> {
                 kills: 0,
                 deaths: 0,
                 respawn_at_s: self.now_s,
+                from_runway: false,
+                first_moments: None,
+                shoots: false,
+                service: Service::default(),
+                serviced: 0,
             },
         );
         self.roster_changed = true;
@@ -774,24 +815,28 @@ impl<T: Transport> Server<T> {
         else {
             return;
         };
-        let (x, z, heading) = self.spawn_place(side);
-        let ground = (self.ground)(x, z);
-        let pos = frames::render_to_ned_pos(DVec3::new(x, ground + SPAWN_AGL_M, z));
+        let human = usize::from(player) < MAX_PLAYERS;
+        let place = if human && self.config.map.start == Start::Runway {
+            match self.runway_place(side) {
+                Some(p) => p,
+                None if !self.waited_long(player) => return,
+                None => self.air_place(side),
+            }
+        } else {
+            self.air_place(side)
+        };
+        let on_runway = place.start == Start::Runway;
         let airframe = Arc::clone(self.fleet.get(jet));
-        let mut state = AircraftState::airborne(
-            &airframe.spec,
-            pos,
-            heading,
-            SPAWN_MPS,
-            START_FUEL_FRACTION,
-            0.78,
-        );
-        state.agl_m = SPAWN_AGL_M;
+        let mut state = place.aircraft(&airframe.spec);
+        if !on_runway {
+            state.agl_m = SPAWN_AGL_M;
+        }
+        let pos = state.pos_ned_m;
         let friendly = side == Side::Blue;
         let Some(pilot) = self.pilots.get_mut(&player) else {
             return;
         };
-        let id = if usize::from(player) < MAX_PLAYERS {
+        let id = if human {
             let remote = Remote::Pilot(RemotePilot::default());
             self.world
                 .spawn_remote(airframe, pilot.name.clone(), friendly, state, remote)
@@ -801,8 +846,12 @@ impl<T: Transport> Server<T> {
         };
         if let Some(ac) = self.world.aircraft.iter_mut().find(|a| a.id == id) {
             ac.equip_loadout(usize::from(loadout));
+            ac.safe = on_runway;
         }
         pilot.aircraft = Some(id);
+        pilot.from_runway = on_runway;
+        pilot.first_moments = on_runway.then(|| FirstMoments::new(pos, self.now_s));
+        (pilot.service, pilot.serviced) = (Service::default(), 0);
         self.alive.insert(id, true);
         self.roster_changed = true;
         if let Some(c) = self.clients.get_mut(&player) {
@@ -816,11 +865,102 @@ impl<T: Transport> Server<T> {
             &ServerMessage::Spawned {
                 aircraft: id as u16,
                 tick: self.tick,
-                pos_ned_m: pos,
-                heading_rad: heading,
-                speed_mps: SPAWN_MPS,
+                place,
             },
         );
+    }
+
+    fn waited_long(&self, player: u8) -> bool {
+        let since_s = self.pilots.get(&player).map_or(0.0, |p| p.respawn_at_s);
+        self.now_s - since_s > PLACE_WAIT_S
+    }
+
+    /// A free place on the runway for a new aircraft of this side.
+    fn runway_place(&self, side: Side) -> Option<SpawnPlace> {
+        let low = |p: DVec3| -p.z - (self.ground)(p.y, -p.x) < OVERHEAD_M;
+        let jets: Vec<(DVec3, DVec3)> = self
+            .world
+            .aircraft
+            .iter()
+            .map(|a| (a.state.pos_ned_m, a.state.vel_ned_mps))
+            .filter(|(p, _)| low(*p))
+            .collect();
+        let side = (self.config.map.mode != Mode::FreeForAll).then_some(side);
+        let place = self.places.free(side, &jets)?;
+        let [x, z] = place.ground_m;
+        Some(SpawnPlace {
+            pos_ned_m: frames::render_to_ned_pos(DVec3::new(x, (self.ground)(x, z), z)),
+            heading_rad: place.heading_rad,
+            speed_mps: 0.0,
+            start: Start::Runway,
+        })
+    }
+
+    /// Where a new aircraft of this side appears in the air.
+    fn air_place(&mut self, side: Side) -> SpawnPlace {
+        let (x, z, heading_rad) = self.spawn_place(side);
+        let altitude_m = (self.ground)(x, z) + SPAWN_AGL_M;
+        SpawnPlace {
+            pos_ned_m: frames::render_to_ned_pos(DVec3::new(x, altitude_m, z)),
+            heading_rad,
+            speed_mps: SPAWN_MPS,
+            start: Start::Air,
+        }
+    }
+
+    /// Ends the protection of jets that have left their place on the runway.
+    fn guard_starts(&mut self) {
+        for p in self.pilots.values_mut() {
+            let (Some(id), Some(first)) = (p.aircraft, p.first_moments) else {
+                continue;
+            };
+            let others = self.world.aircraft.iter().filter(|a| a.id != id);
+            let near = others.map(|a| a.state.pos_ned_m);
+            let ac = self.world.aircraft_by_id(id);
+            if ac.is_some_and(|a| first.go_on(a, p.shoots, near, self.now_s)) {
+                continue;
+            }
+            p.first_moments = None;
+            if let Some(ac) = self.world.aircraft.iter_mut().find(|a| a.id == id) {
+                ac.safe = false;
+            }
+        }
+    }
+
+    /// Lets the ground crews work on the jets that have come back.
+    fn service_jets(&mut self) {
+        let mut done = Vec::new();
+        for p in self.pilots.values_mut() {
+            if usize::from(p.player) >= MAX_PLAYERS {
+                continue;
+            }
+            let Some(ac) = self
+                .world
+                .aircraft
+                .iter_mut()
+                .find(|a| Some(a.id) == p.aircraft)
+            else {
+                continue;
+            };
+            let (gun, fields) = (&self.world.gun_spec, &self.world.pavements);
+            let work = p
+                .service
+                .step(ac, fields, gun, START_FUEL_FRACTION, self.now_s);
+            p.serviced = match work {
+                Work::UnderWay(part) => part,
+                Work::None | Work::Done => 0,
+            };
+            if work == Work::Done {
+                ac.refit(gun, usize::from(p.loadout), START_FUEL_FRACTION);
+                // Old hits no longer explain a later loss.
+                self.blame.remove(&ac.id);
+                done.push(p.player);
+                tracing::info!("{} is filled, armed and repaired", p.name);
+            }
+        }
+        for player in done {
+            self.tell(player, &ServerMessage::Serviced);
+        }
     }
 
     /// A place for a new aircraft and its heading towards the fight: the one
@@ -868,7 +1008,10 @@ impl<T: Transport> Server<T> {
 
     fn apply_commands(&mut self) {
         for (player, c) in &mut self.clients {
-            let Some(id) = self.pilots.get(player).and_then(|p| p.aircraft) else {
+            let Some(pilot) = self.pilots.get_mut(player) else {
+                continue;
+            };
+            let Some(id) = pilot.aircraft else {
                 continue;
             };
             // What came for earlier ticks is of no use any more.
@@ -885,11 +1028,19 @@ impl<T: Transport> Server<T> {
                 c.starved += 1;
                 self.stats.commands_missing += 1;
             }
-            let cmd = c.last;
+            let cmd = if pilot.from_runway {
+                c.last.on_runway(id)
+            } else {
+                c.last
+            };
             let mut inputs = cmd.inputs();
             let mut gun = cmd.gun();
             if c.starved > REPEAT_TICKS {
-                level_out(&ac.state, &mut inputs);
+                if ac.state.gear.weight_on_wheels {
+                    inputs = hold_still();
+                } else {
+                    level_out(&ac.state, &mut inputs);
+                }
                 gun = false;
             }
             // Each press is carried out once, however often it was sent.
@@ -917,6 +1068,8 @@ impl<T: Transport> Server<T> {
             };
             let fire_aim120 = want_aim120.then(|| next_slot(StoreKind::Aim120c)).flatten();
             let drop_bomb = want_bomb.then(|| next_slot(StoreKind::Mk82)).flatten();
+            pilot.shoots = missile
+                || (cmd.master_arm() && (gun || fire_aim120.is_some() || drop_bomb.is_some()));
             ac.remote = Remote::Pilot(RemotePilot {
                 inputs,
                 cmds: PlayerCombatCommands {
@@ -1159,22 +1312,28 @@ impl<T: Transport> Server<T> {
         for (player, c) in &mut self.clients {
             let own_id = self.pilots.get(player).and_then(|p| p.aircraft);
             let own = own_id.and_then(|id| self.world.aircraft_by_id(id));
+            let serviced = self.pilots.get(player).map_or(0, |p| p.serviced);
+            let own_record = own
+                .filter(|_| c.ready)
+                .map(|a| OwnerRecord::of(a).with_service(serviced));
             let mut w = BitWriter::new();
             let room = MAX_DATAGRAM - HEADER_BYTES;
             // Messages may take what the own aircraft does not need.
-            let fixed = (Snapshot::FIXED_BITS + OwnerRecord::BITS).div_ceil(8) + 1;
+            let fixed = (Snapshot::FIXED_BITS + own_record.map_or(0, |o| o.bits())).div_ceil(8) + 1;
             let header = c.channel.begin(self.now_s, room - fixed, &mut w);
             let mut left = room * 8 - w.bit_len() - fixed * 8;
             // A client still loading gets only messages and the clock.
             let mut snap = Snapshot {
                 tick: self.tick,
-                lead: i64::from(c.newest)
-                    .saturating_sub(i64::from(self.tick))
-                    .clamp(-3_000, 3_000) as i16,
+                lead: match c.too_early.unwrap_or(c.newest) {
+                    // Nothing has come yet, so nothing is known.
+                    0 => 0,
+                    t => (i64::from(t) - i64::from(self.tick)).clamp(-3_000, 3_000) as i16,
+                },
                 ..Snapshot::default()
             };
             if c.ready {
-                snap.own = own.map(OwnerRecord::of);
+                snap.own = own_record;
                 let near_first = own.map_or(DVec3::ZERO, |a| a.state.pos_ned_m);
                 let mut near = missiles.clone();
                 near.sort_by(|a, b| {

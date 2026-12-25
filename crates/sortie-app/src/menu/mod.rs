@@ -184,6 +184,7 @@ enum HostField {
     Sky,
     Weather,
     Mode,
+    Start,
     Bots,
     Score,
 }
@@ -873,7 +874,7 @@ fn step_weather(weather: &mut Weather, step: i16) {
 }
 
 fn step_host(field: HostField, step: i16, d: &mut MenuData<'_>) {
-    use sortie_net::protocol::Mode;
+    use sortie_net::protocol::{Mode, Start};
     let s = &mut d.settings.online;
     match field {
         HostField::Map => {
@@ -887,6 +888,11 @@ fn step_host(field: HostField, step: i16, d: &mut MenuData<'_>) {
         HostField::Mode => {
             if let Some(i) = next(&Mode::ALL, &s.mode, step) {
                 s.mode = Mode::ALL[i];
+            }
+        }
+        HostField::Start => {
+            if let Some(i) = next(&Start::ALL, &s.start, step) {
+                s.start = Start::ALL[i];
             }
         }
         HostField::Bots => {
