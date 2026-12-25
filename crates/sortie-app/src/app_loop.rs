@@ -381,6 +381,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
 
     let mut pointer = MenuPointer::default();
     let mut scripted_keys = opts.keys.iter().copied();
+    // `--drop`: handled as a file dropped on the window would be.
+    let mut scripted_drops = opts.drops.iter();
     let mut fps = FpsCounter::default();
     let mut frame: u64 = 0;
     let mut previous_start: Option<Instant> = None;
@@ -409,7 +411,12 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             Mode::Game(g) => (g.menu.is_open(), g.menu.is_capturing(), g.menu.is_typing()),
             Mode::Test(_) => (false, false, false),
         };
-        for event in event_pump.poll_iter() {
+        let dropped = scripted_drops.next().map(|file| Event::DropFile {
+            timestamp: 0,
+            window_id: 0,
+            filename: file.to_string_lossy().into_owned(),
+        });
+        for event in event_pump.poll_iter().chain(dropped) {
             input_hub.handle_event(&event);
             let skips = match &event {
                 Event::KeyDown {
@@ -469,6 +476,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                         }
                     } else if menu_open && !(repeat && (chooses || capturing)) {
                         inputs.push(MenuInput::Key(key));
+                    }
+                }
+                Event::DropFile { filename, .. } => {
+                    if let Mode::Game(g) = &mut mode {
+                        g.drop_file(Path::new(&filename), &music);
                     }
                 }
                 Event::TextInput { text, .. } if typing => inputs.push(MenuInput::Text(text)),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::installs::Installs;
 use std::path::Path;
 
 /// Everything the pages need, over the shipped data.
@@ -13,6 +14,7 @@ struct Fixture {
     logbook: Logbook,
     films: Vec<SavedFilm>,
     packs: Vec<Installed>,
+    installs: Installs,
     film_message: Option<String>,
     spec: AircraftSpec,
     stores: StoresSpec,
@@ -48,6 +50,7 @@ impl Fixture {
             logbook: Logbook::default(),
             films: Vec::new(),
             packs: Vec::new(),
+            installs: Installs::default(),
             film_message: None,
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
@@ -68,6 +71,7 @@ impl Fixture {
             missions: &self.missions,
             maps: &self.maps,
             packs: &self.packs,
+            installs: &self.installs,
             packs_dir: std::path::Path::new("packs"),
             logbook: &self.logbook,
             films: &self.films,
@@ -854,4 +858,30 @@ fn a_jet_for_free_flight_is_offered_nothing_else() {
     let before = f.settings.loadout.clone();
     Menu::default().step(&Act::Loadout, 1, true, &mut f.data());
     assert_eq!(f.settings.loadout, before);
+}
+
+#[test]
+fn the_line_about_packs_goes_for_good_with_delete() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.select_map(&f.maps, "sierra");
+    menu.open(Page::Main);
+    go_to(&mut menu, &mut f, "Finer ground for Sierra Nevada");
+    press(&mut menu, &mut f, Keycode::Delete);
+    assert!(!f.settings.pack_hint);
+    let page = menu.build(&f.data()).expect("page");
+    assert!(
+        !page
+            .items
+            .iter()
+            .any(|i| matches!(i, UiItem::Link { label, .. } if label.starts_with("Finer ground")))
+    );
+}
+
+#[test]
+fn a_missing_pack_can_be_downloaded_from_its_page() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open_path("settings/packs");
+    go_to(&mut menu, &mut f, "Download, 883 MB");
 }

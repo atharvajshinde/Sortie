@@ -26,6 +26,7 @@ use sortie_sim::wind::WindLevel;
 use crate::campaign::Progress;
 use crate::films::SavedFilm;
 use crate::hangar::{Hangar, Part};
+use crate::installs::Installs;
 use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
 use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
@@ -139,6 +140,14 @@ pub enum Command {
     DeleteFilm(usize),
     /// Look for packs in their folders again.
     FindPacks,
+    /// Download and install the pack of a map.
+    Download(&'static str),
+    CancelDownload(&'static str),
+    DiscardDownload(&'static str),
+    OpenPacksFolder,
+    OpenDownloadPage,
+    /// Open this address in the browser.
+    OpenLink(&'static str),
     Resume,
     Restart,
     LeaveFlight,
@@ -210,6 +219,8 @@ enum Field {
     Fullscreen,
     Vsync,
     /// The pack of this map.
+    /// Mention packs in the menu.
+    PackHint,
     Pack(&'static str),
     FpsLimit,
     ShowFps,
@@ -315,6 +326,7 @@ pub struct MenuData<'a> {
     pub packs: &'a [Installed],
     /// Where the player's packs belong.
     pub packs_dir: &'a Path,
+    pub installs: &'a Installs,
     pub logbook: &'a Logbook,
     pub films: &'a [SavedFilm],
     pub film_message: Option<&'a str>,
@@ -663,6 +675,15 @@ impl Menu {
                 }
             }
             Keycode::Delete | Keycode::Backspace => {
+                // The line about packs goes for good.
+                if matches!(level.page, Page::Main | Page::Fly)
+                    && page
+                        .rows
+                        .get(focus)
+                        .is_some_and(|r| r.act == Act::Open(Page::Packs))
+                {
+                    d.settings.pack_hint = false;
+                }
                 if let Some(Act::Bind(t)) = page.rows.get(focus).map(|r| &r.act) {
                     t.clear(d.config);
                     save_config(d);
@@ -1137,6 +1158,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         }
         Field::Fullscreen => s.fullscreen = !s.fullscreen,
         Field::Vsync => s.vsync = !s.vsync,
+        Field::PackHint => s.pack_hint = !s.pack_hint,
         Field::Pack(map) => match s.packs_off.iter().position(|m| m == map) {
             Some(i) => {
                 s.packs_off.remove(i);

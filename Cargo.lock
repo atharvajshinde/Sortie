@@ -759,6 +759,7 @@ dependencies = [
  "sortie-assets",
  "sortie-audio",
  "sortie-core",
+ "sortie-fetch",
  "sortie-gl",
  "sortie-input",
  "sortie-net",

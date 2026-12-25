@@ -15,6 +15,7 @@ path = "src/main.rs"
 sortie-assets.workspace = true
 sortie-audio.workspace = true
 sortie-core.workspace = true
+sortie-fetch.workspace = true
 sortie-gl.workspace = true
 sortie-input.workspace = true
 sortie-render.workspace = true
