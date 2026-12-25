@@ -54,6 +54,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight. At night the lamps of the base, landing lights and afterburners light jets and people, and people cast shadows | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |
+| **Others are heard too**: launches and guns of enemies, wingmen and ships, fainter from afar and as late as sound travels | |
 | **A jet you can feel**: the runway shakes the view and rumbles under the wheels, the afterburner kicks in, rough air buffets (Settings > Interface > Camera shake) | |
 
 ## Pictures

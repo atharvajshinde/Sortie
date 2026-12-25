@@ -1927,3 +1927,10 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-916: Subtitles stand on the objective card,** with the name of the speaker. The instructor has none, because the hint that is read out is there
   already. Whoever turns **Flight hints** off hears no hints either. At 0 % volume the subtitles stay; **Radio calls: Off** removes both.
   Films and the scene of the eclipse are without radio.
+
+## Weapons of others are heard (0.6.0, 2026-12-25)
+
+- **D-920: Launches and guns of everybody else make a sound** (`others_fire.rs`): enemies, wingmen, other players and ships. It leaves where the weapon
+  fired and arrives at 340 m/s, so it comes late, and whoever flies away faster than sound does not hear it.
+- **D-921: Launches carry 8 km and guns 4 km,** at full loudness within 200 m. These figures are chosen for the game: in a real cockpit the
+  own engine would drown nearly all of it. From the cockpit both sound dull. The volume is the one for **Weapons**.
