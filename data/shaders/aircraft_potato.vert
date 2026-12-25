@@ -66,7 +66,7 @@ void main() {
     vec3 lamps = near_light(rel.xyz, n);
     if (u_near_rim.w > 0.5) {
         // No baked shade here tells how deep in the tub something is.
-        lamps *= smoothstep(-0.26, -0.10, dot(rel.xyz, u_near_rim.xyz));
+        lamps *= 2.2 * smoothstep(-0.26, -0.10, dot(rel.xyz, u_near_rim.xyz));
     }
     v_light += lamps;
 

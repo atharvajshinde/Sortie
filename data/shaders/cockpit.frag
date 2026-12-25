@@ -246,8 +246,9 @@ void main() {
     vec3 glow = panel_glow(base, vec2(0.18, 0.42), u_panel_light * (1.0 - smoothstep(0.1, 0.4, metallic)));
     vec3 lamps = vec3(0.0);
     if (u_near.x > 0.5) {
-        // Deep in the tub the frame and the panels are in the way.
-        float open = smoothstep(0.25, 0.85, ao);
+        // Deep in the tub the frame and the panels are in the way. The rim is
+        // almost black, so it takes 2.2 times the light to be seen at all.
+        float open = 2.2 * smoothstep(0.25, 0.85, ao);
         lamps = open * ((1.0 - 0.7 * metallic) * base * near_light(v_rel_pos, n)
             + f0 * near_shine(v_rel_pos, n, to_eye, roughness));
     }

@@ -41,8 +41,8 @@ const POST_COLOR: Vec3 = Vec3::new(1.0, 0.88, 0.70);
 const BASE_REACH_M: f32 = 900.0;
 
 /// ESTIMATED: light of one engine in full reheat at one metre, on the scale
-/// of the lamps above. Its flame lights the runway some 25 m around.
-const REHEAT_POWER: f32 = 420.0;
+/// of the lamps above. Its flame lights the runway some 15 m around.
+const REHEAT_POWER: f32 = 250.0;
 const REHEAT_COLOR: Vec3 = Vec3::new(1.0, 0.56, 0.26);
 /// A flame is metres long, so close to it the light rises slowly.
 const REHEAT_SOFT_M2: f32 = 5.0;
@@ -262,7 +262,7 @@ impl Lamps {
     /// The same without what the jet at `middle` carries itself.
     pub(crate) fn round_the_cockpit(&self, up: Vec3) -> NearLamps {
         // The player's own flame is behind the seat.
-        let others = |l: &&Lamp| l.at_rel_m.length() > 14.0;
+        let others = |l: &&Lamp| l.at_rel_m.length() > 18.0;
         let all = self.fixed.iter().chain(self.reheats.iter().filter(others));
         self.pick(all.copied(), Vec3::ZERO, self.most, LEAST)
             .on_the_rim(up)
@@ -530,6 +530,8 @@ mod tests {
             position_rel_m: Vec3::new(0.0, 2.0, 0.0),
             rotation: Quat::IDENTITY,
             gear_down: 1.0,
+            reheat: 0.0,
+            agl_m: 2.0,
         };
         let mut light = night();
         light.lamp = Beam::of(&own, Vec3::new(0.0, -1.0, 3.0), 0.01);

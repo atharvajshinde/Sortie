@@ -7,7 +7,7 @@ use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewpo
 use sortie_terrain::Terrain;
 
 use crate::air::luminance;
-use crate::aircraft::{AircraftGpu, AircraftPass};
+use crate::aircraft::{AircraftAnim, AircraftGpu, AircraftInstance, AircraftPass};
 use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cloud_light::CloudLight;
@@ -684,7 +684,22 @@ impl Renderer {
     /// Everything that lights jets and people at night.
     fn lamps(&self, scene: &Scene) -> Lamps {
         let scenery = self.scenery.as_ref().filter(|_| scene.show_terrain);
-        let reheats = scene.aircraft.iter().filter_map(|a| {
+        // From the seat the player's jet, which is of kind 0, is not among them.
+        let unseen = scene.cockpit.as_ref().and(scene.ramp.light);
+        let unseen = unseen.map(|own| AircraftInstance {
+            model: 0,
+            livery: 0,
+            position_rel_m: own.position_rel_m,
+            rotation: own.rotation,
+            anim: AircraftAnim {
+                afterburner_plume: own.reheat,
+                nozzle_open: own.reheat,
+                ..AircraftAnim::default()
+            },
+            forced_lod: None,
+            agl_m: Some(own.agl_m),
+        });
+        let reheats = scene.aircraft.iter().chain(&unseen).filter_map(|a| {
             let kind = self.fleet.get(usize::from(a.model))?;
             kind.reheat(a)
         });

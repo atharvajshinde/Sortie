@@ -50,6 +50,10 @@ pub struct OwnLight {
     pub rotation: Quat,
     /// How far the nose gear is down, 0 to 1.
     pub gear_down: f32,
+    /// How far its afterburner is lit, 0 to 1.
+    pub reheat: f32,
+    /// Height above the ground, metres.
+    pub agl_m: f32,
 }
 
 /// The beam as the shaders take it. All zero is dark.
@@ -131,6 +135,8 @@ mod tests {
             position_rel_m: Vec3::new(3.0, -2.0, 1.0),
             rotation,
             gear_down: 1.0,
+            reheat: 0.0,
+            agl_m: 2.0,
         }
     }
 
