@@ -976,6 +976,7 @@ fn players_stand_still_on_places_of_their_own() {
     let shown: Vec<_> = seen[1..].iter().filter(|a| a.safe).collect();
     assert_eq!(shown.len(), 5);
     assert!(shown.iter().all(|a| a.state.gear.compression_m[1] > 0.0));
+    assert!(shown.iter().all(|a| (0.5..4.0).contains(&a.state.agl_m)));
     // The time runs out for those who stay.
     game.run(20.0, |_, _, _| (brakes(), PlayerCombatCommands::default()));
     assert!(game.server.world().aircraft.iter().all(|a| !a.safe));

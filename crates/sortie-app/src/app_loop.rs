@@ -165,6 +165,9 @@ fn open_game(
     if opts.host || opts.join.is_some() {
         game.page_online.clone_from(&opts.open_screen);
         game.go_online(opts.join.as_deref());
+        if opts.view.is_some() {
+            game.place_free_camera(Some(start_camera(opts)));
+        }
         return Ok(game);
     }
     let page = opts.open_screen.as_deref();

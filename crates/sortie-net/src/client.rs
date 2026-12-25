@@ -1223,6 +1223,9 @@ fn show_as(
         next.gear.compression_m = [0.0; 3];
     }
     ac.safe = r.safe;
+    // Without it no other jet near the ground would cast a shadow.
+    let at = next.render_pos_m();
+    next.agl_m = at.y - ground(at.x, at.z);
     next.tas_mps = next.vel_ned_mps.length();
     let atmosphere = sortie_sim::atmosphere::AtmosphereSample::at_altitude(next.altitude_m());
     next.mach = atmosphere.mach(next.tas_mps);
