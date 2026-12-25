@@ -51,10 +51,10 @@ function step(ctx)
     local km = math.max(ctx.bandit_dist_m, 0) / 1000
     if stage == 0 then
         return say(string.format("1/2  Shoot down the first drone, %.1f km", km),
-            "Tab locks it, M selects the gun. Get within 600 m, put the dot on it, Space fires.", 1)
+            "Target is locked in GUN mode. Get within 600 m, put the gun cross on the aim ring, LMB or Space fires.", 1)
     elseif stage == 1 then
         local answer = say(string.format("2/2  Shoot down the second drone, %.1f km", km),
-            "Fly inside its turn and let it come to the funnel.", 2)
+            "Tab locks the second drone. Fly inside its turn, put the gun cross on the aim ring, LMB or Space fires.", 2)
         answer.deploy = 1
         return answer
     end

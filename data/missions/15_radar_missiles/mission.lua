@@ -40,10 +40,10 @@ function step(ctx)
 
     local goal = string.format("Destroy the drones, %d of 2, nearest %.1f km", stage, ctx.bandit_dist_m / 1000)
     if ctx.missiles_flying > 0 then
-        return say(goal, "A counts down to the missile's own radar. Keep the target within 60 degrees until then. T is the time to the hit.", 1)
+        return say(goal, "GUIDE counts down to the missile's own radar. Keep the target within 60 degrees until ACTIVE counts down to impact.", 1)
     end
     if p.aim120_count == 0 then
         return say(goal, "The AIM-120s are gone. Close in and use an AIM-9 or the gun.", 1)
     end
-    return say(goal, "Tab locks. M until the HUD shows 120C. Fire with Enter at SHOOT: closer is surer.", 1)
+    return say(goal, "Tab locks, M selects AIM-120. Fire with RMB or Enter at SHOOT: closer is surer.", 1)
 end

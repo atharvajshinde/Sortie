@@ -39,5 +39,5 @@ function step(ctx)
     if p.radar_missiles_inbound > 0 then
         return say(goal, "Radar missile. Turn until it is off your wing, and dive. Flares do nothing.", 1)
     end
-    return say(goal, "Lock with Tab, fire the 120C at SHOOT, and be ready to turn away.", 1)
+    return say(goal, "Lock with Tab, fire AIM-120 with RMB or Enter at SHOOT, and be ready to turn away.", 1)
 end

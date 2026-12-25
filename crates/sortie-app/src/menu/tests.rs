@@ -515,6 +515,26 @@ fn settings_change_both_ways_and_restore() {
     f.settings.fps_limit = Some(70);
     press(&mut menu, &mut f, Keycode::Right);
     assert_eq!(f.settings.fps_limit, Some(90));
+
+    menu.show(Page::Interface);
+    use crate::settings::{GunSight, HudStyle};
+    assert_eq!(f.settings.gun_sight, GunSight::Lead);
+    assert_eq!(f.settings.hud_style, HudStyle::Tactical);
+    assert!(f.settings.require_missile_lock);
+    go_to(&mut menu, &mut f, "Gun sight");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.gun_sight, GunSight::Lcos);
+    go_to(&mut menu, &mut f, "HUD style");
+    press(&mut menu, &mut f, Keycode::Right);
+    assert_eq!(f.settings.hud_style, HudStyle::Minimal);
+    go_to(&mut menu, &mut f, "Require missile lock");
+    press(&mut menu, &mut f, Keycode::Return);
+    assert!(!f.settings.require_missile_lock);
+    go_to(&mut menu, &mut f, "Restore defaults");
+    press(&mut menu, &mut f, Keycode::Return);
+    assert_eq!(f.settings.gun_sight, GunSight::Lead);
+    assert_eq!(f.settings.hud_style, HudStyle::Tactical);
+    assert!(f.settings.require_missile_lock);
 }
 
 #[test]

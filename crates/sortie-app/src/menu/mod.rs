@@ -211,6 +211,9 @@ enum Field {
     PilotSounds,
     Units,
     HudBrightness,
+    GunSight,
+    HudStyle,
+    RequireMissileLock,
     NightCards,
     FlightHints,
     TaxiLine,
@@ -1124,6 +1127,9 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
                 Units::Aviation => Units::Metric,
             }
         }
+        Field::GunSight => s.gun_sight = s.gun_sight.next(),
+        Field::HudStyle => s.hud_style = s.hud_style.next(),
+        Field::RequireMissileLock => s.require_missile_lock = !s.require_missile_lock,
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
         Field::TaxiLine => s.taxi_line = !s.taxi_line,
@@ -1139,6 +1145,9 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::DefaultInterface => {
             s.units = d.units;
             s.hud_brightness_percent = d.hud_brightness_percent;
+            s.gun_sight = d.gun_sight;
+            s.hud_style = d.hud_style;
+            s.require_missile_lock = d.require_missile_lock;
             s.night_cards = d.night_cards;
             s.flight_hints = d.flight_hints;
             s.taxi_line = d.taxi_line;

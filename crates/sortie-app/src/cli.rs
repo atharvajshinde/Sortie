@@ -270,7 +270,7 @@ Default flight keys (F2 in the game changes them):
   Left Alt         Free the pointer: click cockpit switches, middle button looks round
   I                Start a cold jet by itself Z                   Parking brake
   0                Light: off, taxi, landing
-  Space            Fire gun                   Enter               Launch missile / drop bomb
+  LMB / Space      Fire gun                   RMB / Enter         Launch missile / drop bomb
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare and chaff       Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock

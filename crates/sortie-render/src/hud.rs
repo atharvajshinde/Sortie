@@ -52,6 +52,42 @@ impl HudMode {
     }
 }
 
+/// Air-to-air gunsight projection mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GunSightMode {
+    /// Lead aim circle projected ahead of the locked target.
+    #[default]
+    Lead,
+    /// Real F-16 LCOS pipper and full EEGS funnel.
+    Lcos,
+}
+
+/// Amount of tactical guidance shown on the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HudStyle {
+    /// Unlocked radar contacts, plain weapon names, rich cues and hit feedback.
+    #[default]
+    Tactical,
+    /// Authentic minimalist F-16 HUD.
+    Minimal,
+}
+
+/// Maximum number of unlocked radar contacts shown on the HUD.
+pub const MAX_HUD_CONTACTS: usize = 8;
+
+/// Projected screen-space marker for an unlocked radar-detected aircraft.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudRadarContact {
+    /// Normalized screen X (`0.0` left .. `1.0` right).
+    pub screen_u: f32,
+    /// Normalized screen Y (`0.0` top .. `1.0` bottom).
+    pub screen_v: f32,
+    /// Slant range in metres.
+    pub range_m: f32,
+    /// True if friendly.
+    pub friendly: bool,
+}
+
 /// Projected screen-space cue for a real locked target aircraft.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudTargetCue {
@@ -200,6 +236,8 @@ pub struct HudMissileCue {
     pub r_ne_m: f32,
     /// Dynamic Launch Zone minimum range (m).
     pub r_min_m: f32,
+    /// Effective IR seeker acquisition range for the locked target (m), `0` if none.
+    pub ir_max_range_m: f32,
 }
 
 /// Where the pilot looks, for the readout beside the view.
@@ -303,6 +341,10 @@ pub struct HudState {
     pub flares: u16,
     /// Locked real target cue (`None` if no target locked).
     pub target: Option<HudTargetCue>,
+    /// Unlocked radar-detected contacts projected onto the screen (Tactical style).
+    pub contacts: [Option<HudRadarContact>; MAX_HUD_CONTACTS],
+    /// Number of hostile aircraft currently detected by radar.
+    pub radar_hostiles: u8,
     /// Navigation steerpoint cue (`None` if none active).
     pub steerpoint: Option<HudSteerpoint>,
     /// The way to the mission's current place (`None` if it has none).
@@ -317,6 +359,16 @@ pub struct HudState {
     pub bomb: HudBomb,
     /// Where the pilot looks, in views from the cockpit.
     pub gaze: Option<HudGaze>,
+    /// Short status note shown across all views (`""` when none).
+    pub note: &'static str,
+    /// True to highlight the status note in amber (warnings / kill confirmation).
+    pub note_amber: bool,
+    /// Brief hit-marker flash intensity (`0.0..=1.0`) around the gun cross.
+    pub hit_marker: f32,
+    /// Air-to-air gunsight mode (`Lead` or `Lcos`).
+    pub gun_sight: GunSightMode,
+    /// HUD presentation style (`Tactical` or `Minimal`).
+    pub style: HudStyle,
     /// Marks of mouse steering, while the mouse flies.
     pub steering: Option<HudSteering>,
     /// Units for figures.
@@ -412,6 +464,8 @@ impl Default for HudState {
             aim120_clock: None,
             flares: 30,
             target: None,
+            contacts: [None; MAX_HUD_CONTACTS],
+            radar_hostiles: 0,
             steerpoint: None,
             guide: None,
             missile: HudMissileCue::default(),
@@ -420,6 +474,11 @@ impl Default for HudState {
             bomb: HudBomb::default(),
             units: HudUnits::Metric,
             gaze: None,
+            note: "",
+            note_amber: false,
+            hit_marker: 0.0,
+            gun_sight: GunSightMode::Lead,
+            style: HudStyle::Tactical,
             steering: None,
             brightness: 1.0,
             show_panel: true,
@@ -438,9 +497,14 @@ const STEER_SHADE: Rgba8 = Rgba8([16, 22, 30, 110]);
 /// The mission's marker: yellow, to stand apart from the HUD and the aim circle.
 const GUIDE_MARK: Rgba8 = Rgba8([255, 214, 64, 250]);
 const HUD_DIM: Rgba8 = Rgba8([78, 220, 112, 185]);
+/// Dimmed funnel in Lead pipper mode so it does not compete with the lead circle.
+const HUD_FAINT: Rgba8 = Rgba8([78, 220, 112, 95]);
+/// Unlocked hostile radar contact marker in Tactical HUD mode.
+const HUD_CONTACT: Rgba8 = Rgba8([92, 255, 132, 175]);
 const HUD_AB: Rgba8 = Rgba8([255, 176, 64, 245]);
 const HUD_WARN: Rgba8 = Rgba8([255, 84, 64, 250]);
 const HUD_FRIEND: Rgba8 = Rgba8([110, 200, 255, 240]);
+const HUD_FRIEND_DIM: Rgba8 = Rgba8([110, 200, 255, 175]);
 /// Soft dark halo behind HUD symbols: keeps green legible on bright sky and
 /// snow without the boxed look of a panel.
 const HUD_HALO: Rgba8 = Rgba8([0, 18, 8, 150]);
@@ -510,6 +574,9 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     // nose mark.
     let [gx, gy] = h.gun_cross_uv.map_or([nx, ny], |[u, v]| [u * w, v * ht]);
     draw_gun_cross(overlay, gx, gy, 3.0 * s, 10.0 * s);
+    if h.style == HudStyle::Tactical && h.hit_marker > 0.0 {
+        draw_hit_marker(overlay, gx, gy, s, h.hit_marker);
+    }
 
     // 2. Flight path marker (velocity vector) shifted by +alpha down, +beta right.
     let (sj, cj) = tilt.sin_cos();
@@ -737,8 +804,8 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         overlay.set_opacity(h.brightness);
     } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
-    } else if let Some(cue) = weapon_cue(h) {
-        hud_text_centre(overlay, cx, wy, warn, HUD_AB, cue);
+    } else if let Some((cue, col)) = weapon_cue(h) {
+        hud_text_centre(overlay, cx, wy, warn, col, cue);
     } else if aoa_deg > 22.5 {
         hud_text_centre(overlay, cx, wy, warn, HUD_AB, "AOA LIMIT");
     }
@@ -763,20 +830,35 @@ fn draw_launch_zone(
     h: &HudState,
 ) {
     // Dynamic Launch Zone (DLZ) vertical bar on the right side of the HUD.
-    let dlz_x = (bx1 - 24.0).min(cx + (bx1 - bx0) * 0.21);
+    // In full-screen Chase view, place the bar cleanly to the right of the
+    // altitude box; inside the narrow cockpit combiner glass, tuck it left of
+    // the right-aligned altitude readout.
+    let full_hud = (bx1 - bx0) > 600.0;
+    let dlz_x = if full_hud {
+        let s = ((by1 - by0 + 32.0) / 720.0).clamp(0.75, 4.0);
+        (cx + 356.0 * s).min(bx1 - 18.0)
+    } else {
+        (bx1 - 38.0).min(cx + (bx1 - bx0) * 0.21)
+    };
     let dlz_h = (by1 - by0).min(180.0) * 0.55;
     let dlz_y0 = cy - dlz_h * 0.5;
     if let Some((seeker_on, seconds)) = h.aim120_clock.filter(|_| h.mode == HudMode::Aim120) {
-        // A: until its own seeker is on. T: until it arrives.
-        let text = format!("{} {seconds:.0}", if seeker_on { "T" } else { "A" });
-        hud_text_centre(
-            overlay,
-            dlz_x,
-            dlz_y0 + dlz_h + 6.0,
-            text_px,
-            HUD_GREEN,
-            &text,
-        );
+        let text = match h.style {
+            HudStyle::Tactical => {
+                if seeker_on {
+                    format!("ACTIVE {seconds:.0}s")
+                } else {
+                    format!("GUIDE {seconds:.0}s")
+                }
+            }
+            HudStyle::Minimal => {
+                // A: until its own seeker is on. T: until it arrives.
+                format!("{} {seconds:.0}", if seeker_on { "T" } else { "A" })
+            }
+        };
+        let tw = overlay.text_width(Face::Mono, text_px, &text);
+        let tx = dlz_x.clamp(bx0 + tw * 0.5 + 2.0, bx1 - tw * 0.5 - 2.0);
+        hud_text_centre(overlay, tx, dlz_y0 + dlz_h + 6.0, text_px, HUD_GREEN, &text);
     }
     if let Some(tgt) = &h.target
         && h.missile.r_max_m > 100.0
@@ -797,32 +879,159 @@ fn draw_launch_zone(
         overlay.rect(dlz_x - 8.0, y_rne, 8.0, 2.0, HUD_GREEN);
         overlay.rect(dlz_x - 8.0, y_rmin, 8.0, 2.0, HUD_GREEN);
         overlay.rect(dlz_x - 8.0, y_rne, 2.0, ne_h, HUD_GREEN);
+        if h.style == HudStyle::Tactical {
+            let label_px = (text_px * 0.72).clamp(8.0, 12.0).round();
+            let max_w = overlay.text_width(Face::Mono, label_px, "MAX");
+            if y_rmin - y_rmax > label_px * 1.4 && dlz_x - 16.0 - max_w > bx0 + 2.0 {
+                hud_text_right(
+                    overlay,
+                    dlz_x - 16.0,
+                    y_rmax - label_px * 0.55,
+                    label_px,
+                    HUD_DIM,
+                    "MAX",
+                );
+                hud_text_right(
+                    overlay,
+                    dlz_x - 16.0,
+                    y_rmin - label_px * 0.55,
+                    label_px,
+                    HUD_DIM,
+                    "MIN",
+                );
+            }
+        }
         // Live target range caret
-        let caret_col = if h.missile.in_shoot_zone {
+        let in_range = h.missile.in_shoot_zone
+            || (h.missile.r_min_m..=h.missile.r_max_m).contains(&tgt.range_m);
+        let caret_col = if h.missile.in_shoot_zone || (h.style == HudStyle::Tactical && in_range) {
             HUD_AB
         } else {
             HUD_GREEN
         };
-        overlay.rect(dlz_x - 14.0, y_tgt - 2.0, 10.0, 4.0, caret_col);
+        if h.style == HudStyle::Tactical && in_range {
+            overlay.rect(dlz_x - 15.0, y_tgt - 2.5, 12.0, 5.0, caret_col);
+        } else {
+            overlay.rect(dlz_x - 14.0, y_tgt - 2.0, 10.0, 4.0, caret_col);
+        }
     }
 }
 
-/// What the HUD tells the pilot about firing now.
-fn weapon_cue(h: &HudState) -> Option<&'static str> {
-    let shoot = match h.mode {
-        HudMode::Nav => false,
-        HudMode::Gun => h.gun_rounds > 0 && h.target.is_some_and(|t| t.gun_hits),
-        HudMode::Aim9 => h.missile.in_shoot_zone && h.aim9_count > 0,
-        HudMode::Aim120 if h.aim120_count > 0 && h.target.is_none() => {
-            return Some("NO LOCK");
+/// What the HUD tells the pilot about firing now, and its colour.
+pub(crate) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
+    if !h.armed {
+        return None;
+    }
+    if h.style == HudStyle::Minimal {
+        let shoot = match h.mode {
+            HudMode::Nav => false,
+            HudMode::Gun => {
+                h.master_arm && h.gun_rounds > 0 && h.target.is_some_and(|t| t.gun_hits)
+            }
+            HudMode::Aim9 => h.missile.in_shoot_zone && h.aim9_count > 0,
+            HudMode::Aim120 if h.aim120_count > 0 && h.target.is_none() => {
+                return Some(("NO LOCK", HUD_AB));
+            }
+            HudMode::Aim120 => h.missile.in_shoot_zone && h.aim120_count > 0,
+            HudMode::Bomb => {
+                let low = h.bomb.count > 0 && h.bomb.fall_s > 0.0 && !h.bomb.arms;
+                return low.then_some(("TOO LOW", HUD_AB));
+            }
+        };
+        return shoot.then_some(("SHOOT", HUD_AB));
+    }
+
+    if h.mode == HudMode::Nav {
+        return (h.target.is_none() && h.radar_hostiles > 0).then_some(("TAB TO LOCK", HUD_DIM));
+    }
+    if !h.master_arm {
+        return Some(("SAFE — PRESS N", HUD_AB));
+    }
+    match h.mode {
+        HudMode::Nav => None,
+        HudMode::Gun => {
+            if h.gun_rounds == 0 {
+                return Some(("GUN EMPTY", HUD_WARN));
+            }
+            if let Some(tgt) = h.target {
+                if tgt.gun_hits {
+                    Some(("SHOOT", HUD_AB))
+                } else if tgt.range_m > 1_000.0 {
+                    Some(("GET CLOSER", HUD_GREEN))
+                } else if tgt.off_boresight_deg > 25.0 || !tgt.in_front {
+                    Some(("TURN TO TARGET", HUD_GREEN))
+                } else {
+                    Some(match h.gun_sight {
+                        GunSightMode::Lead => ("AIM AT RING", HUD_GREEN),
+                        GunSightMode::Lcos => ("RING ON TARGET", HUD_GREEN),
+                    })
+                }
+            } else if h.radar_hostiles > 0 {
+                Some(("TAB TO LOCK", HUD_GREEN))
+            } else {
+                None
+            }
         }
-        HudMode::Aim120 => h.missile.in_shoot_zone && h.aim120_count > 0,
+        HudMode::Aim9 => {
+            if h.aim9_count == 0 {
+                return Some(("NO AIM-9", HUD_WARN));
+            }
+            if h.missile.in_shoot_zone {
+                return Some(("SHOOT", HUD_AB));
+            }
+            if h.missile.locked {
+                if h.target.is_some_and(|t| t.range_m < h.missile.r_min_m) {
+                    return Some(("TOO CLOSE", HUD_WARN));
+                }
+                return Some(("TOO FAR", HUD_GREEN));
+            }
+            if let Some(tgt) = h.target {
+                if tgt.off_boresight_deg > 30.0 || !tgt.in_front {
+                    Some(("TURN TO TARGET", HUD_GREEN))
+                } else if (h.missile.ir_max_range_m > 100.0
+                    && tgt.range_m > h.missile.ir_max_range_m)
+                    || (h.missile.r_max_m > 100.0 && tgt.range_m > h.missile.r_max_m)
+                    || tgt.range_m > 9_500.0
+                {
+                    Some(("TOO FAR", HUD_GREEN))
+                } else if h.missile.r_min_m > 0.0 && tgt.range_m < h.missile.r_min_m {
+                    Some(("TOO CLOSE", HUD_WARN))
+                } else {
+                    Some(("TARGET IN CIRCLE", HUD_GREEN))
+                }
+            } else if h.radar_hostiles > 0 {
+                Some(("TAB TO LOCK", HUD_GREEN))
+            } else {
+                Some(("TARGET IN CIRCLE", HUD_DIM))
+            }
+        }
+        HudMode::Aim120 => {
+            if h.aim120_count == 0 {
+                return Some(("NO AIM-120", HUD_WARN));
+            }
+            let Some(tgt) = h.target else {
+                return Some(("TAB TO LOCK", HUD_AB));
+            };
+            if h.missile.in_shoot_zone {
+                Some(("SHOOT", HUD_AB))
+            } else if tgt.range_m < h.missile.r_min_m {
+                Some(("TOO CLOSE", HUD_WARN))
+            } else if tgt.range_m > h.missile.r_max_m {
+                Some(("TOO FAR", HUD_GREEN))
+            } else {
+                Some(("TURN TO TARGET", HUD_GREEN))
+            }
+        }
         HudMode::Bomb => {
-            let low = h.bomb.count > 0 && h.bomb.fall_s > 0.0 && !h.bomb.arms;
-            return low.then_some("TOO LOW");
+            if h.bomb.count == 0 {
+                Some(("NO BOMBS", HUD_WARN))
+            } else if h.bomb.fall_s > 0.0 && !h.bomb.arms {
+                Some(("TOO LOW", HUD_WARN))
+            } else {
+                None
+            }
         }
-    };
-    shoot.then_some("SHOOT")
+    }
 }
 
 fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool) {
@@ -907,13 +1116,16 @@ fn arm_text(h: &HudState) -> (Rgba8, &'static str) {
 }
 
 /// The selected weapon and how much of it is left.
-fn weapon_text(h: &HudState) -> String {
-    match h.mode {
-        HudMode::Nav => "NAV".to_owned(),
-        HudMode::Gun => format!("GUN {:03}", h.gun_rounds),
-        HudMode::Aim9 => format!("9M ×{}", h.aim9_count),
-        HudMode::Aim120 => format!("120C ×{}", h.aim120_count),
-        HudMode::Bomb => format!("MK82 ×{}", h.bomb.count),
+pub(crate) fn weapon_text(h: &HudState) -> String {
+    match (h.style, h.mode) {
+        (_, HudMode::Nav) => "NAV".to_owned(),
+        (_, HudMode::Gun) => format!("GUN {:03}", h.gun_rounds),
+        (HudStyle::Tactical, HudMode::Aim9) => format!("AIM-9 ×{}", h.aim9_count),
+        (HudStyle::Tactical, HudMode::Aim120) => format!("AIM-120 ×{}", h.aim120_count),
+        (HudStyle::Tactical, HudMode::Bomb) => format!("BOMB ×{}", h.bomb.count),
+        (HudStyle::Minimal, HudMode::Aim9) => format!("9M ×{}", h.aim9_count),
+        (HudStyle::Minimal, HudMode::Aim120) => format!("120C ×{}", h.aim120_count),
+        (HudStyle::Minimal, HudMode::Bomb) => format!("MK82 ×{}", h.bomb.count),
     }
 }
 
@@ -1087,6 +1299,10 @@ pub fn draw_cockpit_hud(
     // 1. Boresight gun cross.
     if inside(cx, cy) {
         draw_gun_cross(overlay, cx, cy, 2.0, 7.0);
+        if h.style == HudStyle::Tactical && h.hit_marker > 0.0 {
+            let hm_s = ((ly1 - ly0) / 280.0).clamp(0.65, 1.6);
+            draw_hit_marker(overlay, cx, cy, hm_s, h.hit_marker);
+        }
     }
 
     // 2. Flight path marker (velocity vector).
@@ -1189,14 +1405,41 @@ pub fn draw_cockpit_hud(
         if h.nz_g > 7.5 { HUD_WARN } else { HUD_GREEN },
         &format!("{:+.1}G", h.nz_g),
     );
-    if let Some(cue) = weapon_cue(h) {
-        hud_text_centre(overlay, mid_x, bottom - lh, t, HUD_AB, cue);
+    if let Some((cue, col)) = weapon_cue(h) {
+        let max_w = (lx1 - lx0 - 8.0).max(20.0);
+        let raw_w = overlay.text_width(Face::Mono, t, cue);
+        let cue_t = if raw_w > max_w {
+            (t * (max_w / raw_w)).max(8.0)
+        } else {
+            t
+        };
+        let cue_y = (bottom - 2.1 * lh).max(ly0 + 2.0 + lh);
+        hud_text_centre(overlay, mid_x, cue_y, cue_t, col, cue);
     }
     if let Some(r) = h.bomb.result {
         hud_text_centre(overlay, mid_x, ly0 + 2.0 + lh, t, HUD_GREEN, &r.text());
     }
 
     draw_help_box(overlay, width, height, h);
+}
+
+/// Draws temporary status notes (e.g. weapon feedback, lock lost, kill notice)
+/// across all views (cockpit, chase, padlock).
+pub fn draw_note(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
+    if h.note.is_empty() || h.crashed {
+        return;
+    }
+    let (w, ht) = (width as f32, height as f32);
+    let t = (ht * 0.022).clamp(12.0, 40.0).round();
+    let y = if h.bomb.result.is_some() {
+        ht * 0.21
+    } else {
+        ht * 0.095
+    };
+    let col = if h.note_amber { HUD_AB } else { HUD_GREEN };
+    overlay.set_opacity(h.brightness);
+    hud_text_centre(overlay, w * 0.5, y, t, col, h.note);
+    overlay.set_opacity(1.0);
 }
 
 /// Speed, height and horizon beside the view while the pilot looks away from
@@ -1401,6 +1644,66 @@ fn draw_gun_cross(overlay: &mut Overlay, cx: f32, cy: f32, gap: f32, reach: f32)
     overlay.line(cx, cy + gap, cx, cy + reach, 2.0, HUD_GREEN);
 }
 
+/// Crisp X flash around the gun cross when the player lands a gun hit.
+fn draw_hit_marker(overlay: &mut Overlay, cx: f32, cy: f32, scale: f32, intensity: f32) {
+    let inner = 5.0 * scale;
+    let outer = 13.0 * scale;
+    let alpha = (245.0 * intensity).round().clamp(0.0, 255.0) as u8;
+    let col = Rgba8([255, 205, 80, alpha]);
+    let w = (2.2 * scale).max(1.6);
+    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        overlay.line(
+            cx + dx * inner,
+            cy + dy * inner,
+            cx + dx * outer,
+            cy + dy * outer,
+            w,
+            col,
+        );
+    }
+}
+
+/// Directional chevron + stem pointing toward an off-HUD locked target.
+fn draw_target_arrow(
+    overlay: &mut Overlay,
+    cx: f32,
+    cy: f32,
+    ux: f32,
+    uy: f32,
+    r: f32,
+    color: Rgba8,
+) {
+    let tip = [cx + ux * r, cy + uy * r];
+    let left = [
+        cx - ux * r * 0.65 - uy * r * 0.72,
+        cy - uy * r * 0.65 + ux * r * 0.72,
+    ];
+    let right = [
+        cx - ux * r * 0.65 + uy * r * 0.72,
+        cy - uy * r * 0.65 - ux * r * 0.72,
+    ];
+    let tail = [cx - ux * r * 0.9, cy - uy * r * 0.9];
+    overlay.polyline(&[left, tip, right], 2.2, color);
+    overlay.line(tail[0], tail[1], tip[0], tip[1], 2.0, color);
+}
+
+/// Four corner brackets around a locked AIM-9 seeker diamond.
+fn draw_seeker_brackets(
+    overlay: &mut Overlay,
+    cx: f32,
+    cy: f32,
+    half: f32,
+    arm: f32,
+    color: Rgba8,
+) {
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let x = cx + sx * half;
+        let y = cy + sy * half;
+        overlay.line(x, y, x - sx * arm, y, 2.0, color);
+        overlay.line(x, y, x, y - sy * arm, 2.0, color);
+    }
+}
+
 /// Clips segment `a`-`b` to the rectangle `[x0, y0, x1, y1]` (Liang-Barsky).
 fn clip_segment(a: [f32; 2], b: [f32; 2], r: [f32; 4]) -> Option<([f32; 2], [f32; 2])> {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -1447,6 +1750,36 @@ fn draw_mode_symbology(
     let [bx0, by0, bx1, by1] = bounds;
     let inside = |x: f32, y: f32| x >= bx0 && x <= bx1 && y >= by0 && y <= by1;
 
+    // 0. Unlocked radar contacts in Tactical mode (drawn beneath the locked TD box).
+    if h.style == HudStyle::Tactical {
+        let small_c = (text_px * 0.85).max(9.0).round();
+        for c in h.contacts.iter().flatten() {
+            let cx_c = c.screen_u * w;
+            let cy_c = c.screen_v * ht;
+            if !inside(cx_c, cy_c) {
+                continue;
+            }
+            if c.friendly {
+                overlay.circle(cx_c, cy_c, 6.0, 1.5, HUD_FRIEND_DIM);
+            } else {
+                draw_box_outline(overlay, cx_c, cy_c, 8.0, 1.5, HUD_CONTACT);
+                let (d, unit) = h.units.distance(c.range_m);
+                let rng_txt = format!("{d:.1}{}", &unit[..1]);
+                let tw = overlay.text_width(Face::Mono, small_c, &rng_txt);
+                if inside(cx_c + 11.0 + tw, cy_c + small_c * 0.5) {
+                    hud_text(
+                        overlay,
+                        cx_c + 11.0,
+                        cy_c - small_c * 0.55,
+                        small_c,
+                        HUD_CONTACT,
+                        &rng_txt,
+                    );
+                }
+            }
+        }
+    }
+
     // 1. Target Designator (TD) box for any locked real aircraft.
     if let Some(tgt) = &h.target {
         let tx = tgt.screen_u * w;
@@ -1469,7 +1802,7 @@ fn draw_mode_symbology(
                 );
             }
         } else {
-            // Edge-clamped target locator cue showing direction to off-HUD target.
+            // Directional edge-clamped target arrow + off-boresight degrees.
             let dir_x = if tgt.in_front { tx - cx } else { cx - tx };
             let dir_y = if tgt.in_front { ty - cy } else { cy - ty };
             let len = dir_x.hypot(dir_y).max(1e-3);
@@ -1477,17 +1810,15 @@ fn draw_mode_symbology(
             let uy = dir_y / len;
             let r_x = (bx1 - bx0) * 0.42;
             let r_y = (by1 - by0) * 0.42;
-            let px = (cx + ux * r_x).clamp(bx0 + 14.0, bx1 - 14.0);
-            let py = (cy + uy * r_y).clamp(by0 + 14.0, by1 - 14.0);
-            draw_diamond(overlay, px, py, 7.0, col);
-            hud_text_centre(
-                overlay,
-                px,
-                py + 10.0,
-                text_px,
-                col,
-                &format!("{:02.0}", tgt.off_boresight_deg.clamp(0.0, 180.0)),
-            );
+            let margin = 18.0;
+            let px = (cx + ux * r_x).clamp(bx0 + margin, bx1 - margin);
+            let py = (cy + uy * r_y).clamp(by0 + margin, by1 - margin);
+            draw_target_arrow(overlay, px, py, ux, uy, 9.0, col);
+            let deg_txt = format!("{:.0}°", tgt.off_boresight_deg.clamp(0.0, 180.0));
+            let tw = overlay.text_width(Face::Mono, text_px, &deg_txt);
+            let lx = (px - ux * 18.0).clamp(bx0 + tw * 0.5 + 2.0, bx1 - tw * 0.5 - 2.0);
+            let ly = (py - uy * 18.0 - text_px * 0.55).clamp(by0 + 2.0, by1 - text_px * 1.2);
+            hud_text_centre(overlay, lx, ly, text_px, col, &deg_txt);
         }
     }
 
@@ -1507,16 +1838,46 @@ fn draw_mode_symbology(
         }
         HudMode::Gun => {
             draw_funnel(overlay, w, ht, px_per_rad, bounds, h);
-            // LCOS / EEGS ballistic lead pipper on locked target.
+            // Lead aim circle or real LCOS pipper on locked target.
             if let Some(tgt) = &h.target
                 && let Some([pu, pv]) = tgt.gun_pipper_uv
             {
                 let px = pu * w;
                 let py = pv * ht;
+                let col = if tgt.gun_hits { HUD_AB } else { HUD_GREEN };
+                if h.gun_sight == GunSightMode::Lead && tgt.in_front {
+                    let tx = tgt.screen_u * w;
+                    let ty = tgt.screen_v * ht;
+                    let dx = px - tx;
+                    let dy = py - ty;
+                    let dist = dx.hypot(dy);
+                    if dist > 26.0 {
+                        let ux = dx / dist;
+                        let uy = dy / dist;
+                        let start = [tx + ux * 15.0, ty + uy * 15.0];
+                        let end = [px - ux * 12.0, py - uy * 12.0];
+                        if let Some((a, b)) = clip_segment(start, end, bounds) {
+                            overlay.line(a[0], a[1], b[0], b[1], 1.25, HUD_DIM);
+                        }
+                    }
+                }
                 if inside(px, py) {
-                    let col = if tgt.gun_hits { HUD_AB } else { HUD_GREEN };
-                    draw_reticle_ring(overlay, px, py, 11.0, col);
+                    let ring_r = 11.0;
+                    draw_reticle_ring(overlay, px, py, ring_r, col);
                     overlay.rect(px - 1.5, py - 1.5, 3.0, 3.0, col);
+                    if h.gun_sight == GunSightMode::Lead {
+                        let tick = 4.0;
+                        for (ax, ay) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                            overlay.line(
+                                px + ax * ring_r,
+                                py + ay * ring_r,
+                                px + ax * (ring_r + tick),
+                                py + ay * (ring_r + tick),
+                                2.0,
+                                col,
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1534,9 +1895,12 @@ fn draw_mode_symbology(
                     overlay,
                     sx,
                     sy,
-                    if h.missile.locked { 9.0 } else { 6.0 },
+                    if h.missile.locked { 10.0 } else { 6.0 },
                     col,
                 );
+                if h.missile.locked {
+                    draw_seeker_brackets(overlay, sx, sy, 13.5, 4.5, col);
+                }
                 overlay.rect(sx - 1.5, sy - 1.5, 3.0, 3.0, col);
             }
             draw_launch_zone(overlay, text_px, cx, cy, bounds, h);
@@ -1621,13 +1985,18 @@ fn draw_funnel(
     let dy = dy + if dy < 0.0 { -HANG_PX } else { HANG_PX };
     let len = dx.hypot(dy);
     let side = [dy / len, -dx / len];
+    let (rail_w, rail_col) = if h.gun_sight == GunSightMode::Lead {
+        (1.4, HUD_FAINT)
+    } else {
+        (2.0, HUD_GREEN)
+    };
     let mut last: Option<[[f32; 2]; 2]> = None;
     for &(at, half) in &points[..n] {
         let rails = [-half, half].map(|d| [at[0] + side[0] * d, at[1] + side[1] * d]);
         if let Some(prev) = last {
             for (from, to) in prev.into_iter().zip(rails) {
                 if let Some((a, b)) = clip_segment(from, to, bounds) {
-                    overlay.line(a[0], a[1], b[0], b[1], 2.0, HUD_GREEN);
+                    overlay.line(a[0], a[1], b[0], b[1], rail_w, rail_col);
                 }
             }
         }
@@ -1685,7 +2054,7 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         }
         return;
     }
-    let hints: Vec<(String, String)> = [
+    let flight: [(&str, &str); 10] = [
         ("Mouse", "Steer"),
         ("C + mouse", "Look"),
         ("W/S", "Pitch"),
@@ -1695,29 +2064,67 @@ fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         ("G", "Gear"),
         ("B", "Airbrake"),
         ("O/J", "Canopy / tailhook"),
-        ("Space", "Gun"),
-        ("Enter", "AIM-9 / bomb"),
-        ("M", "Weapon"),
-        ("X", "Flare, chaff"),
-        ("Tab", "Target"),
-        ("1-4/V", "View"),
         ("F", "FLCS"),
-        ("R/T", "Reset"),
-        ("F4", "Music"),
-        ("F2", "Controls"),
+    ];
+    let combat: [(&str, &str); 10] = [
+        ("LMB / Space", "Fire gun"),
+        ("RMB / Enter", "Missile / bomb"),
+        ("M", "Switch weapon"),
+        ("Tab", "Lock target"),
+        ("N", "Master arm"),
+        ("X", "Flares & chaff"),
+        ("1-4 / V", "View"),
+        ("R / T", "Restart"),
+        ("F2 / F4", "Controls / music"),
         ("H", "Hide"),
-    ]
-    .iter()
-    .map(|(k, a)| ((*k).to_owned(), (*a).to_owned()))
-    .collect();
-    let rows = hints.len().div_ceil(2);
-    let col = 40.0 * u;
-    let r = place(2.0 * col + 5.0 * u, rows as f32 * line_h + 4.0 * u);
+    ];
+    let col_width = |items: &[(&str, &str)]| -> f32 {
+        let mut widest = 0.0_f32;
+        for &(k, a) in items {
+            let w = p.overlay.text_width(Face::UiMedium, p.m.small, k)
+                + 1.25 * u
+                + p.overlay.text_width(Face::Ui, p.m.small, a);
+            widest = widest.max(w);
+        }
+        ((widest + 4.0 * u) / u).ceil() * u
+    };
+    let col_l = col_width(&flight).max(40.0 * u);
+    let col_r = col_width(&combat).max(44.0 * u);
+    let gap = 4.0 * u;
+    let rows = flight.len().max(combat.len());
+    let head_h = line_h + u;
+    let r = place(
+        col_l + gap + col_r + 6.0 * u,
+        head_h + rows as f32 * line_h + 4.0 * u,
+    );
     p.card(r);
-    for (i, hint) in hints.iter().enumerate() {
-        let x = r.x + 3.0 * u + (i / rows) as f32 * col;
-        let y = r.y + 2.0 * u + (i % rows) as f32 * line_h;
-        p.key_hints(x, y, col, std::slice::from_ref(hint));
+    let left_x = r.x + 3.0 * u;
+    let right_x = left_x + col_l + gap;
+    let head_y = r.y + 2.0 * u;
+    let ink = p.t.ink;
+    p.label(
+        Rect::new(left_x, head_y, col_l, line_h),
+        Face::UiMedium,
+        p.m.small,
+        ink,
+        "Flight",
+    );
+    p.label(
+        Rect::new(right_x, head_y, col_r, line_h),
+        Face::UiMedium,
+        p.m.small,
+        ink,
+        "Combat",
+    );
+    p.rule(left_x, head_y + line_h, col_l);
+    p.rule(right_x, head_y + line_h, col_r);
+    let body_y = head_y + head_h;
+    for (col_x, col_w, items) in [(left_x, col_l, &flight[..]), (right_x, col_r, &combat[..])] {
+        for (i, &(k, a)) in items.iter().enumerate() {
+            let y = body_y + i as f32 * line_h;
+            let pair = [(k.to_owned(), a.to_owned())];
+            p.key_hints(col_x, y, col_w + u, &pair);
+        }
     }
 }
 
@@ -1806,5 +2213,143 @@ mod tests {
         assert!((a.distance(18_520.0).0 - 10.0).abs() < 1e-3);
         assert_eq!(a.climb(10.0), 2000.0);
         assert_eq!(a.fuel(1000.0), "2205 lb");
+    }
+
+    #[test]
+    fn weapon_text_matches_tactical_and_minimal_styles() {
+        let mut h = HudState {
+            gun_rounds: 511,
+            aim9_count: 2,
+            aim120_count: 4,
+            bomb: HudBomb {
+                count: 2,
+                ..HudBomb::default()
+            },
+            ..HudState::default()
+        };
+        let check = |h: &mut HudState, style, mode, expected| {
+            h.style = style;
+            h.mode = mode;
+            assert_eq!(weapon_text(h), expected);
+        };
+        check(&mut h, HudStyle::Tactical, HudMode::Nav, "NAV");
+        check(&mut h, HudStyle::Tactical, HudMode::Gun, "GUN 511");
+        check(&mut h, HudStyle::Tactical, HudMode::Aim9, "AIM-9 ×2");
+        check(&mut h, HudStyle::Tactical, HudMode::Aim120, "AIM-120 ×4");
+        check(&mut h, HudStyle::Tactical, HudMode::Bomb, "BOMB ×2");
+        check(&mut h, HudStyle::Minimal, HudMode::Nav, "NAV");
+        check(&mut h, HudStyle::Minimal, HudMode::Gun, "GUN 511");
+        check(&mut h, HudStyle::Minimal, HudMode::Aim9, "9M ×2");
+        check(&mut h, HudStyle::Minimal, HudMode::Aim120, "120C ×4");
+        check(&mut h, HudStyle::Minimal, HudMode::Bomb, "MK82 ×2");
+    }
+
+    #[test]
+    fn weapon_cue_covers_tactical_and_minimal_states() {
+        let cue = |h: &HudState| weapon_cue(h).map(|(txt, _)| txt);
+        let locked_target = |range_m, off_deg, gun_hits| {
+            Some(HudTargetCue {
+                screen_u: 0.5,
+                screen_v: 0.5,
+                in_front: true,
+                range_m,
+                closure_mps: 0.0,
+                off_boresight_deg: off_deg,
+                gun_pipper_uv: None,
+                gun_hits,
+                friendly: false,
+            })
+        };
+
+        // Tactical mode
+        let mut h = HudState {
+            style: HudStyle::Tactical,
+            mode: HudMode::Nav,
+            radar_hostiles: 1,
+            ..HudState::default()
+        };
+        assert_eq!(cue(&h), Some("TAB TO LOCK"));
+
+        h.mode = HudMode::Gun;
+        h.master_arm = false;
+        assert_eq!(cue(&h), Some("SAFE — PRESS N"));
+        h.master_arm = true;
+        h.gun_rounds = 0;
+        assert_eq!(cue(&h), Some("GUN EMPTY"));
+        h.gun_rounds = 300;
+        h.target = locked_target(1_500.0, 5.0, false);
+        assert_eq!(cue(&h), Some("GET CLOSER"));
+        h.target = locked_target(600.0, 35.0, false);
+        assert_eq!(cue(&h), Some("TURN TO TARGET"));
+        h.target = locked_target(600.0, 5.0, false);
+        h.gun_sight = GunSightMode::Lead;
+        assert_eq!(cue(&h), Some("AIM AT RING"));
+        h.gun_sight = GunSightMode::Lcos;
+        assert_eq!(cue(&h), Some("RING ON TARGET"));
+        h.target = locked_target(600.0, 2.0, true);
+        assert_eq!(cue(&h), Some("SHOOT"));
+
+        h.mode = HudMode::Aim9;
+        h.aim9_count = 0;
+        assert_eq!(cue(&h), Some("NO AIM-9"));
+        h.aim9_count = 2;
+        h.missile = HudMissileCue {
+            r_max_m: 6_000.0,
+            r_ne_m: 3_000.0,
+            r_min_m: 450.0,
+            locked: false,
+            in_shoot_zone: false,
+            ..HudMissileCue::default()
+        };
+        h.target = locked_target(8_000.0, 5.0, false);
+        assert_eq!(cue(&h), Some("TOO FAR"));
+        h.target = locked_target(300.0, 5.0, false);
+        assert_eq!(cue(&h), Some("TOO CLOSE"));
+        h.target = locked_target(2_500.0, 40.0, false);
+        assert_eq!(cue(&h), Some("TURN TO TARGET"));
+        h.target = locked_target(2_500.0, 10.0, false);
+        assert_eq!(cue(&h), Some("TARGET IN CIRCLE"));
+        h.missile.locked = true;
+        h.missile.in_shoot_zone = true;
+        assert_eq!(cue(&h), Some("SHOOT"));
+
+        h.mode = HudMode::Aim120;
+        h.aim120_count = 0;
+        assert_eq!(cue(&h), Some("NO AIM-120"));
+        h.aim120_count = 2;
+        h.target = None;
+        assert_eq!(cue(&h), Some("TAB TO LOCK"));
+        h.target = locked_target(25_000.0, 5.0, false);
+        h.missile.r_max_m = 20_000.0;
+        h.missile.in_shoot_zone = false;
+        assert_eq!(cue(&h), Some("TOO FAR"));
+        h.missile.in_shoot_zone = true;
+        assert_eq!(cue(&h), Some("SHOOT"));
+
+        h.mode = HudMode::Bomb;
+        h.bomb = HudBomb {
+            count: 0,
+            ..HudBomb::default()
+        };
+        assert_eq!(cue(&h), Some("NO BOMBS"));
+        h.bomb = HudBomb {
+            count: 2,
+            fall_s: 1.5,
+            arms: false,
+            ..HudBomb::default()
+        };
+        assert_eq!(cue(&h), Some("TOO LOW"));
+
+        // Minimal mode preserves classic F-16 cues.
+        h.style = HudStyle::Minimal;
+        assert_eq!(cue(&h), Some("TOO LOW"));
+        h.mode = HudMode::Aim120;
+        h.target = None;
+        assert_eq!(cue(&h), Some("NO LOCK"));
+        h.mode = HudMode::Gun;
+        h.target = locked_target(600.0, 5.0, false);
+        assert_eq!(cue(&h), None);
+        h.target = locked_target(600.0, 5.0, true);
+        assert_eq!(cue(&h), Some("SHOOT"));
     }
 }

@@ -41,7 +41,7 @@ function step(ctx)
             return {
                 status = "active",
                 objective = string.format("2/3  Intercept and destroy Bandit 1, %.1f km", km),
-                message = "Tab lock, M weapon mode, Space gun, Enter AIM-9, X flare.",
+                message = "Tab locks target, M switches weapon. LMB or Space fires gun, RMB or Enter launches AIM-9, X drops flares.",
                 waypoint_idx = 1,
                 completed_stages = 1,
             }

@@ -994,6 +994,7 @@ impl Renderer {
         } else if let Some(hud_state) = &scene.hud {
             hud::draw_hud(&mut self.overlay, width, height, hud_state);
             hud::draw_guide(&mut self.overlay, width, height, hud_state);
+            hud::draw_note(&mut self.overlay, width, height, hud_state);
             hud::draw_steering(&mut self.overlay, width, height, hud_state);
             hud::draw_taxi_hint(&mut self.overlay, width, height, hud_state);
         }
@@ -1004,6 +1005,7 @@ impl Renderer {
         if let Some(cp_inst) = &scene.cockpit {
             hud::draw_guide(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_gaze(&mut self.overlay, width, height, &cp_inst.hud);
+            hud::draw_note(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_steering(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_taxi_hint(&mut self.overlay, width, height, &cp_inst.hud);
             if VisionPass::shows(cp_inst.g_effect) {
