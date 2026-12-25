@@ -527,6 +527,36 @@ impl ActiveMissile {
         m
     }
 
+    /// Launches a ship's missile at `target` from this place, NED metres.
+    pub fn launch_from_ship(
+        shooter_id: u32,
+        target: &IrAircraftSource,
+        pos_ned_m: DVec3,
+        vel_ned_mps: DVec3,
+    ) -> Self {
+        Self {
+            id: 0,
+            shooter_id,
+            track: MissileTrack::Aircraft(target.id),
+            radar: Some(RadarGuide::from_ship(target)),
+            prev_pos_ned_m: pos_ned_m,
+            pos_ned_m,
+            vel_ned_mps,
+            prev_los_unit: None,
+            age_s: 0.0,
+            motor_burning: true,
+            rng: SplitMix64::new(0),
+            decoy_check_accum_s: 0.0,
+        }
+    }
+
+    /// The same missile with a number, and luck of its own.
+    pub fn numbered(mut self, id: u64, seed: u64) -> Self {
+        self.id = id;
+        self.rng = SplitMix64::new(seed);
+        self
+    }
+
     /// Its own radar is on and follows this aircraft, which can hear it.
     pub fn is_heard_by(&self, aircraft_id: u32) -> bool {
         self.track == MissileTrack::Aircraft(aircraft_id) && self.radar.is_some_and(|g| g.active)
@@ -555,6 +585,8 @@ pub struct MissileScene<'a> {
     pub aim9: &'a MissileSpec,
     /// AIM-120C.
     pub aim120: &'a MissileSpec,
+    /// What a warship fires.
+    pub ship: &'a MissileSpec,
     /// Every aircraft.
     pub targets: &'a [IrAircraftSource],
     /// Burning flares.
@@ -588,10 +620,10 @@ where
 
     for i in 0..missiles.len() {
         let mut m = missiles[i].clone();
-        let spec = if m.radar.is_some() {
-            scene.aim120
-        } else {
-            scene.aim9
+        let spec = match m.radar {
+            Some(g) if g.needs_light => scene.ship,
+            Some(_) => scene.aim120,
+            None => scene.aim9,
         };
         let area = spec.ref_area_m2();
         m.prev_pos_ned_m = m.pos_ned_m;
@@ -827,6 +859,7 @@ mod tests {
         MissileScene {
             aim9,
             aim120: aim9,
+            ship: aim9,
             targets,
             flares,
             chaff: &[],

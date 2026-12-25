@@ -52,6 +52,7 @@ pub mod radar_missile;
 pub mod remote;
 mod sea_targets;
 pub mod sensors;
+pub mod ship_defence;
 pub mod solids;
 pub mod stores;
 pub mod systems;

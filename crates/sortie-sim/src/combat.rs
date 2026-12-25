@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
-use sortie_core::ships::Ship;
+use sortie_core::ships::{Harm, Ship};
 
 use crate::aero::SurfaceHealth;
 use crate::ai::{AiPilot, AiSituation, keep_clear};
@@ -46,6 +46,7 @@ use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
+use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, ship_of};
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
 use crate::twin;
@@ -335,6 +336,9 @@ const AI_PYLON_BODY_M: DVec3 = DVec3::new(-0.8, 3.3, 0.5);
 /// The same place in a weapon bay.
 const AI_BAY_BODY_M: DVec3 = DVec3::new(0.5, 0.6, 0.8);
 
+/// A warning receiver hears a ship's radar from farther than it sees, metres.
+const RWR_HEARS_SHIP_M: f64 = 35_000.0;
+
 /// Share of an AIM-120's reach at which the computer fires it.
 const AI_REACH_SHARE: f64 = 0.7;
 
@@ -406,6 +410,8 @@ pub struct CombatTickEvents {
     pub missile_detonations: Vec<MissileDetonation>,
     /// Aircraft/ordnance explosions spawned this tick.
     pub explosions: Vec<ExplosionEvent>,
+    /// Ships that fired a missile, by their place in the list.
+    pub ship_launches: Vec<usize>,
     /// Aircraft that ran into something on an airbase, by id.
     pub impacts: Vec<(u32, Impact)>,
 }
@@ -430,6 +436,12 @@ pub struct CombatWorld {
     pub ground_targets: Vec<GroundTarget>,
     /// Ships. They sail by the clock of the wind.
     pub ships: Vec<Ship>,
+    /// The gun of a warship.
+    pub ship_gun_spec: GunSpec,
+    /// The missile of a warship.
+    pub ship_missile_spec: MissileSpec,
+    /// Those who defend the ships, one crew for each.
+    crews: Vec<Crew>,
     /// Every aircraft in the scenario (player is id `PLAYER_ID`).
     pub aircraft: Vec<CombatAircraft>,
     /// Wrecks whose pilots fly again: they burn on, and take part in nothing.
@@ -529,6 +541,9 @@ impl CombatWorld {
             bombs: Vec::new(),
             ground_targets: Vec::new(),
             ships: Vec::new(),
+            ship_gun_spec: ship_defence::ship_gun(),
+            ship_missile_spec: ship_missile(),
+            crews: Vec::new(),
             aircraft: vec![player.built()],
             wrecks: Vec::new(),
             projectiles: Vec::with_capacity(256),
@@ -831,6 +846,25 @@ impl CombatWorld {
                 azimuth_rad: rel.y.atan2(rel.x),
                 strength: (1.0 - rel.length() / SEEKER_RANGE_M).clamp(0.3, 0.95),
                 level: 2,
+            });
+        }
+        let time_s = self.sim_time_s + self.wind_ahead_s;
+        for (i, s) in self.ships.iter().enumerate() {
+            let at = ship_defence::radar_ned_m(s, time_s);
+            let rel = at - p.state.pos_ned_m;
+            if !ship_defence::hostile(s, p.friendly)
+                || rel.length() > RWR_HEARS_SHIP_M
+                || !has_terrain_los(p.state.pos_ned_m, at, ground_height_m)
+            {
+                continue;
+            }
+            let body = att_inv * rel;
+            let follows = self.crews.get(i).and_then(Crew::follows) == Some(PLAYER_ID);
+            let fired = |m: &ActiveMissile| m.shooter_id == ship_id(i) && m.is_heard_by(PLAYER_ID);
+            out.push(RwrThreatSim {
+                azimuth_rad: body.y.atan2(body.x),
+                strength: (1.0 - rel.length() / RWR_HEARS_SHIP_M).clamp(0.15, 0.95),
+                level: u8::from(follows || self.missiles.iter().any(fired)),
             });
         }
         for a in &self.aircraft {
@@ -1491,6 +1525,7 @@ impl CombatWorld {
                 ac.history.push(pose);
             }
         }
+        self.defend_ships(time_s, ground_height_m, &mut events);
         // To shells and bombs a deck is ground.
         let ships = std::mem::take(&mut self.ships);
         let decks = Decks::at(&ships, time_s);
@@ -1548,8 +1583,19 @@ impl CombatWorld {
         let links: Vec<(u32, u32)> = self
             .missiles
             .iter()
-            .filter_map(|m| Some((m.shooter_id, m.radar.filter(|g| !g.active)?.target_id)))
+            .filter_map(|m| {
+                Some((
+                    m.shooter_id,
+                    m.radar.filter(|g| !g.active || g.needs_light)?.target_id,
+                ))
+            })
             .filter(|&(shooter, target)| {
+                if let Some(ship) = ship_of(shooter) {
+                    let jet = self.aircraft_by_id(target).map(CombatAircraft::ir_source);
+                    return self.ships.get(ship).zip(jet).is_some_and(|(s, j)| {
+                        ship_defence::radar_sees(s, &j, time_s, ground_height_m)
+                    });
+                }
                 let pair = self
                     .aircraft_by_id(shooter)
                     .zip(self.aircraft_by_id(target));
@@ -1560,6 +1606,7 @@ impl CombatWorld {
             &MissileScene {
                 aim9: &self.aim9_spec,
                 aim120: &self.aim120_spec,
+                ship: &self.ship_missile_spec,
                 targets: &ir_post,
                 flares: &self.flares,
                 chaff: &self.chaff,
@@ -1626,6 +1673,74 @@ impl CombatWorld {
 
         self.age_explosions(dt_s);
         events
+    }
+
+    /// Lets every warship that has a reason shoot at the jets around it. A
+    /// follower only shows the guns: the server sends the missiles.
+    fn defend_ships<F>(&mut self, time_s: f64, ground_height_m: &F, events: &mut CombatTickEvents)
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        if self.crews.len() != self.ships.len() {
+            self.crews = Crew::all(&self.ships);
+        }
+        let angry = |s: &Ship| {
+            [true, false]
+                .iter()
+                .any(|side| ship_defence::hostile(s, *side))
+        };
+        if !self.ships.iter().any(angry) {
+            return;
+        }
+        let intruders: Vec<Intruder> = self
+            .aircraft
+            .iter()
+            .filter(|a| a.is_manned() && !a.safe)
+            .map(|a| Intruder {
+                seen: a.ir_source(),
+                friendly: a.friendly,
+                grounded: a.state.gear.weight_on_wheels,
+            })
+            .collect();
+        let mut crews = std::mem::take(&mut self.crews);
+        for (i, crew) in crews.iter_mut().enumerate() {
+            let ship = &self.ships[i];
+            let at = ship_defence::radar_ned_m(ship, time_s);
+            let watch = Watch {
+                intruders: &intruders,
+                missiles: &self.missiles,
+                time_s,
+                wind_ned_mps: self.wind.at(at, -at.z, time_s),
+                ground_height_m,
+            };
+            ship_defence::step_guns(
+                i,
+                ship,
+                crew,
+                &watch,
+                &self.ship_gun_spec,
+                &mut self.next_proj_id,
+                &mut self.projectiles,
+            );
+            if self.follower {
+                continue;
+            }
+            if let Some(m) = ship_defence::step_launcher(i, ship, crew, &watch) {
+                let id = self.next_missile_id;
+                self.missiles.push(m.numbered(id, self.rng.next_u64()));
+                self.next_missile_id += 1;
+                events.ship_launches.push(i);
+            }
+        }
+        self.crews = crews;
+    }
+
+    /// Makes all ships whole again, with full launchers.
+    pub fn renew_ships(&mut self) {
+        for s in &mut self.ships {
+            s.harm = Harm::default();
+        }
+        self.crews.clear();
     }
 
     /// Fires an AIM-120 from this place on aircraft `idx`, if it has one and
@@ -2132,6 +2247,7 @@ mod tests {
             closed: false,
             speed_mps: 12.0,
             start_m: 0.0,
+            guard: Default::default(),
         };
         world.ships = Ship::fleet(&[plan]);
         let mut sunk = 0;

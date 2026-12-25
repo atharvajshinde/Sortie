@@ -794,6 +794,8 @@ impl<T: Transport> Server<T> {
         for ((ship, s), told) in ships.zip(&mut self.ships_told) {
             let same = s.harm.sinking == told.sinking
                 && s.harm.fire_m == told.fire_m
+                // From the first hit on it may shoot, which everybody shows.
+                && (s.harm.health < 1.0) == (told.health < 1.0)
                 && (s.harm.health - told.health).abs() < SHIP_NEWS;
             if !same {
                 *told = s.harm;
@@ -1274,9 +1276,7 @@ impl<T: Transport> Server<T> {
             self.world.bombs.clear();
             self.world.flares.clear();
             self.world.chaff.clear();
-            for s in &mut self.world.ships {
-                s.harm = Harm::default();
-            }
+            self.world.renew_ships();
             self.alive.clear();
             self.blame.clear();
             for p in self.pilots.values_mut() {

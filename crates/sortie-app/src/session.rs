@@ -3574,6 +3574,7 @@ mod tests {
             closed: false,
             speed_mps: 0.2,
             start_m: 500.0,
+            guard: Default::default(),
         };
         let (terrain, mut s, _) = fly(Some(plan.clone()));
         let harm = s.world.ships[0].harm;

@@ -41,5 +41,7 @@
         closed: true,
         speed_mps: 9.0,
         start_m: 6000,
+        // Leave it alone and it leaves you alone.
+        guard: WhenHit,
     ),
 ]

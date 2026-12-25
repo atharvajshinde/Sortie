@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
-use sortie_core::ships::{Ship, ShipKind, ShipPlan};
+use sortie_core::ships::{Guard, Ship, ShipKind, ShipPlan};
 use sortie_core::sky_state::Weather;
 use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
@@ -25,6 +25,7 @@ use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
 use sortie_sim::ejection::Verdict;
 use sortie_sim::gear::Pavement;
+use sortie_sim::ship_defence::ship_id;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::wind::WindLevel;
 
@@ -98,20 +99,27 @@ struct Game {
     server: Server<SimEndpoint>,
     seats: Vec<Seat>,
     now_s: f64,
+    /// Height of the flat ground everywhere, metres.
+    ground_m: f64,
     /// True positions by tick.
     truth: VecDeque<(u32, HashMap<u32, DVec3>)>,
 }
 
 impl Game {
     fn new(config: ServerConfig, links: &[LinkProfile]) -> Self {
+        Self::over(GROUND_M, config, links)
+    }
+
+    fn over(ground_m: f64, config: ServerConfig, links: &[LinkProfile]) -> Self {
         let net = SimNetwork::new(5);
         let end = net.endpoint(address(0), LinkProfile::LAN);
-        let ground = Box::new(|_: f64, _: f64| GROUND_M);
+        let ground = Box::new(move |_: f64, _: f64| ground_m);
         let mut game = Self {
             server: Server::new(config, fleet(), ground, end),
             net,
             seats: Vec::new(),
             now_s: 0.0,
+            ground_m,
             truth: VecDeque::new(),
         };
         for l in links {
@@ -169,7 +177,7 @@ impl Game {
                 while seat.owed >= 1.0 {
                     seat.owed -= 1.0;
                     let (inputs, cmds) = fly(i, &seat.world, self.now_s);
-                    let ground = |_: f64, _: f64| GROUND_M;
+                    let ground = |_: f64, _: f64| self.ground_m;
                     seat.client.step(&mut seat.world, &inputs, &cmds, &ground);
                     seat.compare(&self.truth);
                 }
@@ -928,6 +936,7 @@ fn everybody_sees_the_same_ships_and_those_who_join_later_see_what_was_sunk() {
         closed: true,
         speed_mps: 9.0,
         start_m: 400.0,
+        guard: Default::default(),
     };
     let plans = [
         plan(ShipKind::Cargo, 0.0),
@@ -959,6 +968,40 @@ fn everybody_sees_the_same_ships_and_those_who_join_later_see_what_was_sunk() {
         }
         assert!((own_s - server.sim_time_s).abs() < 1.0, "player {i}");
     }
+}
+
+/// The missile is the server's, and nobody takes it for that of a player.
+#[test]
+fn a_ship_that_was_hit_fires_at_a_player_who_sees_it_come() {
+    let plan = ShipPlan {
+        kind: ShipKind::Warship,
+        route: vec![(0.0, 0.0), (4_000.0, 0.0)],
+        closed: false,
+        speed_mps: 1.0,
+        start_m: 0.0,
+        guard: Guard::WhenHit,
+    };
+    let mut c = config(Mode::FreeForAll, 0);
+    c.ships = Ship::fleet(std::slice::from_ref(&plan));
+    let mut game = Game::over(0.0, c, &[LinkProfile::BROADBAND]);
+    game.seats[0].world.ships = Ship::fleet(&[plan]);
+    game.weave(3.0);
+    assert!(game.server.world().missiles.is_empty());
+    // One round is enough.
+    let time_s = game.server.world().sim_time_s;
+    let ship = &mut game.server.world_mut().ships[0];
+    let deck = ship.pose(time_s).pos_m + DVec3::Y * 9.0;
+    ship.hit_by_round(deck, time_s);
+    let mut seen = false;
+    for _ in 0..90 {
+        game.weave(0.5);
+        let w = &game.seats[0].world;
+        seen |= w.missiles.iter().any(|m| {
+            m.shooter_id == ship_id(0) && m.radar.is_some_and(|g| g.needs_light && g.active)
+        });
+    }
+    assert!(seen, "no missile of the ship");
+    assert!(game.seats[0].world.ships[0].harm.health < 1.0);
 }
 
 fn runway_config(mode: Mode, bots: u8) -> ServerConfig {

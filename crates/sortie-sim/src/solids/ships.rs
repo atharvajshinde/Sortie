@@ -87,6 +87,7 @@ mod tests {
             closed: false,
             speed_mps: 12.0,
             start_m: 1_000.0,
+            guard: Default::default(),
         };
         let ships = [Ship::new(&plan, 0)];
         let time_s = 20.0;
