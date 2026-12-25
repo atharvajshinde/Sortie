@@ -1761,6 +1761,7 @@ The whole of it is in `docs/radar-plan.md`.
   too many values are alive at once. Airfield paint (`AIRFIELD`), pack tiles (`HD_TILE`), land away from the sea (`DRY`) and open water
   (`OPEN_SEA`) are program variants of their own, and
   `terrain.frag` finishes each step before the next one reads its textures. Keep it so: a value kept across the material reads can undo it.
+  The light of reheats (D-842) is only in the `AIRFIELD` programs, and ground within 300 m of a burning one is drawn with them.
 - **D-857: A free pack is one file, `.sortiepack`**: a header with version, length and checksum, a description with its credits, an index,
   then tiles with a checksum each. Tiles are read and decoded on worker threads into a fixed amount of memory (96 MB on Medium, 224 MB on
   High), at most one upload a frame.

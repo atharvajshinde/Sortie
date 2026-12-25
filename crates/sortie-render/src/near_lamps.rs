@@ -48,6 +48,9 @@ const REHEAT_COLOR: Vec3 = Vec3::new(1.0, 0.56, 0.26);
 const REHEAT_SOFT_M2: f32 = 5.0;
 /// Reheats farther away than this light nothing that could be made out.
 const REHEAT_REACH_M: f32 = 4_000.0;
+/// As far from below a reheat the ground is drawn with its light, metres.
+/// Two engines at the greatest height leave less than `LEAST` there.
+const GROUND_REACH_M: f32 = 300.0;
 
 /// Light that is no longer worth a lamp, on the scale where 1 gives half of
 /// the brightest place.
@@ -103,6 +106,15 @@ impl NearLamps {
     /// True if none burns.
     pub fn dark(&self) -> bool {
         self.count == 0
+    }
+
+    /// Whether ground at most `radius_m` from the camera-relative place
+    /// `x`, `z` needs the program that has these lamps.
+    pub(crate) fn reach_ground(&self, x: f32, z: f32, radius_m: f32) -> bool {
+        self.at.iter().take(self.count).any(|l| {
+            let far = radius_m + GROUND_REACH_M;
+            (l[0] - x).powi(2) + (l[2] - z).powi(2) < far * far
+        })
     }
 
     /// The same for the inside of a cockpit whose up axis is `up`: only what
@@ -490,7 +502,15 @@ mod tests {
         let p = at(0.0, 912.0);
         let lit = l.near(p, &[]).light(p, Vec3::Z);
         assert!(lit.x > 0.4 && lit.z < 0.4 * lit.x, "{lit}");
-        assert!(!l.on_ground().dark());
+        let ground = l.on_ground();
+        assert!(!ground.dark());
+        // Its light has ended where the ground is drawn without it.
+        let at_flame = |far: f32| (flame.at_rel_m.x + far, flame.at_rel_m.z);
+        let ((x, z), (out_x, _)) = (at_flame(250.0), at_flame(320.0));
+        assert!(ground.reach_ground(x, z, 0.0) && !ground.reach_ground(out_x, z, 0.0));
+        assert!(ground.reach_ground(out_x, z, 30.0));
+        let edge = flame.at_rel_m + Vec3::new(GROUND_REACH_M, -100.0, 0.0);
+        assert!(ground.light(edge, Vec3::Y).x < LEAST);
         // On the ground it is the strongest, but too low to throw a shadow.
         assert!(l.shadow_lamp(p - Vec3::Y).is_none());
         // The flame of the player's own jet does not reach into the cockpit.

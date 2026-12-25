@@ -967,10 +967,18 @@ impl TerrainPass {
 
         let terrain: &TerrainGpu = terrain;
         // Which program and which tile each piece of ground needs.
+        let near_lamps = &scene.palette.light.near;
+        let lit = |corner: DVec2, side_m: f64| {
+            let mid =
+                corner + DVec2::splat(0.5 * side_m) - DVec2::new(camera_pos_m.x, camera_pos_m.z);
+            let radius = side_m * std::f64::consts::FRAC_1_SQRT_2;
+            near_lamps.reach_ground(mid.x as f32, mid.y as f32, radius as f32)
+        };
         let kind = |corner: DVec2, side_m: f64, key: TileKey| {
             let hd = terrain.hd.as_ref().filter(|_| self.tiled.is_some());
             let tile = hd.and_then(|hd| hd.over(key));
-            let ground = if terrain.on_airfield(corner, side_m, camera_pos_m) {
+            let ground = if terrain.on_airfield(corner, side_m, camera_pos_m) || lit(corner, side_m)
+            {
                 Ground::Field
             } else {
                 match terrain.reach(corner, side_m) {
@@ -1224,7 +1232,7 @@ fn tile_of(key: sortie_terrain::near::Key) -> TileKey {
 /// What a piece of ground needs of its program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ground {
-    /// Airfield pavement and markings.
+    /// Airfield pavement and markings, and the light of reheats at night.
     Field,
     /// Everything but those.
     Open,

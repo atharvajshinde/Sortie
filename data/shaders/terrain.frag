@@ -904,6 +904,8 @@ void main() {
     key *= 1.14;
     fill *= 0.86;
 #endif
+    // Ground below a reheat is drawn with this program too, wherever it is:
+    // the lamps would keep the others from running 16 pixels wide.
     vec3 posts = vec3(0.0);
 #ifdef AIRFIELD
     if (dist < AIRFIELD_FAR_M) {
@@ -922,8 +924,9 @@ void main() {
             posts += lit * night_share() * vec3(0.03, 0.09, 0.42) * smoothstep(12.0, 2.0, r2) / (1.0 + 3.0 * r2);
         }
     }
+    posts += near_light(v_rel_pos, n_lit);
 #endif
-    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit) + near_light(v_rel_pos, n_lit) + posts);
+    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit) + posts);
 
 #ifndef SEA
     vec3 view_dir = v_rel_pos / max(dist, 1e-4);
