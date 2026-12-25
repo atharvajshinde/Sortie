@@ -13,6 +13,10 @@ use crate::fbw::FbwMode;
 
 /// Fastest the seat is made for, m/s of equivalent airspeed (600 knots).
 pub const FASTEST_MPS: f64 = 308.7;
+/// The canopy goes first, and the seat fires this long after it, seconds.
+pub const SEAT_FIRES_S: f64 = 0.16;
+/// Push of the seat, m/s2 (12 G, as published for the ACES II).
+pub const SEAT_MPS2: f64 = 118.0;
 /// Height lost upside down, metres (150 ft at 150 knots).
 const INVERTED_M: f64 = 45.7;
 /// Seconds of sinking to make up for: at rest, for each m/s, and for the nose
@@ -58,7 +62,7 @@ pub fn needed_height_m(state: &AircraftState) -> f64 {
 }
 
 /// Equivalent airspeed, m/s: what the air does to a body.
-fn equivalent_mps(state: &AircraftState) -> f64 {
+pub(crate) fn equivalent_mps(state: &AircraftState) -> f64 {
     let air = crate::atmosphere::AtmosphereSample::at_altitude(state.altitude_m());
     state.tas_mps * (air.density_kg_m3 / 1.225).sqrt()
 }

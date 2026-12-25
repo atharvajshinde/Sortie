@@ -18,6 +18,7 @@ use sortie_core::airfield::{PARKED_STANDS, stand_m};
 use sortie_core::solids::{PARKED_TURN_RAD, Solid, base};
 
 use crate::aircraft::{AircraftSpec, AircraftState};
+use crate::breakup;
 use crate::damage::DamageState;
 use crate::frames;
 use crate::gear::Pavement;
@@ -45,13 +46,13 @@ const PUSH_M: f64 = 0.02;
 const CONTACTS: usize = 6;
 
 /// Slower than this a touch only scratches the paint, m/s (estimated).
-const SCRATCH_MPS: f64 = 0.7;
+pub(crate) const SCRATCH_MPS: f64 = 0.7;
 /// A wing or tail that hits something this much faster is gone (estimated).
-const SHEAR_MPS: f64 = 13.0;
+pub(crate) const SHEAR_MPS: f64 = 13.0;
 /// The same for the body, which ends the jet (estimated).
 const CRUSH_MPS: f64 = 16.0;
 /// At this speed nothing is left that could still move (estimated).
-const WRECK_MPS: f64 = 20.0;
+pub(crate) const WRECK_MPS: f64 = 20.0;
 
 /// One box of a jet, in body axes (forward, right, down) from its centre of
 /// gravity.
@@ -263,7 +264,7 @@ impl Impact {
 
     /// What it does to the parts of the aircraft. A client works this out as
     /// the server does.
-    fn bend(&self, state: &mut AircraftState) {
+    fn bend(&self, spec: &AircraftSpec, state: &mut AircraftState) {
         let less = |health: &mut f64, by: f64| *health = (*health - by).max(0.0);
         let sheared = self.share(SHEAR_MPS) + self.worn();
         match self.part {
@@ -284,6 +285,12 @@ impl Impact {
         }
         if self.speed_mps > WRECK_MPS {
             state.gear.crashed = true;
+        }
+        let at = state.att.conjugate() * (self.pos_ned_m - state.pos_ned_m);
+        if let Some(s) = breakup::section_at(spec, self.part, at)
+            && self.speed_mps > breakup::breaks_at_mps(s)
+        {
+            breakup::tear(spec, state, s);
         }
     }
 
@@ -403,6 +410,30 @@ impl Solids {
         out
     }
 
+    /// The way out of a building for a point inside it, and how far that is.
+    pub(crate) fn way_out<F>(&self, at_ned_m: DVec3, ground_m: &F) -> Option<(DVec3, f64)>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let flat = at_ned_m.truncate();
+        if self.boxes.is_empty() || self.around.0.distance(flat) > self.around.1 {
+            return None;
+        }
+        self.boxes.iter().find_map(|b| {
+            if b.at.distance(flat) > b.reach_m {
+                return None;
+            }
+            let middle = b.at.extend(-(ground_m(b.at.y, -b.at.x) + b.middle_m));
+            let local = b.axes.transpose() * (at_ned_m - middle);
+            let left = b.half - local.abs();
+            if left.min_element() <= 0.0 {
+                return None;
+            }
+            let k = (0..3).min_by(|&i, &k| left[i].total_cmp(&left[k]))?;
+            Some((b.axes.col(k) * local[k].signum(), left[k]))
+        })
+    }
+
     /// Whether the jet flies or lies over water.
     pub fn over_water(&self, at_ned_m: DVec3) -> bool {
         ground::over_water(self.cover.as_deref(), at_ned_m)
@@ -439,7 +470,7 @@ impl Solids {
             ground::scrape(spec, state, ground_m)
         };
         if let Some(u) = under {
-            u.bend(state);
+            u.bend(spec, state);
             hardest = ground::harder(hardest, u);
         }
         if state.gear.crashed {
@@ -473,6 +504,9 @@ impl Solids {
             let way = state.pos_ned_m - from_ned_m;
             let mut found: Option<(Meeting, &HullBox)> = None;
             for (part, moving) in hull.boxes.iter().zip(hull_at(hull, from_ned_m, state.att)) {
+                if breakup::is_gone(spec, state.torn, part) {
+                    continue;
+                }
                 let far = moving.half.length() + way.length();
                 for still in &near {
                     let gap = moving.centre.distance(still.centre);
@@ -506,7 +540,7 @@ impl Solids {
             }
         }
         if let Some(h) = hardest {
-            h.bend(state);
+            h.bend(spec, state);
         }
         hardest
     }
@@ -626,8 +660,8 @@ pub fn collide(
         impact(hull_a.part_at(part_a.part, arm_a, a)),
         impact(hull_b.part_at(part_b.part, arm_b, b)),
     );
-    hits.0.bend(a);
-    hits.1.bend(b);
+    hits.0.bend(spec_a, a);
+    hits.1.bend(spec_b, b);
     Some(hits)
 }
 

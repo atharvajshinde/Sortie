@@ -2,6 +2,7 @@
 //! the receiver's own aircraft, and a compact one for everything else.
 
 use glam::{DQuat, DVec3};
+use sortie_core::breakup::Sections;
 use sortie_sim::aircraft::AircraftState;
 use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::CombatAircraft;
@@ -73,13 +74,15 @@ pub struct RemoteRecord {
     pub broken: [bool; 3],
     /// Its pilot has left it.
     pub empty: bool,
+    /// Parts that have broken off.
+    pub torn: Sections,
     /// Bit mask of store slots already spent.
     pub stores_gone: u16,
 }
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 16;
+    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 7 + 16;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -111,6 +114,7 @@ impl RemoteRecord {
             on_ground: s.gear.weight_on_wheels,
             broken: s.gear.broken,
             empty: s.ejection.is_some(),
+            torn: s.torn,
             stores_gone: ac.stores.gone_mask() as u16,
         }
     }
@@ -141,6 +145,7 @@ impl RemoteRecord {
         ] {
             w.flag(b);
         }
+        w.uint(u64::from(self.torn.bits()), 7);
         w.uint(u64::from(self.stores_gone), 16);
     }
 
@@ -173,6 +178,7 @@ impl RemoteRecord {
             on_ground: r.flag()?,
             broken: [r.flag()?, r.flag()?, r.flag()?],
             empty: r.flag()?,
+            torn: Sections::from_bits(r.u8(7)?),
             stores_gone: r.u16(16)?,
         })
     }
@@ -197,6 +203,7 @@ impl RemoteRecord {
         f.gear_frac = s.gear.deploy;
         s.gear.weight_on_wheels = self.on_ground;
         s.gear.broken = self.broken;
+        s.torn = self.torn;
         s.ejection = self.empty.then(|| left(s, false));
         s.engine.n2 = self.n2;
         s.engine.afterburner = self.afterburner;
@@ -356,6 +363,8 @@ pub struct OwnerRecord {
     pub stores_gone: u16,
     /// Hits taken.
     pub hits_taken: u16,
+    /// Parts that have broken off.
+    torn: Sections,
     flags: u16,
 }
 
@@ -363,7 +372,7 @@ const OWNER_VALUES: usize = 41;
 
 impl OwnerRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 16;
+    pub const BITS: usize = 16 + 192 + OWNER_VALUES * 32 + 16 + 8 + 4 + 4 + 8 + 16 + 16 + 16 + 7;
 
     /// Describes an aircraft for its own pilot.
     pub fn of(ac: &CombatAircraft) -> Self {
@@ -442,6 +451,7 @@ impl OwnerRecord {
             flares: ac.flares_left.min(255) as u8,
             stores_gone: ac.stores.gone_mask() as u16,
             hits_taken: d.hits_taken.min(65_535) as u16,
+            torn: s.torn,
             flags: flags
                 .iter()
                 .enumerate()
@@ -508,6 +518,7 @@ impl OwnerRecord {
             && near(35, s.stores_drag_area_m2, 0.001)
             && self.flag(1) == s.gear.crashed
             && [8, 9, 10].map(|i| self.flag(i)) == s.gear.broken
+            && self.torn == s.torn
             && self.verdict() == s.ejection.map(|e| e.verdict)
     }
 
@@ -539,6 +550,7 @@ impl OwnerRecord {
         s.gear.weight_on_wheels = self.flag(0);
         s.gear.crashed = self.flag(1);
         s.gear.broken = [8, 9, 10].map(|i| self.flag(i));
+        s.torn = self.torn;
         s.ejection = self.verdict().map(|verdict| Ejection {
             verdict,
             ..left(s, self.flag(7))
@@ -594,6 +606,7 @@ impl OwnerRecord {
         w.uint(u64::from(self.flares), 8);
         w.uint(u64::from(self.stores_gone), 16);
         w.uint(u64::from(self.hits_taken), 16);
+        w.uint(u64::from(self.torn.bits()), 7);
         w.uint(u64::from(self.flags), 16);
     }
 
@@ -615,6 +628,7 @@ impl OwnerRecord {
             flares: r.u8(8)?,
             stores_gone: r.u16(16)?,
             hits_taken: r.u16(16)?,
+            torn: Sections::from_bits(r.u8(7)?),
             flags: r.u16(16)?,
         })
     }

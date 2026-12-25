@@ -11,6 +11,7 @@ use glam::{DMat3, DVec3};
 
 use super::{Hull, HullBox, Impact, RUB, WorldBox, bounce, give, hull_at, push, speed_at, sweep};
 use crate::aircraft::{AircraftSpec, AircraftState};
+use crate::breakup;
 use crate::gun::HitPart;
 use crate::{GRAVITY_MPS2, SIM_DT_S};
 
@@ -127,8 +128,8 @@ where
     F: Fn(f64, f64) -> f64,
 {
     let mut ways: Vec<f64> = Vec::new();
-    for p in Hull::of(spec).points {
-        let arm = state.att * DVec3::from(p.at_m);
+    for p in breakup::outline(spec, state.torn) {
+        let arm = state.att * p.at_m;
         let at = state.pos_ned_m + arm;
         if ground_m(at.y, -at.x) + at.z > -BEARS_M {
             ways.push(arm.y.atan2(arm.x));
@@ -170,13 +171,13 @@ where
         return None;
     }
     // Points in the ground, as arms from the centre of gravity.
-    let mut found: Vec<(f64, DVec3, HitPart)> = Vec::new();
-    for p in hull.points {
-        let arm = state.att * DVec3::from(p.at_m);
+    let mut found: Vec<(f64, DVec3, breakup::Edge)> = Vec::new();
+    for p in breakup::outline(spec, state.torn) {
+        let arm = state.att * p.at_m;
         let at = state.pos_ned_m + arm;
         let depth = ground(at) + at.z;
         if depth > 0.0 {
-            found.push((depth, arm, p.part));
+            found.push((depth, arm, p));
         }
     }
     if found.is_empty() {
@@ -198,25 +199,41 @@ where
     let before = state.vel_ned_mps;
     let mut hardest: Option<Impact> = None;
     for _ in 0..ROUNDS {
-        for (_, arm, part) in &found {
+        for (_, arm, edge) in &found {
+            if edge.section.is_some_and(|s| state.torn.has(s)) {
+                continue;
+            }
+            let was = (state.vel_ned_mps, state.omega_body_rad_s);
             let (speed_mps, rubbed_j) = bounce(spec, state, *arm, normal, rub);
             if speed_mps <= 0.0 {
                 continue;
+            }
+            if let Some(s) = edge.section
+                && speed_mps > breakup::breaks_at_mps(s)
+            {
+                // What gives way pushes the rest less.
+                breakup::tear(spec, state, s);
+                state.vel_ned_mps = was.0.lerp(state.vel_ned_mps, breakup::TEARING_PUSHES);
+                state.omega_body_rad_s =
+                    was.1.lerp(state.omega_body_rad_s, breakup::TEARING_PUSHES);
             }
             hardest = harder(
                 hardest,
                 Impact {
                     speed_mps,
                     rubbed_j_per_kg: rubbed_j / mass,
-                    part: hull.part_at(*part, *arm, state),
+                    part: hull.part_at(edge.part, *arm, state),
                     pos_ned_m: state.pos_ned_m + *arm,
                 },
             );
         }
     }
     feel_push(state, before);
+    breakup::jolt(spec, state, before);
 
-    let depth = found[0].0;
+    // Broken parts do not hold the rest up any more.
+    let holds = |e: &breakup::Edge| e.section.is_none_or(|s| !state.torn.has(s));
+    let depth = (found.iter().find(|f| holds(&f.2))).map_or(0.0, |f| f.0);
     let lift = (depth - DEEP_M).max(((depth - REST_M) * 0.2).clamp(0.0, 0.03));
     state.pos_ned_m += normal * lift;
 
@@ -263,6 +280,9 @@ where
         let mut first: Option<(super::Meeting, &HullBox)> = None;
         let mut inside = false;
         for (part, b) in hull.boxes.iter().zip(hull_at(hull, from_ned_m, state.att)) {
+            if breakup::is_gone(spec, state.torn, part) {
+                continue;
+            }
             if let Some(m) = sweep(&b, way, &trunk) {
                 inside |= m.depth_m > 0.0;
                 if first.as_ref().is_none_or(|(f, _)| m.at < f.at) {
@@ -294,7 +314,7 @@ where
             part: hull.part_at(part.part, arm, state),
             pos_ned_m: m.point,
         };
-        hit.bend(state);
+        hit.bend(spec, state);
         hardest = harder(hardest, hit);
     }
     hardest
@@ -320,13 +340,18 @@ where
         FLOATS + DRY_FLOATS * dry
     };
     let volume = |b: &HullBox| b.half_m.iter().product::<f64>();
-    let whole: f64 = hull.boxes.iter().map(volume).sum();
+    let torn = state.torn;
+    let left = |b: &&HullBox| !breakup::is_gone(spec, torn, b);
+    let whole: f64 = hull.boxes.iter().filter(left).map(volume).sum();
     let mut lowest: Option<(f64, DVec3, HitPart)> = None;
     for (part, b) in hull
         .boxes
         .iter()
         .zip(hull_at(hull, state.pos_ned_m, state.att))
     {
+        if breakup::is_gone(spec, torn, part) {
+            continue;
+        }
         let reach = b.along(DVec3::Z);
         let wet = ((surface_m - (-b.centre.z - reach)) / (2.0 * reach)).clamp(0.0, 1.0);
         if wet <= 0.0 {
@@ -335,6 +360,12 @@ where
         let arm = b.centre - state.pos_ned_m;
         let flow = b.axes.transpose() * speed_at(state, arm);
         let depth = surface_m + b.centre.z + reach;
+        if let Some(s) = breakup::section_of(spec, part)
+            && wet > 0.3
+            && breakup::water_tears(flow)
+        {
+            breakup::tear(spec, state, s);
+        }
         if lowest.is_none_or(|l| depth > l.0) {
             lowest = Some((depth, b.centre, hull.part_at(part.part, arm, state)));
         }

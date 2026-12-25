@@ -4,6 +4,8 @@
 //! Zero rendering, SDL or audio dependencies: runs identically in the live game
 //! binary and in headless scripted mission tests.
 
+mod aftermath;
+
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -14,12 +16,14 @@ use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft}
 use crate::airframe::Airframe;
 use crate::bays::Waiting;
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
+use crate::breakup::Pieces;
 use crate::clouds::Clouds;
 use crate::damage::{
     DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
     step_over_g,
 };
 use crate::echo::{Chaff, Echo, drop_chaff, step_chaff};
+use crate::escape::Escape;
 use crate::fbw::FbwMode;
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
@@ -99,6 +103,10 @@ pub struct CombatAircraft {
     waiting: Waiting,
     /// Time elapsed since destruction (for visual falling wreckage before removal).
     pub destroyed_age_s: f64,
+    /// What has broken off it.
+    pub pieces: Pieces,
+    /// Its pilot, once the seat has fired.
+    pub escape: Option<Escape>,
     /// Control from another machine.
     pub remote: Remote,
     /// Recent poses, kept while other machines take part.
@@ -444,6 +452,8 @@ impl CombatWorld {
             next_rail_side: 1.0,
             waiting: Waiting::default(),
             destroyed_age_s: 0.0,
+            pieces: Pieces::default(),
+            escape: None,
             remote: Remote::None,
             history: PoseHistory::default(),
         };
@@ -533,6 +543,8 @@ impl CombatWorld {
             next_rail_side: 1.0,
             waiting: Waiting::default(),
             destroyed_age_s: 0.0,
+            pieces: Pieces::default(),
+            escape: None,
             remote: Remote::None,
             history: PoseHistory::default(),
         };
@@ -1261,6 +1273,7 @@ impl CombatWorld {
         if !self.follower {
             self.crash_together(&mut events);
         }
+        self.step_aftermath(time_s, ground_height_m, dt_s);
 
         // Execute gun fire, missile launches and flare dispensing.
         for order in fire_orders {

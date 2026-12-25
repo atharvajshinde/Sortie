@@ -191,6 +191,7 @@ fn packets_and_messages_come_back_unchanged() {
             stores_gone: 0b10101,
             broken: [false, true, false],
             empty: false,
+            torn: sortie_core::breakup::Sections::from_bits(0b100_0010),
         }],
         missiles: vec![
             MissileRecord {
