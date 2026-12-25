@@ -21,14 +21,25 @@ use sortie_terrain::lod::Aabb;
 use sortie_terrain::woods::{BLOCK_M, PER_BLOCK, TALLEST_M, Tree, block_grows, tree_at};
 
 use super::plants::{TREES, tree_atlas, tree_cell};
-use super::{Rng, SCENERY_FRAG, TreeGround};
+use super::{PlantShade, Rng, TreeGround};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::clouds::GroundShade;
 use crate::near_ground::JUMP_M;
 use crate::scene::Scene;
 use crate::terrain::Frustum;
 use crate::worker::Pool;
 
-const TREES_VERT: &str = include_str!("../../../../data/shaders/trees.vert");
+const TREES_FRAG: &str = concat!(
+    "#define TREES 1\n",
+    include_str!("../../../../data/shaders/common.frag"),
+    include_str!("../../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../../data/shaders/base_lights.frag"),
+    include_str!("../../../../data/shaders/scenery.frag"),
+);
+const TREES_VERT: &str = concat!(
+    include_str!("../../../../data/shaders/plant_shade.vert"),
+    include_str!("../../../../data/shaders/trees.vert"),
+);
 
 /// Trees closer than this get a third card (Medium and High).
 const NEAR_M: f64 = 260.0;
@@ -81,12 +92,12 @@ pub(super) struct TreeBudget {
 }
 
 impl TreeBudget {
-    /// Budget for `tier`: Potato keeps trees to about 16k triangles.
+    /// Budget for `tier`: Potato keeps trees to about 10k triangles.
     pub(super) fn for_tier(tier: QualityTier) -> Self {
         match tier {
             QualityTier::Potato => Self {
-                range_m: 2200.0,
-                max_trees: 5000,
+                range_m: 1900.0,
+                max_trees: 3000,
                 near_cards: false,
             },
             QualityTier::Medium => Self {
@@ -283,6 +294,7 @@ pub(super) struct Forest {
     budget: TreeBudget,
     program: Program,
     atmo: AtmosphereUniforms,
+    shade: PlantShade,
     u_view_proj: Uniform,
     u_origin_rel_m: Uniform,
     u_tile_m: Uniform,
@@ -312,7 +324,7 @@ impl Forest {
         let program = gl.create_program(&ProgramDesc {
             label: "trees",
             vertex: TREES_VERT,
-            fragment: SCENERY_FRAG,
+            fragment: TREES_FRAG,
             attributes: &[
                 (ATTR_PLACE, "a_place"),
                 (ATTR_BASE_Y, "a_base_y"),
@@ -339,6 +351,7 @@ impl Forest {
         Ok(Self {
             budget,
             atmo: AtmosphereUniforms::new(&program),
+            shade: PlantShade::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
             u_tile_m: program.uniform("u_tile_m"),
@@ -431,6 +444,7 @@ impl Forest {
         gl: &Gl,
         scene: &Scene,
         view_proj: Mat4,
+        shade: Option<&GroundShade<'_>>,
         ground_linear: [f32; 3],
     ) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
@@ -451,6 +465,7 @@ impl Forest {
         p.bind();
         self.atmo
             .apply(p, &scene.view, &scene.palette, ground_linear);
+        self.shade.apply(p, cam, shade)?;
         p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
         p.set_f32(&self.u_tile_m, TILE_M as f32);
         p.set_f32(&self.u_mode, 1.0);

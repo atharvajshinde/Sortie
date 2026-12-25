@@ -11,6 +11,7 @@ use glam::{DVec2, DVec3};
 use crate::Terrain;
 use crate::heightfield::Heightfield;
 use crate::lod::{Aabb, CHUNK_CELLS, CHUNK_VERTS, NODE_VERTS, SKIRT_LINES, skirt_line_position};
+use crate::pack::PackHeights;
 use crate::relief::Relief;
 
 /// The heights of a map for drawing. Cheap enough to clone once per worker.
@@ -21,6 +22,19 @@ pub struct Surface {
     relief: Option<Relief>,
     origin_m: DVec2,
     extent_m: f64,
+    pack: Option<PackHeights>,
+}
+
+/// How far the drawn ground may leave the ground of the simulation where a
+/// pack knows better, metres: next to nothing on level ground, where wheels
+/// and boots would show it, more the steeper it is.
+fn leeway_m(grade: f64) -> f64 {
+    0.12 + 6.0 * (grade - 0.06).clamp(0.0, 0.8)
+}
+
+/// `d` as it is while small, never more than `most`.
+fn eased(d: f64, most: f64) -> f64 {
+    most * (d / most).tanh()
 }
 
 impl Surface {
@@ -32,7 +46,17 @@ impl Surface {
             relief: terrain.relief.clone(),
             origin_m: terrain.origin_m(),
             extent_m: terrain.extent_m(),
+            pack: None,
         }
+    }
+
+    /// The same ground drawn with the heights of a pack. Only the picture
+    /// follows them, within a small leeway: the simulation knows nothing of
+    /// packs (D-859).
+    #[must_use]
+    pub fn with_pack(mut self, pack: Option<PackHeights>) -> Self {
+        self.pack = pack;
+        self
     }
 
     /// Whether `(x, z)` lies on the map.
@@ -47,10 +71,27 @@ impl Surface {
 
     /// Height of the ground, the same as [`Terrain::height_at`].
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
-        match &self.relief {
-            Some(r) => r.height_at(&self.core, self.outer.as_ref(), x, z),
-            None => self.sampled_height_at(x, z),
+        let Some(relief) = &self.relief else {
+            return self.sampled_height_at(x, z);
+        };
+        let ground = relief.ground_at(&self.core, self.outer.as_ref(), x, z);
+        let h = ground.height_m;
+        match &self.pack {
+            Some(p) if ground.free > 0.0 => p
+                .height_at(DVec2::new(x, z) - self.origin_m)
+                .map_or(h, |real| {
+                    h + ground.free * eased(real - h, leeway_m(ground.grade))
+                }),
+            _ => h,
         }
+    }
+
+    /// 0 where the ground must stay as mapped (airfields, water), 1 where it
+    /// is free, see [`crate::relief::Shaped`].
+    pub fn freedom_at(&self, x: f64, z: f64) -> f64 {
+        self.relief.as_ref().map_or(1.0, |r| {
+            r.ground_at(&self.core, self.outer.as_ref(), x, z).free
+        })
     }
 
     /// Height of the triangles between the samples of the map.
@@ -329,6 +370,15 @@ mod tests {
         let (i, j) = (CHUNK_CELLS / 2 + 3, CHUNK_CELLS / 2 + 2);
         let to = up.heights[(j * CHUNK_VERTS + i) as usize][0];
         assert!((a.base_m + f64::from(from) - up.base_m - f64::from(to)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_pack_moves_level_ground_less_than_a_boot() {
+        for d in [-80.0, -1.0, 0.0, 0.05, 3.0, 500.0] {
+            assert!(eased(d, leeway_m(0.0)).abs() <= 0.12);
+            assert!(eased(d, leeway_m(5.0)).abs() <= 5.0);
+        }
+        assert!((eased(0.02, 0.12) - 0.02).abs() < 0.001);
     }
 
     #[test]

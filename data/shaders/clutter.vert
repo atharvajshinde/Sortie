@@ -22,6 +22,7 @@ void main() {
     float t = clamp(1.0 - length(v_rel_pos) / u_range_m, 0.0, 1.0);
     float grown = clamp((1.6 * t * t - max(a_normal.w, 0.0)) / 0.08, 0.0, 1.0);
     v_rel_pos.y -= (1.0 - grown) * min(3.0, 0.012 * u_range_m);
+    v_sun = sun_reaching(v_rel_pos);
     v_normal = a_normal.xyz;
     v_color = a_color;
     v_uv = a_uv;

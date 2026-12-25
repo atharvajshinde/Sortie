@@ -43,7 +43,8 @@ pub fn compress_srgba_mips(
 fn encode_level(rgba: &[u8], width: u32, height: u32, format: CompressedFormat) -> Vec<u8> {
     let bw = width.div_ceil(4) as usize;
     let bh = height.div_ceil(4) as usize;
-    let row_bytes = bw * CompressedFormat::BLOCK_BYTES;
+    let size = format.block_bytes();
+    let row_bytes = bw * size;
     let mut out = vec![0u8; bh * row_bytes];
     let threads = thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -56,13 +57,16 @@ fn encode_level(rgba: &[u8], width: u32, height: u32, format: CompressedFormat) 
                     let by = chunk_i * rows_per + r;
                     for bx in 0..bw {
                         let block = read_block(rgba, width, height, bx, by);
-                        let dst = &mut row[bx * 16..bx * 16 + 16];
+                        let dst = &mut row[bx * size..(bx + 1) * size];
                         match format {
                             CompressedFormat::Bc3Srgb => {
                                 dst.copy_from_slice(&encode_bc3(&block));
                             }
                             CompressedFormat::Etc2Srgba8 => {
                                 dst.copy_from_slice(&encode_etc2_eac(&block));
+                            }
+                            CompressedFormat::Bc1Srgb => {
+                                dst.copy_from_slice(&bc1_of(&encode_bc3(&block)));
                             }
                         }
                     }
@@ -71,6 +75,27 @@ fn encode_level(rgba: &[u8], width: u32, height: u32, format: CompressedFormat) 
         }
     });
     out
+}
+
+/// The colour half of a BC3 block on its own. BC1 has four colours only while
+/// the first end is the larger number, which BC3 does not ask for.
+fn bc1_of(bc3: &[u8; 16]) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&bc3[8..]);
+    let ends = (
+        u16::from_le_bytes([b[0], b[1]]),
+        u16::from_le_bytes([b[2], b[3]]),
+    );
+    if ends.0 < ends.1 {
+        b = [b[2], b[3], b[0], b[1], b[4], b[5], b[6], b[7]];
+        for i in &mut b[4..] {
+            // 0 and 1 change places, and so do 2 and 3.
+            *i ^= 0x55;
+        }
+    } else if ends.0 == ends.1 {
+        b[4..].fill(0);
+    }
+    b
 }
 
 /// The 16 texels of block (bx, by) in row-major order; texels past the
@@ -769,6 +794,18 @@ mod tests {
         let sizes: Vec<usize> = levels.iter().map(Vec::len).collect();
         // 12x5, 6x2, 3x1, 1x1.
         assert_eq!(sizes, vec![3 * 2 * 16, 2 * 16, 16, 16]);
+    }
+
+    #[test]
+    fn bc1_keeps_the_larger_end_first() {
+        let mut bc3 = [0u8; 16];
+        // Ends 1 and 2, all texels on the first.
+        bc3[8..].copy_from_slice(&[1, 0, 2, 0, 0, 0, 0, 0]);
+        assert_eq!(bc1_of(&bc3), [2, 0, 1, 0, 0x55, 0x55, 0x55, 0x55]);
+        bc3[8..].copy_from_slice(&[2, 0, 1, 0, 9, 9, 9, 9]);
+        assert_eq!(bc1_of(&bc3), [2, 0, 1, 0, 9, 9, 9, 9]);
+        bc3[8..].copy_from_slice(&[2, 0, 2, 0, 255, 9, 9, 9]);
+        assert_eq!(bc1_of(&bc3), [2, 0, 2, 0, 0, 0, 0, 0]);
     }
 
     #[test]

@@ -20,14 +20,19 @@ use crate::airbase::Frame;
 
 use super::plants::{FROM_ABOVE, PLANTS, Plant, plant_atlas};
 use super::{
-    ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, Batch, Growth, Rng, STRIDE, TreeGround,
+    ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, Batch, Growth, PlantShade, Rng, STRIDE,
+    TreeGround,
 };
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::clouds::GroundShade;
 use crate::near_ground::{JUMP_M, drawn_cell_m};
 use crate::scene::Scene;
 use crate::worker::Pool;
 
-const CLUTTER_VERT: &str = include_str!("../../../../data/shaders/clutter.vert");
+const CLUTTER_VERT: &str = concat!(
+    include_str!("../../../../data/shaders/plant_shade.vert"),
+    include_str!("../../../../data/shaders/clutter.vert"),
+);
 const CLUTTER_FRAG: &str = concat!(
     include_str!("../../../../data/shaders/common.frag"),
     include_str!("../../../../data/shaders/atmosphere.frag"),
@@ -180,8 +185,8 @@ fn push_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, rank: f32, color: [u8; 4], u
 /// Colour of rock, 8-bit sRGB.
 fn rock_tone(sky: SkyPreset) -> [f32; 3] {
     match sky {
-        SkyPreset::Nordic => [122.0, 122.0, 117.0],
-        SkyPreset::HighDesert | SkyPreset::Temperate => [142.0, 134.0, 122.0],
+        SkyPreset::Nordic => [108.0, 108.0, 103.0],
+        SkyPreset::HighDesert | SkyPreset::Temperate => [130.0, 122.0, 110.0],
     }
 }
 
@@ -276,17 +281,17 @@ const STRAW: Species = species(
 fn community(sky: SkyPreset, growth: Growth, grass: bool) -> (f64, &'static [Species]) {
     let north = sky == SkyPreset::Nordic;
     match (north, growth, grass) {
-        (false, Growth::Rock, false) => (0.62, &[SAGE, RABBITBRUSH, JUNIPER]),
-        (false, Growth::Scrub, false) => (0.07, &[SAGE, SAGE, SAGE, RABBITBRUSH, BUNCH_GRASS]),
+        (false, Growth::Rock, false) => (0.45, &[SAGE, RABBITBRUSH, JUNIPER]),
+        (false, Growth::Scrub, false) => (0.04, &[SAGE, SAGE, SAGE, RABBITBRUSH, BUNCH_GRASS]),
         (false, Growth::Meadow, false) => (0.02, &[RABBITBRUSH, WILLOW, BUNCH_GRASS]),
-        (false, Growth::Wood, false) => (0.14, &[PINYON, SAGE, JUNIPER, RABBITBRUSH]),
+        (false, Growth::Wood, false) => (0.05, &[PINYON, SAGE, JUNIPER, RABBITBRUSH]),
         (false, Growth::Meadow | Growth::Wood, true) => (0.04, &[STRAW, BUNCH_GRASS]),
         (false, Growth::Scrub, true) => (0.16, &[BUNCH_GRASS, STRAW]),
         (false, Growth::Rock, true) => (0.55, &[BUNCH_GRASS]),
-        (true, Growth::Rock, false) => (0.66, &[JUNIPER, WILLOW]),
-        (true, Growth::Scrub, false) => (0.10, &[WILLOW, JUNIPER, YOUNG_BIRCH, WILLOW]),
+        (true, Growth::Rock, false) => (0.45, &[JUNIPER, WILLOW]),
+        (true, Growth::Scrub, false) => (0.06, &[WILLOW, JUNIPER, YOUNG_BIRCH, WILLOW]),
         (true, Growth::Meadow, false) => (0.03, &[WILLOW, YOUNG_BIRCH]),
-        (true, Growth::Wood, false) => (0.12, &[YOUNG_BIRCH, WILLOW, JUNIPER, FERN]),
+        (true, Growth::Wood, false) => (0.05, &[YOUNG_BIRCH, WILLOW, JUNIPER, FERN]),
         (true, Growth::Meadow, true) => (0.0, &[GREEN_GRASS]),
         (true, Growth::Wood, true) => (0.05, &[FERN, GREEN_GRASS, HEATHER]),
         (true, Growth::Scrub, true) => (0.08, &[HEATHER, GREEN_GRASS, HEATHER]),
@@ -305,7 +310,7 @@ fn push_plant(out: &mut Vec<u8>, foot: Vec3, height: f32, rank: f32, of: &Specie
     let yaw = (rng.next() * std::f64::consts::PI) as f32;
     let u0 = of.plant as usize as f32 * cell;
     let dry = rng.next().powi(2) as f32;
-    let light = 0.82 + 0.34 * rng.next() as f32;
+    let light = 0.95 + 0.34 * rng.next() as f32;
     let color = [0, 1, 2]
         .map(|k| ((of.fresh[k] + (of.dry[k] - of.fresh[k]) * dry) * light).clamp(0.0, 255.0) as u8);
     let color = [color[0], color[1], color[2], 255];
@@ -359,19 +364,34 @@ fn push_boulder(
     let tone = 0.80 + 0.35 * rng.next() as f32;
     let [r, g, b] = rock.map(|c| (c * tone) as u8);
     let color = [r, g, b, 0];
-    let shoulder = radius * (0.55 + 0.4 * rng.next() as f32);
-    let ring: Vec<(Vec3, Vec3)> = (0..sides)
-        .map(|s| {
-            let a =
-                yaw + std::f32::consts::TAU * (s as f32 + 0.5 * rng.next() as f32) / sides as f32;
-            let r = radius * (0.75 + 0.45 * rng.next() as f32);
-            let out_dir = Vec3::new(a.cos(), 0.0, a.sin());
-            let low = foot + out_dir * r * 1.15 - Vec3::Y * radius.min(0.4);
-            let high = foot + out_dir * r * 0.8 + Vec3::Y * shoulder;
-            (low, high)
+    // Rings from the ground up: height, width, each corner pushed in or out.
+    // The upper ones slide to one side, so that no two stones stand alike.
+    let tall = radius * (0.45 + 0.55 * rng.next() as f32);
+    let slide = Vec3::new(rng.next() as f32 - 0.5, 0.0, rng.next() as f32 - 0.5) * radius * 0.7;
+    let long = 1.0 + 0.45 * rng.next() as f32;
+    let turn = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    let levels: &[(f32, f32)] = if sides > 4 {
+        &[(-0.45, 1.0), (0.34, 0.98), (0.80, 0.62)]
+    } else {
+        &[(-0.45, 1.05), (0.72, 0.72)]
+    };
+    let rings: Vec<Vec<Vec3>> = levels
+        .iter()
+        .map(|&(up, wide)| {
+            (0..sides)
+                .map(|s| {
+                    let step = std::f32::consts::TAU / sides as f32;
+                    let a = yaw + step * (s as f32 + 0.6 * rng.next() as f32 + 0.5 * up);
+                    let r = radius * wide * (0.76 + 0.40 * rng.next() as f32);
+                    let flat = Vec3::new(a.cos(), 0.0, a.sin()) * r;
+                    let flat = flat + turn * (flat.dot(turn) * (long - 1.0));
+                    let lift = up + 0.22 * (rng.next() as f32 - 0.5) * up.max(0.0);
+                    foot + flat + slide * up.max(0.0) + Vec3::Y * tall * lift
+                })
+                .collect()
         })
         .collect();
-    let top = foot + Vec3::Y * (shoulder + radius * 0.3);
+    let top = foot + slide + Vec3::Y * tall * (0.88 + 0.2 * rng.next() as f32);
     // Metres over the surface, for the grain.
     let seed = 40.0 * rng.next() as f32;
     let over = |p: Vec3| {
@@ -390,12 +410,17 @@ fn push_boulder(
             push_vertex(out, p, (n + round * 0.7).normalize(), rank, color, over(p));
         }
     };
-    for s in 0..sides {
-        let (l0, h0) = ring[s];
-        let (l1, h1) = ring[(s + 1) % sides];
-        face(l0, l1, h1);
-        face(l0, h1, h0);
-        face(h0, h1, top);
+    for pair in rings.windows(2) {
+        for s in 0..sides {
+            let next = (s + 1) % sides;
+            face(pair[0][s], pair[0][next], pair[1][next]);
+            face(pair[0][s], pair[1][next], pair[1][s]);
+        }
+    }
+    if let Some(last) = rings.last() {
+        for s in 0..sides {
+            face(last[s], last[(s + 1) % sides], top);
+        }
     }
 }
 
@@ -466,7 +491,7 @@ fn build_tile(
                     usual * (0.75 + 0.4 * rng.next()) + (largest - usual) * big
                 }
                 None if budget.grass => 0.06 + 0.20 * big,
-                None => 0.35 + 1.5 * big,
+                None => 0.25 + 1.3 * big,
             };
             items.push(Item {
                 x,
@@ -681,6 +706,7 @@ impl Field {
 pub(super) struct ClutterLayer {
     program: Program,
     atmo: AtmosphereUniforms,
+    shade: PlantShade,
     u_view_proj: Uniform,
     u_origin_rel_m: Uniform,
     u_range_m: Uniform,
@@ -726,6 +752,7 @@ impl ClutterLayer {
             .collect::<Result<_, _>>()?;
         Ok(Self {
             atmo: AtmosphereUniforms::new(&program),
+            shade: PlantShade::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
             u_range_m: program.uniform("u_range_m"),
@@ -756,6 +783,7 @@ impl ClutterLayer {
         gl: &Gl,
         scene: &Scene,
         view_proj: Mat4,
+        shade: Option<&GroundShade<'_>>,
         ground_linear: [f32; 3],
     ) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
@@ -774,6 +802,7 @@ impl ClutterLayer {
                     p.bind();
                     self.atmo
                         .apply(p, &scene.view, &scene.palette, ground_linear);
+                    self.shade.apply(p, cam, shade)?;
                     p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
                     self.atlas.bind(0)?;
                     p.set_i32(&self.u_bushes, 0);
@@ -850,7 +879,7 @@ mod tests {
             let r = budget.reach();
             let tiles: Vec<TileInfo> = (cz - r..=cz + r)
                 .flat_map(|iz| (cx - r..=cx + r).map(move |ix| (ix, iz)))
-                .map(|(ix, iz)| info(build_tile(&ground, clear.as_ref(), &budget, 10.0, ix, iz)))
+                .map(|(ix, iz)| info(build_tile(&ground, clear.as_ref(), &budget, 20.0, ix, iz)))
                 .collect();
             for h in 0..12 {
                 // The widest view the game offers.

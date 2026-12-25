@@ -18,6 +18,8 @@ use sortie_terrain::Terrain;
 /// Errors from the harness.
 #[derive(Debug, thiserror::Error)]
 pub enum HarnessError {
+    #[error(transparent)]
+    Pack(#[from] sortie_terrain::pack::PackError),
     /// SDL could not start.
     #[error("SDL initialisation failed: {0}")]
     Sdl(String),
@@ -153,6 +155,11 @@ impl Harness {
     pub fn label(&self) -> String {
         let caps = self.renderer.gl().caps();
         format!("{} [{}]", caps.renderer, caps.api_label())
+    }
+
+    /// Draws maps loaded from now on with this free pack.
+    pub fn use_pack(&mut self, pack: sortie_terrain::pack::Pack) {
+        self.renderer.set_pack(Some(std::sync::Arc::new(pack)));
     }
 
     /// Shows this map (a folder in `data/terrain/`) whatever the scene asks for.

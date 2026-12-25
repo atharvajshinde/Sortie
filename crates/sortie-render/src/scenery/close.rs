@@ -120,6 +120,12 @@ fn into_cells(mut pieces: Vec<(Vec3, &[u8])>, cell_m: f32) -> (Vec<u8>, Vec<Cell
     (bytes, cells)
 }
 
+/// Any mesh in squares of `side_m`.
+pub(super) fn cells_of(mesh: &[u8], side_m: f32) -> (Vec<u8>, Vec<Cell>) {
+    let pieces = mesh.chunks(3 * STRIDE).map(|t| (position(t), t)).collect();
+    into_cells(pieces, side_m)
+}
+
 /// The base seen from afar in cells.
 pub(super) fn far_cells(mesh: &[u8]) -> (Vec<u8>, Vec<Cell>) {
     let pieces = mesh.chunks(3 * STRIDE).map(|t| (position(t), t)).collect();

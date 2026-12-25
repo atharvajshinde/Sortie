@@ -1687,3 +1687,34 @@ The whole of it is in `docs/radar-plan.md`.
   speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
 - **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
   over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.
+
+## Detailed ground and free terrain packs (2026-12-25)
+
+- **D-851: The ground has a shape between the height samples** (`sortie-terrain/src/relief.rs`): gullies down the slopes, broken rock on
+  steep faces, hummocks on flat land, all from one table that tiles. `height = flat + freedom * (bicubic - flat + shape)`. Freedom is 0 on
+  airfields and water and fades out at shores, so runways stay as flat as they were. The simulation, a server without a picture and the
+  renderer all use this one function. The height of the ground therefore changed, and the network protocol went from 11 to 12.
+- **D-852: Near the camera the ground is made of materials, the photograph is only its tint.** Eight photographed CC0 surfaces of Poly Haven,
+  chosen by land cover, slope, height and moisture. Each pixel shows the strongest one or two, blended by their heights. Steep ground is
+  textured from the side. Brightness, height and slope share one texture, so a material costs one read.
+- **D-853: Fine ground comes in chunks built on two worker threads** as the camera nears: cells down to 2.5 m on High, 5 m on Medium, 20 m on
+  Potato. The quadtree behind them is unchanged.
+- **D-854: The sun is taken out of the photographs** (`scripts/delight_albedo.py`): shading and mountain shadows are fitted from the height
+  data and divided out, because the game lights the ground itself.
+- **D-855: Roads and streams are a map of distances** (`ways.png`, `scripts/fetch_ways.py`), so their edges and lane lines stay sharp at any
+  distance. Nothing grows on them.
+- **D-856: The terrain shader is split so that the Iris Xe runs it 16 pixels wide.** The driver falls back to 8, at about half the speed, when
+  too many values are alive at once. Airfield paint (`AIRFIELD`) and pack tiles (`HD_TILE`) are program variants of their own, and
+  `terrain.frag` finishes each step before the next one reads its textures. Keep it so: a value kept across the material reads can undo it.
+- **D-857: A free pack is one file, `.sortiepack`**: a header with version, length and checksum, a description with its credits, an index,
+  then tiles with a checksum each. Tiles are read and decoded on worker threads into a fixed amount of memory (96 MB on Medium, 224 MB on
+  High), at most one upload a frame.
+- **D-858: What is in the packs.** Sierra: USGS 3DEP heights, USGS orthophotos, USA Structures buildings. Nordland: Kartverket's NHM heights and
+  N50 buildings; no colour, because no finer free one was found (the later Sentinel-2 mosaics of EOX are non-commercial). Buildings are boxes
+  with a roof.
+- **D-859: A pack changes the picture only.** The simulation always uses the heights of the game, so missions, films and online flights are the
+  same with and without one. Where the real ground differs, the picture follows it by a few centimetres on flat land and up to some metres on
+  steep faces. Potato ignores packs.
+- **D-860: Packs lie in `packs/` in the player's folder** and are switched on and off under Settings > Free packs. They are installed by putting
+  the file there or with `--install-pack FILE`. The game does not download them itself: that would need a new crate for HTTPS. The page
+  shows the address and the folder.

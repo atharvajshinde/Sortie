@@ -114,16 +114,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let reference = read(&plain)?;
 
-    let formats: Vec<CompressedFormat> = [CompressedFormat::Bc3Srgb, CompressedFormat::Etc2Srgba8]
-        .into_iter()
-        .filter(|f| match f {
-            CompressedFormat::Bc3Srgb => gl.caps().srgba_block_format() == Some(*f),
-            CompressedFormat::Etc2Srgba8 => {
-                gl.caps().srgba_block_format() == Some(*f)
-                    || gl.caps().extensions.contains("GL_ARB_ES3_compatibility")
-            }
-        })
-        .collect();
+    let formats: Vec<CompressedFormat> = [
+        CompressedFormat::Bc3Srgb,
+        CompressedFormat::Etc2Srgba8,
+        CompressedFormat::Bc1Srgb,
+    ]
+    .into_iter()
+    .filter(|f| match f {
+        CompressedFormat::Bc3Srgb => gl.caps().srgba_block_format() == Some(*f),
+        CompressedFormat::Bc1Srgb => gl.caps().has_bc1_srgb(),
+        CompressedFormat::Etc2Srgba8 => {
+            gl.caps().srgba_block_format() == Some(*f)
+                || gl.caps().extensions.contains("GL_ARB_ES3_compatibility")
+        }
+    })
+    .collect();
     for format in formats {
         let t0 = Instant::now();
         let levels = compress_srgba_mips(&src, SIZE, SIZE, format);

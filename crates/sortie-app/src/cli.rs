@@ -61,6 +61,8 @@ pub struct Options {
     pub open_screen: Option<String>,
     /// Keys to press once the game is up, one per frame.
     pub keys: Vec<Option<Keycode>>,
+    /// Ignore installed packs.
+    pub no_packs: bool,
     /// Map of the first free flight, a folder name in `data/terrain`.
     pub map: Option<String>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
@@ -129,6 +131,7 @@ impl Default for Options {
             profiler: false,
             time_s: None,
             free_fly: false,
+            no_packs: false,
             view: None,
             sun: None,
             sky: None,
@@ -192,6 +195,8 @@ pub enum Command {
     Run(Options),
     Help,
     Version,
+    /// Put a downloaded pack in its place and leave.
+    InstallPack(PathBuf),
 }
 
 /// Frames rendered before a screenshot when `--frames` is not given, so the
@@ -258,6 +263,8 @@ Options:
   --fps-limit <N>              Most frames per second, 20 to 1000 (default: the saved setting)
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   --fixed-step                 Move the game on by 1/60 s each frame, so that two runs fly the same
+  --install-pack <FILE>        Check a downloaded .sortiepack, copy it to its place and quit
+  --no-packs                   Fly without the free packs
   -h, --help                   Show this help
   -V, --version                Show the version
 
@@ -314,6 +321,12 @@ where
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
+            "--install-pack" => {
+                return Ok(Command::InstallPack(PathBuf::from(value(
+                    "--install-pack",
+                )?)));
+            }
+            "--no-packs" => opts.no_packs = true,
             "--gl" => {
                 opts.gl = match value("--gl")?.as_str() {
                     "auto" => GlRequest::Auto,
@@ -700,5 +713,10 @@ mod tests {
     fn help_and_version() {
         assert_eq!(parse(["--help".to_owned()]), Ok(Command::Help));
         assert_eq!(parse(["-V".to_owned()]), Ok(Command::Version));
+        assert_eq!(
+            parse(["--install-pack".to_owned(), "a.sortiepack".to_owned()]),
+            Ok(Command::InstallPack(PathBuf::from("a.sortiepack")))
+        );
+        assert!(parse(["--install-pack".to_owned()]).is_err());
     }
 }

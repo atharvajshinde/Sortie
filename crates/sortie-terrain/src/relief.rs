@@ -249,6 +249,18 @@ impl Layer {
     }
 }
 
+/// Ground at one place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shaped {
+    /// Height, metres.
+    pub height_m: f64,
+    /// 0 where the ground must be exactly as mapped (airfields, water), 1
+    /// where it may differ.
+    pub free: f64,
+    /// Slope of the mapped ground, rise over run.
+    pub grade: f64,
+}
+
 /// The height of the ground of a map, with the shape between its samples.
 #[derive(Debug, Clone)]
 pub struct Relief {
@@ -366,10 +378,14 @@ impl Relief {
     }
 
     /// Height of `hf` at `(x, z)` with the shape between its samples.
-    fn height(&self, hf: &Heightfield, in_core: bool, x: f64, z: f64) -> f64 {
+    fn shaped(&self, hf: &Heightfield, in_core: bool, x: f64, z: f64) -> Shaped {
         let (free, rock) = self.limits(in_core, x, z);
         if free <= 0.0 {
-            return hf.height_at(x, z);
+            return Shaped {
+                height_m: hf.height_at(x, z),
+                free: 0.0,
+                grade: 0.0,
+            };
         }
         let flat = hf.height_at(x, z);
         let (round, slope) = smooth(hf, x, z);
@@ -386,7 +402,11 @@ impl Relief {
             .sea_m
             .map_or(1.0, |sea| smoothstep(1.0, 14.0, flat - sea));
         let free = free * edge * shore;
-        flat + free * (round - flat + shape(x, z, slope, rock))
+        Shaped {
+            height_m: flat + free * (round - flat + shape(x, z, slope, rock)),
+            free,
+            grade: slope.length(),
+        }
     }
 
     /// Ground height of the map at `(x, z)`.
@@ -397,9 +417,20 @@ impl Relief {
         x: f64,
         z: f64,
     ) -> f64 {
+        self.ground_at(core, outer, x, z).height_m
+    }
+
+    /// Ground of the map at `(x, z)`, with how free it is to differ.
+    pub fn ground_at(
+        &self,
+        core: &Heightfield,
+        outer: Option<&Heightfield>,
+        x: f64,
+        z: f64,
+    ) -> Shaped {
         match outer {
-            Some(outer) if !core.contains(x, z) => self.height(outer, false, x, z),
-            _ => self.height(core, true, x, z),
+            Some(outer) if !core.contains(x, z) => self.shaped(outer, false, x, z),
+            _ => self.shaped(core, true, x, z),
         }
     }
 }

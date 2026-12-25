@@ -218,7 +218,7 @@ fn broadleaf(c: &mut Canvas, cell: Cell, rng: &mut Rng, birch: bool) {
         ([0.13, 0.175, 0.085], [0.38, 0.43, 0.22])
     };
     let fork = if birch { 0.52 } else { 0.38 };
-    c.stroke(cell, [0.5, 0.0], [0.5, fork], [0.022, 0.017], bark);
+    c.stroke(cell, [0.5, 0.0], [0.5, fork], [0.020, 0.014], bark);
     // Lobes of the crown, the back ones first.
     let lobes = if birch { 13 } else { 15 };
     let mut at: Vec<[f64; 4]> = (0..lobes)
@@ -247,14 +247,14 @@ fn broadleaf(c: &mut Canvas, cell: Cell, rng: &mut Rng, birch: bool) {
         );
     }
     for [x, y, r, depth] in at {
-        for _ in 0..95 {
+        for _ in 0..330 {
             let a = rng.next() * std::f64::consts::TAU;
             let d = rng.next().sqrt() * r * 1.15;
             let p = [x + d * a.cos(), y + d * a.sin() * 0.85];
             // Lit from above, darker inside and at the back.
             let up = (p[1] - y) / r * 0.5 + 0.5;
             let tone = (0.10 + 0.55 * up + 0.25 * depth + 0.25 * rng.next()).min(1.0);
-            let size = 0.013 + 0.010 * rng.next();
+            let size = 0.0065 + 0.0055 * rng.next();
             c.dab(cell, p, [size, size * 0.7], a, mixed(dark, light, tone));
         }
     }
@@ -326,7 +326,7 @@ pub(super) fn plant_atlas(side: usize) -> Vec<u8> {
                     c.dab(cell, [x, y], [s, s * 0.65], 6.3 * rng.next(), grey(tone));
                 }
             }
-            4 | 5 | 6 => {
+            4..=6 => {
                 let blades = [64, 90, 26][index - 4];
                 for b in 0..blades {
                     let from = 0.5 + 0.16 * (rng.next() - 0.5) * if index == 5 { 5.0 } else { 1.0 };

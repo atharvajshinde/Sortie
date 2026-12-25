@@ -113,6 +113,8 @@ pub struct MapViewsArgs {
     /// File in `data/sky`; its hour replaces `sun_deg`.
     pub sky: Option<String>,
     pub weather: Option<Weather>,
+    /// Free pack to draw the map with.
+    pub pack: Option<PathBuf>,
 }
 
 /// `golden` options.
@@ -236,7 +238,7 @@ Usage:
                                                    --sky shows a day of data/sky as it is, with
                                                    its moon if that gives the light
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
-  sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID]
+  sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID] [--pack FILE]
                          --pose NAME:X,ALT,Z,HDG,PITCH ... [--sun AZ,EL] [--sky NAME] [--weather NAME]
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
@@ -526,6 +528,7 @@ where
                 sun_deg: [200.0, 20.0],
                 sky: None,
                 weather: None,
+                pack: None,
             };
             let mut it = extra.into_iter();
             while let Some(flag) = it.next() {
@@ -535,6 +538,7 @@ where
                     "--tier" => a.tier = QualityTier::from_name(&v).ok_or_else(bad)?,
                     "--map" => a.map = v,
                     "--sky" => a.sky = Some(v),
+                    "--pack" => a.pack = Some(PathBuf::from(v)),
                     "--weather" => a.weather = Some(Weather::named(&v).ok_or_else(bad)?),
                     "--sun" => a.sun_deg = numbers(&v).ok_or_else(bad)?.map(|n| n as f32),
                     "--pose" => {

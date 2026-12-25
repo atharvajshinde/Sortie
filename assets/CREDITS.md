@@ -23,6 +23,30 @@ by any of their owners, and `MIT OR Apache-2.0` does not cover the marks.
 | **Open Source Initiative** | `data/marks/open_source.svg` | Open Source Initiative | The OSI logo trademark is the trademark of Open Source Initiative; outline file from Simple Icons, CC0 1.0 | https://opensource.org/logo-usage-guidelines |
 | **Rust** | `data/marks/rust.svg` | Rust Foundation | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); trademark of the Rust Foundation | https://github.com/rust-lang/rust-artwork |
 
+## Ground materials, roads and streams (both maps)
+
+All of it is changed: recoloured, packed or drawn as distances by the scripts named.
+
+| Asset | Local Path | Attribution | Licence | Source URL |
+|-------|------------|-------------|---------|------------|
+| **Poly Haven surfaces** (`rock_face_03`, `rocks_ground_01`, `dry_ground_rocks`, `sparse_grass`, `forrest_ground_01`, `gravelly_sand`, `snow_02`, `aerial_rocks_01`), by `scripts/fetch_materials.py` | `data/terrain/materials.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
+| **TIGER/Line 2023** (roads, Sierra), by `scripts/fetch_ways.py` | `data/terrain/sierra/ways.png` | U.S. Census Bureau | U.S. Federal Public Domain (17 U.S.C. 105) | https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html |
+| **National Hydrography Dataset** (streams, Sierra), by the same script | `data/terrain/sierra/ways.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://www.usgs.gov/national-hydrography |
+| **N50 Kartdata** (roads and streams, Nordland), by the same script | `data/terrain/nordland/ways.png` | ©Kartverket | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.kartverket.no |
+
+## Free packs "HD Terrain" (not in this repository)
+
+Made by `scripts/hd/`. Each pack carries these lines inside, and the game shows them under Settings > Free packs. A small sample of
+the Sierra pack lies in `crates/sortie-terrain/tests/data/`.
+
+| Asset | Pack | Attribution | Licence | Source URL |
+|-------|------|-------------|---------|------------|
+| **3DEP** 1 m lidar (CA_SierraNevada_B22, CA_FEMAR9Southeast_D24) and 1/3 arc-second heights | Sierra | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://www.usgs.gov/3d-elevation-program |
+| **The National Map: Orthoimagery** (`USGSImageryOnly`) | Sierra | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer |
+| **USA Structures**, simplified to boxes | Sierra | FEMA, Oak Ridge National Laboratory, U.S. Geological Survey | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.arcgis.com/home/item.html?id=0ec8512ad21e4bb987d7e848d14e7e24 |
+| **NHM terrain model**, resampled | Nordland | ©Kartverket | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.kartverket.no |
+| **N50 Kartdata** (buildings), simplified to boxes | Nordland | ©Kartverket | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.kartverket.no |
+
 ## Terrain Data (M2 / Sierra 164 km)
 
 | Asset | Local Path | Author | Licence | Source URL |

@@ -32,7 +32,7 @@ pub(crate) const STRIDE: usize = 8;
 /// Cells of the finest chunks for a tier, metres, for a core of 20 m.
 fn finest_level(tier: QualityTier) -> i32 {
     match tier {
-        QualityTier::Potato => -1, // 10 m
+        QualityTier::Potato => 0,  // 20 m
         QualityTier::Medium => -2, // 5 m
         QualityTier::High => -3,   // 2.5 m
     }

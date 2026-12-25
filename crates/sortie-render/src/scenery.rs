@@ -6,6 +6,7 @@
 pub(crate) mod close;
 mod clutter;
 mod forest;
+mod houses;
 mod plants;
 mod ramp;
 
@@ -19,11 +20,13 @@ use sortie_gl::{
 use sortie_terrain::heightfield::Heightfield;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::near::Surface;
+use sortie_terrain::pack::Pack;
 use sortie_terrain::woods::{DRY_VALLEY_M, Soil};
 use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::clouds::GroundShade;
 use crate::color::Srgb8;
 use crate::range::{RangeProp, build_range};
 use crate::scene::Scene;
@@ -36,6 +39,63 @@ const SCENERY_FRAG: &str = concat!(
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/scenery.frag"),
 );
+
+/// Shadows of clouds and mountains on what `plant_shade.vert` is part of.
+#[derive(Debug)]
+struct PlantShade {
+    u_camera_m: Uniform,
+    u_shaded: Uniform,
+    u_clouds: Uniform,
+    u_clouds_depth_m: Uniform,
+    u_clouds_rect: Uniform,
+    u_clouds_ray: Uniform,
+    u_sun_map: Uniform,
+    u_sun_map_rect: Uniform,
+}
+
+impl PlantShade {
+    fn new(p: &Program) -> Self {
+        Self {
+            u_camera_m: p.uniform("u_camera_m"),
+            u_shaded: p.uniform("u_shaded"),
+            u_clouds: p.uniform("u_clouds"),
+            u_clouds_depth_m: p.uniform("u_clouds_depth_m"),
+            u_clouds_rect: p.uniform("u_clouds_rect"),
+            u_clouds_ray: p.uniform("u_clouds_ray"),
+            u_sun_map: p.uniform("u_sun_map"),
+            u_sun_map_rect: p.uniform("u_sun_map_rect"),
+        }
+    }
+
+    /// Sets the uniforms of the bound program `p`. Uses units 4 and 8, where
+    /// the terrain has the same maps.
+    fn apply(
+        &self,
+        p: &Program,
+        camera_m: DVec3,
+        shade: Option<&GroundShade<'_>>,
+    ) -> Result<(), GlError> {
+        p.set_i32(&self.u_clouds, 4);
+        p.set_i32(&self.u_sun_map, 8);
+        p.set_vec3(&self.u_camera_m, camera_m.as_vec3().to_array());
+        let Some(s) = shade else {
+            p.set_f32(&self.u_shaded, 0.0);
+            return Ok(());
+        };
+        s.clouds.bind(4)?;
+        p.set_vec4(&self.u_clouds_rect, s.rect);
+        p.set_vec3(&self.u_clouds_ray, s.ray);
+        p.set_f32(&self.u_clouds_depth_m, s.depth_m);
+        if let Some((map, rect)) = s.mountains {
+            map.bind(8)?;
+            p.set_vec4(&self.u_sun_map_rect, rect);
+            p.set_f32(&self.u_shaded, 2.0);
+        } else {
+            p.set_f32(&self.u_shaded, 1.0);
+        }
+        Ok(())
+    }
+}
 
 const ATTR_POSITION: u32 = 0;
 const ATTR_NORMAL: u32 = 1;
@@ -561,6 +621,8 @@ pub struct SceneryLayer {
     close: Option<close::CloseLayer>,
     forest: forest::Forest,
     clutter: clutter::ClutterLayer,
+    /// Real buildings of a free pack.
+    houses: Option<houses::Houses>,
     ramp: ramp::RampLayer,
 }
 
@@ -570,6 +632,7 @@ impl SceneryLayer {
         gl: &Gl,
         terrain: &Terrain,
         surface: Arc<Surface>,
+        pack: Option<&Pack>,
         tier: QualityTier,
     ) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
@@ -614,6 +677,13 @@ impl SceneryLayer {
             buildings.count / 3,
             footprints.len()
         );
+        let houses = match pack {
+            Some(p) => {
+                let north = terrain.desc.sky == SkyPreset::Nordic;
+                houses::Houses::new(gl, p, &surface, north, tier)?
+            }
+            None => None,
+        };
         let ground = Arc::new(TreeGround::new(terrain, surface));
         let mut shadows = Batch::new(gl)?;
         shadows.origin = buildings.origin;
@@ -641,6 +711,7 @@ impl SceneryLayer {
             close,
             forest: forest::Forest::new(gl, &ground, tier)?,
             clutter: clutter::ClutterLayer::new(gl, terrain, &ground, tier)?,
+            houses,
             ramp: ramp::RampLayer::new(gl)?,
         })
     }
@@ -681,11 +752,18 @@ impl SceneryLayer {
     /// Draws clutter, building shadows, the taxi line, buildings, the ground
     /// crew and trees. Call after the
     /// terrain.
-    pub fn draw(&self, gl: &Gl, scene: &Scene, view_proj: Mat4) -> Result<(), GlError> {
+    pub fn draw(
+        &self,
+        gl: &Gl,
+        scene: &Scene,
+        view_proj: Mat4,
+        shade: Option<&GroundShade<'_>>,
+    ) -> Result<(), GlError> {
         self.clutter
-            .draw(gl, scene, view_proj, self.ground_linear)?;
+            .draw(gl, scene, view_proj, shade, self.ground_linear)?;
         self.draw_buildings(gl, scene, view_proj)?;
-        self.forest.draw(gl, scene, view_proj, self.ground_linear)
+        self.forest
+            .draw(gl, scene, view_proj, shade, self.ground_linear)
     }
 
     fn draw_buildings(&self, gl: &Gl, scene: &Scene, view_proj: Mat4) -> Result<(), GlError> {
@@ -746,6 +824,9 @@ impl SceneryLayer {
             p.set_f32(&self.u_mode, 0.0);
         }
         p.set_f32(&self.u_fade_end_m, 0.0);
+        if let Some(h) = &self.houses {
+            h.draw(gl, p, &self.u_origin_rel_m, cam, &view_proj)?;
+        }
         if self.ramp.solid.count > 0 {
             p.set_vec3(&self.u_origin_rel_m, rel(&self.ramp.solid));
             gl.draw_triangles(&self.ramp.solid.vao, 0, self.ramp.solid.count)?;

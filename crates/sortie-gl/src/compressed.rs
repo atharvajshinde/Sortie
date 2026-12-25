@@ -3,7 +3,9 @@
 //! quarter of RGBA8) and are decoded by the texture unit, so a compressed
 //! texture saves memory and bandwidth at no shader cost.
 //!
-//! Neither format is guaranteed by the GL 3.1 / GLES 3.0 common subset:
+//! Pictures without alpha may also use BC1, which takes half of that.
+//!
+//! No format is guaranteed by the GL 3.1 / GLES 3.0 common subset:
 //! S3TC needs an extension, and ETC2 is core only in GLES 3.0 (desktop GL
 //! gains it with 4.3 or `GL_ARB_ES3_compatibility`). Callers ask
 //! [`Capabilities::srgba_block_format`] and keep an RGBA8 fallback.
@@ -17,36 +19,54 @@ use crate::texture::{Filter, Texture2d, TextureFormat, Wrap};
 
 /// `GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT`.
 const SRGB_ALPHA_S3TC_DXT5: u32 = 0x8C4F;
+/// `GL_COMPRESSED_SRGB_S3TC_DXT1_EXT`.
+const SRGB_S3TC_DXT1: u32 = 0x8C4C;
 /// `GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC`.
 const SRGB8_ALPHA8_ETC2_EAC: u32 = 0x9279;
 
-/// A 16-byte-per-block sRGB colour plus linear alpha format.
+/// An sRGB colour format in blocks of 4x4 texels, most with linear alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressedFormat {
     /// BC3 (DXT5): BC1 colour plus an 8-level interpolated alpha block.
     Bc3Srgb,
     /// ETC2 colour plus an EAC alpha block.
     Etc2Srgba8,
+    /// BC1 (DXT1) colour, no alpha.
+    Bc1Srgb,
 }
 
 impl CompressedFormat {
     /// Bytes per 4x4 block.
-    pub const BLOCK_BYTES: usize = 16;
+    pub const fn block_bytes(self) -> usize {
+        match self {
+            Self::Bc3Srgb | Self::Etc2Srgba8 => 16,
+            Self::Bc1Srgb => 8,
+        }
+    }
 
     /// Bytes of one `width` x `height` mip level (partial blocks are padded).
-    pub fn level_bytes(width: u32, height: u32) -> usize {
-        width.div_ceil(4) as usize * height.div_ceil(4) as usize * Self::BLOCK_BYTES
+    pub fn level_bytes(self, width: u32, height: u32) -> usize {
+        width.div_ceil(4) as usize * height.div_ceil(4) as usize * self.block_bytes()
     }
 
     fn gl_internal_format(self) -> u32 {
         match self {
             Self::Bc3Srgb => SRGB_ALPHA_S3TC_DXT5,
             Self::Etc2Srgba8 => SRGB8_ALPHA8_ETC2_EAC,
+            Self::Bc1Srgb => SRGB_S3TC_DXT1,
         }
     }
 }
 
 impl Capabilities {
+    /// Whether this context samples [`CompressedFormat::Bc1Srgb`].
+    pub fn has_bc1_srgb(&self) -> bool {
+        let has = |e: &str| self.extensions.contains(e);
+        has("GL_EXT_texture_compression_s3tc")
+            && (has("GL_EXT_texture_compression_s3tc_srgb")
+                || (self.api == Api::Desktop && has("GL_EXT_texture_sRGB")))
+    }
+
     /// The compressed sRGB+alpha format this context samples natively, if
     /// any: ETC2 on GLES (core), S3TC on desktop GL.
     pub fn srgba_block_format(&self) -> Option<CompressedFormat> {
@@ -96,7 +116,8 @@ pub(crate) fn full_chain_len(width: u32, height: u32) -> usize {
 
 impl Gl {
     /// Creates a trilinear-filtered texture from pre-compressed levels. The
-    /// format must come from [`Capabilities::srgba_block_format`].
+    /// format must come from [`Capabilities::srgba_block_format`], or be BC1 where
+    /// [`Capabilities::has_bc1_srgb`] says so.
     pub fn create_compressed_texture_2d(
         &self,
         desc: &CompressedTextureDesc<'_>,
@@ -113,7 +134,7 @@ impl Gl {
         let (mut w, mut h) = (desc.width, desc.height);
         let mut total = 0;
         for level in desc.levels {
-            let expected = CompressedFormat::level_bytes(w, h);
+            let expected = desc.format.level_bytes(w, h);
             if level.len() != expected {
                 return Err(GlError::SizeMismatch {
                     what: "compressed level data",
@@ -190,9 +211,11 @@ mod tests {
         assert_eq!(full_chain_len(1, 1), 1);
         assert_eq!(full_chain_len(4096, 4096), 13);
         assert_eq!(full_chain_len(2048, 1024), 12);
-        assert_eq!(CompressedFormat::level_bytes(4096, 4096), 4096 * 4096);
+        let bc3 = CompressedFormat::Bc3Srgb;
+        assert_eq!(bc3.level_bytes(4096, 4096), 4096 * 4096);
         // Partial blocks still take a whole block.
-        assert_eq!(CompressedFormat::level_bytes(2, 1), 16);
-        assert_eq!(CompressedFormat::level_bytes(6, 5), 4 * 16);
+        assert_eq!(bc3.level_bytes(2, 1), 16);
+        assert_eq!(CompressedFormat::Bc1Srgb.level_bytes(2, 1), 8);
+        assert_eq!(bc3.level_bytes(6, 5), 4 * 16);
     }
 }

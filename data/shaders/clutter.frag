@@ -5,6 +5,7 @@ in vec3 v_rel_pos;
 in vec3 v_normal;
 in vec4 v_color;
 in vec2 v_uv;
+in float v_sun;
 out vec4 frag_color;
 
 uniform sampler2D u_bushes;
@@ -25,7 +26,9 @@ void main() {
         if (!gl_FrontFacing) {
             n = -n;
         }
-        key = u_sun_color * clamp((dot(n, u_sun_dir) + 0.7) / 1.7, 0.0, 1.0);
+        // Light also comes through the leaves, most of it against the sun.
+        float through = 0.45 * pow(max(dot(view_dir, u_sun_dir), 0.0), 2.0);
+        key = u_sun_color * (clamp((dot(n, u_sun_dir) + 0.7) / 1.7, 0.0, 1.0) + through);
         // The last third of the atlas holds crowns seen from above.
         ao = v_uv.x > 0.6667 ? 1.0 : mix(0.55, 1.0, smoothstep(0.0, 0.6, v_uv.y));
     } else {
@@ -37,6 +40,6 @@ void main() {
     }
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y);
-    vec3 c = albedo * (key + fill + lamp_light(v_rel_pos, n)) * ao;
+    vec3 c = albedo * (key * v_sun + fill + lamp_light(v_rel_pos, n)) * ao;
     frag_color = encode_output(apply_aerial(c, view_dir, dist));
 }

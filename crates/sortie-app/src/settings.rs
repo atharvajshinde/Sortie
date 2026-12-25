@@ -342,6 +342,8 @@ pub struct Settings {
     /// on the others.
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
+    /// Maps whose free pack is switched off.
+    pub packs_off: Vec<String>,
     pub air_effects: AirEffects,
     pub canopy_glass: CanopyGlass,
     pub sky_effects: SkyEffects,
@@ -385,6 +387,7 @@ impl Default for Settings {
             quality: Quality::Automatic,
             resolution_percent: None,
             motion_blur: MotionBlur::default(),
+            packs_off: Vec::new(),
             air_effects: AirEffects::default(),
             canopy_glass: CanopyGlass::default(),
             sky_effects: SkyEffects::default(),

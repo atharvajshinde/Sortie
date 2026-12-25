@@ -59,6 +59,7 @@ void main() {
     v_color = vec4(vec3(a_look.x / 255.0), 1.0);
     v_uv = vec2((a_look.y + (right ? 1.0 : 0.0)) / SILHOUETTES, top ? 1.0 : 0.0);
     v_finish = 0.0;
+    v_sun = sun_reaching(base + vec3(0.0, 0.5 * height, 0.0));
     gl_Position = u_view_proj * vec4(v_rel_pos, 1.0);
     if (grown <= 0.0 || (card == 2 && !near)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // left out

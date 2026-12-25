@@ -30,6 +30,7 @@ pub mod effects;
 mod fasteners;
 pub mod flex;
 pub mod font;
+mod hd_tiles;
 pub mod high_clouds;
 pub mod hud;
 pub mod jet_lights;

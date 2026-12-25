@@ -23,6 +23,7 @@ pub mod landuse;
 pub mod lod;
 pub mod near;
 pub mod noise;
+pub mod pack;
 mod par;
 pub mod relief;
 pub mod sea;
