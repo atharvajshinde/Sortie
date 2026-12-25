@@ -457,6 +457,20 @@ impl Rig {
         Pose { bones }
     }
 
+    /// Name of the part of each bone, and its matrix in the pose without any
+    /// deflection. The pilot's head goes with the fuselage.
+    pub(crate) fn rest_bones(&self, model: &ModelAsset) -> Vec<(String, Mat4)> {
+        let rest = self.pose(&AircraftAnim::default());
+        let mut out: Vec<(String, Mat4)> =
+            (rest.bones.into_iter().map(|m| ("pilot".to_owned(), m))).collect();
+        for (node, src) in self.nodes.iter().zip(&model.nodes) {
+            if let Some(b) = node.bone {
+                out[usize::from(b)].0.clone_from(&src.name);
+            }
+        }
+        out
+    }
+
     fn worlds(&self, anim: &AircraftAnim) -> Vec<Mat4> {
         let mut world = vec![Mat4::IDENTITY; self.nodes.len()];
         for &i in &self.order {

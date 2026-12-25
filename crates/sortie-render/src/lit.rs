@@ -112,12 +112,21 @@ impl LitPass {
 
     /// Draws one mesh instance. Call after [`LitPass::begin`].
     pub fn draw(&self, gl: &Gl, mesh: &GpuMesh, instance: &MeshInstance) -> Result<(), GlError> {
-        let model = instance.model_matrix();
+        self.place(instance.position_rel_m, instance.rotation);
+        mesh.draw(gl)
+    }
+
+    /// Places what is drawn next. Call after [`LitPass::begin`].
+    pub(crate) fn place(&self, position_rel_m: Vec3, rotation: Quat) {
+        let at = MeshInstance {
+            position_rel_m,
+            rotation,
+        };
+        let model = at.model_matrix();
         let normal = Mat3::from_mat4(model).inverse().transpose();
         self.program.set_mat4(&self.u_model, &model.to_cols_array());
         self.program
             .set_mat3(&self.u_normal_matrix, &normal.to_cols_array());
-        mesh.draw(gl)
     }
 }
 

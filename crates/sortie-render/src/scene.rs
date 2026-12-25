@@ -20,6 +20,7 @@ use crate::clouds::CloudWeather;
 use crate::color::Rgba8;
 use crate::effects::EffectScene;
 use crate::hud::HudState;
+use crate::jumper::Jumper;
 use crate::lit::MeshInstance;
 use crate::people::PersonInstance;
 use crate::pilot_body::PilotPose;
@@ -37,13 +38,15 @@ pub struct FallingStore {
     pub rotation: Quat,
 }
 
-/// Bombs in the air and the range below.
+/// Bombs in the air, the range below, and pilots under parachutes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ordnance {
     /// Falling Mk 82s.
     pub bombs: Vec<FallingStore>,
     /// Everything on the bombing range.
     pub range: Vec<RangeProp>,
+    /// Ejections on their way.
+    pub jumpers: Vec<Jumper>,
 }
 
 /// Everything the renderer needs for one frame.

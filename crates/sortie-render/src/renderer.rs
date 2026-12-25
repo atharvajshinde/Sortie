@@ -16,6 +16,7 @@ use crate::cockpit::{CockpitGpu, CockpitLight, CockpitPass};
 use crate::effects::{EffectLight, EffectsPass};
 use crate::hud;
 use crate::jet_lights::JetLightPass;
+use crate::jumper::JumperPass;
 use crate::lamp::Beam;
 use crate::lightning::Lightning;
 use crate::lit::{LitPass, view_projection};
@@ -125,6 +126,7 @@ pub struct Renderer {
     /// Frame time dynamic resolution aims for, in milliseconds.
     target_frame_ms: f32,
     aircraft_shadow: Option<crate::sun_shadow::AircraftShadow>,
+    jumpers: JumperPass,
     people: Option<PeoplePass>,
     /// Loading the people failed; it is not tried again.
     no_people: bool,
@@ -154,6 +156,7 @@ impl Renderer {
         let overlay = Overlay::new(&gl)?;
         let post = crate::post::PostPass::new(&gl)?;
         let dazzle = DazzlePass::new(&gl)?;
+        let jumpers = JumperPass::new(&gl)?;
         let profiler = Profiler::new(&gl)?;
         gl.check_errors("renderer initialisation")?;
         Ok(Self {
@@ -189,6 +192,7 @@ impl Renderer {
             sky_effects: SkyEffects::default(),
             target_frame_ms: crate::post::TARGET_FRAME_MS,
             aircraft_shadow: None,
+            jumpers,
             people: None,
             no_people: false,
             people_level: None,
@@ -818,6 +822,19 @@ impl Renderer {
                 &self.sky_cube,
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
                 &sunlight,
+            )?;
+        }
+
+        if !scene.ordnance.jumpers.is_empty() {
+            self.jumpers.draw(
+                &self.gl,
+                &self.lit,
+                &scene.ordnance.jumpers,
+                self.tier,
+                &scene.view,
+                &here,
+                plain_albedo,
+                view_proj,
             )?;
         }
 

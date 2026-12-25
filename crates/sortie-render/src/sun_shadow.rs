@@ -199,14 +199,16 @@ impl AircraftShadow {
         light: Mat4,
     ) -> Result<(), GlError> {
         let root = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
-        if let Some(pose) = aircraft.pose(&inst.anim) {
+        if aircraft.is_hinged() {
             let p = &self.rig_program;
             p.bind();
             p.set_mat4(&self.rig_light, &light.to_cols_array());
             p.set_mat4(&self.rig_model, &root.to_cols_array());
-            p.set_vec4_array(&self.rig_bones, &pose.rows());
             p.set_vec4_array(&self.rig_flex, &aircraft.flex_rows(&inst.anim));
-            aircraft.draw_rig_opaque(gl, lod)?;
+            for (mesh, rows) in aircraft.rig_opaque(lod, &inst.anim) {
+                p.set_vec4_array(&self.rig_bones, &rows);
+                gl.draw_indexed_triangles(&mesh.vao, 0, mesh.index_count)?;
+            }
             if let Some((mesh, rows, _)) = aircraft
                 .stores
                 .as_ref()
