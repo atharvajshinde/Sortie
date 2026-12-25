@@ -198,7 +198,7 @@ pub fn time_to_totality_s(shadow: &MoonShadow, place: &ShadowPlace, along_mps: f
     let half = shadow.umbra_radius_m.powi(2) - place.right_m.powi(2);
     let gap_m = place.ahead_m - half.max(0.0).sqrt();
     let closing = shadow.speed_mps - along_mps;
-    (half > 0.0 && gap_m > 0.0 && closing > 1.0).then(|| gap_m / closing)
+    (half > 0.0 && gap_m > 0.0 && closing > 1.0).then_some(gap_m / closing)
 }
 
 /// Keeps the jet level, on the way of the shadow and near its middle. `now`
