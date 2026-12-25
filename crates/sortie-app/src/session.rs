@@ -702,7 +702,8 @@ impl FlightSession {
         let ship = self.world.ships.get(i)?;
         let own = &self.world.player().state;
         let at = ship.pose(self.clock_s()).pos_m;
-        let fall_s = own.render_pos_m().distance(at) / own.tas_mps.max(150.0);
+        // Before the dive is set up, the jet may be anywhere: the dive takes 15 s.
+        let fall_s = (own.render_pos_m().distance(at) / own.tas_mps.max(150.0)).min(15.0);
         Some(ship.pose(self.clock_s() + fall_s).pos_m)
     }
 
