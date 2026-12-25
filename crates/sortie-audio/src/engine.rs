@@ -54,6 +54,8 @@ pub struct AudioFrameInput {
     pub trigger_eject: bool,
     /// The ground is near and nothing helps: the alarm hurries.
     pub alarm_hurries: bool,
+    /// How far the jet and the wind have gone dull, `0.0..=1.0`.
+    pub dull: f32,
     /// Nothing at all is heard, from this frame on.
     pub silent: bool,
     /// One-shot trigger: a round of the player's struck something.
@@ -227,6 +229,8 @@ pub struct FighterMixer {
     levels: AudioLevels,
     /// Nothing is heard, and how far the sound has come back since.
     silent: bool,
+    /// How dull the jet is to be, and is.
+    dull: [f32; 2],
     gate: f32,
 }
 
@@ -245,6 +249,7 @@ impl FighterMixer {
     pub fn new(out_rate: u32, channels: u8) -> Self {
         Self {
             silent: false,
+            dull: [0.0; 2],
             gate: 1.0,
             out_rate: f64::from(out_rate.max(8_000)),
             channels: usize::from(channels.max(1)),
@@ -290,6 +295,7 @@ impl FighterMixer {
     /// Updates target loop gains/rates and triggers one-shot effects for one game frame.
     pub fn apply_frame(&mut self, input: &AudioFrameInput, dt_s: f32) {
         self.silent = input.silent;
+        self.dull[0] = input.dull.clamp(0.0, 1.0);
         if input.silent {
             self.one_shots.clear();
         }
@@ -483,6 +489,8 @@ impl FighterMixer {
             }
 
             let jet = self.through_the_helmet(jet, sum, smooth_alpha);
+            self.dull[1] += (self.dull[0] - self.dull[1]) * smooth_alpha * 0.2;
+            let jet = jet.map(|s| s * (1.0 - 0.85 * self.dull[1]));
             let sum = self.pilot.next_sample() * self.levels.pilot;
 
             // Silence comes at once and goes slowly.
@@ -642,6 +650,13 @@ impl AudioEngine {
     pub fn restart_music(&mut self) {
         if let Some(dev) = &mut self.device {
             dev.lock().music.restart();
+        }
+    }
+
+    /// Goes to `position_s` in the track, in track time.
+    pub fn seek_music(&mut self, position_s: f64) {
+        if let Some(dev) = &mut self.device {
+            dev.lock().music.seek(position_s);
         }
     }
 
