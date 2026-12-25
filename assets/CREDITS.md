@@ -34,9 +34,9 @@ All of it is changed: recoloured, packed or drawn as distances by the scripts na
 | **National Hydrography Dataset** (streams, Sierra), by the same script | `data/terrain/sierra/ways.png` | U.S. Geological Survey | U.S. Federal Public Domain (17 U.S.C. 105) | https://www.usgs.gov/national-hydrography |
 | **N50 Kartdata** (roads and streams, Nordland), by the same script | `data/terrain/nordland/ways.png` | ©Kartverket | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://www.kartverket.no |
 
-## Free packs "HD Terrain" (not in this repository)
+## Packs "HD Terrain" (not in this repository)
 
-Made by `scripts/hd/`. Each pack carries these lines inside, and the game shows them under Settings > Free packs. A small sample of
+Made by `scripts/hd/`. Each pack carries these lines inside, and the game shows them under Settings > Packs. A small sample of
 the Sierra pack lies in `crates/sortie-terrain/tests/data/`.
 
 | Asset | Pack | Attribution | Licence | Source URL |

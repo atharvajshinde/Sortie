@@ -41,6 +41,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
 | **23 missions**: nine training flights, 13 fights over two maps and a race with an eclipse, plus free flight | Spoken radio calls |
 | **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands. Gullies, rock, grass, roads and streams hold up close to the ground | Ships |
+| **[Terrain packs](#terrain-packs)** for Medium and High: the measured shape of the ground every 2.5 to 5 m and the real buildings, for both maps | The two files are not online yet |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
@@ -367,6 +368,25 @@ To install it with a menu entry instead:
 | Any other | `packaging/package.sh` makes an archive in `target/dist/` that runs from any folder |
 | Windows 10 and 11 | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` makes a setup program in `target\dist\`. It needs Visual Studio's C++ tools and Python 3 as well. Whoever installs the game needs none of this |
 
+## Terrain packs
+
+A pack adds detail to the ground of one map on Medium and High. It changes only the picture: missions, films and online games are the same
+with and without it, and players with and without one can fly together. The game is complete without packs. They came after version 0.4.0.
+
+| Pack | Adds | Size |
+|---|---|---|
+| HD Terrain: Sierra | Heights every 2.5 to 5 m, aerial photographs with 1.25 to 2.5 m to the pixel, 2,276 real buildings | 883 MB |
+| HD Terrain: Nordland | Heights every 2.5 to 5 m, 3,678 real buildings. No aerial photographs | 101 MB |
+
+**The files are not online yet.** Once you have one, start the game with it once, which checks and copies it:
+
+```sh
+sortie --install-pack hd-terrain-sierra.sortiepack
+```
+
+Or put it in the folder that **Settings > Packs** shows. Packs are switched on and off there too. A damaged or unfinished file is refused with
+the reason. The scripts that make the packs from public data are in `scripts/hd/`.
+
 ## First flight
 
 **First flight** starts in the air and teaches turning, climbing and pulling G. **Training sortie** adds the take-off and
@@ -580,7 +600,8 @@ changes.
 ## Credits
 
 The Sierra uses public-domain data from the US Geological Survey. Nordland uses heights by Kartverket, colours from EOxCloudless
-(modified Copernicus Sentinel data 2016) and land cover from ESA WorldCover, all CC BY 4.0 and changed for the game. The five airframes are based on CC0 models by `mgg8`, and
+(modified Copernicus Sentinel data 2016) and land cover from ESA WorldCover, all CC BY 4.0 and changed for the game. The terrain packs add
+USA Structures and N50 buildings, both CC BY 4.0. The five airframes are based on CC0 models by `mgg8`, and
 the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
 licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
 

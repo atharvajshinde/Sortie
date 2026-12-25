@@ -112,7 +112,7 @@ Reference devices, in descending order of ambition: Steam Deck/modern iGPU (High
 | Shadows | blob shadow decals (aircraft) | 1 cascade, aircraft only, 1024² | 2–3 cascades, 2048² |
 | Lighting | per-vertex diffuse + baked AO, spec from baked map | per-pixel lite-PBR | per-pixel lite-PBR + env reflections |
 | Anti-aliasing | none (alpha-to-coverage on foliage off) | FXAA | MSAA 4× or FXAA |
-| Terrain detail | materials by land cover at 256², photograph as tint, 20 m cells (D-852, D-853) | materials at 512², cells down to 5 m near the camera, free packs (D-857) | as Medium, cells down to 2.5 m |
+| Terrain detail | materials by land cover at 256², photograph as tint, 20 m cells (D-852, D-853) | materials at 512², cells down to 5 m near the camera, packs (D-857) | as Medium, cells down to 2.5 m |
 | Water | flat sea with waves in the shader, sky mirror and shoreline, without the smallest waves (D-770 to D-778) | + smallest waves near the camera | as Medium |
 | Clouds | sprite-billboard cloud layer (few dozen) | + cloud shadows on terrain | ray-marched volumetric cumulus, plus mountain shadows (D-164, D-165) |
 | Post | none (all in forward shader) | tonemap + sun glare | + bloom (half-res) |
