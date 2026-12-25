@@ -1,10 +1,10 @@
-// Sagebrush and boulders in tiles around the camera. Positions are relative
+// Plants and stones in tiles around the camera. Positions are relative
 // to the tile origin.
 
 in vec3 a_position;
 in vec4 a_normal;   // xyz normal, w rank of the object in its tile (0..1)
-in vec4 a_color;    // sRGB tint; alpha 1 for bushes, 0 for rock
-in vec2 a_uv;       // bush atlas coordinates (unused for rock)
+in vec4 a_color;    // sRGB tint; alpha 1 for plants, 0 for rock
+in vec2 a_uv;       // plant atlas coordinates (unused for rock)
 
 uniform mat4 u_view_proj;
 uniform vec3 u_origin_rel_m;
@@ -21,7 +21,7 @@ void main() {
     // scenery/clutter.rs). Each rises out of the ground instead of popping.
     float t = clamp(1.0 - length(v_rel_pos) / u_range_m, 0.0, 1.0);
     float grown = clamp((1.6 * t * t - max(a_normal.w, 0.0)) / 0.08, 0.0, 1.0);
-    v_rel_pos.y -= (1.0 - grown) * 3.0;
+    v_rel_pos.y -= (1.0 - grown) * min(3.0, 0.012 * u_range_m);
     v_normal = a_normal.xyz;
     v_color = a_color;
     v_uv = a_uv;

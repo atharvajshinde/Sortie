@@ -23,6 +23,10 @@ pub struct GroundLook {
     /// Lasting snow begins between these heights, metres, if not where it
     /// does in the Sierra.
     snow_m: Option<[f32; 2]>,
+    /// Northern ground: heath and grey rock instead of desert.
+    nordic: bool,
+    /// Fewer texture reads for the ground (Potato).
+    plain_ground: bool,
 }
 
 /// Whether the sea is drawn with fewer waves (Potato).
@@ -40,6 +44,8 @@ impl GroundLook {
                 SkyPreset::Nordic => Some([450.0, 700.0]),
                 SkyPreset::Temperate | SkyPreset::HighDesert => None,
             },
+            nordic: terrain.desc.sky == SkyPreset::Nordic,
+            plain_ground: tier == QualityTier::Potato,
         }
     }
 
@@ -55,6 +61,12 @@ impl GroundLook {
             if cheap {
                 text += "#define SEA_CHEAP 1\n";
             }
+        }
+        if self.nordic {
+            text += "#define NORDIC 1\n";
+        }
+        if self.plain_ground {
+            text += "#define PLAIN_GROUND 1\n";
         }
         if let Some([from, full]) = self.snow_m {
             text += &format!("#define SNOW_FROM_M {from:.1}\n#define SNOW_FULL_M {full:.1}\n");

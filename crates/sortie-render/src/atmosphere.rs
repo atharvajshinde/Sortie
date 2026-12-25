@@ -82,15 +82,6 @@ impl QualityTier {
             Self::High => 8.0,
         }
     }
-
-    /// Detail-layer modulation strength on terrain.
-    pub fn terrain_detail_strength(self) -> f32 {
-        match self {
-            Self::Potato => 0.18,
-            Self::Medium => 0.24,
-            Self::High => 0.28,
-        }
-    }
 }
 
 /// Uniform locations for `data/shaders/atmosphere.frag`, shared across

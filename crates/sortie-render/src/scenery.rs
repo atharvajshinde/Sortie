@@ -6,17 +6,21 @@
 pub(crate) mod close;
 mod clutter;
 mod forest;
+mod plants;
 mod ramp;
+
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Gl, GlError,
     Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
 };
-use sortie_terrain::Terrain;
 use sortie_terrain::heightfield::Heightfield;
 use sortie_terrain::landuse::LandUse;
-use sortie_terrain::woods::Soil;
+use sortie_terrain::near::Surface;
+use sortie_terrain::woods::{DRY_VALLEY_M, Soil};
+use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -69,44 +73,58 @@ impl Rng {
 /// the layer can re-place trees as the camera moves.
 #[derive(Debug, Clone)]
 pub struct TreeGround {
-    hf: Heightfield,
+    surface: Arc<Surface>,
+    /// Corner and side of the core and of the outer map.
+    core: (DVec2, f64),
+    outer: Option<(DVec2, f64)>,
     cover: OpenCover,
     outer_cover: Option<OpenCover>,
-    mask: Vec<u64>,
-    size: u32,
-    outer_hf: Option<Heightfield>,
-    outer_mask: Vec<u64>,
-    outer_size: u32,
     base_level_m: f64,
-    tones: clutter::ClutterTones,
+    sky: SkyPreset,
 }
 
-/// Ground that grows no trees, one bit per land-use texel: `open` is scrub
-/// or rock, `rock` is rock.
+/// What covers the ground, as far as plants and stones care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Growth {
+    Rock,
+    Scrub,
+    Meadow,
+    Wood,
+}
+
+/// One bit per land-use texel for each [`Growth`]; none for water, houses and
+/// roads.
 #[derive(Debug, Clone)]
 struct OpenCover {
     open: Vec<u64>,
     rock: Vec<u64>,
+    meadow: Vec<u64>,
+    wood: Vec<u64>,
+    leafy: Vec<u64>,
     size: u32,
 }
 
 impl OpenCover {
-    fn new(lu: &sortie_terrain::LandUseMap, coast: bool) -> Self {
+    fn new(
+        lu: &sortie_terrain::LandUseMap,
+        coast: bool,
+        kept_free: impl Fn(usize) -> bool,
+    ) -> Self {
         Self {
-            open: land_use_mask(lu, coast, |c| matches!(c, LandUse::Scrub | LandUse::Rock)),
-            rock: land_use_mask(lu, coast, |c| c == LandUse::Rock),
+            open: land_use_mask(lu, coast, &kept_free, |c| {
+                matches!(c, LandUse::Scrub | LandUse::Rock)
+            }),
+            rock: land_use_mask(lu, coast, &kept_free, |c| c == LandUse::Rock),
+            meadow: land_use_mask(lu, coast, &kept_free, |c| {
+                matches!(c, LandUse::Pasture | LandUse::Meadow | LandUse::Fallow)
+            }),
+            wood: land_use_mask(lu, coast, &kept_free, LandUse::is_canopy),
+            leafy: land_use_mask(lu, false, &|_| false, |c| {
+                c.is_canopy() && c != LandUse::Conifer
+            }),
             size: lu.size(),
         }
     }
-}
-
-fn build_woodland_mask(lu: &sortie_terrain::LandUseMap, coast: bool) -> Vec<u64> {
-    land_use_mask(lu, coast, |c| {
-        matches!(
-            c,
-            LandUse::Conifer | LandUse::Deciduous | LandUse::Orchard | LandUse::Hedgerow
-        )
-    })
 }
 
 /// One bit per texel of `lu` whose class is `wanted`. On a map with a `coast`
@@ -115,23 +133,27 @@ fn build_woodland_mask(lu: &sortie_terrain::LandUseMap, coast: bool) -> Vec<u64>
 fn land_use_mask(
     lu: &sortie_terrain::LandUseMap,
     coast: bool,
+    kept_free: &impl Fn(usize) -> bool,
     wanted: impl Fn(LandUse) -> bool,
 ) -> Vec<u64> {
     let size = lu.size();
     let n = size as usize * size as usize;
     let mut mask = vec![0u64; n.div_ceil(64)];
     for (k, cover) in lu.texels().iter().enumerate() {
-        if wanted(cover.class()) && !(coast && sortie_terrain::woods::next_to_water(lu, k)) {
+        if wanted(cover.class())
+            && !(coast && sortie_terrain::woods::next_to_water(lu, k))
+            && !kept_free(k)
+        {
             mask[k / 64] |= 1 << (k % 64);
         }
     }
     mask
 }
 
-fn mask_at(hf: &Heightfield, mask: &[u64], size: u32, x: f64, z: f64) -> bool {
-    let texel = hf.extent_m() / f64::from(size);
-    let i = ((x - hf.origin_m().x) / texel).floor() as i64;
-    let j = ((z - hf.origin_m().y) / texel).floor() as i64;
+fn mask_at((corner, side): (DVec2, f64), mask: &[u64], size: u32, x: f64, z: f64) -> bool {
+    let texel = side / f64::from(size);
+    let i = ((x - corner.x) / texel).floor() as i64;
+    let j = ((z - corner.y) / texel).floor() as i64;
     let n = i64::from(size);
     if i < 0 || j < 0 || i >= n || j >= n {
         return false;
@@ -143,82 +165,72 @@ fn mask_at(hf: &Heightfield, mask: &[u64], size: u32, x: f64, z: f64) -> bool {
 impl TreeGround {
     /// Copies heights and woodland (conifer, broadleaf, orchard and
     /// hedgerow classes) from `terrain` (core and optional outer).
-    pub fn new(terrain: &Terrain) -> Self {
+    pub fn new(terrain: &Terrain, surface: Arc<Surface>) -> Self {
         let coast = terrain.desc.sea_level_m.is_some();
-        let mask = build_woodland_mask(&terrain.land_use, coast);
-        let size = terrain.land_use.size();
-        let (outer_hf, outer_mask, outer_size) = match &terrain.outer {
-            Some(o) => (
-                Some(o.heightfield.clone()),
-                build_woodland_mask(&o.land_use, coast),
-                o.land_use.size(),
-            ),
-            None => (None, Vec::new(), 0),
-        };
+        let square = |hf: &Heightfield| (hf.origin_m(), hf.extent_m());
         Self {
-            hf: terrain.heightfield.clone(),
-            cover: OpenCover::new(&terrain.land_use, coast),
+            surface,
+            core: square(&terrain.heightfield),
+            outer: terrain.outer.as_ref().map(|o| square(&o.heightfield)),
+            cover: OpenCover::new(&terrain.land_use, coast, |k| {
+                sortie_terrain::woods::on_way(terrain, terrain.land_use.size(), k)
+            }),
             outer_cover: terrain
                 .outer
                 .as_ref()
-                .map(|o| OpenCover::new(&o.land_use, coast)),
-            mask,
-            size,
-            outer_hf,
-            outer_mask,
-            outer_size,
+                .map(|o| OpenCover::new(&o.land_use, coast, |_| false)),
             base_level_m: terrain.desc.base_level_m,
-            tones: clutter::ClutterTones::of(terrain.desc.sky),
+            sky: terrain.desc.sky,
         }
     }
 
     /// True if world `(x, z)` lies within the map.
     pub fn contains(&self, x: f64, z: f64) -> bool {
-        self.outer_hf.as_ref().unwrap_or(&self.hf).contains(x, z)
+        self.surface.contains(x, z)
     }
 
-    /// Ground height at world `(x, z)` (core inside its square, outer elsewhere).
+    /// Ground height at world `(x, z)`.
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
-        if self.hf.contains(x, z) {
-            self.hf.height_at(x, z)
-        } else if let Some(outer) = &self.outer_hf {
-            outer.height_at(x, z)
+        self.surface.height_at(x, z)
+    }
+
+    /// The masks over `(x, z)`, with the square they cover.
+    fn covers(&self, x: f64, z: f64) -> Option<((DVec2, f64), &OpenCover)> {
+        if self.surface.in_core(x, z) {
+            Some((self.core, &self.cover))
         } else {
-            self.hf.height_at(x, z)
+            Some((self.outer?, self.outer_cover.as_ref()?))
         }
     }
 
-    /// What lies on open ground at world `(x, z)`: `Some(true)` for rock,
-    /// `Some(false)` for scrub, `None` for anything else.
-    fn open_rock(&self, x: f64, z: f64) -> Option<bool> {
-        let (hf, c) = if self.hf.contains(x, z) {
-            (&self.hf, &self.cover)
+    /// What grows at world `(x, z)`.
+    pub(crate) fn growth(&self, x: f64, z: f64) -> Option<Growth> {
+        let (at, c) = self.covers(x, z)?;
+        let is = |mask: &[u64]| mask_at(at, mask, c.size, x, z);
+        if is(&c.open) {
+            Some(if is(&c.rock) {
+                Growth::Rock
+            } else {
+                Growth::Scrub
+            })
+        } else if is(&c.meadow) {
+            Some(Growth::Meadow)
         } else {
-            (self.outer_hf.as_ref()?, self.outer_cover.as_ref()?)
-        };
-        mask_at(hf, &c.open, c.size, x, z).then(|| mask_at(hf, &c.rock, c.size, x, z))
+            is(&c.wood).then_some(Growth::Wood)
+        }
     }
 
     /// Height of the ground as drawn near the camera with terrain cells of
     /// `cell_m` metres, so that small things neither float nor sink on the
     /// coarser tiers.
     fn drawn_height_at(&self, x: f64, z: f64, cell_m: f64) -> f64 {
-        let hf = match &self.outer_hf {
-            Some(outer) if !self.hf.contains(x, z) => outer,
-            _ => &self.hf,
-        };
-        drawn_height(hf, x, z, cell_m)
+        self.surface.drawn_height_at(x, z, cell_m)
     }
 
     /// Whether land use at world `(x, z)` grows trees.
     pub fn wooded(&self, x: f64, z: f64) -> bool {
-        if self.hf.contains(x, z) {
-            mask_at(&self.hf, &self.mask, self.size, x, z)
-        } else if let Some(outer) = &self.outer_hf {
-            mask_at(outer, &self.outer_mask, self.outer_size, x, z)
-        } else {
-            false
-        }
+        self.covers(x, z)
+            .is_some_and(|(at, c)| mask_at(at, &c.wood, c.size, x, z))
     }
 }
 
@@ -234,25 +246,12 @@ impl Soil for TreeGround {
     fn height_at(&self, x: f64, z: f64) -> f64 {
         Self::height_at(self, x, z)
     }
-}
 
-/// Height of `hf` as drawn near the camera with cells of `cell_m` metres.
-pub(crate) fn drawn_height(hf: &Heightfield, x: f64, z: f64, cell_m: f64) -> f64 {
-    let cell = cell_m.max(hf.spacing_m());
-    let g = (DVec2::new(x, z) - hf.origin_m()) / cell;
-    let c = g.floor();
-    let (u, v) = (g.x - c.x, g.y - c.y);
-    let h = |i: f64, j: f64| {
-        let p = hf.origin_m() + (c + DVec2::new(i, j)) * cell;
-        hf.height_at(p.x, p.y)
-    };
-    let (ha, hd) = (h(0.0, 0.0), h(1.0, 1.0));
-    if u >= v {
-        let hb = h(1.0, 0.0);
-        ha + (hb - ha) * u + (hd - hb) * v
-    } else {
-        let hc = h(0.0, 1.0);
-        ha + (hc - ha) * v + (hd - hc) * u
+    fn broadleaf(&self, x: f64, z: f64, y: f64) -> bool {
+        (self.sky == SkyPreset::HighDesert && y < DRY_VALLEY_M)
+            || self
+                .covers(x, z)
+                .is_some_and(|(at, c)| mask_at(at, &c.leafy, c.size, x, z))
     }
 }
 
@@ -535,7 +534,7 @@ impl Batch {
 /// Trees, ground clutter and airbase buildings for one map.
 #[derive(Debug)]
 pub struct SceneryLayer {
-    ground: TreeGround,
+    ground: Arc<TreeGround>,
     ground_linear: [f32; 3],
     program: Program,
     atmo: AtmosphereUniforms,
@@ -567,7 +566,12 @@ pub struct SceneryLayer {
 
 impl SceneryLayer {
     /// Builds the airbase and prepares the tree batch for `terrain`.
-    pub fn new(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
+    pub fn new(
+        gl: &Gl,
+        terrain: &Terrain,
+        surface: Arc<Surface>,
+        tier: QualityTier,
+    ) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
             label: "scenery",
             vertex: SCENERY_VERT,
@@ -610,10 +614,11 @@ impl SceneryLayer {
             buildings.count / 3,
             footprints.len()
         );
+        let ground = Arc::new(TreeGround::new(terrain, surface));
         let mut shadows = Batch::new(gl)?;
         shadows.origin = buildings.origin;
         Ok(Self {
-            ground: TreeGround::new(terrain),
+            ground: ground.clone(),
             ground_linear: Srgb8::new(dp[0], dp[1], dp[2]).to_linear(),
             atmo: AtmosphereUniforms::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
@@ -634,18 +639,18 @@ impl SceneryLayer {
             silhouettes,
             shadow_sun: None,
             close,
-            forest: forest::Forest::new(gl, tier)?,
-            clutter: clutter::ClutterLayer::new(gl, terrain, tier)?,
+            forest: forest::Forest::new(gl, &ground, tier)?,
+            clutter: clutter::ClutterLayer::new(gl, terrain, &ground, tier)?,
             ramp: ramp::RampLayer::new(gl)?,
         })
     }
 
     /// Plants what comes into range, and moves the building shadows when the
     /// sun has moved.
-    pub fn prepare(&mut self, scene: &Scene) -> Result<(), GlError> {
+    pub fn prepare(&mut self, scene: &Scene, patient: bool) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
-        self.forest.prepare(&self.ground, cam)?;
-        self.clutter.prepare(&self.ground, cam)?;
+        self.forest.prepare(cam, patient)?;
+        self.clutter.prepare(&self.ground, cam, patient)?;
         self.ramp.prepare(scene)?;
         if scene.ordnance.range != self.range {
             self.range.clone_from(&scene.ordnance.range);

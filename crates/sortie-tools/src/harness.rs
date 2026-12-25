@@ -121,6 +121,7 @@ impl Harness {
         )?;
         let gl = window.gl().clone();
         let mut renderer = Renderer::new(gl.clone())?;
+        renderer.set_patient(true);
         // The panel shows live timings, which differ on every run.
         renderer.profiler.visible = false;
         renderer.set_wait_for_sky(true);

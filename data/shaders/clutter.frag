@@ -1,5 +1,5 @@
-// Sagebrush (alpha-tested cards, wrapped foliage light, dark at the foot)
-// and boulders (flat-shaded, matte), lit like the terrain they stand on.
+// Plants (alpha-tested cards, wrapped foliage light, dark at the foot) and
+// stones (matte, mottled), lit like the terrain they stand on.
 
 in vec3 v_rel_pos;
 in vec3 v_normal;
@@ -26,11 +26,14 @@ void main() {
             n = -n;
         }
         key = u_sun_color * clamp((dot(n, u_sun_dir) + 0.7) / 1.7, 0.0, 1.0);
-        // The right half of the atlas holds crowns seen from above.
-        ao = v_uv.x > 0.5 ? 1.0 : mix(0.55, 1.0, smoothstep(0.0, 0.6, v_uv.y));
+        // The last third of the atlas holds crowns seen from above.
+        ao = v_uv.x > 0.6667 ? 1.0 : mix(0.55, 1.0, smoothstep(0.0, 0.6, v_uv.y));
     } else {
         key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);
         ao = 1.0;
+        // Mottled along its own faces; `v_uv` runs over them in metres.
+        float grain = 0.6 * soft_noise(v_uv * 5.0) + 0.4 * soft_noise(v_uv * 17.0);
+        albedo *= mix(0.62 + 0.76 * grain, 1.0, smoothstep(40.0, 160.0, dist));
     }
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y);

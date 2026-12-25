@@ -1,8 +1,6 @@
-// Terrain surface: real satellite macro albedo and material mask, pre-baked
-// high-res slope normals and horizon AO, slope/biome-blended CC0 micro-detail
-// (R = rock/granite, G = grass/conifer canopy, B = desert sand/gravel,
-// A = alpine snow), water with fresnel sky-cube reflection and sun glint,
-// and shared exponential aerial perspective.
+// Terrain surface: satellite colour as a tint from afar, materials close up
+// (ground.frag), pre-baked slope normals and horizon AO, water with fresnel
+// sky-cube reflection and sun glint, and shared aerial perspective.
 
 in vec3 v_rel_pos;
 in vec2 v_uv;
@@ -11,10 +9,8 @@ out vec4 frag_color;
 
 uniform sampler2D u_macro;      // sRGB satellite albedo; alpha = material class
 uniform sampler2D u_surface;    // normal x, normal z, horizon AO
-uniform sampler2D u_detail;     // R rock, G grass/forest, B sand/gravel, A snow
 uniform samplerCube u_sky_cube; // sRGB-encoded sky environment
 uniform float u_surface_texels; // surface texels per side (one per height sample)
-uniform float u_detail_strength;
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
 #ifdef CLOUD_SHADOWS
 uniform sampler2D u_clouds; // r: root of how high the clouds reach, repeating
@@ -46,7 +42,6 @@ uniform vec2 u_rwy_dir;
 uniform vec2 u_rwy_size;
 uniform vec4 u_rwy_digits;
 
-const float DETAIL_FAR_M = 11000.0;
 #ifndef SNOW_FROM_M
 // Heights between which lasting snow begins, metres. Maps in the north put
 // theirs in front of this file.
@@ -115,21 +110,6 @@ float digit(float d, vec2 p, vec2 fw) {
     if ((bits & 32) != 0) m = max(m, rect(p, vec2(0.0, mid), vec2(S, H), fw));
     if ((bits & 64) != 0) m = max(m, rect(p, vec2(0.0, mid - 0.5 * S), vec2(W, mid + 0.5 * S), fw));
     return m;
-}
-
-float cell_noise(vec2 p) {
-    vec3 q = fract(p.xyx * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
-// Smooth value noise, 0..1.
-float soft_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = p - i;
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(cell_noise(i), cell_noise(i + vec2(1.0, 0.0)), f.x),
-               mix(cell_noise(i + vec2(0.0, 1.0)), cell_noise(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 // Pavement tone in slabs of `size` metres; fades out when they are smaller
@@ -678,119 +658,113 @@ void main() {
     float snow = (1.0 - smoothstep(0.03, 0.12, abs(mac.a - 0.784)))
         * smoothstep(0.55, 0.92, n.y)
         * smoothstep(SNOW_FROM_M, SNOW_FULL_M, h_m);
-    float slope = clamp(1.0 - n.y, 0.0, 1.0);
-    float rock_mat = 1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25));
-    float rock = clamp(max(rock_mat, smoothstep(0.045, 0.18, slope)) * (1.0 - water) * (1.0 - snow), 0.0, 1.0);
-    float sand = clamp(1.0 - max(max(rock, forest), max(snow, water)), 0.0, 1.0);
+    float rock_mat = (1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25))) * (1.0 - water);
 
-    // Two-scale CC0 photographic micro-detail, smoothly faded with distance.
-    float fade = 1.0 - smoothstep(500.0, DETAIL_FAR_M, dist);
-    // The near scale is rotated against the far one so the two tile grids
-    // never line up, and the far sample's unused channels vary their
-    // balance and the overall brightness so no tile repeats exactly.
-    const mat2 NEAR_ROT = mat2(0.809, 0.588, -0.588, 0.809);
-    vec4 d_far = texture(u_detail, v_world_xz * (1.0 / 135.0));
-    float vary = (d_far.r + d_far.a - d_far.g - d_far.b) * 0.5;
-    float near_mix = 1.0 - smoothstep(200.0, 2800.0, dist);
-    // Most of the screen is beyond the near scale's range, so skip its
-    // fetch there; gradients come from outside the branch.
-    vec2 near_uv = NEAR_ROT * v_world_xz * (1.0 / 23.0);
-    vec2 near_dx = dFdx(near_uv);
-    vec2 near_dy = dFdy(near_uv);
-    vec4 d_near = d_far;
-    if (near_mix > 0.0) {
-        d_near = textureGrad(u_detail, near_uv, near_dx, near_dy);
-    }
-    vec4 d = mix(d_far, mix(d_far, d_near, 0.4 + 0.3 * vary), near_mix);
+    // The shape below the height samples, seen from any distance.
+    vec3 dx = dFdx(v_rel_pos);
+    vec3 dy = dFdy(v_rel_pos);
+    vec2 world_gx = dFdx(v_world_xz);
+    vec2 world_gy = dFdy(v_world_xz);
+    vec2 grad = -n.xz / max(n.y, 0.05);
+    vec2 cut = relief_slope(v_world_xz, grad, rock_mat, world_gx, world_gy) * (1.0 - water);
+    vec2 grade = grad + cut;
+    float steep = length(grade);
+    vec3 n_cut = normalize(vec3(-grade.x, 1.0, -grade.y));
 
-    float w_sum = max(rock + forest + sand + snow, 1e-4);
-    float detail_val = (d.r * rock + d.g * forest + d.b * sand + d.a * snow) / w_sum;
-    float detail = detail_val * 2.0 - 1.0;
+    // Patches a few and a few dozen metres wide, that no texture repeats.
+    float broad_n = soft_noise(v_world_xz * (1.0 / 71.0));
+    float patch_n = soft_noise(v_world_xz * (1.0 / 13.0) + 40.0);
+    float mottle = 0.6 * broad_n + 0.4 * patch_n;
 
-    // Emphasise rock strata & forest crown texture more strongly than smooth sand/snow.
-    float mat_amp = (1.35 * rock + 1.45 * forest + 0.85 * sand + 0.65 * snow) / w_sum;
-    vec3 albedo = mac.rgb * max(1.0 + detail * u_detail_strength * fade * mat_amp, 0.0);
-    albedo *= 1.0 + 0.07 * vary * (1.0 - water);
+    const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+    float photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+    float green = (mac.g - 0.5 * (mac.r + mac.b)) / photo_l;
+    float alpine = smoothstep(SNOW_FROM_M - 700.0, SNOW_FROM_M + 300.0, h_m);
 
-    // Height and slope tint: thin, grey-blue lichen rock above the tree
-    // line, a warmer dry valley floor, and darker scree and cliff faces.
-    float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-    float alpine = smoothstep(2700.0, 3700.0, h_m) * (1.0 - snow) * (1.0 - water);
-    albedo = mix(albedo, luma * vec3(0.95, 1.0, 1.08), 0.25 * alpine);
-#ifndef SEA
-    albedo *= mix(vec3(1.0), vec3(1.04, 1.0, 0.93), smoothstep(1700.0, 1250.0, h_m) * sand);
+    float w[8];
+    float dry = 1.0 - water;
+    w[SNOW] = snow * 1.4 * (1.0 - smoothstep(0.8, 1.2, steep));
+    // Bare rock on what is too steep to hold soil, scree below it.
+    float cliff = smoothstep(0.62, 0.98, steep + 0.25 * (mottle - 0.5));
+    w[ROCK] = max(cliff * 1.35, rock_mat * (0.35 + 0.75 * mottle));
+    w[SCREE] = max(rock_mat, 0.8 * alpine) * smoothstep(0.30, 0.52, steep) * (1.0 - smoothstep(0.72, 0.95, steep)) * 1.1;
+    w[FOREST] = forest * 1.2;
+    float open = (1.0 - forest) * (1.0 - 0.8 * rock_mat);
+#ifdef NORDIC
+    float lush = smoothstep(0.04, 0.16, green) * (1.0 - smoothstep(120.0, 380.0, h_m + 160.0 * mottle));
+    w[GRASS] = open * lush * (0.55 + 0.5 * patch_n);
+    w[HEATH] = max(open, 0.5 * rock_mat) * (0.45 + 0.5 * broad_n);
+    w[DESERT] = open * 0.25 * patch_n;
+    w[SAND] = 0.0;
+#else
+    float lush = smoothstep(0.02, 0.13, green);
+    w[GRASS] = open * lush * (0.6 + 0.5 * patch_n);
+    w[HEATH] = open * (0.2 + 0.6 * broad_n) * (0.4 + 0.6 * smoothstep(1250.0, 1700.0, h_m));
+    w[DESERT] = open * 0.62;
+    // Pale washes and flats.
+    w[SAND] = open * smoothstep(0.30, 0.42, photo_l) * (1.0 - smoothstep(0.05, 0.16, steep)) * 0.9;
 #endif
-    albedo *= mix(vec3(1.0), vec3(0.86, 0.83, 0.80), smoothstep(0.25, 0.65, slope) * (1.0 - snow));
+#ifdef SEA
+    // Beaches in the bays, bare rock on the points.
+    float beach = smoothstep(-34.0, -10.0, off_m) * (1.0 - smoothstep(0.06, 0.20, steep));
+    float bay = smoothstep(0.45, 0.62, soft_noise(v_world_xz * (1.0 / 260.0)));
+    w[SAND] = beach * bay * 1.6;
+    w[ROCK] = max(w[ROCK], smoothstep(-22.0, -5.0, off_m) * 1.3);
+#endif
+
+    vec3 at_m = vec3(v_world_xz.x, h_m, v_world_xz.y);
+    vec3 tone;
+    Patch ground = ground_patch(w, vec3(1.0), at_m, n_cut, steep, dx, dy, dist, tone);
+
+    // From afar the photograph gives the colour, close up the materials; a
+    // wide average of the photograph keeps the two together.
+#ifdef DUAL_MAPS
+    vec3 broad = in_core ? textureLod(u_core_macro, core_uv, 4.0).rgb : textureLod(u_macro, v_uv, 4.0).rgb;
+#else
+    vec3 broad = textureLod(u_macro, v_uv, 4.0).rgb;
+#endif
+    float broad_l = max(dot(broad, LUM), 1.0e-3);
+    float tone_l = dot(tone, LUM);
+#ifdef SEA
+    // Near the shore that average is half sea.
+    broad_l = mix(broad_l, tone_l, smoothstep(-450.0, -200.0, off_m));
+    broad = mix(broad, tone, smoothstep(-450.0, -200.0, off_m));
+#endif
+    vec3 near_tint = mix(tone * pow(broad_l / tone_l, 0.45), broad, 0.25);
+    float far = smoothstep(250.0, 3200.0, dist);
+    vec3 albedo = mix(near_tint, mac.rgb, 0.18 + 0.72 * far) * ground.colour;
+    // Rock faces keep their grey under the blur of the photograph.
+    albedo = mix(albedo, tone * ground.colour * mix(1.0, photo_l / tone_l, 0.4), 0.55 * cliff * (1.0 - 0.6 * far) * dry);
+    albedo *= 0.80 + 0.40 * mottle;
 
 #ifdef SEA
     // Texels of water that the shoreline leaves on land, and rock kept wet
     // and dark by the waves.
     float wet_texel = 1.0 - smoothstep(0.02, 0.22, mac.a);
-    albedo = mix(albedo, vec3(0.082, 0.084, 0.074) * (1.0 + 0.6 * detail), wet_texel);
+    albedo = mix(albedo, tone * ground.colour * 0.85, wet_texel);
     albedo *= 1.0 - 0.45 * washed;
 #endif
+
+    float way = lay_way(v_world_xz, 0.5 * (length(world_gx) + length(world_gy)), dist, mottle, albedo);
 
     // Airfield pavement and markings near the ground.
     vec2 rwy_rel = v_world_xz - u_rwy_center;
     vec2 rwy_lp = vec2(dot(rwy_rel, vec2(-u_rwy_dir.y, u_rwy_dir.x)), dot(rwy_rel, u_rwy_dir));
     vec2 rwy_fw = max(fwidth(rwy_lp), vec2(1e-3));
     float paved = 0.0;
+    float grain = textureGrad(u_materials, vec3(v_world_xz * (1.0 / 23.0), float(SAND)), world_gx * (1.0 / 23.0), world_gy * (1.0 / 23.0)).g;
     if (u_rwy_size.y > 0.0 && dist < AIRFIELD_FAR_M
         && abs(rwy_lp.y) < 0.5 * u_rwy_size.x + 80.0
         && rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 && rwy_lp.x < BASE_FAR_M + 8.0) {
-        vec4 af = airfield_surface(rwy_lp, rwy_fw, dist, d.b);
+        vec4 af = airfield_surface(rwy_lp, rwy_fw, dist, grain);
         albedo = mix(albedo, af.rgb, af.a);
         paved = af.a;
     }
 
-    // Subtle micro-normal perturbation from detail gradient on nearby rocky slopes
-    // so sheer granite cliffs keep crisp grazing highlights at low altitude.
-    vec3 n_lit = normalize(n + vec3(detail * 0.14 * rock * fade, 0.0, -detail * 0.14 * rock * fade));
-
-#ifdef RICH
-    // Ground relief close by: a third, finer detail scale, and the slope of
-    // the detail layers as a bump, so soil, gravel and rock catch the sun.
-    float close = (1.0 - smoothstep(60.0, 1400.0, dist)) * (1.0 - water) * (1.0 - paved);
-    if (close > 0.0) {
-        const mat2 FINE_ROT = mat2(0.358, 0.934, -0.934, 0.358);
-        vec4 mats = vec4(rock, forest, sand, snow) / w_sum;
-        vec2 fuv = FINE_ROT * v_world_xz * (1.0 / 5.3);
-        vec2 fdx = near_dx * (23.0 / 5.3);
-        vec2 fdy = near_dy * (23.0 / 5.3);
-        float fe = 1.0 / 256.0;
-        float f0 = dot(textureGrad(u_detail, fuv, fdx, fdy), mats);
-        float fx = dot(textureGrad(u_detail, fuv + vec2(fe, 0.0), fdx, fdy), mats);
-        float fz = dot(textureGrad(u_detail, fuv + vec2(0.0, fe), fdx, fdy), mats);
-        float ne = 1.0 / 128.0;
-        float nx = dot(textureGrad(u_detail, near_uv + vec2(ne, 0.0), near_dx, near_dy), mats);
-        float nz = dot(textureGrad(u_detail, near_uv + vec2(0.0, ne), near_dx, near_dy), mats);
-        float n0 = dot(d_near, mats);
-        float fine_fade = 1.0 - smoothstep(40.0, 420.0, dist);
-        vec2 bump = (vec2(nx, nz) - n0) * NEAR_ROT * 1.5 + (vec2(fx, fz) - f0) * FINE_ROT * 1.3 * fine_fade;
-        n_lit = normalize(n_lit - vec3(bump.x, 0.0, bump.y) * close * (1.0 - 0.6 * snow));
-        albedo *= 1.0 + (f0 * 2.0 - 1.0) * 0.55 * fine_fade * close;
-        // Sparse desert scrub: dark olive clumps where the coarse layers peak.
-        float clump = smoothstep(0.60, 0.74, n0 * 0.6 + d_far.g * 0.4 + 0.10 * vary);
-        albedo = mix(albedo, vec3(0.105, 0.112, 0.060), clump * 0.55 * sand * close);
-    }
-    // Up close the 10 m colour texels blur into pastel patches; take the
-    // hue from a wide average there and keep only the brightness.
-#ifdef DUAL_MAPS
-    vec3 broad = in_core ? textureLod(u_core_macro, core_uv, 6.0).rgb : textureLod(u_macro, v_uv, 6.0).rgb;
-#else
-    vec3 broad = textureLod(u_macro, v_uv, 6.0).rgb;
-#endif
-    const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
-    vec3 even = broad * dot(albedo, LUM) / max(dot(broad, LUM), 1e-3);
-#ifdef SEA
-    // Near the shore that average is half sea, which would tint the land.
-    even = mix(even, albedo, smoothstep(-450.0, -200.0, off_m));
-#endif
-    albedo = mix(albedo, even, 0.75 * close * sand);
-    // The satellite colour is hazy itself; give it back some depth.
-    float rich_l = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-    albedo = max(mix(vec3(rich_l), albedo, 1.28), 0.0) * mix(0.80, 1.06, smoothstep(0.06, 0.42, rich_l));
-#endif
+    vec3 n_lit = normalize(n_cut - ground.bump * (1.0 - water) * (1.0 - paved) * (1.0 - way));
+    n_lit = normalize(mix(n_lit, n, paved));
+    // Stones and tufts shade the gaps between them.
+    ao *= mix(1.0, 0.62 + 0.55 * ground.height, (1.0 - far) * (1.0 - paved) * (1.0 - water) * (1.0 - way));
 
     // Forest canopies self-shade; alpine snow catches crisp bright key & cool sky fill.
     float key_occ = mix(1.0, 0.80, forest);

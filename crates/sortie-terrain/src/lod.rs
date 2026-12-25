@@ -41,7 +41,7 @@ pub const CHUNK_VERTS: u32 = CHUNK_CELLS + 1;
 const GRID_VERTS: u32 = CHUNK_VERTS * CHUNK_VERTS;
 /// Skirt lines: the four node edges plus the middle row and column, which
 /// border the quadrants.
-const SKIRT_LINES: u32 = 6;
+pub(crate) const SKIRT_LINES: u32 = 6;
 /// Vertices per node including skirts.
 pub const NODE_VERTS: u32 = GRID_VERTS + SKIRT_LINES * CHUNK_VERTS;
 /// Half a node side, in cells: one quadrant.
@@ -113,7 +113,7 @@ impl Default for ChunkGrid {
 }
 
 /// Grid position of point `t` along skirt line `line`.
-fn skirt_line_position(line: u32, t: u32) -> (u32, u32) {
+pub(crate) fn skirt_line_position(line: u32, t: u32) -> (u32, u32) {
     match line {
         LINE_NORTH => (t, 0),
         LINE_SOUTH => (t, CHUNK_CELLS),
@@ -913,6 +913,16 @@ impl LodRanges {
             range,
             morph_start,
         }
+    }
+
+    /// The same ranges with still finer chunks ([`crate::near`]) in front of
+    /// the finest level, which then starts to morph later, like the others.
+    pub fn with_finer(mut self, morph_start_ratio: f64) -> Self {
+        let k = self.finest as usize;
+        if self.range[k].is_finite() {
+            self.morph_start[k] = self.range[k] * (0.5 + 0.5 * morph_start_ratio);
+        }
+        self
     }
 
     /// Finest level drawn.
