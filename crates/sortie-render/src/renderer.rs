@@ -29,6 +29,7 @@ use crate::profiler::Profiler;
 use crate::scene::Scene;
 use crate::sea::GroundLook;
 use crate::sections::Section;
+use crate::ships::ShipPass;
 use crate::sky::{SKY_CUBE_SIZE, SeaBeyond, SkyPalette, SkyPass};
 use crate::terrain::{TerrainGpu, TerrainPass};
 use crate::title_card::TitleCard;
@@ -130,6 +131,9 @@ pub struct Renderer {
     /// Loading the people failed; it is not tried again.
     no_people: bool,
     people_level: Option<usize>,
+    ships: Option<ShipPass>,
+    /// Loading the ships failed; it is not tried again.
+    no_ships: bool,
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -193,6 +197,8 @@ impl Renderer {
             people: None,
             no_people: false,
             people_level: None,
+            ships: None,
+            no_ships: false,
             profiler,
         })
     }
@@ -384,6 +390,22 @@ impl Renderer {
             Err(e) => {
                 tracing::warn!("no people on the base: {e}");
                 self.no_people = true;
+            }
+        }
+    }
+
+    /// Loads the ships, if they are not there yet for this tier.
+    fn load_ships(&mut self) {
+        let there = self.ships.as_ref().is_some_and(|p| p.tier() == self.tier);
+        if there || self.no_ships {
+            return;
+        }
+        let data = sortie_core::paths::find_data_dir();
+        match data.map(|d| ShipPass::load(&self.gl, &d, self.tier)) {
+            Some(Ok(pass)) => self.ships = Some(pass),
+            other => {
+                tracing::warn!("no ships are drawn: {:?}", other.map(|r| r.err()));
+                self.no_ships = true;
             }
         }
     }
@@ -761,9 +783,13 @@ impl Renderer {
         self.light_the_ground(&mut scene);
         let lamps = self.lamps(&scene);
         scene.palette.light.near = lamps.on_ground();
+        crate::ships::add_smoke(&mut scene);
         let scene = &scene;
         if !scene.people.is_empty() {
             self.load_people();
+        }
+        if !scene.ships.ships.is_empty() {
+            self.load_ships();
         }
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
@@ -824,6 +850,13 @@ impl Renderer {
                 self.profiler.sections.enter(Section::Scenery);
                 scenery.draw(&self.gl, on_ground, view_proj)?;
             }
+        }
+
+        let sea = self.terrain_gpu.as_ref().and_then(TerrainGpu::sea);
+        if let (true, Some(ships), Some(sea)) = (scene.show_terrain, &mut self.ships, sea) {
+            self.profiler.sections.enter(Section::Ships);
+            ships.draw(&self.gl, on_ground, view_proj, sea)?;
+            ships.lamps(scene, &mut self.jet_lights.others);
         }
 
         if let Some(instance) = &scene.test_mesh {
@@ -953,7 +986,7 @@ impl Renderer {
         let haze = scene.palette.haze_density_per_m
             * (-scene.view.camera_altitude_m.max(0.0) / scene.palette.haze_scale_height_m).exp();
         let air = |rel: Vec3| (-haze * rel.length()).exp();
-        if !scene.aircraft.is_empty() {
+        if !scene.aircraft.is_empty() || !self.jet_lights.others.is_empty() {
             self.jet_lights.draw(
                 &self.gl,
                 &self.fleet,

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
+use sortie_core::ships::{Harm, Sinking};
 use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
 use sortie_net::packet::{Header, MAX_DATAGRAM, PADDED, Packet, Refusal};
@@ -152,6 +153,22 @@ fn packets_and_messages_come_back_unchanged() {
         ServerMessage::Round {
             running: false,
             winner: Some(16),
+        },
+        ServerMessage::Ship {
+            ship: 2,
+            harm: Harm::default(),
+        },
+        ServerMessage::Ship {
+            ship: 5,
+            harm: Harm {
+                health: 0.0,
+                fire_m: Some([-4.5, 10.625, -61.0]),
+                fire_s: 1_200.25,
+                sinking: Some(Sinking {
+                    at_s: 1_234.567,
+                    to_port: true,
+                }),
+            },
         },
     ];
     for m in messages {
@@ -316,6 +333,7 @@ fn a_game_survives_damaged_packets() {
         pavements: Vec::new(),
         cover: None,
         clouds: Default::default(),
+        ships: Vec::new(),
     };
     let end = |i| net.endpoint(at(i), LinkProfile::LAN);
     let mut server = Server::new(config, spec.clone(), Box::new(|_, _| 0.0), end(1));

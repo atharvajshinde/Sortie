@@ -1710,3 +1710,34 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-846: A person in the shade of a building or a jet casts no shadow of the sun.** Buildings and parked jets are tested on the
   processor, the nearest flying or rolling jet by its own mask, on High.
 - **D-847: By day nothing changes but people's shadows.** The list of lamps is empty below 2% of the night's light, and the shaders skip it.
+
+## Ships off Nordland (2026-12-25)
+
+- **D-830: Where a ship is follows from the clock alone.** A course is a list of corners, rounded to the turning circle of the ship. Place,
+  heading and roll come from the mission time (online the server's), so films and all players see the same. The only state is the harm:
+  strength left, where and since when it burns, since when and to which side it sinks (`sortie-core/src/ships.rs`).
+- **D-831: Each map may have a `ships.ron`; a mission with its own `ships` replaces it.** Nordland has two cargo ships, three fishing boats and a
+  warship on closed courses. A test follows every course and wants open water all round, four half lengths wide.
+- **D-832: Three designs of our own, made by `tools/blender/ships.py`,** with no real ship's name, number or flag. Four levels of detail with
+  colours per vertex and no textures. Potato never takes the finest. All sizes, speeds, motions and strengths are estimated.
+- **D-833: The solid parts of a ship are at most eight boxes.** The same boxes stop jets, shells and bombs, and cast the shadow and the mirror image
+  on the water. The hull boxes do not shade the ship itself, because a real hull has no such corners. A jet that touches a box is lost.
+- **D-834: The hull is cut at the drawn sea in its fragment shader** and drawn a few depth steps nearer than the water, so the waterline does
+  not flicker from afar. The wake is one strip per ship, all in one draw: churned lane, bow wave, and feathers inside Kelvin's
+  19.5 degrees. Within nine ship lengths low puffs of spray stand at the bow.
+- **D-835: Smoke, flames, foam and spray are worked out from the clock,** without a memory, so a film may jump and a player who joins late sees them.
+- **D-836: Lamps and windows come on when the sun is below 7 degrees.** The side, stern and masthead lights shine in the arcs of the rules of the
+  road at sea. They are drawn by the pass for the lamps of jets.
+- **D-837: A Mk 82 on the deck takes 55% of the warship's strength,** so two sink it; so do 450 rounds of 20 mm, and any mixture. It burns after the
+  first, leans and settles by the stern after the last, and is gone after 200 s. It does not shoot. All of this is estimated.
+- **D-838: Online the server tells the harm of a ship when it changes, and all of it to those who join** (`ServerMessage::Ship`, protocol 12). Ships are
+  whole again each round. The format of saved films goes to 4, because flights over Nordland now play out differently.
+- **D-839: Mission 22, "Before the fjord":** sink the warship within 13 minutes, before it reaches the skerries. Two rookies guard it. Sinking a
+  fishing boat or the cargo ship loses it. In its test the computer wins 4 of 4, after about 460 s and 5.2 km short of the fjord.
+
+## Weapons that explain themselves (2026-12-25)
+
+- **D-872: A trigger that does nothing says why,** and an AIM-9 waits for a lock (Settings, Interface, can turn that off). With no weapon chosen
+  the trigger picks one. Missions that begin in the air start with a fitting weapon and, if the radar sees one, a locked enemy.
+- **D-873: The HUD shows more than the real one:** other radar contacts, cues, hits and an arrow to a target out of view, and its gun sight
+  leads the target. "Minimal real" and "Real LCOS" bring back the F-16's own.

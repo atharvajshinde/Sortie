@@ -53,6 +53,32 @@ pub const TERRAIN_SEA_FRAG: &str = concat!(
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
+/// A ship.
+pub const SHIP_VERT: &str = include_str!("../../../data/shaders/ship.vert");
+/// Its paint, glass and soot.
+pub const SHIP_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/ship_solids.frag"),
+    include_str!("../../../data/shaders/ship.frag"),
+);
+/// Strips of water behind ships.
+pub const SHIP_WAKE_VERT: &str = include_str!("../../../data/shaders/ship_wake.vert");
+/// Foam and waves on them.
+pub const SHIP_WAKE_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/ship_wake.frag"),
+);
+/// The water round a near ship.
+pub const SHIP_WATER_VERT: &str = include_str!("../../../data/shaders/ship_water.vert");
+/// The ship's mirror image and shadow on it.
+pub const SHIP_WATER_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/ship_solids.frag"),
+    include_str!("../../../data/shaders/ship_water.frag"),
+);
 /// Screen-space overlay quads.
 pub const OVERLAY_VERT: &str = include_str!("../../../data/shaders/overlay.vert");
 /// Overlay coverage x colour.

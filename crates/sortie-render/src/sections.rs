@@ -50,6 +50,8 @@ sections! {
     SceneryPrepare "scenery-build",
     /// Trees, buildings and clutter.
     Scenery "scenery",
+    /// Ships, their wakes and their shadows on the sea.
+    Ships "ships",
     /// Outsides of the jets.
     Jets "jets",
     /// People on the ground.

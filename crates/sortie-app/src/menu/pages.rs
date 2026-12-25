@@ -2,6 +2,7 @@
 
 use glam::{DQuat, DVec3};
 use sortie_audio::{MusicSettings, PlayState, RepeatMode};
+use sortie_core::ships::ShipKind;
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_net::fleet::JET_NAMES;
 use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side};
@@ -1036,6 +1037,9 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
     let on_ground = desc.ground_targets.len();
     if on_ground > 0 {
         rows.push(fact("On the ground", format!("{on_ground} targets")));
+    }
+    if desc.ships.iter().any(|s| s.kind == ShipKind::Warship) {
+        rows.push(fact("At sea", "A warship".to_owned()));
     }
     rows.push(heading("Your jet"));
     let loadout = desc.loadout.as_deref().unwrap_or(&d.settings.loadout);

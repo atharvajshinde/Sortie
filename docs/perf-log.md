@@ -1204,3 +1204,22 @@ crew beside a jet, a row of jets on the apron, a jet in reheat on the runway.
   shadows of people.
 - A pair on High and one of the burner were thrown out, because another picture was drawn at the same time.
 - The limit of 0.3 ms on High for reheat and landing light can only be checked on a graphics card. That has not been done yet.
+
+## Ships off Nordland (2026-12-25)
+
+`--bench`, 1280x720, 25 frames, llvmpipe on a cloud computer with 4 cores, free camera. "Without" is the same build with an empty `ships.ron`.
+Only draws and triangles say something about real graphics chips; the times are those of a processor.
+
+| View | Tier | Draws without, with | Triangles without, with | Frame cost without, with (ms) |
+|---|---|---|---|---|
+| Warship at 200 m | Potato | 37, 41 | 68,217, 69,672 | 41.0, 41.4 |
+| Warship at 3 km | Potato | 43, 46 | 79,089, 79,937 | 49.9, 53.9 |
+| Warship from 3,000 m above | Potato | 20, 22 | 33,039, 33,687 | 51.2, 53.9 |
+| Fishing boat and coast | Potato | 47, 48 | 96,091, 96,267 | 51.3, 53.3 |
+| Warship at 200 m | High | 65, 69 | 125,739, 127,194 | 134.5, 134.5 |
+| Warship at 3 km | High | 73, 76 | 144,299, 145,349 | 165.8, 167.1 |
+| Warship from 3,000 m above | High | 27, 29 | 37,419, 38,269 | 101.2, 100.5 |
+| Fishing boat and coast | High | 110, 111 | 236,669, 236,845 | 215.8, 206.6 |
+
+- From the cockpit in a dive at the warship, Potato draws 73 calls and 118,624 triangles (limits 150 and 150,000).
+- Ships use no textures of their own: Potato stays at 84.8 MB here, and at 94.2 MB in mission 22 (limit 128 MB).

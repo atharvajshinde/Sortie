@@ -10,6 +10,7 @@ use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_assets::liveries::{DISPLAY, STANDARD};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::night::NightSky;
+use sortie_core::ships::ShipKind;
 use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_net::fleet::{Fleet, ONLINE_JETS};
@@ -538,6 +539,7 @@ impl Game {
                 self.camera,
             ),
         };
+        session.set_traffic(sortie_net::host::traffic(&self.maps[map].dir));
         session.cockpit = Cockpit::new(Arc::clone(&self.fittings), &session.places());
         session.models = renderer.aircraft_ids().map(str::to_owned).collect();
         session.squad = squad;
@@ -963,6 +965,15 @@ impl Game {
             && let Some(f) = &mut self.flight
         {
             f.session.setup_bomb_demo();
+        }
+    }
+
+    /// Dive at a ship, for screenshots.
+    pub fn setup_ship_demo(&mut self, kind: ShipKind) {
+        if self.can_fight()
+            && let Some(f) = &mut self.flight
+        {
+            f.session.setup_ship_demo(kind);
         }
     }
 

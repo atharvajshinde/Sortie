@@ -47,6 +47,7 @@ pub mod moisture;
 pub mod propulsion;
 pub mod radar_missile;
 pub mod remote;
+mod sea_targets;
 pub mod sensors;
 pub mod solids;
 pub mod stores;

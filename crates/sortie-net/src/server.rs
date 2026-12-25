@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
+use sortie_core::ships::{Harm, Ship};
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
@@ -55,7 +56,12 @@ pub struct ServerConfig {
     pub cover: Option<Arc<dyn GroundCover>>,
     /// What hides jets from the AI pilots and from heat seekers.
     pub clouds: Clouds,
+    /// The ships of the map.
+    pub ships: Vec<Ship>,
 }
+
+/// Loss of strength of a ship that is worth telling, unless it burns or sinks.
+const SHIP_NEWS: f64 = 0.04;
 
 /// Ticks a command may arrive early.
 const MAX_LEAD_TICKS: u32 = 120;
@@ -199,6 +205,8 @@ pub struct Server<T> {
     round_over_s: Option<f64>,
     hello: Bucket,
     stats: ServerStats,
+    /// The ships as the players know them.
+    ships_told: Vec<Harm>,
 }
 
 impl<T> std::fmt::Debug for Server<T> {
@@ -225,6 +233,8 @@ impl<T: Transport> Server<T> {
         world.set_airfields(std::mem::take(&mut config.pavements));
         world.set_cover(config.cover.take());
         world.clouds = std::mem::take(&mut config.clouds);
+        world.ships = std::mem::take(&mut config.ships);
+        let ships_told = world.ships.iter().map(|s| s.harm).collect();
         let mut server = Self {
             world,
             fleet,
@@ -244,6 +254,7 @@ impl<T: Transport> Server<T> {
             round_over_s: None,
             hello: Bucket::new(HELLO_PER_S, HELLO_PER_S),
             stats: ServerStats::default(),
+            ships_told,
             config,
         };
         for i in 0..server.config.bots {
@@ -687,6 +698,7 @@ impl<T: Transport> Server<T> {
                         p.livery = livery;
                     }
                     self.roster_changed = true;
+                    self.tell_of_ships(player);
                 }
             }
             ClientMessage::Respawn => {
@@ -724,6 +736,36 @@ impl<T: Transport> Server<T> {
     fn tell(&mut self, player: u8, m: &ServerMessage) {
         if let Some(c) = self.clients.get_mut(&player).filter(|c| c.ready) {
             c.channel.send(m.encode());
+        }
+    }
+
+    /// What a new player has to know about the ships.
+    fn tell_of_ships(&mut self, player: u8) {
+        let hurt = (0..=u8::MAX).zip(&self.ships_told);
+        let hurt = hurt.filter(|(_, h)| **h != Harm::default());
+        let news: Vec<_> = hurt
+            .map(|(ship, h)| ServerMessage::Ship { ship, harm: *h })
+            .collect();
+        for m in &news {
+            self.tell(player, m);
+        }
+    }
+
+    /// Tells everybody about ships that were hit, or that are whole again.
+    fn tell_ship_news(&mut self) {
+        let mut news = Vec::new();
+        let ships = (0..=u8::MAX).zip(&self.world.ships);
+        for ((ship, s), told) in ships.zip(&mut self.ships_told) {
+            let same = s.harm.sinking == told.sinking
+                && s.harm.fire_m == told.fire_m
+                && (s.harm.health - told.health).abs() < SHIP_NEWS;
+            if !same {
+                *told = s.harm;
+                news.push(ServerMessage::Ship { ship, harm: s.harm });
+            }
+        }
+        for m in &news {
+            self.tell_all(m);
         }
     }
 
@@ -1079,6 +1121,9 @@ impl<T: Transport> Server<T> {
             self.world.bombs.clear();
             self.world.flares.clear();
             self.world.chaff.clear();
+            for s in &mut self.world.ships {
+                s.harm = Harm::default();
+            }
             self.alive.clear();
             self.blame.clear();
             for p in self.pilots.values_mut() {
@@ -1122,6 +1167,7 @@ impl<T: Transport> Server<T> {
     // --- sending ---
 
     fn send_all(&mut self) {
+        self.tell_ship_news();
         let hits: Vec<(u8, ServerMessage)> = self
             .clients
             .iter_mut()

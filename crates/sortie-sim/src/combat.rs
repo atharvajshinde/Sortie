@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use sortie_core::rng::SplitMix64;
+use sortie_core::ships::Ship;
 
 use crate::ai::{AiPilot, AiSituation, keep_clear};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
@@ -21,6 +22,7 @@ use crate::damage::{
 };
 use crate::echo::{Chaff, Echo, drop_chaff, step_chaff};
 use crate::fbw::FbwMode;
+use crate::frames;
 use crate::gear::Pavement;
 use crate::ground::GroundTarget;
 use crate::gun::{
@@ -33,11 +35,12 @@ use crate::missile::{
 };
 use crate::radar_missile::{SEEKER_RANGE_M, launch_zone};
 use crate::remote::{PoseHistory, Remote};
+use crate::sea_targets::{Decks, nearest_m, strike_with_bomb, strike_with_rounds};
 use crate::sensors::{
     DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
     solve_gun_lead,
 };
-use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly};
+use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
 use crate::wind::Wind;
 
@@ -284,12 +287,15 @@ pub struct BombResult {
     pub impact: BombImpact,
     /// Distance to the nearest target that was still whole, metres.
     pub miss_m: Option<f64>,
-    /// Ground targets it destroyed.
+    /// Ground targets it destroyed and ships it sank.
     pub destroyed: u32,
 }
 
 /// A target farther from the impact than this was not aimed at, metres.
 const BOMB_SCORE_RANGE_M: f64 = 1_000.0;
+
+/// Size of the explosion in which a large ship is lost, metres (artistic).
+pub const SHIP_BLAST_M: f64 = 30.0;
 
 /// Timed explosion record kept for 3D fireball/smoke rendering.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -364,6 +370,8 @@ pub struct CombatWorld {
     pub bombs: Vec<Bomb>,
     /// Targets on the ground.
     pub ground_targets: Vec<GroundTarget>,
+    /// Ships. They sail by the clock of the wind.
+    pub ships: Vec<Ship>,
     /// Every aircraft in the scenario (player is id `PLAYER_ID`).
     pub aircraft: Vec<CombatAircraft>,
     /// Wrecks whose pilots fly again: they burn on, and take part in nothing.
@@ -455,6 +463,7 @@ impl CombatWorld {
             bomb_spec: BombSpec::mk82(),
             bombs: Vec::new(),
             ground_targets: Vec::new(),
+            ships: Vec::new(),
             aircraft: vec![player.built()],
             wrecks: Vec::new(),
             projectiles: Vec::with_capacity(256),
@@ -845,6 +854,7 @@ impl CombatWorld {
         };
         step_aircraft(spec, state, &inputs, blowing, ground_height_m, dt_s);
         let hit = self.solids.stop(spec, state, from, ground_height_m);
+        let hit = ram(&self.ships, spec, state, from, time_s).or(hit);
         let slow = state.vel_ned_mps.length() < 0.4 && state.omega_body_rad_s.length() < 0.15;
         // It is slow too while it stands on its nose, before it falls over.
         let held = || state.gear.weight_on_wheels || lies_firmly(spec, state, ground_height_m);
@@ -942,7 +952,8 @@ impl CombatWorld {
         let spec = &self.player().airframe.spec;
         let from = state.pos_ned_m;
         step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
-        self.solids.stop(spec, state, from, ground_height_m)
+        let hit = self.solids.stop(spec, state, from, ground_height_m);
+        ram(&self.ships, spec, state, from, time_s).or(hit)
     }
 
     /// What flying does to a damaged or overstressed aircraft in one tick. It
@@ -1038,6 +1049,8 @@ impl CombatWorld {
                 let from = ac.prev_pose.pos_ned_m;
                 let hit =
                     (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
+                let rammed = ram(&self.ships, &ac.airframe.spec, &mut ac.state, from, time_s);
+                let hit = rammed.or(hit);
                 events.impacts.extend(hit.map(|h| (ac_id, h)));
                 let seeker = evaluate_seeker(
                     &self.aim9_spec,
@@ -1205,6 +1218,8 @@ impl CombatWorld {
                     let from = ac.prev_pose.pos_ned_m;
                     let hit =
                         (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);
+                    let rammed = ram(&self.ships, &ac.airframe.spec, &mut ac.state, from, time_s);
+                    let hit = rammed.or(hit);
                     events.impacts.extend(hit.map(|h| (ac_id, h)));
                     let ac = &self.aircraft[idx];
                     let left = f64::from(ac.aim120_count % 2) * 2.0 - 1.0;
@@ -1250,7 +1265,8 @@ impl CombatWorld {
                 ground_height_m,
                 dt_s,
             );
-            if let Some(hit) = self.solids.stop(spec, &mut w.state, from, ground_height_m) {
+            let hit = self.solids.stop(spec, &mut w.state, from, ground_height_m);
+            if let Some(hit) = ram(&self.ships, spec, &mut w.state, from, time_s).or(hit) {
                 hit.harm(&mut w.damage);
             }
             if let Some(exp) = step_damage(&mut w.state, &mut w.damage, dt_s) {
@@ -1395,7 +1411,18 @@ impl CombatWorld {
                 ac.history.push(pose);
             }
         }
-        let gun_hits = self.step_shells(&air, ground_height_m, &mut events.ground_impacts, dt_s);
+        // To shells and bombs a deck is ground.
+        let ships = std::mem::take(&mut self.ships);
+        let decks = Decks::at(&ships, time_s);
+        let or_deck_m = |x: f64, z: f64| decks.over(x, z, ground_height_m(x, z));
+        let gun_hits = self.step_shells(&air, &or_deck_m, &mut events.ground_impacts, dt_s);
+        let landed = if self.follower {
+            Vec::new()
+        } else {
+            step_bombs(&self.bomb_spec, &mut self.bombs, &air, &or_deck_m, dt_s)
+        };
+        self.ships = ships;
+        self.strike_ships(&mut events, time_s);
         if self.follower {
             events.gun_hits = gun_hits;
             let me = self.player();
@@ -1412,7 +1439,7 @@ impl CombatWorld {
             }
         }
         self.strike_ground_targets(&mut events);
-        self.step_bombs(&air, ground_height_m, &mut events, dt_s);
+        self.land_bombs(landed, time_s, &mut events);
         for hit in &gun_hits {
             if hit.shooter_id == PLAYER_ID {
                 self.player_hits += 1;
@@ -1690,23 +1717,37 @@ impl CombatWorld {
         self.record(exp, ExplosionKind::Vehicle, events);
     }
 
-    /// Lets the bombs fall, and applies the blast of those that land.
-    fn step_bombs<F, W>(
-        &mut self,
-        air: &W,
-        ground_height_m: &F,
-        events: &mut CombatTickEvents,
-        dt_s: f64,
-    ) where
-        W: Fn(DVec3) -> DVec3,
-        F: Fn(f64, f64) -> f64,
-    {
-        let landed = step_bombs(&self.bomb_spec, &mut self.bombs, air, ground_height_m, dt_s);
+    /// Lets the rounds of this tick that ended on a ship hurt it.
+    fn strike_ships(&mut self, events: &mut CombatTickEvents, time_s: f64) {
+        let hits = &mut self.player_hits;
+        let count = |shooter| *hits += u32::from(shooter == PLAYER_ID);
+        let decides = !self.follower;
+        for i in strike_with_rounds(&mut self.ships, events, time_s, decides, count) {
+            self.explode_ship(i, time_s, events);
+        }
+    }
+
+    /// The blow that sinks a ship.
+    fn explode_ship(&mut self, i: usize, time_s: f64, events: &mut CombatTickEvents) {
+        if let Some(s) = self.ships.get(i) {
+            let on_ship = DVec3::from(s.harm.fire_m.unwrap_or_default().map(f64::from));
+            let exp = ExplosionEvent {
+                pos_ned_m: frames::render_to_ned_pos(s.pose(time_s).world(on_ship)),
+                radius_m: SHIP_BLAST_M.min(1.5 * s.kind.half_length_m()),
+                is_aircraft_kill: false,
+            };
+            self.record(exp, ExplosionKind::Vehicle, events);
+        }
+    }
+
+    /// Applies the blast of the bombs that landed.
+    fn land_bombs(&mut self, landed: Vec<BombImpact>, time_s: f64, events: &mut CombatTickEvents) {
         for impact in landed {
             let to = |t: &GroundTarget| (t.pos_ned_m - impact.pos_ned_m).length();
             let whole = self.ground_targets.iter().filter(|t| !t.destroyed());
             let miss_m = whole
                 .map(to)
+                .chain(nearest_m(&self.ships, impact.pos_ned_m, time_s))
                 .min_by(f64::total_cmp)
                 .filter(|d| *d < BOMB_SCORE_RANGE_M);
             let mut destroyed = 0;
@@ -1725,9 +1766,13 @@ impl CombatWorld {
                         wrecked.push(t.pos_ned_m);
                     }
                 }
-                destroyed = wrecked.len() as u32;
+                let sunk = strike_with_bomb(&mut self.ships, &impact, time_s);
+                destroyed = (wrecked.len() + sunk.len()) as u32;
                 for at in wrecked {
                     self.explode_vehicle(at, events);
+                }
+                for i in sunk {
+                    self.explode_ship(i, time_s, events);
                 }
                 for i in 0..self.aircraft.len() {
                     let ac = &mut self.aircraft[i];
@@ -1996,13 +2041,59 @@ mod tests {
     }
 
     #[test]
+    fn two_bombs_on_the_deck_sink_a_warship() {
+        use sortie_core::ships::{ShipKind, ShipPlan};
+        let spec = load_f16c();
+        let start = flying(&spec, DVec3::new(-4_000.0, 0.0, -2_000.0), 0.0, 200.0);
+        let mut world = CombatWorld::new(spec, start, 1);
+        let plan = ShipPlan {
+            kind: ShipKind::Warship,
+            route: vec![(0.0, 0.0), (0.0, -9_000.0)],
+            closed: false,
+            speed_mps: 12.0,
+            start_m: 0.0,
+        };
+        world.ships = Ship::fleet(&[plan]);
+        let mut sunk = 0;
+        for k in 0..2_400 {
+            if k % 600 == 0 && k < 1_200 {
+                // Falls for a second onto the middle of the ship.
+                let there = world.ships[0].pose(world.sim_time_s + 1.0).pos_m;
+                let at = frames::render_to_ned_pos(there) - DVec3::Z * 115.0;
+                let down = DVec3::new(12.0, 0.0, 100.0);
+                let mut bomb = Bomb::release(
+                    &world.bomb_spec,
+                    PLAYER_ID,
+                    DVec3::ZERO,
+                    at,
+                    down,
+                    DQuat::IDENTITY,
+                );
+                bomb.age_s = 5.0;
+                world.bombs.push(bomb);
+            }
+            let idle = ControlInputs::default();
+            let cmds = PlayerCombatCommands::default();
+            let ev = world.step_tick(&idle, &cmds, &|_, _| 0.0, SIM_DT_S);
+            for r in &ev.bomb_results {
+                assert!(r.miss_m.is_some_and(|m| m < 0.5), "{:?}", r.miss_m);
+                // On the superstructure, not in the water.
+                assert!(r.impact.pos_ned_m.z < -5.0, "{}", r.impact.pos_ned_m);
+                sunk += r.destroyed;
+            }
+        }
+        assert_eq!(sunk, 1);
+        assert!(world.ships[0].is_sinking());
+    }
+
+    #[test]
     fn strafing_wrecks_a_truck() {
         use crate::ground::GroundTargetKind;
         let spec = load_f16c();
         let ground = |_: f64, _: f64| 0.0;
         let mut st = flying(&spec, DVec3::new(0.0, 0.0, -300.0), 0.0, 200.0);
         // Pointing down at a truck 900 m ahead.
-        st.att = crate::frames::quat_from_euler_ned(0.0, -(298.0f64 / 900.0).atan(), 0.0);
+        st.att = frames::quat_from_euler_ned(0.0, -(298.0f64 / 900.0).atan(), 0.0);
         st.vel_ned_mps = st.att * DVec3::X * 200.0;
         let mut world = CombatWorld::new(spec, st, 8);
         let at = DVec3::new(900.0, 0.0, 0.0);
@@ -2025,7 +2116,7 @@ mod tests {
             if let Some((aim, _)) = solve_gun_lead(&world.gun_spec, &pose, &still, DVec3::ZERO) {
                 let to = aim - pose.pos_ned_m;
                 world.player_mut().state.att =
-                    crate::frames::quat_from_euler_ned(0.0, (-to.z / to.x).atan(), 0.0);
+                    frames::quat_from_euler_ned(0.0, (-to.z / to.x).atan(), 0.0);
             }
             let ev = world.step_tick(&ControlInputs::default(), &cmds, &ground, SIM_DT_S);
             dust += ev.ground_impacts.len();
@@ -2055,8 +2146,7 @@ mod tests {
             };
             if pull > 0.0 {
                 let p = &mut world.player_mut().state;
-                p.att =
-                    crate::frames::quat_from_euler_ned(0.0, 0.0, (1.0 + 8.0 * pull).recip().acos());
+                p.att = frames::quat_from_euler_ned(0.0, 0.0, (1.0 + 8.0 * pull).recip().acos());
             }
             for _ in 0..(25 * 120) {
                 let ev =

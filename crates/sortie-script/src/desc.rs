@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sortie_core::eclipse::MoonShadow;
+use sortie_core::ships::ShipPlan;
 use sortie_core::sky_state::Weather;
 use sortie_sim::ai::Skill;
 use sortie_sim::ground::GroundTargetKind;
@@ -116,6 +117,9 @@ pub struct WaypointDef {
     pub altitude_m: f64,
     /// Render-world south Z in metres.
     pub render_z_m: f64,
+    /// Place in the mission's `ships` of one that it moves with.
+    #[serde(default)]
+    pub ship: Option<usize>,
 }
 
 fn default_sky() -> String {
@@ -168,6 +172,9 @@ pub struct MissionDesc {
     /// Targets on the ground.
     #[serde(default)]
     pub ground_targets: Vec<GroundSpawn>,
+    /// Ships. With any here the map's own traffic stays away.
+    #[serde(default)]
+    pub ships: Vec<ShipPlan>,
     /// Mission waypoints accessible to Lua and the HUD steerpoint.
     pub waypoints: Vec<WaypointDef>,
 }

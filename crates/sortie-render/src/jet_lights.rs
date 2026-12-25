@@ -146,6 +146,19 @@ pub struct JetLightPass {
     vbo: Buffer,
     vao: VertexArray,
     verts: Vec<u8>,
+    /// Lamps of other things, for one frame.
+    pub(crate) others: Vec<OtherLamp>,
+}
+
+/// A lamp that is not on a jet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OtherLamp {
+    /// Camera-relative place, metres.
+    pub at: Vec3,
+    pub rgb: [f32; 3],
+    /// Brightness 0..1.
+    pub level: f32,
+    pub radius_m: f32,
 }
 
 impl JetLightPass {
@@ -181,6 +194,7 @@ impl JetLightPass {
             vbo,
             vao,
             verts: Vec::new(),
+            others: Vec::new(),
         })
     }
 
@@ -235,6 +249,18 @@ impl JetLightPass {
                     alpha,
                 );
             }
+        }
+        for lamp in self.others.drain(..) {
+            let dist = lamp.at.length().max(0.1);
+            let radius = lamp.radius_m.max(MIN_ANGLE_RAD * dist);
+            push_glow(
+                &mut self.verts,
+                lamp.at * (1.0 - (0.4 / dist).min(0.5)),
+                right * radius,
+                up * radius,
+                lamp.rgb,
+                lamp.level * transmittance(lamp.at),
+            );
         }
         if self.verts.is_empty() {
             return Ok(());

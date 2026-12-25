@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
+use sortie_core::ships::{Ship, ShipKind, ShipPlan};
 use sortie_core::sky_state::Weather;
 use sortie_net::browse::Browser;
 use sortie_net::client::{Client, News, Phase};
@@ -57,6 +58,7 @@ fn config(mode: Mode, bots: u8) -> ServerConfig {
         pavements: Vec::new(),
         cover: None,
         clouds: Default::default(),
+        ships: Vec::new(),
     }
 }
 
@@ -914,5 +916,46 @@ fn a_client_and_the_server_agree_on_a_landing_without_wheels() {
         let gap = mine.state.pos_ned_m.distance(server.state.pos_ned_m);
         assert!(gap < 0.5, "{gap:.2} m apart");
         assert!(server.state.vel_ned_mps.length() < 0.5, "still slides");
+    }
+}
+
+#[test]
+fn everybody_sees_the_same_ships_and_those_who_join_later_see_what_was_sunk() {
+    let plan = |kind, x: f64| ShipPlan {
+        kind,
+        route: vec![(x, 0.0), (x, 9_000.0), (x + 9_000.0, 9_000.0)],
+        closed: true,
+        speed_mps: 9.0,
+        start_m: 400.0,
+    };
+    let plans = [
+        plan(ShipKind::Cargo, 0.0),
+        plan(ShipKind::Warship, 30_000.0),
+    ];
+    let mut c = config(Mode::FreeForAll, 0);
+    c.ships = Ship::fleet(&plans);
+    let mut game = Game::new(c, &[LinkProfile::LAN]);
+    game.seats[0].world.ships = Ship::fleet(&plans);
+    game.weave(8.0);
+    let time_s = game.server.world().sim_time_s;
+    let warship = &mut game.server.world_mut().ships[1];
+    let deck = warship.pose(time_s).pos_m + DVec3::Y * 9.0;
+    assert!(!warship.hit_by_bomb(deck, time_s));
+    assert!(warship.hit_by_bomb(deck, time_s));
+    game.weave(1.0);
+    game.join(LinkProfile::LAN, 77);
+    game.seats[1].world.ships = Ship::fleet(&plans);
+    game.weave(8.0);
+    let server = game.server.world();
+    for (i, seat) in game.seats.iter().enumerate() {
+        assert!(seat.world.ships[1].is_sinking(), "player {i}");
+        assert!(!seat.world.ships[0].is_sinking(), "player {i}");
+        let own_s = seat.world.sim_time_s + seat.world.wind_ahead_s;
+        for (a, b) in seat.world.ships.iter().zip(&server.ships) {
+            // At the same moment they are in the same place.
+            let gap_m = a.pose(own_s).pos_m.distance(b.pose(own_s).pos_m);
+            assert!(gap_m < 1e-6, "player {i}: {gap_m} m");
+        }
+        assert!((own_s - server.sim_time_s).abs() < 1.0, "player {i}");
     }
 }

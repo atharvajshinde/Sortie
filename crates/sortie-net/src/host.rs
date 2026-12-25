@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use sortie_core::ships::{Ship, ShipPlan, TRAFFIC_FILE, load_traffic};
 use sortie_core::sky_state::{Weather, Wind};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::SimError;
@@ -67,7 +68,12 @@ pub fn game_content(data: &Path, theatre: &str) -> Result<u64, HostError> {
     let mut files: Vec<PathBuf> = fleet::files(data).collect();
     files.extend([map.join("terrain.ron"), map.join("height.png")]);
     // Land use says where trees and water stop a jet.
-    let maybe = ["landuse.png", "outer_height.png", "outer_landuse.png"];
+    let maybe = [
+        "landuse.png",
+        "outer_height.png",
+        "outer_landuse.png",
+        TRAFFIC_FILE,
+    ];
     files.extend(
         maybe
             .map(|f| map.join(f))
@@ -131,6 +137,15 @@ pub fn clouds(terrain: &Terrain, weather: Weather, wind: Wind) -> Clouds {
     Clouds::over(corner, side, terrain.max_m(), weather, wind)
 }
 
+/// The ships that sail on the sea of the map in `dir`. A list that cannot be
+/// read leaves the sea empty.
+pub fn traffic(dir: &Path) -> Vec<ShipPlan> {
+    load_traffic(dir).unwrap_or_else(|e| {
+        tracing::error!("no ships: {e}");
+        Vec::new()
+    })
+}
+
 /// Loads the world and opens the port.
 pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError> {
     let content = game_content(data, &options.map.theatre)?;
@@ -154,6 +169,7 @@ pub fn open(data: &Path, options: &HostOptions) -> Result<Server<Udp>, HostError
         pavements: pavements(&terrain),
         cover: Some(cover(&terrain)),
         clouds: clouds(&terrain, weather, weather.wind()),
+        ships: Ship::fleet(&traffic(&data.join("terrain").join(&options.map.theatre))),
     };
     let ground = Box::new(move |x, z| terrain.height_at(x, z));
     Ok(Server::new(config, fleet, ground, socket))

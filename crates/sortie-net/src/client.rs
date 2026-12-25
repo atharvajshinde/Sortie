@@ -1,23 +1,24 @@
 //! The client: joins a server, flies its own aircraft ahead of it and shows
 //! everybody else from what arrives.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3};
 use sortie_core::rng::SplitMix64;
-use sortie_sim::SIM_DT_S;
+use sortie_core::ships::Harm;
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::{
-    ActiveExplosion, CombatTickEvents, CombatWorld, ExplosionKind, PLAYER_ID,
+    ActiveExplosion, CombatTickEvents, CombatWorld, ExplosionKind, PLAYER_ID, SHIP_BLAST_M,
 };
 use sortie_sim::combat::{CombatAircraft, PlayerCombatCommands};
 use sortie_sim::damage::{DamageState, ExplosionEvent};
 use sortie_sim::missile::{ActiveMissile, Flare};
 use sortie_sim::radar_missile::RadarGuide;
 use sortie_sim::remote::{Puppet, Remote};
+use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::{Channel, LinkStats};
 use crate::command::{Command, MAX_VIEW_LAG_TICKS, TICKS_PER_PACKET, write_commands};
@@ -224,6 +225,8 @@ pub struct Client<T> {
     fade: (DVec3, DQuat),
     flares: Vec<u16>,
     bursts: Vec<(DVec3, f64, ExplosionKind)>,
+    /// Ships that are not whole, by their place in the map's list.
+    ships: BTreeMap<u8, Harm>,
     news: VecDeque<News>,
     rng: SplitMix64,
     stats: ClientStats,
@@ -288,6 +291,7 @@ impl<T: Transport> Client<T> {
             fade: (DVec3::ZERO, DQuat::IDENTITY),
             flares: Vec::new(),
             bursts: Vec::new(),
+            ships: BTreeMap::new(),
             news: VecDeque::new(),
             rng: SplitMix64::new(1),
             stats: ClientStats::default(),
@@ -625,6 +629,9 @@ impl<T: Transport> Client<T> {
                 self.bursts.push((pos_ned_m, radius, kind));
             }
             ServerMessage::Flare { aircraft } => self.flares.push(aircraft),
+            ServerMessage::Ship { ship, harm } => {
+                self.ships.insert(ship, harm);
+            }
             ServerMessage::Chat { from, text } => {
                 let from = from.map(|p| self.name_of(p));
                 self.news.push_back(News::Chat(from, text));
@@ -734,6 +741,7 @@ impl<T: Transport> Client<T> {
         // Gusts come from the server's clock, so both sides fly through the
         // same ones.
         world.wind_ahead_s = (f64::from(self.tick) - 1.0) * SIM_DT_S - world.sim_time_s;
+        self.show_ships(world);
         self.settle_own(world, ground);
         self.pose_others(world, view);
 
@@ -1083,6 +1091,26 @@ impl<T: Transport> Client<T> {
             });
         }
         world.bombs = shown;
+    }
+
+    /// Ships sail by the clock; only what happened to them comes from the
+    /// server. One that began to sink just now blows up.
+    fn show_ships(&mut self, world: &mut CombatWorld) {
+        const JUST_NOW_S: f64 = 3.0;
+        let time_s = f64::from(self.tick) * SIM_DT_S;
+        for (i, harm) in &self.ships {
+            let Some(s) = world.ships.get_mut(usize::from(*i)) else {
+                continue;
+            };
+            let was = std::mem::replace(&mut s.harm, *harm);
+            let fresh = harm.sinking.filter(|_| was.sinking.is_none());
+            if fresh.is_some_and(|f| time_s - f.at_s < JUST_NOW_S) {
+                let on_ship = DVec3::from(harm.fire_m.unwrap_or_default().map(f64::from));
+                let at = frames::render_to_ned_pos(s.pose(time_s).world(on_ship));
+                let radius_m = SHIP_BLAST_M.min(1.5 * s.kind.half_length_m());
+                self.bursts.push((at, radius_m, ExplosionKind::Vehicle));
+            }
+        }
     }
 
     fn show_effects(&mut self, world: &mut CombatWorld, events: &mut CombatTickEvents) {

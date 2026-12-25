@@ -10,6 +10,7 @@
 
 mod ground;
 mod hull_table;
+mod ships;
 
 use std::sync::Arc;
 
@@ -24,6 +25,7 @@ use crate::gear::Pavement;
 use crate::gun::HitPart;
 
 pub use ground::{GroundCover, SUNK_M, TreeTrunk, lies_firmly};
+pub use ships::ram;
 
 /// How far a parked jet's struts are pressed in.
 const SQUAT_M: f64 = 0.06;

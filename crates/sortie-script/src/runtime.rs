@@ -7,6 +7,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use mlua::{Function, Lua, StdLib, Table};
 use sortie_core::eclipse::{MoonShadow, ShadowPlace};
+use sortie_core::ships::Ship;
 use sortie_sim::SimError;
 use sortie_sim::aircraft::{AircraftState, START_FUEL_FRACTION};
 use sortie_sim::airframe::Airframe;
@@ -257,12 +258,44 @@ impl MissionRuntime {
                 GroundTarget::new(t.kind, at, t.heading_deg.to_radians())
             })
             .collect();
+        world.ships = Ship::fleet(&self.desc.ships);
+        self.follow_ships(&world);
         self.members.clear();
         self.wingmen.clear();
         self.liveries.clear();
         self.escorted.clear();
         self.deploy(&mut world, 0);
         world
+    }
+
+    /// Moves the waypoints that belong to a ship.
+    fn follow_ships(&mut self, world: &CombatWorld) {
+        let time_s = world.sim_time_s + world.wind_ahead_s;
+        for w in &mut self.desc.waypoints {
+            if let Some(ship) = w.ship.and_then(|i| world.ships.get(i)) {
+                let at = ship.pose(time_s).pos_m;
+                (w.render_x_m, w.render_z_m) = (at.x, at.z);
+            }
+        }
+    }
+
+    /// What the script learns about the mission's ships.
+    fn ships_table(&self, world: &CombatWorld, player: DVec3) -> mlua::Result<Table> {
+        let time_s = world.sim_time_s + world.wind_ahead_s;
+        let list = self.lua.create_table()?;
+        let mine = self.desc.ships.len();
+        for (i, ship) in (1..).zip(world.ships.iter().take(mine)) {
+            let at = ship.pose(time_s).pos_m;
+            let st = self.lua.create_table()?;
+            st.set("name", ship.kind.name())?;
+            st.set("sunk", ship.is_sinking())?;
+            st.set("health", ship.harm.health)?;
+            st.set("dist_m", (player.x - at.x).hypot(player.z - at.z))?;
+            // Absent for a ship that sails round and round.
+            st.set("to_go_m", ship.to_go_m(time_s))?;
+            list.set(i, st)?;
+        }
+        Ok(list)
     }
 
     /// The moon's shadow, and where `render_pos_m` stands in it now.
@@ -350,6 +383,7 @@ impl MissionRuntime {
                 message: format!("missing global `step(ctx)` function: {e}"),
             })?;
 
+        self.follow_ships(world);
         let ctx = self
             .build_context_table(world)
             .map_err(|e| ScriptError::Lua {
@@ -542,6 +576,7 @@ impl MissionRuntime {
         ground.set("total", mine.len())?;
         ground.set("alive", mine.iter().filter(|t| !t.destroyed()).count())?;
         ctx.set("ground", ground)?;
+        ctx.set("ships", self.ships_table(world, p_render)?)?;
 
         if let Some(at) = self.runway_pos_render {
             ctx.set("runway", self.runway_table(p_render, at)?)?;
@@ -630,6 +665,7 @@ end
             livery: None,
             enemies: Vec::new(),
             ground_targets: Vec::new(),
+            ships: Vec::new(),
             waypoints: Vec::new(),
         };
         let mut rt = MissionRuntime::load(desc, &dir, None).expect("load");

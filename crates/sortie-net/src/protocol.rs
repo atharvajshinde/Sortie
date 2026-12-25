@@ -2,6 +2,7 @@
 //! [`crate::command`] and [`crate::snapshot`].
 
 use glam::DVec3;
+use sortie_core::ships::{Harm, Sinking};
 use sortie_core::sky_state::Weather;
 use sortie_sim::wind::{Wind, WindLevel};
 
@@ -14,7 +15,7 @@ use crate::wire::quant::Signed;
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server, or
 /// to what a radar sees, because the client works out its own display.
-pub const PROTOCOL_VERSION: u16 = 11;
+pub const PROTOCOL_VERSION: u16 = 12;
 /// Bits for a loadout index in an aircraft's `stores.ron`.
 pub const LOADOUT_BITS: u32 = 4;
 /// Port used when none is given.
@@ -36,6 +37,12 @@ pub const MAX_ROSTER: usize = 40;
 pub const POS: Signed = Signed {
     bits: 24,
     per_unit: 64.0,
+};
+
+/// Places on a ship, 1/8 m over 128 m.
+const ON_SHIP: Signed = Signed {
+    bits: 11,
+    per_unit: 8.0,
 };
 
 /// Who fights whom.
@@ -362,6 +369,13 @@ pub enum ServerMessage {
         /// Player number or, with teams, 0 for blue and 1 for red.
         winner: Option<u8>,
     },
+    /// What a ship has suffered. Where it is follows from the clock.
+    Ship {
+        /// Its place in the map's list.
+        ship: u8,
+        /// Everything that happened to it so far.
+        harm: Harm,
+    },
 }
 
 /// Reliable messages from a client.
@@ -388,6 +402,35 @@ fn write_player(w: &mut BitWriter, p: Option<u8>) {
 
 fn read_player(r: &mut BitReader<'_>) -> Result<Option<u8>, WireError> {
     Ok(Some(r.u8(8)?).filter(|p| *p != 255))
+}
+
+fn read_harm(r: &mut BitReader<'_>) -> Result<Harm, WireError> {
+    let health = r.f64()?;
+    let fire = r.flag()?;
+    let (fire_m, fire_s) = if fire {
+        let at = ON_SHIP.read3(r)?.as_vec3().to_array();
+        (Some(at), r.f64()?)
+    } else {
+        (None, 0.0)
+    };
+    let sinking = if r.flag()? {
+        Some(Sinking {
+            at_s: r.f64()?,
+            to_port: r.flag()?,
+        })
+    } else {
+        None
+    };
+    let sane = (0.0..=1.0).contains(&health)
+        && fire_s.is_finite()
+        && sinking.is_none_or(|s| s.at_s.is_finite());
+    let harm = Harm {
+        health,
+        fire_m,
+        fire_s,
+        sinking,
+    };
+    sane.then_some(harm).ok_or(WireError::Invalid("ship"))
 }
 
 impl ServerMessage {
@@ -471,6 +514,21 @@ impl ServerMessage {
                 w.flag(*running);
                 write_player(&mut w, *winner);
             }
+            Self::Ship { ship, harm } => {
+                w.uint(8, 4);
+                w.uint(u64::from(*ship), 8);
+                w.f64(harm.health);
+                w.flag(harm.fire_m.is_some());
+                if let Some(at) = harm.fire_m {
+                    ON_SHIP.write3(&mut w, DVec3::from(at.map(f64::from)));
+                    w.f64(harm.fire_s);
+                }
+                w.flag(harm.sinking.is_some());
+                if let Some(s) = harm.sinking {
+                    w.f64(s.at_s);
+                    w.flag(s.to_port);
+                }
+            }
         }
         w.finish()
     }
@@ -540,6 +598,10 @@ impl ServerMessage {
             7 => Self::Round {
                 running: r.flag()?,
                 winner: read_player(r)?,
+            },
+            8 => Self::Ship {
+                ship: r.u8(8)?,
+                harm: read_harm(r)?,
             },
             _ => return Err(WireError::Invalid("server message")),
         })
