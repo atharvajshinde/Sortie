@@ -245,6 +245,9 @@ pub struct FlightSession {
     /// The brakes hold a jet that the server put on the runway until its
     /// pilot opens the throttle: at idle it would roll into the one in front.
     feet_on_brakes: bool,
+    /// The throttle has been at idle since. For the first frames it may still
+    /// be where the jet before had it.
+    was_idle: bool,
     /// Rounds of the player's struck, as the server reports.
     pub server_hit: bool,
     /// The flight so far. Demos and online games are not filmed: more than
@@ -361,6 +364,7 @@ impl FlightSession {
             drawn_offset: (DVec3::ZERO, DQuat::IDENTITY),
             new_jet: false,
             feet_on_brakes: false,
+            was_idle: false,
             server_hit: false,
             film: None,
             models: Vec::new(),
@@ -899,6 +903,7 @@ impl FlightSession {
             .inputs()
         };
         self.feet_on_brakes = start == Start::Runway;
+        self.was_idle = false;
         // The way back that was shown belongs to the jet before.
         self.ramp.reset();
         self.locked_target_id = None;
@@ -1255,7 +1260,9 @@ impl FlightSession {
             };
             let ev = if let Some(c) = &mut server {
                 let mut inputs = self.inputs;
-                self.feet_on_brakes &= inputs.throttle < OFF_THE_BRAKES;
+                let idle = inputs.throttle < OFF_THE_BRAKES;
+                self.was_idle |= idle && !self.new_jet;
+                self.feet_on_brakes &= idle || !self.was_idle;
                 if self.feet_on_brakes {
                     (inputs.brake_l, inputs.brake_r) = (1.0, 1.0);
                 }
