@@ -3,40 +3,40 @@
 // is follows from the time since the start, so all players see the same.
 [
     (
-        kind: cargo,
+        kind: Cargo,
         route: [(-42000, 12000), (-26000, -10000), (-2000, -21000), (-3000, -40000), (-14000, -46000), (-50000, -8000)],
         closed: true,
         speed_mps: 7.5,
         start_m: 46000,
     ),
     (
-        kind: cargo,
+        kind: Cargo,
         route: [(-34000, -8000), (-26000, -26000), (-30000, -60000), (-48000, -34000)],
         closed: true,
         speed_mps: 6.5,
         start_m: 9000,
     ),
     (
-        kind: fishing,
+        kind: Fishing,
         route: [(-7600, 15600), (-4600, 16000), (-4400, 17000), (-7400, 17200)],
         closed: true,
         speed_mps: 3.0,
     ),
     (
-        kind: fishing,
+        kind: Fishing,
         route: [(-1000, -13500), (3500, -14500), (3000, -17500), (-2000, -17000)],
         closed: true,
         speed_mps: 3.5,
         start_m: 2500,
     ),
     (
-        kind: fishing,
+        kind: Fishing,
         route: [(-38000, -40000), (-34000, -41000), (-35000, -44000)],
         closed: true,
         speed_mps: 3.0,
     ),
     (
-        kind: warship,
+        kind: Warship,
         route: [(-20000, -20000), (0, -27000), (-6000, -48000), (-24000, -36000)],
         closed: true,
         speed_mps: 9.0,

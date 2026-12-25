@@ -60,26 +60,26 @@ MissionDesc(
     ],
     ships: [
         (
-            kind: warship,
+            kind: Warship,
             route: [(0.0, -24700.0), (10500.0, -26300.0), (15000.0, -28400.0), (17000.0, -28550.0)],
             speed_mps: 15.0,
             start_m: 5500.0,
         ),
         (
-            kind: fishing,
+            kind: Fishing,
             route: [(6500.0, -22500.0), (9500.0, -23000.0), (9000.0, -24300.0), (6000.0, -23800.0)],
             closed: true,
             speed_mps: 3.0,
         ),
         (
-            kind: fishing,
+            kind: Fishing,
             route: [(-1000.0, -13500.0), (3500.0, -14500.0), (3000.0, -17500.0), (-2000.0, -17000.0)],
             closed: true,
             speed_mps: 3.5,
             start_m: 2500.0,
         ),
         (
-            kind: cargo,
+            kind: Cargo,
             route: [(-42000.0, 12000.0), (-26000.0, -10000.0), (-2000.0, -21000.0), (-3000.0, -40000.0), (-14000.0, -46000.0), (-50000.0, -8000.0)],
             closed: true,
             speed_mps: 7.5,

@@ -629,7 +629,7 @@ fn no_course_leads_over_land() {
             for k in 0..(route.length_m() / 40.0) as u32 {
                 let (at, _) = route.at(f64::from(k) * 40.0);
                 for a in 0..12 {
-                    let a = f64::from(a) * 0.5236;
+                    let a = f64::from(a) * std::f64::consts::FRAC_PI_6;
                     let (x, z) = (at.x + a.cos() * clear_m, at.y + a.sin() * clear_m);
                     let up_m = terrain.height_at(x, z) - sea;
                     assert!(
