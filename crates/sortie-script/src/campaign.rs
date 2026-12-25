@@ -62,8 +62,11 @@ mod tests {
     use super::*;
     use crate::desc::{MissionKind, discover_missions};
 
+    /// Its flights over the coast of Norway.
+    const NORDLAND: [&str; 2] = ["12_vestfjord_sweep", "13_coast_depot"];
+
     #[test]
-    fn the_campaign_flies_every_fight_of_its_two_maps_once() {
+    fn the_campaign_flies_every_fight_over_the_sierra_and_two_in_nordland() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let missions = discover_missions(&data).expect("missions");
         let c = CampaignDesc::load(&data, &missions)
@@ -73,8 +76,11 @@ mod tests {
         flown.sort();
         let mut fights: Vec<_> = missions
             .iter()
-            // Nordland's fights stand on their own.
-            .filter(|m| m.desc.kind == MissionKind::Combat && m.desc.theatre != "nordland")
+            .filter(|m| m.desc.kind == MissionKind::Combat)
+            // Three of Nordland's fights stand on their own, and so do flights
+            // that bring their own jet.
+            .filter(|m| m.desc.theatre != "nordland" || NORDLAND.contains(&m.desc.id.as_str()))
+            .filter(|m| m.desc.aircraft.is_none())
             .map(|m| m.desc.id.clone())
             .collect();
         fights.sort();

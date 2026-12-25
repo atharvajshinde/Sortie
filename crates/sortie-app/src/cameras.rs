@@ -861,6 +861,7 @@ impl FreeCamera {
             ramp: sortie_render::ramp::RampScene::default(),
             clouds: sortie_render::clouds::CloudWeather::default(),
             night: sortie_core::night::NightSky::default(),
+            film_look: 0.0,
             studio: None,
             time_s: 0.0,
         }

@@ -87,6 +87,8 @@ pub struct Scene {
     pub clouds: CloudWeather,
     /// Where the stars and the moon stand.
     pub night: NightSky,
+    /// Strength of a cold, hard, grainy film look, 0 to 1.
+    pub film_look: f32,
     /// Draws the aircraft on a plain sheet instead of in the world.
     pub studio: Option<Studio>,
     /// Simulation time in seconds (drives subtle afterburner flicker).
@@ -305,6 +307,7 @@ impl TestScene {
                 ramp: RampScene::default(),
                 clouds: CloudWeather::default(),
                 night: NightSky::default(),
+                film_look: 0.0,
                 studio: None,
                 time_s,
             },
@@ -342,6 +345,7 @@ impl TestScene {
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
+                    film_look: 0.0,
                     studio: None,
                     time_s,
                 }
@@ -380,6 +384,7 @@ impl TestScene {
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
+                    film_look: 0.0,
                     studio: None,
                     time_s,
                 }
@@ -467,6 +472,7 @@ impl TestScene {
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
+                    film_look: 0.0,
                     studio: None,
                     time_s,
                 }
@@ -558,6 +564,7 @@ impl TestScene {
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
+                    film_look: 0.0,
                     studio: None,
                     time_s,
                 }
@@ -650,6 +657,7 @@ impl TestScene {
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
+                    film_look: 0.0,
                     studio: None,
                     time_s,
                 }

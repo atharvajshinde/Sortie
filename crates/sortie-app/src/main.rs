@@ -19,6 +19,7 @@ mod contrails;
 mod crash;
 mod crew;
 mod drawn;
+mod eclipse_film;
 mod effects_sim;
 mod film;
 mod films;

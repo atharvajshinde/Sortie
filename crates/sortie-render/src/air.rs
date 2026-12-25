@@ -5,6 +5,7 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+use sortie_core::eclipse::Eclipse;
 use sortie_core::night::NightSky;
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
@@ -101,6 +102,10 @@ pub struct AirLight {
     pub under_murk: f32,
     /// Beam of the player's own landing or taxi light.
     pub lamp: crate::lamp::Beam,
+    /// The moon before the sun, for `atmosphere.frag`: its middle from the
+    /// sun's in radii of the sun, up and right; how much darker the sky is;
+    /// how far the corona is out. All zero without an eclipse.
+    pub eclipse: [f32; 4],
 }
 
 impl Default for AirLight {
@@ -125,9 +130,18 @@ impl Default for AirLight {
             murk_top_m: 0.0,
             under_murk: 0.0,
             lamp: crate::lamp::Beam::default(),
+            eclipse: [0.0; 4],
         }
     }
 }
+
+/// Daylight left to the eye in totality. In truth it is some 100,000 times less;
+/// the eye adapts, and the pilot has to see the instruments (estimated).
+const TOTALITY_LEFT: f32 = 0.03;
+/// Faintest star of a total eclipse: only the brightest and the planets show.
+const TOTALITY_FAINTEST: f32 = 2.2;
+/// The sunset all round the horizon in totality, where the shadow ends.
+const SHADOW_EDGE_GLOW: Rgb = [0.30, 0.135, 0.055];
 
 /// 0 while the sun lights the world, 1 when only the moon does.
 fn darkness(mu_sun: f32) -> f32 {
@@ -178,6 +192,40 @@ impl AirLight {
                 .sky_ambient
                 .map(|c| (c + (grey - c) * 0.7 * lost) * (1.0 - 0.35 * lost) + from_cloud),
             ground_ambient: self.ground_ambient.map(|c| c * (1.0 - 0.6 * lost)),
+            ..*self
+        }
+    }
+
+    /// This light during an eclipse.
+    pub fn eclipsed(&self, seen: &Eclipse) -> Self {
+        if seen.covered <= 0.0 {
+            return *self;
+        }
+        // The eye makes up for much of the loss until the very end.
+        let open = (1.0 - seen.covered).max(0.0).sqrt();
+        let left = TOTALITY_LEFT + (1.0 - TOTALITY_LEFT) * open;
+        // The corona fades in with the last hundredths of the sun.
+        let corona = (1.0 - (1.0 - seen.covered) / 0.03).clamp(0.0, 1.0);
+        let dim = |c: Rgb, by: f32| c.map(|v| v * by);
+        let glow = |c: Rgb, share: f32| -> Rgb {
+            std::array::from_fn(|i| c[i] * left + SHADOW_EDGE_GLOW[i] * share * corona)
+        };
+        Self {
+            sun: dim(self.sun, open),
+            disc: dim(self.disc, open),
+            high_sun: dim(self.high_sun, open),
+            sky_ambient: glow(self.sky_ambient, 0.12),
+            ground_ambient: glow(self.ground_ambient, 0.05),
+            horizon: glow(self.horizon, 0.8),
+            // The moon turns its dark side to us.
+            moon: [0.0; 3],
+            faintest_star: self
+                .faintest_star
+                .max(-5.0 + (TOTALITY_FAINTEST + 5.0) * corona),
+            night: self.night.max(0.8 * corona),
+            // The shadow runs towards the sun, so whoever is still ahead of it
+            // sees the moon behind the sun on its way: higher in the sky.
+            eclipse: [-seen.moon_off[0], seen.moon_off[1], 1.0 - left, corona],
             ..*self
         }
     }
@@ -611,7 +659,9 @@ impl AirState {
             murk_top_m: 0.0,
             under_murk: 0.0,
             lamp: crate::lamp::Beam::default(),
+            eclipse: [0.0; 4],
         };
+        let light = light.eclipsed(&night.eclipse);
         Ok(SkyPalette { light, ..*palette })
     }
 }
@@ -659,6 +709,30 @@ fn encode_slice(slice: &[SkyTexel], exposure: f32, night_glow: Rgb) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_eclipse_darkens_by_steps_and_leaves_a_glow() {
+        let day = AirLight {
+            sun: [1.0; 3],
+            disc: [1.0; 3],
+            sky_ambient: [0.2, 0.3, 0.5],
+            horizon: [0.5; 3],
+            ..AirLight::default()
+        };
+        let at = |covered: f32| {
+            day.eclipsed(&Eclipse {
+                covered,
+                ..Eclipse::default()
+            })
+        };
+        assert_eq!(at(0.0), day);
+        let (half, total) = (at(0.5), at(1.0));
+        assert!(half.sun[0] < 1.0 && half.sun[0] > 0.5);
+        assert_eq!(half.eclipse[3], 0.0, "no corona beside the sun");
+        assert_eq!(total.sun, [0.0; 3]);
+        assert!(total.horizon[0] > total.horizon[2], "sunset all round");
+        assert!(total.faintest_star > 1.0 && total.eclipse[3] == 1.0);
+    }
 
     #[test]
     fn a_cloud_takes_the_sun_and_the_blue() {

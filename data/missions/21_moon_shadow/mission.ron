@@ -1,0 +1,44 @@
+// Mach 2.05 at this height. Where the numbers come from: docs/decisions.md,
+// D-790. The eclipse over the Sierra is fictional, and its shadow is some 20
+// times narrower than a real one. It begins 12.5 km behind the jet.
+MissionDesc(
+    id: "21_moon_shadow",
+    title: "Racing the moon",
+    kind: Combat,
+    theatre: "sierra",
+    sky: "eclipse",
+    aircraft: Some("xf15"),
+    briefing: "The moon's shadow crosses the Sierra at Mach 2.05. Let it catch you, then stay in the dark with it for 74 seconds. Land on runway 34.",
+    script_file: "mission.lua",
+    seed: 1973,
+    player_start: Airborne(
+        render_x_m: -55000.0,
+        altitude_m: 14500.0,
+        render_z_m: 12000.0,
+        heading_deg: 78.0,
+        speed_mps: 472.0,
+    ),
+    eclipse: Some(MoonShadow(
+        start_x_m: -67227.0,
+        start_z_m: 14599.0,
+        heading_deg: 78.0,
+        speed_mps: 605.0,
+        umbra_radius_m: 6000.0,
+        penumbra_radius_m: 20000.0,
+    )),
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "EAST",
+            render_x_m: 74000.0,
+            altitude_m: 14500.0,
+            render_z_m: -15420.0,
+        ),
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 9840.0,
+            altitude_m: 1123.4,
+            render_z_m: 7680.0,
+        ),
+    ],
+)

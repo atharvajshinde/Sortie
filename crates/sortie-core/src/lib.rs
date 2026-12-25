@@ -8,6 +8,7 @@
 pub mod airfield;
 pub mod breakup;
 pub mod clouds;
+pub mod eclipse;
 pub mod frame_stats;
 pub mod logging;
 pub mod night;

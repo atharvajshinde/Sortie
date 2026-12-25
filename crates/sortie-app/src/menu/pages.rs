@@ -38,6 +38,9 @@ pub(super) struct Content {
 
 /// Name that gives a track its own row in the hangar.
 pub const DANCE_TRACK: &str = "macarena";
+/// What the name of the song for the race with the moon contains, best first.
+/// It comes from the player's own music folder, like the other.
+pub const ECLIPSE_TRACKS: [&str; 3] = ["on the floor", "dance floor", "hardtekk"];
 
 fn row(item: UiItem, act: Act, help: &str) -> Row {
     Row {
@@ -429,8 +432,9 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
             .find(|m| m.id == *map)
             .map(|m| format!("Free flight, {}", m.name)),
     });
-    let barred =
-        d.spec.free_flight_only && matches!(d.settings.last_flight, Some(LastFlight::Mission(_)));
+    let barred = d.spec.free_flight_only
+        && matches!(&d.settings.last_flight, Some(LastFlight::Mission(id))
+            if !d.missions.iter().any(|m| m.desc.id == *id && m.desc.aircraft.is_some()));
     if let Some(title) = last
         && !barred
     {
@@ -948,7 +952,11 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
     let desc = &m.desc;
     let mut rows = vec![
         text(desc.briefing.clone()),
-        free_flight_only(d).unwrap_or(fly),
+        match &desc.aircraft {
+            // It brings the jet that it needs.
+            Some(_) => fly,
+            None => free_flight_only(d).unwrap_or(fly),
+        },
         heading("Route"),
         fact(
             "Start",
@@ -973,6 +981,23 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
                 u.altitude(altitude)
             ),
         ));
+    }
+    if let Some(e) = &desc.eclipse {
+        rows.push(heading("Shadow"));
+        rows.push(fact("Jet", "XF-15, whatever is in the Hangar"));
+        rows.push(fact(
+            "Its speed",
+            format!("{:.0} m/s, Mach 2.05 up there", e.speed_mps),
+        ));
+        rows.push(fact("Its width", u.distance(2.0 * e.umbra_radius_m)));
+        let song = ECLIPSE_TRACKS.iter().find_map(|name| d.music.find(name));
+        rows.push(match song.and_then(|i| d.music.tracks().get(i)) {
+            Some(track) => fact("Music", track.name.clone()),
+            None => text(format!(
+                "For its music, put a song with \"on the floor\" in its name into {}",
+                d.music.dir().display()
+            )),
+        });
     }
     rows.push(heading("Forces"));
     let hostile: Vec<_> = desc.enemies.iter().filter(|e| !e.friendly).collect();
@@ -2216,7 +2241,6 @@ fn credits() -> Vec<Row> {
         fact("Nordland, heights", "Kartverket, CC BY 4.0"),
         fact("Nordland, colours", "EOX and Copernicus, CC BY 4.0"),
         fact("Nordland, land cover", "ESA WorldCover, CC BY 4.0"),
-        fact("The Vale", "Sortie contributors"),
         text(
             "Nordland: heights (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
         ),

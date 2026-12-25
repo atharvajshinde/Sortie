@@ -119,6 +119,7 @@ pub struct AtmosphereUniforms {
     u_beam_right: Uniform,
     u_beam_shape: Uniform,
     u_beam_color: Uniform,
+    u_eclipse: Uniform,
 }
 
 impl AtmosphereUniforms {
@@ -146,6 +147,7 @@ impl AtmosphereUniforms {
             u_beam_right: program.uniform("u_beam_right"),
             u_beam_shape: program.uniform("u_beam_shape"),
             u_beam_color: program.uniform("u_beam_color"),
+            u_eclipse: program.uniform("u_eclipse"),
         }
     }
 
@@ -185,6 +187,7 @@ impl AtmosphereUniforms {
         program.set_vec4(&self.u_murk, l.murk);
         program.set_vec2(&self.u_murk_top, [l.murk_top_m, l.under_murk]);
         program.set_f32(&self.u_haze_scale_height_m, palette.haze_scale_height_m);
+        program.set_vec4(&self.u_eclipse, l.eclipse);
         program.set_vec4(&self.u_beam_shape, l.lamp.shape);
         if l.lamp.shape[0] > 0.0 {
             program.set_vec3(&self.u_beam_at, l.lamp.at_rel_m);
