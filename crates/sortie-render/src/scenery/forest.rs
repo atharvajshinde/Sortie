@@ -33,6 +33,7 @@ const TREES_FRAG: &str = concat!(
     "#define TREES 1\n",
     include_str!("../../../../data/shaders/common.frag"),
     include_str!("../../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../../data/shaders/near_lamps.frag"),
     include_str!("../../../../data/shaders/base_lights.frag"),
     include_str!("../../../../data/shaders/scenery.frag"),
 );
