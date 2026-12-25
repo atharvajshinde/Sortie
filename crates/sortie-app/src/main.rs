@@ -39,6 +39,7 @@ mod opening_card;
 mod pacer;
 mod packs;
 mod pilot;
+mod radio;
 mod ramp;
 mod range;
 mod session;

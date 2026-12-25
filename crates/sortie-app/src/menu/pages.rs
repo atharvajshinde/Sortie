@@ -1641,6 +1641,18 @@ fn sound(d: &MenuData<'_>) -> Vec<Row> {
             Field::PilotSounds,
             "Your breath, heartbeat and G-suit, heard in the cockpit.",
         ),
+        choice(
+            "Radio calls",
+            on_off(s.radio_calls),
+            Act::Set(Field::RadioCalls),
+            "Your wingman, the controller and the instructor speak to you.",
+        ),
+        volume(
+            "Radio volume",
+            s.radio_percent,
+            Field::RadioVolume,
+            "How loud the calls are. At 0% you still read them.",
+        ),
         link_with(
             "Music",
             d.music
