@@ -264,7 +264,7 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
 #[test]
 fn discovers_the_shipped_missions_training_first() {
     let list = discover_missions(&data_dir()).expect("discover");
-    assert_eq!(list.len(), 24);
+    assert_eq!(list.len(), 25);
     let training = list
         .iter()
         .take_while(|m| m.desc.kind == MissionKind::Training);
