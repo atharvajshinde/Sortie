@@ -1,0 +1,69 @@
+// Everything that is said on the radio. After a change run
+// `scripts/radio_voices.py`, which makes the missing sound files.
+(
+    // Several wordings of one call take turns.
+    calls: {
+        MissileHeat: ["Missile! Flares, flares!", "Missile in the air! Flares, and break!", "Heat seeker! Flares, now!"],
+        MissileRadar: ["Radar missile! Chaff, and turn across it!", "Radar missile! Put it on your wing, and dive!"],
+        CheckSix: ["Check your six!", "Bandit behind you! Break!"],
+        FriendDown: ["We lost one. Friendly aircraft down."],
+        FuelLow: ["Your fuel is low. Think about going home.", "You are low on fuel. Time to go home."],
+        Kill: ["Splash one! Good kill.", "Bandit down. Nice shooting.", "Good kill, good kill."],
+        FriendKill: ["One bandit down.", "Another bandit is down."],
+        TargetDown: ["Good hit. Target destroyed.", "Target destroyed."],
+        ShipDown: ["Good hits. The warship is sinking."],
+        Won: ["Mission complete. Well done.", "That was the last of it. Well done."],
+        Lost: ["Mission failed. Break off, and come home."],
+        LostContact: ["We have lost contact with you."],
+        LessonWon: ["Well done. This lesson is complete.", "Good work. That was the whole lesson."],
+    },
+    // What the instructor says while a training flight shows a message that
+    // begins with `shown`. The keys are on the screen, so nobody says them.
+    lessons: [
+        (mission: "00_handling", shown: "Move the white circle right", said: "Turn right to heading zero nine zero. Your heading is the number at the top of the display."),
+        (mission: "00_handling", shown: "Move the circle up", said: "Now climb above three thousand five hundred metres. Add power, so that your speed does not fall away."),
+        (mission: "00_handling", shown: "Hold Shift until the burner lights", said: "Light the burner, lower the nose a little, and go faster than Mach zero point nine five."),
+        (mission: "00_handling", shown: "Bank steeply", said: "Go into a steep bank, and pull more than five G. If your sight goes grey, ease off."),
+        (mission: "00_handling", shown: "Fly to the yellow diamond", said: "Fly to the yellow diamond. If you see a yellow arrow instead, turn that way."),
+        (mission: "00_handling", shown: "Look at the height", said: "Watch your height. It is on the right of the display. Then try again."),
+
+        (mission: "01_training", shown: "Throttle up", said: "Full throttle. Lift the nose at one hundred and fifty knots, and raise the gear once you climb."),
+        (mission: "01_training", shown: "Follow the yellow diamond", said: "Good. Follow the yellow diamond up the valley. A yellow arrow means, turn that way."),
+        (mission: "01_training", shown: "Gear down", said: "Now come back and land. Gear down, touch down below one hundred and sixty knots, and hold the brake until you stop."),
+        (mission: "01_training", shown: "Aircraft destroyed", said: "That was too hard. Watch your approach speed, and your height above the ground."),
+
+        (mission: "02_cold_start", shown: "Follow the ring", said: "Let us wake the jet up. Follow the ring from switch to switch, or let the jet start by itself."),
+        (mission: "02_cold_start", shown: "A little throttle", said: "Taxi to the runway. A little throttle, then steer with the rudder. Go slowly in the turns."),
+        (mission: "02_cold_start", shown: "Point along the runway", said: "Line up with the runway. Full throttle, and pull gently when the jet is fast enough."),
+        (mission: "02_cold_start", shown: "Raise the gear", said: "You are flying. Raise the gear, and climb above one hundred and fifty metres."),
+        (mission: "02_cold_start", shown: "Taxi below", said: "Taxi more slowly, most of all in the turns. Then try again."),
+
+        (mission: "03_gunnery", shown: "Target is locked", said: "The target is locked. Get within six hundred metres, put the gun cross on the ring, and fire a short burst."),
+        (mission: "03_gunnery", shown: "Tab locks the second drone", said: "Good shooting. Now lock the second drone. Fly inside its turn, and put the gun cross on the ring."),
+        (mission: "03_gunnery", shown: "Break off", said: "That was too close. Break off before you are nearer than two hundred metres."),
+        (mission: "03_gunnery", shown: "This flight is for the gun", said: "That was a missile. This flight is for the gun."),
+        (mission: "03_gunnery", shown: "The drum holds", said: "Your gun is empty. It holds only five seconds of fire, so shoot in short bursts."),
+
+        (mission: "04_missiles", shown: "Tab locks", said: "Lock the target, and choose the heat seeker. Keep the target near the nose, and launch when you see, shoot."),
+        (mission: "04_missiles", shown: "No AIM-9 left", said: "No missiles left. Switch to the gun, and get within six hundred metres."),
+        (mission: "04_missiles", shown: "Fly again", said: "Keep an eye on the ground. Then try again."),
+
+        (mission: "05_defence", shown: "Watch the RWR", said: "Watch the sky behind you. Stay out of afterburner, because a hot engine is easy to find."),
+        (mission: "05_defence", shown: "X drops a flare", said: "Missile in the air! Drop three or four flares, throttle back, and turn hard across its path!"),
+        (mission: "05_defence", shown: "Flares first", said: "It got you. Flares first, then throttle back, and turn hard across its path."),
+
+        (mission: "06_bombing", shown: "Stay near", said: "Fly to the trucks. Stay near three thousand metres, and choose your bombs."),
+        (mission: "06_bombing", shown: "Dive at 30 degrees", said: "Dive at thirty degrees, put the bomb ring on the trucks, and drop. Then pull out at once."),
+        (mission: "06_bombing", shown: "Release above", said: "That was too low. Release above six hundred metres, and pull out at once."),
+
+        (mission: "15_radar_missiles", shown: "Tab locks", said: "Lock a drone with your radar, and choose the radar missile. Fire when you see, shoot. Closer is surer."),
+        (mission: "15_radar_missiles", shown: "GUIDE counts down", said: "Your missile needs your radar for now. Keep the target ahead of you until the missile turns on its own."),
+        (mission: "15_radar_missiles", shown: "The AIM-120s are gone", said: "No radar missiles left. Close in, and use a heat seeker or the gun."),
+        (mission: "15_radar_missiles", shown: "Stay at 5,000 m", said: "Stay at five thousand metres. Nothing here needs you any lower."),
+        (mission: "15_radar_missiles", shown: "Wait for SHOOT", said: "You are out of weapons. Wait for the word, shoot, and keep the target on your radar."),
+
+        (mission: "17_radar_defence", shown: "Fly on towards them", said: "Fly on towards them. In the last twelve kilometres their missile turns on its own radar, and your receiver hears it."),
+        (mission: "17_radar_defence", shown: "When the RWR shows it", said: "Missile in the air! Turn until it is on your wing tip, dive a little, and drop chaff once a second!"),
+        (mission: "17_radar_defence", shown: "Turn until the missile", said: "It got you. Turn until the missile is on your wing tip, go down, and only then drop chaff."),
+    ],
+)

@@ -428,6 +428,9 @@ pub struct Settings {
     pub warnings_percent: u8,
     /// The pilot's own breath, heart and G-suit.
     pub pilot_percent: u8,
+    /// Spoken radio calls and their subtitles.
+    pub radio_calls: bool,
+    pub radio_percent: u8,
     pub units: Units,
     pub hud_brightness_percent: u8,
     pub gun_sight: GunSight,
@@ -475,6 +478,8 @@ impl Default for Settings {
             weapons_percent: 100,
             warnings_percent: 100,
             pilot_percent: 70,
+            radio_calls: true,
+            radio_percent: 100,
             units: Units::Metric,
             hud_brightness_percent: 100,
             gun_sight: GunSight::default(),
@@ -536,6 +541,7 @@ impl Settings {
             &mut self.weapons_percent,
             &mut self.warnings_percent,
             &mut self.pilot_percent,
+            &mut self.radio_percent,
             &mut self.camera_shake_percent,
         ] {
             *v = (*v).min(100);
@@ -567,6 +573,7 @@ impl Settings {
             weapons: f(self.weapons_percent),
             warnings: f(self.warnings_percent),
             pilot: f(self.pilot_percent),
+            radio: f(self.radio_percent),
         }
     }
 }

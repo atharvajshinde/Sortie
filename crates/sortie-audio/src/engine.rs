@@ -101,6 +101,11 @@ pub struct AudioFrameInput {
 /// Loudness of the clicks of the cockpit's controls.
 const SWITCH_GAIN: f32 = 0.35;
 
+/// Loudness of the radio.
+const SPEECH_GAIN: f32 = 0.8;
+/// What is left of the jet and the weapons while somebody speaks.
+const BEHIND_SPEECH: f32 = 0.6;
+
 struct LoopVoice {
     buf: SoundBuffer,
     phase: f64,
@@ -174,6 +179,8 @@ pub struct AudioLevels {
     pub warnings: f32,
     /// The pilot's breath, heart and G-suit.
     pub pilot: f32,
+    /// Spoken radio calls.
+    pub radio: f32,
 }
 
 impl Default for AudioLevels {
@@ -184,6 +191,7 @@ impl Default for AudioLevels {
             weapons: 1.0,
             warnings: 1.0,
             pilot: 1.0,
+            radio: 1.0,
         }
     }
 }
@@ -228,6 +236,11 @@ pub struct FighterMixer {
     warning_sfx: SoundBuffer,
     one_shots: Vec<OneShotVoice>,
     warning_cooldown_s: f32,
+    /// The radio call on the air, and the end of one that was cut off.
+    speech: Option<OneShotVoice>,
+    cut_speech: Option<OneShotVoice>,
+    /// How far the jet and the weapons step back behind it.
+    behind_speech: f32,
     music: MusicVoice,
     levels: AudioLevels,
     /// Nothing is heard, and how far the sound has come back since.
@@ -285,6 +298,9 @@ impl FighterMixer {
             warning_sfx: synth::synth_warning_beep(),
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
             warning_cooldown_s: 0.0,
+            speech: None,
+            cut_speech: None,
+            behind_speech: 1.0,
             music: MusicVoice::default(),
             levels: AudioLevels::default(),
         }
@@ -304,7 +320,9 @@ impl FighterMixer {
         }
         // Music gives way to sounds the pilot must hear. It plays on in menus.
         self.music.set_ducked(
-            !input.paused && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
+            self.speech.is_some()
+                || !input.paused
+                    && (input.warning_active || input.seeker_mode != SeekerAudioMode::Silent),
         );
         self.jet.set(JetControls {
             audible: !input.paused && !input.engine_unheard,
@@ -457,6 +475,36 @@ impl FighterMixer {
         }
     }
 
+    /// Says a radio call at once, or with `None` stops in the middle of one.
+    pub fn speak(&mut self, words: Option<SoundBuffer>) {
+        self.cut_speech = self.speech.take();
+        self.speech = words.map(|buf| OneShotVoice {
+            buf,
+            phase: 0.0,
+            gain: SPEECH_GAIN,
+        });
+    }
+
+    /// The voice on the radio. One that was cut off fades within a few
+    /// milliseconds, so that it does not click.
+    fn next_speech(&mut self) -> f32 {
+        let mut sum = 0.0;
+        if let Some(v) = &mut self.speech {
+            match v.next_sample(self.out_rate) {
+                Some(s) => sum += s,
+                None => self.speech = None,
+            }
+        }
+        if let Some(v) = &mut self.cut_speech {
+            v.gain *= 1.0 - (400.0 / self.out_rate) as f32;
+            match v.next_sample(self.out_rate) {
+                Some(s) if v.gain > 1e-3 => sum += s,
+                _ => self.cut_speech = None,
+            }
+        }
+        sum * self.levels.radio
+    }
+
     fn spawn_one_shot(&mut self, buf: SoundBuffer, gain: f32) {
         if self.one_shots.len() >= MAX_ONE_SHOTS {
             self.one_shots.remove(0);
@@ -495,7 +543,12 @@ impl FighterMixer {
             let jet = self.through_the_helmet(jet, sum, smooth_alpha);
             self.dull[1] += (self.dull[0] - self.dull[1]) * smooth_alpha * 0.2;
             let jet = jet.map(|s| s * (1.0 - 0.85 * self.dull[1]));
-            let sum = self.pilot.next_sample() * self.levels.pilot;
+            // Turned down to nothing, a voice leaves the jet as loud as it is.
+            let speaks = self.speech.is_some() && self.levels.radio > 0.0;
+            let behind = if speaks { BEHIND_SPEECH } else { 1.0 };
+            self.behind_speech += (behind - self.behind_speech) * smooth_alpha * 0.2;
+            let jet = jet.map(|s| s * self.behind_speech);
+            let sum = self.pilot.next_sample() * self.levels.pilot + self.next_speech();
 
             // Silence comes at once and goes slowly.
             self.gate = if self.silent {
@@ -630,6 +683,13 @@ impl AudioEngine {
     pub fn set_levels(&mut self, levels: AudioLevels) {
         if let Some(dev) = &mut self.device {
             dev.lock().set_levels(levels);
+        }
+    }
+
+    /// Says a radio call at once, or with `None` stops in the middle of one.
+    pub fn speak(&mut self, words: Option<SoundBuffer>) {
+        if let Some(dev) = &mut self.device {
+            dev.lock().speak(words);
         }
     }
 
@@ -854,6 +914,55 @@ mod tests {
             "paused mix should decay to near-silence, got {}",
             rms(&ext_buf)
         );
+    }
+
+    #[test]
+    fn a_radio_call_is_heard_over_a_burner_and_stops_when_cut_off() {
+        let word = || SoundBuffer {
+            sample_rate: 16_000,
+            samples: (0..16_000)
+                .map(|i| 0.35 * (i as f32 * std::f32::consts::TAU * 900.0 / 16_000.0).sin())
+                .collect(),
+            looping: false,
+        };
+        // Level of the tone alone, behind a jet that would drown it if loud.
+        let level = |radio: f32, cut: bool| {
+            let mut mixer = FighterMixer::new(44_100, 2);
+            mixer.set_levels(AudioLevels {
+                radio,
+                ..AudioLevels::default()
+            });
+            let input = AudioFrameInput {
+                in_cockpit: true,
+                engine_running: true,
+                rpm_frac: 1.0,
+                afterburner: 1.0,
+                cas_mps: 250.0,
+                ..AudioFrameInput::default()
+            };
+            let mut block = vec![0.0; 44_100];
+            mixer.apply_frame(&input, 0.5);
+            mixer.mix(&mut block);
+            mixer.speak(Some(word()));
+            if cut {
+                mixer.mix(&mut vec![0.0; 2_000]);
+                mixer.speak(None);
+            }
+            mixer.mix(&mut block);
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, s) in block.iter().step_by(2).enumerate() {
+                let a = i as f32 * std::f32::consts::TAU * 900.0 / 44_100.0;
+                re += s * a.cos();
+                im += s * a.sin();
+            }
+            (2.0 * re.hypot(im) / 22_050.0, rms(&block))
+        };
+        let (quiet, _) = level(0.0, false);
+        let (tone, all) = level(1.0, false);
+        assert!(tone > 8.0 * quiet, "{tone} {quiet}");
+        // The voice carries at least half of the power that is heard.
+        assert!(tone * tone / 2.0 > 0.5 * all * all, "{tone} {all}");
+        assert!(level(1.0, true).0 < 0.1 * tone);
     }
 
     /// Level of the cockpit at idle on the ground with this much rumble.
