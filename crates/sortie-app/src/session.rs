@@ -2720,7 +2720,7 @@ mod tests {
     #[test]
     fn the_pilots_body_feels_the_jet_and_sits_still_when_it_does() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let jet = data.join("aircraft/f16c");
         let start = |on_runway| {
             FlightSession::new(
@@ -2860,7 +2860,7 @@ mod tests {
     #[test]
     fn wings_bend_and_metal_clinks_in_a_hard_turn_only() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let jet = data.join("aircraft/f16c");
         let mut s = FlightSession::new(
             AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
@@ -2904,7 +2904,7 @@ mod tests {
     /// speed x time, as a fraction: (latest tick, as drawn).
     fn worst_step_error(refresh_hz: f64) -> (f64, f64) {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let spec = AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("f16c");
         let stores = StoresSpec::load(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c/stores.ron"),
@@ -2981,7 +2981,7 @@ mod tests {
 
     #[test]
     fn a_film_shows_the_same_flight_at_any_speed() {
-        let (terrain, mut s) = mission_session("13_vale_depot");
+        let (terrain, mut s) = mission_session("13_coast_depot");
         for k in 0..1500_i32 {
             let t = f64::from(k);
             // Frames of 3 to 40 ms: some hold no tick, some hold four.
@@ -3001,7 +3001,7 @@ mod tests {
         let film = s.take_film().expect("film");
         assert!((film.duration_s() - s.world.sim_time_s).abs() < 1e-6);
 
-        let (_, mut again) = mission_session("13_vale_depot");
+        let (_, mut again) = mission_session("13_coast_depot");
         again.show_film(film);
         for k in 0.. {
             if again.projector.as_ref().is_none_or(Projector::is_over) {

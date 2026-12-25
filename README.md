@@ -39,13 +39,13 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
-| **23 missions**: nine training flights, 13 fights over three maps and a race with an eclipse, plus free flight | Spoken radio calls |
-| **Three maps**: the Sierra Nevada, Nordland with open sea, fjords and the end of the Lofoten islands, and the Vale, which is invented | Ships |
+| **23 missions**: nine training flights, 13 fights over two maps and a race with an eclipse, plus free flight | Spoken radio calls |
+| **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands | Ships |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
 | **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |
-| **Campaign**: ten fights over the Sierra and the Vale in a row with five aircraft to lose | |
+| **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |

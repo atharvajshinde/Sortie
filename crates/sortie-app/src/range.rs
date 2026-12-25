@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn every_map_has_a_dry_and_fairly_flat_range() {
         // Norway has nothing flat to spare: its rings lie on a gentle slope.
-        for (map, most_m) in [("sierra", 45.0), ("vale", 45.0), ("nordland", 85.0)] {
+        for (map, most_m) in [("sierra", 45.0), ("nordland", 85.0)] {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain");
             let terrain = Terrain::load(&dir.join(map)).expect("terrain");
             let range = Range::new(&terrain);

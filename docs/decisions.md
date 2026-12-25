@@ -1680,3 +1680,10 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-799: The picture `nordland-sea` may have 2% outliers, all others still 0.5%** (extends D-032). The reference comes from Mesa 26.3 with
   LLVM 23.1. The CI server's llvmpipe with LLVM 20.1 has 1.36% (GL) and 1.18% (GLES) of the pixels off by more than 8/255, at most 39, mean
   0.83: small waves are filtered a little differently and their glitter shows it. The limit for the mean stays at 1.0.
+
+## The Vale is gone (2026-12-25)
+
+- **D-870: The invented map, the Vale, is removed at the owner's wish,** with the generator that made it (replaces D-080 and D-081 as far as they
+  speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
+- **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
+  over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.
