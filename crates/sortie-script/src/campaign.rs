@@ -73,8 +73,10 @@ mod tests {
         flown.sort();
         let mut fights: Vec<_> = missions
             .iter()
-            // Nordland's fights stand on their own.
+            // Nordland's fights stand on their own, and so do flights that
+            // bring their own jet.
             .filter(|m| m.desc.kind == MissionKind::Combat && m.desc.theatre != "nordland")
+            .filter(|m| m.desc.aircraft.is_none())
             .map(|m| m.desc.id.clone())
             .collect();
         fights.sort();

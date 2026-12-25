@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sortie_core::eclipse::MoonShadow;
 use sortie_core::sky_state::Weather;
 use sortie_sim::ai::Skill;
 use sortie_sim::ground::GroundTargetKind;
@@ -147,6 +148,13 @@ pub struct MissionDesc {
     pub seed: u64,
     /// Player starting configuration.
     pub player_start: PlayerStart,
+    /// The jet it is flown in, a folder in `data/aircraft`, whatever the player
+    /// chose. This also lets a jet for free flight only fly it.
+    #[serde(default)]
+    pub aircraft: Option<String>,
+    /// A total eclipse of the sun that crosses the map.
+    #[serde(default)]
+    pub eclipse: Option<MoonShadow>,
     /// Loadout the jet flies with: an id in `stores.ron`. The player's own
     /// choice if absent.
     #[serde(default)]
