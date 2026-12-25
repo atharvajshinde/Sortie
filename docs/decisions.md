@@ -1888,3 +1888,19 @@ The whole of it is in `docs/radar-plan.md`.
   `SORTIE_PACKS_URL` points the game at a test server, and `--drop FILE` acts as a drop on the window.
 - **D-882: One line in the main menu and above the missions mentions a map's missing pack,** on Medium and High only, never in flight.
   `Del` on it, or a switch under Settings > Packs, removes it for good.
+
+## Warships that shoot back (0.6.0, 2026-12-25)
+
+- **D-900: A warship has a radar, one missile in the air at a time, and two 20 mm guns** (`sortie-sim/src/ship_defence.rs`). `guard` in `ships.ron` or
+  a mission says whom it shoots at: `Peaceful` (the default), `WhenHit` (every jet, from the first hit) or `Enemy` (the player's side).
+  The warship off Nordland is `WhenHit`, so whoever leaves it alone is left alone. Mission 22 keeps its peaceful one and its balance.
+- **D-901: The missile needs the light of the ship's radar until it hits.** Behind a hill, low over the waves, or once the ship is sinking, it
+  goes blind. Chaff and a turn across it work as against an AIM-120. The warning receiver hears the ship from 35 km and the missile from its
+  launch. Mass, size and warhead are the published ones of a RIM-7M; thrust, drag, 22 g and the reach of 11 km are estimated.
+- **D-902: Low and fast is the way in.** The radar sees 22 km, but a jet below 40 m only within 4 km. The crew needs 8 s to fire, and nearer
+  than 1.8 km the missile is of no use, so a jet at 270 m/s gets through. All four figures are chosen for the game. In the tests a pilot who
+  comes in low wins mission 23 in 8 of 8 flights, and one who dives from 1,500 m is shot down.
+- **D-903: The guns fire by the clock of the ships,** 0.9 s in every 2.6 s, so every machine of an online game shows the same bursts without a
+  message; the server alone counts hits and sends the missiles. Their aim wanders by 10 mrad (estimated). Rate and magazine are those published
+  for the Phalanx Block 1. What a ship fires never hurts a ship. A pilot lost to a ship counts as a crash, and nobody gets the kill.
+- **D-904: Network protocol 13 and film format 5,** because flights near a warship now end differently. Older films no longer play.
