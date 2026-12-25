@@ -5,11 +5,14 @@
 //! between the ground and the instruments, both hands on the stick. The player
 //! keeps the controls. At the impact picture and sound end in the same frame.
 //!
+//! Who ejects and lives sees the parachute from outside before the dark.
+//!
 //! ESTIMATED: every time and strength here is set by eye and ear.
 
 use glam::{DVec3, Vec3};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::combat::CombatWorld;
+use sortie_sim::ejection::{SEAT_FIRES_S, SEAT_MPS2, Verdict};
 use sortie_sim::last_seconds::LastSeconds;
 
 use crate::cameras::CameraMode;
@@ -19,11 +22,14 @@ use crate::pilot::head::Aim;
 const DARK_S: f64 = 3.0;
 /// How long the page after it takes to appear, seconds.
 const APPEARS_S: f64 = 1.2;
-/// The canopy goes, then the seat fires, then all is dark, seconds.
-const SEAT_FIRES_S: f64 = 0.16;
+/// The view leaves the cockpit this long after the handle, seconds.
 const LEFT_S: f64 = 0.42;
-/// Push of the seat, m/s2 (12 G, as published for the ACES II).
-const SEAT_MPS2: f64 = 118.0;
+/// The parachute is watched for this long at most, and this long after the
+/// pilot is down, seconds.
+const DRIFT_S: f64 = 14.0;
+const STANDS_S: f64 = 4.5;
+/// Lower than this the landing is worth the wait, metres.
+const LANDS_SOON_M: f64 = 55.0;
 /// A jet that still flies this long after it should have hit was saved.
 const SPARED_S: f64 = 1.2;
 /// The eject key has to be held this long, seconds.
@@ -59,6 +65,10 @@ enum State {
     Leaving {
         since_s: f64,
     },
+    /// The pilot hangs under the parachute, seen from outside.
+    Drifting {
+        since_s: f64,
+    },
     Dark {
         since_s: f64,
     },
@@ -74,6 +84,8 @@ pub struct Ending {
     /// The view to go back to.
     before: Option<CameraMode>,
     held_s: f64,
+    /// The eject key was pressed again while the parachute is watched.
+    enough: bool,
 }
 
 impl Ending {
@@ -96,6 +108,8 @@ impl Ending {
 
     /// Whether the eject key has been held long enough.
     pub fn hold_eject(&mut self, held: bool, dt_s: f64) -> bool {
+        let drifts = matches!(self.state, State::Drifting { .. });
+        self.enough |= drifts && held && self.held_s <= 0.0;
         self.held_s = if held { self.held_s + dt_s } else { 0.0 };
         self.held_s >= HOLD_S
     }
@@ -116,7 +130,29 @@ impl Ending {
             State::Dark { since_s } => State::Dark {
                 since_s: since_s + SIM_DT_S,
             },
-            State::Leaving { since_s } if since_s > LEFT_S => State::Dark { since_s: 0.0 },
+            State::Leaving { since_s } if since_s > LEFT_S => {
+                let lives = (me.state.ejection).is_some_and(|e| e.verdict == Verdict::Lived);
+                if self.on && lives {
+                    State::Drifting { since_s: 0.0 }
+                } else {
+                    State::Dark { since_s: 0.0 }
+                }
+            }
+            // The empty jet may crash meanwhile, that ends nothing.
+            State::Drifting { since_s } => {
+                let over = me.escape.is_none_or(|e| {
+                    let at = e.pilot_ned_m;
+                    let high = -at.z - ground_m(at.y, -at.x) > LANDS_SOON_M;
+                    e.down_s.map_or(since_s > DRIFT_S && high, |s| s > STANDS_S)
+                });
+                if over || self.enough {
+                    State::Dark { since_s: 0.0 }
+                } else {
+                    State::Drifting {
+                        since_s: since_s + SIM_DT_S,
+                    }
+                }
+            }
             _ if crashed => State::Dark { since_s: 0.0 },
             State::Leaving { since_s } => State::Leaving {
                 since_s: since_s + SIM_DT_S,
@@ -152,14 +188,19 @@ impl Ending {
             self.before.take().unwrap_or(mode)
         } else {
             self.before.get_or_insert(mode);
-            CameraMode::Cockpit
+            if self.is_drifting() {
+                // Heard from where the camera is, not from the jet.
+                CameraMode::Flyby
+            } else {
+                CameraMode::Cockpit
+            }
         }
     }
 
     /// How afraid the pilot is, `0..=1`.
     pub fn fear(&self) -> f32 {
         match self.state {
-            State::Flying => 0.0,
+            State::Flying | State::Drifting { .. } => 0.0,
             State::Falling { since_s, .. } => (0.6 + 0.4 * since_s / 1.5).min(1.0) as f32,
             State::Leaving { .. } | State::Dark { .. } => 1.0,
         }
@@ -172,7 +213,7 @@ impl Ending {
                 (0.25 + 0.75 * since_s / hits_in_s.max(0.5)).min(1.0) as f32
             }
             State::Leaving { .. } => 1.0,
-            State::Flying | State::Dark { .. } => 0.0,
+            State::Flying | State::Drifting { .. } | State::Dark { .. } => 0.0,
         }
     }
 
@@ -220,6 +261,11 @@ impl Ending {
     /// The seat is on its way out.
     pub fn is_leaving(&self) -> bool {
         matches!(self.state, State::Leaving { .. })
+    }
+
+    /// The parachute is watched from outside.
+    pub fn is_drifting(&self) -> bool {
+        matches!(self.state, State::Drifting { .. })
     }
 
     /// How far the seat has risen, metres.
@@ -288,6 +334,24 @@ mod tests {
         assert_eq!(e.view(CameraMode::Cockpit), CameraMode::Cockpit);
         assert_eq!(e.reset(), Some(CameraMode::Chase));
         assert!(!e.is_running() && e.on);
+    }
+
+    #[test]
+    fn a_new_press_ends_the_view_of_the_parachute() {
+        let mut e = Ending::new();
+        assert_eq!(e.view(CameraMode::Chase), CameraMode::Chase);
+        e.state = State::Leaving { since_s: 0.1 };
+        e.hold_eject(true, 0.02);
+        e.state = State::Drifting { since_s: 0.0 };
+        assert_eq!(e.view(CameraMode::Chase), CameraMode::Flyby);
+        e.hold_eject(true, 0.02);
+        assert!(!e.enough, "the key is still down from before");
+        e.hold_eject(false, 0.02);
+        assert!(!e.enough);
+        e.hold_eject(true, 0.02);
+        assert!(e.enough);
+        assert_eq!(e.reset(), Some(CameraMode::Chase));
+        assert!(!e.enough);
     }
 
     #[test]

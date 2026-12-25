@@ -36,5 +36,16 @@ table of the height it needs by pitch, bank, speed and sink rate (copies at ejec
 | -60, 60 | 200 knots | along the nose | 361 ft |
 | -45, 180 | 250 knots | along the nose | 467 ft |
 
-The formula is within 10% of each row (`ejection.rs`). The F/A-18C and F-35A have Martin-Baker seats of the same class; that they need the same height
+What is seen after the handle is pulled follows the published times of the ACES II (ejectionsite.com, "ACES II technical data"), in seconds after
+the seat fires:
+
+| Speed | Drogue | Parachute fired | Seat lets go | Parachute full |
+|---|---|---|---|---|
+| Below 250 knots | none | 0.20 | 0.45 | 1.8 |
+| Faster | 0.17 | 1.17 | 1.42 | 2.8 |
+
+Above 15,000 ft the seat waits under its drogue. The parachute, 8.5 m wide when flat, sinks at 6.4 m/s: no source for either was found, so both are
+estimates, as are all masses and drags.
+
+The formula of the height is within 10% of each row (`ejection.rs`). The F/A-18C and F-35A have Martin-Baker seats of the same class; that they need the same height
 is an estimate.

@@ -256,7 +256,7 @@ Options:
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
   --ship-demo <NAME>           The same at the nearest ship on the map: cargo, fishing or warship
-  --crash-demo <NAME>          Watch a flight end: belly, wreck, water, dive or eject
+  --crash-demo <NAME>          Watch a flight end: belly, wreck, wrecks, water, dive, eject, chute or splash
   --engine-demo <NAME>         Print what each engine of a twin does: start (a cold start, one after the other),
                                left-out or right-out (that engine stops in flight)
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the

@@ -56,7 +56,7 @@ impl Vertex {
         }
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
         for c in self.position {
             out.extend_from_slice(&c.to_le_bytes());
         }
@@ -65,7 +65,7 @@ impl Vertex {
         out.extend_from_slice(&self.color);
     }
 
-    fn attributes() -> [VertexAttribute; 3] {
+    pub(crate) fn attributes() -> [VertexAttribute; 3] {
         [
             VertexAttribute {
                 location: ATTR_POSITION,

@@ -36,11 +36,12 @@ use crate::jet_lights::JetLights;
 use crate::livery::LiveryGpu;
 use crate::near_lamps::{Lamps, Reheat, ends_of_jet};
 use crate::pilot_body::PilotPose;
-use crate::rig::{Pose, Rig, Skinned};
+use crate::rig::{Rig, Skinned};
 use crate::scene::FallingStore;
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
 use crate::stores::{StorePart, StoresGpu, Visible};
+use crate::torn::{LooseParts, TornGpu};
 
 /// Attribute bindings shared by `aircraft.vert` and `aircraft_potato.vert`.
 pub const AIRCRAFT_ATTRIBUTES: &[(u32, &str)] = &[(0, "a_position"), (1, "a_normal"), (2, "a_uv")];
@@ -67,6 +68,32 @@ const THRIFTY_LOD_SCALE: f32 = 3.0;
 /// How much farther away jets count as in Potato's outside views: the full
 /// model ends at 80 m, where a jet is about 140 pixels wide.
 const POTATO_LOD_SCALE: f32 = 2.5;
+
+/// Coarsest detail that a broken jet has on Potato, by how many broken ones are
+/// nearer and whether there are others at all. Several wrecks lie close
+/// together after a fight, and only one of them is looked at.
+fn wreck_lod(nearer: usize, broken: usize) -> usize {
+    match (nearer, broken) {
+        (0, 0 | 1) => 0,
+        (0, _) => 1,
+        _ => 2,
+    }
+}
+
+/// Floor for the LOD of jet `i` among all that are drawn.
+fn potato_floor(instances: &[AircraftInstance], i: usize) -> usize {
+    let broken = |a: &AircraftInstance| !a.anim.loose.gone.is_empty();
+    let me = &instances[i];
+    if !broken(me) {
+        return 0;
+    }
+    let far = me.position_rel_m.length_squared();
+    let all = instances.iter().filter(|a| broken(a));
+    let nearer = all
+        .clone()
+        .filter(|a| a.position_rel_m.length_squared() < far);
+    wreck_lod(nearer.count(), all.count())
+}
 
 /// Selects external LOD index `0..=3` from camera distance with hysteresis.
 pub fn select_lod(distance_m: f32, prev_lod: Option<usize>) -> usize {
@@ -192,6 +219,8 @@ pub struct AircraftAnim {
     pub ejected: bool,
     /// How black a fire has made it, `0..=1`.
     pub burnt: f32,
+    /// What has broken off it.
+    pub loose: LooseParts,
 }
 
 impl AircraftAnim {
@@ -332,6 +361,7 @@ pub(crate) struct RigMesh {
 #[derive(Debug)]
 struct RigGpu {
     rig: Rig,
+    torn: TornGpu,
     lods: Vec<[Option<RigMesh>; 2]>,
 }
 
@@ -371,7 +401,9 @@ impl AircraftGpu {
     /// `u_flex` of the hinged programs for `anim`; all zero leaves the jet
     /// straight.
     pub(crate) fn flex_rows(&self, anim: &AircraftAnim) -> [[f32; 4]; 5] {
-        self.flex.map_or(UNBENT, |shape| shape.rows(&anim.flex))
+        // A bent wing would no longer meet the edge it was torn from.
+        let whole = self.flex.filter(|_| anim.loose.gone.is_empty());
+        whole.map_or(UNBENT, |shape| shape.rows(&anim.flex))
     }
 
     /// Where the point `p` of the unbent jet is, in its own axes.
@@ -379,16 +411,37 @@ impl AircraftGpu {
         self.flex.map_or(p, |shape| shape.at(&anim.flex, p))
     }
 
-    /// Bone matrices for `anim`, if this is a hinged model.
-    pub(crate) fn pose(&self, anim: &AircraftAnim) -> Option<Pose> {
-        self.rig.as_ref().map(|r| r.rig.pose(anim))
+    /// Whether its parts hang on hinges and are drawn in one call.
+    pub(crate) fn is_hinged(&self) -> bool {
+        self.rig.is_some()
     }
 
-    /// Draws the opaque hinged mesh of `lod` with whatever program is bound.
-    pub(crate) fn draw_rig_opaque(&self, gl: &Gl, lod: usize) -> Result<(), GlError> {
-        match self.rig.as_ref().and_then(|r| r.mesh(lod, false)) {
-            Some(m) => gl.draw_indexed_triangles(&m.vao, 0, m.index_count),
-            None => Ok(()),
+    /// The opaque meshes of a hinged model for `anim` with the bones of each:
+    /// one while the jet is whole, two once something has broken off.
+    pub(crate) fn rig_opaque(
+        &self,
+        lod: usize,
+        anim: &AircraftAnim,
+    ) -> Vec<(&RigMesh, Vec<[f32; 4]>)> {
+        let Some(r) = &self.rig else {
+            return Vec::new();
+        };
+        let rows = r.rig.pose(anim).rows();
+        if anim.loose.gone.is_empty() {
+            r.mesh(lod, false).map(|m| (m, rows)).into_iter().collect()
+        } else {
+            r.torn.meshes(lod, anim, rows).collect()
+        }
+    }
+
+    /// Distance from the camera to the nearest part of a jet, metres.
+    fn nearest_m(&self, inst: &AircraftInstance) -> f32 {
+        match &self.rig {
+            Some(r) if !inst.anim.loose.gone.is_empty() => {
+                let loose = &inst.anim.loose;
+                loose.nearest_m(r.torn.breaks, inst.position_rel_m, inst.rotation)
+            }
+            _ => inst.position_rel_m.length(),
         }
     }
 
@@ -632,7 +685,8 @@ fn upload_rig(gl: &Gl, rig: Rig, bundle: &AircraftExternalBundle) -> Result<RigG
         let [opaque, glass] = rig.skin(model);
         lods.push([upload_rig_mesh(gl, &opaque)?, upload_rig_mesh(gl, &glass)?]);
     }
-    Ok(RigGpu { rig, lods })
+    let torn = TornGpu::upload(gl, &bundle.id, &rig, &bundle.lods)?;
+    Ok(RigGpu { rig, torn, lods })
 }
 
 pub(crate) fn upload_rig_mesh(gl: &Gl, mesh: &Skinned) -> Result<Option<RigMesh>, GlError> {
@@ -1381,7 +1435,7 @@ impl AircraftPass {
         };
 
         for (i, inst) in of_model(instances, model) {
-            let dist = inst.position_rel_m.length();
+            let dist = aircraft.nearest_m(inst);
             let lod_idx = inst.forced_lod.unwrap_or_else(|| {
                 let chosen = if thrifty {
                     select_lod(dist * THRIFTY_LOD_SCALE, Some(self.lod_memory[i])).max(1)
@@ -1390,7 +1444,11 @@ impl AircraftPass {
                     select_lod(dist * scale, Some(self.lod_memory[i]))
                 };
                 self.lod_memory[i] = chosen;
-                chosen
+                if use_potato {
+                    chosen.max(potato_floor(instances, i))
+                } else {
+                    chosen
+                }
             });
             let lod = &aircraft.lods[lod_idx.min(3)];
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
@@ -1409,37 +1467,35 @@ impl AircraftPass {
             }
             light_up(pbr, potato, inst);
 
-            if let Some(rig) = &aircraft.rig {
-                let Some(mesh) = rig.mesh(lod_idx, false) else {
-                    continue;
-                };
-                let rows = rig.rig.pose(&inst.anim).rows();
+            if hinged {
                 let flex = aircraft.flex_rows(&inst.anim);
-                if use_potato {
-                    potato.program.set_vec4_array(&potato.u_flex, &flex);
-                    potato.program.set_vec4_array(&potato.u_bones, &rows);
-                } else {
-                    pbr.program.set_vec4_array(&pbr.u_flex, &flex);
-                    pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+                for (mesh, rows) in aircraft.rig_opaque(lod_idx, &inst.anim) {
+                    if use_potato {
+                        potato.program.set_vec4_array(&potato.u_flex, &flex);
+                        potato.program.set_vec4_array(&potato.u_bones, &rows);
+                    } else {
+                        pbr.program.set_vec4_array(&pbr.u_flex, &flex);
+                        pbr.program.set_vec4_array(&pbr.u_bones, &rows);
+                    }
+                    let mat = mesh.material.and_then(|m| aircraft.materials.get(m));
+                    if tier == QualityTier::High
+                        && let Some(tex) = mat
+                            .and_then(|m| m.normal_tex)
+                            .and_then(|i| aircraft.images.get(i))
+                    {
+                        tex.bind(4)?;
+                    }
+                    draw_with_material(
+                        gl,
+                        use_potato,
+                        pbr,
+                        potato,
+                        (&mesh.vao, mesh.index_count),
+                        inst_mat,
+                        mat,
+                        aircraft.paint(inst),
+                    )?;
                 }
-                let mat = mesh.material.and_then(|m| aircraft.materials.get(m));
-                if tier == QualityTier::High
-                    && let Some(tex) = mat
-                        .and_then(|m| m.normal_tex)
-                        .and_then(|i| aircraft.images.get(i))
-                {
-                    tex.bind(4)?;
-                }
-                draw_with_material(
-                    gl,
-                    use_potato,
-                    pbr,
-                    potato,
-                    (&mesh.vao, mesh.index_count),
-                    inst_mat,
-                    mat,
-                    aircraft.paint(inst),
-                )?;
                 draw_stores(gl, aircraft, inst, lod_idx, tier, pbr, potato, inst_mat)?;
                 continue;
             }
@@ -2010,6 +2066,13 @@ mod tests {
             plume_size_m(MOVING_EXIT_M, 1.0, 1.0).1 > 2.0 * plume_size_m(MOVING_EXIT_M, 1.0, 0.2).1
         );
         assert!(plume_size_m(MOVING_EXIT_M, 1.0, 1.0).0 > plume_size_m(MOVING_EXIT_M, 0.2, 1.0).0);
+    }
+
+    #[test]
+    fn only_a_lone_wreck_is_drawn_in_full_on_potato() {
+        assert_eq!(wreck_lod(0, 1), 0);
+        assert_eq!(wreck_lod(0, 3), 1);
+        assert_eq!((wreck_lod(1, 3), wreck_lod(2, 3)), (2, 2));
     }
 
     #[test]

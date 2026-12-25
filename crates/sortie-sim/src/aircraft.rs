@@ -4,6 +4,7 @@ use std::path::Path;
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
+use sortie_core::breakup::Sections;
 
 use crate::aero::{self, AeroOutput, AeroSpec, SurfaceDeflections, SurfaceHealth};
 use crate::animation::AircraftAnimationState;
@@ -225,6 +226,8 @@ pub struct AircraftState {
     pub gear: GearState,
     /// Surface integrity for battle damage.
     pub health: SurfaceHealth,
+    /// Parts that have broken off.
+    pub torn: Sections,
     /// Set once the pilot has left; the canopy is gone too.
     pub ejection: Option<Ejection>,
     /// Canopy opening `0.0..=1.0`.
@@ -292,6 +295,7 @@ impl AircraftState {
             fbw: FbwState::default(),
             gear: GearState::retracted(),
             health: SurfaceHealth::default(),
+            torn: Sections::default(),
             ejection: None,
             canopy_open: 0.0,
             bays: BayDoors::default(),
@@ -351,6 +355,7 @@ impl AircraftState {
             },
             gear: GearState::deployed(),
             health: SurfaceHealth::default(),
+            torn: Sections::default(),
             ejection: None,
             canopy_open: 0.0,
             bays: BayDoors::default(),

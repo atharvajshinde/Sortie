@@ -6,12 +6,13 @@
 //! Everything is therefore drawn up to one tick (8.3 ms) in the past, at the
 //! exact time the frame stands for. The simulation itself is not touched.
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::AircraftState;
 use sortie_sim::bombs::Bomb;
 use sortie_sim::combat::CombatAircraft;
 use sortie_sim::gun::Projectile;
+use sortie_sim::loose::Loose;
 use sortie_sim::missile::{ActiveMissile, Flare};
 
 /// How far the drawn moment lies from the previous tick (`0`) to the latest
@@ -48,6 +49,21 @@ impl Blend {
     /// Age at the drawn moment of something `age_s` old at the latest tick.
     pub fn age_s(self, age_s: f64) -> f64 {
         (age_s - (1.0 - self.0) * SIM_DT_S).max(0.0)
+    }
+
+    /// Something that moved at `vel` in the latest tick, NED metres.
+    pub fn moved(self, pos: DVec3, vel: DVec3) -> DVec3 {
+        pos - vel * ((1.0 - self.0) * SIM_DT_S)
+    }
+
+    /// Place and turn of something that has come off a jet.
+    pub fn loose(self, l: &Loose) -> (DVec3, DQuat) {
+        if l.still {
+            return (l.pos_ned_m, l.att);
+        }
+        let turned = l.omega_body_rad_s * ((self.0 - 1.0) * SIM_DT_S);
+        let att = l.att * DQuat::from_scaled_axis(turned);
+        (self.moved(l.pos_ned_m, l.vel_ned_mps), att)
     }
 
     /// Falling bomb's position, NED metres. Like flares, it barely turns

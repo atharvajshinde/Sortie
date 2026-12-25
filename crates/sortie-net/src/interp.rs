@@ -153,6 +153,7 @@ fn between(a: &RemoteRecord, b: &RemoteRecord, t0: f64, t1: f64, t: f64) -> Remo
         stores_gone: late.stores_gone,
         broken: late.broken,
         empty: late.empty,
+        torn: late.torn,
     }
 }
 
@@ -185,6 +186,7 @@ mod tests {
             stores_gone: 0,
             broken: [false; 3],
             empty: false,
+            torn: Default::default(),
         }
     }
 

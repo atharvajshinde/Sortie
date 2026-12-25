@@ -1245,3 +1245,17 @@ the chip, so compare the clouds, which are the same work in both builds. 2560x14
 - The first version of this ground cost 30 ms more. What made it affordable: every ground program but those for the shore and the airfield now
   runs 16 pixels wide (D-856).
 - Most in ten views of each map: Potato 79 draws, 143,775 triangles, 49 MB of textures; Medium 185, 390,134, 127 MB; High 246, 755,873, 158 MB.
+
+## Several wrecks in view (2026-12-25)
+
+`--crash-demo wrecks --camera chase --profiler`, F-16C, Sierra, 1280x720, offscreen on llvmpipe. Five broken jets and a sixth whose pilot
+ejects. Draws, triangles and textures are from the profiler panel. Other work ran on the PC, so frame times are left out.
+
+| Tier | Moment | Draws | Triangles | Textures |
+|---|---|---|---|---|
+| Potato, every wreck in full | 9 s | 94 | 240,221 | 85.8 MB |
+| Potato, as it is now (D-804) | 6.7 s | 98 | 138,660 | 85.8 MB |
+| High | 3.7 s | 199 | 608,807 | 560.5 MB |
+
+- Limits on Potato: 150 draws, 150,000 triangles, 128 MB. The first row had four computer jets, without the one whose pilot ejects.
+- Not measured: frame times on a real GPU, and other jets than the F-16C on Potato. Their smaller models have about as many triangles.
