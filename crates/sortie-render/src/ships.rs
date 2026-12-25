@@ -5,7 +5,7 @@ use std::path::Path;
 
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use sortie_assets::{SHIP_LEVELS, load_ships};
-use sortie_core::ships::{Ship, ShipKind, ShipPose};
+use sortie_core::ships::{Ship, ShipBox, ShipKind, ShipPose};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Gl, GlError,
     Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
@@ -153,23 +153,16 @@ impl Solids {
         }
     }
 
-    /// Without `on` nothing casts a shadow.
-    fn apply(&self, p: &Program, kind: ShipKind, on: bool) {
-        let boxes = kind.boxes();
+    /// The boxes of `kind` that `cast` says cast a shadow.
+    fn apply(&self, p: &Program, kind: ShipKind, cast: impl Fn(&ShipBox) -> bool) {
+        let boxes: Vec<_> = kind.boxes().iter().filter(|b| cast(b)).collect();
         let (mut from, mut to) = ([[0.0; 4]; SOLIDS], [[0.0; 4]; SOLIDS]);
         for (k, b) in boxes.iter().take(SOLIDS).enumerate() {
             let v = |c: [f64; 3]| DVec3::from(c).as_vec3().extend(0.0).to_array();
             (from[k], to[k]) = (v(b.from_m), v(b.to_m));
         }
-        p.set_i32(
-            &self.count,
-            if on {
-                boxes.len().min(SOLIDS) as i32
-            } else {
-                0
-            },
-        );
-        if on {
+        p.set_i32(&self.count, boxes.len().min(SOLIDS) as i32);
+        if !boxes.is_empty() {
             p.set_vec4_array(&self.from, &from);
             p.set_vec4_array(&self.to, &to);
         }
@@ -385,7 +378,7 @@ fn smoke(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<Billb
         (t >= ship.harm.fire_s && p.y > 0.5).then_some(p)
     };
     const LIFE_S: f64 = 46.0;
-    const EVERY_S: f64 = 0.85;
+    const EVERY_S: f64 = 0.6;
     let newest = (now_s / EVERY_S).floor();
     // From old to young, so that the thick part lies over the thin.
     for k in (0..(LIFE_S / EVERY_S) as i32).rev() {
@@ -404,9 +397,9 @@ fn smoke(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<Billb
         let drift = DVec3::new(5.4, 0.0, 2.6) * age * (1.0 - 0.5 * (-age / 8.0).exp());
         let spread = (0.10 * rise + 1.2 * big) * 1.6;
         let puff = DVec3::new((a - 0.5) * spread, rise, (b - 0.5) * spread);
-        let radius = big * fierce * (2.6 + 0.85 * age.powf(0.88)) * (0.85 + 0.4 * c);
+        let radius = big * fierce * (4.2 + 1.15 * age.powf(0.9)) * (0.85 + 0.4 * c);
         let old = (age / LIFE_S).clamp(0.0, 1.0);
-        let alpha = (age / 0.6).min(1.0) * (1.0 - old).powf(1.3) * (0.80 - 0.35 * old);
+        let alpha = (age / 0.6).min(1.0) * (1.0 - old).powf(1.3) * (0.66 - 0.30 * old);
         let grey = 26.0 + 46.0 * old;
         out.push(BillboardParticle {
             pos_rel_m: (from + drift + puff - eye).as_vec3(),
@@ -459,7 +452,7 @@ fn foam(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<Billbo
     let half = ship.kind.half_length_m();
     let pose = ship.pose(now_s);
     let bow = pose.rotation * DVec3::Z;
-    for k in 0..18 {
+    for k in 0..32 {
         let k_ = f64::from(k);
         let every = 1.7 + 0.11 * k_;
         let turn = now_s / every + k_ * 0.37;
@@ -473,10 +466,10 @@ fn foam(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<Billbo
             0.03 * half * age * c,
             pose.pos_m.z + bow.z * along + bow.x * aside,
         );
-        let alpha = strength * (std::f64::consts::PI * age).sin() * 0.55;
+        let alpha = strength * (std::f64::consts::PI * age).sin() * 0.34;
         out.push(BillboardParticle {
             pos_rel_m: (at - eye).as_vec3(),
-            radius_m: (half * (0.035 + 0.055 * age)) as f32,
+            radius_m: (half * (0.022 + 0.04 * age)) as f32,
             color: Rgba8([222, 228, 230, (alpha * 255.0) as u8]),
             additive: false,
         });
@@ -609,7 +602,9 @@ impl HullProgram {
         let sun = turn.inverse() * Vec3::from(scene.view.sun_dir);
         p.set_vec3(&self.sun_on_ship, sun.to_array());
         let near = tier != QualityTier::Potato && s.size > 0.03;
-        self.solids.apply(p, s.ship.kind, near);
+        // The hull is round where its boxes have corners, which would shade it.
+        self.solids
+            .apply(p, s.ship.kind, |b| near && b.from_m[1] >= 0.0);
     }
 }
 
@@ -684,7 +679,7 @@ impl WaterProgram {
         p.set_mat4(&self.to_ship, &model.inverse().to_cols_array());
         let [r, g, b] = look(s.ship.kind).mean;
         p.set_vec4(&self.look, [r, g, b, reach]);
-        self.solids.apply(p, s.ship.kind, true);
+        self.solids.apply(p, s.ship.kind, |_| true);
         gl.draw_triangles(&self.vao, 0, 6)
     }
 }
@@ -708,7 +703,7 @@ fn ribs(ship: &Ship, time_s: f64) -> Vec<Rib> {
     let long = 2.0 * half_length;
     // Close together where the bow wave bends, then farther and farther.
     const RIBS: i32 = 44;
-    let end = long + v * WAKE_S;
+    let end = half_length + 0.999 * v * WAKE_S;
     let moving = ship.speed_at(time_s) / v.max(0.01);
     let mut out = Vec::new();
     for k in 0..=RIBS {
@@ -859,10 +854,14 @@ mod tests {
                         })
                     })
                 };
-                // Masts, aerials and booms stick out.
+                // Masts, aerials and booms stick out; on the coarse levels
+                // they are a larger share of the corners.
                 let share =
                     m.positions.iter().filter(inside).count() as f32 / m.positions.len() as f32;
-                assert!(share > 0.8, "{kind:?} level {k}: {share}");
+                assert!(
+                    share > [0.8, 0.8, 0.75, 0.75][k],
+                    "{kind:?} level {k}: {share}"
+                );
                 let far = m.positions.iter().map(|p| p[2]).fold(0.0, f32::max);
                 let half = kind.half_length_m() as f32;
                 assert!((far - half).abs() < 0.06 * half, "{kind:?} {k}: {far}");
@@ -922,7 +921,7 @@ mod tests {
         ship.hit_by_bomb(ship.pose(60.0).world(DVec3::Y * 10.0), 60.0);
         assert!(puffs(&ship, 60.5) < 3);
         assert!(puffs(&ship, 200.0) > 40);
-        assert!(puffs(&ship, 200.0) < 70);
+        assert!(puffs(&ship, 200.0) < 80);
     }
 
     #[test]

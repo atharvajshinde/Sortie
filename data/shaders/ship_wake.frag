@@ -55,8 +55,10 @@ void main() {
     // thirds as long as the waves that follow the ship.
     float lambda = max(0.667 * 6.2832 * speed * speed / 9.81, 1.5);
     float arm = KELVIN * aft;
-    float arm_wide = 0.10 * aft + 1.6 * lambda;
+    float arm_wide = 0.08 * aft + 0.35 * lambda;
     float in_arm = exp(-pow((out_m - 0.93 * arm) / arm_wide, 2.0)) * smoothstep(0.0, 2.0 * lambda, aft);
+    // Nothing may be left where the strip ends (`ribs` in ships.rs).
+    in_arm *= 1.0 - smoothstep(0.70, 0.98, out_m / (2.0 * beam + 0.52 * max(aft, 0.0)));
     vec2 crest_dir = vec2(sign(side) * 0.8161, -0.5779);     // to port, astern reversed
     float phase = 6.2832 * (0.5779 * aft + 0.8161 * out_m) / lambda;
     float far_px = dist * 0.0012 / max(-view_dir.y, 0.02);

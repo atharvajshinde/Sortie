@@ -157,8 +157,10 @@ def hull(m, spec, stations, deck_color, cross=1):
     for a, b in zip(rows, rows[1:]):
         for k, c in enumerate(colors):
             q = [a[k], a[k + 1], b[k + 1], b[k]]
-            m.face(q[::-1], c)
-            m.face([p * flip for p in q], c)
+            n = np.cross(q[1] - q[0], q[2] - q[0])
+            assert n[0] > -1e-6 or abs(n[0]) < 0.35 * np.linalg.norm(n), "a side of the hull is inside out"
+            m.face(q, c)
+            m.face([p * flip for p in q[::-1]], c)
         # Bottom and deck, wound by hand because they need not be flat.
         m.face([a[0], b[0], b[0] * flip, a[0] * flip], colors[0])
         for i in range(cross):
@@ -259,8 +261,9 @@ def cargo(lod):
         m.storey(rect(wing, (-55.0, -45.8)), (19.5, 22.6), cream, (1.5, 0.22), (20.7, 21.9), detail=lod == 0, roof=STEEL)
     else:
         m.box((-9.0, 9.0), (6.0, 22.0), (-60.0, -46.0), cream)
-    m.box((-2.2, 2.2), (6.0, 23.6), (-65.0, -60.2), side, shrink=(0.2, 0.4))
-    m.box((-1.9, 1.9), (23.6, 25.0), (-64.5, -60.7), DARK)
+    m.box((-3.4, 3.4), (6.0, 17.2), (-65.4, -59.6), cream)
+    m.box((-2.2, 2.2), (17.2, 23.0), (-65.0, -60.6), side, shrink=(0.25, 0.5))
+    m.box((-1.8, 1.8), (23.0, 24.2), (-64.4, -61.2), DARK)
     if lod < 3:
         m.tube((0, 22.6, -50.0), (0, 29.0, -50.0), 0.22, WHITE, 5, 0.12)
         for z in (-11.3, 20.1):
