@@ -86,9 +86,9 @@ impl FlightSession {
                 continue;
             }
             if p.online && role.is_system() {
-                self.note = Some(("NOT AVAILABLE ONLINE", NOTE_S));
+                self.set_note("NOT AVAILABLE ONLINE", NOTE_S, false);
             } else if !p.armed && role.is_weapon() {
-                self.note = Some((UNARMED, NOTE_S));
+                self.set_note(UNARMED, NOTE_S, false);
             } else if let Some(on) = role.is_on(&p) {
                 role.switch(&mut p, !on);
                 self.cockpit.key_moved(role);
@@ -109,9 +109,9 @@ impl FlightSession {
             ButtonAction::DeployFlare,
         ];
         if !p.armed && weapon_keys.into_iter().any(pressed) {
-            self.note = Some((UNARMED, NOTE_S));
+            self.set_note(UNARMED, NOTE_S, false);
         } else if !p.armed && pressed(ButtonAction::CycleTarget) {
-            self.note = Some(("THIS JET HAS NO RADAR", NOTE_S));
+            self.set_note("THIS JET HAS NO RADAR", NOTE_S, false);
         }
         self.put(&p);
         if pressed(ButtonAction::ToggleAirbrake) {
@@ -131,7 +131,7 @@ impl FlightSession {
             } else {
                 "AUTOMATIC START OFF"
             };
-            self.note = Some((text, NOTE_S));
+            self.set_note(text, NOTE_S, false);
         }
     }
 
@@ -227,7 +227,7 @@ impl FlightSession {
             // The brake stays with the pilot, who must be ready to steer.
             None | Some(Task::ParkingBrake | Task::Flat) => {
                 self.auto_start_s = None;
-                self.note = Some(("AUTOMATIC START DONE", NOTE_S));
+                self.set_note("AUTOMATIC START DONE", NOTE_S, false);
             }
             Some(task) => {
                 let mut p = self.places();

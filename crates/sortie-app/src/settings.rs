@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sortie_assets::liveries::STANDARD;
 use sortie_audio::AudioLevels;
 use sortie_render::QualityTier;
-use sortie_render::hud::HudUnits;
+use sortie_render::hud::{GunSightMode, HudStyle as RenderHudStyle, HudUnits};
 
 use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::{DEFAULT_SKY, Weather};
@@ -179,6 +179,74 @@ impl Units {
         match self {
             Self::Metric => format!("{kg:.0} kg"),
             Self::Aviation => format!("{:.0} lb", kg / 0.453_592_37),
+        }
+    }
+}
+
+/// Style of the air-to-air gunsight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GunSight {
+    /// Lead aim circle ahead of the locked target.
+    #[default]
+    Lead,
+    /// Real F-16 LCOS pipper and full EEGS funnel.
+    Lcos,
+}
+
+impl GunSight {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Lead => Self::Lcos,
+            Self::Lcos => Self::Lead,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lead => "Lead pipper",
+            Self::Lcos => "Real LCOS",
+        }
+    }
+
+    /// The HUD's name for it.
+    pub fn hud(self) -> GunSightMode {
+        match self {
+            Self::Lead => GunSightMode::Lead,
+            Self::Lcos => GunSightMode::Lcos,
+        }
+    }
+}
+
+/// Amount of tactical guidance shown on the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HudStyle {
+    /// Unlocked radar contacts, plain weapon names, cues and hit feedback.
+    #[default]
+    Tactical,
+    /// Authentic minimalist F-16 HUD.
+    Minimal,
+}
+
+impl HudStyle {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Tactical => Self::Minimal,
+            Self::Minimal => Self::Tactical,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tactical => "Tactical",
+            Self::Minimal => "Minimal real",
+        }
+    }
+
+    /// The HUD's name for it.
+    pub fn hud(self) -> RenderHudStyle {
+        match self {
+            Self::Tactical => RenderHudStyle::Tactical,
+            Self::Minimal => RenderHudStyle::Minimal,
         }
     }
 }
@@ -358,6 +426,10 @@ pub struct Settings {
     pub pilot_percent: u8,
     pub units: Units,
     pub hud_brightness_percent: u8,
+    pub gun_sight: GunSight,
+    pub hud_style: HudStyle,
+    /// Block AIM-9 launch unless the IR seeker has a real lock.
+    pub require_missile_lock: bool,
     pub night_cards: bool,
     pub flight_hints: bool,
     /// Line on the ground from the jet to the runway.
@@ -399,6 +471,9 @@ impl Default for Settings {
             pilot_percent: 70,
             units: Units::Metric,
             hud_brightness_percent: 100,
+            gun_sight: GunSight::default(),
+            hud_style: HudStyle::default(),
+            require_missile_lock: true,
             night_cards: false,
             flight_hints: true,
             taxi_line: true,
@@ -546,6 +621,23 @@ mod tests {
         assert_eq!(s.pilot.auto_look, AutoLook::Always);
         assert_eq!(s.pilot.turn_speed_percent, PilotSettings::TURN_SPEED.0);
         assert!(s.pilot.show_body, "fields that are not in the file");
+        assert_eq!(s.gun_sight, GunSight::Lead);
+        assert_eq!(s.hud_style, HudStyle::Tactical);
+        assert!(s.require_missile_lock);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn combat_interface_settings_round_trip() {
+        let dir = temp("combat-interface");
+        let s = Settings {
+            gun_sight: GunSight::Lcos,
+            hud_style: HudStyle::Minimal,
+            require_missile_lock: false,
+            ..Settings::default()
+        };
+        s.save(&dir);
+        assert_eq!(Settings::load(&dir), s);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

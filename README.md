@@ -425,8 +425,8 @@ cargo run --release -p sortie-net --bin sortie-server
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| `W` `S` | Nose down, nose up | `Space` | Fire the cannon |
-| `A` `D` | Roll left, right | `Enter` | Launch a missile, or drop a bomb in `CCIP` (`M`) |
+| `W` `S` | Nose down, nose up | `Space` or left click | Fire the cannon |
+| `A` `D` | Roll left, right | `Enter` or right click | Launch a missile, or drop a bomb |
 | `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare and chaff |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
@@ -434,7 +434,7 @@ cargo run --release -p sortie-net --bin sortie-server
 | `0` | Taxi light, landing light, off | `O` | Canopy, on the ground |
 | `Alt` | Pointer for the switches, while held or after a tap | `C` or middle mouse | Look round in the cockpit |
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
-| Mouse | Fly to the white circle | Click | Fire the cannon |
+| Mouse | Fly to the white circle | Left / right click | Fire cannon / launch missile or drop bomb |
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
 | `Backspace` | Eject, held for half a second | | |

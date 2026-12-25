@@ -20,8 +20,9 @@ use sortie_render::avionics::{
 use sortie_render::camera::direction;
 use sortie_render::clouds::CloudWeather;
 use sortie_render::hud::{
-    FUNNEL_POINTS, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudGuide, HudMissileCue,
-    HudMode, HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
+    FUNNEL_POINTS, GunSightMode, HudBomb, HudBombResult, HudFunnelPoint, HudGaze, HudGuide,
+    HudMissileCue, HudMode, HudRadarContact, HudState, HudSteering, HudSteerpoint, HudStyle,
+    HudTargetCue, MAX_HUD_CONTACTS, SteerName,
 };
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
 use sortie_render::sky::{SkyPalette, SkyView};
@@ -139,6 +140,12 @@ pub struct FlightSession {
     pub steering: Steering,
     /// Active HUD weapon mode (`NAV`, `EEGS`, `SRM`, `CCIP`).
     pub hud_mode: HudMode,
+    /// Air-to-air gunsight mode (`Lead` or `Lcos`).
+    pub gun_sight: GunSightMode,
+    /// HUD presentation style (`Tactical` or `Minimal`).
+    pub hud_style: HudStyle,
+    /// Require an IR seeker lock before launching an AIM-9.
+    pub require_missile_lock: bool,
     /// Master Arm switch.
     pub master_arm: bool,
     /// Currently radar/padlock designated target entity id.
@@ -229,6 +236,10 @@ pub struct FlightSession {
     crash_demo: Option<(CrashDemo, f64)>,
     /// Short note beside the view, and the seconds it stays.
     pub note: Option<(&'static str, f64)>,
+    /// True to render the current status note in amber (warnings / kills).
+    pub note_amber: bool,
+    /// Remaining duration of the tactical hit-marker flash around the gun cross.
+    hit_marker_s: f64,
     /// Climb rate at the last frame in the air, for the bump of a landing.
     last_climb_mps: Option<f64>,
     /// Flies the player's jet in the dogfight demo.
@@ -313,6 +324,9 @@ impl FlightSession {
             camera: CameraRig::new(initial_camera, render_pos, fwd_d),
             steering: Steering::default(),
             hud_mode: HudMode::Nav,
+            gun_sight: GunSightMode::Lead,
+            hud_style: HudStyle::Tactical,
+            require_missile_lock: true,
             master_arm: true,
             locked_target_id: None,
             // Hidden at start: a small hint in the corner says H shows it.
@@ -354,6 +368,8 @@ impl FlightSession {
             show_body: true,
             body: Body::new(inputs.gear_down),
             note: None,
+            note_amber: false,
+            hit_marker_s: 0.0,
             last_climb_mps: None,
             demo_pilot: None,
             bomb_demo: None,
@@ -916,9 +932,68 @@ impl FlightSession {
         });
         self.mission_eval_accum_s = 0.0;
         let _ = rt.evaluate(&mut self.world)?;
+        self.select_mission_start_state(&entry.desc, terrain);
         self.mission = Some(rt);
         self.active_mission_idx = Some(idx);
         Ok(())
+    }
+
+    /// Picks the initial weapon mode and radar lock for an airborne mission.
+    fn select_mission_start_state(
+        &mut self,
+        desc: &sortie_script::desc::MissionDesc,
+        terrain: &Terrain,
+    ) {
+        if !self.armed() || !matches!(desc.player_start, PlayerStart::Airborne { .. }) {
+            self.hud_mode = HudMode::Nav;
+            return;
+        }
+        let own_pos = self.world.player().state.pos_ned_m;
+        let nearest_hostile_m = self
+            .world
+            .aircraft
+            .iter()
+            .filter(|a| !a.is_player && !a.friendly && a.is_alive())
+            .map(|a| (a.state.pos_ned_m - own_pos).length())
+            .min_by(f64::total_cmp);
+        let has_hostile_air = nearest_hostile_m.is_some();
+        let has_ground_targets = !desc.ground_targets.is_empty();
+        let player = self.world.player();
+        let aim9s = player.aim9_count;
+        let aim120s = player.aim120_count;
+        let bombs = self.stores.count(StoreKind::Mk82);
+
+        self.hud_mode = if !has_hostile_air && has_ground_targets && bombs > 0 {
+            HudMode::Bomb
+        } else if has_hostile_air {
+            if desc.id == "03_gunnery" || (aim9s == 0 && aim120s == 0) {
+                HudMode::Gun
+            } else if aim120s > 0 && nearest_hostile_m.is_some_and(|d| d > 10_000.0) {
+                HudMode::Aim120
+            } else if aim9s > 0 {
+                HudMode::Aim9
+            } else if aim120s > 0 {
+                HudMode::Aim120
+            } else {
+                HudMode::Gun
+            }
+        } else {
+            HudMode::Nav
+        };
+        self.drop_missing_mode();
+        self.cockpit.restart(&self.places());
+
+        if has_hostile_air {
+            let ground = |x: f64, z: f64| terrain.height_at(x, z);
+            let contacts = self.world.player_radar_contacts(None, &ground);
+            self.locked_target_id = contacts.into_iter().find(|c| !c.friendly).map(|c| c.id);
+        }
+    }
+
+    /// Shows a short HUD status note across all camera views.
+    pub fn set_note(&mut self, text: &'static str, seconds: f64, amber: bool) {
+        self.note = Some((text, seconds));
+        self.note_amber = amber;
     }
 
     /// Leaves any active Lua mission for free flight from this place.
@@ -1182,6 +1257,9 @@ impl FlightSession {
         self.pointer_key = TapHold::default();
         self.cockpit.restart(&self.places());
         self.locked_target_id = None;
+        self.hit_marker_s = 0.0;
+        self.note = None;
+        self.note_amber = false;
         self.effects.clear();
         self.air.clear();
         self.flexing.clear();
@@ -1189,17 +1267,29 @@ impl FlightSession {
         self.snap_camera();
     }
 
-    /// Cycles locked target strictly across aircraft currently detected on the player's radar.
+    /// Cycles locked target strictly across aircraft currently detected on the player's radar,
+    /// prioritizing hostiles ahead of friendlies.
     pub fn cycle_target(&mut self, terrain: &Terrain) {
+        if !self.armed() || self.panel_power() != PanelPower::Full {
+            self.locked_target_id = None;
+            return;
+        }
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
-        let detected_ids: Vec<u32> = self
+        let mut contacts = self
             .world
-            .player_radar_contacts(self.locked_target_id, &ground)
-            .into_iter()
-            .map(|c| c.id)
-            .collect();
+            .player_radar_contacts(self.locked_target_id, &ground);
+        // Sort hostiles first, then nearest slant range, then id (without
+        // pinning the current lock to index 0 so repeated presses cycle cleanly).
+        contacts.sort_by(|a, b| {
+            a.friendly
+                .cmp(&b.friendly)
+                .then_with(|| a.range_m.total_cmp(&b.range_m))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let detected_ids: Vec<u32> = contacts.into_iter().map(|c| c.id).collect();
         if detected_ids.is_empty() {
             self.locked_target_id = None;
+            self.set_note("NO RADAR CONTACTS AHEAD", panel::NOTE_S, false);
             return;
         }
         let next_idx = self
@@ -1207,6 +1297,89 @@ impl FlightSession {
             .and_then(|cur| detected_ids.iter().position(|&id| id == cur))
             .map_or(0, |i| (i + 1) % detected_ids.len());
         self.locked_target_id = Some(detected_ids[next_idx]);
+    }
+
+    /// Explains why the AIM-9 seeker has no IR lock.
+    fn aim9_no_lock_reason(&self) -> &'static str {
+        let player = self.world.player();
+        if let Some(tid) = self.locked_target_id
+            && let Some(tgt) = self.world.aircraft_by_id(tid).filter(|a| a.is_alive())
+        {
+            let rel = tgt.state.pos_ned_m - player.state.pos_ned_m;
+            let range = rel.length().max(1.0);
+            let nose = (player.state.att * DVec3::X).normalize();
+            let off_bore = nose.dot(rel / range).clamp(-1.0, 1.0).acos();
+            let max_ir = tgt.ir_source().lock_range_m(player.state.pos_ned_m);
+            let gimbal = self.world.aim9_spec.gimbal_limit_rad * 0.75;
+            if range > max_ir {
+                return "TOO FAR FOR AIM-9";
+            }
+            if off_bore > gimbal {
+                return "POINT NOSE AT TARGET";
+            }
+        }
+        "NO IR LOCK — TARGET IN CIRCLE"
+    }
+
+    /// Attempts to launch an AIM-9, respecting `require_missile_lock`.
+    fn try_launch_aim9(&mut self, terrain: &Terrain) {
+        let player = self.world.player();
+        if player.aim9_count == 0 {
+            self.set_note("NO AIM-9 LEFT", panel::NOTE_S, true);
+            return;
+        }
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        let seeker = self
+            .world
+            .player_seeker(self.locked_target_id, true, &ground);
+        if self.require_missile_lock && seeker.locked_target_id.is_none() {
+            let reason = self.aim9_no_lock_reason();
+            self.set_note(reason, panel::NOTE_S, true);
+            return;
+        }
+        self.pending_fire_missile = true;
+        self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
+    }
+
+    /// Attempts to launch an AIM-120 with clear feedback when blocked.
+    fn try_launch_aim120(&mut self, terrain: &Terrain) {
+        let player = self.world.player();
+        if player.aim120_count == 0 {
+            self.set_note("NO AIM-120 LEFT", panel::NOTE_S, true);
+            return;
+        }
+        if player.state.gear.weight_on_wheels {
+            self.set_note("CANNOT LAUNCH ON GROUND", panel::NOTE_S, true);
+            return;
+        }
+        let ground = |x: f64, z: f64| terrain.height_at(x, z);
+        let valid_lock = self.locked_target_id.is_some_and(|tid| {
+            self.world
+                .player_radar_contacts(self.locked_target_id, &ground)
+                .iter()
+                .any(|c| c.id == tid)
+        });
+        if !valid_lock {
+            self.locked_target_id = None;
+            self.set_note("NO RADAR LOCK — PRESS TAB", panel::NOTE_S, true);
+            return;
+        }
+        self.pending_fire_aim120 = true;
+        self.set_note("AIM-120 LAUNCHED", panel::NOTE_S, false);
+    }
+
+    /// Attempts to drop a Mk 82 bomb with clear feedback when blocked.
+    fn try_drop_bomb(&mut self) {
+        if self.stores.count(StoreKind::Mk82) == 0 {
+            self.set_note("NO BOMBS LEFT", panel::NOTE_S, true);
+            return;
+        }
+        if self.world.player().state.gear.weight_on_wheels {
+            self.set_note("CANNOT DROP ON GROUND", panel::NOTE_S, true);
+            return;
+        }
+        self.pending_drop_bomb = true;
+        self.set_note("BOMB AWAY", panel::NOTE_S, false);
     }
 
     fn snap_camera(&mut self) {
@@ -1231,12 +1404,100 @@ impl FlightSession {
     /// Applies an evaluated [`ActionFrame`] to continuous flight and combat inputs.
     pub fn apply_action_frame(&mut self, frame: &ActionFrame, terrain: &Terrain) {
         apply_flight_axes(frame, &mut self.inputs);
-        self.pending_fire_gun = frame.is_held(ButtonAction::FireGun);
-        if frame.just_pressed(ButtonAction::FireMissile) {
-            match self.hud_mode {
-                HudMode::Bomb => self.pending_drop_bomb = true,
-                HudMode::Aim120 => self.pending_fire_aim120 = true,
-                HudMode::Nav | HudMode::Gun | HudMode::Aim9 => self.pending_fire_missile = true,
+
+        let gun_held = frame.is_held(ButtonAction::FireGun);
+        let gun_pressed = frame.just_pressed(ButtonAction::FireGun);
+        if !self.armed() {
+            self.pending_fire_gun = false;
+        } else if gun_held {
+            if self.panel_power() != PanelPower::Full {
+                self.pending_fire_gun = false;
+                if gun_pressed {
+                    self.set_note("NO WEAPON POWER", panel::NOTE_S, true);
+                }
+            } else if !self.master_arm {
+                self.pending_fire_gun = false;
+                if gun_pressed {
+                    self.set_note("MASTER ARM SAFE — PRESS N", panel::NOTE_S, true);
+                }
+            } else if self.world.player().gun.rounds_left == 0 {
+                self.pending_fire_gun = false;
+                if gun_pressed {
+                    self.set_note("GUN EMPTY", panel::NOTE_S, true);
+                }
+            } else {
+                if self.hud_mode == HudMode::Nav {
+                    self.hud_mode = HudMode::Gun;
+                }
+                self.pending_fire_gun = true;
+            }
+        } else {
+            self.pending_fire_gun = false;
+        }
+
+        if frame.just_pressed(ButtonAction::FireMissile) && self.armed() {
+            if self.panel_power() != PanelPower::Full {
+                self.set_note("NO WEAPON POWER", panel::NOTE_S, true);
+            } else if !self.master_arm {
+                self.set_note("MASTER ARM SAFE — PRESS N", panel::NOTE_S, true);
+            } else {
+                let player = self.world.player();
+                let aim9s = player.aim9_count;
+                let aim120s = player.aim120_count;
+                let bombs = self.stores.count(StoreKind::Mk82);
+                match self.hud_mode {
+                    HudMode::Nav => {
+                        let locked_far = self
+                            .locked_target_id
+                            .and_then(|id| self.world.aircraft_by_id(id))
+                            .filter(|a| a.is_alive())
+                            .is_some_and(|t| {
+                                (t.state.pos_ned_m - player.state.pos_ned_m).length() > 10_000.0
+                            });
+                        if aim120s > 0 && (locked_far || aim9s == 0) {
+                            self.hud_mode = HudMode::Aim120;
+                            self.try_launch_aim120(terrain);
+                        } else if aim9s > 0 {
+                            self.hud_mode = HudMode::Aim9;
+                            self.try_launch_aim9(terrain);
+                        } else if aim120s > 0 {
+                            self.hud_mode = HudMode::Aim120;
+                            self.try_launch_aim120(terrain);
+                        } else if bombs > 0 {
+                            self.hud_mode = HudMode::Bomb;
+                            self.try_drop_bomb();
+                        } else {
+                            self.set_note("NO ORDNANCE LEFT", panel::NOTE_S, true);
+                        }
+                    }
+                    HudMode::Gun => {
+                        let ground = |x: f64, z: f64| terrain.height_at(x, z);
+                        let seeker = self
+                            .world
+                            .player_seeker(self.locked_target_id, true, &ground);
+                        if aim9s > 0
+                            && (seeker.locked_target_id.is_some() || !self.require_missile_lock)
+                        {
+                            self.pending_fire_missile = true;
+                            self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
+                        } else if aim9s > 0 {
+                            self.hud_mode = HudMode::Aim9;
+                            let reason = self.aim9_no_lock_reason();
+                            self.set_note(reason, panel::NOTE_S, true);
+                        } else if aim120s > 0 {
+                            self.hud_mode = HudMode::Aim120;
+                            self.try_launch_aim120(terrain);
+                        } else if bombs > 0 {
+                            self.hud_mode = HudMode::Bomb;
+                            self.set_note("NO MISSILES — SWITCHED TO BOMB", panel::NOTE_S, false);
+                        } else {
+                            self.set_note("NO MISSILES LEFT", panel::NOTE_S, true);
+                        }
+                    }
+                    HudMode::Aim9 => self.try_launch_aim9(terrain),
+                    HudMode::Aim120 => self.try_launch_aim120(terrain),
+                    HudMode::Bomb => self.try_drop_bomb(),
+                }
             }
         }
         if frame.just_pressed(ButtonAction::DeployFlare) {
@@ -1294,6 +1555,7 @@ impl FlightSession {
             *left_s -= clamped_dt;
         }
         self.bomb_result = self.bomb_result.filter(|r| r.1 > 0.0);
+        self.hit_marker_s = (self.hit_marker_s - clamped_dt).max(0.0);
         self.step_panel(clamped_dt);
         self.step_eclipse_film(clamped_dt);
 
@@ -1305,6 +1567,7 @@ impl FlightSession {
             self.locked_target_id = None;
         }
 
+        let kills_before = self.world.player_kills;
         let mut merged = CombatTickEvents::default();
         let mut steps = 0;
         while self.accumulator_s >= SIM_DT_S && steps < 12 {
@@ -1375,8 +1638,22 @@ impl FlightSession {
             steps += 1;
         }
         self.frame_events = merged;
+        let me = self.world.player().id;
+        let gun_hit = self.server_hit
+            || !self.frame_events.target_hits.is_empty()
+            || self
+                .frame_events
+                .gun_hits
+                .iter()
+                .any(|h| h.shooter_id == me);
+        if gun_hit && self.hud_style == HudStyle::Tactical {
+            self.hit_marker_s = HIT_MARKER_S;
+        }
+        if self.world.player_kills > kills_before && self.hud_style == HudStyle::Tactical {
+            self.set_note("SPLASH — TARGET DESTROYED", KILL_NOTE_S, true);
+        }
         if self.ran_into().is_some() {
-            self.note = Some(("COLLISION: JET DAMAGED", panel::NOTE_S));
+            self.set_note("COLLISION: JET DAMAGED", panel::NOTE_S, true);
         }
         if let Some(r) = self.frame_events.bomb_results.last() {
             let shown = HudBombResult {
@@ -1724,6 +2001,9 @@ impl FlightSession {
             dt_s,
         );
         self.note = self.note.map(|(n, s)| (n, s - dt_s)).filter(|n| n.1 > 0.0);
+        if self.note.is_none() {
+            self.note_amber = false;
+        }
         self.camera.react(p_state.tas_mps, dt_s);
         let firing = self.pending_fire_gun && self.master_arm;
         // Outside views too: they show the pilot's head turning.
@@ -1993,7 +2273,12 @@ impl FlightSession {
         if let Some(tid) = self.locked_target_id
             && !radar_sim.iter().any(|c| c.id == tid)
         {
+            let still_alive = self.world.aircraft_by_id(tid).is_some_and(|a| a.is_alive());
             self.locked_target_id = None;
+            if still_alive && powered && self.hud_style == HudStyle::Tactical {
+                self.note = Some(("LOCK LOST — TURN TO TARGET", panel::NOTE_S));
+                self.note_amber = true;
+            }
         }
         let mut contacts = [None; MAX_CONTACTS];
         for (slot, c) in contacts.iter_mut().zip(radar_sim.iter()) {
@@ -2005,6 +2290,25 @@ impl FlightSession {
                 locked: c.locked,
                 friendly: c.friendly,
             });
+        }
+        let radar_hostiles = radar_sim.iter().filter(|c| !c.friendly).count().min(255) as u8;
+        let mut hud_contacts = [None; MAX_HUD_CONTACTS];
+        let mut hc = 0;
+        for c in radar_sim.iter().filter(|c| !c.locked) {
+            if hc >= MAX_HUD_CONTACTS {
+                break;
+            }
+            if let Some(ac) = self.world.aircraft_by_id(c.id).filter(|a| a.is_alive())
+                && let Some([u, v]) = project(blend.aircraft(ac).render_pos_m())
+            {
+                hud_contacts[hc] = Some(HudRadarContact {
+                    screen_u: u,
+                    screen_v: v,
+                    range_m: c.range_m as f32,
+                    friendly: c.friendly,
+                });
+                hc += 1;
+            }
         }
 
         let rwr_sim = if powered {
@@ -2086,16 +2390,22 @@ impl FlightSession {
                     .clamp(-1.0, 1.0)
                     .acos()
                     .to_degrees();
-                let sight = gun_sight(
-                    &self.world.gun_spec,
-                    &own_pose,
-                    &GunTarget {
-                        pos_ned_m: tgt_state.pos_ned_m,
-                        vel_ned_mps: tgt_state.vel_ned_mps,
-                        ..tgt.gun_target()
-                    },
-                    self.world.known_wind(own_pose.pos_ned_m, &ground),
-                );
+                let gun_target = GunTarget {
+                    pos_ned_m: tgt_state.pos_ned_m,
+                    vel_ned_mps: tgt_state.vel_ned_mps,
+                    ..tgt.gun_target()
+                };
+                let wind = self.world.known_wind(own_pose.pos_ned_m, &ground);
+                let lcos = gun_sight(&self.world.gun_spec, &own_pose, &gun_target, wind);
+                let gun_pipper_uv = match self.gun_sight {
+                    GunSightMode::Lead => {
+                        solve_gun_lead(&self.world.gun_spec, &own_pose, &gun_target, wind)
+                            .and_then(|(aim, _)| project(frames::ned_to_render_pos(aim)))
+                    }
+                    GunSightMode::Lcos => {
+                        lcos.and_then(|g| project(frames::ned_to_render_pos(g.point_ned_m)))
+                    }
+                };
 
                 HudTargetCue {
                     screen_u: u,
@@ -2104,9 +2414,8 @@ impl FlightSession {
                     range_m: range_m as f32,
                     closure_mps: closure_mps as f32,
                     off_boresight_deg: off_bore_deg as f32,
-                    gun_pipper_uv: sight
-                        .and_then(|g| project(frames::ned_to_render_pos(g.point_ned_m))),
-                    gun_hits: sight.is_some_and(|g| g.miss_m < GUN_HIT_M) && range_m < GUN_RANGE_M,
+                    gun_pipper_uv,
+                    gun_hits: lcos.is_some_and(|g| g.miss_m < GUN_HIT_M) && range_m < GUN_RANGE_M,
                     friendly: tgt.friendly,
                 }
             });
@@ -2119,6 +2428,13 @@ impl FlightSession {
         } else {
             (seeker.dlz, seeker.in_shoot_zone)
         };
+        let ir_max_range_m = self
+            .locked_target_id
+            .and_then(|id| self.world.aircraft_by_id(id))
+            .filter(|a| a.is_alive())
+            .map_or(0.0, |t| {
+                t.ir_source().lock_range_m(p_state.pos_ned_m) as f32
+            });
         let missile_cue = HudMissileCue {
             seeker_az_rad: seeker.seeker_az_rad as f32,
             seeker_el_rad: seeker.seeker_el_rad as f32,
@@ -2127,6 +2443,7 @@ impl FlightSession {
             r_max_m: zone.r_max_m as f32,
             r_ne_m: zone.r_ne_m as f32,
             r_min_m: zone.r_min_m as f32,
+            ir_max_range_m,
         };
 
         let hud = HudState {
@@ -2168,6 +2485,8 @@ impl FlightSession {
             aim120_clock: (self.world.player_aim120_clock()).map(|(on, s)| (on, s as f32)),
             flares: player.flares_left,
             target: hud_target,
+            contacts: hud_contacts,
+            radar_hostiles,
             steerpoint,
             guide,
             missile: missile_cue,
@@ -2190,8 +2509,17 @@ impl FlightSession {
                 off_nose_rad: self.camera.head.off_nose_rad(),
                 yaw_rad: self.camera.head.yaw_rad(),
                 label: self.camera.focus.map_or("", |f| f.kind.label()),
-                note: self.note.map_or("", |n| n.0),
+                note: "",
             }),
+            note: self.note.map_or("", |n| n.0),
+            note_amber: self.note_amber,
+            hit_marker: if self.hud_style == HudStyle::Tactical {
+                (self.hit_marker_s / HIT_MARKER_S).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            },
+            gun_sight: self.gun_sight,
+            style: self.hud_style,
             steering: self.hud_steering(&pose, aspect, circle, nose),
             taxi_too_fast: self.ramp.too_fast,
             ground_mps: p_state.vel_ned_mps.truncate().length() as f32,
@@ -2518,6 +2846,10 @@ fn climate(terrain: &Terrain) -> Climate {
 
 /// Seconds the result of a bomb stays on the HUD.
 const BOMB_RESULT_S: f64 = 7.0;
+/// Seconds the hit-marker X stays around the gun cross after a gun hit.
+const HIT_MARKER_S: f64 = 0.25;
+/// Seconds the tactical kill notice stays on screen.
+const KILL_NOTE_S: f64 = 2.5;
 /// A round this close to a jet's centre hits it, metres, and the farthest a
 /// shot is worth taking.
 const GUN_HIT_M: f64 = 4.5;
@@ -3109,5 +3441,193 @@ mod tests {
         assert!(s.world.player().is_alive());
         assert_eq!((scene, dark), (0.0, 0.0));
         assert_eq!(s.camera.mode, CameraMode::Chase);
+    }
+
+    #[test]
+    fn smart_mission_start_picks_weapon_mode_and_auto_locks() {
+        let (_, gunnery) = mission_session("03_gunnery");
+        assert_eq!(gunnery.hud_mode, HudMode::Gun);
+        assert!(gunnery.locked_target_id.is_some());
+
+        let (_, missiles) = mission_session("04_missiles");
+        assert_eq!(missiles.hud_mode, HudMode::Aim9);
+        assert!(missiles.locked_target_id.is_some());
+
+        let (_, bombing) = mission_session("06_bombing");
+        assert_eq!(bombing.hud_mode, HudMode::Bomb);
+        assert_eq!(bombing.locked_target_id, None);
+
+        let (_, radar) = mission_session("15_radar_missiles");
+        assert_eq!(radar.hud_mode, HudMode::Aim120);
+        assert!(radar.locked_target_id.is_some());
+
+        let (_, handling) = mission_session("00_handling");
+        assert_eq!(handling.hud_mode, HudMode::Nav);
+        assert_eq!(handling.locked_target_id, None);
+
+        let (_, cold) = mission_session("02_cold_start");
+        assert_eq!(cold.hud_mode, HudMode::Nav);
+        assert_eq!(cold.locked_target_id, None);
+        assert!(!cold.master_arm);
+
+        let (_, intercept) = mission_session("02_intercept");
+        assert_eq!(intercept.hud_mode, HudMode::Nav);
+        assert_eq!(intercept.locked_target_id, None);
+
+        let (_, eclipse) = mission_in("xf15", "21_moon_shadow");
+        assert_eq!(eclipse.hud_mode, HudMode::Nav);
+        assert_eq!(eclipse.locked_target_id, None);
+        assert!(!eclipse.armed());
+    }
+
+    #[test]
+    fn lead_and_lcos_gun_sights_project_on_opposite_sides_of_a_crossing_target() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
+        let jet = data.join("aircraft/f16c");
+        let mut s = FlightSession::new(
+            AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
+            StoresSpec::load(&jet.join("stores.ron")).expect("stores"),
+            0,
+            &terrain,
+            Vec3::new(0.0, 0.9, 4.4),
+            StartPlace::Air,
+            CameraMode::Cockpit,
+        );
+        let p = s.world.player().state;
+        let fwd = (p.att * DVec3::X).normalize();
+        let right = (p.att * DVec3::Y).normalize();
+        let heading = right.y.atan2(right.x);
+        // Target 600 m dead ahead, crossing hard to the right at 200 m/s.
+        let tgt_state = AircraftState::airborne(
+            &s.world.airframe.spec,
+            p.pos_ned_m + fwd * 600.0,
+            heading,
+            200.0,
+            START_FUEL_FRACTION,
+            1.0,
+        );
+        let tid = s.world.spawn_ai("DRONE", false, tgt_state, p.pos_ned_m);
+        s.locked_target_id = Some(tid);
+        s.hud_mode = HudMode::Gun;
+
+        s.gun_sight = GunSightMode::Lead;
+        let sc_lead = s.build_scene(&terrain, &FreeCamera::default_start(), 1280, 720, 0.0);
+        let cue_lead = sc_lead
+            .cockpit
+            .expect("cockpit")
+            .hud
+            .target
+            .expect("target");
+        let lead_u = cue_lead.gun_pipper_uv.expect("lead pipper")[0];
+
+        s.gun_sight = GunSightMode::Lcos;
+        let sc_lcos = s.build_scene(&terrain, &FreeCamera::default_start(), 1280, 720, 0.0);
+        let cue_lcos = sc_lcos
+            .cockpit
+            .expect("cockpit")
+            .hud
+            .target
+            .expect("target");
+        let lcos_u = cue_lcos.gun_pipper_uv.expect("lcos pipper")[0];
+
+        assert!(
+            lead_u > cue_lead.screen_u + 0.02,
+            "lead circle must project ahead (right) of rightward-crossing target: {lead_u} vs {}",
+            cue_lead.screen_u
+        );
+        assert!(
+            lcos_u < cue_lcos.screen_u - 0.02,
+            "LCOS pipper must project behind (left) of rightward-crossing target: {lcos_u} vs {}",
+            cue_lcos.screen_u
+        );
+    }
+
+    #[test]
+    fn firing_safety_and_missile_lock_gating_give_clear_feedback() {
+        let (terrain, mut s) = mission_session("00_handling");
+        let blank_frame =
+            || {
+                sortie_input::InputMapper::new(sortie_input::InputConfig::default_profile())
+                    .evaluate(&sortie_input::InputSnapshot::default(), 0.0, 0.0)
+            };
+        let press_action = |s: &mut FlightSession, action: ButtonAction| {
+            let mut f = blank_frame();
+            f.pressed[action.index()] = true;
+            f.held[action.index()] = true;
+            s.apply_action_frame(&f, &terrain);
+        };
+
+        // 1. Master arm safe blocks gun and missile with explicit note.
+        s.master_arm = false;
+        press_action(&mut s, ButtonAction::FireGun);
+        assert!(!s.pending_fire_gun);
+        assert_eq!(s.note.map(|n| n.0), Some("MASTER ARM SAFE — PRESS N"));
+
+        // 2. Pulling gun trigger in NAV while armed switches to Gun and fires.
+        s.master_arm = true;
+        s.hud_mode = HudMode::Nav;
+        press_action(&mut s, ButtonAction::FireGun);
+        assert_eq!(s.hud_mode, HudMode::Gun);
+        assert!(s.pending_fire_gun);
+
+        // 3. Require missile lock ON blocks blind AIM-9 launch in Gun/Aim9 and switches to Aim9.
+        s.require_missile_lock = true;
+        s.pending_fire_missile = false;
+        press_action(&mut s, ButtonAction::FireMissile);
+        assert_eq!(s.hud_mode, HudMode::Aim9);
+        assert!(!s.pending_fire_missile);
+        assert_eq!(s.note.map(|n| n.0), Some("NO IR LOCK — TARGET IN CIRCLE"));
+
+        // 4. Target too far -> explicit TOO FAR FOR AIM-9 note.
+        let p = s.world.player().state;
+        let fwd = (p.att * DVec3::X).normalize();
+        let far_tgt = AircraftState::airborne(
+            &s.world.airframe.spec,
+            p.pos_ned_m + fwd * 14_000.0,
+            0.0,
+            220.0,
+            START_FUEL_FRACTION,
+            0.7,
+        );
+        let far_id = s.world.spawn_ai("FAR BANDIT", false, far_tgt, p.pos_ned_m);
+        s.locked_target_id = Some(far_id);
+        press_action(&mut s, ButtonAction::FireMissile);
+        assert!(!s.pending_fire_missile);
+        assert_eq!(s.note.map(|n| n.0), Some("TOO FAR FOR AIM-9"));
+
+        // 5. Require missile lock OFF allows dumbfire launch.
+        s.require_missile_lock = false;
+        press_action(&mut s, ButtonAction::FireMissile);
+        assert!(s.pending_fire_missile);
+        assert_eq!(s.note.map(|n| n.0), Some("AIM-9 LAUNCHED"));
+
+        // 6. Tab targeting prioritizes hostiles ahead of friendlies.
+        let friend_state = AircraftState::airborne(
+            &s.world.airframe.spec,
+            p.pos_ned_m + fwd * 3_000.0,
+            0.0,
+            220.0,
+            START_FUEL_FRACTION,
+            0.7,
+        );
+        let _friend_id = s.world.spawn_ai("VIPER 2", true, friend_state, p.pos_ned_m);
+        s.locked_target_id = None;
+        s.cycle_target(&terrain);
+        assert_eq!(
+            s.locked_target_id,
+            Some(far_id),
+            "hostile must lock before nearer friendly"
+        );
+
+        // 7. No power blocks firing with NO WEAPON POWER.
+        let (cold_terrain, mut cold) = mission_session("02_cold_start");
+        cold.master_arm = true;
+        let mut f = blank_frame();
+        f.pressed[ButtonAction::FireGun.index()] = true;
+        f.held[ButtonAction::FireGun.index()] = true;
+        cold.apply_action_frame(&f, &cold_terrain);
+        assert!(!cold.pending_fire_gun);
+        assert_eq!(cold.note.map(|n| n.0), Some("NO WEAPON POWER"));
     }
 }

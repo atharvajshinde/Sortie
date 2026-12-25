@@ -40,9 +40,9 @@ function step(ctx)
     end
 
     local km = math.max(ctx.bandit_dist_m, 0) / 1000
-    local hint = "Tab locks, M selects SRM. Keep it near the nose. SHOOT on the HUD: Enter launches."
+    local hint = "Tab locks, M selects AIM-9. Keep the target near the nose; at SHOOT, RMB or Enter launches."
     if p.aim9_count == 0 then
-        hint = "No missiles left. Finish it with the gun: M, then Space within 600 m."
+        hint = "No AIM-9 left. Switch to GUN with M, then LMB or Space within 600 m."
     end
     if stage == 0 then
         return say(string.format("1/2  Shoot down the first drone, %.1f km", km), hint, 1)

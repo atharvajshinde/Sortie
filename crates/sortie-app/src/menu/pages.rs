@@ -1990,6 +1990,24 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             "The green symbols in flight.",
         ),
         choice(
+            "Gun sight",
+            s.gun_sight.label(),
+            Act::Set(Field::GunSight),
+            "Lead pipper shows where to aim ahead of the target. Real LCOS places the ring on the target.",
+        ),
+        choice(
+            "HUD style",
+            s.hud_style.label(),
+            Act::Set(Field::HudStyle),
+            "Tactical adds unlocked radar contacts, plain weapon names, cues and hit feedback. Minimal real matches an F-16 HUD.",
+        ),
+        choice(
+            "Require missile lock",
+            on_off(s.require_missile_lock),
+            Act::Set(Field::RequireMissileLock),
+            "Stops an AIM-9 from launching without an IR lock and says why.",
+        ),
+        choice(
             "Cards",
             if s.night_cards { "Night" } else { "Day" },
             Act::Set(Field::NightCards),

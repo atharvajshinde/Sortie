@@ -1502,6 +1502,9 @@ impl Game {
                 return;
             }
         }
+        fl.gun_sight = self.settings.gun_sight.hud();
+        fl.hud_style = self.settings.hud_style.hud();
+        fl.require_missile_lock = self.settings.require_missile_lock;
         fl.apply_switches(actions);
         fl.step_pointer(actions, dt_s);
         fl.hold_eject(actions.is_held(ButtonAction::Eject), dt_s);
@@ -1514,15 +1517,17 @@ impl Game {
             } else {
                 "FREE LOOK ON"
             };
-            fl.note = Some((text, NOTE_S));
+            fl.set_note(text, NOTE_S, false);
         }
         if actions.just_pressed(ButtonAction::ToggleAutoLook) {
             let mode = &mut self.settings.pilot.auto_look;
-            (*mode, fl.note) = if *mode == AutoLook::Off {
-                (AutoLook::default(), Some(("AUTO LOOK ON", NOTE_S)))
+            if *mode == AutoLook::Off {
+                *mode = AutoLook::default();
+                fl.set_note("AUTO LOOK ON", NOTE_S, false);
             } else {
-                (AutoLook::Off, Some(("AUTO LOOK OFF", NOTE_S)))
-            };
+                *mode = AutoLook::Off;
+                fl.set_note("AUTO LOOK OFF", NOTE_S, false);
+            }
         }
         if fl.camera.mode == CameraMode::FreeFly {
             if camera_before != CameraMode::FreeFly {
@@ -1917,6 +1922,9 @@ impl Game {
             let dark = f.session.ending.is_dark().then_some(self.debrief_s);
             let ends = f.session.ending.is_running();
             f.session.show_body = self.settings.pilot.show_body;
+            f.session.gun_sight = self.settings.gun_sight.hud();
+            f.session.hud_style = self.settings.hud_style.hud();
+            f.session.require_missile_lock = self.settings.require_missile_lock;
             f.session.ramp.show_line = self.settings.taxi_line;
             f.session.ramp.tier = self.tier;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);
@@ -1965,6 +1973,8 @@ impl Game {
                 if quiet {
                     (hud.show_help, hud.crashed) = (false, false);
                     (hud.gaze, hud.steering) = (None, None);
+                    hud.note = "";
+                    hud.hit_marker = 0.0;
                 }
             }
             if quiet {

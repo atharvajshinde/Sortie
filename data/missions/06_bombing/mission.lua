@@ -42,8 +42,8 @@ function step(ctx)
 
     if stage == 0 then
         return say(string.format("1/2  Fly to the trucks, %.1f km", ctx.waypoints[1].horiz_dist_m / 1000),
-            "Stay near 3,000 m. Press M until the HUD shows CCIP.", 1)
+            "Stay near 3,000 m in BOMB mode (M switches weapon).", 1)
     end
     return say(string.format("2/2  Destroy three trucks, %d of 3", wrecked),
-        "Dive at 30 degrees, put the cross on the trucks, Enter drops. The gun works on trucks too.", 1)
+        "Dive at 30 degrees, put the bomb ring on the trucks, RMB or Enter drops. LMB or Space fires the gun on trucks too.", 1)
 end
