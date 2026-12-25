@@ -18,7 +18,7 @@ MissionDesc(
             heading_deg: 275.0,
             speed_mps: 220.0,
             flares: 20,
-            aim9_count: 3,
+            aim9_count: 2,
         ),
         EnemySpawn(
             callsign: "RAIDER 1",
