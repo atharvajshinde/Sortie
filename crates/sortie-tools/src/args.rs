@@ -113,7 +113,7 @@ pub struct MapViewsArgs {
     /// File in `data/sky`; its hour replaces `sun_deg`.
     pub sky: Option<String>,
     pub weather: Option<Weather>,
-    /// Free pack to draw the map with.
+    /// Pack to draw the map with.
     pub pack: Option<PathBuf>,
 }
 

@@ -621,7 +621,7 @@ pub struct SceneryLayer {
     close: Option<close::CloseLayer>,
     forest: forest::Forest,
     clutter: clutter::ClutterLayer,
-    /// Real buildings of a free pack.
+    /// Real buildings of a pack.
     houses: Option<houses::Houses>,
     ramp: ramp::RampLayer,
 }

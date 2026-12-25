@@ -86,14 +86,6 @@ impl Surface {
         }
     }
 
-    /// 0 where the ground must stay as mapped (airfields, water), 1 where it
-    /// is free, see [`crate::relief::Shaped`].
-    pub fn freedom_at(&self, x: f64, z: f64) -> f64 {
-        self.relief.as_ref().map_or(1.0, |r| {
-            r.ground_at(&self.core, self.outer.as_ref(), x, z).free
-        })
-    }
-
     /// Height of the triangles between the samples of the map.
     pub fn sampled_height_at(&self, x: f64, z: f64) -> f64 {
         match &self.outer {

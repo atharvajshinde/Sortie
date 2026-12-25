@@ -536,16 +536,40 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
 #[derive(Debug)]
 pub struct TerrainPass {
     look: GroundLook,
+    pack: Option<PackLook>,
     single: ProgramSet,
     /// For the ground of the airfield, with its pavement and lamps.
     field: ProgramSet,
     /// Ground away from any shore and open water, on maps with a sea.
     dry: Option<ProgramSet>,
     water: Option<ProgramSet>,
-    /// All of them again for ground under a tile of a free pack: open ground,
+    /// All of them again for ground under a tile of a pack: open ground,
     /// airfield, dry ground.
     tiled: Option<(ProgramSet, ProgramSet, Option<ProgramSet>)>,
     dual: ProgramSet,
+}
+
+/// What the programs for a pack are compiled for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackLook {
+    /// Whether it has colour, or only shape.
+    pub colour: bool,
+}
+
+impl PackLook {
+    /// All that is the same for every tile is written into the program: a
+    /// uniform would take a register from the ground (D-856).
+    fn defines(self) -> String {
+        let [cs, co, ns, no] = hd_tiles::inner_parts();
+        let colour = if self.colour {
+            "#define HD_COLOUR 1\n"
+        } else {
+            ""
+        };
+        format!(
+            "#define HD_TILE 1\n{colour}#define HD_INNER vec4({cs:.8}, {co:.8}, {ns:.8}, {no:.8})\n"
+        )
+    }
 }
 
 /// The lighting variants of the terrain program.
@@ -627,8 +651,6 @@ struct TerrainProgram {
     u_hd_colour: Uniform,
     u_hd_slope: Uniform,
     u_hd_rect: Uniform,
-    u_hd_inner: Uniform,
-    u_hd_colours: Uniform,
     u_sky_cube: Uniform,
     u_surface_texels: Uniform,
     u_camera_alt_m: Uniform,
@@ -655,14 +677,15 @@ struct TerrainProgram {
 
 impl TerrainPass {
     /// Compiles the terrain program variants for maps of this look.
-    /// With `tiles` also those that draw a free pack.
-    pub fn new(gl: &Gl, look: GroundLook, tiles: bool) -> Result<Self, GlError> {
+    /// With `pack` also those that draw the tiles of a pack.
+    pub fn new(gl: &Gl, look: GroundLook, pack: Option<PackLook>) -> Result<Self, GlError> {
         let sea = look.has_sea();
         let by_the_sea = |labels, defines: &str| {
             sea.then(|| ProgramSet::new(gl, look, labels, defines))
                 .transpose()
         };
-        let tiled = if tiles {
+        let tiled = if let Some(pack) = pack {
+            let tile = pack.defines();
             Some((
                 ProgramSet::new(
                     gl,
@@ -673,7 +696,7 @@ impl TerrainPass {
                         "terrain-rich-tile",
                         "terrain-rich-aircraft-tile",
                     ],
-                    "#define HD_TILE 1\n",
+                    &tile,
                 )?,
                 ProgramSet::new(
                     gl,
@@ -684,7 +707,7 @@ impl TerrainPass {
                         "terrain-rich-field-tile",
                         "terrain-rich-aircraft-field-tile",
                     ],
-                    "#define HD_TILE 1\n#define AIRFIELD 1\n",
+                    &format!("{tile}#define AIRFIELD 1\n"),
                 )?,
                 by_the_sea(
                     [
@@ -693,7 +716,7 @@ impl TerrainPass {
                         "terrain-rich-dry-tile",
                         "terrain-rich-aircraft-dry-tile",
                     ],
-                    "#undef SEA\n#define DRY 1\n#define HD_TILE 1\n",
+                    &format!("#undef SEA\n#define DRY 1\n{tile}"),
                 )?,
             ))
         } else {
@@ -701,6 +724,7 @@ impl TerrainPass {
         };
         Ok(Self {
             look,
+            pack,
             tiled,
             dry: by_the_sea(
                 [
@@ -761,9 +785,9 @@ impl TerrainPass {
         self.look
     }
 
-    /// Whether it can draw the tiles of a free pack.
-    pub fn draws_tiles(&self) -> bool {
-        self.tiled.is_some()
+    /// The pack whose tiles it can draw.
+    pub fn pack_look(&self) -> Option<PackLook> {
+        self.pack
     }
 }
 
@@ -799,8 +823,6 @@ impl TerrainProgram {
             u_hd_colour: program.uniform("u_hd_colour"),
             u_hd_slope: program.uniform("u_hd_slope"),
             u_hd_rect: program.uniform("u_hd_rect"),
-            u_hd_inner: program.uniform("u_hd_inner"),
-            u_hd_colours: program.uniform("u_hd_colours"),
             u_sky_cube: program.uniform("u_sky_cube"),
             u_surface_texels: program.uniform("u_surface_texels"),
             u_camera_alt_m: program.uniform("u_camera_alt_m"),
@@ -1176,7 +1198,6 @@ fn bind_common_uniforms(
     if terrain.hd.is_some() {
         p.set_i32(&tp.u_hd_colour, hd_tiles::COLOUR_UNIT as i32);
         p.set_i32(&tp.u_hd_slope, hd_tiles::SLOPE_UNIT as i32);
-        p.set_vec4(&tp.u_hd_inner, hd_tiles::inner_parts());
     }
     sky_cube.bind(3)?;
     p.set_i32(&tp.u_macro, 0);
@@ -1256,7 +1277,6 @@ fn lay_tile(tp: &TerrainProgram, tile: Option<Tile<'_>>) -> Result<(), GlError> 
     }
     let [x, z, k] = tile.rect;
     p.set_vec4(&tp.u_hd_rect, [x, z, k, f32::from(tile.level)]);
-    p.set_f32(&tp.u_hd_colours, f32::from(u8::from(tile.colour.is_some())));
     Ok(())
 }
 
@@ -1438,6 +1458,17 @@ mod tests {
     use crate::camera::{CameraBasis, direction};
     use crate::lit::view_projection;
     use crate::sky::SkyView;
+
+    #[test]
+    fn pack_programs_carry_their_constants() {
+        let with = PackLook { colour: true }.defines();
+        let without = PackLook { colour: false }.defines();
+        assert!(with.contains("#define HD_COLOUR 1\n") && !without.contains("HD_COLOUR"));
+        for d in [with, without] {
+            assert!(d.starts_with("#define HD_TILE 1\n") && d.ends_with(")\n"));
+            assert!(d.contains("#define HD_INNER vec4(0.98437500, 0.00781250, "));
+        }
+    }
 
     #[test]
     fn only_ground_near_the_runway_is_airfield() {

@@ -1,4 +1,4 @@
-//! The real buildings of a free pack (D-858): each a box with a roof, in
+//! The real buildings of a pack (D-858): each a box with a roof, in
 //! colours of its country. They are part of the picture only; jets fly
 //! through them as they do through bushes, since the simulation is the same
 //! with and without a pack (D-859).
@@ -33,7 +33,7 @@ struct Colours {
 /// Painted timber: red, white, ochre and grey under dark roofs.
 const NORTH: Colours = Colours {
     walls: [
-        [128, 52, 42, 255],
+        [112, 48, 38, 255],
         [206, 204, 196, 255],
         [200, 198, 190, 255],
         [184, 148, 82, 255],
@@ -96,10 +96,6 @@ impl Houses {
             });
             for h in &houses {
                 let at = corner + DVec2::from(h.from_corner_m.map(f64::from));
-                // The game's own airfields stand where the real ones do.
-                if surface.freedom_at(at.x, at.y) < 1.0 {
-                    continue;
-                }
                 build(
                     &mut mesh,
                     h,
