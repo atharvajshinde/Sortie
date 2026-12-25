@@ -1097,7 +1097,7 @@ mod tests {
 
     fn posed(person: &Person, level: usize, pose: &PersonPose) -> Vec<Vec3> {
         let bones = Skeleton::of(person).expect("joints").solve(pose).1;
-        let place = |v: &sortie_assets::SkinnedVertex| {
+        let place = |v: &SkinnedVertex| {
             let [a, b] = v.joints.map(|j| bones[usize::from(j)]);
             a.blend(b, v.weight).moved(v.position)
         };
@@ -1114,7 +1114,7 @@ mod tests {
             assert_eq!(names, want);
             // Every joint moves something close up.
             for j in 0..Joint::COUNT {
-                let moves = |v: &sortie_assets::SkinnedVertex| {
+                let moves = |v: &SkinnedVertex| {
                     (usize::from(v.joints[0]) == j && v.weight > 0.4)
                         || (usize::from(v.joints[1]) == j && v.weight < 0.6)
                 };

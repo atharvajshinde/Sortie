@@ -491,10 +491,12 @@ mod tests {
         }
         let floats: Vec<f32> = l
             .mask
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
-        for (k, uv) in floats.chunks_exact(2).enumerate() {
+        for (k, uv) in floats.as_chunks::<2>().0.iter().enumerate() {
             let x = uv[0] * 0.5 + 0.5;
             let cell = (k / 3) as f32 * 0.25;
             assert!(x > cell && x < cell + 0.25, "vertex {k} at {x}");
