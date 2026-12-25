@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bakes a free pack with finer data for a map (D-857, D-858).
+"""Bakes a pack with finer data for a map (D-857, D-858).
 
   python3 scripts/hd/bake.py sierra --out /some/folder [--sample]
 
@@ -13,6 +13,7 @@ import argparse
 import io
 import math
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -307,6 +308,70 @@ def height_blob(a, level):
     return struct.pack("<ff", lo, step) + grey_png(q)
 
 
+# Houses ---------------------------------------------------------------------
+
+
+def cleared(rows, folder, core, sea):
+    """The houses that stand clear of water, roads, streams and airfields. One
+    that touches a road is moved aside by up to 12 m: the road drawn in the
+    game is some metres off the real one."""
+    ways = np.asarray(Image.open(folder / "ways.png")).astype(np.float32)
+    lake = (np.asarray(Image.open(folder / "landuse.png")) & 15) == 15
+    # The map takes dark crowns in a town for specks of water: less than 30 m
+    # across does not count.
+    wet = blurred(blurred(lake.astype(np.float32), 1) > 0.99, 1) > 0.01
+    k = (np.arange(7) / 3 - 1).astype(np.float32)
+    a, b = (t.ravel() for t in np.meshgrid(k, k))
+
+    def points(h):
+        c, s = np.cos(h[:, 4:5]), np.sin(h[:, 4:5])
+        u, v = a * h[:, 2:3] / 2, b * h[:, 3:4] / 2
+        return h[:, 0:1] + u * c - v * s, h[:, 1:2] + u * s + v * c
+
+    def texel(raster, x, z):
+        n = raster.shape[0]
+        g = [np.clip(((p - CORE_AT) / 40_960.0 * n), 0, n - 1.001) for p in (x, z)]
+        i, j = (t.astype(int) for t in g)
+        return raster[j, i], [(t - np.floor(t) - 0.5) * 40_960.0 / n for t in g]
+
+    def too_near(h):
+        """How far each house must move, east and south."""
+        t, here = texel(ways, *points(h))
+        off = (t[..., :2] - 128) * 0.5
+        rest = off - np.stack(here, -1)
+        long = np.hypot(off[..., 0], off[..., 1])
+        unit = np.where(long[..., None] > 0.75, off / np.maximum(long, 1e-3)[..., None], 0)
+        d = np.where(long > 0.75, np.abs((rest * unit).sum(-1)), 0)
+        need = np.where(t[..., 2] >= 30, np.maximum(t[..., 3] * 0.1 + 2.0 - d, 0), 0)
+        worst = need.argmax(1)
+        n = np.arange(len(h))
+        # Away from the line as the middle of the house sees it.
+        away = -unit[n, worst]
+        side = np.sign((away * (-rest[n, len(a) // 2])).sum(1))
+        return need[n, worst], away * np.where(side == 0, 1, side)[:, None]
+
+    rows = rows.copy()
+    start = rows[:, :2].copy()
+    for _ in range(6):
+        need, way = too_near(rows)
+        rows[:, :2] += way * (need + 0.3 * (need > 0))[:, None]
+    need, _ = too_near(rows)
+    x, z = points(rows)
+    road = (need > 0.5) | (np.hypot(*(rows[:, :2] - start).T) > 12)
+    water = texel(wet, x, z)[0].any(1)
+    if sea:
+        # Ground this low is under the waves of the game.
+        g = [((p - CORE_AT) / 20.0).astype(int) for p in (z, x)]
+        low = np.minimum(core[g[0], g[1]], core[g[0] + 1, g[1] + 1])
+        water |= (np.minimum(low, np.minimum(core[g[0] + 1, g[1]], core[g[0], g[1] + 1])) < 0.5).any(1)
+    field = (off_base(folder, x - SIDE_M / 2, z - SIDE_M / 2) < 1).any(1)
+    keep = ~(road | water | field)
+    moved = (rows[:, :2] != start).any(1) & keep
+    print(f"houses: {len(rows)}, kept {keep.sum()} ({moved.sum()} moved aside); on roads or streams {road.sum()}, "
+          f"in water {water.sum()}, on an airfield {field.sum()}", flush=True)
+    return rows[keep]
+
+
 # Tiles ----------------------------------------------------------------------
 
 
@@ -350,19 +415,21 @@ def make(job):
     return job, rows.astype("<f4").tobytes()
 
 
-def write(path, info, blobs):
+def write(path, info, blobs, tiles):
+    """`blobs` are keys with the length and checksum of each tile, in the order
+    in which the file `tiles` has them."""
     text = info.encode()
     head = 32 + len(text) + 32 * len(blobs)
     index, at = b"", head
-    for (kind, level, ix, iz), data in blobs:
-        index += struct.pack("<BBHIIQIII", kind, level, 0, ix, iz, at, len(data), zlib.crc32(data), 0)
-        at += len(data)
+    for (kind, level, ix, iz), length, crc in blobs:
+        index += struct.pack("<BBHIIQIII", kind, level, 0, ix, iz, at, length, crc, 0)
+        at += length
     body = text + index
     part = path.with_suffix(".part")
     with part.open("wb") as f:
         f.write(b"SORTIEHD" + struct.pack("<IIIQI", 1, len(text), len(blobs), at, zlib.crc32(body)) + body)
-        for _, data in blobs:
-            f.write(data)
+        with tiles.open("rb") as t:
+            shutil.copyfileobj(t, f, 1 << 24)
     part.rename(path)
 
 
@@ -402,7 +469,7 @@ def main():
         G["colour"] = {0: c0, 1: c1, 2: c2, 3: o0, 4: halved(o0)}
     G["houses"] = {}
     if (raw / "houses.npy").exists():
-        rows = np.load(raw / "houses.npy")
+        rows = cleared(np.load(raw / "houses.npy"), folder, core, sea)
         key = (rows[:, :2] // (TILE_M * 4)).astype(int)
         for k in np.unique(key, axis=0):
             G["houses"][tuple(map(int, k))] = rows[(key == k).all(1)]
@@ -414,19 +481,25 @@ def main():
     jobs += [(2, 2, x, z) for x, z in sorted(G["houses"])]
     if o.sample:
         # The threshold of runway 34 and its parents.
-        jobs = [(0, 2, 28, 28), (1, 2, 28, 28), (1, 1, 56, 56)] + [j for j in jobs if j[0] == 2][:1]
+        near = [j for j in jobs if j[0] == 2]
+        near.sort(key=lambda j: abs(j[2] - 36) + abs(j[3] - 35))
+        jobs = [(0, 2, 36, 35), (1, 2, 36, 35), (1, 1, 72, 71)] + near[:1]
     blobs, sizes = [], {}
-    with multiprocessing.get_context("fork").Pool(o.jobs) as pool:
+    o.out.mkdir(parents=True, exist_ok=True)
+    path = o.out / ("sample.sortiepack" if o.sample else f"hd-terrain-{o.map}.sortiepack")
+    tiles = path.with_suffix(".tiles")
+    # Straight to the disk: a whole pack does not fit into memory beside the maps.
+    with multiprocessing.get_context("fork").Pool(o.jobs) as pool, tiles.open("wb") as f:
         for k, (job, data) in enumerate(pool.imap(make, jobs, 8)):
             if data is not None:
-                blobs.append((job, data))
+                f.write(data)
+                blobs.append((job, len(data), zlib.crc32(data)))
                 n, b = sizes.get(job[:2], (0, 0))
                 sizes[job[:2]] = (n + 1, b + len(data))
             if k % 1000 == 0:
                 print(f"{k}/{len(jobs)}", flush=True)
-    o.out.mkdir(parents=True, exist_ok=True)
-    path = o.out / ("sample.sortiepack" if o.sample else f"hd-terrain-{o.map}.sortiepack")
-    write(path, ron(o.map, p), blobs)
+    write(path, ron(o.map, p), blobs, tiles)
+    tiles.unlink()
     for (kind, level), (n, b) in sorted(sizes.items()):
         print(f"{['colour', 'heights', 'houses'][kind]} level {level}: {n} tiles, {b / 1e6:.1f} MB")
     print(f"{path}: {path.stat().st_size / 1e6:.1f} MB")

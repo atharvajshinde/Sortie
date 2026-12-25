@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real buildings for the free packs (D-858), as one box each.
+"""Real buildings for the packs (D-858), as one box each.
 
   python3 scripts/hd/fetch_houses.py sierra|nordland
 
@@ -96,7 +96,7 @@ def nordland():
             else:
                 continue
             if b:
-                high = 7.0 if kind[:2] in HALLS else 5.2 if b[1] * b[2] < 300 else 8.0
+                high = 7.0 if kind[:2] in HALLS else 6.3 if b[1] * b[2] < 300 else 8.0
                 out.append((b, 3.0 if b[1] * b[2] < 60 else high))
     return out
 

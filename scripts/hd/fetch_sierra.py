@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Raw data for the free pack "HD Terrain: Sierra" (D-858).
+"""Raw data for the pack "HD Terrain: Sierra" (D-858).
 
   python3 scripts/hd/fetch_sierra.py heights|colour|outer_heights|outer_colour
 
