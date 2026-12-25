@@ -36,7 +36,7 @@ use crate::sea::GroundLook;
 use crate::sections::Section;
 use crate::ships::ShipPass;
 use crate::sky::{SKY_CUBE_SIZE, SeaBeyond, SkyPalette, SkyPass};
-use crate::terrain::{TerrainGpu, TerrainPass};
+use crate::terrain::{PackLook, TerrainGpu, TerrainPass};
 use crate::title_card::TitleCard;
 use crate::vision::VisionPass;
 
@@ -155,7 +155,7 @@ impl Renderer {
         let sky = SkyPass::new(&gl)?;
         let air = crate::air::AirState::new(&gl)?;
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
-        let terrain_pass = TerrainPass::new(&gl, GroundLook::default(), false)?;
+        let terrain_pass = TerrainPass::new(&gl, GroundLook::default(), None)?;
         let aircraft_pass = AircraftPass::new(&gl)?;
         let jet_lights = JetLightPass::new(&gl)?;
         let cockpit_pass = CockpitPass::new(&gl)?;
@@ -235,8 +235,10 @@ impl Renderer {
         self.terrain_gpu = Some(gpu);
         self.set_patient(self.patient);
         let look = GroundLook::of(terrain, tier);
-        let tiles = pack.is_some();
-        if self.terrain_pass.look() != look || self.terrain_pass.draws_tiles() != tiles {
+        let tiles = pack.as_ref().map(|p| PackLook {
+            colour: p.info().colour,
+        });
+        if self.terrain_pass.look() != look || self.terrain_pass.pack_look() != tiles {
             self.terrain_pass = TerrainPass::new(&self.gl, look, tiles)?;
             self.sky_sea = if look.has_sea() {
                 Some(SkyPass::with_sea(&self.gl, look)?)
@@ -458,7 +460,7 @@ impl Renderer {
         self.tier
     }
 
-    /// The free pack that belongs to the map given to the next
+    /// The pack that belongs to the map given to the next
     /// [`Self::load_terrain`].
     pub fn set_pack(&mut self, pack: Option<Arc<Pack>>) {
         self.pack = pack;

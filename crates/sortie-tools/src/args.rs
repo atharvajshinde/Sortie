@@ -121,7 +121,7 @@ pub struct MapViewsArgs {
     pub ship: Option<usize>,
     /// This ship was sunk so many seconds ago.
     pub sunk_s: Option<f64>,
-    /// Free pack to draw the map with.
+    /// Pack to draw the map with.
     pub pack: Option<PathBuf>,
 }
 

@@ -160,7 +160,7 @@ impl Harness {
         format!("{} [{}]", caps.renderer, caps.api_label())
     }
 
-    /// Draws maps loaded from now on with this free pack.
+    /// Draws maps loaded from now on with this pack.
     pub fn use_pack(&mut self, pack: sortie_terrain::pack::Pack) {
         self.renderer.set_pack(Some(std::sync::Arc::new(pack)));
     }

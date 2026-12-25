@@ -410,7 +410,7 @@ pub struct Settings {
     /// on the others.
     pub resolution_percent: Option<u8>,
     pub motion_blur: MotionBlur,
-    /// Maps whose free pack is switched off.
+    /// Maps whose pack is switched off.
     pub packs_off: Vec<String>,
     pub air_effects: AirEffects,
     pub canopy_glass: CanopyGlass,

@@ -11,12 +11,12 @@ uniform sampler2D u_macro;      // sRGB satellite albedo; alpha = material class
 uniform sampler2D u_surface;    // normal x, normal z, horizon AO
 uniform samplerCube u_sky_cube; // sRGB-encoded sky environment
 #ifdef HD_TILE
-// A tile of a free pack over this piece of ground (hd_tiles.rs).
+// A tile of a pack over this piece of ground (hd_tiles.rs).
 uniform sampler2D u_hd_colour;
 uniform sampler2D u_hd_slope;
-uniform vec4 u_hd_rect;  // corner_x, corner_z, 1 / side_m, level
-uniform vec4 u_hd_inner; // scale and offset inside the borders: colour, slopes
-uniform float u_hd_colours; // 1 if the pack has colour, 0 if only shape
+uniform vec4 u_hd_rect; // corner_x, corner_z, 1 / side_m, level
+// HD_INNER: scale and offset inside the borders, colour then slopes.
+// HD_COLOUR: the pack has colour as well as shape.
 #endif
 uniform float u_surface_texels; // surface texels per side (one per height sample)
 uniform float u_camera_alt_m;   // camera altitude MSL, for height tint
@@ -585,6 +585,12 @@ float sun_on_water(vec2 cloud_dx, vec2 cloud_dy) {
 }
 #endif
 
+// Two ways to the same colour. Which of them fits 16 pixels into the registers
+// of the Iris Xe differs from program to program, and was tried out (D-856).
+#if defined(HD_TILE) && defined(DRY)
+#define LATE_TONES 1
+#endif
+
 void main() {
     float dist = length(v_rel_pos);
 #ifdef SEA
@@ -620,13 +626,6 @@ void main() {
     // Surface texels sit on the height samples.
     vec2 suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
     vec4 surf = texture(u_surface, suv);
-#ifdef HD_TILE
-    vec2 hd_uv = (v_world_xz - u_hd_rect.xy) * u_hd_rect.z;
-    if (u_hd_colours > 0.0) {
-        // The kinds of ground stay those of the map.
-        mac.rgb = texture(u_hd_colour, hd_uv * u_hd_inner.x + u_hd_inner.y).rgb;
-    }
-#endif
 #endif
 #endif
 #ifdef SEA
@@ -706,13 +705,6 @@ void main() {
     // Surface texels sit on the height samples.
     vec2 suv = (v_uv * (u_surface_texels - 1.0) + 0.5) / u_surface_texels;
     vec4 surf = texture(u_surface, suv);
-#ifdef HD_TILE
-    vec2 hd_uv = (v_world_xz - u_hd_rect.xy) * u_hd_rect.z;
-    if (u_hd_colours > 0.0) {
-        // The kinds of ground stay those of the map.
-        mac.rgb = texture(u_hd_colour, hd_uv * u_hd_inner.x + u_hd_inner.y).rgb;
-    }
-#endif
 #endif
     vec2 nxz = surf.rg * 2.0 - 1.0;
     vec3 n = vec3(nxz.x, sqrt(max(1.0 - dot(nxz, nxz), 0.0)), nxz.y);
@@ -743,15 +735,25 @@ void main() {
     float rock_mat = (1.0 - smoothstep(0.04, 0.16, abs(mac.a - 0.25))) * (1.0 - water);
 
     // The shape below the height samples, seen from any distance.
-    vec2 grad = -n.xz / max(n.y, 0.05);
 #ifdef HD_TILE
-    // The real shape instead of the invented one.
-    vec2 s = texture(u_hd_slope, hd_uv * u_hd_inner.z + u_hd_inner.w).rg * 2.0 - 1.0;
-    vec2 cut = (s / max(1.0 - abs(s), 0.05) - grad) * (1.0 - water);
-#else
-    vec2 cut = relief_slope(v_world_xz, grad, rock_mat, dist, fine) * (1.0 - water);
-#endif
+    // The real shape instead of the map's and the invented one.
+    vec2 s = texture(u_hd_slope, (v_world_xz - u_hd_rect.xy) * (u_hd_rect.z * HD_INNER.z) + HD_INNER.w).rg * 2.0 - 1.0;
+    s /= max(1.0 - abs(s), 0.05);
+    // Crags are smaller than the samples of the pack.
+    s += crag_slope(v_world_xz, ramp(0.45, 1.15, length(s)), fine);
+#ifdef HD_COLOUR
+    // As good as the line below, and here it fits 16 pixels.
+    vec2 grad = -n.xz / max(n.y, 0.05);
+    vec2 cut = (s - grad) * (1.0 - water);
     vec2 grade = grad + cut;
+#else
+    vec2 grade = s * (1.0 - water);
+#endif
+#else
+    vec2 grad = -n.xz / max(n.y, 0.05);
+    vec2 cut = relief_slope(v_world_xz, grad, rock_mat, dist, fine) * (1.0 - water);
+    vec2 grade = grad + cut;
+#endif
     float steep = length(grade);
 
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
@@ -793,14 +795,26 @@ void main() {
     int next = int(fract(pick.y) * 8.0);
     float lead = pick.y < 80.0 ? 1.0 : (pick.x - pick.y) * (1.0 / 4096.0);
 
+#ifdef HD_COLOUR
+    // Only now: the kinds of ground stay those of the map, since single pixels
+    // of the finer photograph would make spots of grass.
+    mac.rgb = texture(u_hd_colour, (v_world_xz - u_hd_rect.xy) * (u_hd_rect.z * HD_INNER.x) + HD_INNER.y).rgb;
+    photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+#endif
+
     // From afar the photograph gives the colour, close up the materials; a
     // wide average of the photograph keeps the two together. All of it is a
     // colour both materials share plus a multiple of each one's own, and only
     // that is kept while their textures are read.
     float far = smoothstep(200.0, 2400.0, dist);
-#ifdef HD_TILE
+#ifdef HD_COLOUR
     // The colour of a pack holds much closer up.
-    far = mix(far, smoothstep(120.0, 900.0 * exp2(u_hd_rect.w), dist), u_hd_colours);
+    far = smoothstep(150.0, 1600.0 * exp2(u_hd_rect.w), dist);
+    // Shadows of trees in the photograph would lie on the ground as black
+    // stains close up.
+    float lift = mix(max(0.075 / photo_l, 1.0), 1.0, far);
+    mac.rgb *= lift;
+    photo_l *= lift;
 #endif
 #ifndef SEA
     // Lakes have only the colour of the photograph.
@@ -825,8 +839,13 @@ void main() {
 #else
     const float wet_texel = 0.0;
 #endif
-    vec3 shared_tint = mac.rgb * photo;
     float broad_l = photo_l;
+#if defined(HD_COLOUR) && !defined(AIRFIELD)
+    // The fine colour of the pack does for both: one read and three registers
+    // less, which decides whether 16 pixels fit (D-856).
+    vec3 shared_tint = mac.rgb * (photo + 0.25 * close * (1.0 - coast));
+#else
+    vec3 shared_tint = mac.rgb * photo;
     if (far < 1.0) {
 #ifdef DUAL_MAPS
         vec3 broad = in_core ? textureLod(u_core_macro, core_uv, 4.0).rgb : textureLod(u_macro, v_uv, 4.0).rgb;
@@ -836,18 +855,30 @@ void main() {
         broad_l = max(dot(broad, LUM), 1.0e-3);
         shared_tint += broad * (0.25 * close * (1.0 - coast));
     }
+#endif
     shared_tint *= level_of * (1.0 - wet_texel);
     // Snow lies over all but the ploughed middle.
     way *= 1.0 - 0.8 * snow;
     shared_tint = shared_tint * (1.0 - way.a) + way.rgb;
     float bared = dry * (1.0 - way.a);
+#ifdef LATE_TONES
+    // Only how much of its own colour each of the two materials shows; the
+    // colours are looked up after the textures.
+    vec2 own;
+#else
     vec3 tint[2];
+#endif
     for (int i = 0; i < 2; i++) {
         vec3 tone = TONE[i == 0 ? first : next];
         float tone_l = dot(tone, LUM);
         float near_part = 0.75 * pow(mix(broad_l, tone_l, coast) / tone_l, 0.45) + 0.25 * coast;
         float s = close * near_part + grey * mix(1.0, photo_l / tone_l, 0.4);
-        tint[i] = shared_tint + tone * (level_of * mix(s, 0.85, wet_texel) * (1.0 - way.a));
+        s = level_of * mix(s, 0.85, wet_texel) * (1.0 - way.a);
+#ifdef LATE_TONES
+        own[i] = s;
+#else
+        tint[i] = shared_tint + tone * s;
+#endif
     }
     float key_occ = mix(1.0, 0.80, forest) * sun_share;
     float hollow = 1.0 - far;
@@ -860,8 +891,12 @@ void main() {
     vec4 ground = ground_patch(first, next, lead, at_m, broad_n, fine, dist, second);
     ground = mix(vec4(1.0, 0.7, 0.0, 0.0), ground, bared);
     // Hollows are cooler than tops.
-    vec3 albedo = mix(tint[0], tint[1], second)
-        * (ground.x * (1.0 + (ground.x - 1.0) * vec3(0.05, 0.0, -0.08)));
+#ifdef LATE_TONES
+    vec3 albedo = shared_tint + TONE[first] * (own.x * (1.0 - second)) + TONE[next] * (own.y * second);
+#else
+    vec3 albedo = mix(tint[0], tint[1], second);
+#endif
+    albedo *= (ground.x * (1.0 + (ground.x - 1.0) * vec3(0.05, 0.0, -0.08)));
 
     vec3 n_lit = normalize(vec3(-grade.x, 1.0, -grade.y));
 #ifndef PLAIN_GROUND

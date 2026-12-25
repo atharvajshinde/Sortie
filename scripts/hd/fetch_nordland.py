@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Raw heights for the free pack "HD Terrain: Nordland" (D-858).
+"""Raw heights for the pack "HD Terrain: Nordland" (D-858).
 
   python3 scripts/hd/fetch_nordland.py heights|outer_heights
 
 NHM terrain model, coverage nhm_dtm_topo_25833: (C)Kartverket, CC BY 4.0
-(https://creativecommons.org/licenses/by/4.0/), sampled at 2.5 m in the core
-and at 20 m outside. There is no finer free colour of this country than the
+(https://creativecommons.org/licenses/by/4.0/), at 2.5 m in the core and at
+20 m outside. The server answers from a copy with 10 m between samples as soon
+as pixels are larger than about 2 m, so the core is asked for at 1.25 m and
+averaged here. There is no finer free colour of this country than the
 map already has, so the pack has none.
 Results go to .cache/hd/nordland/. A step that was cut off goes on where it was.
 """
@@ -23,11 +25,12 @@ import fetch_sierra as fs  # noqa: E402
 from cog import get  # noqa: E402
 
 OUT = Path(".cache/hd/nordland")
-CORE = (449_520.0, 7_493_480.0, 2.5, 16384)
-OUTER = (388_080.0, 7_554_920.0, 20.0, 8192)
+# West, north, spacing, cells, pixels asked for per sample along each side.
+CORE = (449_520.0, 7_493_480.0, 2.5, 16384, 2)
+OUTER = (388_080.0, 7_554_920.0, 20.0, 8192, 1)
 
 
-def heights(name, west, north, step, cells):
+def heights(name, west, north, step, cells, finer):
     n = cells + 1 + 2 * fs.PAD
     a = fs.grid(name, n)
     done_dir = OUT / f"{name}.done"
@@ -45,12 +48,15 @@ def heights(name, west, north, step, cells):
         data = get(WCS, params={
             "service": "WCS", "version": "1.0.0", "request": "GetCoverage",
             "coverage": "nhm_dtm_topo_25833", "crs": "EPSG:25833",
-            "bbox": f"{x0},{y1},{x1},{y0}", "width": i1 - at[1], "height": j1 - at[0],
+            "bbox": f"{x0},{y1},{x1},{y0}", "width": (i1 - at[1]) * finer, "height": (j1 - at[0]) * finer,
             "format": "GeoTIFF"})  # fmt: skip
         if data[:4] != b"II*\0":
             raise OSError(f"{at}: no picture: {data[:200]!r}")
         v = Tiff(data).image(np.nan)
-        a[at[0] : j1, at[1] : i1] = np.where((v > -100) & (v < 2500), v, np.nan)
+        v = np.where((v > -100) & (v < 2500), v, np.nan)
+        # A sample with sea in it counts as sea.
+        v = v.reshape(j1 - at[0], finer, i1 - at[1], finer).mean((1, 3))
+        a[at[0] : j1, at[1] : i1] = v
         mark.touch()
 
     fs.run(fill, [(j, i) for j in range(0, n, block) for i in range(0, n, block)], 5)

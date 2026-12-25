@@ -1742,7 +1742,7 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-873: The HUD shows more than the real one:** other radar contacts, cues, hits and an arrow to a target out of view, and its gun sight
   leads the target. "Minimal real" and "Real LCOS" bring back the F-16's own.
 
-## Detailed ground and free terrain packs (2026-12-25)
+## Detailed ground and terrain packs (2026-12-25)
 
 - **D-851: The ground has a shape between the height samples** (`sortie-terrain/src/relief.rs`): gullies down the slopes, broken rock on
   steep faces, hummocks on flat land, all from one table that tiles. `height = flat + freedom * (bicubic - flat + shape)`. Freedom is 0 on
@@ -1762,7 +1762,7 @@ The whole of it is in `docs/radar-plan.md`.
   (`OPEN_SEA`) are program variants of their own, and
   `terrain.frag` finishes each step before the next one reads its textures. Keep it so: a value kept across the material reads can undo it.
   The light of reheats (D-842) is only in the `AIRFIELD` programs, and ground within 300 m of a burning one is drawn with them.
-- **D-857: A free pack is one file, `.sortiepack`**: a header with version, length and checksum, a description with its credits, an index,
+- **D-857: A pack is one file, `.sortiepack`**: a header with version, length and checksum, a description with its credits, an index,
   then tiles with a checksum each. Tiles are read and decoded on worker threads into a fixed amount of memory (96 MB on Medium, 224 MB on
   High), at most one upload a frame.
 - **D-858: What is in the packs.** Sierra: USGS 3DEP heights, USGS orthophotos, USA Structures buildings. Nordland: Kartverket's NHM heights and
@@ -1771,9 +1771,23 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-859: A pack changes the picture only.** The simulation always uses the heights of the game, so missions, films and online flights are the
   same with and without one. Where the real ground differs, the picture follows it by a few centimetres on flat land and up to some metres on
   steep faces. Potato ignores packs.
-- **D-860: Packs lie in `packs/` in the player's folder** and are switched on and off under Settings > Free packs. They are installed by putting
+- **D-860: Packs lie in `packs/` in the player's folder** and are switched on and off under Settings > Packs. They are installed by putting
   the file there or with `--install-pack FILE`. The game does not download them itself: that would need a new crate for HTTPS. The page
   shows the address and the folder.
+- **D-861: The colour of a pack is read after the materials are chosen, and its programs were tried out one by one.** The map decides what the
+  ground is made of, the pack only tints it: chosen by the fine photograph, dark trees made green blobs. `LATE_TONES` and the two ways to
+  write the slope in `terrain.frag` give the same colour and differ only in the registers they need. With them every pack program but those of
+  the airfield runs 16 wide on the Iris Xe; the airfield falls back without a pack too.
+- **D-862: The pack keeps the crags of the game.** Its samples are 2.5 m apart, so rock seen close up needs invented shape below that, on steep
+  ground only.
+- **D-863: Buildings give way to the map.** A real building that would stand on a road or stream of the game is moved by up to 12 m. If that does
+  not help, or it stands in water, on ground below 0.5 m by the sea, or on an airfield, it is left out: 86 of 2,362 in Sierra, 573 of 4,251
+  in Nordland. The centre of Bodø stays empty, because N50 has no single houses there.
+- **D-864: Kartverket's heights are asked for at 1.25 m and averaged to 2.5 m.** Asked for at 2.5 m, the server answers from a copy with 10 m
+  between samples, which showed as hatching on rock.
+- **D-865: The letters of the game include æ, ø, å and ©,** for the names and credits of the packs.
+- **D-866: Potato may go over 150,000 triangles in a low fight** (up to 201,386 measured). The owner chose to leave it; the frame times are in
+  `docs/perf-log.md`.
 
 ## Two engines, and nozzles that move (2026-12-25)
 

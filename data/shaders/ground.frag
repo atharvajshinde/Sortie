@@ -118,6 +118,18 @@ vec2 bump_of(vec2 texel) {
     return s * abs(s) * MATERIAL_SLOPE_MAX;
 }
 
+#ifdef HD_TILE
+// Broken rock alone, for ground whose larger shape is measured.
+vec2 crag_slope(vec2 xz, float share, float fine) {
+    if (share == 0.0) {
+        return vec2(0.0);
+    }
+    const float K = 1.0 / CRAG_TILE_M;
+    vec2 c = textureLod(u_relief, xz * K, fine + log2(RELIEF_TEXELS * K)).ba * 2.0 - 1.0;
+    return c * (0.8 * share * CRAG_M * RELIEF_SLOPE_SCALE * K);
+}
+#endif
+
 // One place on a material: brightness (1 = the tint), height, and the bump
 // along both axes of `at`, which is in metres. Little is kept alive here, so
 // that the whole program still fits the registers of 16 pixels at once.

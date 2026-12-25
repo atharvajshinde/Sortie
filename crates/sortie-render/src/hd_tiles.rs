@@ -1,4 +1,4 @@
-//! Colour and slopes of a free pack ([`sortie_terrain::pack`]) on the ground
+//! Colour and slopes of a pack ([`sortie_terrain::pack`]) on the ground
 //! (D-857): tiles read and decoded on worker threads as the camera nears
 //! them, within a fixed amount of texture memory.
 
@@ -98,6 +98,13 @@ struct Slot {
     used: u64,
 }
 
+impl Slot {
+    /// Whether it can be drawn with the programs of its pack.
+    fn fits(&self, colour: bool) -> bool {
+        self.slopes.is_some() && self.colour.is_some() == colour
+    }
+}
+
 /// A tile to draw with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Tile<'a> {
@@ -163,9 +170,11 @@ impl HdTiles {
         while k.level <= COARSEST {
             if let Some(slot) = self.slots.get_mut(&k) {
                 slot.used = self.frame;
-                break;
-            }
-            if self.has(k) {
+                if slot.fits(self.pack.info().colour) {
+                    break;
+                }
+                // Unreadable: the ground takes the tile above it.
+            } else if self.has(k) {
                 finest = finest.or(Some(k));
                 coarsest = Some(k);
             }
@@ -183,8 +192,8 @@ impl HdTiles {
     /// Orders what [`Self::want`] noted and takes what is ready; with `wait`
     /// until nothing is missing.
     pub(crate) fn prepare(&mut self, gl: &Gl, wait: bool) -> Result<bool, GlError> {
-        self.wanted
-            .sort_unstable_by_key(|k| std::cmp::Reverse(k.level));
+        // Stable: within a level the nearest ground comes first.
+        self.wanted.sort_by_key(|k| std::cmp::Reverse(k.level));
         let mut wanted = std::mem::take(&mut self.wanted);
         for key in wanted.drain(..) {
             if self.pool.waiting() >= MOST_WAITING && !wait {
@@ -293,6 +302,7 @@ impl HdTiles {
         let mut k = key;
         while k.level <= COARSEST {
             if let Some(slot) = self.slots.get(&k)
+                && slot.fits(self.pack.info().colour)
                 && let Some(slopes) = &slot.slopes
             {
                 let side = TileKey::side_m(k.level);

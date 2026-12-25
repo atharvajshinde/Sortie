@@ -1,4 +1,4 @@
-//! Free packs with finer ground: which there are, where they lie, and
+//! Packs with finer ground: which there are, where they lie, and
 //! putting a downloaded one in its place (D-860). The game never needs one.
 
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ pub struct Offer {
     pub title: &'static str,
     /// File to download.
     pub file: &'static str,
+    /// Its size, bytes.
+    pub size_bytes: u64,
     /// What it adds.
     pub about: &'static str,
 }
@@ -23,12 +25,14 @@ pub const OFFERS: [Offer; 2] = [
         map: "nordland",
         title: "HD Terrain: Nordland",
         file: "hd-terrain-nordland.sortiepack",
-        about: "The measured shape of the coast around Bodø every 2.5 to 5 m, and its real buildings.",
+        size_bytes: 101_036_150,
+        about: "The measured shape of the coast around Bodø every 2.5 to 5 m, and its real buildings. It has no aerial photographs.",
     },
     Offer {
         map: "sierra",
         title: "HD Terrain: Sierra",
         file: "hd-terrain-sierra.sortiepack",
+        size_bytes: 883_360_771,
         about: "The measured shape of the Owens Valley and the Sierra crest every 2.5 to 5 m, aerial photographs with 1.25 to 2.5 m to the pixel, and the real buildings.",
     },
 ];
@@ -229,6 +233,16 @@ mod tests {
         assert!(packs[0].pack.is_err());
         assert!(find(&packs, "sierra").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn offers_state_their_size() {
+        // GitHub takes no file of 2 GB.
+        assert!(
+            OFFERS
+                .iter()
+                .all(|o| (1_000_000..1_900_000_000).contains(&o.size_bytes))
+        );
     }
 
     #[test]

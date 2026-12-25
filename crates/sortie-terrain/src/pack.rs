@@ -1,4 +1,4 @@
-//! Free packs with finer data for a map (D-857): real heights and colour in
+//! Packs with finer data for a map (D-857): real heights and colour in
 //! square tiles, read from one file while flying.
 //!
 //! Tiles lie on a quadtree: level 0 is 640 m wide, each level doubles that,
