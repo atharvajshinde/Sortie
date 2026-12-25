@@ -1701,6 +1701,8 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-812: Nothing was added to the flight computers for a dead engine.** What they had, yaw damper and a rudder against sideslip, holds
   the jet with a small slip left over, and the pilot's pedal takes that away. No public source was found that says these jets do it by
   themselves. Mouse steering is a pilot, not a flight computer, so with one engine out it steps on the pedal too.
+  Measured in the program with the other engine in burner, about 400 m above the ground: the worst slip is 3 degrees for the F-15C and
+  5 for the F/A-18C near Mach 0.37, and 9 and 15% of the pedal hold it at zero near Mach 0.58.
 - **D-813: Online, both engines of a twin are still one.** The messages have room for one engine and were not changed. Servers and clients
   therefore fly twins without D-810, so that nobody has to guess which engine was hit, and no jet is corrected for it. To change
   that, send both engines and drop the two places in `combat.rs` that clear `twin`.

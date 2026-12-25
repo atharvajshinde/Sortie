@@ -19,10 +19,11 @@ from f16c_external import MID, SIX, V, at, bx, frame_x, frame_z, lathe, log, mer
 
 # Hinge (z in the source's frame, radius), the lip's radius when narrow and
 # when wide, where the source's collar ends, and how far ahead of the lip the
-# hot section may reach: farther in, the F-15C's body closes across it.
+# hot section may reach: farther in, a flat wall of the source's body closes the
+# pipe (1.05 m in on the F-15C, 1.40 m on the F/A-18C) and would hide it.
 SHAPES = {
-    "f15c": dict(count=15, hinge=-7.80, root=0.553, narrow=0.33, wide=0.49, collar=-7.90, depth=1.10, links=True),
-    "fa18c": dict(count=12, hinge=-7.40, root=0.420, narrow=0.27, wide=0.40, collar=-7.43, depth=1.88, links=False),
+    "f15c": dict(count=15, hinge=-7.80, root=0.553, narrow=0.33, wide=0.49, collar=-7.90, depth=1.02, links=True),
+    "fa18c": dict(count=12, hinge=-7.40, root=0.420, narrow=0.27, wide=0.40, collar=-7.43, depth=1.36, links=False),
 }
 SEAL_LOD = (0.4, 0.0, 0.0)
 
@@ -47,17 +48,18 @@ def build(j, pieces):
     rim, z = float(np.median(np.hypot(end[:, 0] - o[0], end[:, 1] - o[1]))), float(end[:, 2].mean())
     collar.append(m.part("fuselage", lathe([(rim - 0.002, z + 0.04), (rim + 0.004, z + 0.01), (rim, z - 0.012), (rim - 0.012, z - 0.012), (rim - 0.014, z + 0.10)], 40, "steel", at(o)), 0.6, MID))
 
-    # Hot section: behind the hinge the petals themselves are its wall.
+    # Hot section: behind the hinge the petals themselves are its wall. Rings
+    # and turbine are only ever seen from behind, so that is the way they face.
     bore, deep = j.d["bore"], lip + s["depth"]
     inside = s["root"] - 0.022
     wall = lathe([(inside, hinge - 0.02), (inside - 0.03, hinge + 0.4 * (deep - hinge)), (bore, deep + 0.02)], 32, "liner", at(o))
     parts = [fx.inward(wall, o)]
     for k in (0.40, 0.74):
-        parts.append(lathe([(bore * k - 0.018, deep - 0.21), (bore * k, deep - 0.16), (bore * k + 0.018, deep - 0.21)], 24, "burner", at(o)))
+        parts.append(lathe([(bore * k - 0.018, deep - 0.21), (bore * k, deep - 0.16), (bore * k + 0.018, deep - 0.21)], 24, "burner", at(o)).flip())
     for a in np.linspace(0, 2 * math.pi, 8, endpoint=False):
         d = V(math.cos(a), math.sin(a), 0)
         parts.append(tb([o + V(0, 0, deep - 0.17) + d * bore * 0.25, o + V(0, 0, deep - 0.18) + d * bore], 0.010, 4, "burner", (False, False)))
-    parts.append(lathe([(bore + 0.01, deep), (0.14, deep), (0.11, deep - 0.12), (0.0005, deep - 0.30)], 24, "turbine", at(o)))
+    parts.append(lathe([(bore + 0.01, deep), (0.14, deep), (0.11, deep - 0.12), (0.0005, deep - 0.30)], 24, "turbine", at(o)).flip())
     collar.append(m.part("fuselage", merge(*parts), 0.45, MID))
     for q in collar:
         m.copy(q, "fuselage", across)
