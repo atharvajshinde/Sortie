@@ -57,9 +57,7 @@ use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::cockpit::{Cockpit, Eye, Role};
 use crate::drawn::Blend;
-use crate::eclipse_film::{
-    EclipseFilm, Shot, Subject, basis_along, hold_in_shadow, time_to_totality_s,
-};
+use crate::eclipse_film::{EclipseFilm, Subject, basis_along, hold_in_shadow, time_to_totality_s};
 use crate::effects_sim::{CombatEffects, Surface, burnt};
 use crate::film::{Film, Projector, Tick};
 use crate::flexing::Flexing;
@@ -1853,22 +1851,21 @@ impl FlightSession {
             };
             self.camera.strike(self.boom * felt);
         }
-        self.camera.tremble(&mut pose, dt_s);
         if let Some(film) = &self.eclipse_film {
             let shot = film.shot(&Subject {
                 jet_m: jet_pos,
                 forward: jet_vel_render,
-                own: Shot {
-                    pos_m: pose.pos_m,
-                    look: Vec3::from(pose.basis.forward).as_dvec3(),
-                    vertical_fov_deg: f64::from(pose.vertical_fov_rad).to_degrees(),
-                },
+                sun: Vec3::from(sun_dir).as_dvec3(),
             });
             pose.pos_m = shot.pos_m;
             pose.basis = basis_along(shot.look);
             pose.vertical_fov_rad = shot.vertical_fov_deg.to_radians() as f32;
-            pose.draw_cockpit &= film.is_home();
+            pose.draw_cockpit = false;
+            if film.roars_past(dt_s) {
+                self.camera.strike(0.8);
+            }
         }
+        self.camera.tremble(&mut pose, dt_s);
         let scrapes = self.scrapes();
         let rolls = (p_state.gear.weight_on_wheels || scrapes) && player.is_alive();
         let over_ground = p_state.vel_ned_mps.truncate().length() as f32;
