@@ -1,7 +1,7 @@
-//! The cutscene that runs when the sun goes out in the race with the moon: one
-//! slow camera move without a cut. It leaves the player's view, drifts along
-//! the side of the jet, comes round behind it below the black sun and goes
-//! back into the player's view. An autopilot keeps the jet in the shadow.
+//! The cutscene that runs when the sun goes out in the race with the moon: the
+//! flyby camera in slow motion. It waits in the air and lets the jet come past
+//! three times: close by, across the burning horizon, and over its
+//! shoulder into the black sun. An autopilot keeps the jet in the shadow.
 
 use glam::DVec3;
 use sortie_core::eclipse::{Eclipse, MOON_RATIO, MoonShadow, ShadowPlace};
@@ -11,41 +11,13 @@ use sortie_sim::aircraft::{AircraftState, ControlInputs};
 
 /// Height of the black bars, part of the picture.
 const BAR: f64 = 0.10;
-/// The bars and the colder light come and go in this time, seconds.
-const FADE_S: f64 = 2.0;
-/// In its first and last moments the camera is still in the cockpit, seconds.
-const HOME_S: f64 = 0.1;
-
-/// Where the camera stands at one time.
-struct Key {
-    at_s: f64,
-    /// Behind the jet, to its right and above it, metres.
-    place: [f64; 3],
-    /// It looks at this height above the jet, metres.
-    lift: f64,
-    fov_deg: f64,
-}
-
-const fn key(at_s: f64, place: [f64; 3], lift: f64, fov_deg: f64) -> Key {
-    Key {
-        at_s,
-        place,
-        lift,
-        fov_deg,
-    }
-}
-
-/// Between the player's view at the start and at [`END_S`].
-const KEYS: [Key; 7] = [
-    key(1.8, [-1.0, 12.0, 5.0], 0.5, 44.0),
-    key(4.0, [-3.0, 32.0, 0.8], 0.0, 30.0),
-    key(6.6, [8.0, 31.0, 0.4], 0.0, 30.0),
-    key(8.8, [24.0, 18.0, -0.8], 1.5, 38.0),
-    key(10.8, [31.0, 4.0, -2.2], 4.5, 46.0),
-    key(12.8, [37.0, 0.0, -3.0], 6.5, 46.0),
-    key(14.4, [17.0, 1.5, 7.0], 3.0, 50.0),
-];
-const END_S: f64 = 16.0;
+/// The bars and the colder light come in this time and go in that, seconds.
+const FADE_S: [f64; 2] = [1.0, 0.25];
+/// When the camera jumps ahead for the next pass, and the end, seconds.
+const CUTS_S: [f64; 3] = [5.0, 9.6, 16.5];
+const END_S: f64 = CUTS_S[2];
+/// Behind the jet the camera ends on the line from the sun through it, metres.
+const INTO_SUN_M: f64 = 430.0;
 
 /// The film in progress.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -53,13 +25,13 @@ pub struct EclipseFilm {
     time_s: f64,
 }
 
-/// The jet as the camera needs it, render-world.
+/// The jet and the sun as the camera needs them, render-world.
 #[derive(Debug, Clone, Copy)]
 pub struct Subject {
     pub jet_m: DVec3,
     pub forward: DVec3,
-    /// The view the player had and gets back.
-    pub own: Shot,
+    /// Unit vector towards the sun.
+    pub sun: DVec3,
 }
 
 /// Where the camera is and what it sees.
@@ -75,6 +47,17 @@ fn smooth(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// The way through a pass: fast at both ends, slow where the jet is near.
+fn slow_middle(t: f64) -> f64 {
+    let turn = std::f64::consts::TAU;
+    t + 0.55 * (turn * t).sin() / turn
+}
+
+/// The angle that fits `height_m` at `away_m`, degrees.
+fn lens_deg(height_m: f64, away_m: f64) -> f64 {
+    (2.0 * (0.5 * height_m).atan2(away_m)).to_degrees()
+}
+
 impl EclipseFilm {
     /// Moves on; false once it is over.
     pub fn advance(&mut self, dt_s: f64) -> bool {
@@ -82,14 +65,16 @@ impl EclipseFilm {
         self.time_s < END_S
     }
 
-    /// The camera is in the player's own view, whose cockpit may be drawn.
-    pub fn is_home(&self) -> bool {
-        self.time_s < HOME_S || self.time_s > END_S - HOME_S
+    /// The jet is just now closest to the camera in its first or last pass.
+    pub fn roars_past(&self, dt_s: f64) -> bool {
+        [0.5 * CUTS_S[0], CUTS_S[1] + 1.4]
+            .iter()
+            .any(|at| (self.time_s - dt_s..self.time_s).contains(at))
     }
 
     /// Strength of the cold, hard, grainy look.
     pub fn look(&self) -> f32 {
-        smooth(self.time_s.min(END_S - self.time_s) / FADE_S) as f32
+        smooth((self.time_s / FADE_S[0]).min((END_S - self.time_s) / FADE_S[1])) as f32
     }
 
     /// The film may begin with the song, a moment before the last of the sun is
@@ -112,62 +97,41 @@ impl EclipseFilm {
         let up = DVec3::Y;
         let ahead = DVec3::new(s.forward.x, 0.0, s.forward.z).normalize_or(DVec3::X);
         let right = ahead.cross(up);
-        let own = Shot {
-            // From the jet, so that all of it moves with it.
-            pos_m: s.own.pos_m - s.jet_m,
-            look: s.own.look.normalize_or(ahead),
-            ..s.own
-        };
-        // All that the camera does at key `i`; the first and last are home.
-        let at = |i: usize| -> (f64, Shot) {
-            if i == 0 {
-                return (0.0, own);
-            }
-            let Some(k) = KEYS.get(i - 1) else {
-                return (END_S, own);
-            };
-            let [back, side, high] = k.place;
-            let pos_m = right * side + up * high - ahead * back;
-            let shot = Shot {
-                pos_m,
-                look: (up * k.lift - pos_m).normalize_or(ahead),
-                vertical_fov_deg: k.fov_deg,
-            };
-            (k.at_s, shot)
-        };
-        let last = KEYS.len() + 1;
-        let i = KEYS
+        let from_jet = |far: f64, side: f64, high: f64| ahead * far + right * side + up * high;
+        let pass = CUTS_S
             .iter()
-            .position(|k| self.time_s < k.at_s)
-            .unwrap_or(KEYS.len());
-        let ((t0, a), (t1, b)) = (at(i), at(i + 1));
-        let span = t1 - t0;
-        let t = ((self.time_s - t0) / span).clamp(0.0, 1.0);
-        // The speed at a key is that from the one before to the one after; the
-        // camera starts and ends at rest. So nothing jerks.
-        let speed = |i: usize| -> (DVec3, DVec3, f64) {
-            if i == 0 || i == last {
-                return (DVec3::ZERO, DVec3::ZERO, 0.0);
+            .position(|cut| self.time_s < *cut)
+            .unwrap_or(CUTS_S.len() - 1);
+        let from_s = if pass == 0 { 0.0 } else { CUTS_S[pass - 1] };
+        let t = ((self.time_s - from_s) / (CUTS_S[pass] - from_s)).clamp(0.0, 1.0);
+        // From the jet, so that the camera falls back along it at a fraction of
+        // its speed: past a camera that stands still it is gone in a second.
+        let (place, aim, fov) = match pass {
+            // Out of the glow behind, close by, and off towards the sun.
+            0 => {
+                let place = from_jet(260.0 - 520.0 * slow_middle(t), 23.0, -4.0);
+                (place, DVec3::ZERO, lens_deg(24.0, place.length()).max(8.0))
             }
-            let ((t0, a), (t1, b)) = (at(i - 1), at(i + 1));
-            let k = 1.0 / (t1 - t0);
-            (
-                (b.pos_m - a.pos_m) * k,
-                (b.look - a.look) * k,
-                (b.vertical_fov_deg - a.vertical_fov_deg) * k,
-            )
+            // From the other side, across the horizon through the frame.
+            1 => {
+                let place = from_jet(34.0 - 68.0 * t, -78.0, -5.0);
+                (place, from_jet(22.0 - 44.0 * t, 0.0, -5.0), 24.0)
+            }
+            // Over the camera's shoulder, and into the black sun, where it stays.
+            _ => {
+                // Gentle after the cut, and it settles long before the end.
+                let gone = smooth((t / 0.85).powf(0.8));
+                let (from, to) = (from_jet(130.0, 42.0, -5.0), -s.sun * INTO_SUN_M);
+                let mut place = from.lerp(to, gone);
+                // It sinks late, so that the glow stays behind the jet.
+                place.y = from.y + (to.y - from.y) * gone * gone;
+                (place, DVec3::ZERO, lens_deg(27.0, place.length()).max(8.5))
+            }
         };
-        let (va, vb) = (speed(i), speed(i + 1));
-        let (t2, t3) = (t * t, t * t * t);
-        let (h0, h1) = (2.0 * t3 - 3.0 * t2 + 1.0, 3.0 * t2 - 2.0 * t3);
-        let (g0, g1) = ((t3 - 2.0 * t2 + t) * span, (t3 - t2) * span);
         Shot {
-            pos_m: s.jet_m + a.pos_m * h0 + b.pos_m * h1 + va.0 * g0 + vb.0 * g1,
-            look: a.look * h0 + b.look * h1 + va.1 * g0 + vb.1 * g1,
-            vertical_fov_deg: a.vertical_fov_deg * h0
-                + b.vertical_fov_deg * h1
-                + va.2 * g0
-                + vb.2 * g1,
+            pos_m: s.jet_m + place,
+            look: (aim - place).normalize_or(ahead),
+            vertical_fov_deg: fov.min(62.0),
         }
     }
 
@@ -198,7 +162,7 @@ pub fn time_to_totality_s(shadow: &MoonShadow, place: &ShadowPlace, along_mps: f
     let half = shadow.umbra_radius_m.powi(2) - place.right_m.powi(2);
     let gap_m = place.ahead_m - half.max(0.0).sqrt();
     let closing = shadow.speed_mps - along_mps;
-    (half > 0.0 && gap_m > 0.0 && closing > 1.0).then(|| gap_m / closing)
+    (half > 0.0 && gap_m > 0.0 && closing > 1.0).then_some(gap_m / closing)
 }
 
 /// Keeps the jet level, on the way of the shadow and near its middle. `now`
@@ -231,34 +195,45 @@ pub fn hold_in_shadow(
 mod tests {
     use super::*;
 
+    fn subject() -> Subject {
+        Subject {
+            jet_m: DVec3::new(100.0, 14_500.0, -50.0),
+            forward: DVec3::new(0.97, 0.02, -0.2),
+            sun: DVec3::new(0.93, 0.31, -0.20).normalize(),
+        }
+    }
+
     #[test]
-    fn it_is_one_calm_move_out_of_the_cockpit_and_back() {
-        let jet_m = DVec3::new(100.0, 14_500.0, -50.0);
-        let forward = DVec3::new(0.97, 0.02, -0.2);
-        let own = Shot {
-            pos_m: jet_m + forward * 5.0 + DVec3::Y,
-            look: forward,
-            vertical_fov_deg: 60.0,
-        };
-        let s = Subject {
-            jet_m,
-            forward,
-            own,
-        };
+    fn the_jet_comes_past_without_a_jerk_and_never_touches_the_camera() {
+        let s = subject();
         let dt_s = 1.0 / 60.0;
         let mut film = EclipseFilm::default();
         let mut last = film.shot(&s);
-        assert!(last.pos_m.distance(own.pos_m) < 1e-6);
+        let mut cuts = 0;
         while film.advance(dt_s) {
             let shot = film.shot(&s);
+            assert!(shot.pos_m.distance(s.jet_m) > 14.0, "{film:?}: too near");
             let mps = shot.pos_m.distance(last.pos_m) / dt_s;
-            let turn = shot.look.angle_between(last.look).to_degrees() / dt_s;
-            assert!(
-                mps < 35.0 && turn < 110.0,
-                "{film:?}: {mps} m/s, {turn} deg/s"
-            );
+            if CUTS_S
+                .iter()
+                .any(|c| (film.time_s - dt_s..film.time_s).contains(c))
+            {
+                cuts += 1;
+            } else {
+                assert!(mps < 300.0, "{film:?}: {mps} m/s");
+            }
             last = shot;
         }
-        assert!(last.pos_m.distance(own.pos_m) < 0.2, "{last:?}");
+        assert_eq!(cuts, 2);
+    }
+
+    #[test]
+    fn it_ends_with_the_jet_before_the_sun() {
+        let s = subject();
+        let film = EclipseFilm {
+            time_s: END_S - 1e-3,
+        };
+        let off = film.shot(&s).look.angle_between(s.sun).to_degrees();
+        assert!(off < 0.1, "{off}");
     }
 }

@@ -1665,9 +1665,25 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-796: The mission starts in the air, 12.5 km ahead of the shadow's middle, and ends on the runway.** Takeoff was tried and taken out at
   the owner's wish. After the 74 s the shadow speeds up (120 m/s2) and runs off ahead. In
   a test run the sun was still covered 10 s later and full daylight was back by 21 s.
-- **D-797: When the sun goes out, one slow camera move of 16 s runs**, without a cut, words or black: out of the player's view, along the
-  side of the jet, round behind it below the black sun, and back. A film of ten shots cut to the beat was tried first; the owner found it
-  abrupt. An autopilot holds the jet in the shadow and the seconds count. Space or the camera key ends it. The sources of the flight of
-  1973 stand in D-790 only, not in the game.
+- **D-797: When the sun goes out, the flyby camera takes over in slow motion for 16.5 s**, with three passes: close by, across the burning
+  horizon, and over the camera's shoulder into the black sun, where it stays. It is the view of the `V` key with other numbers: that one stands still, so a
+  jet at Mach 2 is gone in about a second; this one falls back along the jet at a fraction of its speed and is slowest where the
+  jet is nearest. A film of ten shots cut to the beat was too abrupt for the owner, and they
+  preferred a pass-by to the one slow move round the jet that came next. An autopilot
+  holds the jet in the shadow and the seconds count. Space or the camera key ends it. The sources of the flight of 1973 stand in
+  D-790 only, not in the game.
 - **D-798: The song's first strong drop counts**, not its strongest. In the owner's file the game first took the one at 69 s; the first is at
   about 23 s. If the drop comes up to 4 s before the shadow, the film begins with it, and the last of the sun fades in its first second.
+
+## Reference pictures of the sea (2026-12-25)
+
+- **D-799: The picture `nordland-sea` may have 2% outliers, all others still 0.5%** (extends D-032). The reference comes from Mesa 26.3 with
+  LLVM 23.1. The CI server's llvmpipe with LLVM 20.1 has 1.36% (GL) and 1.18% (GLES) of the pixels off by more than 8/255, at most 39, mean
+  0.83: small waves are filtered a little differently and their glitter shows it. The limit for the mean stays at 1.0.
+
+## The Vale is gone (2026-12-25)
+
+- **D-870: The invented map, the Vale, is removed at the owner's wish,** with the generator that made it (replaces D-080 and D-081 as far as they
+  speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
+- **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
+  over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.

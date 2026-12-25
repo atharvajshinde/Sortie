@@ -488,13 +488,13 @@ fn long_range() {
 }
 
 #[test]
-fn vale_sweep() {
-    dogfight("12_vale_sweep", 900.0, true, 1);
+fn vestfjord_sweep() {
+    dogfight("12_vestfjord_sweep", 900.0, true, 1);
 }
 
 #[test]
-fn vale_depot() {
-    attack("13_vale_depot", 900.0);
+fn coast_depot() {
+    attack("13_coast_depot", 900.0);
 }
 
 /// Follows the fjord low down, then attacks and leaves by the other one.

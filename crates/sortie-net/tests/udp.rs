@@ -21,7 +21,7 @@ use sortie_terrain::Terrain;
 fn two_players_meet_on_a_hosted_server() {
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let spec = AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("aircraft");
-    let terrain = Terrain::load(&data.join("terrain/vale")).expect("map");
+    let terrain = Terrain::load(&data.join("terrain/nordland")).expect("map");
     let ground = |x: f64, z: f64| terrain.height_at(x, z);
     // A free port, found by asking for one.
     let any = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -32,7 +32,7 @@ fn two_players_meet_on_a_hosted_server() {
     let options = HostOptions {
         name: "Test".to_owned(),
         map: MapInfo {
-            theatre: "vale".to_owned(),
+            theatre: "nordland".to_owned(),
             sky: "noon".to_owned(),
             weather: Weather::default(),
             mode: Mode::FreeForAll,
@@ -45,7 +45,7 @@ fn two_players_meet_on_a_hosted_server() {
         bots: 2,
     };
     let host = Hosted::start(data.clone(), options).expect("thread");
-    let content = game_content(&data, "vale").expect("files");
+    let content = game_content(&data, "nordland").expect("files");
     let server = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let start = Instant::now();
     let now = || start.elapsed().as_secs_f64();
