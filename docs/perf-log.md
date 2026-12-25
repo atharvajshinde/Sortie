@@ -1184,3 +1184,17 @@ frame cost in ms. "Old" is the build before the sea with the same map drawn as l
 - Textures: 0.33 MB more, the wave patch. Potato uses 52.8 MB on the Iris Xe and 84.8 MB on llvmpipe (limit 128 MB), High 411.5 MB.
 - Shimmer, camera still, two frames 1/60 s apart, 1280x720: the 20 rows below the horizon change by 0.01 of 255 on average, the
   20 rows from 30 below it by at most 0.09.
+
+## Several wrecks in view (2026-12-25)
+
+`--crash-demo wrecks --camera chase --profiler`, F-16C, Sierra, 1280x720, offscreen on llvmpipe. Five broken jets and a sixth whose pilot
+ejects. Draws, triangles and textures are from the profiler panel. Other work ran on the PC, so frame times are left out.
+
+| Tier | Moment | Draws | Triangles | Textures |
+|---|---|---|---|---|
+| Potato, every wreck in full | 9 s | 94 | 240,221 | 85.8 MB |
+| Potato, as it is now (D-804) | 6.7 s | 98 | 138,660 | 85.8 MB |
+| High | 3.7 s | 199 | 608,807 | 560.5 MB |
+
+- Limits on Potato: 150 draws, 150,000 triangles, 128 MB. The first row had four computer jets, without the one whose pilot ejects.
+- Not measured: frame times on a real GPU, and other jets than the F-16C on Potato. Their smaller models have about as many triangles.

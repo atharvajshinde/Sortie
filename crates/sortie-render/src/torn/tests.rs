@@ -106,3 +106,36 @@ fn dark_faces_stay_inside_the_skin() {
     });
     assert!(heights.into_iter().all(|h| h < 0.21));
 }
+
+#[test]
+fn a_flap_that_begins_at_the_cut_goes_with_the_wing() {
+    let line = Line::lines(Breaks::of("fa18c"))
+        .into_iter()
+        .find(|l| l.section == Section::WingL)
+        .expect("wing");
+    let at = line.at_m;
+    let piece = Some(Goes::Piece(Section::WingL as u8));
+    assert_eq!(whole_flap(&line, (at - 0.1, at + 2.0), 5), piece);
+    assert_eq!(
+        whole_flap(&line, (at - 2.0, at + 0.1), 5),
+        Some(Goes::Body(5))
+    );
+    assert_eq!(whole_flap(&line, (at - 2.0, at + 2.0), 5), None);
+}
+
+#[test]
+fn a_pylon_in_the_cut_stays_in_one_piece() {
+    // A pylon at 3.4 m, and a wing from 1 to 6 m that shares no point with it.
+    let points = [
+        Vec3::new(3.3, 0.0, 0.0),
+        Vec3::new(3.5, 0.0, 0.0),
+        Vec3::new(3.4, -0.4, 0.0),
+        Vec3::new(1.0, 0.1, 0.0),
+        Vec3::new(3.2, 0.1, 1.0),
+        Vec3::new(6.0, 0.1, 0.0),
+    ];
+    let parts = narrow_parts(&points, &[0, 1, 2, 3, 4, 5], 3.33);
+    assert_eq!(parts.get(&0), Some(&true));
+    assert_eq!(parts.get(&2), Some(&true));
+    assert!(!parts.contains_key(&4), "the wing is cut");
+}

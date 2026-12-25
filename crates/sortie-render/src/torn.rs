@@ -18,6 +18,8 @@ use crate::rig::{Rig, Skinned};
 
 /// Width of one tooth of the torn edge, metres.
 const TOOTH_M: f32 = 0.21;
+/// How far the teeth of a torn wing reach to either side, metres.
+const WING_TEETH_M: f32 = 0.17;
 /// Bones of the wingtip missiles in the mesh of the pieces, port first: they
 /// may have been fired.
 const TIP_BONES: [u8; 2] = [7, 8];
@@ -241,7 +243,7 @@ impl Line {
                 along: z,
                 thick: y,
                 at_m: breaks.wing_from_m as f32,
-                teeth_m: 0.17,
+                teeth_m: WING_TEETH_M,
             });
         }
         out.push(Self {
@@ -499,6 +501,70 @@ impl Cutter<'_> {
     }
 }
 
+/// Where a flap or slat goes that begins or ends at a cut: only slivers of it
+/// would be left on one side, hanging in the air.
+fn whole_flap(line: &Line, reach: (f32, f32), bone: u8) -> Option<Goes> {
+    let near = 2.0 * line.teeth_m;
+    if reach.0 > line.at_m - near {
+        Some(Goes::Piece(line.section as u8))
+    } else if reach.1 < line.at_m + near {
+        Some(Goes::Body(bone))
+    } else {
+        None
+    }
+}
+
+/// A separate part no wider than this that stands in the cut of a wing, such as
+/// a pylon, stays in one piece, metres.
+const NARROW_M: f32 = 0.7;
+
+/// For each point close to the cut of a wing, by number, whether the
+/// narrow part it belongs to goes with the wing. Points of wide parts, which
+/// are cut, are missing.
+fn narrow_parts(points: &[Vec3], indices: &[u32], at_m: f32) -> HashMap<u32, bool> {
+    let close = |i: &u32| (points[*i as usize].x.abs() - at_m).abs() < 1.5 * NARROW_M;
+    // Points at one place are one: normals split them.
+    let mut same: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut root: HashMap<u32, u32> = HashMap::new();
+    fn find(root: &HashMap<u32, u32>, mut i: u32) -> u32 {
+        while let Some(up) = root.get(&i).filter(|up| **up != i) {
+            i = *up;
+        }
+        i
+    }
+    for tri in indices.as_chunks::<3>().0 {
+        if !tri.iter().any(close) {
+            continue;
+        }
+        let ids = tri.map(|i| {
+            let key = (points[i as usize] * 1_000.0).round().as_ivec3().to_array();
+            let id = *same.entry(key).or_insert(i);
+            root.entry(id).or_insert(id);
+            root.entry(i).or_insert(id);
+            find(&root, id)
+        });
+        let low = ids[0].min(ids[1]).min(ids[2]);
+        for id in ids {
+            root.insert(id, low);
+        }
+    }
+    let mut reach: HashMap<u32, (f32, f32)> = HashMap::new();
+    for i in root.keys() {
+        let out = points[*i as usize].x;
+        let r = reach.entry(find(&root, *i)).or_insert((out, out));
+        *r = (r.0.min(out), r.1.max(out));
+    }
+    let goes = |i: &u32| {
+        let (lo, hi) = reach[&find(&root, *i)];
+        let middle = (0.5 * (lo + hi)).abs();
+        let half = 0.5 * (hi - lo);
+        // A fin that leans out this far is no part of the wing.
+        let stands_in_it = (middle - at_m).abs() < half + WING_TEETH_M;
+        (2.0 * half < NARROW_M && stands_in_it).then_some(middle > at_m)
+    };
+    (root.keys().filter_map(|i| Some((*i, goes(i)?)))).collect()
+}
+
 /// Cuts one LOD into the body and the pieces.
 fn cut(
     rig: &Rig,
@@ -517,6 +583,21 @@ fn cut(
         pieces: Builder::default(),
         torn: BTreeMap::new(),
     };
+    // How far in and out each part reaches along the way to either wingtip.
+    let mut reaches = vec![(f32::MAX, f32::MIN); bones.len()];
+    for (v, bone) in &whole.vertices {
+        let rest = &bones[usize::from(*bone)].1;
+        let out = rest.transform_point3(Vec3::from(v.position)).x.abs();
+        let reach = &mut reaches[usize::from(*bone)];
+        *reach = (reach.0.min(out), reach.1.max(out));
+    }
+    let points: Vec<Vec3> = (whole.vertices.iter())
+        .map(|(v, b)| {
+            let rest = &bones[usize::from(*b)].1;
+            rest.transform_point3(Vec3::from(v.position))
+        })
+        .collect();
+    let narrow = narrow_parts(&points, &whole.indices, breaks.wing_from_m as f32);
     for shared in whole.indices.as_chunks::<3>().0 {
         let bone = whole.vertices[shared[0] as usize].1;
         let (name, rest) = &bones[usize::from(bone)];
@@ -547,6 +628,28 @@ fn cut(
             _ => Some(Goes::Body(bone)),
         };
         if let Some(goes) = goes {
+            c.put(goes, &tri, Some(*shared));
+            continue;
+        }
+        // Judged by the side alone, so that no triangle of it stays behind.
+        let x: f32 = tri.iter().map(|c| c.p.x).sum();
+        let of_side =
+            |l: &&Line| matches!(l.section, Section::WingL | Section::WingR) && l.out.x * x > 0.0;
+        let flap = (lines.iter().find(of_side))
+            .filter(|_| {
+                !matches!(
+                    name.as_str(),
+                    "fuselage" | "rudder" | "rudder_L" | "rudder_R"
+                )
+            })
+            .and_then(|l| whole_flap(l, reaches[usize::from(bone)], bone));
+        // It may be under a wing only: the fuselage has small parts too.
+        let part = narrow.get(&shared[0]).map(|gone| match (gone, x > 0.0) {
+            (false, _) => Goes::Body(bone),
+            (true, true) => Goes::Piece(Section::WingL as u8),
+            (true, false) => Goes::Piece(Section::WingR as u8),
+        });
+        if let Some(goes) = flap.or(part) {
             c.put(goes, &tri, Some(*shared));
             continue;
         }
