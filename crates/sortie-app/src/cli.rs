@@ -1,5 +1,6 @@
 //! Command-line options.
 
+use sortie_core::ships::ShipKind;
 use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::Weather;
 use std::path::PathBuf;
@@ -85,6 +86,8 @@ pub struct Options {
     pub aim: Option<[f64; 2]>,
     /// The jet dives at the bombing range and drops its bombs.
     pub bomb_demo: bool,
+    /// Dive at the nearest ship of this kind instead.
+    pub ship_demo: Option<ShipKind>,
     /// Shows one way to end a flight.
     pub crash_demo: Option<CrashDemo>,
     /// Metres along the taxi route.
@@ -150,6 +153,7 @@ impl Default for Options {
             start_at: None,
             aim: None,
             bomb_demo: false,
+            ship_demo: None,
             crash_demo: None,
             taxi_demo: None,
             trip_demo: false,
@@ -173,6 +177,7 @@ impl Options {
             || self.combat_demo
             || self.dogfight_demo
             || self.bomb_demo
+            || self.ship_demo.is_some()
             || self.crash_demo.is_some()
             || self.taxi_demo.is_some()
             || self.trip_demo
@@ -241,6 +246,7 @@ Options:
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
+  --ship-demo <NAME>           The same at the nearest ship on the map: cargo, fishing or warship
   --crash-demo <NAME>          Watch a flight end: belly, wreck, water, dive or eject
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
                                parking spot with the ground crew
@@ -505,6 +511,11 @@ where
             "--combat-demo" => opts.combat_demo = true,
             "--dogfight-demo" => opts.dogfight_demo = true,
             "--bomb-demo" => opts.bomb_demo = true,
+            "--ship-demo" => {
+                let v = value("--ship-demo")?;
+                let kind = ShipKind::from_name(&v);
+                opts.ship_demo = Some(kind.ok_or_else(|| format!("unknown ship `{v}`"))?);
+            }
             "--crash-demo" => {
                 let v = value("--crash-demo")?;
                 let demo = CrashDemo::from_name(&v);

@@ -113,6 +113,11 @@ pub struct MapViewsArgs {
     /// File in `data/sky`; its hour replaces `sun_deg`.
     pub sky: Option<String>,
     pub weather: Option<Weather>,
+    /// Place in the map's list of a ship. The poses are then in its axes: x
+    /// to starboard, z astern, heading from its bow.
+    pub ship: Option<usize>,
+    /// This ship was sunk so many seconds ago.
+    pub sunk_s: Option<f64>,
 }
 
 /// `golden` options.
@@ -250,6 +255,8 @@ Usage:
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
   sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID]
                          --pose NAME:X,ALT,Z,HDG,PITCH ... [--sun AZ,EL] [--sky NAME] [--weather NAME]
+                         [--ship N] [--sunk S]     Poses beside ship N of the map (x to starboard, z astern,
+                                                   heading from its bow), sunk S seconds before --time
                                                    One view from 20 degrees of sun to night, a tenth
                                                    of a degree a frame; fails if the picture jumps
   sortie-tools title-card [RENDER OPTIONS]         The opening card at five moments
@@ -545,6 +552,8 @@ where
                 sun_deg: [200.0, 20.0],
                 sky: None,
                 weather: None,
+                ship: None,
+                sunk_s: None,
             };
             let mut it = extra.into_iter();
             while let Some(flag) = it.next() {
@@ -554,6 +563,8 @@ where
                     "--tier" => a.tier = QualityTier::from_name(&v).ok_or_else(bad)?,
                     "--map" => a.map = v,
                     "--sky" => a.sky = Some(v),
+                    "--ship" => a.ship = Some(v.parse().map_err(|_| bad())?),
+                    "--sunk" => a.sunk_s = Some(v.parse().map_err(|_| bad())?),
                     "--weather" => a.weather = Some(Weather::named(&v).ok_or_else(bad)?),
                     "--sun" => a.sun_deg = numbers(&v).ok_or_else(bad)?.map(|n| n as f32),
                     "--pose" => {

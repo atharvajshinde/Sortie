@@ -13,6 +13,8 @@ script() { blender --background --python-exit-code 3 --python "tools/blender/$1"
 
 python3 tools/blender/fetch_assets.py
 
+script ships.py --out data/ships/ships.glb
+
 for id in f16c f15c fa18c f22a f35a xf15; do
   echo "=== $id ==="
   out="assets/prepared/$id"

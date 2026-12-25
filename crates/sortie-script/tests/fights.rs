@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use glam::{DQuat, DVec3};
+use sortie_core::ships::{Ship, ShipKind, load_traffic};
 use sortie_script::desc::MissionEntry;
 use sortie_script::{MissionOutcome, MissionRuntime, PlayerStart, discover_missions};
 use sortie_sim::SIM_DT_S;
@@ -222,16 +223,18 @@ fn strike(
 ) -> (ControlInputs, PlayerCombatCommands) {
     let s = f.world.player().state;
     let live = f.world.ground_targets.iter().filter(|t| !t.destroyed());
-    let Some(target) = live
+    let standing = live
         .min_by_key(|t| u8::from(t.kind == sortie_sim::ground::GroundTargetKind::Armour))
-        .map(|t| t.pos_ned_m)
-    else {
+        .map(|t| (t.pos_ned_m, DVec3::ZERO));
+    let Some((now, moves)) = standing.or_else(|| warship(&f.world)) else {
         return (
             point_at(f, s.pos_ned_m + s.vel_ned_mps, 230.0),
             PlayerCombatCommands::default(),
         );
     };
     let flat = DVec3::new(1.0, 1.0, 0.0);
+    // Where it is when a bomb gets there.
+    let target = now + moves * (now.distance(s.pos_ned_m) / s.tas_mps.max(150.0)).min(20.0);
     let dist = ((target - s.pos_ned_m) * flat).length();
     let mut cmds = PlayerCombatCommands {
         master_arm: true,
@@ -289,8 +292,8 @@ fn strike(
         return (point_at(f, aim, 220.0), cmds);
     }
     let still = GunTarget {
-        pos_ned_m: target - DVec3::Z,
-        vel_ned_mps: DVec3::ZERO,
+        pos_ned_m: now - DVec3::Z,
+        vel_ned_mps: moves,
         acc_ned_mps2: DVec3::ZERO,
     };
     let pose = f.world.player().pose();
@@ -583,10 +586,72 @@ fn lofoten_wall() {
     dogfight("20_lofoten_wall", 600.0, true, 1);
 }
 
+/// Place and velocity of the first warship that is not going down.
+fn warship(world: &CombatWorld) -> Option<(DVec3, DVec3)> {
+    let grey = |s: &&Ship| s.kind == ShipKind::Warship && !s.is_sinking();
+    let ship = world.ships.iter().find(grey)?;
+    let pose = ship.pose(world.sim_time_s + world.wind_ahead_s);
+    let deck = pose.world(DVec3::Y * 8.0);
+    Some((
+        frames::render_to_ned_pos(deck),
+        frames::render_to_ned_vec(pose.vel_mps),
+    ))
+}
+
+/// Two bombs and the gun sink the warship before it reaches the fjord.
+#[test]
+fn before_the_fjord() {
+    attack("22_before_the_fjord", 780.0);
+}
+
+/// Ships of the maps and of the missions stay where the water is deep enough
+/// for them and have room to turn.
+#[test]
+fn no_course_leads_over_land() {
+    let maps = data().join("terrain");
+    let mut lists = Vec::new();
+    for dir in std::fs::read_dir(&maps).expect("maps").flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        let plans = load_traffic(&dir.path()).expect("ships");
+        lists.push((name.clone(), name, plans));
+    }
+    for m in discover_missions(&data()).expect("missions") {
+        lists.push((m.desc.id, m.desc.theatre, m.desc.ships));
+    }
+    lists.retain(|(_, _, plans)| !plans.is_empty());
+    assert!(lists.len() >= 2);
+    for (name, map, plans) in lists {
+        let terrain = Terrain::load(&maps.join(map)).expect("map");
+        let sea = terrain.desc.sea_level_m.expect("a sea");
+        for ship in Ship::fleet(&plans) {
+            let clear_m = 4.0 * ship.kind.half_length_m();
+            let route = ship.route();
+            for k in 0..(route.length_m() / 40.0) as u32 {
+                let (at, _) = route.at(f64::from(k) * 40.0);
+                for a in 0..12 {
+                    let a = f64::from(a) * 0.5236;
+                    let (x, z) = (at.x + a.cos() * clear_m, at.y + a.sin() * clear_m);
+                    let up_m = terrain.height_at(x, z) - sea;
+                    assert!(
+                        up_m < 0.5,
+                        "{name}: {:?} near {at:.0}, {up_m:.1} m",
+                        ship.kind
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Somebody who only holds the jet where it is loses, without a shot.
 #[test]
 fn nordland_is_lost_if_nothing_is_done() {
-    for id in ["18_below_the_ridges", "19_from_the_sea", "20_lofoten_wall"] {
+    for id in [
+        "18_below_the_ridges",
+        "19_from_the_sea",
+        "20_lofoten_wall",
+        "22_before_the_fjord",
+    ] {
         let (outcome, f) = play(id, 900.0, 0, |f, _| {
             let s = f.world.player().state;
             if s.gear.weight_on_wheels {

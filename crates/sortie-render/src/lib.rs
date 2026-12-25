@@ -57,6 +57,7 @@ pub mod scenery;
 pub mod sea;
 pub mod sections;
 mod shaders;
+pub mod ships;
 pub mod sky;
 pub mod sky_model;
 #[cfg(test)]

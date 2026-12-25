@@ -7,6 +7,7 @@ use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode, StartControls};
 use sortie_core::eclipse::{MoonShadow, ShadowPlace};
 use sortie_core::ramp::LandingLight;
+use sortie_core::ships::{Ship, ShipKind, ShipPlan};
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_net::client::Client;
@@ -24,6 +25,7 @@ use sortie_render::hud::{
     HudMode, HudState, HudSteering, HudSteerpoint, HudTargetCue, SteerName,
 };
 use sortie_render::scene::{FallingStore, Ordnance, Scene};
+use sortie_render::ships::ShipScene;
 use sortie_render::sky::{SkyPalette, SkyView};
 use sortie_script::{
     MissionOutcome, MissionRuntime, MissionUpdate, PlayerStart, ScriptError, desc::MissionEntry,
@@ -131,6 +133,8 @@ pub struct FlightSession {
     pavements: Vec<Pavement>,
     /// Its trees and water.
     cover: Arc<dyn GroundCover>,
+    /// Ships that sail on its sea.
+    traffic: Vec<ShipPlan>,
     /// Deterministic multi-aircraft combat simulation world.
     pub world: CombatWorld,
     /// Player stick/throttle/gear/airbrake control inputs.
@@ -237,6 +241,8 @@ pub struct FlightSession {
     demo_pilot: Option<AiPilot>,
     /// Bombs that the bombing demo has dropped, while it flies.
     bomb_demo: Option<u8>,
+    /// The ship at which they are aimed, if not at the range.
+    ship_demo: Option<usize>,
     /// Taxi line, lamp, ground crew and switches.
     pub ramp: Ramp,
     pending_fire_gun: bool,
@@ -359,6 +365,8 @@ impl FlightSession {
             last_climb_mps: None,
             demo_pilot: None,
             bomb_demo: None,
+            ship_demo: None,
+            traffic: Vec::new(),
             ending: Ending::new(),
             seat_fired: false,
             level_since: None,
@@ -397,6 +405,10 @@ impl FlightSession {
         self.world.set_airfields(self.pavements.clone());
         self.world.set_cover(Some(Arc::clone(&self.cover)));
         self.world.clouds.clone_from(&self.clouds);
+        // A mission may have ships of its own.
+        if self.world.ships.is_empty() {
+            self.world.ships = Ship::fleet(&self.traffic);
+        }
         if self.online {
             self.equip_online();
             return;
@@ -671,10 +683,50 @@ impl FlightSession {
         self.hud_mode = HudMode::Gun;
     }
 
+    /// Gives the sea of this map its ships.
+    pub fn set_traffic(&mut self, plans: Vec<ShipPlan>) {
+        self.world.ships = Ship::fleet(&plans);
+        self.traffic = plans;
+    }
+
+    /// The clock by which ships sail and gusts blow, seconds. Online it is
+    /// the server's.
+    fn clock_s(&self) -> f64 {
+        self.world.sim_time_s + self.world.wind_ahead_s
+    }
+
+    /// What the bomb demo aims at: the range, or a ship as it will be when
+    /// the bombs come down.
+    fn demo_mark(&self) -> Option<DVec3> {
+        let Some(i) = self.ship_demo else {
+            return self.range.center_m;
+        };
+        let ship = self.world.ships.get(i)?;
+        let own = &self.world.player().state;
+        let at = ship.pose(self.clock_s()).pos_m;
+        let fall_s = own.render_pos_m().distance(at) / own.tas_mps.max(150.0);
+        Some(ship.pose(self.clock_s() + fall_s).pos_m)
+    }
+
+    /// Puts the jet in a dive at the nearest ship of this kind, for
+    /// `--ship-demo`.
+    pub fn setup_ship_demo(&mut self, kind: ShipKind) {
+        let here = self.world.player().state.render_pos_m();
+        let away = |s: &Ship| s.pose(self.clock_s()).pos_m.distance(here);
+        let ships = self.world.ships.iter().enumerate();
+        self.ship_demo = ships
+            .filter(|(_, s)| s.kind == kind)
+            .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))
+            .map(|(i, _)| i);
+        if self.ship_demo.is_some() {
+            self.setup_bomb_demo();
+        }
+    }
+
     /// Puts the jet in a dive at the bombing range, for `--bomb-demo`.
     pub fn setup_bomb_demo(&mut self) {
         self.film = None;
-        let Some(center) = self.range.center_m else {
+        let Some(center) = self.demo_mark() else {
             return;
         };
         let target = frames::render_to_ned_pos(center);
@@ -713,7 +765,7 @@ impl FlightSession {
 
     /// Drops both bombs of the demo as the aiming mark reaches the centre.
     fn fly_bomb_demo(&mut self, ground: &impl Fn(f64, f64) -> f64) {
-        let (Some(dropped), Some(center)) = (self.bomb_demo, self.range.center_m) else {
+        let (Some(dropped), Some(center)) = (self.bomb_demo, self.demo_mark()) else {
             return;
         };
         self.inputs.throttle = 0.6;
@@ -2354,6 +2406,11 @@ impl FlightSession {
             range: self.range.props(&self.world.ground_targets),
         };
 
+        let ships = || ShipScene {
+            ships: self.world.ships.clone(),
+            time_s: blend.age_s(self.clock_s()),
+        };
+
         let ramp = |cam_pos: DVec3| {
             (self.ramp).scene(
                 self.lamp(),
@@ -2382,6 +2439,7 @@ impl FlightSession {
             self.air
                 .build(&self.world, blend, &p_state, &eye, &mut sc.effects.vapor);
             sc.ordnance = ordnance(sc.camera_pos_m);
+            sc.ships = ships();
             sc.ramp = ramp(sc.camera_pos_m);
             sc.people = people(sc.camera_pos_m);
             sc.clouds = clouds;
@@ -2453,6 +2511,7 @@ impl FlightSession {
                 ui_overlay: None,
                 dark: None,
                 ordnance: ordnance(pose.pos_m),
+                ships: ships(),
                 ramp: ramp(pose.pos_m),
                 clouds,
                 night,
@@ -2481,6 +2540,7 @@ impl FlightSession {
                 ui_overlay: None,
                 dark: None,
                 ordnance: ordnance(pose.pos_m),
+                ships: ships(),
                 ramp: ramp(pose.pos_m),
                 clouds,
                 night,

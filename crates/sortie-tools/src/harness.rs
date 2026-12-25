@@ -42,6 +42,9 @@ pub enum HarnessError {
     /// A sky file did not load.
     #[error(transparent)]
     Sky(#[from] sortie_core::sky_state::SkyStateError),
+    /// The ships of a map did not load.
+    #[error(transparent)]
+    Ships(#[from] sortie_core::ships::TrafficError),
     /// Stores data failure.
     #[error(transparent)]
     Stores(#[from] sortie_sim::SimError),

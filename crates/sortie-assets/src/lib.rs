@@ -14,6 +14,7 @@ pub mod image_decode;
 pub mod liveries;
 pub mod loader;
 pub mod people;
+pub mod ships;
 pub mod types;
 
 pub use cockpit_controls::{CockpitControls, Control, ControlKind};
@@ -25,6 +26,7 @@ pub use loader::{
     load_pilot,
 };
 pub use people::{PeopleModel, Person, PersonMesh, SkinnedVertex};
+pub use ships::{SHIP_LEVELS, ShipMesh, load_ships};
 pub use types::{
     AircraftAssetTier, AircraftEmpties, AircraftExternalBundle, AlphaMode, DecodedImage,
     DisplayQuad, MaterialData, MeshVertex, ModelAsset, ModelNode, PrimitiveData,

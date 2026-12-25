@@ -456,6 +456,7 @@ impl Hangar {
             ui_overlay: None,
             dark: None,
             ordnance: sortie_render::scene::Ordnance::default(),
+            ships: Default::default(),
             ramp: sortie_render::ramp::RampScene::default(),
             clouds: sortie_render::clouds::CloudWeather::default(),
             night: sortie_core::night::NightSky::default(),

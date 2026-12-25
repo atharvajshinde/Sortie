@@ -25,6 +25,7 @@ use crate::people::PersonInstance;
 use crate::pilot_body::PilotPose;
 use crate::ramp::RampScene;
 use crate::range::RangeProp;
+use crate::ships::ShipScene;
 use crate::sky::{SkyPalette, SkyView};
 use crate::ui_overlay::UiOverlay;
 
@@ -74,6 +75,8 @@ pub struct Scene {
     pub effects: EffectScene,
     /// Bombs in the air and the range they fall on.
     pub ordnance: Ordnance,
+    /// Ships and the clock by which they sail.
+    pub ships: ShipScene,
     /// The taxi line, the ground crew and the light of the player's jet.
     pub ramp: RampScene,
     /// Optional modal menu, controls rebinding panel, or objective banner.
@@ -301,6 +304,7 @@ impl TestScene {
                 ui_overlay: None,
                 dark: None,
                 ordnance: Ordnance::default(),
+                ships: ShipScene::default(),
                 ramp: RampScene::default(),
                 clouds: CloudWeather::default(),
                 night: NightSky::default(),
@@ -339,6 +343,7 @@ impl TestScene {
                     ui_overlay: None,
                     dark: None,
                     ordnance: Ordnance::default(),
+                    ships: ShipScene::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
@@ -378,6 +383,7 @@ impl TestScene {
                     ui_overlay: None,
                     dark: None,
                     ordnance: Ordnance::default(),
+                    ships: ShipScene::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
@@ -466,6 +472,7 @@ impl TestScene {
                     ui_overlay: None,
                     dark: None,
                     ordnance: Ordnance::default(),
+                    ships: ShipScene::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
@@ -558,6 +565,7 @@ impl TestScene {
                     ui_overlay: None,
                     dark: None,
                     ordnance: Ordnance::default(),
+                    ships: ShipScene::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),
@@ -651,6 +659,7 @@ impl TestScene {
                     ui_overlay: None,
                     dark: None,
                     ordnance: Ordnance::default(),
+                    ships: ShipScene::default(),
                     ramp: RampScene::default(),
                     clouds: CloudWeather::default(),
                     night: NightSky::default(),

@@ -191,6 +191,9 @@ fn open_game(
         if opts.bomb_demo {
             game.setup_bomb_demo();
         }
+        if let Some(kind) = opts.ship_demo {
+            game.setup_ship_demo(kind);
+        }
         if let Some(m) = opts.taxi_demo {
             game.setup_taxi_demo(m, false);
         }
