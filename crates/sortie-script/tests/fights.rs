@@ -604,6 +604,81 @@ fn before_the_fjord() {
     attack("22_before_the_fjord", 780.0);
 }
 
+/// Comes in below the radar of a warship that shoots back, too fast for its
+/// missile, drops both bombs from 140 m and leaves low.
+#[test]
+fn under_the_radar() {
+    tries("23_under_the_radar", 1, |gusts| {
+        let mut passes = Passes::default();
+        play("23_under_the_radar", 720.0, gusts, |f, ground| {
+            if f.world.heard_missile(PLAYER_ID).is_some() {
+                return fight(f, ground, None, false);
+            }
+            if f.bombs == 0 && passes.flown > 1 {
+                return strike(f, ground, &mut passes, None);
+            }
+            low_pass(f, ground, &mut passes)
+        })
+    });
+}
+
+/// The same ship from above, as one that does not shoot is attacked.
+#[test]
+fn over_the_radar() {
+    let id = "23_under_the_radar";
+    let mut passes = Passes::default();
+    let (outcome, f) = play(id, 720.0, 0, |f, ground| {
+        strike(f, ground, &mut passes, None)
+    });
+    assert_eq!(outcome, MissionOutcome::Lost, "{:?}", f.rt.latest);
+}
+
+/// One run at the warship over the waves.
+fn low_pass(
+    f: &mut Flight,
+    ground: Ground<'_>,
+    passes: &mut Passes,
+) -> (ControlInputs, PlayerCombatCommands) {
+    let s = f.world.player().state;
+    let mut cmds = PlayerCombatCommands {
+        master_arm: true,
+        ..PlayerCombatCommands::default()
+    };
+    let Some((now, moves)) = warship(&f.world) else {
+        return (point_at(f, s.pos_ned_m + s.vel_ned_mps, 230.0), cmds);
+    };
+    let flat = DVec3::new(1.0, 1.0, 0.0);
+    let dist = ((now - s.pos_ned_m) * flat).length();
+    let mut to = now + moves * (dist / s.tas_mps.max(150.0)).min(30.0);
+    let mut height_m = 32.0;
+    if passes.away {
+        passes.away = dist < 7_000.0;
+        let out = ((s.pos_ned_m - now) * flat).normalize_or(DVec3::X);
+        to = s.pos_ned_m + DQuat::from_rotation_z(0.5) * out * 4_000.0;
+    } else if dist < 2_800.0 {
+        height_m = 140.0;
+        let wind = |p: DVec3| f.world.known_wind(p, &ground);
+        let (p, v) = (s.pos_ned_m, s.vel_ned_mps);
+        let hit = predict_impact(&f.world.bomb_spec, RACK, p, v, s.att, &wind, &ground);
+        if let Some(h) = hit {
+            let there = now + moves * h.fall_s;
+            let short = (there - h.pos_ned_m) * flat;
+            let along = short.dot((v * flat).normalize_or(DVec3::X));
+            to = there + (short - along * (v * flat).normalize_or(DVec3::X)) * 2.0;
+            if along < 15.0 && f.bombs > 0 {
+                cmds.drop_bomb = Some(RACK);
+                f.bombs -= 1;
+            }
+        }
+        if f.bombs == 0 || dist < 600.0 {
+            passes.over();
+        }
+    }
+    let mut ahead = s.pos_ned_m + ((to - s.pos_ned_m) * flat).normalize_or(DVec3::X) * 1_200.0;
+    ahead.z = -height_m;
+    (point_at(f, ahead, 290.0), cmds)
+}
+
 /// Ships of the maps and of the missions stay where the water is deep enough
 /// for them and have room to turn.
 #[test]
@@ -651,6 +726,7 @@ fn nordland_is_lost_if_nothing_is_done() {
         "19_from_the_sea",
         "20_lofoten_wall",
         "22_before_the_fjord",
+        "23_under_the_radar",
     ] {
         let (outcome, f) = play(id, 900.0, 0, |f, _| {
             let s = f.world.player().state;

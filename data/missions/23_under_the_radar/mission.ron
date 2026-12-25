@@ -1,0 +1,40 @@
+// The ship sails the same waters as the map's own warship, 2.5 km or more
+// from land.
+MissionDesc(
+    id: "23_under_the_radar",
+    title: "Under the radar",
+    kind: Combat,
+    theatre: "nordland",
+    sky: "morning",
+    briefing: "This warship shoots back. Its radar looks 22 km far, but below 40 m the waves hide you until 4 km. Then it needs 8 s to fire, and nearer than 1.8 km its missile is of no use: come in low and fast. Two guns guard the last 1.5 km. If a missile flies, use chaff and turn across it. Sink the ship within 12 minutes.",
+    script_file: "mission.lua",
+    seed: 2023,
+    player_start: Airborne(
+        render_x_m: -36000.0,
+        altitude_m: 300.0,
+        render_z_m: 3000.0,
+        heading_deg: 43.0,
+        speed_mps: 240.0,
+    ),
+    loadout: Some("strike"),
+    enemies: [],
+    ships: [
+        (
+            kind: Warship,
+            route: [(-20000.0, -20000.0), (0.0, -27000.0), (-6000.0, -48000.0), (-24000.0, -36000.0)],
+            closed: true,
+            speed_mps: 9.0,
+            start_m: 6000.0,
+            guard: Enemy,
+        ),
+    ],
+    waypoints: [
+        WaypointDef(
+            label: "WARSHIP",
+            render_x_m: -14300.0,
+            altitude_m: 10.0,
+            render_z_m: -22000.0,
+            ship: Some(0),
+        ),
+    ],
+)
