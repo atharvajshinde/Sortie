@@ -641,6 +641,7 @@ impl Show {
             ramp: sortie_render::ramp::RampScene::default(),
             clouds: stage.clouds,
             night: stage.night,
+            film_look: 0.0,
             studio: None,
             time_s: (beat * BEAT_S) as f32,
         }

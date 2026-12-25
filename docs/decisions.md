@@ -1644,3 +1644,30 @@ The whole of it is in `docs/radar-plan.md`.
   the way that the first one still has. They are F/A-18Cs, since the game has no bombers, and no ships are faked.
 - **D-785: "Dusk" in Nordland is the midnight sun**, and "Dark night" is a twilight. The skies keep their dates in June and August, and
   the sun is worked out for 67.4 degrees north, where it does not set in June. That is right, so no sky was changed.
+
+## Racing the moon, an eclipse over the Sierra (2026-12-25)
+
+- **D-790: The eclipse is fictional, its numbers are borrowed.** Mach 2.05 is what Concorde 001 flew on 30 June 1973, and 74 minutes of
+  totality what it got (Beckman et al., Nature 246, 72, 1973). The moon is 1.076 times as wide as the sun, as over Mauritania that day
+  (NASA path table, 10:43 UT). The shadow is 12 km wide instead of 247 km, and 74 s stand for 74 min, so that it all fits on the map.
+- **D-791: The shadow belongs to the mission file** (`eclipse`), at the height of flight, in a straight line at constant speed. Everything
+  follows from the mission's time and the place of the jet (`sortie-core/src/eclipse.rs`), so films need nothing new.
+- **D-792: A mission can bring its own jet** (`aircraft`). This is the only way for a jet for free flight only into a mission (changes D-711).
+  The choice in the Hangar stays as it was. The campaign leaves such missions out.
+- **D-793: The whole picture darkens by what the player's jet sees.** Ground outside the shadow darkens with it; the shadow's edge is
+  shown by a glow all round the horizon, not by a line on the ground. In totality 3% of the daylight is left (estimated): far
+  more than in truth, because the eye adapts and the instruments have to be read.
+- **D-794: The eclipsed sun is drawn 2.6 times its size**, as large as it feels. The moon at night is drawn 1.6 times.
+- **D-795: The song comes from the player's own folder** and is not shipped, because it is under copyright. The edits of the Concorde
+  flight use remixes of "On the Floor" with hardtekk. The game finds the drop itself (the largest lasting jump of the bass) and holds
+  the song until the shadow is as far away in time as the drop is into the song. If the jet enters sooner or later than expected, the
+  song goes to the drop at that moment.
+- **D-796: The mission starts in the air, 12.5 km ahead of the shadow's middle, and ends on the runway.** Takeoff was tried and taken out at
+  the owner's wish. After the 74 s the shadow speeds up (120 m/s2) and runs off ahead. In
+  a test run the sun was still covered 10 s later and full daylight was back by 21 s.
+- **D-797: When the sun goes out, one slow camera move of 16 s runs**, without a cut, words or black: out of the player's view, along the
+  side of the jet, round behind it below the black sun, and back. A film of ten shots cut to the beat was tried first; the owner found it
+  abrupt. An autopilot holds the jet in the shadow and the seconds count. Space or the camera key ends it. The sources of the flight of
+  1973 stand in D-790 only, not in the game.
+- **D-798: The song's first strong drop counts**, not its strongest. In the owner's file the game first took the one at 69 s; the first is at
+  about 23 s. If the drop comes up to 4 s before the shadow, the film begins with it, and the last of the sun fades in its first second.

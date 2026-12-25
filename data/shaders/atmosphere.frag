@@ -22,6 +22,7 @@ uniform vec3 u_beam_dir;           // unit vectors along its beam and to the rig
 uniform vec3 u_beam_right;
 uniform vec4 u_beam_shape;         // strength at 1 m (0 = off), 1 / half width, 1 / half height, stray part
 uniform vec3 u_beam_color;         // what the brightest place gets
+uniform vec4 u_eclipse;            // moon from the sun in sun radii: up, right; darkening; corona
 
 const float SUN_ANGULAR_RADIUS_RAD = 0.00465; // ~0.27 deg, the real sun
 const vec2 SKY_TABLE = vec2(64.0, 128.0);     // TableSize::DEFAULT in sky_model.rs
@@ -42,12 +43,20 @@ vec3 sky_fetch(vec2 coord, float half_index) {
     return textureLod(u_sky_table, texel / vec2(SKY_TABLE.x * 2.0, SKY_TABLE.y), 0.0).rgb;
 }
 
+// The light of the sky inside the moon's shadow. Beyond its edge the sun
+// still shines, so a sunset glows all round the horizon.
+vec3 in_shadow(vec3 c, vec3 d) {
+    float above = abs(d.y - u_horizon_y);
+    vec3 edge = vec3(0.62, 0.27, 0.10) * exp(-above * 11.0) + vec3(0.020, 0.028, 0.060) * exp(-above * 2.0);
+    return c * (1.0 - u_eclipse.z) + edge * u_eclipse.w;
+}
+
 // Sky radiance along `d`, which is treated as at or above the horizon.
 vec3 sky_radiance(vec3 d) {
     vec2 c = sky_coord(d);
     // The first row above the horizon: the one below it ends on the ground.
     c.y = max(c.y, 0.5 * SKY_TABLE.y / (SKY_TABLE.y - 1.0));
-    return sky_fetch(c, 0.0);
+    return in_shadow(sky_fetch(c, 0.0), d);
 }
 
 // Transmittance along a straight segment of length `dist` from the camera
@@ -67,7 +76,7 @@ float haze_transmittance(float dist, float dy) {
 // A surface seen through air that lets `t` of its light pass.
 vec3 fade_into_air(vec3 surface, vec3 view_dir, vec3 t) {
     // Under a closed ceiling no sun shines on the haze.
-    vec3 haze = mix(sky_fetch(sky_coord(view_dir), 1.0), u_murk.rgb, u_murk_top.y);
+    vec3 haze = mix(in_shadow(sky_fetch(sky_coord(view_dir), 1.0), view_dir), u_murk.rgb, u_murk_top.y);
     return mix(haze, surface, t);
 }
 

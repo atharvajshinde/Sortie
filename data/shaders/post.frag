@@ -15,6 +15,7 @@ uniform vec2 u_texel;     // 1 / scene size in pixels
 uniform vec2 u_uv_scale;  // part of the scene texture that holds the image
 uniform float u_mode;
 uniform float u_sharpen;  // 0..1, 0 at full resolution
+uniform highp vec2 u_film; // strength of the film look, time in seconds
 #if defined(MOTION_BLUR) || defined(CANOPY)
 uniform highp sampler2D u_depth;
 #endif
@@ -165,6 +166,20 @@ vec3 grade(vec3 c) {
     return clamp(c, 0.0, 1.0);
 }
 
+// The look of the eclipse film: black blacks, cold light, the warm horizon
+// kept, and a little grain that changes 24 times a second.
+vec3 film_look(vec3 c) {
+    float l = luma(c);
+    vec3 cold = mix(vec3(l), c, 0.55 + 0.45 * smoothstep(0.02, 0.22, c.r - c.b)) * vec3(0.92, 0.99, 1.08);
+    vec3 hard = clamp(cold * 1.06 - 0.05, 0.0, 1.0);
+    hard = mix(hard, hard * hard * (3.0 - 2.0 * hard), 0.75);
+    hard *= 1.0 - 0.22 * dot(v_ndc, v_ndc) * 0.5;
+    highp vec2 at = floor(gl_FragCoord.xy * 0.6) + floor(u_film.y * 24.0) * vec2(17.0, 59.0);
+    highp float n = fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715))) + sin(dot(mod(at, 256.0), vec2(1.29898, 7.8233))) * 43.7585);
+    hard += (n - 0.5) * 0.05 * (1.0 - 0.6 * l);
+    return mix(c, clamp(hard, 0.0, 1.0), u_film.x);
+}
+
 void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
 #ifdef CANOPY
@@ -206,5 +221,8 @@ void main() {
     c = on_drops(c, water);
     c = sun_glare(c, v_ndc, outside);
 #endif
+    if (u_film.x > 0.0) {
+        c = film_look(c);
+    }
     frag_color = vec4(c, 1.0);
 }
