@@ -1882,3 +1882,9 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-880: The game may download packs, after a click** (replaces the last part of D-860). `sortie-fetch` does HTTPS only (plain HTTP to this
   computer, for tests), follows redirects, resumes, and sends no name, version or system: the User-Agent is `downloader/1.0`. It blocks, so
   it runs on its own thread. New licences in `deny.toml`: ISC, BSD-3-Clause and CDLA-Permissive-2.0, all permissive.
+- **D-881: Downloads and dropped files are handled on threads of their own** (`installs.rs`), so no frame waits. A download goes to a `.part`
+  file in the packs folder, is checked part by part, must be for the map asked for, and is renamed; a damaged one is deleted. A dropped
+  song is copied and never replaces a different one of the same name. Packs are published as a release with the fixed tag `packs-1`.
+  `SORTIE_PACKS_URL` points the game at a test server, and `--drop FILE` acts as a drop on the window.
+- **D-882: One line in the main menu and above the missions mentions a map's missing pack,** on Medium and High only, never in flight.
+  `Del` on it, or a switch under Settings > Packs, removes it for good.
