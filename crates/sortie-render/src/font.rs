@@ -304,7 +304,9 @@ mod tests {
                 assert!(g.is_some(), "{face:?} lacks {c:?}");
                 assert_eq!(g.map(|g| g.inked), Some(c != ' '), "{face:?} {c:?}");
             }
-            assert!(a.faces[face.index()].glyph('°').is_some(), "{face:?} °");
+            for c in ['°', '©', 'ø', 'å'] {
+                assert!(a.faces[face.index()].glyph(c).is_some(), "{face:?} {c}");
+            }
         }
     }
 

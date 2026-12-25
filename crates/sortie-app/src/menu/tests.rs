@@ -618,6 +618,7 @@ fn screenshot_paths_open_their_page() {
         "logbook/entry",
         "settings/controls/weapons",
         "settings/controls/calibration/pitch",
+        "settings/packs",
         "settings/credits",
     ] {
         let mut menu = Menu::default();

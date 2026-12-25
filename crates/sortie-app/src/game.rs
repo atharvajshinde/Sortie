@@ -186,7 +186,7 @@ pub struct Game {
     camera: CameraMode,
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
-    /// Free packs that were found; `None` flies without.
+    /// Packs that were found; `None` flies without.
     packs: Option<Vec<Installed>>,
     packs_dir: PathBuf,
     /// The pack that the loaded map is drawn with.

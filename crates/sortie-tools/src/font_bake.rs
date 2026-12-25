@@ -44,10 +44,12 @@ const FACES: [(&str, &str); 3] = [
     ("mono", "B612Mono-Regular.ttf"),
 ];
 
-/// Printable ASCII plus the few symbols the HUD and menus use.
+/// Printable ASCII, the few symbols the HUD and menus use, and the letters of
+/// Norwegian names and credits.
 fn charset() -> Vec<char> {
     let mut set: Vec<char> = (0x20u8..=0x7E).map(char::from).collect();
     set.extend(['°', '²', '±', '×', '·', '–', '—', '…']);
+    set.extend(['©', 'æ', 'ø', 'å', 'Æ', 'Ø', 'Å']);
     set
 }
 

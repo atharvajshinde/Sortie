@@ -208,7 +208,7 @@ enum Field {
     SkyEffect(SkyEffect),
     Fullscreen,
     Vsync,
-    /// The free pack of this map.
+    /// The pack of this map.
     Pack(&'static str),
     FpsLimit,
     ShowFps,

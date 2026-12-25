@@ -264,7 +264,7 @@ Options:
   --bench                      Print a timing summary on exit (use with --frames and --no-vsync)
   --fixed-step                 Move the game on by 1/60 s each frame, so that two runs fly the same
   --install-pack <FILE>        Check a downloaded .sortiepack, copy it to its place and quit
-  --no-packs                   Fly without the free packs
+  --no-packs                   Fly without the packs
   -h, --help                   Show this help
   -V, --version                Show the version
 

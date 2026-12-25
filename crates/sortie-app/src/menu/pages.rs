@@ -166,7 +166,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::Pilot => "Pilot",
         Page::PilotLook => "Looks at",
         Page::Credits => "Credits",
-        Page::Packs => "Free packs",
+        Page::Packs => "Packs",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
         Page::NeedSong => "One song is missing",
@@ -256,6 +256,7 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "settings/interface" => vec![P::Main, P::Settings, P::Interface],
         "settings/pilot" => vec![P::Main, P::Settings, P::Pilot],
         "settings/pilot/looks" => vec![P::Main, P::Settings, P::Pilot, P::PilotLook],
+        "settings/packs" => vec![P::Main, P::Settings, P::Packs],
         "settings/credits" => vec![P::Main, P::Settings, P::Credits],
         "pause" => vec![P::Pause],
         "pause/objectives" => vec![P::Pause, P::Objectives],
@@ -1404,7 +1405,7 @@ fn settings() -> Vec<Row> {
             "Auto look, head movement, G effects and body.",
         ),
         link(
-            "Free packs",
+            "Packs",
             Page::Packs,
             "Finer ground for the maps. Free, and the game is complete without.",
         ),
@@ -2242,7 +2243,7 @@ const PACKS_PAGE: &str = "github.com/atharvajshinde/Sortie/releases";
 
 fn packs(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = vec![text(
-        "Packs add detail to a map's ground on Medium and High quality. They are free, and change only the picture: missions, films and online games are the same with and without.",
+        "Packs add detail to a map's ground on Medium and High quality. They change only the picture: missions, films and online games are the same with and without.",
     )];
     for offer in &packs::OFFERS {
         rows.push(heading(offer.title));
@@ -2273,9 +2274,16 @@ fn packs(d: &MenuData<'_>) -> Vec<Row> {
         {
             rows.push(warning("Installed", "Cannot be used"));
             rows.push(text(e));
+            // Something to choose, so that the page opens at the reason.
+            rows.push(action(
+                "Look again",
+                Act::Do(Command::FindPacks),
+                "Reads the folder again once the file is replaced.",
+            ));
         } else {
             rows.push(fact("Installed", "No"));
-            rows.push(fact("File", offer.file));
+            let size = packs::size_label(offer.size_bytes);
+            rows.push(fact("File", format!("{}, {size}", offer.file)));
         }
     }
     rows.push(heading("To install"));
