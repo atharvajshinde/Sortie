@@ -22,8 +22,8 @@ const TOOTH_M: f32 = 0.21;
 /// may have been fired.
 const TIP_BONES: [u8; 2] = [7, 8];
 const PIECE_BONES: usize = 9;
-/// The dark face follows the middle of the part in steps of this width, metres.
-const MIDDLE_STEP_M: f32 = 0.12;
+/// Columns of the dark face for each tooth, near and far away.
+const COLUMNS: (u32, u32) = (2, 1);
 
 /// What has broken off a jet, and where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -99,8 +99,9 @@ impl TornGpu {
         let breaks = Breaks::of(id);
         let black = lods.first().map_or([0.0; 2], darkest);
         let mut out = Vec::with_capacity(lods.len());
-        for model in lods {
-            let (body, pieces) = cut(rig, model, breaks, black);
+        for (lod, model) in lods.iter().enumerate() {
+            let columns = if lod < 2 { COLUMNS.0 } else { COLUMNS.1 };
+            let (body, pieces) = cut(rig, model, breaks, columns, black);
             out.push(Cut {
                 body: upload_rig_mesh(gl, &body)?,
                 pieces: upload_rig_mesh(gl, &pieces)?,
@@ -214,9 +215,13 @@ impl Line {
 
     /// How far outside the cut a point is, on the strip `k` of the edge.
     fn outside(&self, p: Vec3, k: i32) -> f32 {
-        let t = p.dot(self.along) / TOOTH_M - k as f32;
-        let edge = self.tooth(k) * (1.0 - t) + self.tooth(k + 1) * t;
-        p.dot(self.out) - edge
+        p.dot(self.out) - self.edge(p.dot(self.along), k)
+    }
+
+    /// How far out the cut lies at `along`, on the strip `k`.
+    fn edge(&self, along: f32, k: i32) -> f32 {
+        let t = along / TOOTH_M - k as f32;
+        self.tooth(k) * (1.0 - t) + self.tooth(k + 1) * t
     }
 
     fn lines(breaks: &Breaks) -> Vec<Self> {
@@ -311,8 +316,35 @@ struct Cutter<'a> {
     breaks: &'a Breaks,
     body: Builder,
     pieces: Builder,
-    /// Edges that a cut has left, for the dark faces.
-    torn: Vec<(Line, Section, Vec3, Vec3)>,
+    /// Edges that a cut has left, for the dark faces, by section and tooth.
+    torn: BTreeMap<(u8, i32), (Line, Vec<Seam>)>,
+}
+
+/// Where a cut meets the skin.
+#[derive(Debug, Clone, Copy)]
+struct Seam {
+    a: Vec3,
+    b: Vec3,
+    /// Bone of the skin on the body's side.
+    bone: u8,
+}
+
+impl Seam {
+    /// Height through the part at `at` along the edge, if it reaches there.
+    fn crosses(&self, line: &Line, at: f32) -> Option<f32> {
+        let (from, to) = (self.a.dot(line.along), self.b.dot(line.along));
+        if (from - at) * (to - at) >= 0.0 {
+            return None;
+        }
+        Some(self.height(line, at))
+    }
+
+    /// The same, held at the ends of the seam.
+    fn height(&self, line: &Line, at: f32) -> f32 {
+        let (from, to) = (self.a.dot(line.along), self.b.dot(line.along));
+        let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+        self.a.lerp(self.b, t).dot(line.thick)
+    }
 }
 
 /// Where a triangle goes.
@@ -382,7 +414,9 @@ impl Cutter<'_> {
                     .filter(|p| line.outside(*p, k).abs() < 1e-4)
                     .collect();
                 if let [a, b] = on[..] {
-                    self.torn.push((*line, s, a, b));
+                    let seams = self.torn.entry((s as u8, k));
+                    let seams = &mut seams.or_insert_with(|| (*line, Vec::new())).1;
+                    seams.push(Seam { a, b, bone });
                 }
             }
             if !inside.is_empty() {
@@ -391,60 +425,88 @@ impl Cutter<'_> {
         }
     }
 
-    /// Closes both sides of every cut. The face runs from the skin to the
-    /// middle of the part.
-    fn close(&mut self, fuselage: (u8, Mat4), black: [f32; 2]) {
-        let step = |line: &Line, p: Vec3| (p.dot(line.along) / MIDDLE_STEP_M).floor() as i32;
-        let mut spans: BTreeMap<(u8, i32), (f32, f32)> = BTreeMap::new();
-        for (line, s, a, b) in &self.torn {
-            for p in [*a, *b, a.midpoint(*b)] {
-                let t = p.dot(line.thick);
-                let span = spans.entry((*s as u8, step(line, p))).or_insert((t, t));
-                *span = (span.0.min(t), span.1.max(t));
+    /// Closes both sides of every cut. Between two skins, one above the other,
+    /// there is metal; between the second and the third there is air.
+    fn close(&mut self, rests: &[Mat4], fuselage: u8, columns: u32, black: [f32; 2]) {
+        for ((section, tooth), (line, seams)) in std::mem::take(&mut self.torn) {
+            let wide = TOOTH_M / columns as f32;
+            for c in 0..columns {
+                let left = tooth as f32 * TOOTH_M + c as f32 * wide;
+                let (right, middle) = (left + wide, left + 0.5 * wide);
+                let mut met: Vec<(f32, &Seam)> = (seams.iter())
+                    .filter_map(|s| Some((s.crosses(&line, middle)?, s)))
+                    .collect();
+                met.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if met.len() % 2 == 1 && met.len() > 1 {
+                    // A skin without a second side: the outermost two count.
+                    met = vec![met[0], met[met.len() - 1]];
+                }
+                for pair in met.as_chunks::<2>().0 {
+                    let [(_, low), (_, high)] = pair;
+                    let point = |s: &Seam, at: f32| {
+                        let out = line.edge(at, tooth);
+                        line.along * at + line.thick * s.height(&line, at) + line.out * out
+                    };
+                    let quad = [
+                        point(low, left),
+                        point(low, right),
+                        point(high, right),
+                        point(high, left),
+                    ];
+                    let bone = if low.bone == high.bone {
+                        low.bone
+                    } else {
+                        fuselage
+                    };
+                    let to_bone = rests[usize::from(bone)].inverse();
+                    self.face(&line, quad, (section, bone, to_bone), black);
+                }
             }
         }
-        let to_bone = fuselage.1.inverse();
-        for (line, s, a, b) in std::mem::take(&mut self.torn) {
-            let inner = |p: Vec3| {
-                let t = p.dot(line.thick);
-                let (lo, hi) = spans
-                    .get(&(s as u8, step(&line, p)))
-                    .copied()
-                    .unwrap_or((t, t));
-                p + line.thick * (0.5 * (lo + hi) - t)
-            };
-            let quad = [a, b, inner(b), inner(a)];
-            let n = (quad[2] - quad[0])
-                .cross(quad[3] - quad[1])
-                .normalize_or_zero();
-            let outward = n.dot(line.out) >= 0.0;
-            // The jet's face looks out, that of the piece back at the jet.
-            for (body, looks) in [(true, line.out), (false, -line.out)] {
-                let mut q = quad;
-                if outward != body {
-                    q.reverse();
-                }
-                let to = if body {
-                    &mut self.body
-                } else {
-                    &mut self.pieces
-                };
-                let at = q.map(|p| {
-                    if body {
-                        let n = to_bone.transform_vector3(looks);
-                        to.add(to_bone.transform_point3(p), n, black, fuselage.0)
-                    } else {
-                        to.add(p, looks, black, s as u8)
-                    }
-                });
-                to.fan(&at);
+    }
+
+    /// One dark face for the jet, which looks out, and one for the piece, which
+    /// looks back at the jet.
+    fn face(
+        &mut self,
+        line: &Line,
+        quad: [Vec3; 4],
+        (section, bone, to_bone): (u8, u8, Mat4),
+        black: [f32; 2],
+    ) {
+        let n = (quad[2] - quad[0]).cross(quad[3] - quad[1]);
+        let outward = n.dot(line.out) >= 0.0;
+        for (body, looks) in [(true, line.out), (false, -line.out)] {
+            let mut q = quad;
+            if outward != body {
+                q.reverse();
             }
+            let to = if body {
+                &mut self.body
+            } else {
+                &mut self.pieces
+            };
+            let at = q.map(|p| {
+                if body {
+                    let n = to_bone.transform_vector3(looks);
+                    to.add(to_bone.transform_point3(p), n, black, bone)
+                } else {
+                    to.add(p, looks, black, section)
+                }
+            });
+            to.fan(&at);
         }
     }
 }
 
 /// Cuts one LOD into the body and the pieces.
-fn cut(rig: &Rig, model: &ModelAsset, breaks: &Breaks, black: [f32; 2]) -> (Skinned, Skinned) {
+fn cut(
+    rig: &Rig,
+    model: &ModelAsset,
+    breaks: &Breaks,
+    columns: u32,
+    black: [f32; 2],
+) -> (Skinned, Skinned) {
     let [whole, _] = rig.skin(model);
     let bones = rig.rest_bones(model);
     let turns: Vec<Mat3> = bones.iter().map(|(_, m)| Mat3::from_mat4(*m)).collect();
@@ -453,7 +515,7 @@ fn cut(rig: &Rig, model: &ModelAsset, breaks: &Breaks, black: [f32; 2]) -> (Skin
         breaks,
         body: Builder::default(),
         pieces: Builder::default(),
-        torn: Vec::new(),
+        torn: BTreeMap::new(),
     };
     for shared in whole.indices.as_chunks::<3>().0 {
         let bone = whole.vertices[shared[0] as usize].1;
@@ -494,7 +556,8 @@ fn cut(rig: &Rig, model: &ModelAsset, breaks: &Breaks, black: [f32; 2]) -> (Skin
         }
     }
     let fuselage = (bones.iter().position(|(n, _)| n == "fuselage")).unwrap_or(0);
-    c.close((fuselage as u8, bones[fuselage].1), black);
+    let rests: Vec<Mat4> = bones.iter().map(|(_, m)| *m).collect();
+    c.close(&rests, fuselage as u8, columns, black);
     let done = |b: Builder| Skinned {
         material: whole.material,
         ..b.mesh

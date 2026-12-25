@@ -13,7 +13,7 @@ fn cut_lod(id: &str, lod: usize) -> (Skinned, Skinned, Skinned, &'static Breaks)
     let rig = Rig::from_model(&model).expect("hinged model");
     let breaks = Breaks::of(id);
     let [whole, _] = rig.skin(&model);
-    let (body, pieces) = cut(&rig, &model, breaks, [0.5; 2]);
+    let (body, pieces) = cut(&rig, &model, breaks, 2, [0.5; 2]);
     (whole, body, pieces, breaks)
 }
 
@@ -69,4 +69,40 @@ fn a_part_that_is_still_on_stays_where_it_is() {
     // The starboard missile has been fired, the port one is still there.
     assert_eq!(rows[8 * 3], [0.0; 4]);
     assert_eq!(rows[7 * 3], [1.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn dark_faces_stay_inside_the_skin() {
+    // Both skins of a wing with a pylon under it, which is open at the top.
+    let line = Line {
+        section: Section::WingL,
+        out: Vec3::X,
+        along: Vec3::Z,
+        thick: Vec3::Y,
+        at_m: 3.0,
+        teeth_m: 0.17,
+    };
+    let seam = |y: f32| Seam {
+        a: Vec3::new(3.0, y, 0.0),
+        b: Vec3::new(3.0, y, TOOTH_M),
+        bone: 0,
+    };
+    let mut c = Cutter {
+        breaks: Breaks::of("f16c"),
+        body: Builder::default(),
+        pieces: Builder::default(),
+        torn: BTreeMap::new(),
+    };
+    c.torn.insert(
+        (Section::WingL as u8, 0),
+        (line, vec![seam(0.1), seam(-0.1), seam(-0.5), seam(-0.6)]),
+    );
+    c.close(&[Mat4::IDENTITY], 0, 2, [0.5; 2]);
+    // Two faces in each of two columns, and none in the air between them.
+    assert_eq!(c.body.mesh.indices.len(), 2 * 2 * 6);
+    let heights = c.body.mesh.vertices.chunks(4).map(|q| {
+        let y = q.iter().map(|(v, _)| v.position[1]);
+        y.clone().fold(f32::MIN, f32::max) - y.fold(f32::MAX, f32::min)
+    });
+    assert!(heights.into_iter().all(|h| h < 0.21));
 }
