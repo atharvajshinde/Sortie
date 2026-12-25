@@ -1687,3 +1687,31 @@ The whole of it is in `docs/radar-plan.md`.
   speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
 - **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
   over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.
+
+## Wrecks in pieces, and the parachute (2026-12-25)
+
+- **D-800: A jet breaks at seven places**: outer wings, both sides of the tail, one or two fins, and the nose. This replaces "Nothing breaks off"
+  in D-737. `tools/aero/breaks.py` finds the lines from the collision hulls and writes `sortie-core/src/breakup/table.rs`, so simulation and
+  renderer agree on them. The middle of a jet never breaks in two.
+- **D-801: A part goes when it hits something itself or when a blow to the rest jerks it off.** The first takes 13.7 m/s, or 20 m/s for the nose:
+  the speeds at which the part or the jet was lost before. The second takes a change of speed within one tick of 28 m/s for wings, 36 for the
+  tail, 42 for fins and 55 for the nose. Water rips parts off from 95 m/s, or 28 m/s flat. The last six figures are estimates. A gentle
+  belly landing stays far below all of them.
+- **D-802: Pieces are pure followers.** They start with the jet's speed, tumble, bounce, slide and stay, and nothing that flies ever feels them.
+  Only the seven bits of what is missing are state, so films, server and clients agree. **Network protocol 12, film format 4**; older films
+  no longer play.
+- **D-803: The models are cut when they load.** A second copy of each mesh is cut along jagged lines and closed with a dark face. A whole jet is drawn
+  from the first copy, with the same pictures and cost as before; a broken one takes two draws, however many pieces there are. Its wings do not bend.
+- **D-804: On Potato only a lone wreck is drawn in full.** With more broken jets in view the nearest gets the second model (about 7,600 triangles)
+  and the others at most the third (about 2,000). Five wrecks in full went over the limit of 150,000 triangles. The figures are in `perf-log.md`.
+- **D-805: An ejection is seen from outside**: canopy, seat with its rocket, drogue, pilot, parachute, and the parachute falling over downwind. The
+  times are published for the ACES II; sizes, masses and sinking speed are estimates
+  ([notes](reference-notes/crashes-and-ejection.md)). Who lives is still decided by D-739 alone. All ejections of a frame take one draw.
+- **D-806: Computer pilots eject**, which replaces the end of D-745. Seven of ten leave a jet that was shot down, 0.7 to 2.3 s after the hit, if it is
+  40 m higher than the seat needs. Both figures are estimates. The choice follows from the number of the jet, so films repeat it.
+- **D-807: After an ejection that the pilot survives, the view goes along with the parachute** before the dark of D-743 and D-744. It lasts 14 s, longer
+  if the pilot is below 55 m, and ends 4.5 s after the landing. A new press of the eject key ends it. Who does not survive sees the dark at
+  once, and so does everybody with **Last seconds** turned off. The debrief is unchanged.
+- **D-808: Nobody steers the parachute.** It drifts with the wind of the flight. The flight is over by then, and there is nothing to land for.
+- **D-809: `--crash-demo` also knows `wrecks`, `chute` and `splash`**: five wrecks together with a computer pilot who gets out, and an ejection seen from
+  outside from the first moment, over land and over a lake.
