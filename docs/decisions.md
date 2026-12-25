@@ -1706,7 +1706,7 @@ The whole of it is in `docs/radar-plan.md`.
   almost black, so it takes 2.2 times the light, or nobody would see it.
 - **D-845: People cast one shadow in their own shape**, on Medium up to 45 m and on High up to 80 m, at most 16 at a time. It
   falls from the sun, the moon or the strongest lamp, whichever leaves the darker one. Where two are alike neither shows, so that a shadow
-  fades over instead of jumping. All are drawn into one mask on level ground: two draws, 4 MB or less of colour.
+  fades over instead of jumping. All are drawn into one mask on level ground: two draws, and 8 MB of textures on High.
 - **D-846: A person in the shade of a building or a jet casts no shadow of the sun.** Buildings and parked jets are tested on the
   processor, the nearest flying or rolling jet by its own mask, on High.
 - **D-847: By day nothing changes but people's shadows.** The list of lamps is empty below 2% of the night's light, and the shaders skip it.

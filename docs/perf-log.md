@@ -1184,3 +1184,23 @@ frame cost in ms. "Old" is the build before the sea with the same map drawn as l
 - Textures: 0.33 MB more, the wave patch. Potato uses 52.8 MB on the Iris Xe and 84.8 MB on llvmpipe (limit 128 MB), High 411.5 MB.
 - Shimmer, camera still, two frames 1/60 s apart, 1280x720: the 20 rows below the horizon change by 0.01 of 255 on average, the
   20 rows from 30 below it by at most 0.09.
+
+## Lamps on jets and people, shadows of people (2026-12-25)
+
+`--bench`, 1280x720, **llvmpipe on 4 cores of a server, not a graphics card**. Before is main at 4d84b57. Old and new in turn, frame cost in
+ms, both runs given. Runs were short: 40 frames on Potato (240 for the burner), 12 on High. The views:
+crew beside a jet, a row of jets on the apron, a jet in reheat on the runway.
+
+| View | Tier | Before | After | Draws | Triangles | Textures |
+|---|---|---|---|---|---|---|
+| Crew, starlight | Potato | 55.7, 56.2 | 54.2, 59.1 | 74, same | 133,057, same | 84.5 MB, same |
+| Row of jets, starlight | Potato | 52.8, 54.0 | 55.5, 55.8 | 73, same | 132,633, same | 84.5 MB, same |
+| Burner, starlight | Potato | 54.5 | 52.3 | 64, same | 130,676, same | 84.5 MB, same |
+| Crew, morning | Potato | 58.6, 63.4 | 58.5, 59.0 | 76, same | 133,857, same | 84.5 MB, same |
+| Crew, starlight | High | 219.9, 234.4 | 226.3, 210.3 | 147, now 158 | 489,260, now 491,669 | 537.4, now 545.4 MB |
+| Crew, morning | High | 252.1, 267.1 | 267.6, 290.0 | 154, now 156 | 524,433, now 526,842 | 539.2, now 547.2 MB |
+
+- Potato's differences are noise, except perhaps 2 to 3 ms with a row of jets. The day view of the crew on High is 6 to 9% dearer: the
+  shadows of people.
+- A pair on High and one of the burner were thrown out, because another picture was drawn at the same time.
+- The limit of 0.3 ms on High for reheat and landing light can only be checked on a graphics card. That has not been done yet.
