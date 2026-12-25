@@ -192,21 +192,30 @@ def hardware(j, tx, col, rough, metal, H, px, n4, n30):
     s = tx.any("duct")
     front = j.at((0, 0, j.d["duct_front"]))[2]
     col[s] *= (0.04 + 0.86 * step(-2.6, 0.0, z[s] - front))[:, None]
+    # Petals that are parts of their own need no painted seams.
+    moving = any(n.startswith("nozzle_petal_") for n in j.m.nodes)
     for c in j.d["nozzles"]:
         c = j.at(c)
         rr, an = polar(P, c, 2)
         near = rr < 0.9
         s = tx.any("turbine") & near
         col[s] *= (0.25 + 0.75 * ((an[s] / (2 * math.pi) * 40) % 1))[:, None]
+        if moving:
+            # Wide petals let one see in, and Potato has no shade in there.
+            col[s] *= 0.35
         # Overlapping petals, straw to blue heat tint towards the lip.
         s = tx.any("petal") & near
         t = np.clip(1 - (z - c[2]) / 1.1, 0, 1)
         u = np.clip(t + 0.22 * (n4 - 0.5), 0, 1)
         tint = np.stack([np.interp(u, (0.0, 0.30, 0.55, 0.75, 1.0), k) for k in ((1.0, 1.10, 1.02, 0.78, 0.80), (1.0, 1.02, 0.88, 0.80, 0.76), (1.0, 0.86, 0.86, 1.02, 0.72))], 1)
         gap = np.abs((an / (2 * math.pi) * 15) % 1 - 0.5) * 2 * math.pi / 15 * rr
-        seam = step(0.014, 0.006, gap) * (t > 0.02)
+        seam = step(0.014, 0.006, gap) * (t > 0.02) * (not moving)
         col[s] = (col * tint * (1.10 - 0.35 * t[:, None]) * (0.84 + 0.32 * n30[:, None]) * (1 - 0.55 * seam[:, None]))[s]
         H[s] -= (seam[s] * 0.004).astype(np.float32)
+        # Soot and bare metal on the hot side.
+        s = tx.any("petal_in") & near
+        col[s] *= (0.62 + 0.45 * n30[s] + 0.30 * step(0.35, 1.0, t[s]))[:, None]
+        s = tx.any("petal") & near
         inside = s & (np.einsum("ij,ij->i", N, P - c) < -0.02) & (np.abs(N[:, 2]) < 0.8)
         col[inside], metal[inside], rough[inside] = lin((62, 54, 48)), 0.3, 0.7
     s = tx.any("liner")

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3, Vec3};
-use sortie_audio::{AudioFrameInput, FrameControls, PilotControls, SeekerAudioMode, StartControls};
+use sortie_audio::{
+    AudioFrameInput, EngineSound, FrameControls, PilotControls, SeekerAudioMode, StartControls,
+};
 use sortie_core::eclipse::{MoonShadow, ShadowPlace};
 use sortie_core::ramp::LandingLight;
 use sortie_core::ships::{Ship, ShipKind, ShipPlan};
@@ -15,8 +17,8 @@ use sortie_net::transport::Udp;
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
-    AvionicsState, EngineReadout, MAX_CONTACTS, MAX_THREATS, PanelPower, RadarContact, RwrThreat,
-    SelectedWeapon, StoresReadout, TestReadout, ThreatLevel, WarningLamps,
+    AvionicsState, MAX_CONTACTS, MAX_THREATS, PanelPower, RadarContact, RwrThreat, SelectedWeapon,
+    StoresReadout, TestReadout, ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
 use sortie_render::clouds::CloudWeather;
@@ -51,6 +53,7 @@ use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_sim::systems::Power;
+use sortie_sim::twin::{LEFT, RIGHT};
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
@@ -78,10 +81,12 @@ use crate::tremor::{Forces, Heard, Tremor};
 use crate::wardrobe::{Dress, Squad};
 
 mod ending;
+mod engine_demo;
 mod panel;
 
 pub use ending::page_opacity;
 use ending::{Ending, seen_from_seat};
+pub use engine_demo::EngineDemo;
 pub use panel::DueTask;
 
 /// The film of the eclipse may begin with the song when the sun goes out
@@ -238,6 +243,7 @@ pub struct FlightSession {
     level_since: Option<f64>,
     /// What the crash demo does: its place, and seconds flown.
     crash_demo: Option<(CrashDemo, f64)>,
+    engine_demo: Option<engine_demo::Running>,
     /// Short note beside the view, and the seconds it stays.
     pub note: Option<(&'static str, f64)>,
     /// True to render the current status note in amber (warnings / kills).
@@ -385,6 +391,7 @@ impl FlightSession {
             seat_fired: false,
             level_since: None,
             crash_demo: None,
+            engine_demo: None,
             ramp: Ramp::new(&sortie_net::host::pavements(terrain)),
             pending_fire_gun: false,
             pending_fire_missile: false,
@@ -1168,8 +1175,8 @@ impl FlightSession {
         let warning_active = sounds
             && (self.ending.is_falling()
                 || player.damage.on_fire
-                || (!st.engine.running && !st.gear.weight_on_wheels)
-                || st.engine.health < 0.35
+                || (!st.all_engines_run() && !st.gear.weight_on_wheels)
+                || st.worst_engine_health() < 0.35
                 || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
                 || st.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15);
         let seeker_mode = match self.seeker_tone {
@@ -1177,12 +1184,24 @@ impl FlightSession {
             SeekerTone::Growl => SeekerAudioMode::Growl,
             SeekerTone::Lock => SeekerAudioMode::Lock,
         };
+        let heard = |side| {
+            let e = st.engine_on(side);
+            EngineSound {
+                running: e.running,
+                n2: e.n2 as f32,
+                afterburner: e.afterburner as f32,
+            }
+        };
+        let left = heard(LEFT);
+        let started = st.systems.crank;
+        let fastest = st.engines().iter().fold(0.0, |n: f64, e| n.max(e.n2)) as f32;
         AudioFrameInput {
             paused,
             in_cockpit,
-            rpm_frac: st.engine.n2 as f32,
-            engine_running: st.engine.running,
-            afterburner: st.engine.afterburner as f32,
+            rpm_frac: left.n2,
+            engine_running: left.running,
+            afterburner: left.afterburner,
+            right_engine: st.twin.is_some().then(|| heard(RIGHT)),
             cas_mps: st.cas_mps as f32,
             firing_gun: self.frame_events.player_gun_fired,
             seeker_mode,
@@ -1219,9 +1238,10 @@ impl FlightSession {
             head_yaw_rad: self.camera.head.yaw_rad(),
             thunder: self.thunder_now,
             start: StartControls {
-                core_rpm: st.engine.n2 as f32,
+                core_rpm: started.map_or(fastest, |c| st.engine_on(c.side).n2 as f32),
                 starter: st.systems.cranking(),
-                burning: st.engine.running,
+                // Each engine of a twin is heard to light.
+                burning: started.map_or(st.all_engines_run(), |c| st.engine_on(c.side).running),
                 avionics: st.systems.power == Power::Full,
                 hydraulics: st.systems.pressure as f32,
                 hydraulic_flow: self.inputs.pitch.abs().max(self.inputs.roll.abs()) as f32,
@@ -1572,6 +1592,7 @@ impl FlightSession {
             && !self.camera.free_look_on()
             && !self.pointer_free()
             && self.demo_pilot.is_none()
+            && self.engine_demo.is_none()
             && !self.ramp.drives()
             && own.is_alive()
             && !own.state.gear.crashed;
@@ -1599,6 +1620,7 @@ impl FlightSession {
         self.fly_demo(&ground, clamped_dt);
         self.fly_bomb_demo(&ground);
         self.fly_crash_demo(clamped_dt);
+        self.fly_engine_demo(clamped_dt);
         let airframe = Arc::clone(&self.world.airframe);
         let jet = &self.world.player().state;
         if let Some(inputs) = self.ramp.demo_inputs(&airframe.spec, jet, clamped_dt) {
@@ -2581,7 +2603,8 @@ impl FlightSession {
 
         // Build complete WarningLamps & AvionicsState from real simulation state.
         let engine_fire = player.damage.on_fire;
-        let engine_fail = !p_state.engine.running || p_state.engine.health < 0.35;
+        let [engine, right_engine] = self.engine_readouts();
+        let engine_fail = [engine, right_engine].iter().flatten().any(|e| e.failed);
         let fuel_low = p_state.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
         let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
         let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
@@ -2599,13 +2622,8 @@ impl FlightSession {
             .fold(0, |bits, (k, on)| bits | u8::from(on) << k);
         let master_caution = self.cockpit.caution(bits);
         let avionics = AvionicsState {
-            engine: EngineReadout {
-                rpm_frac: p_state.engine.n2 as f32,
-                egt_c: p_state.engine.egt_c as f32,
-                nozzle_open: p_state.engine.nozzle_open as f32,
-                fuel_flow_kg_s: p_state.engine.fuel_flow_kg_s as f32,
-                running: p_state.engine.running,
-            },
+            engine: engine.unwrap_or_default(),
+            right_engine,
             contacts,
             threats,
             stores: StoresReadout {
@@ -3032,6 +3050,8 @@ pub fn to_render_anim(
         gear_main_r_compress_m: a.gear_main_r_compress_m,
         canopy_open: a.canopy_open,
         nozzle_open: a.nozzle_open,
+        nozzle_apart: a.nozzle_apart,
+        plume_apart: a.plume_apart,
         afterburner_plume: a.afterburner_plume,
         tailhook_deploy: a.tailhook_deploy,
         nozzle_vector_rad: a.nozzle_vector_rad,

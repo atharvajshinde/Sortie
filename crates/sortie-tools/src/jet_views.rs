@@ -33,7 +33,7 @@ const fn view(name: &'static str, eye: [f32; 3], look_at: [f32; 3], fov_deg: f32
     }
 }
 
-pub(crate) const VIEWS: [View; 19] = [
+pub(crate) const VIEWS: [View; 20] = [
     view("pylon", [5.9, -1.3, 3.2], [3.0, -0.4, -0.7], 34.0),
     view("belly", [2.6, -2.2, 3.4], [0.0, -1.15, -0.3], 34.0),
     view("low-quarter", [9.0, -3.0, 13.0], [0.0, -0.2, 0.0], 34.0),
@@ -48,6 +48,7 @@ pub(crate) const VIEWS: [View; 19] = [
     view("nose-gear", [1.9, -1.5, 5.2], [0.0, -1.15, 3.1], 34.0),
     view("main-gear", [2.3, -2.0, 2.4], [0.7, -0.9, -0.3], 44.0),
     view("nozzle", [1.7, 0.6, -9.0], [0.0, -0.2, -5.4], 28.0),
+    view("nozzles", [1.6, 1.1, -10.8], [0.0, 0.0, -6.3], 26.0),
     view("wingtip", [6.8, 0.9, 1.4], [4.4, -0.1, -1.2], 36.0),
     view("wing", [5.6, 2.6, -5.0], [2.6, 0.0, -0.9], 34.0),
     view("canard", [6.2, 2.6, 7.2], [1.6, 0.4, 3.6], 34.0),
@@ -56,7 +57,7 @@ pub(crate) const VIEWS: [View; 19] = [
 ];
 
 /// Every named pose of the moving parts.
-const POSES: [&str; 19] = [
+const POSES: [&str; 20] = [
     "clean",
     "gear-down",
     "gear-doors",
@@ -68,6 +69,7 @@ const POSES: [&str; 19] = [
     "ground",
     "nozzle-open",
     "afterburner",
+    "one-engine",
     "look-left",
     "pull",
     "push",
@@ -172,6 +174,14 @@ fn pose(name: &str) -> Option<AircraftAnim> {
             canard_r_rad: -0.26,
             stabilator_l_rad: -0.2,
             stabilator_r_rad: 0.2,
+            ..clean
+        },
+        // Of a twin: the port engine in full burner, the starboard one dead.
+        "one-engine" => AircraftAnim {
+            nozzle_open: 0.875,
+            nozzle_apart: -0.125,
+            afterburner_plume: 0.5,
+            plume_apart: -0.5,
             ..clean
         },
         "afterburner" => AircraftAnim {

@@ -25,6 +25,8 @@ const ROLL_MOST: (f64, f64) = (0.35, 0.8);
 /// Errors below the first angle are corrected with little bank and may push
 /// the nose down; above the second the jet rolls and pulls.
 const FINE_RAD: (f64, f64) = (0.10, 0.45);
+/// Pedal per radian of sideslip with one engine of a twin out.
+const FEET_PER_RAD: f64 = 5.0;
 /// Below this airspeed on the wheels the elevator does nothing useful, m/s.
 const ROTATE_FROM_MPS: f64 = 50.0;
 
@@ -87,7 +89,13 @@ pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) 
     } else {
         (g - hands_off) / (hands_off - stick_forward_g).max(0.1)
     };
-    let yaw = (aim.y * 2.0 * (1.0 - coarse)).clamp(-0.25, 0.25);
+    // A pilot steps on the pedal of the engine that still runs.
+    let feet = if own.pulls_unevenly() {
+        FEET_PER_RAD * own.beta_rad
+    } else {
+        0.0
+    };
+    let yaw = (aim.y * 2.0 * (1.0 - coarse)).clamp(-0.25, 0.25) + feet.clamp(-0.6, 0.6);
 
     let (pitch, roll) = match mode {
         FbwMode::Normal => (pitch, roll),

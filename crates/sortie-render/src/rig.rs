@@ -16,7 +16,7 @@ use crate::aircraft::AircraftAnim;
 
 /// Most bones a rig may have; `BONES` in `data/shaders/aircraft.vert`.
 /// Three `vec4` each keep the vertex uniforms under the 256 of GLES 3.0.
-pub const MAX_BONES: usize = 56;
+pub const MAX_BONES: usize = 72;
 
 /// Name of the empty that marks a model built for this rig.
 const MARKER: &str = "rig_hinged";
@@ -94,7 +94,9 @@ enum Motion {
     /// One panel on the back that opens by the whole angle.
     AirbrakeTop,
     Canopy,
-    Petal,
+    /// Petal of the nozzle in the middle (`0.0`), to port (`1.0`) or to
+    /// starboard (`-1.0`).
+    Petal(f32),
     Tailhook,
     /// Door of a side or a main weapon bay.
     BaySide,
@@ -103,8 +105,9 @@ enum Motion {
     CanardR,
     /// Round nozzle that swings every way, to port (`1.0`) or starboard.
     RoundNozzle(f32),
-    /// Upper (`1.0`) or lower (`-1.0`) flap of a square nozzle.
-    NozzleFlap(f32),
+    /// Upper (`1.0`) or lower (`-1.0`) flap of a square nozzle, to port or to
+    /// starboard as [`Motion::Petal`].
+    NozzleFlap(f32, f32),
     /// First and second missile to leave the rails.
     Missile(u8),
     Door(Leg),
@@ -243,11 +246,24 @@ fn motion_of(model: &ModelAsset, idx: usize) -> Motion {
         _ => {}
     }
     if name.starts_with("nozzle_petal_") {
-        return Motion::Petal;
+        return Motion::Petal(if name.starts_with("nozzle_petal_L") {
+            1.0
+        } else if name.starts_with("nozzle_petal_R") {
+            -1.0
+        } else {
+            0.0
+        });
     }
     if name.starts_with("nozzle_flap_") {
         let upper = name.contains("upper");
-        return Motion::NozzleFlap(if upper { 1.0 } else { -1.0 });
+        let side = if name.ends_with("_L") {
+            1.0
+        } else if name.ends_with("_R") {
+            -1.0
+        } else {
+            0.0
+        };
+        return Motion::NozzleFlap(if upper { 1.0 } else { -1.0 }, side);
     }
     if !name.ends_with("_alt") {
         if name.starts_with("bay_side_") {
@@ -561,11 +577,11 @@ fn local_matrix(n: &RigNode, a: &AircraftAnim) -> Mat4 {
         Motion::AirbrakeR => turned(0.5 * a.airbrake_r_rad),
         Motion::AirbrakeTop => turned(a.airbrake_l_rad),
         Motion::Canopy => between(a.canopy_open.clamp(0.0, 1.0)),
-        Motion::Petal => between(a.nozzle_open.clamp(0.0, 1.0)),
+        Motion::Petal(side) => between(a.nozzle_on(side)),
         Motion::BaySide => between(a.bay_side_open.clamp(0.0, 1.0)),
         Motion::BayMain => between(a.bay_main_open.clamp(0.0, 1.0)),
-        Motion::NozzleFlap(side) => {
-            turned(a.nozzle_vector_rad + side * NOZZLE_FLAP_RAD * a.nozzle_open.clamp(0.0, 1.0))
+        Motion::NozzleFlap(up, side) => {
+            turned(a.nozzle_vector_rad + up * NOZZLE_FLAP_RAD * a.nozzle_on(side))
         }
         Motion::Tailhook => between(a.tailhook_deploy.clamp(0.0, 1.0)),
         Motion::Door(leg) => between(1.0 - smoothstep(DOOR_PHASE, leg.deploy(a))),

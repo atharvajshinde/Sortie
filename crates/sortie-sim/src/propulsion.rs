@@ -33,6 +33,9 @@ pub struct EngineSpec {
     pub source: String,
     /// Number of engines (`1` for F-16C, `2` for F-15C / F/A-18C).
     pub count: u8,
+    /// Where the engines of a twin push; `None` for a jet with one.
+    #[serde(default)]
+    pub pair: Option<PairSpec>,
     /// Total sea-level static idle thrust in newtons (all engines combined).
     pub idle_thrust_sl_n: f64,
     /// Total sea-level static military (100% dry) thrust in newtons.
@@ -80,6 +83,17 @@ pub struct EngineSpec {
     pub start: StartSpec,
 }
 
+/// How the two engines of a twin lie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PairSpec {
+    /// How far beside the centre of gravity each engine's thrust passes, metres.
+    pub lateral_m: f64,
+    /// Data source citation.
+    pub source: String,
+    /// True if it is an estimate.
+    pub estimated: bool,
+}
+
 /// How long fuel and oil still reach the engine at negative G.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NegativeGSpec {
@@ -121,8 +135,6 @@ pub struct VectoringSpec {
 /// What a pair of round nozzles does besides pitching.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EveryWay {
-    /// How far each nozzle lies beside the middle, metres.
-    pub lateral_m: f64,
     /// Sideways swing at full rudder, as a share of `max_deg`.
     pub yaw_share: f64,
     /// How far each swings up or down against the other at full aileron, as a
@@ -171,6 +183,9 @@ impl EngineSpec {
         if !(0.4..=0.95).contains(&self.mil_detent) {
             return Err(format!("mil_detent {} out of range", self.mil_detent));
         }
+        if (self.count == 2) != self.pair.as_ref().is_some_and(|p| p.lateral_m > 0.0) {
+            return Err("two engines need the distance between them, one has none".to_owned());
+        }
         if let Some(v) = &self.vectoring
             && !((0.0..=45.0).contains(&v.max_deg)
                 && v.arm_m > 0.0
@@ -178,7 +193,6 @@ impl EngineSpec {
                 && v.none_above_pa > v.full_below_pa
                 && v.every_way.as_ref().is_none_or(|e| {
                     self.count == 2
-                        && e.lateral_m > 0.0
                         && (0.0..=1.0).contains(&e.yaw_share)
                         && (0.0..=1.0).contains(&e.roll_share)
                 }))
@@ -366,23 +380,29 @@ impl EngineState {
 
     /// Thrust in body FRD axes, and its moment about the centre of gravity.
     pub fn thrust_body(&self, spec: &EngineSpec) -> (DVec3, DVec3) {
-        let Some(v) = &spec.vectoring else {
-            return (DVec3::new(self.thrust_n, 0.0, 0.0), DVec3::ZERO);
-        };
-        if let Some(e) = &v.every_way {
-            let mut sum = (DVec3::ZERO, DVec3::ZERO);
-            for side in [-1.0, 1.0] {
-                let (sp, cp) = (self.vector_rad + side * self.vector_split_rad).sin_cos();
-                let (sy, cy) = self.vector_yaw_rad.sin_cos();
-                let force = DVec3::new(cp * cy, -cp * sy, sp) * (0.5 * self.thrust_n);
-                sum.0 += force;
-                sum.1 += DVec3::new(-v.arm_m, side * e.lateral_m, 0.0).cross(force);
-            }
-            return sum;
+        let half_n = 0.5 * self.thrust_n;
+        self.thrust_of_two(spec, half_n, half_n)
+    }
+
+    /// The same with the thrust of the left and of the right engine; of a jet
+    /// with one engine these are halves of it.
+    pub(crate) fn thrust_of_two(
+        &self,
+        spec: &EngineSpec,
+        left_n: f64,
+        right_n: f64,
+    ) -> (DVec3, DVec3) {
+        let lateral_m = spec.pair.as_ref().map_or(0.0, |p| p.lateral_m);
+        let arm_m = spec.vectoring.as_ref().map_or(0.0, |v| v.arm_m);
+        let (sy, cy) = self.vector_yaw_rad.sin_cos();
+        let mut sum = (DVec3::ZERO, DVec3::ZERO);
+        for (side, thrust_n) in [(-1.0, left_n), (1.0, right_n)] {
+            let (sp, cp) = (self.vector_rad + side * self.vector_split_rad).sin_cos();
+            let force = DVec3::new(cp * cy, -cp * sy, sp) * thrust_n;
+            sum.0 += force;
+            sum.1 += DVec3::new(-arm_m, side * lateral_m, 0.0).cross(force);
         }
-        let (s, c) = self.vector_rad.sin_cos();
-        let force = DVec3::new(c, 0.0, s) * self.thrust_n;
-        (force, DVec3::new(0.0, v.arm_m * force.z, 0.0))
+        sum
     }
 
     /// Advances spool dynamics and computes net thrust and fuel burn for one step.
@@ -549,6 +569,7 @@ mod tests {
             name: "F110-GE-129".to_owned(),
             source: "USAF / GE published".to_owned(),
             count: 1,
+            pair: None,
             idle_thrust_sl_n: 3_200.0,
             mil_thrust_sl_n: 76_300.0,
             ab_thrust_sl_n: 129_400.0,
@@ -599,7 +620,7 @@ mod tests {
         let mut eng = EngineState::at_throttle(&spec, 1.0);
         eng.thrust_n = 100_000.0;
         eng.step_vectoring(&spec, NOSE_UP, 3_000.0, false, 1.0);
-        assert_eq!(eng.thrust_body(&spec).1, DVec3::ZERO);
+        assert_eq!(eng.thrust_body(&spec).1.length(), 0.0);
 
         spec.vectoring = Some(VectoringSpec {
             max_deg: 20.0,
@@ -628,6 +649,11 @@ mod tests {
     fn round_nozzles_turn_the_jet_about_every_axis_within_their_travel() {
         let mut spec = f110_spec();
         spec.count = 2;
+        spec.pair = Some(PairSpec {
+            lateral_m: 0.65,
+            source: "test".to_owned(),
+            estimated: true,
+        });
         spec.vectoring = Some(VectoringSpec {
             max_deg: 20.0,
             arm_m: 6.0,
@@ -637,7 +663,6 @@ mod tests {
             source: "test".to_owned(),
             estimated: true,
             every_way: Some(EveryWay {
-                lateral_m: 0.65,
                 yaw_share: 1.0,
                 roll_share: 0.5,
             }),
@@ -666,7 +691,7 @@ mod tests {
         assert!(yaw.z > 200_000.0 && yaw.x.abs() < 1.0 && yaw.y.abs() < 1.0);
         let all = after(-1.0, 1.0, -1.0, 3_000.0);
         assert!(all.x > 0.0 && all.y > 0.0 && all.z > 0.0);
-        assert_eq!(after(-1.0, 1.0, -1.0, 40_000.0), DVec3::ZERO);
+        assert_eq!(after(-1.0, 1.0, -1.0, 40_000.0).length(), 0.0);
     }
 
     #[test]

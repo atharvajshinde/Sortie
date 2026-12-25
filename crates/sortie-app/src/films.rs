@@ -63,7 +63,8 @@ const FLAG_FIRE_AIM120: u16 = 1 << 10;
 const FLAG_DROP_BOMB: u16 = 1 << 11;
 const FLAG_LOCKED_TARGET: u16 = 1 << 12;
 const HUD_MODE_SHIFT: u16 = 13;
-/// The first bit that the switches leave free holds the ejection handle.
+/// The ejection handle, between the switches that every jet has and those of
+/// a second engine.
 const EJECT_SHIFT: u16 = 10;
 
 /// Why a film could not be saved, loaded or deleted.
@@ -769,17 +770,18 @@ fn decode_hud_mode(v: u16) -> Result<HudMode, FilmError> {
 }
 
 /// Six switches of one bit, then the starter and the lamp with two bits each.
+/// Above [`EJECT_SHIFT`] fuel and starter of a second engine.
 fn encode_switches(s: Switches) -> u16 {
     let on = [
         s.battery,
         s.generator,
-        s.fuel,
+        s.fuel[0],
         s.parking_brake,
         s.chocks,
         s.exterior_lights,
     ];
     let bits = (on.iter().enumerate()).fold(0, |b, (i, &on)| b | u16::from(on) << i);
-    let starter = match s.starter {
+    let starter = |s| match s {
         StarterOrder::None => 0,
         StarterOrder::Start => 1,
         StarterOrder::Stop => 2,
@@ -789,28 +791,30 @@ fn encode_switches(s: Switches) -> u16 {
         LandingLight::Taxi => 1,
         LandingLight::Landing => 2,
     };
-    bits | starter << 6 | lamp << 8
+    let second = u16::from(s.fuel[1]) | starter(s.starter[1]) << 1;
+    bits | starter(s.starter[0]) << 6 | lamp << 8 | second << (EJECT_SHIFT + 1)
 }
 
 fn decode_switches(v: u16) -> Result<Switches, FilmError> {
     let unknown = || FilmError::Damaged("unknown switch position".to_owned());
-    if v >> 10 != 0 {
+    if v >> EJECT_SHIFT & 1 != 0 || v >> (EJECT_SHIFT + 4) != 0 {
         return Err(unknown());
     }
     let on = |i: u16| v >> i & 1 != 0;
+    let starter = |i: u16| match v >> i & 3 {
+        0 => Ok(StarterOrder::None),
+        1 => Ok(StarterOrder::Start),
+        2 => Ok(StarterOrder::Stop),
+        _ => Err(unknown()),
+    };
     Ok(Switches {
         battery: on(0),
         generator: on(1),
-        fuel: on(2),
+        fuel: [on(2), on(EJECT_SHIFT + 1)],
         parking_brake: on(3),
         chocks: on(4),
         exterior_lights: on(5),
-        starter: match v >> 6 & 3 {
-            0 => StarterOrder::None,
-            1 => StarterOrder::Start,
-            2 => StarterOrder::Stop,
-            _ => return Err(unknown()),
-        },
+        starter: [starter(6)?, starter(EJECT_SHIFT + 2)?],
         landing_light: match v >> 8 & 3 {
             0 => LandingLight::Off,
             1 => LandingLight::Taxi,
@@ -1026,11 +1030,11 @@ mod tests {
             live.inputs.throttle = 0.95;
             if start == StartPlace::Parked {
                 live.inputs.switches.battery = frame >= 5;
-                live.inputs.switches.fuel = frame >= 50;
+                live.inputs.switches.fuel = [frame >= 50; 2];
                 live.inputs.switches.starter = if frame == 10 {
-                    StarterOrder::Start
+                    [StarterOrder::Start, StarterOrder::None]
                 } else {
-                    StarterOrder::None
+                    [StarterOrder::None; 2]
                 };
             }
             live.world.wind = if frame < 50 {
@@ -1126,7 +1130,7 @@ mod tests {
                 known += 1;
             }
         }
-        assert_eq!(known, 64 * 3 * 3);
+        assert_eq!(known, 64 * 3 * 3 * 2 * 3);
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::damage::DamageState;
 use crate::frames;
 use crate::gear::Pavement;
 use crate::gun::HitPart;
+use crate::twin;
 
 pub use ground::{GroundCover, SUNK_M, TreeTrunk, lies_firmly};
 pub use ships::ram;
@@ -277,10 +278,9 @@ impl Impact {
             }
             HitPart::Fin => less(&mut state.health.fin, sheared),
             HitPart::Engine => {
-                less(
-                    &mut state.engine.health,
-                    self.share(CRUSH_MPS) + self.worn(),
-                );
+                let on_jet = state.att.conjugate() * (self.pos_ned_m - state.pos_ned_m);
+                let by = self.share(CRUSH_MPS) + self.worn();
+                state.hurt_engine(twin::side_at(on_jet.y), by);
             }
             HitPart::Fuselage | HitPart::Cockpit => {}
         }

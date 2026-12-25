@@ -14,6 +14,7 @@ use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
 use crate::systems::{Power, Switches, SystemsState};
+use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
 /// Share of internal fuel aboard at the start of a flight.
@@ -211,8 +212,11 @@ pub struct AircraftState {
     pub stores_mass_kg: f64,
     /// Subsonic drag area of bolt-on stores, m^2.
     pub stores_drag_area_m2: f64,
-    /// Engine dynamic state.
+    /// The engine, or both engines of a twin together.
     pub engine: EngineState,
+    /// Each engine of a twin. `None` for a jet with one, and in games over a
+    /// network, whose messages have room for one (D-813).
+    pub twin: Option<Pair>,
     /// Electrical power, starter and hydraulics.
     pub systems: SystemsState,
     /// Fly-by-wire controller and actuator state.
@@ -273,6 +277,7 @@ impl AircraftState {
         let att = frames::quat_from_euler_ned(heading_rad, 0.0, 0.0);
         let vel_ned_mps = att * DVec3::new(tas_mps, 0.0, 0.0);
         let atmo = AtmosphereSample::at_altitude(-pos_ned_m.z);
+        let engine = EngineState::at_throttle(&spec.engine, throttle);
         Self {
             pos_ned_m,
             vel_ned_mps,
@@ -281,7 +286,8 @@ impl AircraftState {
             fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
             stores_mass_kg: spec.mass.default_stores_mass_kg,
             stores_drag_area_m2: 0.0,
-            engine: EngineState::at_throttle(&spec.engine, throttle),
+            engine,
+            twin: spec.engine.pair.as_ref().map(|_| twin::alike(&engine)),
             systems: SystemsState::default(),
             fbw: FbwState::default(),
             gear: GearState::retracted(),
@@ -324,6 +330,7 @@ impl AircraftState {
             render_z_m,
         ));
         let att = frames::quat_from_euler_ned(heading_rad, 0.0, 0.0);
+        let engine = EngineState::at_throttle(&spec.engine, 0.0);
         Self {
             pos_ned_m: pos_ned,
             vel_ned_mps: DVec3::ZERO,
@@ -332,7 +339,8 @@ impl AircraftState {
             fuel_kg: spec.mass.max_internal_fuel_kg * fuel_fraction.clamp(0.0, 1.0),
             stores_mass_kg: spec.mass.default_stores_mass_kg,
             stores_drag_area_m2: 0.0,
-            engine: EngineState::at_throttle(&spec.engine, 0.0),
+            engine,
+            twin: spec.engine.pair.as_ref().map(|_| twin::alike(&engine)),
             systems: SystemsState::default(),
             fbw: FbwState {
                 pitch_integrator_rad: 0.0,
@@ -372,8 +380,10 @@ impl AircraftState {
         heading_rad: f64,
         fuel_fraction: f64,
     ) -> Self {
+        let engine = EngineState::cold();
         Self {
-            engine: EngineState::cold(),
+            engine,
+            twin: spec.engine.pair.as_ref().map(|_| twin::alike(&engine)),
             systems: SystemsState::cold(),
             canopy_open: 1.0,
             ..Self::on_runway(
@@ -432,6 +442,10 @@ impl AircraftState {
         let stab_r = (s.stabilator_rad - diff_stab)
             .clamp(-spec.aero.max_stabilator_rad, spec.aero.max_stabilator_rad);
         let ab_rad = s.airbrake_frac * spec.aero.max_airbrake_rad;
+        let apart = |of: fn(&EngineState) -> f64| {
+            let of = |side| of(self.engine_on(side));
+            (0.5 * (of(twin::RIGHT) - of(twin::LEFT))) as f32
+        };
         AircraftAnimationState {
             flaperon_l_rad: flaperon_l as f32,
             flaperon_r_rad: flaperon_r as f32,
@@ -455,6 +469,8 @@ impl AircraftState {
             nozzle_vector_rad: self.engine.vector_rad as f32,
             nozzle_yaw_rad: self.engine.vector_yaw_rad as f32,
             nozzle_split_rad: self.engine.vector_split_rad as f32,
+            nozzle_apart: apart(|e| e.nozzle_open),
+            plume_apart: apart(|e| e.afterburner),
             canard_l_rad: s.canard_rad[0] as f32,
             canard_r_rad: s.canard_rad[1] as f32,
             bay_side_open: self.bays.open[0] as f32,
@@ -527,7 +543,10 @@ pub fn step_aircraft<F>(
     state.systems.step(
         &spec.engine.start,
         &inputs.switches,
-        &state.engine,
+        state
+            .twin
+            .as_ref()
+            .map_or(std::slice::from_ref(&state.engine), |t| t.as_slice()),
         alt_m,
         !state.gear.weight_on_wheels && tas > FLYING_MPS,
         dt_s,
@@ -564,12 +583,16 @@ pub fn step_aircraft<F>(
         .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
 
     // 2. Update turbofan engine & burn internal fuel.
-    let fed = state.engine.fed(&spec.engine, state.nz_g, dt_s);
-    let mut feed = state.systems.feed(&inputs.switches, state.fuel_kg);
-    feed.fuel &= fed;
-    state
-        .engine
-        .step(&spec.engine, inputs.throttle, &atmo, mach, feed, dt_s);
+    twin::step(
+        &spec.engine,
+        (&mut state.engine, &mut state.twin),
+        (&state.systems, &inputs.switches),
+        inputs.throttle,
+        state.fuel_kg,
+        state.nz_g,
+        (&atmo, mach),
+        dt_s,
+    );
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
     state.engine.step_vectoring(
         &spec.engine,
@@ -613,7 +636,8 @@ pub fn step_aircraft<F>(
 
     // 5. Sum non-gravitational forces in body FRD (aero + thrust + gear) and compute nz.
     let mass = state.total_mass_kg(spec);
-    let (thrust_body, thrust_moment) = state.engine.thrust_body(&spec.engine);
+    let (thrust_body, thrust_moment) =
+        twin::thrust_body(&spec.engine, &state.engine, state.twin.as_ref());
     // Bolt-on stores drag against the airflow; the airframe's own table has
     // the wingtip missiles.
     let stores_drag_n_per_mps = 0.5

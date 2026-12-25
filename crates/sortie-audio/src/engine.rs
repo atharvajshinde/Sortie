@@ -5,7 +5,7 @@ use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 use sortie_core::ramp::SwitchKind;
 
 use crate::frame_voice::{FrameControls, FrameVoice};
-use crate::jet::{JetControls, JetVoice};
+use crate::jet::{EngineSound, JetControls, JetVoice};
 use crate::music::{MusicStatus, MusicVoice, StereoPcm};
 use crate::pilot_voice::{PilotControls, PilotVoice};
 use crate::start_voice::{StartControls, StartVoice};
@@ -34,6 +34,9 @@ pub struct AudioFrameInput {
     pub engine_running: bool,
     /// Afterburner stage `0.0..=1.0`.
     pub afterburner: f32,
+    /// The right engine of a twin; the three values above are then the left
+    /// one's.
+    pub right_engine: Option<EngineSound>,
     /// Calibrated airspeed in m/s.
     pub cas_mps: f32,
     /// True while M61A1 Vulcan cannon is firing.
@@ -309,6 +312,7 @@ impl FighterMixer {
             running: input.engine_running,
             n2: input.rpm_frac,
             afterburner: input.afterburner,
+            right: input.right_engine,
             cas_mps: input.cas_mps,
             rush: input.rush,
             wheels: input.wheels,

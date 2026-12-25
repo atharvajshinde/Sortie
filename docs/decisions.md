@@ -1774,3 +1774,32 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-860: Packs lie in `packs/` in the player's folder** and are switched on and off under Settings > Free packs. They are installed by putting
   the file there or with `--install-pack FILE`. The game does not download them itself: that would need a new crate for HTTPS. The page
   shows the address and the folder.
+
+## Two engines, and nozzles that move (2026-12-25)
+
+- **D-810: Each engine of a twin has its own state**, `AircraftState::twin` (`sortie-sim/src/twin.rs`): speed, flame, nozzle, thrust, fuel
+  flow, heat, health and starting. `AircraftState::engine` stays what everybody else reads: thrust and flow are the sum, the rest is the mean.
+  Whoever writes to it changes both engines alike. The figures in the data files stay those of both engines together, and each gives half,
+  so a twin with both running flies as before. `cargo run --release -p sortie-sim --example figures` prints the same table for all six jets.
+- **D-811: Thrust off the middle turns the jet.** The arm is 0.68 m for the F/A-18C, worked out from NASA TM-107601: the engine meets the
+  airframe 18.9 in beside the middle and 232.5 in behind the centre of gravity, turned by 1.98 degrees. NASA TM-110216 draws 0.71 m for a
+  modified F/A-18. ESTIMATED for the others, as the model's nozzles lie: F-15C and XF-15 0.675 m, F-22A 0.665 m. The small side
+  force of the turned engines is left out.
+- **D-812: Nothing was added to the flight computers for a dead engine.** What they had, yaw damper and a rudder against sideslip, holds
+  the jet with a small slip left over, and the pilot's pedal takes that away. No public source was found that says these jets do it by
+  themselves. Mouse steering is a pilot, not a flight computer, so with one engine out it steps on the pedal too.
+  Measured in the program with the other engine in burner, about 400 m above the ground: the worst slip is 3 degrees for the F-15C and
+  5 for the F/A-18C near Mach 0.37, and 9 and 15% of the pedal hold it at zero near Mach 0.58.
+- **D-813: Online, both engines of a twin are still one.** The messages have room for one engine and were not changed. Servers and clients
+  therefore fly twins without D-810, so that nobody has to guess which engine was hit, and no jet is corrected for it. To change
+  that, send both engines and drop the two places in `combat.rs` that clear `twin`.
+- **D-814: One starter, one engine after the other.** The right one first (second hand, see `docs/reference-notes/cold-start.md`). Each engine has its own
+  fuel and starter switch, and the checklist, the automatic start and the films know both. Films have format 4, since a twin that is hit
+  now flies differently. One running engine gives full electrical power and hydraulic pressure.
+- **D-815: The petals of the F-15C and F/A-18C are parts of their own** (`tools/blender/moving_nozzles.py`), 15 and 12 for each nozzle as on
+  the F100 and F404, on every level of detail. The radii are ESTIMATED: from 0.33 to 0.49 m, and from 0.27 to 0.40 m. A rig may
+  have 72 parts instead of 56, which is 216 of the 256 `vec4` that GLES 3.0 promises to a vertex shader. The flame is as wide as the nozzle.
+- **D-816: Damage goes to the engine on the side that was hit**, for shells and for collisions. A hit within 0.15 m of the middle hurts both.
+  A fire eats at the engine that is worse off. A blast hurts both, one somewhat more. Water fills both.
+- **D-817: Two engines sound as loud as the one voice did**, since each has half of its power. At different speeds their tones beat. A dead one
+  leaves the other alone. A heat seeker sees the mean of both, which is the same as adding up each one's heat.

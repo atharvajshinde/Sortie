@@ -4,11 +4,44 @@
 use sortie_core::ramp::LandingLight;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState};
 use sortie_sim::systems::Power;
+use sortie_sim::twin::{LEFT, RIGHT};
 
 use super::role::{Places, Role};
 
 /// Share of the idle speed at which the start counts as done.
 const AT_IDLE: f64 = 0.97;
+
+/// An engine with less health than this never runs again.
+const DEAD: f64 = 0.05;
+
+/// The engine that a line is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    /// The jet has one.
+    Only,
+    Left,
+    Right,
+}
+
+impl Which {
+    /// The engines of this jet in the order in which they are started: the
+    /// right one of a twin first (docs/reference-notes/cold-start.md).
+    fn order(spec: &AircraftSpec) -> &'static [Self] {
+        if spec.engine.count == 2 {
+            &[Self::Right, Self::Left]
+        } else {
+            &[Self::Only]
+        }
+    }
+
+    /// Its index in the simulation.
+    pub fn side(self) -> usize {
+        match self {
+            Self::Only | Self::Left => LEFT,
+            Self::Right => RIGHT,
+        }
+    }
+}
 
 /// One line of the checklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,13 +50,13 @@ pub enum Task {
     /// The battery is empty: this jet will not start any more.
     Flat,
     /// Fuel came too early, so the engine burns but does not speed up.
-    CutFuel,
-    Starter,
+    CutFuel(Which),
+    Starter(Which),
     /// Wait until the engine turns fast enough for the fuel.
-    Turning,
-    Fuel,
+    Turning(Which),
+    Fuel(Which),
     /// Wait until the engine is at idle.
-    RunningUp,
+    RunningUp(Which),
     Generator,
     ExteriorLights,
     Canopy,
@@ -32,41 +65,31 @@ pub enum Task {
 }
 
 impl Task {
-    /// Those that one does, in their order.
-    pub const STEPS: [Self; 8] = [
-        Self::Battery,
-        Self::Starter,
-        Self::Fuel,
-        Self::Generator,
-        Self::ExteriorLights,
-        Self::Canopy,
-        Self::TaxiLight,
-        Self::ParkingBrake,
-    ];
+    /// Those that one does in this jet, in their order.
+    pub fn steps(spec: &AircraftSpec) -> Vec<Self> {
+        let engines = Which::order(spec).iter();
+        std::iter::once(Self::Battery)
+            .chain(engines.flat_map(|&w| [Self::Starter(w), Self::Fuel(w)]))
+            .chain([
+                Self::Generator,
+                Self::ExteriorLights,
+                Self::Canopy,
+                Self::TaxiLight,
+                Self::ParkingBrake,
+            ])
+            .collect()
+    }
 
     /// The first thing that is still to do. `None` once the jet is ready. In
-    /// the air only the engine and its generator matter.
+    /// the air only the engines and their generators matter.
     pub fn next(p: &Places, jet: &AircraftState, spec: &AircraftSpec) -> Option<Self> {
-        let (s, e) = (&p.switches, &jet.engine);
-        let start = &spec.engine.start;
-        let lights = e.n2 >= start.light_off_n2;
-        if !e.running {
-            return Some(if !s.battery {
-                Self::Battery
-            } else if jet.systems.power == Power::None {
-                Self::Flat
-            } else if s.fuel && (e.hung || !lights) {
-                Self::CutFuel
-            } else if lights {
-                Self::Fuel
-            } else if p.cranking {
-                Self::Turning
-            } else {
-                Self::Starter
-            });
-        }
-        if e.n2 < AT_IDLE * spec.engine.n2_idle {
-            return Some(Self::RunningUp);
+        let s = &p.switches;
+        let engines = Which::order(spec).iter();
+        if let Some(task) = engines
+            .filter(|w| **w == Which::Only || jet.engine_on(w.side()).health > DEAD)
+            .find_map(|w| Self::for_engine(*w, p, jet, spec))
+        {
+            return Some(task);
         }
         let on_ground = jet.gear.weight_on_wheels;
         let open = [
@@ -82,30 +105,58 @@ impl Task {
         open.into_iter().find(|o| o.0).map(|o| o.1)
     }
 
-    /// Its number in [`Task::STEPS`], from 1; waiting belongs to the step
+    /// What is still to do for one engine.
+    fn for_engine(
+        which: Which,
+        p: &Places,
+        jet: &AircraftState,
+        spec: &AircraftSpec,
+    ) -> Option<Self> {
+        let (s, side) = (&p.switches, which.side());
+        let e = jet.engine_on(side);
+        let lights = e.n2 >= spec.engine.start.light_off_n2;
+        if e.running {
+            return (e.n2 < AT_IDLE * spec.engine.n2_idle).then_some(Self::RunningUp(which));
+        }
+        Some(if !s.battery {
+            Self::Battery
+        } else if jet.systems.power == Power::None {
+            Self::Flat
+        } else if s.fuel[side] && (e.hung || !lights) {
+            Self::CutFuel(which)
+        } else if lights {
+            Self::Fuel(which)
+        } else if p.cranking == Some(side) {
+            Self::Turning(which)
+        } else {
+            Self::Starter(which)
+        })
+    }
+
+    /// Its number in [`Task::steps`], from 1; waiting belongs to the step
     /// before it.
-    pub fn number(self) -> usize {
+    pub fn number(self, spec: &AircraftSpec) -> usize {
         let step = match self {
             Self::Flat => Self::Battery,
-            Self::Turning | Self::CutFuel => Self::Starter,
-            Self::RunningUp => Self::Fuel,
+            Self::Turning(w) | Self::CutFuel(w) => Self::Starter(w),
+            Self::RunningUp(w) => Self::Fuel(w),
             step => step,
         };
-        1 + Self::STEPS.iter().position(|s| *s == step).unwrap_or(0)
+        1 + (Self::steps(spec).iter().position(|s| *s == step)).unwrap_or(0)
     }
 
     /// The control it is done with, if there is anything to do.
     pub fn role(self) -> Option<Role> {
         Some(match self {
             Self::Battery => Role::Battery,
-            Self::Starter => Role::Starter,
-            Self::Fuel | Self::CutFuel => Role::Fuel,
+            Self::Starter(w) => Role::Starter(w.side()),
+            Self::Fuel(w) | Self::CutFuel(w) => Role::Fuel(w.side()),
             Self::Generator => Role::Generator,
             Self::ExteriorLights => Role::ExteriorLights,
             Self::Canopy => Role::Canopy,
             Self::TaxiLight => Role::LandingLight,
             Self::ParkingBrake => Role::ParkingBrake,
-            Self::Flat | Self::Turning | Self::RunningUp => return None,
+            Self::Flat | Self::Turning(_) | Self::RunningUp(_) => return None,
         })
     }
 
@@ -113,11 +164,13 @@ impl Task {
     pub fn perform(self, p: &mut Places) {
         match self {
             Self::TaxiLight => p.switches.landing_light = LandingLight::Taxi,
-            Self::Battery | Self::Starter | Self::Fuel | Self::Generator | Self::ExteriorLights => {
-                self.set(p, true)
-            }
-            Self::CutFuel | Self::Canopy | Self::ParkingBrake => self.set(p, false),
-            Self::Flat | Self::Turning | Self::RunningUp => {}
+            Self::Battery
+            | Self::Starter(_)
+            | Self::Fuel(_)
+            | Self::Generator
+            | Self::ExteriorLights => self.set(p, true),
+            Self::CutFuel(_) | Self::Canopy | Self::ParkingBrake => self.set(p, false),
+            Self::Flat | Self::Turning(_) | Self::RunningUp(_) => {}
         }
     }
 
@@ -129,14 +182,50 @@ impl Task {
 
     /// Heading of the card.
     pub fn title(self) -> &'static str {
+        let of = |w: Which, [only, left, right]: [&'static str; 3]| match w {
+            Which::Only => only,
+            Which::Left => left,
+            Which::Right => right,
+        };
         match self {
             Self::Battery => "Battery on",
             Self::Flat => "The battery is flat",
-            Self::CutFuel => "Cut the fuel",
-            Self::Starter => "Start the starter",
-            Self::Turning => "Wait for the starter",
-            Self::Fuel => "Fuel on",
-            Self::RunningUp => "Wait for idle",
+            Self::CutFuel(w) => of(
+                w,
+                [
+                    "Cut the fuel",
+                    "Cut the fuel of the left engine",
+                    "Cut the fuel of the right engine",
+                ],
+            ),
+            Self::Starter(w) => of(
+                w,
+                [
+                    "Start the starter",
+                    "Crank the left engine",
+                    "Crank the right engine",
+                ],
+            ),
+            Self::Turning(w) => of(
+                w,
+                [
+                    "Wait for the starter",
+                    "Wait for the left engine",
+                    "Wait for the right engine",
+                ],
+            ),
+            Self::Fuel(w) => of(
+                w,
+                ["Fuel on", "Left engine, fuel on", "Right engine, fuel on"],
+            ),
+            Self::RunningUp(w) => of(
+                w,
+                [
+                    "Wait for idle",
+                    "Left engine, wait for idle",
+                    "Right engine, wait for idle",
+                ],
+            ),
             Self::Generator => "Generator on",
             Self::ExteriorLights => "Exterior lights on",
             Self::Canopy => "Close the canopy",
@@ -147,21 +236,26 @@ impl Task {
 
     /// Why, or what to watch.
     pub fn hint(self, jet: &AircraftState, spec: &AircraftSpec) -> String {
-        let rpm = jet.engine.n2 * 100.0;
+        let rpm = |w: Which| jet.engine_on(w.side()).n2 * 100.0;
         match self {
             Self::Battery => "It feeds the lamps, the engine gauges and the spark.".to_owned(),
             Self::Flat => "Nothing can turn the engine now. Begin the flight again.".to_owned(),
-            Self::CutFuel => {
+            Self::CutFuel(_) => {
                 "It came before the engine turned fast enough. Cut it, then crank again.".to_owned()
             }
-            Self::Starter => "It turns the engine until the fuel can burn.".to_owned(),
-            Self::Turning => format!(
-                "{rpm:.0}% rpm. The fuel lights from {:.0}%.",
+            Self::Starter(Which::Left) => {
+                "There is one starter for both engines, so this one comes second.".to_owned()
+            }
+            Self::Starter(_) => "It turns the engine until the fuel can burn.".to_owned(),
+            Self::Turning(w) => format!(
+                "{:.0}% rpm. The fuel lights from {:.0}%.",
+                rpm(w),
                 spec.engine.start.light_off_n2 * 100.0
             ),
-            Self::Fuel => format!("{rpm:.0}% rpm is enough for it to light."),
-            Self::RunningUp => format!(
-                "{rpm:.0}% rpm. Idle is {:.0}%.",
+            Self::Fuel(w) => format!("{:.0}% rpm is enough for it to light.", rpm(w)),
+            Self::RunningUp(w) => format!(
+                "{:.0}% rpm. Idle is {:.0}%.",
+                rpm(w),
                 spec.engine.n2_idle * 100.0
             ),
             Self::Generator => "It feeds the screens, the HUD, the radar and weapons.".to_owned(),

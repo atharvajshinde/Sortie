@@ -31,16 +31,20 @@ fn gauge_deg(value: f32, lo: f32, hi: f32) -> f32 {
 /// Clockwise needle angle in degrees from 12 o'clock, or `None` if `node` is
 /// not a needle.
 ///
-/// Both engines run alike, so the second one's gauges (`_2`) read the same.
+/// The gauges whose names end in `_2` belong to a twin's right engine.
 pub fn needle_deg(node: &str, h: &HudState, a: &AvionicsState) -> Option<f32> {
     // The speed of the engine drives its own gauge; the others fall back.
     let powered = |v: f32| if a.power == PanelPower::Dark { 0.0 } else { v };
-    Some(match node.strip_suffix("_2").unwrap_or(node) {
+    let (node, engine) = match node.strip_suffix("_2") {
+        Some(node) => (node, a.right_engine.as_ref().unwrap_or(&a.engine)),
+        None => (node, &a.engine),
+    };
+    Some(match node {
         "needle_airspeed" => h.cas_kt.clamp(0.0, 840.0) * 0.4,
         "needle_altimeter" => (h.altitude_m * FT_PER_M).rem_euclid(1000.0) * 0.36,
-        "needle_nozzle" => gauge_deg(powered(a.engine.nozzle_open * 100.0), 0.0, 100.0),
-        "needle_rpm" => gauge_deg(a.engine.rpm_frac * 100.0, 0.0, 110.0),
-        "needle_ftit" => gauge_deg(powered(a.engine.egt_c), 200.0, 1200.0),
+        "needle_nozzle" => gauge_deg(powered(engine.nozzle_open * 100.0), 0.0, 100.0),
+        "needle_rpm" => gauge_deg(engine.rpm_frac * 100.0, 0.0, 110.0),
+        "needle_ftit" => gauge_deg(powered(engine.egt_c), 200.0, 1200.0),
         "needle_fuel" => gauge_deg(powered(h.fuel_kg * LB_PER_KG), 0.0, 8000.0),
         "needle_fuel_total" => gauge_deg(powered(h.fuel_kg * LB_PER_KG), 0.0, 14_000.0),
         "needle_clock_min" => (a.elapsed_s / 60.0).rem_euclid(60.0) * 6.0,
@@ -121,6 +125,12 @@ mod tests {
             let got = needle_deg(node, &h, &a).expect("needle");
             assert!((got - want).abs() < 0.05, "{node}: {got} != {want}");
         }
+        let twin = AvionicsState {
+            right_engine: Some(EngineReadout::default()),
+            ..a
+        };
+        assert_eq!(needle_deg("needle_rpm", &h, &twin), Some(0.0));
+        assert_eq!(needle_deg("needle_rpm_2", &h, &twin), Some(-150.0));
         // 90 degrees clockwise turns a needle at 12 o'clock to 3 o'clock.
         assert!((turned("needle_airspeed", &h, &a, UP) - RIGHT).length() < 1e-4);
     }

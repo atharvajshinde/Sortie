@@ -482,7 +482,8 @@ impl MissionRuntime {
         pt.set("powered", systems.power != Power::None)?;
         pt.set("starter_turning", systems.cranking())?;
         pt.set("start_hung", p.state.engine.hung)?;
-        pt.set("engine_running", p.state.engine.running)?;
+        // A twin is ready once both of them run.
+        pt.set("engine_running", p.state.all_engines_run())?;
         pt.set("engine_rpm_percent", p.state.engine.n2 * 100.0)?;
         pt.set("generator_power", systems.power == Power::Full)?;
         pt.set("canopy_open", p.state.canopy_open > 0.01)?;

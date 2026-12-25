@@ -218,6 +218,7 @@ fn every_switch_sets_its_system_and_turns() {
     let ready = Switches {
         landing_light: LandingLight::Off,
         chocks: true,
+        fuel: [true, false],
         ..Switches::default()
     };
     assert_eq!(seat.places.switches, ready);
@@ -228,13 +229,13 @@ fn every_switch_sets_its_system_and_turns() {
 fn the_starter_is_held_while_it_turns_the_engine() {
     let mut seat = Seat::new();
     seat.click("starter");
-    assert_eq!(seat.places.switches.starter, StarterOrder::Start);
-    seat.places.cranking = true;
+    assert_eq!(seat.places.switches.starter[0], StarterOrder::Start);
+    seat.places.cranking = Some(0);
     seat.settle();
     assert!(seat.drawn("starter") > 0.5);
     seat.click("starter");
-    assert_eq!(seat.places.switches.starter, StarterOrder::Stop);
-    seat.places.cranking = false;
+    assert_eq!(seat.places.switches.starter[0], StarterOrder::Stop);
+    seat.places.cranking = None;
     seat.settle();
     assert_eq!(seat.drawn("starter"), 0.0);
 }
@@ -475,7 +476,7 @@ fn every_jets_list_is_understood() {
             let Some(on) = role.is_on(&p) else { continue };
             let was = role.stop(c, &p);
             role.switch(&mut p, !on);
-            p.cranking = p.switches.starter == StarterOrder::Start;
+            p.cranking = (p.switches.starter.iter()).position(|s| *s == StarterOrder::Start);
             assert_ne!(role.stop(c, &p), was, "{jet}: {}", c.id);
         }
     }
