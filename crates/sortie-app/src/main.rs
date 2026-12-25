@@ -35,6 +35,7 @@ mod menu_pointer;
 mod online;
 mod opening_card;
 mod pacer;
+mod packs;
 mod pilot;
 mod ramp;
 mod range;
@@ -83,6 +84,30 @@ pub(crate) enum AppError {
     MissingDataDir,
 }
 
+/// Puts a downloaded pack in its place and says how that went.
+fn install_pack(file: &std::path::Path) -> ExitCode {
+    eprintln!("Installing {}", file.display());
+    let mut said = 0;
+    let done = packs::install(file, &app_loop::user_config_dir(), |share| {
+        let tenth = (share * 10.0) as u32;
+        if tenth > said {
+            said = tenth;
+            eprintln!("  checked {}%", tenth * 10);
+        }
+    });
+    match done {
+        Ok(i) => {
+            let title = i.pack.map_or_else(|e| e, |p| p.info().title.clone());
+            eprintln!("Installed \"{title}\" as {}", i.path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("sortie: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let command = match cli::parse(std::env::args().skip(1)) {
         Ok(c) => c,
@@ -100,6 +125,7 @@ fn main() -> ExitCode {
             eprintln!("sortie {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Command::InstallPack(file) => return install_pack(&file),
         Command::Run(opts) => opts,
     };
     if let Err(e) = sortie_core::logging::init() {

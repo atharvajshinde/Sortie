@@ -36,12 +36,14 @@ pub const LIT_FRAG: &str = concat!(
 );
 /// Terrain geomipmap chunk, camera-relative with vertex morphing and skirts.
 pub const TERRAIN_VERT: &str = include_str!("../../../data/shaders/terrain.vert");
-/// Terrain macro albedo, baked surface normal/AO, tiling detail, water and haze.
+/// Terrain: materials, satellite tint, surface normal/AO, water and haze.
 pub const TERRAIN_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
     include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
+    include_str!("../../../data/shaders/noise.frag"),
+    include_str!("../../../data/shaders/ground.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
 /// The same with the open sea; needs `SEA` defined in front of it.
@@ -51,6 +53,8 @@ pub const TERRAIN_SEA_FRAG: &str = concat!(
     include_str!("../../../data/shaders/sea.frag"),
     include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
+    include_str!("../../../data/shaders/noise.frag"),
+    include_str!("../../../data/shaders/ground.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
 /// A ship.

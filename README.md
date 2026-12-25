@@ -40,7 +40,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
 | **24 missions**: nine training flights, 14 fights over two maps and a race with an eclipse, plus free flight | Spoken radio calls |
-| **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands | |
+| **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands. Gullies, rock, grass, roads and streams hold up close to the ground | |
 | **Ships off Nordland**: cargo ships, fishing boats and a warship sail fixed courses with wakes, and with lamps when the sun is low. They are solid. Bombs and the gun can sink them, and every player online sees the same | Ships do not shoot back |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | Lamps shine through things at night: jets cast no shadow under them |

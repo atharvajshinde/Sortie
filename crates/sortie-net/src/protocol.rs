@@ -14,7 +14,8 @@ use crate::wire::quant::Signed;
 
 /// Changes with every change to the bytes on the wire or to how an aircraft
 /// flies, because the client works out its own flight ahead of the server, or
-/// to what a radar sees, because the client works out its own display.
+/// to the height of the ground, or to what a radar sees, because the client
+/// works out its own display.
 pub const PROTOCOL_VERSION: u16 = 12;
 /// Bits for a loadout index in an aircraft's `stores.ron`.
 pub const LOADOUT_BITS: u32 = 4;

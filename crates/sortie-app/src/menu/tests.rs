@@ -12,6 +12,7 @@ struct Fixture {
     maps: Vec<MapInfo>,
     logbook: Logbook,
     films: Vec<SavedFilm>,
+    packs: Vec<Installed>,
     film_message: Option<String>,
     spec: AircraftSpec,
     stores: StoresSpec,
@@ -46,6 +47,7 @@ impl Fixture {
             maps: crate::maps::discover(&data),
             logbook: Logbook::default(),
             films: Vec::new(),
+            packs: Vec::new(),
             film_message: None,
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
@@ -65,6 +67,8 @@ impl Fixture {
             hangar: &mut self.hangar,
             missions: &self.missions,
             maps: &self.maps,
+            packs: &self.packs,
+            packs_dir: std::path::Path::new("packs"),
             logbook: &self.logbook,
             films: &self.films,
             film_message: self.film_message.as_deref(),
@@ -190,6 +194,7 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
         Page::ControlsOther,
         Page::CalibrationAxis(0),
         Page::Credits,
+        Page::Packs,
         Page::Quit,
     ] {
         assert!(seen.contains(&page), "{page:?} not reached");

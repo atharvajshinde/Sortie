@@ -6,10 +6,10 @@
 
 use glam::{DVec2, DVec3};
 
-use crate::{LandUse, LandUseMap, Terrain};
+use crate::{LandUse, LandUseMap, SkyPreset, Terrain};
 
 /// Spacing of the jittered grid trees are placed on, in metres.
-pub const TREE_SPACING_M: f64 = 14.0;
+pub const TREE_SPACING_M: f64 = 10.0;
 /// Side of the blocks used to skip treeless ground quickly.
 pub const BLOCK_M: f64 = 280.0;
 /// Grid points along the side of a block.
@@ -42,6 +42,11 @@ impl Rng {
     }
 }
 
+/// Below this height the trees of a dry map are cottonwoods and willows along
+/// the water, metres. ESTIMATED from the Owens Valley, whose floor lies at
+/// 1,100 to 1,250 m and whose pines begin near 1,900 m.
+pub const DRY_VALLEY_M: f64 = 1650.0;
+
 /// One placed tree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tree {
@@ -51,8 +56,10 @@ pub struct Tree {
     pub height_m: f32,
     /// Rotation about the vertical, radians.
     pub yaw: f32,
-    /// Atlas silhouette, 0 or 1.
+    /// One of two silhouettes of its kind, 0 or 1.
     pub variant: u8,
+    /// Birch, cottonwood and the like instead of spruce or pine.
+    pub broadleaf: bool,
     /// Brightness tint, around 1.
     pub tint: f32,
 }
@@ -65,6 +72,8 @@ pub trait Soil {
     fn wooded(&self, x: f64, z: f64) -> bool;
     /// Height of the ground.
     fn height_at(&self, x: f64, z: f64) -> f64;
+    /// Whether the trees there are broadleaved. `y` is the ground.
+    fn broadleaf(&self, x: f64, z: f64, y: f64) -> bool;
 }
 
 /// Whether block `(bx, bz)` has woodland at its middle or near a corner; one
@@ -100,12 +109,19 @@ pub fn tree_at(soil: &impl Soil, gx: i64, gz: i64) -> Option<Tree> {
     if (sx.hypot(sz) / 12.0) > MAX_TREE_SLOPE {
         return None;
     }
-    let height_m = (11.0 + 17.0 * rng.next() * rng.next() + 4.0 * rng.next()) as f32;
+    let broadleaf = soil.broadleaf(x, z, h);
+    let (a, b, c) = (rng.next(), rng.next(), rng.next());
+    let height_m = if broadleaf {
+        5.0 + 9.0 * a * b + 4.0 * c
+    } else {
+        8.0 + 20.0 * a * b + 4.0 * c
+    } as f32;
     Some(Tree {
         base_m: DVec3::new(x, h - 0.3, z),
         height_m,
         yaw: (rng.next() * std::f64::consts::PI) as f32,
         variant: u8::from(rng.next() > 0.5),
+        broadleaf,
         tint: (0.82 + 0.3 * rng.next()) as f32,
     })
 }
@@ -142,6 +158,19 @@ impl Mask {
     }
 }
 
+/// Whether the middle of texel `k` lies on or beside a road or stream, where
+/// nothing grows. The raster is the core's, `size` texels wide.
+pub fn on_way(terrain: &Terrain, size: u32, k: usize) -> bool {
+    let Some(ways) = &terrain.ways else {
+        return false;
+    };
+    let hf = &terrain.heightfield;
+    let texel_m = hf.extent_m() / f64::from(size);
+    let at = |i: usize| (i as f64 + 0.5) * texel_m;
+    let o = hf.origin_m();
+    ways.clear_of_plants(o.x + at(k % size as usize), o.y + at(k / size as usize))
+}
+
 /// Woodland and water of one land-use raster.
 #[derive(Debug, Clone, PartialEq)]
 struct Layer {
@@ -149,16 +178,26 @@ struct Layer {
     side_m: f64,
     size: i64,
     wood: Mask,
+    leafy: Mask,
     water: Mask,
 }
 
 impl Layer {
-    fn new(corner_m: DVec2, side_m: f64, lu: &LandUseMap, coast: bool) -> Self {
+    fn new(
+        corner_m: DVec2,
+        side_m: f64,
+        lu: &LandUseMap,
+        coast: bool,
+        kept_free: impl Fn(usize) -> bool,
+    ) -> Self {
         Self {
             corner_m,
             side_m,
             size: i64::from(lu.size()),
-            wood: Mask::new(lu, |k, c| c.is_canopy() && !(coast && next_to_water(lu, k))),
+            wood: Mask::new(lu, |k, c| {
+                c.is_canopy() && !(coast && next_to_water(lu, k)) && !kept_free(k)
+            }),
+            leafy: Mask::new(lu, |_, c| c.is_canopy() && c != LandUse::Conifer),
             water: Mask::new(lu, |_, c| c == LandUse::Water),
         }
     }
@@ -179,6 +218,8 @@ pub struct Woods {
     outer: Option<Layer>,
     /// The map has a sea, which goes on beyond its edge.
     sea: bool,
+    /// A dry map, see [`DRY_VALLEY_M`].
+    dry: bool,
 }
 
 struct WithHeights<'a, F> {
@@ -199,6 +240,11 @@ impl<F: Fn(f64, f64) -> f64> Soil for WithHeights<'_, F> {
     fn height_at(&self, x: f64, z: f64) -> f64 {
         (self.height)(x, z)
     }
+
+    fn broadleaf(&self, x: f64, z: f64, y: f64) -> bool {
+        (self.woods.dry && y < DRY_VALLEY_M)
+            || self.woods.look(x, z).is_some_and(|(l, k)| l.leafy.get(k))
+    }
 }
 
 impl Woods {
@@ -207,12 +253,15 @@ impl Woods {
         let hf = &terrain.heightfield;
         let sea = terrain.desc.sea_level_m.is_some();
         Self {
-            core: Layer::new(hf.origin_m(), hf.extent_m(), &terrain.land_use, sea),
+            core: Layer::new(hf.origin_m(), hf.extent_m(), &terrain.land_use, sea, |k| {
+                on_way(terrain, terrain.land_use.size(), k)
+            }),
             outer: terrain.outer.as_ref().map(|o| {
                 let hf = &o.heightfield;
-                Layer::new(hf.origin_m(), hf.extent_m(), &o.land_use, sea)
+                Layer::new(hf.origin_m(), hf.extent_m(), &o.land_use, sea, |_| false)
             }),
             sea,
+            dry: terrain.desc.sky == SkyPreset::HighDesert,
         }
     }
 

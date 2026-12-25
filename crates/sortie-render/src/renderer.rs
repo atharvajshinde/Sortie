@@ -1,10 +1,14 @@
 //! Frame orchestration.
 
+use std::sync::Arc;
+
 use glam::Vec3;
 use sortie_assets::{AircraftExternalBundle, Control, ModelAsset};
 use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
 use sortie_terrain::Terrain;
+use sortie_terrain::near::Surface;
+use sortie_terrain::pack::{Pack, PackHeights};
 
 use crate::air::luminance;
 use crate::aircraft::{AircraftAnim, AircraftGpu, AircraftInstance, AircraftPass};
@@ -103,6 +107,10 @@ pub struct Renderer {
     clouds: Option<crate::clouds::CloudLayer>,
     night: Option<NightPass>,
     scenery: Option<crate::scenery::SceneryLayer>,
+    /// See [`Self::set_patient`].
+    patient: bool,
+    /// See [`Self::set_pack`].
+    pack: Option<Arc<Pack>>,
     aircraft_pass: AircraftPass,
     jet_lights: JetLightPass,
     cockpit_pass: CockpitPass,
@@ -145,7 +153,7 @@ impl Renderer {
         let sky = SkyPass::new(&gl)?;
         let air = crate::air::AirState::new(&gl)?;
         let sky_cube = gl.create_cube_target(SKY_CUBE_SIZE, TextureFormat::Rgba8)?;
-        let terrain_pass = TerrainPass::new(&gl, GroundLook::default())?;
+        let terrain_pass = TerrainPass::new(&gl, GroundLook::default(), false)?;
         let aircraft_pass = AircraftPass::new(&gl)?;
         let jet_lights = JetLightPass::new(&gl)?;
         let cockpit_pass = CockpitPass::new(&gl)?;
@@ -174,6 +182,8 @@ impl Renderer {
             clouds: None,
             night: None,
             scenery: None,
+            patient: false,
+            pack: None,
             aircraft_pass,
             jet_lights,
             cockpit_pass,
@@ -213,11 +223,17 @@ impl Renderer {
         self.terrain_gpu = None;
         self.clouds = None;
         self.scenery = None;
-        let gpu = TerrainGpu::upload(&self.gl, terrain, tier)?;
+        // The lowest tier could not show what a pack adds.
+        let pack = self.pack.clone().filter(|_| tier != QualityTier::Potato);
+        let heights = pack.clone().map(PackHeights::new);
+        let surface = Arc::new(Surface::new(terrain).with_pack(heights));
+        let gpu = TerrainGpu::upload(&self.gl, terrain, surface.clone(), pack.clone(), tier)?;
         self.terrain_gpu = Some(gpu);
+        self.set_patient(self.patient);
         let look = GroundLook::of(terrain, tier);
-        if self.terrain_pass.look() != look {
-            self.terrain_pass = TerrainPass::new(&self.gl, look)?;
+        let tiles = pack.is_some();
+        if self.terrain_pass.look() != look || self.terrain_pass.draws_tiles() != tiles {
+            self.terrain_pass = TerrainPass::new(&self.gl, look, tiles)?;
             self.sky_sea = if look.has_sea() {
                 Some(SkyPass::with_sea(&self.gl, look)?)
             } else {
@@ -226,7 +242,13 @@ impl Renderer {
         }
         self.clouds = Some(crate::clouds::CloudLayer::new(&self.gl, terrain, tier)?);
         self.night = Some(NightPass::new(&self.gl, tier)?);
-        self.scenery = Some(crate::scenery::SceneryLayer::new(&self.gl, terrain, tier)?);
+        self.scenery = Some(crate::scenery::SceneryLayer::new(
+            &self.gl,
+            terrain,
+            surface,
+            pack.as_deref(),
+            tier,
+        )?);
         self.tier = tier;
         self.sky_cube_key = None;
         self.gl.check_errors("terrain upload")?;
@@ -430,6 +452,21 @@ impl Renderer {
     /// Active rendering quality tier.
     pub fn tier(&self) -> QualityTier {
         self.tier
+    }
+
+    /// The free pack that belongs to the map given to the next
+    /// [`Self::load_terrain`].
+    pub fn set_pack(&mut self, pack: Option<Arc<Pack>>) {
+        self.pack = pack;
+    }
+
+    /// Whether each frame waits until everything around the camera is there
+    /// (for pictures) or shows what is ready (for play).
+    pub fn set_patient(&mut self, patient: bool) {
+        self.patient = patient;
+        if let Some(t) = &mut self.terrain_gpu {
+            t.set_patient(patient);
+        }
     }
 
     /// True if a terrain map is currently loaded on the GPU.
@@ -846,9 +883,9 @@ impl Renderer {
             )?;
             if let Some(scenery) = &mut self.scenery {
                 self.profiler.sections.enter(Section::SceneryPrepare);
-                scenery.prepare(scene)?;
+                scenery.prepare(scene, self.patient)?;
                 self.profiler.sections.enter(Section::Scenery);
-                scenery.draw(&self.gl, on_ground, view_proj)?;
+                scenery.draw(&self.gl, on_ground, view_proj, shade.as_ref())?;
             }
         }
 

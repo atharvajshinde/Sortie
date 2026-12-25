@@ -8,6 +8,7 @@ mod capture;
 mod pages;
 
 use std::net::SocketAddr;
+use std::path::Path;
 
 use sdl2::keyboard::Keycode;
 use sortie_assets::Liveries;
@@ -28,6 +29,7 @@ use crate::hangar::{Hangar, Part};
 use crate::logbook::{Entry, Logbook};
 use crate::maps::MapInfo;
 use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
+use crate::packs::Installed;
 use crate::settings::Settings;
 use crate::start_place::StartPlace;
 
@@ -86,6 +88,8 @@ pub enum Page {
     Pilot,
     PilotLook,
     Credits,
+    /// Free downloads that add to a map.
+    Packs,
     Quit,
     Loading,
     /// The song the game opens with is missing.
@@ -133,6 +137,8 @@ pub enum Command {
     WatchSavedFilm(usize),
     /// Delete a saved film from disk, by index.
     DeleteFilm(usize),
+    /// Look for packs in their folders again.
+    FindPacks,
     Resume,
     Restart,
     LeaveFlight,
@@ -202,6 +208,8 @@ enum Field {
     SkyEffect(SkyEffect),
     Fullscreen,
     Vsync,
+    /// The free pack of this map.
+    Pack(&'static str),
     FpsLimit,
     ShowFps,
     Master,
@@ -303,6 +311,9 @@ pub struct MenuData<'a> {
     pub hangar: &'a mut Hangar,
     pub missions: &'a [MissionEntry],
     pub maps: &'a [MapInfo],
+    pub packs: &'a [Installed],
+    /// Where the player's packs belong.
+    pub packs_dir: &'a Path,
     pub logbook: &'a Logbook,
     pub films: &'a [SavedFilm],
     pub film_message: Option<&'a str>,
@@ -1120,6 +1131,12 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         }
         Field::Fullscreen => s.fullscreen = !s.fullscreen,
         Field::Vsync => s.vsync = !s.vsync,
+        Field::Pack(map) => match s.packs_off.iter().position(|m| m == map) {
+            Some(i) => {
+                s.packs_off.remove(i);
+            }
+            None => s.packs_off.push(map.to_owned()),
+        },
         Field::ShowFps => s.show_fps = !s.show_fps,
         Field::Units => {
             s.units = match s.units {

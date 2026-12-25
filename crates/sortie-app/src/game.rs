@@ -44,6 +44,7 @@ use crate::menu::{
 };
 use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
+use crate::packs::{self, Installed};
 use crate::pilot::AutoLook;
 use crate::session::{CrashDemo, DueTask, FlightSession, page_opacity, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
@@ -186,6 +187,11 @@ pub struct Game {
     camera: CameraMode,
     missions: Vec<MissionEntry>,
     maps: Vec<MapInfo>,
+    /// Free packs that were found; `None` flies without.
+    packs: Option<Vec<Installed>>,
+    packs_dir: PathBuf,
+    /// The pack that the loaded map is drawn with.
+    map_pack: Option<PathBuf>,
     logbook: Logbook,
     films: Vec<SavedFilm>,
     film_message: Option<String>,
@@ -259,6 +265,8 @@ impl Game {
         let missions = discover_missions(data_dir)?;
         let campaign = CampaignDesc::load(data_dir, &missions)?;
         let progress = Progress::load(&config_dir);
+        let packs = (!opts.no_packs).then(|| packs::list(data_dir, &config_dir));
+        let packs_dir = packs::folder(&config_dir);
         let mut menu = Menu::default();
         menu.select_map(&maps, HOME_MAP);
         Ok(Self {
@@ -292,6 +300,9 @@ impl Game {
             campaign,
             progress,
             maps,
+            packs,
+            packs_dir,
+            map_pack: None,
             logbook,
             films,
             film_message: None,
@@ -662,14 +673,23 @@ impl Game {
     }
 
     fn load_map(&mut self, map: usize, renderer: &mut Renderer) -> Result<(), AppError> {
-        if self.terrain.as_ref().map(|(i, _)| *i) != Some(map) {
+        let id = &self.maps[map].id;
+        let pack = self
+            .packs
+            .as_ref()
+            .filter(|_| !self.settings.packs_off.contains(id))
+            .and_then(|p| packs::find(p, id));
+        let used = pack.as_ref().map(|p| p.path().to_path_buf());
+        if self.terrain.as_ref().map(|(i, _)| *i) != Some(map) || self.map_pack != used {
             self.terrain = None;
             self.flight = None;
             let mut t = Terrain::load(&self.maps[map].dir)?;
             if let Some(m) = self.altitude_m {
                 t.desc.free_flight.altitude_m = m;
             }
+            renderer.set_pack(pack);
             renderer.load_terrain(&t, self.tier)?;
+            self.map_pack = used;
             self.terrain = Some((map, t));
         }
         Ok(())
@@ -1221,6 +1241,8 @@ impl Game {
             hangar: &mut self.hangar,
             missions: &self.missions,
             maps: &self.maps,
+            packs: self.packs.as_deref().unwrap_or_default(),
+            packs_dir: &self.packs_dir,
             logbook: &self.logbook,
             films: &self.films,
             film_message: self.film_message.as_deref(),
@@ -1364,6 +1386,11 @@ impl Game {
             Command::SaveFilm => self.save_current_film(),
             Command::WatchSavedFilm(i) => self.request_saved_film(i, renderer)?,
             Command::DeleteFilm(i) => self.delete_saved_film(i),
+            Command::FindPacks => {
+                if let Some(found) = &mut self.packs {
+                    *found = packs::list(&self.data_dir, &self.config_dir);
+                }
+            }
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
                 if let Some(c) = self.lobby.client() {

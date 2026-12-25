@@ -78,6 +78,22 @@ pub fn gradient_periodic(seed: u64, x: f64, y: f64, period: i64) -> f32 {
     })
 }
 
+/// Gradient noise that repeats after `px` cells in x and `py` in y.
+pub fn gradient_tiling(seed: u64, x: f64, y: f64, (px, py): (i64, i64)) -> f32 {
+    let (fx, fy) = (x.floor(), y.floor());
+    let (ix, iy) = (fx as i64, fy as i64);
+    let (dx, dy) = ((x - fx) as f32, (y - fy) as f32);
+    blend(dx, dy, |ox, oy| {
+        grad_dot(
+            seed,
+            (ix + ox).rem_euclid(px.max(1)),
+            (iy + oy).rem_euclid(py.max(1)),
+            dx - ox as f32,
+            dy - oy as f32,
+        )
+    })
+}
+
 fn blend(dx: f32, dy: f32, corner: impl Fn(i64, i64) -> f32) -> f32 {
     let (u, v) = (fade(dx), fade(dy));
     let a = corner(0, 0);

@@ -23,7 +23,7 @@ use sortie_core::airfield::{CONNECTOR_AT_LENGTH, PARKED_STANDS, TAXI_OFFSET_M, s
 
 use crate::atmosphere::QualityTier;
 use crate::scenery::close::ClosePart;
-use crate::scenery::{Finish, Mesh, STAND_IN, drawn_height};
+use crate::scenery::{Finish, Mesh, STAND_IN};
 use buildings::{Hall, dress, window_shift};
 use vehicles::{GREY, TAN, Vehicle};
 
@@ -233,13 +233,9 @@ impl Base<'_> {
         let (x, z) = (self.center.x + p.x, self.center.z + p.y);
         if self.terrain.contains(x, z) {
             // As drawn near the camera, so that nothing floats or sinks.
-            let hf = &self.terrain.heightfield;
-            let cell_m = match self.tier {
-                QualityTier::Potato => 80.0,
-                QualityTier::Medium => 40.0,
-                QualityTier::High => 20.0,
-            };
-            drawn_height(hf, x, z, cell_m) - self.center.y
+            let cell_m =
+                crate::near_ground::drawn_cell_m(self.tier, self.terrain.heightfield.spacing_m());
+            self.terrain.drawn_height_at(x, z, cell_m) - self.center.y
         } else {
             0.0
         }

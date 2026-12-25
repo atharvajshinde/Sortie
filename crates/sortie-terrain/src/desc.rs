@@ -10,6 +10,8 @@ use sortie_core::sun::Place;
 use crate::error::TerrainError;
 use crate::heightfield::Heightfield;
 use crate::landuse::{LandUse, LandUseMap};
+use crate::relief::Relief;
+use crate::ways::Ways;
 
 /// An airfield runway baked into a terrain map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +235,11 @@ pub struct Terrain {
     pub land_use: LandUseMap,
     /// Optional coarser outer terrain covering a larger area around the core.
     pub outer: Option<OuterTerrain>,
+    /// Shape between the samples; none for a map that was not loaded from
+    /// files.
+    pub relief: Option<Relief>,
+    /// Roads and streams of the core.
+    pub ways: Option<Ways>,
 }
 
 /// File name of the description inside a terrain directory.
@@ -326,10 +333,14 @@ impl Terrain {
             None
         };
         let terrain = Self::from_parts(desc, dir.to_path_buf(), heightfield, land_use)?;
-        match outer {
-            Some(o) => terrain.with_outer(o),
-            None => Ok(terrain),
-        }
+        let mut terrain = match outer {
+            Some(o) => terrain.with_outer(o)?,
+            None => terrain,
+        };
+        terrain.relief = Some(terrain.make_relief());
+        let hf = &terrain.heightfield;
+        terrain.ways = Ways::load(dir, hf.origin_m(), hf.extent_m())?;
+        Ok(terrain)
     }
 
     /// Assembles a terrain from already-loaded parts, checking that the
@@ -359,6 +370,8 @@ impl Terrain {
             heightfield,
             land_use,
             outer: None,
+            relief: None,
+            ways: None,
         })
     }
 
@@ -420,8 +433,13 @@ impl Terrain {
 
     /// Ground elevation in metres at world `(x, z)`: uses the high-resolution
     /// core inside its square and the outer heightfield elsewhere (falling back
-    /// to clamped core edge when no outer map exists).
+    /// to clamped core edge when no outer map exists), with the shape between
+    /// the samples.
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if let Some(r) = &self.relief {
+            let outer = self.outer.as_ref().map(|o| &o.heightfield);
+            return r.height_at(&self.heightfield, outer, x, z);
+        }
         if self.heightfield.contains(x, z) {
             self.heightfield.height_at(x, z)
         } else if let Some(outer) = &self.outer {

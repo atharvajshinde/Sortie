@@ -1223,3 +1223,25 @@ Only draws and triangles say something about real graphics chips; the times are 
 
 - From the cockpit in a dive at the warship, Potato draws 73 calls and 118,624 triangles (limits 150 and 150,000).
 - Ships use no textures of their own: Potato stays at 84.8 MB here, and at 94.2 MB in mission 22 (limit 128 MB).
+
+## Detailed ground (2026-12-25)
+
+Iris Xe, vsync off, whole frame and its ground part in ms, mean of the last frames of 100 to 200. Raw values vary by up to 25 % with the clock of
+the chip, so compare the clouds, which are the same work in both builds. 2560x1440 at 100 %, no motion blur.
+
+| View | Quality | Frame before | Frame now | Ground before | Ground now | Clouds before / now |
+|---|---|---|---|---|---|---|
+| Sierra, valley at 50 m | High | 13.5 | 14.8 | 5.5 | 6.4 | 5.0 / 4.3 |
+| Nordland, shore at 50 m (worst case) | High | 20.8 | 23.6 | 9.8 | 12.2 | 7.0 / 7.0 |
+| Sierra at 2 km | High | 15.3 | 19.8 | 5.5 | 8.2 | 6.8 / 8.4 |
+| Nordland at 800 m | High | 18.8 | 21.3 | 7.7 | 9.2 | 8.0 / 9.0 |
+| Sierra at 2 km | Medium | 7.1 | 9.1 | 3.8 | 5.6 | 0.9 / 0.8 |
+| Nordland at 800 m | Medium | 8.5 | 10.1 | 4.9 | 6.2 | 1.0 / 1.1 |
+| Nordland, shore at 50 m (worst case) | Medium | 9.3 | 14.4 | 5.0 | 10.2 | 0.6 / 0.8 |
+| Nordland, shore at 50 m | Potato | 8.3 | 9.2 | 5.5 | 7.0 | 0.6 / 0.6 |
+
+- Free flight of 900 frames at 1920x1080, High: Nordland 81.6 fps before, 80.2 now, worst frame 13.8 and 16.1 ms. Sierra 78.8 and 74.1 fps,
+  worst frame 16.5 and 15.6 ms.
+- The first version of this ground cost 30 ms more. What made it affordable: every ground program but those for the shore and the airfield now
+  runs 16 pixels wide (D-856).
+- Most in ten views of each map: Potato 79 draws, 143,775 triangles, 49 MB of textures; Medium 185, 390,134, 127 MB; High 246, 755,873, 158 MB.

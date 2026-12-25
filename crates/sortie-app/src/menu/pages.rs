@@ -26,6 +26,7 @@ use crate::films::SavedFilm;
 use crate::hangar::Part;
 use crate::logbook::{Entry, Fate, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
+use crate::packs;
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 use crate::start_place::StartPlace;
 
@@ -166,6 +167,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::Pilot => "Pilot",
         Page::PilotLook => "Looks at",
         Page::Credits => "Credits",
+        Page::Packs => "Free packs",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
         Page::NeedSong => "One song is missing",
@@ -199,6 +201,7 @@ pub(super) fn place(page: Page) -> Place {
         | Page::Pilot
         | Page::PilotLook
         | Page::Credits
+        | Page::Packs
         | Page::Logbook
         | Page::Films => Place::Wide,
         _ => Place::Left,
@@ -361,6 +364,7 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
         Page::Pilot => pilot(d),
         Page::PilotLook => pilot_look(d),
         Page::Credits => credits(),
+        Page::Packs => packs(d),
         Page::Quit => vec![
             action("Stay", Act::Back, ""),
             action("Quit to desktop", Act::Do(Command::Quit), ""),
@@ -1403,6 +1407,11 @@ fn settings() -> Vec<Row> {
             Page::Pilot,
             "Auto look, head movement, G effects and body.",
         ),
+        link(
+            "Free packs",
+            Page::Packs,
+            "Finer ground for the maps. Free, and the game is complete without.",
+        ),
         link("Credits", Page::Credits, "Who made the parts of Sortie."),
     ]
 }
@@ -2250,6 +2259,60 @@ fn pilot_look(d: &MenuData<'_>) -> Vec<Row> {
 
 /// The people whose work ships in the game. Details and links are in
 /// `assets/CREDITS.md`.
+/// Page of the packs to download.
+const PACKS_PAGE: &str = "github.com/atharvajshinde/Sortie/releases";
+
+fn packs(d: &MenuData<'_>) -> Vec<Row> {
+    let mut rows = vec![text(
+        "Packs add detail to a map's ground on Medium and High quality. They are free, and change only the picture: missions, films and online games are the same with and without.",
+    )];
+    for offer in &packs::OFFERS {
+        rows.push(heading(offer.title));
+        rows.push(text(offer.about));
+        let usable = d
+            .packs
+            .iter()
+            .find_map(|i| i.pack.as_ref().ok().filter(|p| p.info().map == offer.map));
+        if let Some(p) = usable {
+            let off = d.settings.packs_off.iter().any(|m| m == offer.map);
+            rows.push(choice(
+                "In use",
+                on_off(!off),
+                Act::Set(Field::Pack(offer.map)),
+                "Takes effect with the next flight.",
+            ));
+            let size = packs::size_label(p.size_bytes());
+            rows.push(fact(
+                "Installed",
+                format!("Edition {}, {size}", p.info().edition),
+            ));
+            rows.extend(p.info().credits.iter().map(text));
+        } else if let Some(e) = d
+            .packs
+            .iter()
+            .find(|i| i.is_for(offer.map))
+            .and_then(|i| i.pack.as_ref().err())
+        {
+            rows.push(warning("Installed", "Cannot be used"));
+            rows.push(text(e));
+        } else {
+            rows.push(fact("Installed", "No"));
+            rows.push(fact("File", offer.file));
+        }
+    }
+    rows.push(heading("To install"));
+    rows.push(text(format!(
+        "Download the file from {PACKS_PAGE} and put it in {}, then choose Look again. Or start the game once with --install-pack and the file, which also checks it.",
+        d.packs_dir.display()
+    )));
+    rows.push(action(
+        "Look again",
+        Act::Do(Command::FindPacks),
+        "Reads the folder for packs again.",
+    ));
+    rows
+}
+
 fn credits() -> Vec<Row> {
     vec![
         text(
@@ -2260,11 +2323,13 @@ fn credits() -> Vec<Row> {
         fact("F-16C cockpit", "Sortie contributors"),
         heading("Map data"),
         fact("Sierra Range", "U.S. Geological Survey, public domain"),
-        fact("Nordland, heights", "Kartverket, CC BY 4.0"),
+        fact("Sierra, roads", "U.S. Census Bureau, public domain"),
+        fact("Nordland, heights, roads", "Kartverket, CC BY 4.0"),
         fact("Nordland, colours", "EOX and Copernicus, CC BY 4.0"),
         fact("Nordland, land cover", "ESA WorldCover, CC BY 4.0"),
+        fact("Ground close up", "Poly Haven, CC0"),
         text(
-            "Nordland: heights (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
+            "Nordland: heights, roads and streams (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
         ),
         heading("Lettering"),
         fact("B612", "The B612 Project Authors, OFL 1.1"),

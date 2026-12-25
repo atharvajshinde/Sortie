@@ -118,6 +118,8 @@ pub struct MapViewsArgs {
     pub ship: Option<usize>,
     /// This ship was sunk so many seconds ago.
     pub sunk_s: Option<f64>,
+    /// Free pack to draw the map with.
+    pub pack: Option<PathBuf>,
 }
 
 /// `golden` options.
@@ -241,7 +243,7 @@ Usage:
                                                    --sky shows a day of data/sky as it is, with
                                                    its moon if that gives the light
   sortie-tools sky-lapse [RENDER OPTIONS] [--tier potato|medium|high]
-  sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID]
+  sortie-tools map-views [RENDER OPTIONS] [--tier potato|medium|high] [--map ID] [--pack FILE]
                          --pose NAME:X,ALT,Z,HDG,PITCH ... [--sun AZ,EL] [--sky NAME] [--weather NAME]
                          [--ship N] [--sunk S]     Poses beside ship N of the map (x to starboard, z astern,
                                                    heading from its bow), sunk S seconds before --time
@@ -535,6 +537,7 @@ where
                 weather: None,
                 ship: None,
                 sunk_s: None,
+                pack: None,
             };
             let mut it = extra.into_iter();
             while let Some(flag) = it.next() {
@@ -546,6 +549,7 @@ where
                     "--sky" => a.sky = Some(v),
                     "--ship" => a.ship = Some(v.parse().map_err(|_| bad())?),
                     "--sunk" => a.sunk_s = Some(v.parse().map_err(|_| bad())?),
+                    "--pack" => a.pack = Some(PathBuf::from(v)),
                     "--weather" => a.weather = Some(Weather::named(&v).ok_or_else(bad)?),
                     "--sun" => a.sun_deg = numbers(&v).ok_or_else(bad)?.map(|n| n as f32),
                     "--pose" => {

@@ -1,10 +1,13 @@
-//! Sagebrush and boulders on open ground: small things of a size the eye
-//! knows, close enough to rush past.
+//! Small plants and stones: things of a size the eye knows, close enough to
+//! rush past. What grows depends on the land cover and the map.
 //!
-//! The ground around the camera is divided into [`TILE_M`] tiles, each with
-//! its own vertex buffer, built a few per frame as they come into range.
-//! Objects in a tile are stored in the order they appear with approach, so
-//! a distant tile draws only the first part of its buffer.
+//! The ground around the camera is divided into tiles, each with its own
+//! vertex buffer, built on a worker thread as they come into range. Objects
+//! in a tile are stored in the order they appear with approach, so a distant
+//! tile draws only the first part of its buffer. Bushes and boulders reach
+//! far in large tiles; grass is a second, denser and nearer layer.
+
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3, Vec4Swizzles};
 use sortie_gl::{
@@ -15,22 +18,33 @@ use sortie_terrain::{SkyPreset, Terrain};
 
 use crate::airbase::Frame;
 
-use super::{ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, Batch, Rng, STRIDE, TreeGround};
+use super::plants::{FROM_ABOVE, PLANTS, Plant, plant_atlas};
+use super::{
+    ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, Batch, Growth, PlantShade, Rng, STRIDE,
+    TreeGround,
+};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::clouds::GroundShade;
+use crate::near_ground::{JUMP_M, drawn_cell_m};
 use crate::scene::Scene;
+use crate::worker::Pool;
 
-const CLUTTER_VERT: &str = include_str!("../../../../data/shaders/clutter.vert");
+const CLUTTER_VERT: &str = concat!(
+    include_str!("../../../../data/shaders/plant_shade.vert"),
+    include_str!("../../../../data/shaders/clutter.vert"),
+);
 const CLUTTER_FRAG: &str = concat!(
     include_str!("../../../../data/shaders/common.frag"),
     include_str!("../../../../data/shaders/atmosphere.frag"),
     include_str!("../../../../data/shaders/near_lamps.frag"),
+    include_str!("../../../../data/shaders/noise.frag"),
     include_str!("../../../../data/shaders/clutter.frag"),
 );
 
-/// Side of a tile, metres.
-const TILE_M: f64 = 160.0;
-/// Most tiles built in one frame, except after a jump.
+/// Most tiles handed to the driver in one frame, except after a jump.
 const TILES_PER_FRAME: usize = 3;
+/// Most tiles on their way from the worker.
+const MOST_WAITING: usize = 16;
 /// Steepest ground that holds anything (rise over run).
 const MAX_SLOPE: f64 = 1.0;
 /// Bushes grow only below this altitude, metres; boulders lie anywhere.
@@ -40,50 +54,74 @@ const TALLEST_M: f32 = 4.0;
 /// Runway space kept clear around the airfield: across from and to, and the
 /// length beyond each runway end, metres.
 const AIRFIELD_CLEAR_M: (f64, f64, f64) = (-90.0, 620.0, 350.0);
-/// Bush atlas: this many square cells side by side, of this size.
-const BUSH_CELLS: u32 = 4;
-const BUSH_TILE: u32 = 64;
 
-/// Clutter range and density for a tier.
+/// Texels across one plant of the atlas, by tier.
+fn atlas_side(tier: QualityTier) -> usize {
+    match tier {
+        QualityTier::Potato => 48,
+        QualityTier::Medium => 96,
+        QualityTier::High => 160,
+    }
+}
+
+/// Range and density of one layer for a tier.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ClutterBudget {
+    /// Only grass and other low plants, instead of bushes and boulders.
+    grass: bool,
+    /// Side of a tile, metres.
+    tile_m: f64,
     /// Farthest object from the camera, metres.
     range_m: f64,
     /// Spacing of the jittered grid objects are placed on, metres.
     spacing_m: f64,
     /// Corners of a boulder seen from above.
     rock_sides: usize,
-    /// Cell size of the terrain mesh drawn near the camera, metres.
-    ground_cell_m: f64,
 }
 
 impl ClutterBudget {
-    fn for_tier(tier: QualityTier) -> Self {
-        match tier {
-            QualityTier::Potato => Self {
-                range_m: 450.0,
-                spacing_m: 8.8,
-                rock_sides: 4,
-                ground_cell_m: 80.0,
-            },
-            QualityTier::Medium => Self {
-                range_m: 700.0,
-                spacing_m: 6.0,
-                rock_sides: 5,
-                ground_cell_m: 40.0,
-            },
-            QualityTier::High => Self {
-                range_m: 900.0,
-                spacing_m: 4.5,
-                rock_sides: 6,
-                ground_cell_m: 20.0,
-            },
+    fn brush(tier: QualityTier) -> Self {
+        let (range_m, spacing_m, rock_sides) = match tier {
+            QualityTier::Potato => (450.0, 8.8, 4),
+            QualityTier::Medium => (700.0, 5.0, 5),
+            QualityTier::High => (900.0, 3.6, 7),
+        };
+        Self {
+            grass: false,
+            tile_m: 160.0,
+            range_m,
+            spacing_m,
+            rock_sides,
         }
+    }
+
+    /// Potato has no grass.
+    fn grass(tier: QualityTier) -> Option<Self> {
+        let (range_m, spacing_m) = match tier {
+            QualityTier::Potato => return None,
+            QualityTier::Medium => (90.0, 1.5),
+            QualityTier::High => (130.0, 0.9),
+        };
+        Some(Self {
+            grass: true,
+            tile_m: 40.0,
+            range_m,
+            spacing_m,
+            rock_sides: 3,
+        })
     }
 
     /// Tiles from the camera's own to the farthest in range.
     fn reach(&self) -> i64 {
-        (self.range_m / TILE_M).ceil() as i64
+        (self.range_m / self.tile_m).ceil() as i64
+    }
+
+    /// Distance in the plane from `at` to `tile`.
+    fn distance_to(&self, at: DVec2, tile: (i64, i64)) -> f64 {
+        let gap = |c: f64, i: i64| {
+            ((c - (i as f64 + 0.5) * self.tile_m).abs() - self.tile_m * 0.5).max(0.0)
+        };
+        gap(at.x, tile.0).hypot(gap(at.y, tile.1))
     }
 }
 
@@ -145,75 +183,167 @@ fn push_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, rank: f32, color: [u8; 4], u
     }
 }
 
-/// Colours of small things on open ground, 8-bit sRGB.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ClutterTones {
-    fresh: [f32; 3],
-    dry: [f32; 3],
-    rock: [f32; 3],
-}
-
-impl ClutterTones {
-    pub(super) fn of(sky: SkyPreset) -> Self {
-        match sky {
-            // Grey-green sage, dry straw and warm granite.
-            SkyPreset::HighDesert | SkyPreset::Temperate => Self {
-                fresh: [146.0, 147.0, 130.0],
-                dry: [172.0, 161.0, 134.0],
-                rock: [142.0, 134.0, 122.0],
-            },
-            // Juniper, heather and grey gneiss. ESTIMATED by eye.
-            SkyPreset::Nordic => Self {
-                fresh: [84.0, 98.0, 62.0],
-                dry: [116.0, 100.0, 76.0],
-                rock: [122.0, 122.0, 117.0],
-            },
-        }
+/// Colour of rock, 8-bit sRGB.
+fn rock_tone(sky: SkyPreset) -> [f32; 3] {
+    match sky {
+        SkyPreset::Nordic => [108.0, 108.0, 103.0],
+        SkyPreset::HighDesert | SkyPreset::Temperate => [130.0, 122.0, 110.0],
     }
 }
 
-/// Two crossed cards, and a level one that fills the crown from above.
-fn push_bush(
-    out: &mut Vec<u8>,
-    foot: Vec3,
-    height: f32,
-    rank: f32,
-    tones: &ClutterTones,
-    rng: &mut Rng,
-) {
-    let half_w = height * (0.75 + 0.35 * rng.next() as f32);
+/// How a plant looks on a map: from fresh to dry, 8-bit sRGB, and its height
+/// in metres from the usual to the largest. ESTIMATED by eye and from what
+/// such plants commonly reach.
+#[derive(Debug, Clone, Copy)]
+struct Species {
+    plant: Plant,
+    fresh: [f32; 3],
+    dry: [f32; 3],
+    height_m: [f64; 2],
+}
+
+const fn species(plant: Plant, fresh: [f32; 3], dry: [f32; 3], height_m: [f64; 2]) -> Species {
+    Species {
+        plant,
+        fresh,
+        dry,
+        height_m,
+    }
+}
+
+const SAGE: Species = species(
+    Plant::Sage,
+    [134.0, 140.0, 118.0],
+    [160.0, 152.0, 126.0],
+    [0.7, 1.7],
+);
+const RABBITBRUSH: Species = species(
+    Plant::Shrub,
+    [122.0, 130.0, 86.0],
+    [164.0, 150.0, 96.0],
+    [0.6, 1.5],
+);
+const PINYON: Species = species(
+    Plant::Sapling,
+    [84.0, 98.0, 68.0],
+    [104.0, 110.0, 80.0],
+    [1.4, 3.6],
+);
+const BUNCH_GRASS: Species = species(
+    Plant::Tuft,
+    [158.0, 152.0, 104.0],
+    [188.0, 172.0, 128.0],
+    [0.35, 0.7],
+);
+const JUNIPER: Species = species(
+    Plant::Mat,
+    [70.0, 88.0, 58.0],
+    [98.0, 104.0, 70.0],
+    [0.5, 1.3],
+);
+const WILLOW: Species = species(
+    Plant::Shrub,
+    [96.0, 116.0, 62.0],
+    [128.0, 130.0, 78.0],
+    [0.8, 2.4],
+);
+const YOUNG_BIRCH: Species = species(
+    Plant::Sapling,
+    [98.0, 122.0, 58.0],
+    [130.0, 136.0, 72.0],
+    [1.2, 3.4],
+);
+const HEATHER: Species = species(
+    Plant::Heather,
+    [98.0, 88.0, 62.0],
+    [122.0, 90.0, 80.0],
+    [0.25, 0.5],
+);
+const FERN: Species = species(
+    Plant::Fern,
+    [92.0, 118.0, 52.0],
+    [126.0, 124.0, 66.0],
+    [0.4, 0.9],
+);
+const GREEN_GRASS: Species = species(
+    Plant::Grass,
+    [98.0, 120.0, 56.0],
+    [142.0, 140.0, 84.0],
+    [0.3, 0.65],
+);
+const STRAW: Species = species(
+    Plant::Grass,
+    [150.0, 144.0, 94.0],
+    [182.0, 166.0, 120.0],
+    [0.3, 0.6],
+);
+
+/// What a place grows: share of boulders, then plants to choose from evenly.
+fn community(sky: SkyPreset, growth: Growth, grass: bool) -> (f64, &'static [Species]) {
+    let north = sky == SkyPreset::Nordic;
+    match (north, growth, grass) {
+        (false, Growth::Rock, false) => (0.45, &[SAGE, RABBITBRUSH, JUNIPER]),
+        (false, Growth::Scrub, false) => (0.04, &[SAGE, SAGE, SAGE, RABBITBRUSH, BUNCH_GRASS]),
+        (false, Growth::Meadow, false) => (0.02, &[RABBITBRUSH, WILLOW, BUNCH_GRASS]),
+        (false, Growth::Wood, false) => (0.05, &[PINYON, SAGE, JUNIPER, RABBITBRUSH]),
+        (false, Growth::Meadow | Growth::Wood, true) => (0.04, &[STRAW, BUNCH_GRASS]),
+        (false, Growth::Scrub, true) => (0.16, &[BUNCH_GRASS, STRAW]),
+        (false, Growth::Rock, true) => (0.55, &[BUNCH_GRASS]),
+        (true, Growth::Rock, false) => (0.45, &[JUNIPER, WILLOW]),
+        (true, Growth::Scrub, false) => (0.06, &[WILLOW, JUNIPER, YOUNG_BIRCH, WILLOW]),
+        (true, Growth::Meadow, false) => (0.03, &[WILLOW, YOUNG_BIRCH]),
+        (true, Growth::Wood, false) => (0.05, &[YOUNG_BIRCH, WILLOW, JUNIPER, FERN]),
+        (true, Growth::Meadow, true) => (0.0, &[GREEN_GRASS]),
+        (true, Growth::Wood, true) => (0.05, &[FERN, GREEN_GRASS, HEATHER]),
+        (true, Growth::Scrub, true) => (0.08, &[HEATHER, GREEN_GRASS, HEATHER]),
+        (true, Growth::Rock, true) => (0.45, &[HEATHER, GREEN_GRASS]),
+    }
+}
+
+/// Two crossed cards; bushes also get a level one that fills the crown from
+/// above.
+fn push_plant(out: &mut Vec<u8>, foot: Vec3, height: f32, rank: f32, of: &Species, rng: &mut Rng) {
+    let cell = 1.0 / PLANTS as f32;
+    let low = of.plant as usize >= 4;
+    // Pictures of low plants are as wide as they are high.
+    let wide = if low { 0.55 } else { 0.68 };
+    let half_w = height * (wide + 0.30 * rng.next() as f32);
     let yaw = (rng.next() * std::f64::consts::PI) as f32;
-    let u0 = if rng.next() > 0.5 { 0.25 } else { 0.0 };
+    let u0 = of.plant as usize as f32 * cell;
     let dry = rng.next().powi(2) as f32;
-    let light = 0.80 + 0.35 * rng.next() as f32;
-    let mix = |a: f32, b: f32| ((a + (b - a) * dry) * light).clamp(0.0, 255.0) as u8;
-    let ([r0, g0, b0], [r1, g1, b1]) = (tones.fresh, tones.dry);
-    let color = [mix(r0, r1), mix(g0, g1), mix(b0, b1), 255];
+    let light = 0.95 + 0.34 * rng.next() as f32;
+    let color = [0, 1, 2]
+        .map(|k| ((of.fresh[k] + (of.dry[k] - of.fresh[k]) * dry) * light).clamp(0.0, 255.0) as u8);
+    let color = [color[0], color[1], color[2], 255];
     for c in 0..2 {
         let a = yaw + std::f32::consts::FRAC_PI_2 * c as f32;
         let dir = Vec3::new(a.cos(), 0.0, a.sin()) * half_w;
-        let n = Vec3::new(-a.sin(), 0.6, a.cos()).normalize();
+        // Lit mostly from above, like the ground around it.
+        let n = Vec3::new(-a.sin(), 1.3, a.cos()).normalize();
         let up = Vec3::Y * height;
         let quad = [
             (foot - dir, Vec2::new(u0, 0.0)),
-            (foot + dir, Vec2::new(u0 + 0.25, 0.0)),
-            (foot + dir + up, Vec2::new(u0 + 0.25, 1.0)),
+            (foot + dir, Vec2::new(u0 + cell, 0.0)),
+            (foot + dir + up, Vec2::new(u0 + cell, 1.0)),
             (foot - dir + up, Vec2::new(u0, 1.0)),
         ];
         for k in [0, 1, 2, 0, 2, 3] {
             push_vertex(out, quad[k].0, n, rank, color, quad[k].1);
         }
     }
+    if low {
+        return;
+    }
     // Low and small enough to stay inside the outline seen from the side.
     let crown = half_w * 0.8;
     let (s, c) = yaw.sin_cos();
     let (a, b) = (Vec3::new(c, 0.0, s) * crown, Vec3::new(-s, 0.0, c) * crown);
     let mid = foot + Vec3::Y * height * 0.3;
-    let u0 = u0 + 0.5;
+    let u0 = u0 + FROM_ABOVE as f32 * cell;
     let quad = [
         (mid - a - b, Vec2::new(u0, 0.0)),
-        (mid + a - b, Vec2::new(u0 + 0.25, 0.0)),
-        (mid + a + b, Vec2::new(u0 + 0.25, 1.0)),
+        (mid + a - b, Vec2::new(u0 + cell, 0.0)),
+        (mid + a + b, Vec2::new(u0 + cell, 1.0)),
         (mid - a + b, Vec2::new(u0, 1.0)),
     ];
     for k in [0, 1, 2, 0, 2, 3] {
@@ -221,33 +351,54 @@ fn push_bush(
     }
 }
 
-/// A flat-shaded lump: a widening skirt and a shallow cap.
+/// A lump: a widening skirt and a shallow cap, its edges worn a little round.
 fn push_boulder(
     out: &mut Vec<u8>,
     foot: Vec3,
     radius: f32,
     sides: usize,
     rank: f32,
-    tones: &ClutterTones,
+    rock: [f32; 3],
     rng: &mut Rng,
 ) {
     let yaw = rng.next() as f32 * std::f32::consts::TAU;
     let tone = 0.80 + 0.35 * rng.next() as f32;
-    let [r, g, b] = tones.rock.map(|c| (c * tone) as u8);
+    let [r, g, b] = rock.map(|c| (c * tone) as u8);
     let color = [r, g, b, 0];
-    let shoulder = radius * (0.55 + 0.4 * rng.next() as f32);
-    let ring: Vec<(Vec3, Vec3)> = (0..sides)
-        .map(|s| {
-            let a =
-                yaw + std::f32::consts::TAU * (s as f32 + 0.5 * rng.next() as f32) / sides as f32;
-            let r = radius * (0.75 + 0.45 * rng.next() as f32);
-            let out_dir = Vec3::new(a.cos(), 0.0, a.sin());
-            let low = foot + out_dir * r * 1.15 - Vec3::Y * 0.4;
-            let high = foot + out_dir * r * 0.8 + Vec3::Y * shoulder;
-            (low, high)
+    // Rings from the ground up: height, width, each corner pushed in or out.
+    // The upper ones slide to one side, so that no two stones stand alike.
+    let tall = radius * (0.45 + 0.55 * rng.next() as f32);
+    let slide = Vec3::new(rng.next() as f32 - 0.5, 0.0, rng.next() as f32 - 0.5) * radius * 0.7;
+    let long = 1.0 + 0.45 * rng.next() as f32;
+    let turn = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    let levels: &[(f32, f32)] = if sides > 4 {
+        &[(-0.45, 1.0), (0.34, 0.98), (0.80, 0.62)]
+    } else {
+        &[(-0.45, 1.05), (0.72, 0.72)]
+    };
+    let rings: Vec<Vec<Vec3>> = levels
+        .iter()
+        .map(|&(up, wide)| {
+            (0..sides)
+                .map(|s| {
+                    let step = std::f32::consts::TAU / sides as f32;
+                    let a = yaw + step * (s as f32 + 0.6 * rng.next() as f32 + 0.5 * up);
+                    let r = radius * wide * (0.76 + 0.40 * rng.next() as f32);
+                    let flat = Vec3::new(a.cos(), 0.0, a.sin()) * r;
+                    let flat = flat + turn * (flat.dot(turn) * (long - 1.0));
+                    let lift = up + 0.22 * (rng.next() as f32 - 0.5) * up.max(0.0);
+                    foot + flat + slide * up.max(0.0) + Vec3::Y * tall * lift
+                })
+                .collect()
         })
         .collect();
-    let top = foot + Vec3::Y * (shoulder + radius * 0.3);
+    let top = foot + slide + Vec3::Y * tall * (0.88 + 0.2 * rng.next() as f32);
+    // Metres over the surface, for the grain.
+    let seed = 40.0 * rng.next() as f32;
+    let over = |p: Vec3| {
+        let d = p - foot;
+        Vec2::new(d.x + 0.6 * d.y + seed, d.z - 0.6 * d.y)
+    };
     let mut face = |a: Vec3, b: Vec3, c: Vec3| {
         let n = (b - a).cross(c - a).normalize_or_zero();
         let n = if n.dot((a + b + c) / 3.0 - foot) < 0.0 {
@@ -256,15 +407,21 @@ fn push_boulder(
             n
         };
         for p in [a, b, c] {
-            push_vertex(out, p, n, rank, color, Vec2::ZERO);
+            let round = (p - foot + Vec3::Y * radius * 0.3).normalize_or_zero();
+            push_vertex(out, p, (n + round * 0.7).normalize(), rank, color, over(p));
         }
     };
-    for s in 0..sides {
-        let (l0, h0) = ring[s];
-        let (l1, h1) = ring[(s + 1) % sides];
-        face(l0, l1, h1);
-        face(l0, h1, h0);
-        face(h0, h1, top);
+    for pair in rings.windows(2) {
+        for s in 0..sides {
+            let next = (s + 1) % sides;
+            face(pair[0][s], pair[0][next], pair[1][next]);
+            face(pair[0][s], pair[1][next], pair[1][s]);
+        }
+    }
+    if let Some(last) = rings.last() {
+        for s in 0..sides {
+            face(last[s], last[(s + 1) % sides], top);
+        }
     }
 }
 
@@ -273,6 +430,7 @@ fn build_tile(
     ground: &TreeGround,
     clear: Option<&ClearArea>,
     budget: &ClutterBudget,
+    cell_m: f64,
     ix: i64,
     iz: i64,
 ) -> TileMesh {
@@ -282,53 +440,68 @@ fn build_tile(
         y: f64,
         order: f64,
         size_m: f64,
-        rock: bool,
+        /// A boulder without one.
+        plant: Option<Species>,
         rng: Rng,
     }
-    let (x0, z0) = (ix as f64 * TILE_M, iz as f64 * TILE_M);
-    let per_side = (TILE_M / budget.spacing_m).floor() as i64;
-    let step = TILE_M / per_side as f64;
-    let height = |x: f64, z: f64| ground.drawn_height_at(x, z, budget.ground_cell_m);
+    let tile_m = budget.tile_m;
+    let (x0, z0) = (ix as f64 * tile_m, iz as f64 * tile_m);
+    let per_side = (tile_m / budget.spacing_m).floor() as i64;
+    let step = tile_m / per_side as f64;
+    let seed = if budget.grass { 0x6a55 } else { 0xb054 };
+    let height = |x: f64, z: f64| ground.drawn_height_at(x, z, cell_m);
     let mut items: Vec<Item> = Vec::new();
     for k in 0..per_side {
         for i in 0..per_side {
-            let mut rng = Rng::new(0xb054, ix * per_side + i, iz * per_side + k);
+            let mut rng = Rng::new(seed, ix * per_side + i, iz * per_side + k);
             let x = x0 + (i as f64 + rng.next()) * step;
             let z = z0 + (k as f64 + rng.next()) * step;
             // Thick stands and bare patches.
-            let density = 0.15 + 1.1 * patches(x, z, 55.0);
+            let density = if budget.grass {
+                0.05 + 1.3 * patches(x, z, 11.0)
+            } else {
+                0.15 + 1.1 * patches(x, z, 55.0)
+            };
             if rng.next() > density || !ground.contains(x, z) {
                 continue;
             }
-            let Some(rocky) = ground.open_rock(x, z) else {
+            let Some(growth) = ground.growth(x, z) else {
                 continue;
             };
             if clear.is_some_and(|c| c.contains(x, z)) {
                 continue;
             }
             let y = height(x, z);
-            let rock = rng.next() < if rocky { 0.6 } else { 0.08 } || y > BUSH_LINE_M;
-            let slope = (height(x + 3.0, z) - height(x - 3.0, z))
-                .hypot(height(x, z + 3.0) - height(x, z - 3.0))
-                / 6.0;
+            let (stones, plants) = community(ground.sky, growth, budget.grass);
+            let rock = rng.next() < stones || y > BUSH_LINE_M;
+            let slope = (height(x + 1.5, z) - height(x - 1.5, z))
+                .hypot(height(x, z + 1.5) - height(x, z - 1.5))
+                / 3.0;
             if slope > MAX_SLOPE {
                 continue;
             }
             // Mostly small, a few large.
             let big = rng.next().powi(3);
-            let size_m = if rock {
-                0.45 + 1.4 * big
-            } else {
-                0.7 + 0.5 * rng.next() + 1.3 * big
+            // Kinds keep together.
+            let kind = 0.6 * patches(x + 500.0, z, 23.0) + 0.4 * rng.next();
+            let plant = (!rock)
+                .then(|| plants[((kind * plants.len() as f64) as usize).min(plants.len() - 1)]);
+            let size_m = match plant {
+                Some(p) => {
+                    let [usual, largest] = p.height_m;
+                    usual * (0.75 + 0.4 * rng.next()) + (largest - usual) * big
+                }
+                None if budget.grass => 0.06 + 0.20 * big,
+                None => 0.25 + 1.3 * big,
             };
             items.push(Item {
                 x,
                 z,
-                y: y - 0.12 - 0.5 * slope * size_m,
+                y: y - (0.12_f64).min(size_m * 0.1) - 0.5 * slope * size_m,
                 // Large ones show from farther away.
                 order: rng.next() * (1.0 - 0.6 * big),
                 size_m,
-                rock,
+                plant,
                 rng,
             });
         }
@@ -341,7 +514,7 @@ fn build_tile(
         (lo.min(i.y), hi.max(i.y))
     });
     let mut tile = TileMesh {
-        origin: DVec3::new(x0 + TILE_M * 0.5, min_y_m, z0 + TILE_M * 0.5),
+        origin: DVec3::new(x0 + tile_m * 0.5, min_y_m, z0 + tile_m * 0.5),
         min_y_m,
         max_y_m,
         ..TileMesh::default()
@@ -351,25 +524,19 @@ fn build_tile(
         let foot = (DVec3::new(item.x, item.y, item.z) - tile.origin).as_vec3();
         let rank = i as f32 / n;
         let size = item.size_m as f32;
-        if item.rock {
-            push_boulder(
+        match &item.plant {
+            None => push_boulder(
                 &mut tile.bytes,
                 foot,
                 size,
                 budget.rock_sides,
                 rank,
-                &ground.tones,
+                rock_tone(ground.sky),
                 &mut item.rng,
-            );
-        } else {
-            push_bush(
-                &mut tile.bytes,
-                foot,
-                size,
-                rank,
-                &ground.tones,
-                &mut item.rng,
-            );
+            ),
+            Some(plant) => {
+                push_plant(&mut tile.bytes, foot, size, rank, plant, &mut item.rng);
+            }
         }
         tile.ends.push((tile.bytes.len() / STRIDE) as u32);
     }
@@ -388,11 +555,11 @@ struct TileInfo {
 impl TileInfo {
     /// Vertices to draw from `cam` with camera-relative side planes
     /// `planes`; zero when out of range or out of view.
-    fn visible_vertices(&self, cam: DVec3, planes: &[glam::Vec4; 4], range_m: f64) -> usize {
+    fn visible_vertices(&self, cam: DVec3, planes: &[glam::Vec4; 4], of: &ClutterBudget) -> usize {
         if self.ends.is_empty() {
             return 0;
         }
-        let half = TILE_M * 0.5;
+        let half = of.tile_m * 0.5;
         let top = self.max_y_m + f64::from(TALLEST_M);
         let gap = DVec3::new(
             ((cam.x - self.origin.x).abs() - half).max(0.0),
@@ -400,7 +567,7 @@ impl TileInfo {
             ((cam.z - self.origin.z).abs() - half).max(0.0),
         );
         let n = self.ends.len();
-        let shown = (shown_fraction(gap.length(), range_m) * n as f64).ceil() as usize;
+        let shown = (shown_fraction(gap.length(), of.range_m) * n as f64).ceil() as usize;
         if shown == 0 {
             return 0;
         }
@@ -434,25 +601,128 @@ struct Slot {
     info: TileInfo,
 }
 
-/// Bushes and boulders around the camera.
+/// The tiles of one layer around the camera.
+#[derive(Debug)]
+struct Field {
+    budget: ClutterBudget,
+    pool: Pool<(i64, i64), TileMesh>,
+    seen_from: Option<DVec2>,
+    /// Square of slots; a tile's slot is its index modulo the side.
+    slots: Vec<Slot>,
+}
+
+impl Field {
+    fn new(
+        gl: &Gl,
+        budget: ClutterBudget,
+        ground: &Arc<TreeGround>,
+        clear: Option<ClearArea>,
+        cell_m: f64,
+    ) -> Result<Self, GlError> {
+        let side = 2 * budget.reach() + 1;
+        let slots = (0..side * side)
+            .map(|_| {
+                Ok(Slot {
+                    batch: Batch::new(gl)?,
+                    tile: None,
+                    info: TileInfo::default(),
+                })
+            })
+            .collect::<Result<_, GlError>>()?;
+        let ground = ground.clone();
+        let pool = Pool::new("plant-worker", 1, move |(ix, iz)| {
+            build_tile(&ground, clear.as_ref(), &budget, cell_m, ix, iz)
+        });
+        Ok(Self {
+            budget,
+            pool,
+            seen_from: None,
+            slots,
+        })
+    }
+
+    /// Orders the nearest missing tiles and takes those that are ready.
+    fn prepare(&mut self, cam: DVec3, height_m: f64, patient: bool) -> Result<(), GlError> {
+        let range = self.budget.range_m;
+        if height_m > range {
+            return Ok(());
+        }
+        let at = DVec2::new(cam.x, cam.z);
+        let wait = patient || self.seen_from.is_none_or(|p| p.distance(at) > JUMP_M);
+        self.seen_from = Some(at);
+        let reach = self.budget.reach();
+        let side = 2 * reach + 1;
+        let slot_of =
+            |(ix, iz): (i64, i64)| (iz.rem_euclid(side) * side + ix.rem_euclid(side)) as usize;
+        let here = (at / self.budget.tile_m).floor();
+        let (cx, cz) = (here.x as i64, here.y as i64);
+        let mut missing: Vec<(f64, (i64, i64))> = Vec::new();
+        for iz in cz - reach..=cz + reach {
+            for ix in cx - reach..=cx + reach {
+                let tile = (ix, iz);
+                if self.slots[slot_of(tile)].tile == Some(tile) || self.pool.is_waiting(&tile) {
+                    continue;
+                }
+                let d = self.budget.distance_to(at, tile);
+                if d < range {
+                    missing.push((d, tile));
+                }
+            }
+        }
+        missing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let room = if wait {
+            missing.len()
+        } else {
+            MOST_WAITING.saturating_sub(self.pool.waiting())
+        };
+        for (_, tile) in missing.into_iter().take(room) {
+            self.pool.order(tile);
+        }
+        let mut taken = 0;
+        while wait || taken < TILES_PER_FRAME {
+            let Some((tile, mesh)) = self.pool.take(wait) else {
+                break;
+            };
+            // Something that was left behind meanwhile.
+            if self.budget.distance_to(at, tile) > range {
+                continue;
+            }
+            let slot = &mut self.slots[slot_of(tile)];
+            slot.batch.set(&mesh.bytes, mesh.origin)?;
+            slot.tile = Some(tile);
+            slot.info = TileInfo {
+                ends: mesh.ends,
+                origin: mesh.origin,
+                min_y_m: mesh.min_y_m,
+                max_y_m: mesh.max_y_m,
+            };
+            taken += 1;
+        }
+        Ok(())
+    }
+}
+
+/// Plants and stones around the camera.
 #[derive(Debug)]
 pub(super) struct ClutterLayer {
-    budget: ClutterBudget,
-    clear: Option<ClearArea>,
     program: Program,
     atmo: AtmosphereUniforms,
+    shade: PlantShade,
     u_view_proj: Uniform,
     u_origin_rel_m: Uniform,
     u_range_m: Uniform,
     u_bushes: Uniform,
     atlas: Texture2d,
-    /// Square of slots; a tile's slot is its index modulo the side.
-    slots: Vec<Slot>,
+    fields: Vec<Field>,
 }
 
 impl ClutterLayer {
-    pub(super) fn new(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
-        let budget = ClutterBudget::for_tier(tier);
+    pub(super) fn new(
+        gl: &Gl,
+        terrain: &Terrain,
+        ground: &Arc<TreeGround>,
+        tier: QualityTier,
+    ) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
             label: "clutter",
             vertex: CLUTTER_VERT,
@@ -465,86 +735,45 @@ impl ClutterLayer {
             ],
             fragment_output: "frag_color",
         })?;
+        let side = atlas_side(tier);
         let atlas = gl.create_texture_2d(&TextureDesc {
-            width: BUSH_TILE * BUSH_CELLS,
-            height: BUSH_TILE,
+            width: (side * PLANTS) as u32,
+            height: side as u32,
             format: TextureFormat::Srgba8,
             filter: Filter::Trilinear,
             wrap: Wrap::Clamp,
             anisotropy: 1.0,
-            data: Some(&bush_atlas(BUSH_TILE)),
+            data: Some(&plant_atlas(side)),
         })?;
-        let side = 2 * budget.reach() + 1;
-        let slots = (0..side * side)
-            .map(|_| {
-                Ok(Slot {
-                    batch: Batch::new(gl)?,
-                    tile: None,
-                    info: TileInfo::default(),
-                })
-            })
-            .collect::<Result<_, GlError>>()?;
+        let cell_m = drawn_cell_m(tier, terrain.heightfield.spacing_m());
+        let clear = clear_area(terrain);
+        let fields = std::iter::once(ClutterBudget::brush(tier))
+            .chain(ClutterBudget::grass(tier))
+            .map(|budget| Field::new(gl, budget, ground, clear, cell_m))
+            .collect::<Result<_, _>>()?;
         Ok(Self {
-            budget,
-            clear: clear_area(terrain),
             atmo: AtmosphereUniforms::new(&program),
+            shade: PlantShade::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             u_origin_rel_m: program.uniform("u_origin_rel_m"),
             u_range_m: program.uniform("u_range_m"),
             u_bushes: program.uniform("u_bushes"),
             program,
             atlas,
-            slots,
+            fields,
         })
     }
 
     /// Builds the nearest missing tiles.
-    pub(super) fn prepare(&mut self, ground: &TreeGround, cam: DVec3) -> Result<(), GlError> {
-        let range = self.budget.range_m;
-        if cam.y - ground.height_at(cam.x, cam.z) > range {
-            return Ok(());
-        }
-        let reach = self.budget.reach();
-        let side = 2 * reach + 1;
-        let (cx, cz) = (
-            (cam.x / TILE_M).floor() as i64,
-            (cam.z / TILE_M).floor() as i64,
-        );
-        let mut missing: Vec<(f64, (i64, i64), usize)> = Vec::new();
-        for iz in cz - reach..=cz + reach {
-            for ix in cx - reach..=cx + reach {
-                let slot = (iz.rem_euclid(side) * side + ix.rem_euclid(side)) as usize;
-                if self.slots[slot].tile == Some((ix, iz)) {
-                    continue;
-                }
-                let gap = |c: f64, i: i64| {
-                    ((c - (i as f64 + 0.5) * TILE_M).abs() - TILE_M * 0.5).max(0.0)
-                };
-                let d = gap(cam.x, ix).hypot(gap(cam.z, iz));
-                if d < range {
-                    missing.push((d, (ix, iz), slot));
-                }
-            }
-        }
-        // After a jump (or at the start) build everything at once.
-        let jumped = missing.len() * 2 > self.slots.len();
-        missing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let count = if jumped {
-            missing.len()
-        } else {
-            TILES_PER_FRAME
-        };
-        for (_, (ix, iz), slot) in missing.into_iter().take(count) {
-            let mesh = build_tile(ground, self.clear.as_ref(), &self.budget, ix, iz);
-            let slot = &mut self.slots[slot];
-            slot.batch.set(&mesh.bytes, mesh.origin)?;
-            slot.tile = Some((ix, iz));
-            slot.info = TileInfo {
-                ends: mesh.ends,
-                origin: mesh.origin,
-                min_y_m: mesh.min_y_m,
-                max_y_m: mesh.max_y_m,
-            };
+    pub(super) fn prepare(
+        &mut self,
+        ground: &TreeGround,
+        cam: DVec3,
+        patient: bool,
+    ) -> Result<(), GlError> {
+        let height_m = cam.y - ground.height_at(cam.x, cam.z);
+        for field in &mut self.fields {
+            field.prepare(cam, height_m, patient)?;
         }
         Ok(())
     }
@@ -555,35 +784,41 @@ impl ClutterLayer {
         gl: &Gl,
         scene: &Scene,
         view_proj: Mat4,
+        shade: Option<&GroundShade<'_>>,
         ground_linear: [f32; 3],
     ) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
         let planes = side_planes(view_proj);
         let mut bound = false;
-        for slot in &self.slots {
-            let count = slot
-                .info
-                .visible_vertices(cam, &planes, self.budget.range_m);
-            if count == 0 {
-                continue;
+        for field in &self.fields {
+            let mut ranged = false;
+            for slot in &field.slots {
+                let count = slot.info.visible_vertices(cam, &planes, &field.budget);
+                if count == 0 {
+                    continue;
+                }
+                let p = &self.program;
+                if !bound {
+                    bound = true;
+                    p.bind();
+                    self.atmo
+                        .apply(p, &scene.view, &scene.palette, ground_linear);
+                    self.shade.apply(p, cam, shade)?;
+                    p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+                    self.atlas.bind(0)?;
+                    p.set_i32(&self.u_bushes, 0);
+                    gl.set_cull(CullMode::None);
+                    gl.set_blend(BlendMode::Opaque);
+                    gl.set_depth(DepthMode::TestAndWrite);
+                }
+                if !ranged {
+                    ranged = true;
+                    p.set_f32(&self.u_range_m, field.budget.range_m as f32);
+                }
+                let origin = (slot.info.origin - cam).as_vec3().to_array();
+                p.set_vec3(&self.u_origin_rel_m, origin);
+                gl.draw_triangles(&slot.batch.vao, 0, count)?;
             }
-            let p = &self.program;
-            if !bound {
-                bound = true;
-                p.bind();
-                self.atmo
-                    .apply(p, &scene.view, &scene.palette, ground_linear);
-                p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
-                p.set_f32(&self.u_range_m, self.budget.range_m as f32);
-                self.atlas.bind(0)?;
-                p.set_i32(&self.u_bushes, 0);
-                gl.set_cull(CullMode::None);
-                gl.set_blend(BlendMode::Opaque);
-                gl.set_depth(DepthMode::TestAndWrite);
-            }
-            let origin = (slot.info.origin - cam).as_vec3().to_array();
-            p.set_vec3(&self.u_origin_rel_m, origin);
-            gl.draw_triangles(&slot.batch.vao, 0, count)?;
         }
         if bound {
             gl.set_cull(CullMode::Back);
@@ -598,54 +833,6 @@ fn clear_area(terrain: &Terrain) -> Option<ClearArea> {
         center: DVec2::new(af.center_x_m, af.center_z_m),
         half_length_m: af.length_m * 0.5,
     })
-}
-
-/// Bush atlas (sRGB RGBA, [`BUSH_CELLS`] squares of `tile` side by side,
-/// row 0 at the foot): two ragged domes seen from the side, then two crowns
-/// seen from above.
-fn bush_atlas(tile: u32) -> Vec<u8> {
-    let w = tile * BUSH_CELLS;
-    let mut out = vec![0u8; (w * tile * 4) as usize];
-    for v in 0..BUSH_CELLS {
-        let from_above = v >= 2;
-        let mut rng = Rng::new(0xb054_a71a, i64::from(v), 0);
-        // Overlapping leaf clumps make the outline and the shading.
-        let clumps: Vec<[f64; 4]> = (0..60)
-            .map(|_| {
-                let r = rng.next().sqrt();
-                let a = rng.next() * std::f64::consts::PI;
-                let (x, y) = if from_above {
-                    (
-                        0.5 + 0.38 * r * (2.0 * a).cos(),
-                        0.5 + 0.38 * r * (2.0 * a).sin(),
-                    )
-                } else {
-                    (0.5 + 0.38 * r * a.cos(), 0.02 + 0.80 * r * a.sin())
-                };
-                [x, y, 0.06 + 0.05 * rng.next(), 0.78 + 0.34 * rng.next()]
-            })
-            .collect();
-        for j in 0..tile {
-            let y = (f64::from(j) + 0.5) / f64::from(tile);
-            for i in 0..tile {
-                let x = (f64::from(i) + 0.5) / f64::from(tile);
-                let mut alpha = 0u8;
-                let mut shade = 0.8;
-                for &[cx, cy, r, tone] in &clumps {
-                    let (dx, dy) = ((x - cx) / r, (y - cy) / r);
-                    if dx * dx + dy * dy < 1.0 {
-                        alpha = 255;
-                        shade = tone * (0.90 + 0.14 * dy);
-                    }
-                }
-                let o = ((j * w + v * tile + i) * 4) as usize;
-                let c = (shade * 0.72_f64).clamp(0.0, 1.0) * 255.0;
-                out[o..o + 3].fill(c as u8);
-                out[o + 3] = alpha;
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -663,6 +850,13 @@ mod tests {
         .expect("sierra terrain")
     }
 
+    /// Side of the brush tiles.
+    const TILE_M: f64 = 160.0;
+
+    fn ground_of(t: &Terrain) -> TreeGround {
+        TreeGround::new(t, Arc::new(sortie_terrain::near::Surface::new(t)))
+    }
+
     fn info(m: TileMesh) -> TileInfo {
         TileInfo {
             ends: m.ends,
@@ -675,8 +869,8 @@ mod tests {
     #[test]
     fn low_tier_clutter_fits_its_triangle_and_draw_budget() {
         let t = sierra();
-        let ground = TreeGround::new(&t);
-        let budget = ClutterBudget::for_tier(QualityTier::Potato);
+        let ground = ground_of(&t);
+        let budget = ClutterBudget::brush(QualityTier::Potato);
         let clear = clear_area(&t);
         let mut worst = (0, 0);
         // Valley desert, and the rockiest ground in the core map.
@@ -686,7 +880,7 @@ mod tests {
             let r = budget.reach();
             let tiles: Vec<TileInfo> = (cz - r..=cz + r)
                 .flat_map(|iz| (cx - r..=cx + r).map(move |ix| (ix, iz)))
-                .map(|(ix, iz)| info(build_tile(&ground, clear.as_ref(), &budget, ix, iz)))
+                .map(|(ix, iz)| info(build_tile(&ground, clear.as_ref(), &budget, 20.0, ix, iz)))
                 .collect();
             for h in 0..12 {
                 // The widest view the game offers.
@@ -703,7 +897,7 @@ mod tests {
                 let planes = side_planes(view_projection(&view));
                 let counts: Vec<usize> = tiles
                     .iter()
-                    .map(|t| t.visible_vertices(cam, &planes, budget.range_m))
+                    .map(|t| t.visible_vertices(cam, &planes, &budget))
                     .filter(|&n| n > 0)
                     .collect();
                 let tris = counts.iter().sum::<usize>() / 3;
@@ -718,9 +912,9 @@ mod tests {
     #[test]
     fn clutter_stands_on_the_drawn_ground_and_off_the_airfield() {
         let t = sierra();
-        let ground = TreeGround::new(&t);
+        let ground = ground_of(&t);
         let clear = clear_area(&t).expect("airfield");
-        let budget = ClutterBudget::for_tier(QualityTier::High);
+        let budget = ClutterBudget::brush(QualityTier::High);
         let af = &t.desc.airfields[0];
         // Every object of every tile that touches the runway or the apron.
         let (cx, cz) = (af.center_x_m / TILE_M, af.center_z_m / TILE_M);
@@ -728,7 +922,7 @@ mod tests {
         for iz in -11..=11 {
             for ix in -11..=11 {
                 let (ix, iz) = (cx.floor() as i64 + ix, cz.floor() as i64 + iz);
-                let tile = build_tile(&ground, Some(&clear), &budget, ix, iz);
+                let tile = build_tile(&ground, Some(&clear), &budget, 2.5, ix, iz);
                 for v in tile.bytes.as_chunks::<STRIDE>().0 {
                     let f = |o: usize| f32::from_ne_bytes([v[o], v[o + 1], v[o + 2], v[o + 3]]);
                     let x = tile.origin.x + f64::from(f(0)) - af.center_x_m;
@@ -743,12 +937,13 @@ mod tests {
         }
         assert!(seen > 0);
 
-        // At the finest cell size the drawn ground is the real ground.
-        for (x, z) in [(11803.0, 10611.0), (-9001.0, 2007.0)] {
-            assert!((ground.drawn_height_at(x, z, 20.0) - t.height_at(x, z)).abs() < 1e-6);
+        // At the points of the drawn mesh it is the real ground.
+        for (x, z) in [(11_802.5, 10_610.0), (-9_000.0, 2_007.5)] {
+            let drawn = ground.drawn_height_at(x, z, 2.5);
+            assert!((drawn - t.height_at(x, z)).abs() < 0.02, "{x}, {z}");
         }
-        let a = build_tile(&ground, Some(&clear), &budget, 73, 66);
-        let b = build_tile(&ground, Some(&clear), &budget, 73, 66);
+        let a = build_tile(&ground, Some(&clear), &budget, 2.5, 73, 66);
+        let b = build_tile(&ground, Some(&clear), &budget, 2.5, 73, 66);
         assert!(!a.ends.is_empty());
         assert_eq!(a.bytes, b.bytes);
         assert_eq!(
@@ -762,16 +957,5 @@ mod tests {
         assert_eq!(shown_fraction(0.0, 450.0), 1.0);
         assert_eq!(shown_fraction(450.0, 450.0), 0.0);
         assert!(shown_fraction(200.0, 450.0) > shown_fraction(300.0, 450.0));
-    }
-
-    #[test]
-    fn bush_atlas_has_domes_and_clear_corners() {
-        let a = bush_atlas(32);
-        let alpha = |i: usize, j: usize| a[(j * 32 * BUSH_CELLS as usize + i) * 4 + 3];
-        for v in 0..2 {
-            assert_eq!(alpha(v * 32, 31), 0);
-            assert_eq!(alpha(v * 32 + 31, 31), 0);
-            assert!((4..20).filter(|&j| alpha(v * 32 + 16, j) == 255).count() > 8);
-        }
     }
 }

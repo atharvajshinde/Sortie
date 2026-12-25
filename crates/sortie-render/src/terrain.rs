@@ -2,6 +2,8 @@
 //! distance morphing, skirts, baked macro/surface/detail maps and sky-cube
 //! water reflection).
 
+use std::sync::Arc;
+
 use glam::{DVec2, DVec3, Mat4, Vec3, Vec4};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CubeTarget, CullMode, DepthMode,
@@ -14,12 +16,17 @@ use sortie_terrain::lod::{
     Aabb, CHUNK_CELLS, ChunkDraw, ChunkGrid, LodRanges, LodSettings, LodTree, NODE_VERTS,
     NodeRegion,
 };
+use sortie_terrain::near::Surface;
+use sortie_terrain::pack::{Pack, TileKey};
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::clouds::GroundShade;
 use crate::color::Srgb8;
+use crate::hd_tiles::{self, HdTiles, Tile};
+use crate::materials::{GroundTextures, MATERIAL_UNIT, NOISE_UNIT, RELIEF_UNIT, WAYS_UNIT};
+use crate::near_ground::{self, NearDraw, NearGround};
 use crate::scene::Scene;
-use crate::sea::{GroundLook, Sea, WAVES_UNIT};
+use crate::sea::{GroundLook, Reach, Sea, ShoreMap, WAVES_UNIT};
 use crate::shaders;
 
 /// Attribute location of the shared grid coordinates + skirt flag.
@@ -34,6 +41,12 @@ const HEIGHT_ATTRIBUTE: VertexAttribute = VertexAttribute {
     components: 2,
     kind: AttribKind::U16,
     offset: 0,
+};
+
+/// The same from the fine chunks, in metres over the chunk's base.
+const NEAR_HEIGHT_ATTRIBUTE: VertexAttribute = VertexAttribute {
+    kind: AttribKind::F32,
+    ..HEIGHT_ATTRIBUTE
 };
 
 /// Bytes per vertex in the static height stream (`[u16; 2]`).
@@ -138,6 +151,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
 /// Outer map textures and world mapping for a nested terrain.
 #[derive(Debug)]
 struct OuterTextures {
+    shore: Option<ShoreMap>,
     macro_tex: Texture2d,
     surface_tex: Texture2d,
     origin_m: DVec2,
@@ -156,8 +170,12 @@ pub struct TerrainGpu {
     heights_vbo: Buffer,
     macro_tex: Texture2d,
     surface_tex: Texture2d,
+    /// Where land and water meet, on maps with a sea.
+    shore: Option<ShoreMap>,
     outer_tex: Option<OuterTextures>,
-    detail_tex: Texture2d,
+    ground: GroundTextures,
+    near: NearGround,
+    hd: Option<HdTiles>,
     sea: Option<Sea>,
     origin_m: DVec2,
     extent_m: f64,
@@ -169,12 +187,19 @@ pub struct TerrainGpu {
     core_draws: Vec<ChunkDraw>,
     outer_draws: Vec<ChunkDraw>,
     straddle_draws: Vec<ChunkDraw>,
+    near_draws: Vec<NearDraw>,
 }
 
 impl TerrainGpu {
     /// Bakes textures and uploads all static terrain buffers for `terrain`
     /// under `tier`.
-    pub fn upload(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
+    pub fn upload(
+        gl: &Gl,
+        terrain: &Terrain,
+        surface: Arc<Surface>,
+        pack: Option<Arc<Pack>>,
+        tier: QualityTier,
+    ) -> Result<Self, GlError> {
         let t0 = std::time::Instant::now();
         // Potato's finest level is 2 (80 m) and Medium's is 1 (40 m), so skip
         // building and uploading unused finer levels to save RAM and load time.
@@ -192,7 +217,16 @@ impl TerrainGpu {
                 ),
             })?;
         let settings = lod_settings_for_tier(tier, &tree);
-        let ranges = LodRanges::new(tree.levels(), &settings);
+        let ranges =
+            LodRanges::new(tree.levels(), &settings).with_finer(settings.morph_start_ratio);
+        let near = NearGround::new(
+            surface,
+            &tree,
+            tier,
+            settings.finest_level,
+            settings.finest_range_m,
+            settings.morph_start_ratio,
+        );
         if let Err(msg) = ranges.validate(&tree) {
             tracing::warn!("terrain LOD ranges warning: {msg}");
         }
@@ -253,6 +287,7 @@ impl TerrainGpu {
             );
             upload_macro(gl, &r, anisotropy)?
         };
+        let mut shore = None;
         let surface_tex = {
             let mut r = downsample_to_limit(
                 bake::load_or_bake_surface(terrain).map_err(|e| GlError::Create {
@@ -265,6 +300,7 @@ impl TerrainGpu {
             if has_sea {
                 let extent_m = terrain.heightfield.extent_m();
                 crate::sea::note_shore(&mut r, &terrain.land_use, extent_m);
+                shore = Some(ShoreMap::new(&r, terrain.heightfield.origin_m(), extent_m));
             }
             gl.create_texture_2d(&TextureDesc {
                 width: r.width,
@@ -290,6 +326,7 @@ impl TerrainGpu {
                 let r = downsample_to_limit(r, max_macro, true);
                 upload_macro(gl, &r, anisotropy)?
             };
+            let mut shore = None;
             let outer_surface_tex = {
                 let r = bake::load_or_bake_outer_surface(terrain)
                     .map_err(|e| GlError::Create {
@@ -304,6 +341,7 @@ impl TerrainGpu {
                 if has_sea {
                     let extent_m = outer.heightfield.extent_m();
                     crate::sea::note_shore(&mut r, &outer.land_use, extent_m);
+                    shore = Some(ShoreMap::new(&r, outer.heightfield.origin_m(), extent_m));
                 }
                 gl.create_texture_2d(&TextureDesc {
                     width: r.width,
@@ -316,6 +354,7 @@ impl TerrainGpu {
                 })?
             };
             Some(OuterTextures {
+                shore,
                 macro_tex: outer_macro_tex,
                 surface_tex: outer_surface_tex,
                 origin_m: outer.heightfield.origin_m(),
@@ -324,21 +363,8 @@ impl TerrainGpu {
         } else {
             None
         };
-        let detail_tex = {
-            let r = bake::load_or_bake_detail(terrain).map_err(|e| GlError::Create {
-                kind: "terrain detail texture",
-                message: e.to_string(),
-            })?;
-            gl.create_texture_2d(&TextureDesc {
-                width: r.width,
-                height: r.height,
-                format: TextureFormat::Rgba8,
-                filter: Filter::Trilinear,
-                wrap: Wrap::Repeat,
-                anisotropy,
-                data: Some(r.bytes()),
-            })?
-        };
+        let ground = GroundTextures::new(gl, terrain, tier)?;
+        let hd = pack.and_then(|p| HdTiles::new(gl, p, terrain.origin_m(), tier));
 
         let sea = if has_sea {
             Some(Sea::new(gl, anisotropy)?)
@@ -348,7 +374,7 @@ impl TerrainGpu {
 
         let tex_bytes = macro_tex.size_bytes()
             + surface_tex.size_bytes()
-            + detail_tex.size_bytes()
+            + ground.size_bytes()
             + outer_tex
                 .as_ref()
                 .map_or(0, |o| o.macro_tex.size_bytes() + o.surface_tex.size_bytes());
@@ -376,8 +402,11 @@ impl TerrainGpu {
             heights_vbo,
             macro_tex,
             surface_tex,
+            shore,
             outer_tex,
-            detail_tex,
+            ground,
+            near,
+            hd,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
             sea,
@@ -388,6 +417,7 @@ impl TerrainGpu {
             core_draws: Vec::with_capacity(128),
             outer_draws: Vec::with_capacity(128),
             straddle_draws: Vec::with_capacity(16),
+            near_draws: Vec::with_capacity(128),
         })
     }
 
@@ -404,6 +434,36 @@ impl TerrainGpu {
     /// The open sea, on maps that have one.
     pub fn sea(&self) -> Option<&Sea> {
         self.sea.as_ref()
+    }
+
+    /// Whether drawing waits until the ground around the camera has all its
+    /// detail (for pictures) or fills it in while flying.
+    pub fn set_patient(&mut self, patient: bool) {
+        self.near.patient = patient;
+    }
+
+    /// Whether a square of ground is by the sea, in it or away from it.
+    fn reach(&self, corner_m: DVec2, side_m: f64) -> Reach {
+        let outer = self.outer_tex.as_ref().and_then(|o| o.shore.as_ref());
+        [self.shore.as_ref(), outer]
+            .into_iter()
+            .flatten()
+            .map(|s| s.around(corner_m, side_m))
+            .find(|r| *r != Reach::Shore)
+            .unwrap_or(Reach::Shore)
+    }
+
+    /// Whether a square of ground needs the program that draws the airfield.
+    fn on_airfield(&self, corner_m: DVec2, side_m: f64, eye: DVec3) -> bool {
+        let Some(rw) = &self.runway else {
+            return false;
+        };
+        let mid = corner_m + DVec2::splat(0.5 * side_m);
+        let reach = side_m * std::f64::consts::FRAC_1_SQRT_2;
+        if (mid - DVec2::new(eye.x, eye.z)).length() - reach > AIRFIELD_FAR_M {
+            return false;
+        }
+        rw.touches(mid, reach)
     }
 
     /// Active quality tier.
@@ -435,6 +495,24 @@ impl RunwaySurface {
     }
 }
 
+/// `AIRFIELD_FAR_M` in `terrain.frag`: from here on the airfield is faded out.
+const AIRFIELD_FAR_M: f64 = 5000.0;
+
+impl RunwaySurface {
+    /// Whether a circle on the ground touches what `terrain.frag` paints and
+    /// lights of the airfield.
+    fn touches(&self, mid_m: DVec2, radius_m: f64) -> bool {
+        let of = |v: [f32; 2]| DVec2::new(f64::from(v[0]), f64::from(v[1]));
+        let (dir, size) = (of(self.dir_xz), of(self.size_m));
+        let rel = mid_m - of(self.center_xz_m);
+        let (across, along) = (rel.dot(DVec2::new(-dir.y, dir.x)), rel.dot(dir));
+        // The far lamps shine to 480 m.
+        across > -0.5 * size.y - 16.0 - radius_m
+            && across < 480.0 + radius_m
+            && along.abs() < 0.5 * size.x + 80.0 + radius_m
+    }
+}
+
 /// Painted designator for a runway heading in degrees, as (tens, units);
 /// tens is -1 for single-digit numbers, which carry no leading zero.
 fn runway_designator(heading_deg: f64) -> (f32, f32) {
@@ -459,6 +537,14 @@ fn downsample_to_limit(mut raster: RgbaRaster, limit: u32, srgb: bool) -> RgbaRa
 pub struct TerrainPass {
     look: GroundLook,
     single: ProgramSet,
+    /// For the ground of the airfield, with its pavement and lamps.
+    field: ProgramSet,
+    /// Ground away from any shore and open water, on maps with a sea.
+    dry: Option<ProgramSet>,
+    water: Option<ProgramSet>,
+    /// All of them again for ground under a tile of a free pack: open ground,
+    /// airfield, dry ground.
+    tiled: Option<(ProgramSet, ProgramSet, Option<ProgramSet>)>,
     dual: ProgramSet,
 }
 
@@ -533,10 +619,18 @@ struct TerrainProgram {
     u_height_quantum_m: Uniform,
     u_macro: Uniform,
     u_surface: Uniform,
-    u_detail: Uniform,
+    u_materials: Uniform,
+    u_noise: Uniform,
+    u_relief: Uniform,
+    u_ways: Uniform,
+    u_ways_rect: Uniform,
+    u_hd_colour: Uniform,
+    u_hd_slope: Uniform,
+    u_hd_rect: Uniform,
+    u_hd_inner: Uniform,
+    u_hd_colours: Uniform,
     u_sky_cube: Uniform,
     u_surface_texels: Uniform,
-    u_detail_strength: Uniform,
     u_camera_alt_m: Uniform,
     u_clouds: Uniform,
     u_clouds_rect: Uniform,
@@ -561,9 +655,71 @@ struct TerrainProgram {
 
 impl TerrainPass {
     /// Compiles the terrain program variants for maps of this look.
-    pub fn new(gl: &Gl, look: GroundLook) -> Result<Self, GlError> {
+    /// With `tiles` also those that draw a free pack.
+    pub fn new(gl: &Gl, look: GroundLook, tiles: bool) -> Result<Self, GlError> {
+        let sea = look.has_sea();
+        let by_the_sea = |labels, defines: &str| {
+            sea.then(|| ProgramSet::new(gl, look, labels, defines))
+                .transpose()
+        };
+        let tiled = if tiles {
+            Some((
+                ProgramSet::new(
+                    gl,
+                    look,
+                    [
+                        "terrain-tile",
+                        "terrain-cloud-shadows-tile",
+                        "terrain-rich-tile",
+                        "terrain-rich-aircraft-tile",
+                    ],
+                    "#define HD_TILE 1\n",
+                )?,
+                ProgramSet::new(
+                    gl,
+                    look,
+                    [
+                        "terrain-field-tile",
+                        "terrain-cloud-shadows-field-tile",
+                        "terrain-rich-field-tile",
+                        "terrain-rich-aircraft-field-tile",
+                    ],
+                    "#define HD_TILE 1\n#define AIRFIELD 1\n",
+                )?,
+                by_the_sea(
+                    [
+                        "terrain-dry-tile",
+                        "terrain-cloud-shadows-dry-tile",
+                        "terrain-rich-dry-tile",
+                        "terrain-rich-aircraft-dry-tile",
+                    ],
+                    "#undef SEA\n#define DRY 1\n#define HD_TILE 1\n",
+                )?,
+            ))
+        } else {
+            None
+        };
         Ok(Self {
             look,
+            tiled,
+            dry: by_the_sea(
+                [
+                    "terrain-dry",
+                    "terrain-cloud-shadows-dry",
+                    "terrain-rich-dry",
+                    "terrain-rich-aircraft-dry",
+                ],
+                "#undef SEA\n#define DRY 1\n",
+            )?,
+            water: by_the_sea(
+                [
+                    "terrain-water",
+                    "terrain-cloud-shadows-water",
+                    "terrain-rich-water",
+                    "terrain-rich-aircraft-water",
+                ],
+                "#define OPEN_SEA 1\n",
+            )?,
             single: ProgramSet::new(
                 gl,
                 look,
@@ -574,6 +730,17 @@ impl TerrainPass {
                     "terrain-rich-aircraft",
                 ],
                 "",
+            )?,
+            field: ProgramSet::new(
+                gl,
+                look,
+                [
+                    "terrain-field",
+                    "terrain-cloud-shadows-field",
+                    "terrain-rich-field",
+                    "terrain-rich-aircraft-field",
+                ],
+                "#define AIRFIELD 1\n",
             )?,
             dual: ProgramSet::new(
                 gl,
@@ -592,6 +759,11 @@ impl TerrainPass {
     /// The look its programs were compiled for.
     pub fn look(&self) -> GroundLook {
         self.look
+    }
+
+    /// Whether it can draw the tiles of a free pack.
+    pub fn draws_tiles(&self) -> bool {
+        self.tiled.is_some()
     }
 }
 
@@ -619,10 +791,18 @@ impl TerrainProgram {
             u_height_quantum_m: program.uniform("u_height_quantum_m"),
             u_macro: program.uniform("u_macro"),
             u_surface: program.uniform("u_surface"),
-            u_detail: program.uniform("u_detail"),
+            u_materials: program.uniform("u_materials"),
+            u_noise: program.uniform("u_noise"),
+            u_relief: program.uniform("u_relief"),
+            u_ways: program.uniform("u_ways"),
+            u_ways_rect: program.uniform("u_ways_rect"),
+            u_hd_colour: program.uniform("u_hd_colour"),
+            u_hd_slope: program.uniform("u_hd_slope"),
+            u_hd_rect: program.uniform("u_hd_rect"),
+            u_hd_inner: program.uniform("u_hd_inner"),
+            u_hd_colours: program.uniform("u_hd_colours"),
             u_sky_cube: program.uniform("u_sky_cube"),
             u_surface_texels: program.uniform("u_surface_texels"),
-            u_detail_strength: program.uniform("u_detail_strength"),
             u_camera_alt_m: program.uniform("u_camera_alt_m"),
             u_clouds: program.uniform("u_clouds"),
             u_clouds_rect: program.uniform("u_clouds_rect"),
@@ -693,14 +873,26 @@ impl TerrainPass {
         let camera_pos_m = scene.camera_pos_m;
         let frustum = Frustum::from_view_proj(view_proj);
         let mut visible = |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m);
+        terrain.near.prepare(gl, camera_pos_m)?;
         terrain.tree.select(
             camera_pos_m,
             &terrain.ranges,
             &mut visible,
             &mut terrain.draws,
         );
+        terrain.near_draws.clear();
+        for draw in &mut terrain.draws {
+            terrain.near.refine(
+                &terrain.tree,
+                draw,
+                camera_pos_m,
+                &mut visible,
+                &mut terrain.near_draws,
+            );
+        }
+        terrain.draws.retain(|d| d.quadrants != 0);
 
-        if terrain.draws.is_empty() {
+        if terrain.draws.is_empty() && terrain.near_draws.is_empty() {
             return Ok(());
         }
 
@@ -755,15 +947,104 @@ impl TerrainPass {
             terrain.core_draws.extend_from_slice(&terrain.draws);
         }
 
+        if let Some(hd) = &mut terrain.hd {
+            loop {
+                for d in &terrain.near_draws {
+                    hd.want(tile_of(d.key));
+                }
+                for d in &terrain.draws {
+                    hd.want(node_tile(d));
+                }
+                if !(hd.prepare(gl, terrain.near.patient)? && terrain.near.patient) {
+                    break;
+                }
+            }
+        }
+
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::Back);
 
-        let tp = self
-            .single
-            .pick(terrain.tier, shade.is_some(), aircraft_shadow.is_some());
-
-        if !terrain.core_draws.is_empty() || !terrain.outer_draws.is_empty() {
+        let terrain: &TerrainGpu = terrain;
+        // Which program and which tile each piece of ground needs.
+        let kind = |corner: DVec2, side_m: f64, key: TileKey| {
+            let hd = terrain.hd.as_ref().filter(|_| self.tiled.is_some());
+            let tile = hd.and_then(|hd| hd.over(key));
+            let ground = if terrain.on_airfield(corner, side_m, camera_pos_m) {
+                Ground::Field
+            } else {
+                match terrain.reach(corner, side_m) {
+                    Reach::Land if self.dry.is_some() => Ground::Dry,
+                    Reach::Water if self.water.is_some() => Ground::Water,
+                    _ => Ground::Open,
+                }
+            };
+            // Nothing in a pack changes the sea.
+            let tile = tile.filter(|_| ground != Ground::Water);
+            (ground, tile)
+        };
+        let near_ones: Vec<(&NearDraw, bool, Ground, Option<Tile<'_>>)> = terrain
+            .near_draws
+            .iter()
+            .filter_map(|d| {
+                let at = terrain.near.placed(d.key)?;
+                let side = at.cell_m * f64::from(CHUNK_CELLS);
+                let (field, tile) = kind(at.corner_m, side, tile_of(d.key));
+                Some((d, terrain.near.in_core(d.key), field, tile))
+            })
+            .collect();
+        let sorted = |draws: &[ChunkDraw]| -> Vec<(ChunkDraw, Ground, Option<Tile<'_>>)> {
+            draws
+                .iter()
+                .map(|d| {
+                    let corner = terrain.tree.node_origin(d.level, d.ix, d.iz);
+                    let side = terrain.tree.cell_size_m(d.level) * f64::from(CHUNK_CELLS);
+                    let (field, tile) = kind(corner, side, node_tile(d));
+                    (*d, field, tile)
+                })
+                .collect()
+        };
+        let (core_ones, outer_ones) = (sorted(&terrain.core_draws), sorted(&terrain.outer_draws));
+        let [tile_open, tile_field, tile_dry] = match &self.tiled {
+            Some((open, field, dry)) => [Some(open), Some(field), dry.as_ref()],
+            None => [None; 3],
+        };
+        let sets = [
+            (tile_field, Ground::Field, true),
+            (tile_open, Ground::Open, true),
+            (tile_dry, Ground::Dry, true),
+            (Some(&self.field), Ground::Field, false),
+            (Some(&self.single), Ground::Open, false),
+            (self.dry.as_ref(), Ground::Dry, false),
+            (self.water.as_ref(), Ground::Water, false),
+        ];
+        for (set, ground, tiled) in sets {
+            let Some(set) = set else { continue };
+            let fits = move |g: Ground, t: &Option<Tile<'_>>| g == ground && t.is_some() == tiled;
+            let near = |core: bool| {
+                near_ones
+                    .iter()
+                    .filter(move |(_, c, f, t)| *c == core && fits(*f, t))
+                    .map(|(d, _, _, t)| (*d, *t))
+            };
+            let core_on = || {
+                core_ones
+                    .iter()
+                    .filter(|(_, f, t)| fits(*f, t))
+                    .map(|(d, _, t)| (*d, *t))
+            };
+            let outer_on = || {
+                outer_ones
+                    .iter()
+                    .filter(|(_, f, t)| fits(*f, t))
+                    .map(|(d, _, t)| (*d, *t))
+            };
+            let core = near(true).next().is_some() || core_on().next().is_some();
+            let outer = near(false).next().is_some() || outer_on().next().is_some();
+            if !core && !outer {
+                continue;
+            }
+            let tp = set.pick(terrain.tier, shade.is_some(), aircraft_shadow.is_some());
             bind_common_uniforms(
                 tp,
                 terrain,
@@ -773,39 +1054,29 @@ impl TerrainPass {
                 shade,
                 aircraft_shadow,
             )?;
-
-            if !terrain.core_draws.is_empty() {
+            if core {
+                let maps = MapPlace {
+                    origin_m: terrain.origin_m,
+                    extent_m: terrain.extent_m,
+                };
                 terrain.macro_tex.bind(0)?;
                 terrain.surface_tex.bind(1)?;
                 tp.program
                     .set_f32(&tp.u_surface_texels, terrain.surface_tex.width() as f32);
-                draw_batch(
-                    gl,
-                    tp,
-                    terrain,
-                    &terrain.core_draws,
-                    terrain.origin_m,
-                    terrain.extent_m,
-                    camera_pos_m,
-                )?;
+                draw_near(gl, tp, terrain, near(true), maps, camera_pos_m)?;
+                draw_batch(gl, tp, terrain, core_on(), maps, camera_pos_m)?;
             }
-
-            if !terrain.outer_draws.is_empty()
-                && let Some(outer) = &terrain.outer_tex
-            {
-                outer.macro_tex.bind(0)?;
-                outer.surface_tex.bind(1)?;
+            if outer && let Some(o) = &terrain.outer_tex {
+                let maps = MapPlace {
+                    origin_m: o.origin_m,
+                    extent_m: o.extent_m,
+                };
+                o.macro_tex.bind(0)?;
+                o.surface_tex.bind(1)?;
                 tp.program
-                    .set_f32(&tp.u_surface_texels, outer.surface_tex.width() as f32);
-                draw_batch(
-                    gl,
-                    tp,
-                    terrain,
-                    &terrain.outer_draws,
-                    outer.origin_m,
-                    outer.extent_m,
-                    camera_pos_m,
-                )?;
+                    .set_f32(&tp.u_surface_texels, o.surface_tex.width() as f32);
+                draw_near(gl, tp, terrain, near(false), maps, camera_pos_m)?;
+                draw_batch(gl, tp, terrain, outer_on(), maps, camera_pos_m)?;
             }
         }
 
@@ -850,9 +1121,11 @@ impl TerrainPass {
                 gl,
                 tp_dual,
                 terrain,
-                &terrain.straddle_draws,
-                outer.origin_m,
-                outer.extent_m,
+                terrain.straddle_draws.iter().map(|d| (*d, None)),
+                MapPlace {
+                    origin_m: outer.origin_m,
+                    extent_m: outer.extent_m,
+                },
                 camera_pos_m,
             )?;
         }
@@ -878,18 +1151,6 @@ fn bind_common_uniforms(
     tp.atmo
         .apply(p, &scene.view, &scene.palette, terrain.distant_plain_linear);
     p.set_mat4(&tp.u_view_proj, &view_proj.to_cols_array());
-    p.set_f32(
-        &tp.u_height_base_rel_m,
-        (terrain.tree.height_offset_m() - camera_pos_m.y) as f32,
-    );
-    p.set_f32(
-        &tp.u_height_quantum_m,
-        terrain.tree.height_quantum_m() as f32,
-    );
-    p.set_f32(
-        &tp.u_detail_strength,
-        terrain.tier.terrain_detail_strength(),
-    );
     p.set_f32(&tp.u_camera_alt_m, camera_pos_m.y as f32);
     match terrain.runway {
         Some(rw) => {
@@ -906,11 +1167,20 @@ fn bind_common_uniforms(
         p.set_i32(&tp.u_waves, WAVES_UNIT as i32);
         p.set_f32(&tp.u_sea_time_s, scene.time_s);
     }
-    terrain.detail_tex.bind(2)?;
+    terrain.ground.bind()?;
+    p.set_i32(&tp.u_materials, MATERIAL_UNIT as i32);
+    p.set_i32(&tp.u_noise, NOISE_UNIT as i32);
+    p.set_i32(&tp.u_relief, RELIEF_UNIT as i32);
+    p.set_i32(&tp.u_ways, WAYS_UNIT as i32);
+    p.set_vec3(&tp.u_ways_rect, terrain.ground.ways_rect);
+    if terrain.hd.is_some() {
+        p.set_i32(&tp.u_hd_colour, hd_tiles::COLOUR_UNIT as i32);
+        p.set_i32(&tp.u_hd_slope, hd_tiles::SLOPE_UNIT as i32);
+        p.set_vec4(&tp.u_hd_inner, hd_tiles::inner_parts());
+    }
     sky_cube.bind(3)?;
     p.set_i32(&tp.u_macro, 0);
     p.set_i32(&tp.u_surface, 1);
-    p.set_i32(&tp.u_detail, 2);
     p.set_i32(&tp.u_sky_cube, 3);
     if let Some(shade) = shade {
         shade.clouds.bind(4)?;
@@ -934,20 +1204,83 @@ fn bind_common_uniforms(
     Ok(())
 }
 
-fn draw_batch(
+/// Square that the bound maps cover.
+#[derive(Debug, Clone, Copy)]
+struct MapPlace {
+    origin_m: DVec2,
+    extent_m: f64,
+}
+
+/// The tile of a pack over a chunk finer than those of the quadtree.
+fn tile_of(key: sortie_terrain::near::Key) -> TileKey {
+    let down = (-key.level).max(0);
+    TileKey {
+        level: key.level.max(0) as u8,
+        ix: (key.ix >> down) as u32,
+        iz: (key.iz >> down) as u32,
+    }
+}
+
+/// What a piece of ground needs of its program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ground {
+    /// Airfield pavement and markings.
+    Field,
+    /// Everything but those.
+    Open,
+    /// Neither those nor the sea.
+    Dry,
+    /// Only the sea.
+    Water,
+}
+
+/// The tile over a node of the quadtree, which has the same squares.
+fn node_tile(d: &ChunkDraw) -> TileKey {
+    TileKey {
+        level: d.level as u8,
+        ix: d.ix,
+        iz: d.iz,
+    }
+}
+
+/// Lays a tile of a pack over what is drawn next, for programs with
+/// `HD_TILE`.
+fn lay_tile(tp: &TerrainProgram, tile: Option<Tile<'_>>) -> Result<(), GlError> {
+    let Some(tile) = tile else {
+        return Ok(());
+    };
+    let p = &tp.program;
+    tile.slopes.bind(hd_tiles::SLOPE_UNIT)?;
+    if let Some(t) = tile.colour {
+        t.bind(hd_tiles::COLOUR_UNIT)?;
+    }
+    let [x, z, k] = tile.rect;
+    p.set_vec4(&tp.u_hd_rect, [x, z, k, f32::from(tile.level)]);
+    p.set_f32(&tp.u_hd_colours, f32::from(u8::from(tile.colour.is_some())));
+    Ok(())
+}
+
+fn draw_batch<'a>(
     gl: &Gl,
     tp: &TerrainProgram,
     terrain: &TerrainGpu,
-    draws: &[ChunkDraw],
-    map_origin_m: DVec2,
-    map_extent_m: f64,
+    draws: impl Iterator<Item = (ChunkDraw, Option<Tile<'a>>)>,
+    map: MapPlace,
     camera_pos_m: DVec3,
 ) -> Result<(), GlError> {
     let p = &tp.program;
-    let inv_extent = 1.0 / map_extent_m;
+    let inv_extent = 1.0 / map.extent_m;
     let node_bytes = NODE_VERTS as usize * HEIGHT_STRIDE_BYTES;
+    p.set_f32(
+        &tp.u_height_base_rel_m,
+        (terrain.tree.height_offset_m() - camera_pos_m.y) as f32,
+    );
+    p.set_f32(
+        &tp.u_height_quantum_m,
+        terrain.tree.height_quantum_m() as f32,
+    );
 
-    for draw in draws {
+    for (draw, tile) in draws {
         let level = draw.level;
         let node_origin = terrain.tree.node_origin(level, draw.ix, draw.iz);
         let cell_m = terrain.tree.cell_size_m(level);
@@ -970,8 +1303,8 @@ fn draw_batch(
         p.set_vec2(
             &tp.u_node_origin_uv,
             [
-                ((node_origin.x - map_origin_m.x) * inv_extent) as f32,
-                ((node_origin.y - map_origin_m.y) * inv_extent) as f32,
+                ((node_origin.x - map.origin_m.x) * inv_extent) as f32,
+                ((node_origin.y - map.origin_m.y) * inv_extent) as f32,
             ],
         );
         p.set_vec2(
@@ -983,6 +1316,7 @@ fn draw_batch(
         p.set_vec2(&tp.u_morph_m, morph_uniform);
         p.set_f32(&tp.u_skirt_m, skirt_m);
 
+        lay_tile(tp, tile)?;
         let node_idx = terrain.tree.node_index(level, draw.ix, draw.iz);
         gl.set_vertex_attribute_source(
             &terrain.vao,
@@ -992,6 +1326,51 @@ fn draw_batch(
             node_idx * node_bytes,
         )?;
 
+        for (first_block, block_count) in draw.runs() {
+            gl.draw_indexed_triangles(
+                &terrain.vao,
+                first_block * ChunkGrid::QUADRANT_INDICES,
+                block_count * ChunkGrid::QUADRANT_INDICES,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Draws the fine chunks around the camera with the maps already bound.
+fn draw_near<'a>(
+    gl: &Gl,
+    tp: &TerrainProgram,
+    terrain: &TerrainGpu,
+    draws: impl Iterator<Item = (&'a NearDraw, Option<Tile<'a>>)>,
+    map: MapPlace,
+    camera_pos_m: DVec3,
+) -> Result<(), GlError> {
+    let p = &tp.program;
+    let inv_extent = 1.0 / map.extent_m;
+    p.set_f32(&tp.u_height_quantum_m, 1.0);
+    for (draw, tile) in draws {
+        let Some(at) = terrain.near.placed(draw.key) else {
+            continue;
+        };
+        lay_tile(tp, tile)?;
+        let rel = at.corner_m - DVec2::new(camera_pos_m.x, camera_pos_m.z);
+        let uv = (at.corner_m - map.origin_m) * inv_extent;
+        p.set_vec2(&tp.u_node_origin_rel_m, rel.as_vec2().to_array());
+        p.set_vec2(&tp.u_node_origin_uv, uv.as_vec2().to_array());
+        p.set_vec2(&tp.u_node_origin_world_m, at.corner_m.as_vec2().to_array());
+        p.set_f32(&tp.u_cell_m, at.cell_m as f32);
+        p.set_f32(&tp.u_cell_uv, (at.cell_m * inv_extent) as f32);
+        p.set_vec2(&tp.u_morph_m, at.morph_m);
+        p.set_f32(&tp.u_skirt_m, at.skirt_m);
+        p.set_f32(&tp.u_height_base_rel_m, (at.base_m - camera_pos_m.y) as f32);
+        gl.set_vertex_attribute_source(
+            &terrain.vao,
+            at.vbo,
+            &NEAR_HEIGHT_ATTRIBUTE,
+            near_ground::STRIDE,
+            0,
+        )?;
         for (first_block, block_count) in draw.runs() {
             gl.draw_indexed_triangles(
                 &terrain.vao,
@@ -1059,6 +1438,26 @@ mod tests {
     use crate::camera::{CameraBasis, direction};
     use crate::lit::view_projection;
     use crate::sky::SkyView;
+
+    #[test]
+    fn only_ground_near_the_runway_is_airfield() {
+        let rw = RunwaySurface {
+            center_xz_m: [1000.0, 500.0],
+            // North.
+            dir_xz: [0.0, -1.0],
+            size_m: [3000.0, 45.0],
+            digits: [3.0, 6.0, 1.0, 8.0],
+        };
+        let at = |x, z, r| rw.touches(DVec2::new(x, z), r);
+        assert!(at(1000.0, 500.0, 1.0));
+        assert!(at(1000.0, 500.0 - 1570.0, 1.0));
+        assert!(!at(1000.0, 500.0 - 1590.0, 1.0));
+        // The base is on the right of the runway, looking along it.
+        assert!(at(1470.0, 500.0, 1.0));
+        assert!(!at(1490.0, 500.0, 1.0));
+        assert!(!at(950.0, 500.0, 1.0));
+        assert!(at(950.0, 500.0, 20.0));
+    }
 
     #[test]
     fn runway_designators_follow_heading() {

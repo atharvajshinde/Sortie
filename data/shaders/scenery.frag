@@ -11,6 +11,9 @@ in float v_finish;
 out vec4 frag_color;
 
 uniform sampler2D u_trees;
+#ifdef TREES
+in float v_sun;
+#endif
 uniform float u_mode;
 // Things only drawn close up dissolve before this distance; 0 for the rest.
 // Below zero the simple shapes that they replace dissolve the other way.
@@ -221,17 +224,19 @@ void main() {
     float ao = 1.0;
     if (u_mode > 0.5) {
         vec4 t = texture(u_trees, v_uv);
-        if (t.a < 0.5) {
+        // Small pictures of a tree are mostly half-covered texels.
+        if (t.a < mix(0.5, 0.22, smoothstep(150.0, 1500.0, dist))) {
             discard;
         }
         albedo *= t.rgb * 2.0;
-        // Both faces of a card are lit as if facing the sun a little, and
-        // crowns darken towards the trunk.
-        if (!gl_FrontFacing) {
-            n = -n;
-        }
-        float wrap = clamp((dot(n, u_sun_dir) + 0.6) / 1.6, 0.0, 1.0);
-        key = u_sun_color * wrap * 0.85;
+        // A crown lets light through and scatters it: seen against the sun it
+        // glows at the edge, seen from the sun it is evenly lit.
+        float wrap = clamp((dot(n, u_sun_dir) + 0.45) / 1.45, 0.0, 1.0);
+        float through = pow(max(dot(view_dir, u_sun_dir), 0.0), 3.0) * 0.35;
+        key = u_sun_color * (wrap + through) * 0.95;
+#ifdef TREES
+        key *= v_sun;
+#endif
         ao = mix(0.55, 1.0, v_uv.y);
     } else {
         key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);

@@ -10,6 +10,7 @@ use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::{TestScene, map_air};
 use sortie_render::ships::ShipScene;
 use sortie_terrain::Terrain;
+use sortie_terrain::pack::Pack;
 
 use crate::args::MapViewsArgs;
 use crate::harness::{Harness, HarnessError};
@@ -35,6 +36,9 @@ pub fn run(a: &MapViewsArgs) -> Result<(), HarnessError> {
         let pose = ship.pose(time_s);
         (pose.pos_m, pose.heading_rad)
     });
+    if let Some(file) = &a.pack {
+        harness.use_pack(Pack::open(file)?);
+    }
     for (name, [x, alt, z, heading, pitch]) in &a.poses {
         let mut frame = TestScene::Terrain.frame(r.time_s, r.width, r.height);
         frame.palette = map_air(terrain.desc.sky);

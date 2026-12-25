@@ -153,6 +153,11 @@ pub fn load_or_bake_detail(t: &Terrain) -> Result<RgbaRaster, TerrainError> {
     Ok(detail())
 }
 
+/// Reads an 8-bit RGBA picture.
+pub fn load_raster(path: &std::path::Path) -> Result<RgbaRaster, TerrainError> {
+    image_io::read_rgba8(path)
+}
+
 /// Loads the outer pre-baked `albedo_file` if named in `terrain.ron`,
 /// otherwise bakes outer macro colour on CPU from outer `land_use`.
 /// Returns `Ok(None)` when `t` has no outer terrain.
