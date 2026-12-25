@@ -70,6 +70,7 @@ use crate::effects_sim::{CombatEffects, Surface, burnt};
 use crate::film::{Film, Projector, Tick};
 use crate::flexing::Flexing;
 use crate::input::apply_flight_axes;
+use crate::others_fire::{Din, OthersFire};
 use crate::pilot::Motion;
 use crate::pilot::body::{Body, Held, Push};
 use crate::pilot::scan::{self, Own};
@@ -181,6 +182,9 @@ pub struct FlightSession {
     /// Vapour, contrails and dust in the air.
     pub air: Airflow,
     ears: Ears,
+    /// Shots and launches of others, on their way to the ears.
+    others_fire: OthersFire,
+    din: Din,
     /// Shaking of the view with the jet, and what of it is heard.
     tremor: Tremor,
     shaking: Heard,
@@ -365,6 +369,8 @@ impl FlightSession {
             thunder_now: None,
             air: Airflow::default().over(climate(terrain)),
             ears: Ears::default(),
+            others_fire: OthersFire::default(),
+            din: Din::default(),
             tremor: Tremor::default(),
             shaking: Heard::default(),
             rides: true,
@@ -1176,6 +1182,7 @@ impl FlightSession {
         self.air.clear();
         self.flexing.clear();
         self.ears.clear();
+        self.others_fire.clear();
         self.gun_trace.clear();
         self.last_climb_mps = None;
         self.snap_camera();
@@ -1279,6 +1286,8 @@ impl FlightSession {
             seeker_mode,
             warning_active,
             trigger_missile: self.frame_events.player_missile_launched,
+            others_launch: self.din.launch,
+            others_gun: self.din.gun,
             trigger_flare: self.frame_events.player_flare_deployed,
             trigger_explosion: !self.frame_events.explosions.is_empty(),
             trigger_release: self.frame_events.player_bomb_dropped,
@@ -1373,6 +1382,7 @@ impl FlightSession {
         self.air.clear();
         self.flexing.clear();
         self.ears.clear();
+        self.others_fire.clear();
         // Inputs alone no longer tell this flight.
         self.film = None;
         self.snap_camera();
@@ -1409,6 +1419,7 @@ impl FlightSession {
         self.air.clear();
         self.flexing.clear();
         self.ears.clear();
+        self.others_fire.clear();
         self.snap_camera();
     }
 
@@ -2273,6 +2284,7 @@ impl FlightSession {
             ridden: a.is_player && rides,
         });
         self.boom = self.ears.listen(ear_m, noisy, dt_s);
+        self.din = self.others_fire.listen(&self.world, ear_m);
         self.outruns_sound = !rides && p_state.mach > 1.0 && self.ears.outrun_by(player.id);
         self.engine_way = (0.0, 0.0);
         if realistic && !rides {

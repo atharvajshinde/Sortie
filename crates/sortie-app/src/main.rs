@@ -36,6 +36,7 @@ mod menu;
 mod menu_pointer;
 mod online;
 mod opening_card;
+mod others_fire;
 mod pacer;
 mod packs;
 mod pilot;

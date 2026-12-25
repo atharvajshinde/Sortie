@@ -47,6 +47,10 @@ pub struct AudioFrameInput {
     pub warning_active: bool,
     /// One-shot trigger: player launched an AIM-9.
     pub trigger_missile: bool,
+    /// One-shot trigger: somebody else's launch is heard this loud, 0 for none.
+    pub others_launch: f32,
+    /// Loudness of somebody else's gun, 0 for none.
+    pub others_gun: f32,
     /// One-shot trigger: player dispensed a flare.
     pub trigger_flare: bool,
     /// One-shot trigger: nearby explosion detonated.
@@ -217,6 +221,8 @@ pub struct FighterMixer {
     vulcan: LoopVoice,
     /// The gun as felt on board.
     vulcan_aboard: LoopVoice,
+    /// The gun of somebody else: the air has taken its crack.
+    far_gun: LoopVoice,
     growl: LoopVoice,
     lock_tone: LoopVoice,
     missile_sfx: SoundBuffer,
@@ -279,6 +285,7 @@ impl FighterMixer {
             dulled: [[0.0; 2]; 2],
             vulcan_aboard: LoopVoice::new(synth::synth_gun_in_airframe_loop()),
             vulcan: LoopVoice::new(synth::synth_vulcan_loop()),
+            far_gun: LoopVoice::new(synth::muffled(&synth::synth_vulcan_loop(), 900.0)),
             growl: LoopVoice::new(synth::synth_seeker_growl_loop()),
             lock_tone: LoopVoice::new(synth::synth_seeker_lock_loop()),
             missile_sfx: synth::synth_missile_launch(),
@@ -356,6 +363,7 @@ impl FighterMixer {
         if input.paused {
             self.vulcan_aboard.target_gain = 0.0;
             self.vulcan.target_gain = 0.0;
+            self.far_gun.target_gain = 0.0;
             self.growl.target_gain = 0.0;
             self.lock_tone.target_gain = 0.0;
             return;
@@ -376,6 +384,9 @@ impl FighterMixer {
         } else {
             (0.78 * gun, 0.0)
         };
+
+        self.far_gun.target_gain =
+            0.9 * input.others_gun.clamp(0.0, 1.0) * ext_scale * self.levels.weapons;
 
         // 2. AIM-9 seeker growl / lock tone.
         self.growl.target_gain = if input.seeker_mode == SeekerAudioMode::Growl {
@@ -398,6 +409,16 @@ impl FighterMixer {
             } else {
                 self.spawn_one_shot(self.missile_sfx.clone(), 0.72 * self.levels.weapons);
             }
+        }
+        if input.others_launch > 0.0 {
+            // The one heard on board is dull already.
+            let (sound, level) = if input.in_cockpit {
+                (&self.missile_aboard_sfx, 0.9)
+            } else {
+                (&self.missile_sfx, 0.7)
+            };
+            let level = level * input.others_launch.min(1.0) * self.levels.weapons;
+            self.spawn_one_shot(sound.clone(), level);
         }
         if input.trigger_flare {
             self.spawn_one_shot(
@@ -527,6 +548,7 @@ impl FighterMixer {
             let jet = [0, 1].map(|ear| (engine[ear] + metal[ear] + start) * self.levels.engine);
             let mut sum = self.vulcan.next_sample(self.out_rate, smooth_alpha)
                 + self.vulcan_aboard.next_sample(self.out_rate, smooth_alpha)
+                + self.far_gun.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
                 + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
 
@@ -914,6 +936,29 @@ mod tests {
             "paused mix should decay to near-silence, got {}",
             rms(&ext_buf)
         );
+    }
+
+    #[test]
+    fn weapons_of_others_are_heard_and_stop() {
+        let mut mixer = FighterMixer::new(44_100, 2);
+        let mut hear = |others_launch, others_gun, seconds: usize| {
+            let input = AudioFrameInput {
+                in_cockpit: true,
+                others_launch,
+                others_gun,
+                ..AudioFrameInput::default()
+            };
+            mixer.apply_frame(&input, 0.1);
+            let mut block = vec![0.0; 88_200 * seconds];
+            mixer.mix(&mut block);
+            rms(&block)
+        };
+        let nothing = hear(0.0, 0.0, 1);
+        assert!(hear(1.0, 0.0, 1) > nothing + 0.02);
+        hear(0.0, 0.0, 2);
+        assert!(hear(0.0, 1.0, 1) > nothing + 0.02);
+        hear(0.0, 0.0, 1);
+        assert!(hear(0.0, 0.0, 1) < nothing + 0.002);
     }
 
     #[test]
