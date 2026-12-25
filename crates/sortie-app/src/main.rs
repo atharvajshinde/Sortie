@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod aftermath;
 mod airflow;
 mod app_loop;
 mod bench;

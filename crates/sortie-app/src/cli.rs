@@ -241,7 +241,7 @@ Options:
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
   --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
-  --crash-demo <NAME>          Watch a flight end: belly, wreck, water, dive or eject
+  --crash-demo <NAME>          Watch a flight end: belly, wreck, wrecks, water, dive, eject or chute
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
                                parking spot with the ground crew
   --trip-demo                  Watch it taxi out, fly once round the field, land and come back to the stand
