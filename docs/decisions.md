@@ -1710,7 +1710,7 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-827: The protocol version is 12.** The packets for the list of games and for a refusal keep their layout, so that older programs still read
   "The server runs a different version of Sortie."
 - **D-828: When a client sets its clock, its jet goes along**, and the server says so when commands come too early. Before, a jump of the clock put the own jet
-  back by its way in one round trip (38 m at the 99th percentile while rolling, at 300 ms and 5 % loss; now 6 mm). And a client more than one
+  back by its way in one round trip (38 m at the 99th percentile while rolling, at 300 ms and 5 % loss; now 6 and 15 mm in two runs). And a client more than one
   second ahead was told that it was late, so it ran away for good.
 - **The parking brake works online** (part of D-828). The battery, generator, starter and fuel switches still answer "Not available online".
 - **D-829: `sortie-tools online-trip` flies the proof.** Two computer pilots play over real UDP sockets on 127.0.0.1, through a made-up bad link with
