@@ -841,7 +841,7 @@ void main() {
             posts += lit * night_share() * vec3(0.03, 0.09, 0.42) * smoothstep(12.0, 2.0, r2) / (1.0 + 3.0 * r2);
         }
     }
-    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit) + posts);
+    vec3 land = albedo * (key + fill + lamp_light(v_rel_pos, n_lit) + near_light(v_rel_pos, n_lit) + posts);
 
     // Subtle crisp sheen on sunlit alpine snowfields.
     if (snow > 0.01) {

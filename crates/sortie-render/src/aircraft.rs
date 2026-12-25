@@ -34,6 +34,7 @@ use crate::flex::{AirframeFlex, FlexShape};
 use crate::hud::HudState;
 use crate::jet_lights::JetLights;
 use crate::livery::LiveryGpu;
+use crate::near_lamps::{Lamps, Reheat, ends_of_jet};
 use crate::pilot_body::PilotPose;
 use crate::rig::{Pose, Rig, Skinned};
 use crate::scene::FallingStore;
@@ -487,6 +488,28 @@ impl AircraftGpu {
             }
             None => (Quat::from_rotation_x(anim.nozzle_vector_rad), anchor),
         }
+    }
+
+    /// Where the flames of `inst` burn, as one lamp.
+    pub(crate) fn reheat(&self, inst: &AircraftInstance) -> Option<Reheat> {
+        let ab = inst.anim.afterburner_plume.clamp(0.0, 1.0);
+        let engines = self.afterburner_anchors.len();
+        if ab <= 0.02 || engines == 0 {
+            return None;
+        }
+        // The brightest part ends a third of the way down the flame.
+        let (_, length_m) = plume_size_m(self.rig.is_some(), inst.anim.nozzle_open, ab);
+        let sum: Vec3 = (self.afterburner_anchors.iter())
+            .map(|a| {
+                let (tip, at) = self.flame_at(&inst.anim, *a);
+                at + tip * Vec3::NEG_Z * (0.33 * length_m)
+            })
+            .sum();
+        Some(Reheat {
+            at_rel_m: inst.position_rel_m + inst.rotation * (sum / engines as f32),
+            burning: ab * engines as f32,
+            low: inst.agl_m.is_some_and(|h| h < 150.0),
+        })
     }
 
     /// The added paints, which `AircraftInstance::livery` counts from 1.
@@ -1229,7 +1252,7 @@ impl AircraftPass {
 
     /// Draws all external aircraft instances and Potato blob shadows.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_external(
+    pub(crate) fn draw_external(
         &mut self,
         gl: &Gl,
         (model, aircraft): (u8, &AircraftGpu),
@@ -1244,6 +1267,7 @@ impl AircraftPass {
         sky_cube: &CubeTarget,
         self_shadow: Option<(&DepthTarget, ShadowFrame)>,
         sunlight: &dyn Fn(Vec3) -> f32,
+        lamps: &Lamps,
     ) -> Result<(), GlError> {
         if instances.is_empty() {
             return Ok(());
@@ -1313,6 +1337,19 @@ impl AircraftPass {
             Ok(())
         };
         prepare(pbr, potato)?;
+        // The lamps near each jet, for the one drawn next.
+        let light_up = |pbr: &PbrProgram, potato: &PotatoProgram, inst: &AircraftInstance| {
+            let at = inst.position_rel_m;
+            let near = lamps.near(at, &ends_of_jet(at, inst.rotation));
+            if use_potato {
+                potato
+                    .atmo
+                    .light_object(&potato.program, palette, &near, false);
+            } else {
+                let beam = !lamps.carries_beam(at);
+                pbr.atmo.light_object(&pbr.program, palette, &near, beam);
+            }
+        };
 
         for (i, inst) in of_model(instances, model) {
             let dist = inst.position_rel_m.length();
@@ -1341,6 +1378,7 @@ impl AircraftPass {
             } else {
                 pbr.atmo.shade(&pbr.program, palette, share);
             }
+            light_up(pbr, potato, inst);
 
             if let Some(rig) = &aircraft.rig {
                 let Some(mesh) = rig.mesh(lod_idx, false) else {
@@ -1436,6 +1474,7 @@ impl AircraftPass {
             }
             for (i, inst) in of_model(instances, model) {
                 let at = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
+                light_up(pbr, potato, inst);
                 draw_stores(gl, aircraft, inst, lod_of(i, inst), tier, pbr, potato, at)?;
             }
             (pbr, potato)
@@ -1447,6 +1486,13 @@ impl AircraftPass {
             for b in falling {
                 if let Some(visible) = stores.falling_bomb(b.position_rel_m.length()) {
                     let at = Mat4::from_rotation_translation(b.rotation, b.position_rel_m);
+                    let near = lamps.near(b.position_rel_m, &[]);
+                    if use_potato {
+                        let p = &potato.program;
+                        potato.atmo.light_object(p, palette, &near, false);
+                    } else {
+                        pbr.atmo.light_object(&pbr.program, palette, &near, true);
+                    }
                     draw_store(gl, tier, pbr, potato, stores, visible, at, &UNBENT)?;
                 }
             }
@@ -1574,7 +1620,7 @@ impl AircraftPass {
     /// clouds, farthest first. Call after [`AircraftPass::draw_external`],
     /// which chose the LODs.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_glass(
+    pub(crate) fn draw_glass(
         &self,
         gl: &Gl,
         (model, aircraft): (u8, &AircraftGpu),
@@ -1584,6 +1630,7 @@ impl AircraftPass {
         ground_linear: [f32; 3],
         view_proj: Mat4,
         sky_cube: &CubeTarget,
+        lamps: &Lamps,
     ) -> Result<(), GlError> {
         let Some(rig) = &aircraft.rig else {
             return Ok(());
@@ -1618,6 +1665,8 @@ impl AircraftPass {
                 gl.set_cull(CullMode::None);
                 started = true;
             }
+            let near = lamps.near(inst.position_rel_m, &[]);
+            g.atmo.light_object(&g.program, palette, &near, false);
             let model = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
             g.program.set_mat4(&g.u_model, &model.to_cols_array());
             g.program.set_mat3(

@@ -3,6 +3,7 @@
 use sortie_gl::{Program, Uniform};
 
 use crate::air::SKY_TABLE_UNIT;
+use crate::near_lamps::{NearLampUniforms, NearLamps};
 use crate::sky::{SkyPalette, SkyView};
 use crate::sky_model::RAYLEIGH_PER_M;
 
@@ -120,6 +121,7 @@ pub struct AtmosphereUniforms {
     u_beam_shape: Uniform,
     u_beam_color: Uniform,
     u_eclipse: Uniform,
+    near: NearLampUniforms,
 }
 
 impl AtmosphereUniforms {
@@ -148,6 +150,7 @@ impl AtmosphereUniforms {
             u_beam_shape: program.uniform("u_beam_shape"),
             u_beam_color: program.uniform("u_beam_color"),
             u_eclipse: program.uniform("u_eclipse"),
+            near: NearLampUniforms::new(program),
         }
     }
 
@@ -194,6 +197,23 @@ impl AtmosphereUniforms {
             program.set_vec3(&self.u_beam_dir, l.lamp.dir);
             program.set_vec3(&self.u_beam_right, l.lamp.right);
             program.set_vec3(&self.u_beam_color, l.lamp.color);
+        }
+        self.near.set(program, &l.near);
+    }
+
+    /// Lights what follows with `near`, and with the player's landing light
+    /// unless `beam` is false. The program must be bound.
+    pub fn light_object(
+        &self,
+        program: &Program,
+        palette: &SkyPalette,
+        near: &NearLamps,
+        beam: bool,
+    ) {
+        self.near.set(program, near);
+        let shape = palette.light.lamp.shape;
+        if shape[0] > 0.0 {
+            program.set_vec4(&self.u_beam_shape, if beam { shape } else { [0.0; 4] });
         }
     }
 

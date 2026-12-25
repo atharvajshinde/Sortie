@@ -29,5 +29,8 @@ void main() {
     float a = clamp(tint + mirror + glint + 0.8 * corona, 0.0, 0.92);
     vec3 lit = u_base_color_factor.rgb * (u_sky_ambient + u_sun_color * 0.3);
     vec3 c = (lit * tint + seen * mirror + u_sun_color * glint * 1.5 + vec3(0.92, 0.96, 1.0) * corona * 0.9) / max(a, 1e-3);
+    vec3 lamps = near_shine(v_rel_pos, n, -view_dir, 0.22) * (0.04 + fresnel);
+    a = min(a + 0.5 * max(lamps.r, lamps.b), 0.95);
+    c += lamps / max(a, 1e-3);
     frag_color = vec4(encode_output(apply_aerial(c, view_dir, dist)).rgb, a);
 }

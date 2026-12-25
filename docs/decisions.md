@@ -1687,3 +1687,26 @@ The whole of it is in `docs/radar-plan.md`.
   speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
 - **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
   over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.
+
+## Lamps that light jets and people (2026-12-25)
+
+- **D-840: The strongest lamps near each object are picked on the processor** (`near_lamps.rs`): four for each jet or person on Medium
+  and High, two on Potato. The ground keeps its own sum over all lamps of the base (`base_lights.frag`), with the same strengths; a test
+  compares the two lists. A lamp counts in full only when it is 1.6 times as strong as the first one left out, so none switches on
+  or off while a jet rolls.
+- **D-841: Potato lights jets at each vertex and people on the processor**, where their vertices are moved anyway, so everybody still
+  goes in one draw. Medium and High draw each person alone at night, and only there: at most 20 more draws.
+- **D-842: A lit reheat is one orange lamp for each jet**, a third of the way down its flames, with 250 on the scale where a flood light
+  has 1,500 (estimated, no measurement was found; 420 lit the runway too evenly and too far). It also lights the ground and buildings, up
+  to a height of 150 m. From the seat the player's own jet is not drawn, so its flame is told to the renderer with the landing light.
+- **D-843: The landing light lights others, not the jet that carries it.** Its narrow beam would paint the belly white, because nothing
+  keeps it off. Potato counts it as one more lamp with the mean light over nose, tail and wing tips. Only the player's jet has a beam.
+- **D-844: Lamplight passes through things.** No depth map is drawn from the lamps, so a hangar or a wing does not shade what is
+  behind it, as was already so on the ground. In the cockpit lamps reach what stands above the sill only. The rim there is
+  almost black, so it takes 2.2 times the light, or nobody would see it.
+- **D-845: People cast one shadow in their own shape**, on Medium up to 45 m and on High up to 80 m, at most 16 at a time. It
+  falls from the sun, the moon or the strongest lamp, whichever leaves the darker one. Where two are alike neither shows, so that a shadow
+  fades over instead of jumping. All are drawn into one mask on level ground: two draws, and 8 MB of textures on High.
+- **D-846: A person in the shade of a building or a jet casts no shadow of the sun.** Buildings and parked jets are tested on the
+  processor, the nearest flying or rolling jet by its own mask, on High.
+- **D-847: By day nothing changes but people's shadows.** The list of lamps is empty below 2% of the night's light, and the shaders skip it.

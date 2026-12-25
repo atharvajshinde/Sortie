@@ -80,6 +80,10 @@ void main() {
     c += u_sun_color * min(lobe * 0.012 / max(a, 0.05), 1.4) * n_dot_l;
     float shine = (1.0 - rough) * (1.0 - rough);
     c += u_sky_ambient * fres * (0.10 + 0.9 * shine) * ao * (0.4 + 0.6 * smoothstep(-0.3, 0.6, reflect(view_dir, n).y));
+    if (u_near.x > 0.5 || u_beam_shape.x > 0.0) {
+        c += base.rgb * mix(0.35, 1.0, ao) * (near_light(v_rel_pos, n) + lamp_light(v_rel_pos, n));
+        c += 0.04 * ao * near_shine(v_rel_pos, n, to_eye, max(rough, 0.25));
+    }
     c = c * base.a + glow;
     frag_color = encode_output(apply_aerial(c, view_dir, dist));
 #endif

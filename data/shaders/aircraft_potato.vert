@@ -63,6 +63,12 @@ void main() {
     vec3 h = normalize(u_sun_dir + to_eye);
     float spec = 0.08 * pow(max(dot(n, h), 0.0), 20.0) * n_dot_l;
     v_light = u_sun_color * (n_dot_l + spec) + hemi * 1.18;
+    vec3 lamps = near_light(rel.xyz, n);
+    if (u_near_rim.w > 0.5) {
+        // No baked shade here tells how deep in the tub something is.
+        lamps *= 2.2 * smoothstep(-0.26, -0.10, dot(rel.xyz, u_near_rim.xyz));
+    }
+    v_light += lamps;
 
     // Closed-form exponential height haze matching atmosphere.frag.
     float H = u_haze_scale_height_m;

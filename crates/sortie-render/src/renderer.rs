@@ -7,7 +7,7 @@ use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewpo
 use sortie_terrain::Terrain;
 
 use crate::air::luminance;
-use crate::aircraft::{AircraftGpu, AircraftPass};
+use crate::aircraft::{AircraftAnim, AircraftGpu, AircraftInstance, AircraftPass};
 use crate::atmosphere::QualityTier;
 use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cloud_light::CloudLight;
@@ -21,9 +21,10 @@ use crate::lightning::Lightning;
 use crate::lit::{LitPass, view_projection};
 use crate::livery::{self, LiveryGpu, LiveryNumbers, LiveryPicture};
 use crate::mesh::{GpuMesh, MeshData};
+use crate::near_lamps::Lamps;
 use crate::night::NightPass;
 use crate::overlay::Overlay;
-use crate::people::PeoplePass;
+use crate::people::{PeoplePass, ShadowLight};
 use crate::profiler::Profiler;
 use crate::scene::Scene;
 use crate::sea::GroundLook;
@@ -680,6 +681,38 @@ impl Renderer {
         }
     }
 
+    /// Everything that lights jets and people at night.
+    fn lamps(&self, scene: &Scene) -> Lamps {
+        let scenery = self.scenery.as_ref().filter(|_| scene.show_terrain);
+        // From the seat the player's jet, which is of kind 0, is not among them.
+        let unseen = scene.cockpit.as_ref().and(scene.ramp.light);
+        let unseen = unseen.map(|own| AircraftInstance {
+            model: 0,
+            livery: 0,
+            position_rel_m: own.position_rel_m,
+            rotation: own.rotation,
+            anim: AircraftAnim {
+                afterburner_plume: own.reheat,
+                nozzle_open: own.reheat,
+                ..AircraftAnim::default()
+            },
+            forced_lod: None,
+            agl_m: Some(own.agl_m),
+        });
+        let reheats = scene.aircraft.iter().chain(&unseen).filter_map(|a| {
+            let kind = self.fleet.get(usize::from(a.model))?;
+            kind.reheat(a)
+        });
+        Lamps::new(
+            &scene.palette.light,
+            scene.view.sun_dir[1],
+            self.tier,
+            scenery.and_then(|s| s.base_place(scene.camera_pos_m)),
+            reheats,
+            scene.ramp.light.as_ref(),
+        )
+    }
+
     /// Renders one frame into the currently bound framebuffer of `width` x
     /// `height` pixels. The caller presents or reads it back afterwards.
     pub fn render(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), RenderError> {
@@ -726,16 +759,21 @@ impl Renderer {
         }
         let cloud_light = self.add_sky_effects(&mut scene);
         self.light_the_ground(&mut scene);
+        let lamps = self.lamps(&scene);
+        scene.palette.light.near = lamps.on_ground();
         let scene = &scene;
         if !scene.people.is_empty() {
             self.load_people();
         }
         let clouds = self.clouds.as_ref().filter(|_| scene.show_terrain);
         let sunlight = |rel: Vec3| clouds.map_or(1.0, |c| c.sunlight(scene, rel));
-        let here = SkyPalette {
+        let mut here = SkyPalette {
             light: scene.palette.light.under_cloud(sunlight(Vec3::ZERO)),
             ..scene.palette
         };
+        here.light.near = scene.cockpit.as_ref().map_or_else(Default::default, |c| {
+            lamps.round_the_cockpit(c.rotation * Vec3::Y)
+        });
         let duller = clouds
             .map(|c| c.light_on_ground())
             .filter(|share| *share < 1.0)
@@ -820,13 +858,27 @@ impl Renderer {
                 &self.sky_cube,
                 self.aircraft_shadow.as_ref().and_then(|s| s.self_shadow()),
                 &sunlight,
+                &lamps,
             )?;
         }
 
         if !scene.people.is_empty() {
             self.profiler.sections.enter(Section::People);
             if let Some(people) = &mut self.people {
-                people.draw(&self.gl, on_ground, view_proj, self.people_level)?;
+                let sun = Vec3::from_array(scene.view.sun_dir);
+                let scenery = self.scenery.as_ref().filter(|_| scene.show_terrain);
+                let open = |rel: Vec3| {
+                    let at = scene.camera_pos_m + rel.as_dvec3();
+                    scenery.map_or(1.0, |s| s.open_to_sun(at, sun))
+                };
+                let light = ShadowLight {
+                    lamps: &lamps,
+                    sunlight: &sunlight,
+                    open: &open,
+                    jet: self.aircraft_shadow.as_ref().and_then(|s| s.frame()),
+                };
+                let level = self.people_level;
+                people.draw(&self.gl, on_ground, view_proj, (rw, rh), level, &light)?;
             }
         }
 
@@ -895,6 +947,7 @@ impl Renderer {
                 plain_albedo,
                 view_proj,
                 &self.sky_cube,
+                &lamps,
             )?;
         }
         let haze = scene.palette.haze_density_per_m

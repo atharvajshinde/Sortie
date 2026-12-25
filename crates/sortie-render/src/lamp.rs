@@ -1,14 +1,15 @@
 //! The beam of the player's landing or taxi light on the ground.
 //!
 //! Every shader that uses `atmosphere.frag` can add it (`lamp_light`), and
-//! pays one comparison while it is off. Jets are not lit by it.
+//! pays one comparison while it is off. On Potato, jets and people get it as
+//! one more lamp instead (`near_lamps`).
 //!
 //! The taxi beam has the numbers of a common taxi lamp, the 4551 (75,000 cd,
 //! 50 x 10 degrees), and the landing beam those of the Q4559 (600,000 cd),
 //! both from dealers' lists. The landing beam's 12 degrees, the aim of both
 //! and the exposure are estimated.
 
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use sortie_core::ramp::LandingLight;
 
 /// The nose gear must be this far down for the lamp on it to burn.
@@ -26,11 +27,17 @@ const HALF_LUX: f32 = 5.0;
 /// Light that leaves the lamp beside its beam, candela.
 const STRAY_CD: f32 = 1_200.0;
 /// Dimmer than this part of the night's light it is not drawn at all.
-const FAINT: f32 = 0.02;
+pub(crate) const FAINT: f32 = 0.02;
 /// Light on level ground that halves the lamp, scene units: starlight is 0.02
 /// here, moonlight and dusk 0.13 to 0.16 and noon 0.9. The eye has opened far
 /// more at night than these numbers show, hence the steep fall.
 const DAZZLED_BY: f32 = 0.16;
+
+/// How much of the night's light a lamp gives when the light on level ground is
+/// `daylight` (scene units): 1 in starlight, 0 by day.
+pub(crate) fn night_share(daylight: f32) -> f32 {
+    1.0 / (1.0 + (daylight / DAZZLED_BY).powi(3))
+}
 
 /// The light of the player's own jet, for the renderer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +50,10 @@ pub struct OwnLight {
     pub rotation: Quat,
     /// How far the nose gear is down, 0 to 1.
     pub gear_down: f32,
+    /// How far its afterburner is lit, 0 to 1.
+    pub reheat: f32,
+    /// Height above the ground, metres.
+    pub agl_m: f32,
 }
 
 /// The beam as the shaders take it. All zero is dark.
@@ -69,7 +80,7 @@ impl Beam {
             LandingLight::Taxi => (75_000.0, 25.0_f32, 5.0_f32),
             LandingLight::Landing => (600_000.0, 6.0, 6.0),
         };
-        let night = 1.0 / (1.0 + (daylight / DAZZLED_BY).powi(3));
+        let night = night_share(daylight);
         if own.gear_down < GEAR_DOWN || night < FAINT {
             return Self::default();
         }
@@ -98,6 +109,20 @@ impl Beam {
             color: LIGHT.map(|c| c * night),
         }
     }
+
+    /// Strength at one metre towards `p`, as in `lamp_light`.
+    pub(crate) fn strength_towards(&self, p: Vec3) -> f32 {
+        let (dir, right) = (Vec3::from(self.dir), Vec3::from(self.right));
+        let d = p - Vec3::from(self.at_rel_m);
+        let ahead = d.dot(dir);
+        if self.shape[0] <= 0.0 || ahead < 0.05 {
+            return 0.0;
+        }
+        let [strength, narrow, low, stray] = self.shape;
+        let off = Vec2::new(d.dot(right) * narrow, d.dot(right.cross(dir)) * low) / ahead;
+        let t = (ahead / d.length() / 0.7).clamp(0.0, 1.0);
+        strength * ((-2.3 * off.length_squared()).exp() + stray * t * t * (3.0 - 2.0 * t))
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +135,8 @@ mod tests {
             position_rel_m: Vec3::new(3.0, -2.0, 1.0),
             rotation,
             gear_down: 1.0,
+            reheat: 0.0,
+            agl_m: 2.0,
         }
     }
 

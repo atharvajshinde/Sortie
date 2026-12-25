@@ -21,6 +21,7 @@ use sortie_terrain::woods::Soil;
 use crate::airbase::{Footprint, build_airbase};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::color::Srgb8;
+use crate::near_lamps::BasePlace;
 use crate::range::{RangeProp, build_range};
 use crate::scene::Scene;
 use crate::sun_map::low_sun_fade;
@@ -29,6 +30,7 @@ const SCENERY_VERT: &str = include_str!("../../../data/shaders/scenery.vert");
 const SCENERY_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/scenery.frag"),
 );
@@ -439,6 +441,63 @@ fn building_shadows(
     mesh.bytes
 }
 
+/// See [`SceneryLayer::open_to_sun`]; `p` is relative to the airfield.
+fn open_to_sun(
+    footprints: &[Footprint],
+    silhouettes: &[[DVec2; 3]],
+    p: DVec2,
+    sun_dir: Vec3,
+) -> f32 {
+    /// Lower things shade the legs at most.
+    const TALL_M: f64 = 2.2;
+    /// Farther from its corners nothing throws a shadow that matters.
+    const FAR_M: f64 = 150.0;
+    if sun_dir.y <= 0.0 {
+        return 0.0;
+    }
+    let to_sun = DVec2::new(f64::from(sun_dir.x), f64::from(sun_dir.z)) / f64::from(sun_dir.y);
+    let tall = |f: &&Footprint| {
+        f.height_m > TALL_M && f.shade > 0.5 && f.corners[0].distance_squared(p) < FAR_M * FAR_M
+    };
+    let tall: Vec<&Footprint> = footprints.iter().filter(tall).collect();
+    let spots = [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5)];
+    let open = spots.iter().filter(|(x, z)| {
+        let q = p + DVec2::new(*x, *z);
+        let under_jet = q + to_sun * JET_SHADOW_HEIGHT_M;
+        !tall
+            .iter()
+            .any(|f| meets(&f.corners, q, q + to_sun * f.height_m))
+            && !silhouettes.iter().any(|t| meets(t, under_jet, under_jet))
+    });
+    open.count() as f32 / spots.len() as f32
+}
+
+/// Whether the way from `a` to `b` touches the convex shape `corners`, which
+/// may run either way round.
+fn meets(corners: &[DVec2], a: DVec2, b: DVec2) -> bool {
+    let n = corners.len();
+    let edge = |i: usize| (corners[i], corners[(i + 1) % n] - corners[i]);
+    let area: f64 = (0..n)
+        .map(|i| corners[i].perp_dot(corners[(i + 1) % n]))
+        .sum();
+    let (mut from, mut to) = (0.0_f64, 1.0_f64);
+    for i in 0..n {
+        let (at, along) = edge(i);
+        // How far each end is inside of this edge.
+        let inside = |p: DVec2| along.perp_dot(p - at) * area.signum();
+        let (s, e) = (inside(a), inside(b));
+        if s < 0.0 && e < 0.0 {
+            return false;
+        }
+        if s < 0.0 {
+            from = from.max(s / (s - e));
+        } else if e < 0.0 {
+            to = to.min(s / (s - e));
+        }
+    }
+    from <= to
+}
+
 /// Height of a parked jet's wing, which throws most of its shadow.
 const JET_SHADOW_HEIGHT_M: f64 = 1.9;
 
@@ -673,6 +732,26 @@ impl SceneryLayer {
         Ok(())
     }
 
+    /// Where the airbase with its lamps is, seen from `cam`.
+    pub(crate) fn base_place(&self, cam: DVec3) -> Option<BasePlace> {
+        (self.rwy_dir != [0.0; 2]).then(|| BasePlace {
+            middle_rel_m: (self.buildings.origin - cam).as_vec3(),
+            along: self.rwy_dir,
+        })
+    }
+
+    /// Share of the ground round `at` (world metres) that no building or
+    /// parked jet shades from the sun.
+    pub(crate) fn open_to_sun(&self, at: DVec3, sun_dir: Vec3) -> f32 {
+        let p = at - self.buildings.origin;
+        open_to_sun(
+            &self.footprints,
+            &self.silhouettes,
+            DVec2::new(p.x, p.z),
+            sun_dir,
+        )
+    }
+
     /// Draws clutter, building shadows, the taxi line, buildings, the ground
     /// crew and trees. Call after the
     /// terrain.
@@ -783,6 +862,34 @@ mod tests {
         // Sun from +X at 45 degrees: the shadow reaches 10 m towards -X.
         assert!((min_x + 10.0).abs() < 1e-3, "{min_x}");
         assert!(building_shadows(&[f], &[], Vec3::new(0.0, -1.0, 0.0)).is_empty());
+    }
+
+    #[test]
+    fn behind_a_building_the_ground_is_shaded() {
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let mut f = Footprint {
+            corners: square.map(|(x, z)| DVec2::new(x, z)),
+            height_m: 10.0,
+            ground_m: 0.0,
+            shade: 1.0,
+        };
+        let sun = Vec3::new(1.0, 1.0, 0.0).normalize();
+        for _ in 0..2 {
+            let open = |x: f64, z: f64| open_to_sun(&[f], &[], DVec2::new(x, z), sun);
+            // The shadow of 10 m reaches from the wall at 0 to -10.
+            assert_eq!(open(-5.0, 5.0), 0.0);
+            assert_eq!(open(-12.0, 5.0), 1.0);
+            assert_eq!(open(15.0, 5.0), 1.0);
+            assert_eq!(open(-5.0, 15.0), 1.0);
+            let edge = open(-10.0, 5.0);
+            assert!(edge > 0.0 && edge < 1.0, "{edge}");
+            // The corners may run either way round.
+            f.corners.reverse();
+        }
+        let wing = [(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)].map(|(x, z)| DVec2::new(x, z));
+        let up = Vec3::Y;
+        assert_eq!(open_to_sun(&[], &[wing], DVec2::new(1.2, 1.2), up), 0.0);
+        assert_eq!(open_to_sun(&[], &[wing], DVec2::new(5.0, 5.0), up), 1.0);
     }
 
     #[test]

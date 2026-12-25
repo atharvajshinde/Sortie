@@ -40,6 +40,7 @@ pub const TERRAIN_VERT: &str = include_str!("../../../data/shaders/terrain.vert"
 pub const TERRAIN_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
@@ -48,6 +49,7 @@ pub const TERRAIN_SEA_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
     include_str!("../../../data/shaders/sea.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/base_lights.frag"),
     include_str!("../../../data/shaders/terrain.frag"),
 );
@@ -61,10 +63,14 @@ pub const AIRCRAFT_VERT: &str = include_str!("../../../data/shaders/aircraft.ver
 pub const AIRCRAFT_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/aircraft.frag"),
 );
 /// Textured aircraft / 3D cockpit (Potato per-vertex lit path).
-pub const AIRCRAFT_POTATO_VERT: &str = include_str!("../../../data/shaders/aircraft_potato.vert");
+pub const AIRCRAFT_POTATO_VERT: &str = concat!(
+    include_str!("../../../data/shaders/near_lamps.frag"),
+    include_str!("../../../data/shaders/aircraft_potato.vert"),
+);
 /// Textured aircraft / 3D cockpit Potato fragment shader.
 pub const AIRCRAFT_POTATO_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
@@ -84,8 +90,17 @@ pub const PEOPLE_VERT: &str = include_str!("../../../data/shaders/people.vert");
 pub const PEOPLE_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/people.frag"),
 );
+/// Outlines of people seen from what throws their shadows.
+pub const PEOPLE_CAST_VERT: &str = include_str!("../../../data/shaders/people_cast.vert");
+/// Fills those outlines.
+pub const PEOPLE_CAST_FRAG: &str = include_str!("../../../data/shaders/ac_shadow.frag");
+/// The shadows on the ground.
+pub const PEOPLE_SHADOW_VERT: &str = include_str!("../../../data/shaders/people_shadow.vert");
+/// Their darkness, softer away from the feet.
+pub const PEOPLE_SHADOW_FRAG: &str = include_str!("../../../data/shaders/people_shadow.frag");
 /// Contact shadows of people.
 pub const PEOPLE_SHADE_VERT: &str = include_str!("../../../data/shaders/people_shade.vert");
 /// Soft edge of those shadows.
@@ -94,6 +109,7 @@ pub const PEOPLE_SHADE_FRAG: &str = include_str!("../../../data/shaders/people_s
 pub const COCKPIT_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/cockpit.frag"),
 );
 /// Cockpit depth pass from the sun.
@@ -118,5 +134,6 @@ pub const LOOSE_VERT: &str = include_str!("../../../data/shaders/loose.vert");
 pub const AIRCRAFT_GLASS_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),
     include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/near_lamps.frag"),
     include_str!("../../../data/shaders/aircraft_glass.frag"),
 );

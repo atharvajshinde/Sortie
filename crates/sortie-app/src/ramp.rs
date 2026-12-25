@@ -289,6 +289,8 @@ impl Ramp {
                 position_rel_m: (jet.render_pos_m() - eye_m).as_vec3(),
                 rotation: frames::sim_quat_to_render_gltf(jet.att),
                 gear_down: jet.gear.deploy as f32,
+                reheat: jet.engine.afterburner as f32,
+                agl_m: jet.agl_m as f32,
             }),
         }
     }

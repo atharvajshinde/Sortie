@@ -102,6 +102,9 @@ pub struct AirLight {
     pub under_murk: f32,
     /// Beam of the player's own landing or taxi light.
     pub lamp: crate::lamp::Beam,
+    /// Lamps near what is lit: burning reheats for the ground, else the
+    /// strongest at the object.
+    pub near: crate::near_lamps::NearLamps,
     /// The moon before the sun, for `atmosphere.frag`: its middle from the
     /// sun's in radii of the sun, up and right; how much darker the sky is;
     /// how far the corona is out. All zero without an eclipse.
@@ -130,6 +133,7 @@ impl Default for AirLight {
             murk_top_m: 0.0,
             under_murk: 0.0,
             lamp: crate::lamp::Beam::default(),
+            near: crate::near_lamps::NearLamps::default(),
             eclipse: [0.0; 4],
         }
     }
@@ -659,6 +663,7 @@ impl AirState {
             murk_top_m: 0.0,
             under_murk: 0.0,
             lamp: crate::lamp::Beam::default(),
+            near: crate::near_lamps::NearLamps::default(),
             eclipse: [0.0; 4],
         };
         let light = light.eclipsed(&night.eclipse);

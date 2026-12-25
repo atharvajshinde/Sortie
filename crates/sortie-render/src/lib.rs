@@ -41,6 +41,7 @@ pub mod livery;
 pub mod logo;
 pub mod mesh;
 pub mod motion;
+pub mod near_lamps;
 pub mod night;
 pub mod overlay;
 pub mod people;
