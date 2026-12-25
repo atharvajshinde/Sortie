@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Sortie, a free jet combat simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A free, open-source jet combat simulator. Six jets, 18 missions and online dogfights over the real Sierra Nevada. Download the Windows installer or build it on Linux.">
+<meta name="description" content="A free, open-source jet combat simulator. Six jets, 22 missions and online dogfights over the real Sierra Nevada and the coast of Norway. Download the Windows installer or build it on Linux.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Sortie, a free jet combat simulator">
 <meta property="og:image" content="https://atharvajshinde.github.io/Sortie/media/hero_light.jpg">
@@ -25,7 +25,7 @@
 <main id="top">
 <section class="intro">
   <h1>A free jet combat simulator</h1>
-  <p>Take off from a desert airbase, fly over 164 km of the real Sierra Nevada, and fight computer pilots or your friends. The code is open and the game costs nothing.</p>
+  <p>Take off from a desert airbase, fly over the real Sierra Nevada or the fjords of northern Norway, and fight computer pilots or your friends. The code is open and the game costs nothing.</p>
   <div class="get">
     <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.3.0/sortie-0.3.0-windows-x86_64-setup.exe">Download for Windows</a>
     <p>Version <span data-version>0.3.0</span>, <span data-size>364 MB</span>. On Linux, <a href="#linux">build it from source</a>.</p>
@@ -56,7 +56,7 @@
 </form>
 <div class="wrap under">
   <p>These are the game’s own models. An automatic test flew each jet in the simulator to get the figures; <a href="https://github.com/atharvajshinde/Sortie#proof">the README sets them beside the real aircraft</a>.</p>
-  <p>The F-22A and F-35A carry their weapons behind doors, but radars see them as well as any other jet: stealth is not simulated. The XF-15 never existed. It has no weapons and is there to be flown for fun.</p>
+  <p>The F-22A and F-35A carry their weapons behind doors. Radars find them late from ahead, sooner from the side, and at once with the doors open. How late is an estimate. The XF-15 never existed. It has no weapons and is there to be flown for fun.</p>
 </div>
 
 <figure class="full"><img id="flying" src="media/f16c.webp" srcset="media/f16c-1600.webp 1600w, media/f16c.webp 3840w" sizes="(max-width:700px) 180vw, 100vw" width="3840" height="1684" alt="F-16C in flight, drawn by the game"></figure>
@@ -82,7 +82,7 @@
 </section>
 
 <section class="wrap" id="missions">
-  <h2>18 missions</h2>
+  <h2>22 missions</h2>
   <div class="missions">
     <div>
       <h3>Training</h3>
@@ -95,6 +95,7 @@
       <div><dt>Missile defence</dt><dd>Two enemies come one after the other, each with one heat seeker and no gun. Survive both missiles with flares and hard turns.</dd></div>
       <div><dt>Dive bombing</dt><dd>Two groups of trucks stand in the open north of the base. Hit one of them with a Mk 82.</dd></div>
       <div><dt>Radar missiles</dt><dd>Two target drones, 15 and 24 km away. Destroy them with the AIM-120, far out of reach of anything else.</dd></div>
+      <div><dt>Radar missile defence</dt><dd>Two F-15Cs come one after the other, each with one AIM-120. Survive both missiles by flying across their path and dropping chaff.</dd></div>
       </dl>
     </div>
     <div>
@@ -110,13 +111,17 @@
       <div><dt>Sweep over the Vale</dt><dd>Fly three points across the Vale and clear the sky at each one. Viper 2 is with you.</dd></div>
       <div><dt>Depot at dawn</dt><dd>Cross the Vale low and hit the fuel depot in its middle. Two fighters are looking for you.</dd></div>
       <div><dt>The ace</dt><dd>One enemy, their best pilot, the same jet as yours. No wingman. The hardest flight here.</dd></div>
+      <div><dt>Below the ridges</dt><dd>Nordland. Fly up a fjord, under the radar, to a depot at its end.</dd></div>
+      <div><dt>From the sea</dt><dd>Nordland. Take off and stop the raiders that come in over open water.</dd></div>
+      <div><dt>The Lofoten wall</dt><dd>Nordland. You and Viper 2 meet two pairs among the peaks.</dd></div>
       </dl>
     </div>
   </div>
   <div class="modes">
-    <p><b>Campaign.</b> The ten fights in a row with five aircraft. A lost one is not replaced.</p>
+    <p><b>Campaign.</b> Ten fights over the Sierra and the Vale in a row, with five aircraft. A lost one is not replaced.</p>
     <p><b>Online.</b> Free for all, teams or a duel, with computer pilots to fill the sky. You host the game yourself, on your own network or by address.</p>
-    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or a made-up map, the Vale.</p>
+    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada, the Norwegian coast around Bodø, or a made-up map, the Vale.</p>
+    <p><b>Crashes and ejection.</b> A gentle landing without wheels can be survived, on land or water. If nothing else helps, hold Backspace to eject.</p>
   </div>
 </section>
 

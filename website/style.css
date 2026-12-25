@@ -86,7 +86,7 @@ nav a:hover{text-decoration:underline}
 .missions dl div{padding:12px 0 13px;border-bottom:1px solid var(--rule)}
 .missions dt{font-weight:700}
 .missions dd{max-width:62ch;color:var(--dim);font-size:.94em;line-height:1.5}
-.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px clamp(28px,4vw,64px);margin-top:40px}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px clamp(28px,4vw,64px);margin-top:40px}
 .modes p{margin:0}
 
 .compare{position:relative;--x:50%;margin-top:28px;border:1px solid var(--ink);overflow:hidden}
