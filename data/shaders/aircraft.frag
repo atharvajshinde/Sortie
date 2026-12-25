@@ -298,6 +298,12 @@ void main() {
     }
 
     vec3 c = direct_diff + ambient + spec + env + u_emissive_tint * base.rgb;
+    if (u_near.x > 0.5 || u_beam_shape.x > 0.0) {
+        // Seams and wells stay darker than the open skin.
+        float open = mix(0.45, 1.0, ao);
+        c += (1.0 - 0.7 * metallic) * base.rgb * open * (near_light(v_rel_pos, n) + lamp_light(v_rel_pos, n));
+        c += f0 * open * near_shine(v_rel_pos, n, to_eye, roughness);
+    }
     vec3 hazed = apply_aerial(c, view_dir, dist);
     vec3 out_srgb = encode_output(hazed).rgb;
     frag_color = vec4(out_srgb, base.a);

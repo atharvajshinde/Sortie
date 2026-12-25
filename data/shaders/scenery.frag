@@ -147,7 +147,7 @@ void main() {
         } else if (f == 21) {
             vec3 up = vec3(0.0, 1.0, 0.0);
             vec3 light = u_sun_color * 1.18 * max(u_sun_dir.y, 0.0) + u_sky_ambient * vec3(0.78, 0.86, 1.02)
-                + lamp_light(v_rel_pos, up) + base_light(lp, 0.0, up, u_rwy_dir);
+                + lamp_light(v_rel_pos, up) + near_light(v_rel_pos, up) + base_light(lp, 0.0, up, u_rwy_dir);
             // Worn in places.
             float worn = 0.75 + 0.25 * cell_hash(floor(lp * 9.0));
             frag_color = vec4(encode_output(apply_aerial(albedo * light, view_dir, dist)).rgb, v_color.a * worn);
@@ -243,7 +243,7 @@ void main() {
         // Daylight from the door and lamps under the roof, day and night.
         light = 0.45 * fill + vec3(0.30, 0.28, 0.24) * (0.80 + 0.40 * n.y);
     }
-    vec3 c = albedo * (light + lamp_light(v_rel_pos, n));
+    vec3 c = albedo * (light + lamp_light(v_rel_pos, n) + near_light(v_rel_pos, n));
     if (f == 10) {
         c += albedo * 0.85 * night_share();
     }

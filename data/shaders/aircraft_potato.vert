@@ -63,6 +63,7 @@ void main() {
     vec3 h = normalize(u_sun_dir + to_eye);
     float spec = 0.08 * pow(max(dot(n, h), 0.0), 20.0) * n_dot_l;
     v_light = u_sun_color * (n_dot_l + spec) + hemi * 1.18;
+    v_light += near_light(rel.xyz, n);
 
     // Closed-form exponential height haze matching atmosphere.frag.
     float H = u_haze_scale_height_m;

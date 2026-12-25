@@ -23,6 +23,7 @@ const CLUTTER_VERT: &str = include_str!("../../../../data/shaders/clutter.vert")
 const CLUTTER_FRAG: &str = concat!(
     include_str!("../../../../data/shaders/common.frag"),
     include_str!("../../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../../data/shaders/near_lamps.frag"),
     include_str!("../../../../data/shaders/clutter.frag"),
 );
 

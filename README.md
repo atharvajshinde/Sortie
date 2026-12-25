@@ -42,7 +42,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **23 missions**: nine training flights, 13 fights over three maps and a race with an eclipse, plus free flight | Spoken radio calls |
 | **Three maps**: the Sierra Nevada, Nordland with open sea, fjords and the end of the Lofoten islands, and the Vale, which is invented | Ships |
 | **Cold start and taxi**: battery to generator by hand or by one key, and a line to the runway | Both engines of a twin start together |
-| **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
+| **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | Lamps shine through things at night: jets cast no shadow under them |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
 | **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |
 | **Campaign**: ten fights over the Sierra and the Vale in a row with five aircraft to lose | |

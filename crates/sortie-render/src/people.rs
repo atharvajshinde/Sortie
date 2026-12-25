@@ -16,7 +16,7 @@
 use std::path::Path;
 
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
-use sortie_assets::{AircraftAssetTier, PeopleModel, Person, PersonMesh};
+use sortie_assets::{AircraftAssetTier, PeopleModel, Person, PersonMesh, SkinnedVertex};
 use sortie_gl::{
     AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CompressedTextureDesc, CullMode,
     DepthMode, Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc,
@@ -25,11 +25,15 @@ use sortie_gl::{
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::livery::block_format;
+use crate::near_lamps::NearLamps;
 use crate::scene::Scene;
 use crate::shaders;
 use crate::texcomp::compress_srgba_mips;
 
 pub mod motion;
+mod shadows;
+
+pub(crate) use shadows::ShadowLight;
 
 /// Who somebody is and what they wear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -612,22 +616,40 @@ impl Skeleton {
     }
 }
 
-/// Bytes of a streamed vertex: position, packed normal, texture place.
+/// Bytes of a streamed vertex: position, packed normal and Potato's lamplight,
+/// texture place.
 const STRIDE: usize = 20;
 
+/// How `bones` move `v`.
+fn moved(v: &SkinnedVertex, bones: &[Rigid; Joint::COUNT]) -> Rigid {
+    let a = bones[usize::from(v.joints[0]) % Joint::COUNT];
+    if v.weight > 0.999 {
+        a
+    } else {
+        a.blend(bones[usize::from(v.joints[1]) % Joint::COUNT], v.weight)
+    }
+}
+
 /// Adds the vertices of `mesh` in the pose of `bones` to `out`, moved into
-/// camera-relative space by `place`.
-fn skin(mesh: &PersonMesh, bones: &[Rigid; Joint::COUNT], place: Rigid, out: &mut Vec<u8>) {
+/// camera-relative space by `place`. `lamps` light them here on Potato.
+fn skin(
+    mesh: &PersonMesh,
+    bones: &[Rigid; Joint::COUNT],
+    place: Rigid,
+    lamps: &NearLamps,
+    out: &mut Vec<u8>,
+) {
     out.reserve(mesh.vertices.len() * STRIDE);
     for v in &mesh.vertices {
-        let a = bones[usize::from(v.joints[0]) % Joint::COUNT];
-        let m = if v.weight > 0.999 {
-            a
-        } else {
-            a.blend(bones[usize::from(v.joints[1]) % Joint::COUNT], v.weight)
-        };
+        let m = moved(v, bones);
         let p = place.moved(m.moved(v.position));
-        let n = place.turned(m.turned(v.normal)) * 127.0;
+        let n = place.turned(m.turned(v.normal));
+        let lit = if lamps.dark() {
+            0.0
+        } else {
+            lamps.light(p, n).max_element().min(1.0)
+        };
+        let n = n * 127.0;
         let uv = v.uv.map(|c| (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16);
         let mut b = [0_u8; STRIDE];
         b[0..4].copy_from_slice(&p.x.to_le_bytes());
@@ -636,6 +658,7 @@ fn skin(mesh: &PersonMesh, bones: &[Rigid; Joint::COUNT], place: Rigid, out: &mu
         b[12] = (n.x as i8).to_le_bytes()[0];
         b[13] = (n.y as i8).to_le_bytes()[0];
         b[14] = (n.z as i8).to_le_bytes()[0];
+        b[15] = (lit * 127.0) as u8;
         b[16..18].copy_from_slice(&uv[0].to_le_bytes());
         b[18..20].copy_from_slice(&uv[1].to_le_bytes());
         out.extend_from_slice(&b);
@@ -737,9 +760,13 @@ impl Stream {
     }
 
     fn draw(&mut self, gl: &Gl, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
-        self.vbo.upload(vertices)?;
-        self.ibo.upload(indices)?;
+        self.upload(vertices, indices)?;
         gl.draw_indexed_triangles(&self.vao, 0, indices.len() / 4)
+    }
+
+    fn upload(&mut self, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
+        self.vbo.upload(vertices)?;
+        self.ibo.upload(indices)
     }
 }
 
@@ -757,6 +784,7 @@ pub(crate) struct PeoplePass {
     shade_u_fade_end_m: Uniform,
     bodies: Stream,
     blobs: Stream,
+    shadows: Option<shadows::PeopleShadows>,
     vertices: Vec<u8>,
     indices: Vec<u8>,
 }
@@ -845,7 +873,7 @@ impl PeoplePass {
                 STRIDE,
                 &[
                     attr(0, 3, AttribKind::F32, 0),
-                    attr(1, 3, AttribKind::I8Norm, 12),
+                    attr(1, 4, AttribKind::I8Norm, 12),
                     attr(2, 2, AttribKind::U16, 16),
                 ],
             )?,
@@ -857,6 +885,7 @@ impl PeoplePass {
                     attr(1, 3, AttribKind::F32, 12),
                 ],
             )?,
+            shadows: shadows::PeopleShadows::new(gl, tier)?,
             vertices: Vec::new(),
             indices: Vec::new(),
         })
@@ -867,14 +896,23 @@ impl PeoplePass {
     }
 
     /// Draws everybody in `scene` that can be seen, all at `forced_level` if
-    /// one is given.
+    /// one is given, and their shadows into the picture of `size` pixels.
     pub(crate) fn draw(
         &mut self,
         gl: &Gl,
         scene: &Scene,
         view_proj: Mat4,
+        size: (u32, u32),
         forced_level: Option<usize>,
+        light: &ShadowLight<'_>,
     ) -> Result<(), GlError> {
+        if let Some(shadows) = &mut self.shadows {
+            let people = &self.people;
+            shadows.draw(gl, scene, view_proj, size, light, |who| {
+                let (skeleton, meshes) = people.get(who.look as usize)?;
+                Some((&meshes[2], skeleton.solve(&who.pose).1))
+            })?;
+        }
         let end_m = fade_end_m(self.tier);
         let mut seen: Vec<(f32, &PersonInstance)> = scene
             .people
@@ -893,6 +931,9 @@ impl PeoplePass {
         self.indices.clear();
         let mut blobs = Blobs::default();
         let mut first = 0_u32;
+        let potato = self.tier == QualityTier::Potato;
+        // Everybody's part of the indices, and the lamps near them.
+        let mut lit: Vec<(usize, NearLamps)> = Vec::new();
         for ((_, who), level) in seen.iter().zip(levels) {
             let Some((skeleton, meshes)) = self.people.get(who.look as usize) else {
                 continue;
@@ -900,7 +941,10 @@ impl PeoplePass {
             let mesh = &meshes[forced_level.unwrap_or(level).min(2)];
             let (at, bones) = skeleton.solve(&who.pose);
             let place = Rigid::new(who.facing(), who.position_rel_m);
-            skin(mesh, &bones, place, &mut self.vertices);
+            let near = (light.lamps).near(who.position_rel_m + Vec3::Y * 1.1, &[]);
+            let baked = if potato { near } else { NearLamps::default() };
+            skin(mesh, &bones, place, &baked, &mut self.vertices);
+            lit.push((mesh.indices.len(), near));
             for i in &mesh.indices {
                 let i = first + u32::from(*i);
                 self.indices.extend_from_slice(&i.to_le_bytes());
@@ -926,7 +970,19 @@ impl PeoplePass {
             detail.bind(1)?;
             p.program.set_i32(&p.u_detail_tex, 1);
         }
-        self.bodies.draw(gl, &self.vertices, &self.indices)?;
+        if potato || lit.iter().all(|(_, near)| near.dark()) {
+            p.atmo
+                .light_object(&p.program, &scene.palette, &NearLamps::default(), true);
+            self.bodies.draw(gl, &self.vertices, &self.indices)?;
+        } else {
+            self.bodies.upload(&self.vertices, &self.indices)?;
+            let mut from = 0;
+            for (count, near) in &lit {
+                p.atmo.light_object(&p.program, &scene.palette, near, true);
+                gl.draw_indexed_triangles(&self.bodies.vao, from, *count)?;
+                from += count;
+            }
+        }
 
         gl.set_depth(DepthMode::TestOnly);
         gl.set_blend(BlendMode::Alpha);
@@ -944,7 +1000,11 @@ impl PeoplePass {
 
 /// True if a person round `middle` may be on the screen.
 fn in_view(view_proj: Mat4, middle: Vec3) -> bool {
-    const RADIUS_M: f32 = 1.35;
+    in_view_within(view_proj, middle, 1.35)
+}
+
+/// The same for anything within `radius_m` of `middle`.
+fn in_view_within(view_proj: Mat4, middle: Vec3, radius_m: f32) -> bool {
     let row = |i: usize| view_proj.row(i);
     [
         row(3) + row(0),
@@ -954,7 +1014,7 @@ fn in_view(view_proj: Mat4, middle: Vec3) -> bool {
         row(3) + row(2),
     ]
     .iter()
-    .all(|plane| plane.dot(middle.extend(1.0)) > -RADIUS_M * plane.truncate().length())
+    .all(|plane| plane.dot(middle.extend(1.0)) > -radius_m * plane.truncate().length())
 }
 
 /// Soft dark patches where somebody touches the ground.
