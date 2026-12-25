@@ -84,7 +84,7 @@ vec2 relief_slope(vec2 xz, vec2 grad, float rock, float dist, float fine) {
         float turn = atan(grad.y, grad.x) * (GULLY_WAYS / 3.14159265);
         turn = mod(turn, GULLY_WAYS);
         float way = floor(turn);
-#ifdef PLAIN_GROUND
+#ifdef LIGHT_GROUND
         way = mod(floor(turn + 0.5), GULLY_WAYS);
         s = gully_slope(xz, way, fine);
 #else
@@ -135,6 +135,12 @@ vec4 material(int m, vec2 at, float bend, float fine, float dist, bool second) {
         near = step(0.5, near);
         wide *= 1.0 - near;
     }
+#ifdef LIGHT_GROUND
+    else {
+        // One of them fades into the other.
+        wide *= 1.0 - near;
+    }
+#endif
     float lod = fine + log2(MATERIAL_TEXELS * k);
     vec4 r = vec4(1.0, 0.5, 0.0, 0.0);
     if (wide > 0.0) {

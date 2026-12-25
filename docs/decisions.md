@@ -1704,7 +1704,8 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-855: Roads and streams are a map of distances** (`ways.png`, `scripts/fetch_ways.py`), so their edges and lane lines stay sharp at any
   distance. Nothing grows on them.
 - **D-856: The terrain shader is split so that the Iris Xe runs it 16 pixels wide.** The driver falls back to 8, at about half the speed, when
-  too many values are alive at once. Airfield paint (`AIRFIELD`) and pack tiles (`HD_TILE`) are program variants of their own, and
+  too many values are alive at once. Airfield paint (`AIRFIELD`), pack tiles (`HD_TILE`), land away from the sea (`DRY`) and open water
+  (`OPEN_SEA`) are program variants of their own, and
   `terrain.frag` finishes each step before the next one reads its textures. Keep it so: a value kept across the material reads can undo it.
 - **D-857: A free pack is one file, `.sortiepack`**: a header with version, length and checksum, a description with its credits, an index,
   then tiles with a checksum each. Tiles are read and decoded on worker threads into a fixed amount of memory (96 MB on Medium, 224 MB on

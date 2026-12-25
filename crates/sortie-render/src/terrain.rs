@@ -26,7 +26,7 @@ use crate::hd_tiles::{self, HdTiles, Tile};
 use crate::materials::{GroundTextures, MATERIAL_UNIT, NOISE_UNIT, RELIEF_UNIT, WAYS_UNIT};
 use crate::near_ground::{self, NearDraw, NearGround};
 use crate::scene::Scene;
-use crate::sea::{DryGround, GroundLook, Sea, WAVES_UNIT};
+use crate::sea::{GroundLook, Reach, Sea, ShoreMap, WAVES_UNIT};
 use crate::shaders;
 
 /// Attribute location of the shared grid coordinates + skirt flag.
@@ -151,7 +151,7 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
 /// Outer map textures and world mapping for a nested terrain.
 #[derive(Debug)]
 struct OuterTextures {
-    dry: Option<DryGround>,
+    shore: Option<ShoreMap>,
     macro_tex: Texture2d,
     surface_tex: Texture2d,
     origin_m: DVec2,
@@ -170,8 +170,8 @@ pub struct TerrainGpu {
     heights_vbo: Buffer,
     macro_tex: Texture2d,
     surface_tex: Texture2d,
-    /// Ground away from the shore, on maps with a sea.
-    dry: Option<DryGround>,
+    /// Where land and water meet, on maps with a sea.
+    shore: Option<ShoreMap>,
     outer_tex: Option<OuterTextures>,
     ground: GroundTextures,
     near: NearGround,
@@ -287,7 +287,7 @@ impl TerrainGpu {
             );
             upload_macro(gl, &r, anisotropy)?
         };
-        let mut dry = None;
+        let mut shore = None;
         let surface_tex = {
             let mut r = downsample_to_limit(
                 bake::load_or_bake_surface(terrain).map_err(|e| GlError::Create {
@@ -300,7 +300,7 @@ impl TerrainGpu {
             if has_sea {
                 let extent_m = terrain.heightfield.extent_m();
                 crate::sea::note_shore(&mut r, &terrain.land_use, extent_m);
-                dry = Some(DryGround::new(&r, terrain.heightfield.origin_m(), extent_m));
+                shore = Some(ShoreMap::new(&r, terrain.heightfield.origin_m(), extent_m));
             }
             gl.create_texture_2d(&TextureDesc {
                 width: r.width,
@@ -326,7 +326,7 @@ impl TerrainGpu {
                 let r = downsample_to_limit(r, max_macro, true);
                 upload_macro(gl, &r, anisotropy)?
             };
-            let mut dry = None;
+            let mut shore = None;
             let outer_surface_tex = {
                 let r = bake::load_or_bake_outer_surface(terrain)
                     .map_err(|e| GlError::Create {
@@ -341,7 +341,7 @@ impl TerrainGpu {
                 if has_sea {
                     let extent_m = outer.heightfield.extent_m();
                     crate::sea::note_shore(&mut r, &outer.land_use, extent_m);
-                    dry = Some(DryGround::new(&r, outer.heightfield.origin_m(), extent_m));
+                    shore = Some(ShoreMap::new(&r, outer.heightfield.origin_m(), extent_m));
                 }
                 gl.create_texture_2d(&TextureDesc {
                     width: r.width,
@@ -354,7 +354,7 @@ impl TerrainGpu {
                 })?
             };
             Some(OuterTextures {
-                dry,
+                shore,
                 macro_tex: outer_macro_tex,
                 surface_tex: outer_surface_tex,
                 origin_m: outer.heightfield.origin_m(),
@@ -402,7 +402,7 @@ impl TerrainGpu {
             heights_vbo,
             macro_tex,
             surface_tex,
-            dry,
+            shore,
             outer_tex,
             ground,
             near,
@@ -442,13 +442,15 @@ impl TerrainGpu {
         self.near.patient = patient;
     }
 
-    /// Whether a square of ground can do without the code for the sea.
-    fn is_dry(&self, corner_m: DVec2, side_m: f64) -> bool {
-        let outer = self.outer_tex.as_ref().and_then(|o| o.dry.as_ref());
-        [self.dry.as_ref(), outer]
+    /// Whether a square of ground is by the sea, in it or away from it.
+    fn reach(&self, corner_m: DVec2, side_m: f64) -> Reach {
+        let outer = self.outer_tex.as_ref().and_then(|o| o.shore.as_ref());
+        [self.shore.as_ref(), outer]
             .into_iter()
             .flatten()
-            .any(|d| d.is_dry(corner_m, side_m))
+            .map(|s| s.around(corner_m, side_m))
+            .find(|r| *r != Reach::Shore)
+            .unwrap_or(Reach::Shore)
     }
 
     /// Whether a square of ground needs the program that draws the airfield.
@@ -537,8 +539,9 @@ pub struct TerrainPass {
     single: ProgramSet,
     /// For the ground of the airfield, with its pavement and lamps.
     field: ProgramSet,
-    /// Ground away from any shore, on maps with a sea.
+    /// Ground away from any shore and open water, on maps with a sea.
     dry: Option<ProgramSet>,
+    water: Option<ProgramSet>,
     /// All of them again for ground under a tile of a free pack: open ground,
     /// airfield, dry ground.
     tiled: Option<(ProgramSet, ProgramSet, Option<ProgramSet>)>,
@@ -655,7 +658,7 @@ impl TerrainPass {
     /// With `tiles` also those that draw a free pack.
     pub fn new(gl: &Gl, look: GroundLook, tiles: bool) -> Result<Self, GlError> {
         let sea = look.has_sea();
-        let dry = |labels, defines: &str| {
+        let by_the_sea = |labels, defines: &str| {
             sea.then(|| ProgramSet::new(gl, look, labels, defines))
                 .transpose()
         };
@@ -683,7 +686,7 @@ impl TerrainPass {
                     ],
                     "#define HD_TILE 1\n#define AIRFIELD 1\n",
                 )?,
-                dry(
+                by_the_sea(
                     [
                         "terrain-dry-tile",
                         "terrain-cloud-shadows-dry-tile",
@@ -699,7 +702,7 @@ impl TerrainPass {
         Ok(Self {
             look,
             tiled,
-            dry: dry(
+            dry: by_the_sea(
                 [
                     "terrain-dry",
                     "terrain-cloud-shadows-dry",
@@ -707,6 +710,15 @@ impl TerrainPass {
                     "terrain-rich-aircraft-dry",
                 ],
                 "#undef SEA\n#define DRY 1\n",
+            )?,
+            water: by_the_sea(
+                [
+                    "terrain-water",
+                    "terrain-cloud-shadows-water",
+                    "terrain-rich-water",
+                    "terrain-rich-aircraft-water",
+                ],
+                "#define OPEN_SEA 1\n",
             )?,
             single: ProgramSet::new(
                 gl,
@@ -960,11 +972,15 @@ impl TerrainPass {
             let tile = hd.and_then(|hd| hd.over(key));
             let ground = if terrain.on_airfield(corner, side_m, camera_pos_m) {
                 Ground::Field
-            } else if self.dry.is_some() && terrain.is_dry(corner, side_m) {
-                Ground::Dry
             } else {
-                Ground::Open
+                match terrain.reach(corner, side_m) {
+                    Reach::Land if self.dry.is_some() => Ground::Dry,
+                    Reach::Water if self.water.is_some() => Ground::Water,
+                    _ => Ground::Open,
+                }
             };
+            // Nothing in a pack changes the sea.
+            let tile = tile.filter(|_| ground != Ground::Water);
             (ground, tile)
         };
         let near_ones: Vec<(&NearDraw, bool, Ground, Option<Tile<'_>>)> = terrain
@@ -1000,6 +1016,7 @@ impl TerrainPass {
             (Some(&self.field), Ground::Field, false),
             (Some(&self.single), Ground::Open, false),
             (self.dry.as_ref(), Ground::Dry, false),
+            (self.water.as_ref(), Ground::Water, false),
         ];
         for (set, ground, tiled) in sets {
             let Some(set) = set else { continue };
@@ -1213,6 +1230,8 @@ enum Ground {
     Open,
     /// Neither those nor the sea.
     Dry,
+    /// Only the sea.
+    Water,
 }
 
 /// The tile over a node of the quadtree, which has the same squares.

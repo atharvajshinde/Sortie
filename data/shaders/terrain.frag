@@ -649,7 +649,10 @@ void main() {
         off_m += 7.0 * (soft_noise(v_world_xz * (1.0 / 17.0)) - 0.5) + 3.0 * (soft_noise(v_world_xz * (1.0 / 4.7)) - 0.5);
     }
     float edge_m = max(reach_m, 0.7);
-    if (off_m > 3.0 * edge_m + 20.0) {
+#ifndef OPEN_SEA
+    if (off_m > 3.0 * edge_m + 20.0)
+#endif
+    {
         // Out at sea nothing below is needed. Next to the pixels that go on
         // from here all is water too, so their derivatives do not matter.
         vec3 open_sea = sea_light(v_world_xz, view_dir, dist, px, off_m, sun_on_water(cloud_dx, cloud_dy));
@@ -657,6 +660,7 @@ void main() {
         return;
     }
 #endif
+#ifndef OPEN_SEA
     // What is needed only for a moment comes first, before the many values of
     // the ground: graphics chips shade twice as many pixels at once while all
     // that is alive fits their registers.
@@ -965,4 +969,5 @@ void main() {
     }
 #endif
     frag_color = encode_output(apply_aerial(c, view_dir, dist));
+#endif
 }
