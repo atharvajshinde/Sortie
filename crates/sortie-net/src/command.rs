@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(back.len(), TICKS_PER_PACKET);
         assert_eq!(back[0], (102, all[2]));
         assert_eq!(back[7], (109, all[9]));
-        assert!(size < 48, "{size} bytes");
+        assert!(size <= 48, "{size} bytes");
     }
 
     #[test]

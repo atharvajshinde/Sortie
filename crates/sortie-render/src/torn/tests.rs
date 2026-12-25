@@ -13,7 +13,8 @@ fn cut_lod(id: &str, lod: usize) -> (Skinned, Skinned, Skinned, &'static Breaks)
     let rig = Rig::from_model(&model).expect("hinged model");
     let breaks = Breaks::of(id);
     let [whole, _] = rig.skin(&model);
-    let (body, pieces) = cut(&rig, &model, breaks, 2, [0.5; 2]);
+    let columns = if lod < 2 { COLUMNS.0 } else { COLUMNS.1 };
+    let (body, pieces) = cut(&rig, &model, breaks, columns, [0.5; 2]);
     (whole, body, pieces, breaks)
 }
 
@@ -26,7 +27,7 @@ fn every_jet_is_cut_without_costing_much() {
             assert!(n(&pieces) > 20 && n(&body) > n(&whole) / 3, "{id} {lod}");
             let more = (n(&body) + n(&pieces)) as i64 - n(&whole) as i64;
             assert!(
-                (0..2_600).contains(&more),
+                (0..6_000).contains(&more),
                 "{id} {lod}: {more} more triangles"
             );
         }

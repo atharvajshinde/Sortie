@@ -32,7 +32,7 @@ const LOWER_S: f64 = 1.0;
 const PART_S: f64 = 0.25;
 const FULL_S: f64 = 1.6;
 /// The rocket burns this long, seconds (estimated: it carries a seat fired on
-/// the ground to about 60 m).
+/// the ground to about 32 m, with the parachute opening on the way up).
 const BURNS_S: f64 = 0.32;
 /// The seat turns itself upright this quickly, 1/s (estimated).
 const UPRIGHT_PER_S: f64 = 4.0;

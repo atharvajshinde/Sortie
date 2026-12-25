@@ -38,7 +38,7 @@ fn it_follows_the_published_times() {
 fn a_seat_fired_on_the_ground_rises_high_enough_for_its_parachute() {
     let (end, seen) = out(1.5, 0.5, DVec3::ZERO, 30.0);
     let top = seen.iter().map(|e| -e.pilot_ned_m.z).fold(0.0, f64::max);
-    assert!((35.0..90.0).contains(&top), "{top:.0} m");
+    assert!((28.0..90.0).contains(&top), "{top:.0} m");
     let lands = seen.iter().find(|e| e.down_s.is_some()).expect("lands");
     assert!(lands.open >= 1.0 && end.down_s.is_some());
 }

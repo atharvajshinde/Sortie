@@ -50,7 +50,7 @@ MissionDesc(
             heading_deg: 90.0,
             speed_mps: 235.0,
             flares: 10,
-            aim9_count: 1,
+            aim9_count: 0,
             group: 1,
             patrol_m: Some((500.0, 1700.0, -5500.0)),
             skill: Rookie,
@@ -67,6 +67,7 @@ MissionDesc(
             flares: 10,
             aim9_count: 1,
             group: 2,
+            skill: Rookie,
             patrol_m: Some((6500.0, 1800.0, -12500.0)),
         ),
         EnemySpawn(

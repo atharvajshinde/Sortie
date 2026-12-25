@@ -725,7 +725,8 @@ mod tests {
         let host = Hosted::start(data.clone(), options).expect("thread");
         let mut lobby = Lobby::default();
         let to = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        lobby.join(&data, to, "nordland", "Ann");
+        // As a host does, who waits while the server loads its map.
+        lobby.connect(&data, to, "nordland", "Ann", Some(host));
         assert!(lobby.active(), "{}", lobby.view().message);
 
         let terrain = Terrain::load(&data.join("terrain/nordland")).expect("map");
@@ -769,7 +770,6 @@ mod tests {
             let p = a.state.render_pos_m();
             assert!(p.y > ground(p.x, p.z), "{} is under the ground", a.id);
         }
-        drop(host);
     }
 
     #[test]
