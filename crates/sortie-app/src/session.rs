@@ -3094,6 +3094,47 @@ mod tests {
         assert_eq!(s.stores.used(StoreKind::Mk82), 2);
         assert_eq!(format!("{:?}", end(&again)), format!("{:?}", end(&s)));
     }
+
+    /// A film starts with ships that are whole and ends with the same harm.
+    #[test]
+    fn a_film_burns_the_same_ship() {
+        let fly = |plan: Option<ShipPlan>| {
+            let (terrain, mut s) = mission_session("13_coast_depot");
+            s.set_traffic(plan.into_iter().collect());
+            let ground = |x: f64, z: f64| terrain.height_at(x, z);
+            let mut mark = None;
+            for k in 0..1500 {
+                s.inputs.throttle = 0.7;
+                if k == 60 {
+                    s.pending_drop_bomb = true;
+                    mark = s.bomb_impact(&s.world.player().state, &ground);
+                }
+                s.step_sim(&terrain, 1.0 / 60.0, None);
+            }
+            (terrain, s, frames::ned_to_render_pos(mark.expect("a mark")))
+        };
+        let (.., at) = fly(None);
+        let plan = ShipPlan {
+            kind: ShipKind::Warship,
+            route: vec![(at.x - 500.0, at.z), (at.x + 500.0, at.z)],
+            closed: false,
+            speed_mps: 0.2,
+            start_m: 500.0,
+        };
+        let (terrain, mut s, _) = fly(Some(plan.clone()));
+        let harm = s.world.ships[0].harm;
+        assert!(harm.fire_m.is_some(), "missed: {harm:?}");
+
+        let film = s.take_film().expect("film");
+        let (_, mut again) = mission_session("13_coast_depot");
+        again.set_traffic(vec![plan]);
+        again.show_film(film);
+        while !again.projector.as_ref().is_none_or(Projector::is_over) {
+            again.step_sim(&terrain, 1.0 / 40.0, None);
+        }
+        assert_eq!(again.world.ships[0].harm, harm);
+    }
+
     /// A crash demo of free flight, until the dark is over or time is up.
     /// Returns the seconds in the cockpit, in the dark and with sound in it.
     fn end_of(demo: CrashDemo, on: bool) -> (FlightSession, [f64; 3]) {
