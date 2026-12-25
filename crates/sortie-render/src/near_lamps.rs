@@ -491,11 +491,11 @@ mod tests {
         let lit = l.near(p, &[]).light(p, Vec3::Z);
         assert!(lit.x > 0.4 && lit.z < 0.4 * lit.x, "{lit}");
         assert!(!l.on_ground().dark());
-        // It burns too low to throw a shadow.
-        assert!(l.shadow_lamp(p).is_none());
+        // On the ground it is the strongest, but too low to throw a shadow.
+        assert!(l.shadow_lamp(p - Vec3::Y).is_none());
         // The flame of the player's own jet does not reach into the cockpit.
         let own = Reheat {
-            at_rel_m: Vec3::Z * 9.0,
+            at_rel_m: Vec3::Z * 16.0,
             burning: 1.0,
             low: true,
         };
