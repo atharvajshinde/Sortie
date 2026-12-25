@@ -158,6 +158,13 @@ impl Tolerance {
         max_outlier_fraction: 0.005,
         max_mean_channel: 1.0,
     };
+
+    /// The same for a frame full of open sea. Its glitter follows slopes as
+    /// small as a pixel, and versions of Mesa filter those a little apart.
+    pub const CROSS_DRIVER_SEA: Self = Self {
+        max_outlier_fraction: 0.02,
+        ..Self::CROSS_DRIVER
+    };
 }
 
 impl ImageDiff {
