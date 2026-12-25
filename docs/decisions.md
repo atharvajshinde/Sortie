@@ -1644,3 +1644,31 @@ The whole of it is in `docs/radar-plan.md`.
   the way that the first one still has. They are F/A-18Cs, since the game has no bombers, and no ships are faked.
 - **D-785: "Dusk" in Nordland is the midnight sun**, and "Dark night" is a twilight. The skies keep their dates in June and August, and
   the sun is worked out for 67.4 degrees north, where it does not set in June. That is right, so no sky was changed.
+
+### Take-off and landing online
+
+- **D-820: The host chooses where players begin**: in the air (the default, as before) or on the runway. A map without an airfield has only
+  the air; the menu says so and `sortie-server --start runway` refuses to run. AI pilots always begin in the air.
+- **D-821: Players line up in one half of the runway**, right of the centre line, 50 m apart, the foremost first. With one airfield blue has one
+  end and red the other, so two who take off towards each other pass 22 m apart. With two airfields each side has its own; no map
+  has two yet. Without sides the end with fewer jets is taken. A place counts as taken if somebody will be there within 8 s. Who finds
+  none for 10 s begins in the air.
+- **D-822: A jet on the runway is safe until it rolls 6 m, reaches 5 m/s, shoots, or 20 s have passed.** Shots and blasts do nothing to it, missiles do
+  not see it, AI pilots leave it alone, and jets pass through it. It lasts up to 40 s while another jet is within 25 m, so that two
+  that overlap do not blow up.
+- **D-823: Stopping on the airfield gives everything back after 12 s**: fuel to the level of the start, all weapons, flares and repairs. The server decides.
+  A hit or a movement begins the time again. A jet with a broken leg cannot be repaired. 12 s is a choice for play, not a real time.
+  It works in both kinds of start.
+- **D-824: The owner's record carries the state of the tyres while there is weight on the wheels.** Their bend and the pressed struts decide where a
+  braked jet comes to rest. Without them, prediction would creep away from the server and be pulled back. In the air it costs nothing.
+- **D-825: Each command names the aircraft that it is for**, in 5 bits. A jet that began on the runway holds its brakes until the first command for
+  itself arrives; otherwise it would start with the throttle that its pilot held in the last one. Server and client use the same rule.
+- **D-826: Other jets' struts are not sent.** They follow from the ground under the wheels. The angle of the nosewheel is sent, with 6 bits.
+- **D-827: The protocol version is 12.** The packets for the list of games and for a refusal keep their layout, so that older programs still read
+  "The server runs a different version of Sortie."
+- **D-828: When a client sets its clock, its jet goes along**, and the server says so when commands come too early. Before, a jump of the clock put the own jet
+  back by its way in one round trip (38 m at the 99th percentile while rolling, at 300 ms and 5 % loss; now 6 mm). And a client more than one
+  second ahead was told that it was late, so it ran away for good.
+- **The parking brake works online** (part of D-828). The battery, generator, starter and fuel switches still answer "Not available online".
+- **D-829: `sortie-tools online-trip` flies the proof.** Two computer pilots play over real UDP sockets on 127.0.0.1, through a made-up bad link with
+  delay, jitter and loss. Both take off, one lands and is rearmed, and it prints how far jets are from the server's.

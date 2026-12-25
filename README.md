@@ -36,7 +36,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, stall protection, moving gear, flaps and airbrakes. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | Moving exhaust nozzles on the F-15C and F/A-18C |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
+| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
 | **22 missions**: nine training flights and 13 fights over three maps, plus free flight | Spoken radio calls |
@@ -407,13 +407,17 @@ Choose **Online** in the main menu.
 - **Host a game** sets the map, time of day, rules and number of computer pilots. You fly in it yourself.
 - Games on your own network appear in the list. For any other, choose to join by address.
 - Over the internet the host's router must let UDP port 47600 through to the host's computer.
-- Pick your jet and what it carries on the same page. Everybody starts in the air.
+- Pick your jet and what it carries on the same page.
+- **Players begin** in the air, or on the runway with the engine running. Each side has its own end of the runway.
+  Computer pilots always begin in the air.
+- On the runway nobody can harm you until you roll or shoot, or 20 seconds have passed.
+- Land, stop on the airfield and hold the brakes. After 12 seconds the jet has fuel, weapons and repairs again.
 - Everybody needs the same version of Sortie.
 
 A computer without a screen can host too. `sortie-server --help` lists the rules it takes:
 
 ```sh
-cargo run --release -p sortie-net --bin sortie-server
+cargo run --release -p sortie-net --bin sortie-server -- --start runway
 ```
 
 ## Controls
@@ -436,7 +440,7 @@ cargo run --release -p sortie-net --bin sortie-server
 
 **Every switch in the cockpit can be clicked.** Left click moves it on, right click back, and the wheel turns knobs. Click a
 red cover first to open it. A label names the switch and says so if it does nothing. The buttons under each screen
-choose its page. Online the switches for starting the jet stay as they are.
+choose its page. Online the switches for starting the jet stay as they are; the parking brake works.
 
 You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
