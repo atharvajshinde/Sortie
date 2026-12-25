@@ -357,12 +357,38 @@ pub fn detail() -> RgbaRaster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate::{ValeParams, generate_vale};
+    use crate::{Cover, Heightfield, LandUseMap};
 
     fn terrain() -> Terrain {
-        let g = generate_vale(&ValeParams::test_map()).expect("generates");
-        Terrain::from_parts(g.desc, std::path::PathBuf::new(), g.heightfield, g.land_use)
-            .expect("valid")
+        const SIZE: u32 = 257;
+        const SPACING_M: f64 = 80.0;
+        let map =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/nordland");
+        let mut desc = Terrain::load(&map).expect("a map for its palette").desc;
+        desc.outer = None;
+        desc.edge_blend_m = 2_600.0;
+        // Rolling hills with a lake in the middle.
+        let half_m = f64::from(SIZE - 1) * SPACING_M * 0.5;
+        let heights: Vec<f32> = (0..SIZE * SIZE)
+            .map(|k| {
+                let at = |i: u32| f64::from(i) * SPACING_M - half_m;
+                let (x, z) = (at(k % SIZE), at(k / SIZE));
+                (300.0 + 230.0 * (x / 250.0).sin() * (z / 200.0).cos()) as f32
+            })
+            .collect();
+        let ground =
+            Heightfield::from_heights(SIZE, SPACING_M, DVec2::splat(-half_m), 0.0, 600.0, &heights)
+                .expect("heights");
+        let n = 2 * (SIZE - 1);
+        let covers = (0..n * n)
+            .map(|k| {
+                let off = |i: u32| i.abs_diff(n / 2);
+                let wet = off(k % n).max(off(k / n)) < 20;
+                Cover::new(if wet { LandUse::Water } else { LandUse::Meadow }, 0)
+            })
+            .collect();
+        let land_use = LandUseMap::from_covers(n, covers).expect("covers");
+        Terrain::from_parts(desc, map, ground, land_use).expect("valid")
     }
 
     #[test]
@@ -382,14 +408,10 @@ mod tests {
         // Water texels inside the map carry material 0.
         let lu = t.land_use.texels();
         let mid = size / 2;
-        let inner = |k: usize| {
-            let (i, j) = (k % size, k / size);
-            i.abs_diff(mid) < size / 4 && j.abs_diff(mid) < size / 4
-        };
-        let water = (0..lu.len()).find(|&k| inner(k) && lu[k].class() == LandUse::Water);
-        if let Some(k) = water {
-            assert_eq!(m.texels[k][3], 0);
-        }
+        // The middle of the lake, away from the shore where materials mix.
+        let k = mid * size + mid;
+        assert_eq!(lu[k].class(), LandUse::Water);
+        assert_eq!(m.texels[k][3], 0);
         // The corner is fully the distant plain.
         let plain = t.desc.palette.distant_plain;
         let c = m.texels[0];

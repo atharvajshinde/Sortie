@@ -1,4 +1,4 @@
--- Depot at dawn: destroy four of eight targets, then leave to the south.
+-- Depot at dawn: destroy four of eight targets, then leave to the west.
 
 local stage = 0
 
@@ -43,7 +43,7 @@ function step(ctx)
             ctx.waypoints[1].horiz_dist_m / 1000),
             "Two bombs near the containers, then the gun. Climb for the dive, stay low before it.", 1)
     elseif stage == 1 then
-        return say(string.format("2/2  Leave to the south, %.1f km", ctx.waypoints[2].horiz_dist_m / 1000),
+        return say(string.format("2/2  Leave to the west, %.1f km", ctx.waypoints[2].horiz_dist_m / 1000),
             "The depot burns. Go home.", 2)
     end
     return finish("won", "Depot destroyed",

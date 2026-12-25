@@ -1202,12 +1202,12 @@ mod tests {
     }
 
     #[test]
-    fn tier_lod_settings_validate_on_test_map() {
-        let g = sortie_terrain::generate::generate_vale(
-            &sortie_terrain::generate::ValeParams::test_map(),
-        )
-        .expect("generates");
-        let tree = LodTree::build(&g.heightfield).expect("valid tree");
+    fn tier_lod_settings_validate_without_an_outer_map() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/nordland");
+        let terrain = Terrain::load(&dir).expect("loads nordland");
+        // Without its outer part, which every other test here has.
+        let tree = LodTree::build(&terrain.heightfield).expect("valid tree");
         for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
             let ranges = LodRanges::new(tree.levels(), &lod_settings_for_tier(tier, &tree));
             assert!(
@@ -1480,21 +1480,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn vale_loads_without_outer() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/vale");
-        if !dir.join("terrain.ron").is_file() {
-            return;
-        }
-        let terrain = Terrain::load(&dir).expect("loads vale");
-        assert!(terrain.outer.is_none());
-        let tree = LodTree::build_for_terrain(&terrain, 2).expect("vale tree");
-        let ranges = LodRanges::new(
-            tree.levels(),
-            &lod_settings_for_tier(QualityTier::Potato, &tree),
-        );
-        assert!(ranges.validate(&tree).is_ok());
     }
 }

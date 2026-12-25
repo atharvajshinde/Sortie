@@ -508,7 +508,7 @@ mod tests {
             units: Units::Aviation,
             engine_percent: 35,
             last_flight: Some(LastFlight::Free {
-                map: "vale".to_owned(),
+                map: "nordland".to_owned(),
                 start: StartPlace::Parked,
             }),
             ..Settings::default()

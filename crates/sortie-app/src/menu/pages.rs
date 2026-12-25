@@ -2241,7 +2241,6 @@ fn credits() -> Vec<Row> {
         fact("Nordland, heights", "Kartverket, CC BY 4.0"),
         fact("Nordland, colours", "EOX and Copernicus, CC BY 4.0"),
         fact("Nordland, land cover", "ESA WorldCover, CC BY 4.0"),
-        fact("The Vale", "Sortie contributors"),
         text(
             "Nordland: heights (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
         ),

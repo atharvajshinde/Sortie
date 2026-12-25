@@ -11,8 +11,6 @@
 //! * `sky-lapse` plays an evening in one view and looks for jumps.
 //! * `compare` compares two PNG files.
 //! * `bake-font` bakes the B612 UI fonts into a distance-field atlas.
-//! * `terrain` runs the offline Vale terrain generator and can write a
-//!   shaded top-down preview of the result.
 //!
 //! Reference renderer: Mesa llvmpipe through SDL's offscreen driver
 //! (`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1`), which needs no
@@ -32,7 +30,6 @@ mod people_views;
 mod pictures;
 mod sky_lapse;
 mod sky_views;
-mod terrain;
 mod validate;
 
 use std::process::ExitCode;
@@ -70,7 +67,6 @@ fn main() -> ExitCode {
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::PeopleViews(a) => people_views::run(&a).map(|()| true),
         Command::Compare(a) => compare(&a),
-        Command::Terrain(a) => terrain::run(&a).map(|()| true),
         Command::Bake(a) => match bake::run(&a) {
             Ok(_) => Ok(true),
             Err(e) => {
