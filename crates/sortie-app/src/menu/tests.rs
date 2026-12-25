@@ -866,7 +866,7 @@ fn the_line_about_packs_goes_for_good_with_delete() {
     let mut menu = Menu::default();
     menu.select_map(&f.maps, "sierra");
     menu.open(Page::Main);
-    go_to(&mut menu, &mut f, "Finer ground for Sierra Nevada");
+    go_to(&mut menu, &mut f, "Finer ground for Sierra Range");
     press(&mut menu, &mut f, Keycode::Delete);
     assert!(!f.settings.pack_hint);
     let page = menu.build(&f.data()).expect("page");
