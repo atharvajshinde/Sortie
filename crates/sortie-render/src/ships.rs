@@ -160,6 +160,9 @@ impl Solids {
         for (k, b) in boxes.iter().take(SOLIDS).enumerate() {
             let v = |c: [f64; 3]| DVec3::from(c).as_vec3().extend(0.0).to_array();
             (from[k], to[k]) = (v(b.from_m), v(b.to_m));
+            // The stem leans forward and the box does not: end it where the
+            // stem meets the water.
+            to[k][2] = to[k][2].min(0.92 * kind.half_length_m() as f32);
         }
         p.set_i32(&self.count, boxes.len().min(SOLIDS) as i32);
         if !boxes.is_empty() {
@@ -320,6 +323,11 @@ impl ShipPass {
                 continue;
             }
             let turn = s.pose.rotation.as_quat();
+            let small = if s.ship.kind == ShipKind::Fishing {
+                0.45
+            } else {
+                1.0
+            };
             for Lamp(sector, at) in look(s.ship.kind).lamps {
                 let at = s.rel + turn * Vec3::from(*at);
                 // One under water is out.
@@ -333,7 +341,7 @@ impl ShipPass {
                         at,
                         rgb,
                         level: level * lit,
-                        radius_m,
+                        radius_m: radius_m * small,
                     });
                 }
             }
@@ -348,13 +356,22 @@ pub(crate) fn add_smoke(scene: &mut Scene) {
     const SEEN_M: f64 = 60_000.0;
     let mut out = Vec::new();
     let now_s = scene.ships.time_s;
+    // White water is only as bright as the light on it.
+    let day = 0.12 + 0.88 * (scene.view.sun_dir[1] / 0.35).clamp(0.0, 1.0).sqrt();
     for (number, ship) in scene.ships.ships.iter().enumerate() {
         let at = ship.pose(now_s).pos_m;
         if at.distance(scene.camera_pos_m) > SEEN_M {
             continue;
         }
         smoke(ship, number, now_s, scene.camera_pos_m, &mut out);
+        let from = out.len();
         foam(ship, number, now_s, scene.camera_pos_m, &mut out);
+        spray(ship, number, now_s, scene.camera_pos_m, &mut out);
+        for white in &mut out[from..] {
+            for c in &mut white.color.0[..3] {
+                *c = (f32::from(*c) * day) as u8;
+            }
+        }
     }
     scene.effects.particles.splice(0..0, out);
 }
@@ -471,6 +488,41 @@ fn foam(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<Billbo
             pos_rel_m: (at - eye).as_vec3(),
             radius_m: (half * (0.022 + 0.04 * age)) as f32,
             color: Rgba8([222, 228, 230, (alpha * 255.0) as u8]),
+            additive: false,
+        });
+    }
+}
+
+/// The bow wave where it breaks: low white puffs along both sides of the stem.
+/// The foam on the water itself is in `ship_wake.frag`.
+fn spray(ship: &Ship, number: usize, now_s: f64, eye: DVec3, out: &mut Vec<BillboardParticle>) {
+    /// Farther away the foam on the water is enough, in lengths of the ship.
+    const SEEN_LENGTHS: f64 = 9.0;
+    let half = ship.kind.half_length_m();
+    let pose = ship.pose(now_s);
+    let far = pose.pos_m.distance(eye) / (2.0 * half * SEEN_LENGTHS);
+    let speed = ship.speed_at(now_s);
+    if far > 1.0 || speed < 2.0 || ship.is_sinking() {
+        return;
+    }
+    let big = 0.045 * speed * speed.min(half) / 9.81 + 0.10;
+    let (bow, port) = (pose.rotation * DVec3::Z, pose.rotation * DVec3::X);
+    for k in 0..28 {
+        let k_ = f64::from(k);
+        let turn = now_s / (1.1 + 0.03 * k_) + k_ * 0.37;
+        let (n, age) = (turn.floor() + 97.0 * k_, turn.fract());
+        let (a, b) = (chance(n, number as f64 + 0.2), chance(n, 0.6));
+        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+        // From the stem at the waterline aft along the plates and outward.
+        let aft = half * (0.09 + 0.26 * (0.6 * a + 0.4 * age));
+        let share = (aft / half - 0.09) / 0.75;
+        let aside = ship.kind.half_beam_m() * (1.0 - (1.0 - share).powf(1.9)) + big * (0.3 + age);
+        let at = pose.pos_m + bow * (half - aft) + port * (side * aside);
+        let alpha = (std::f64::consts::PI * age).sin() * (0.30 - 0.14 * a) * (1.0 - far * far);
+        out.push(BillboardParticle {
+            pos_rel_m: (DVec3::new(at.x, big * (0.1 + 0.7 * b * age), at.z) - eye).as_vec3(),
+            radius_m: (big * (1.3 + 1.3 * age)) as f32,
+            color: Rgba8([226, 232, 234, (alpha * 255.0) as u8]),
             additive: false,
         });
     }

@@ -44,9 +44,9 @@ void main() {
     float hull = beam * (1.0 - pow(1.0 - clamp(from_stem / (0.42 * len), 0.0, 1.0), 1.9));
     float off = out_m - hull;
     float curl_at = 0.10 * from_stem * (0.6 + 0.4 * strength);
-    float wide = 0.35 + 0.045 * from_stem;
+    float wide = 0.5 + 0.065 * from_stem;
     float curl = exp(-pow((off - curl_at) / wide, 2.0)) * step(0.0, aft) * exp(-from_stem / (0.40 * len));
-    foam += curl * (0.55 + 0.6 * torn);
+    foam += curl * (0.75 + 0.7 * torn);
     // Foam washing along the plates.
     float wash = exp(-max(off, 0.0) / (0.10 * beam + 0.25)) * step(0.0, aft) * step(aft, len) * step(-0.6, off);
     foam += wash * (0.25 + 0.55 * torn) * 0.8;
