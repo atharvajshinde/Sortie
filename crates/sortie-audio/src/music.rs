@@ -48,10 +48,11 @@ pub struct Track {
 }
 
 /// A decoded track: interleaved stereo at its own sample rate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StereoPcm {
     sample_rate: u32,
     frames: Vec<[i16; 2]>,
+    drop_s: Option<f64>,
 }
 
 impl StereoPcm {
@@ -60,16 +61,92 @@ impl StereoPcm {
         if sample_rate == 0 || frames.is_empty() {
             return Err(MusicError::Empty);
         }
+        let drop_s = find_drop(sample_rate, &frames);
         Ok(Self {
             sample_rate,
             frames,
+            drop_s,
         })
+    }
+
+    /// Where the bass comes in for good, in seconds, if there is such a place.
+    pub fn drop_s(&self) -> Option<f64> {
+        self.drop_s
     }
 
     /// Length at normal speed in seconds.
     pub fn duration_s(&self) -> f64 {
         self.frames.len() as f64 / f64::from(self.sample_rate)
     }
+}
+
+/// The largest lasting jump of the bass in the first three quarters of a
+/// track: eight seconds that are much stronger than the four before.
+fn find_drop(sample_rate: u32, frames: &[[i16; 2]]) -> Option<f64> {
+    const PER_S: usize = 8;
+    const BEFORE: usize = 4 * PER_S;
+    const AFTER: usize = 8 * PER_S;
+    /// Strength against that before, as a power.
+    const JUMP: f64 = 2.0;
+    let window = sample_rate as usize / PER_S;
+    if window == 0 {
+        return None;
+    }
+    // One pole at about 150 Hz leaves the kick and the bass.
+    let alpha = 1.0 - (-std::f64::consts::TAU * 150.0 / f64::from(sample_rate)).exp();
+    let mut low = 0.0;
+    let power: Vec<f64> = frames
+        .chunks_exact(window)
+        .map(|chunk| {
+            let sum: f64 = chunk
+                .iter()
+                .map(|[l, r]| {
+                    low += alpha * ((f64::from(*l) + f64::from(*r)) / 65_536.0 - low);
+                    low * low
+                })
+                .sum();
+            sum / window as f64
+        })
+        .collect();
+    let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
+    let last = (power.len() * 3 / 4).min(power.len().saturating_sub(AFTER));
+    // The gain in strength counts, so that a quiet intro does not win.
+    let gains: Vec<(usize, f64, f64)> = (BEFORE..last)
+        .map(|i| {
+            let (before, after) = (mean(&power[i - BEFORE..i]), mean(&power[i..i + AFTER]));
+            let jump = after / (before + 1e-6);
+            let gain = if jump > JUMP {
+                after * (1.0 - 1.0 / jump)
+            } else {
+                0.0
+            };
+            (i, gain, after)
+        })
+        .collect();
+    let most = gains.iter().map(|g| g.1).fold(0.0, f64::max);
+    if most <= 0.0 {
+        return None;
+    }
+    // Later drops after a break are as strong: the first one counts.
+    let first = gains.iter().position(|g| g.1 >= 0.6 * most)?;
+    let near = &gains[first..gains.len().min(first + BEFORE)];
+    let &(at, _, after) = near.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+
+    // Then the stroke itself, to 5 ms: where the bass first gets that strong.
+    let short = (sample_rate as usize / 200).max(1);
+    let from = at.saturating_sub(PER_S / 2) * window;
+    let to = (from + PER_S * window).min(frames.len());
+    let mut low = 0.0;
+    let stroke = frames[from..to].chunks_exact(short).position(|chunk| {
+        let mut sum = 0.0;
+        for [l, r] in chunk {
+            low += alpha * ((f64::from(*l) + f64::from(*r)) / 65_536.0 - low);
+            sum += low * low;
+        }
+        sum / short as f64 > 0.7 * after
+    });
+    let sample = stroke.map_or(at * window, |n| from + n * short);
+    Some(sample as f64 / f64::from(sample_rate))
 }
 
 fn extension(path: &Path) -> String {
@@ -202,6 +279,8 @@ pub struct MusicStatus {
     pub duration_s: f64,
     /// The track has played to its end.
     pub finished: bool,
+    /// Where its bass comes in for good, if anywhere.
+    pub drop_s: Option<f64>,
 }
 
 /// Music level while a warning, missile tone or lock is sounding.
@@ -249,6 +328,15 @@ impl MusicVoice {
         self.pos = 0.0;
     }
 
+    /// Goes on from `position_s`, with a short fade against a click.
+    pub fn seek(&mut self, position_s: f64) {
+        if let Some(pcm) = &self.pcm {
+            self.pos =
+                (position_s.max(0.0) * f64::from(pcm.sample_rate)).min(pcm.frames.len() as f64);
+            self.gain = 0.0;
+        }
+    }
+
     /// `volume` is a slider position in 0..=1; `speed` 1 is normal.
     pub fn set(&mut self, playing: bool, volume: f32, speed: f32) {
         self.playing = playing;
@@ -267,6 +355,7 @@ impl MusicVoice {
             position_s: (self.pos / f64::from(pcm.sample_rate)).min(pcm.duration_s()),
             duration_s: pcm.duration_s(),
             finished: self.pos >= pcm.frames.len() as f64,
+            drop_s: pcm.drop_s(),
         })
     }
 
@@ -315,6 +404,27 @@ fn hermite(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn the_drop_is_where_the_bass_comes_in() {
+        const RATE: u32 = 8_000;
+        let tone = |from_s: u32, to_s: u32, level: f64| {
+            (from_s * RATE..to_s * RATE).map(move |i| {
+                let t = f64::from(i) / f64::from(RATE);
+                let v = (level * (std::f64::consts::TAU * 60.0 * t).sin()) as i16;
+                [v, v]
+            })
+        };
+        let song: Vec<_> = tone(0, 10, 1_500.0)
+            .chain(tone(10, 20, 3_000.0))
+            .chain(tone(20, 60, 20_000.0))
+            .collect();
+        let at = find_drop(RATE, &song).expect("a drop");
+        assert!((at - 20.0).abs() <= 0.25, "{at}");
+        let even: Vec<_> = tone(0, 60, 9_000.0).collect();
+        assert_eq!(find_drop(RATE, &even), None);
+        assert_eq!(find_drop(RATE, &even[..100]), None);
+    }
 
     /// A fresh directory for one test.
     pub(crate) fn temp_dir(name: &str) -> PathBuf {

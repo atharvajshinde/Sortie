@@ -132,6 +132,8 @@ pub struct MusicPlayer {
     current: Option<usize>,
     state: PlayState,
     loader: Option<Loader>,
+    /// The track waits at its start for [`Self::go`].
+    held: bool,
     status: MusicStatus,
     notice: Option<(String, f32)>,
     rng: SplitMix64,
@@ -152,6 +154,7 @@ impl MusicPlayer {
             current: None,
             state: PlayState::Stopped,
             loader: None,
+            held: false,
             status: MusicStatus::default(),
             notice: None,
             rng: SplitMix64::new(shuffle_seed),
@@ -276,6 +279,21 @@ impl MusicPlayer {
             .find(|&t| self.failed[t].is_none())
     }
 
+    /// Loads track `index` and holds it at its start; [`Self::go`] plays it.
+    pub fn cue(&mut self, index: usize, audio: &mut AudioEngine) {
+        self.play(index, audio);
+        self.held = true;
+    }
+
+    /// Plays the track that [`Self::cue`] holds, from `position_s`.
+    pub fn go(&mut self, position_s: f64, audio: &mut AudioEngine) {
+        self.held = false;
+        if matches!(self.state, PlayState::Paused | PlayState::Playing) {
+            audio.seek_music(position_s);
+            self.state = PlayState::Playing;
+        }
+    }
+
     /// Loads and plays track `index` from its start.
     pub fn play(&mut self, index: usize, audio: &mut AudioEngine) {
         let Some(track) = self.tracks.get(index) else {
@@ -286,6 +304,7 @@ impl MusicPlayer {
             return;
         }
         audio.set_music_track(None);
+        self.held = false;
         self.failed[index] = None;
         self.status = MusicStatus::default();
         self.current = Some(index);
@@ -398,8 +417,13 @@ impl MusicPlayer {
                 (Some(Ok(pcm)), _) => {
                     self.loader = None;
                     audio.set_music_track(Some(pcm));
-                    self.state = PlayState::Playing;
-                    self.announce();
+                    if self.held {
+                        self.state = PlayState::Paused;
+                        self.status = audio.music_status().unwrap_or_default();
+                    } else {
+                        self.state = PlayState::Playing;
+                        self.announce();
+                    }
                 }
                 (Some(Err(reason)), Some(index)) => {
                     self.load_failed(index, reason);

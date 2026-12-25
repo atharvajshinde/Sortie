@@ -42,6 +42,49 @@ vec3 sun_glare(vec3 d, float mu) {
     return u_disc_color * (core + spikes) * strength;
 }
 
+// The sun behind the moon: the crescent that is left, and in totality the
+// corona round a black disc. `blur` is the softness of an edge, radians.
+const float MOON_RATIO = 1.076;        // as in eclipse.rs
+// Drawn larger than it is, as large as it feels; it grows as the moon moves in.
+const float ECLIPSE_SIZE = 2.6;
+
+vec3 eclipsed_sun(vec3 sky, vec3 d, float blur) {
+    float dark = u_eclipse.z;
+    float radius = SUN_ANGULAR_RADIUS_RAD * mix(1.0, ECLIPSE_SIZE, smoothstep(0.0, 0.25, dark));
+    vec3 right = normalize(cross(u_sun_dir, vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(right, u_sun_dir);
+    // In radii of the sun.
+    vec2 at = vec2(dot(d, right), dot(d, up)) / radius;
+    float aa = max(blur / radius, 1e-4);
+    float r = length(at);
+    float from_moon = length(at - u_eclipse.yx);
+    float moon = 1.0 - smoothstep(MOON_RATIO - aa, MOON_RATIO + aa, from_moon);
+    float sun = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+
+    // Long streamers along the sun's equator, short plumes at its poles.
+    float phi = atan(at.y, at.x + 1e-6);
+    float wide = 0.62 + 0.30 * cos(2.0 * phi - 0.5) + 0.16 * cos(5.0 * phi + 1.3) + 0.10 * cos(11.0 * phi + 0.4);
+    float fine = 0.88 + 0.12 * cos(37.0 * phi + 2.0 * r) * cos(23.0 * phi);
+    float out_r = max(r, 1.0);
+    float corona = 1.9 * pow(out_r, -6.0) + 0.85 * wide * fine * pow(out_r, -2.0);
+    // It fades out before the glare's own limit.
+    corona *= 1.0 - smoothstep(8.0, 14.0, r);
+    // The chromosphere: a thin red line, where the moon does not cover it.
+    float rim = exp(-max(r - 1.0, 0.0) * 26.0);
+
+    vec3 c = sky + u_eclipse.w * (corona * vec3(0.92, 0.96, 1.0) + rim * vec3(0.55, 0.08, 0.10));
+    // The sky's own light lies in front of the moon as well.
+    c = mix(c, sky, moon);
+    // What is left of the sun is as bright as ever: the diamond on the ring.
+    float open = max((1.0 - dark - 0.03) / 0.97, 0.0);
+    vec3 full = u_disc_color / max(open, 0.08);
+    vec2 bead = at + normalize(u_eclipse.yx + vec2(1e-5)) * 0.98;
+    float near = dot(bead, bead);
+    float flash = smoothstep(0.0, 0.05, open) * (1.0 - smoothstep(0.16, 0.40, open));
+    c += full * flash * (2.6 / (1.0 + 7.0 * near) + 0.25 / (1.0 + 0.25 * near)) * (1.0 - smoothstep(8.0, 14.0, r));
+    return c + full * 6.0 * sun * (1.0 - moon);
+}
+
 // Distance to the plain along `d`, or -1 when the ray misses it. The plain
 // is flat out to u_plain_km.x and then drops as (r - flat)^2 / 2R.
 // Kilometres keep the squares within single precision.
@@ -85,7 +128,11 @@ void main() {
         }
         float disc = 1.0 - smoothstep(SUN_ANGULAR_RADIUS_RAD - sun_aa,
                                       SUN_ANGULAR_RADIUS_RAD + sun_aa, sun_angle);
-        c += u_disc_color * 6.0 * disc * u_sun_disc;
+        if (u_eclipse.z <= 0.0) {
+            c += u_disc_color * 6.0 * disc * u_sun_disc;
+        } else if (u_sun_disc > 0.5 && mu > 0.94) {
+            c = eclipsed_sun(c, d, sun_aa);
+        }
         c = mix(c, through_murk(c, d, 200000.0), u_murk_top.y);
     } else {
 #ifdef SEA

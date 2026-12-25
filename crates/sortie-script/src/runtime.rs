@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use mlua::{Function, Lua, StdLib, Table};
+use sortie_core::eclipse::{MoonShadow, ShadowPlace};
 use sortie_sim::SimError;
 use sortie_sim::aircraft::{AircraftState, START_FUEL_FRACTION};
 use sortie_sim::airframe::Airframe;
@@ -98,6 +99,10 @@ impl Default for MissionUpdate {
     }
 }
 
+/// How fast the moon's shadow gathers speed once a script sends it away, so
+/// that the sun comes back after some ten seconds and full daylight after 20.
+const SHADOW_LEAVES_MPS2: f64 = 120.0;
+
 /// Live sandboxed Lua 5.4 runtime executing one mission script.
 pub struct MissionRuntime {
     /// Mission descriptor.
@@ -115,6 +120,8 @@ pub struct MissionRuntime {
     escorted: Vec<(u32, DVec3)>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
+    /// When the script sent the moon's shadow away, mission time.
+    eclipse_left_s: Option<f64>,
     runway_pos_render: Option<DVec3>,
 }
 
@@ -200,6 +207,7 @@ impl MissionRuntime {
             liveries: BTreeMap::new(),
             escorted: Vec::new(),
             latest: initial,
+            eclipse_left_s: None,
             runway_pos_render,
         })
     }
@@ -255,6 +263,22 @@ impl MissionRuntime {
         self.escorted.clear();
         self.deploy(&mut world, 0);
         world
+    }
+
+    /// The moon's shadow, and where `render_pos_m` stands in it now.
+    pub fn eclipse_at(
+        &self,
+        time_s: f64,
+        render_pos_m: DVec3,
+    ) -> Option<(MoonShadow, ShadowPlace)> {
+        let mut shadow = self.desc.eclipse?;
+        if let Some(from_s) = self.eclipse_left_s {
+            let gone_m = 0.5 * SHADOW_LEAVES_MPS2 * (time_s - from_s).max(0.0).powi(2);
+            let [x, z] = shadow.direction();
+            shadow.start_x_m += x * gone_m;
+            shadow.start_z_m += z * gone_m;
+        }
+        Some((shadow, shadow.at(time_s, render_pos_m.x, render_pos_m.z)))
     }
 
     /// The livery that the mission names for this aircraft.
@@ -360,6 +384,9 @@ impl MissionRuntime {
                 ai.patrol_anchor_ned = near;
             }
         }
+        if res.get::<bool>("eclipse_leaves").unwrap_or(false) {
+            self.eclipse_left_s.get_or_insert(world.sim_time_s);
+        }
         if let Ok(group) = res.get::<u32>("deploy") {
             self.deploy(world, group);
         }
@@ -380,6 +407,20 @@ impl MissionRuntime {
 
         let ctx = self.lua.create_table()?;
         ctx.set("time_s", world.sim_time_s)?;
+        if let Some((shadow, at)) = self.eclipse_at(world.sim_time_s, p_render) {
+            let et = self.lua.create_table()?;
+            et.set("ahead_m", at.ahead_m)?;
+            et.set("right_m", at.right_m)?;
+            et.set("covered", at.eclipse.covered)?;
+            et.set("total", at.eclipse.is_total())?;
+            et.set("speed_mps", shadow.speed_mps)?;
+            et.set("heading_deg", shadow.heading_deg)?;
+            et.set("radius_m", shadow.umbra_radius_m)?;
+            let [x, z] = shadow.centre(world.sim_time_s);
+            et.set("x", x)?;
+            et.set("z", z)?;
+            ctx.set("eclipse", et)?;
+        }
 
         let pt = self.lua.create_table()?;
         pt.set("x", p_render.x)?;
@@ -584,6 +625,8 @@ end
             seed: 1,
             player_start: PlayerStart::Runway,
             kind: MissionKind::Training,
+            aircraft: None,
+            eclipse: None,
             loadout: None,
             livery: None,
             enemies: Vec::new(),

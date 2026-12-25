@@ -26,7 +26,7 @@
 
 Fly an F-16C, F-15C, F/A-18C, F-22A or F-35A over 164 x 164 km of the real Sierra Nevada or of the Norwegian coast around Bodø, built from
 survey heights and satellite pictures. Each jet has its own flight model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking
-missiles. There is also one jet that never existed, the [XF-15 Altair](#the-jet-that-never-was), for free flight only.
+missiles. There is also one jet that never existed, the [XF-15 Altair](#the-jet-that-never-was), for free flight and one mission of its own.
 
 Sortie is written from scratch in Rust. It targets 60 fps on old Intel graphics, a Raspberry Pi 5 or a Steam Deck. That
 is the goal, and those machines have [not been measured yet](#frame-cost).
@@ -39,13 +39,13 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | Take-off and landing online. |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
-| **22 missions**: nine training flights and 13 fights over three maps, plus free flight | Spoken radio calls |
-| **Three maps**: the Sierra Nevada, Nordland with open sea, fjords and the end of the Lofoten islands, and the Vale, which is invented | Ships |
+| **23 missions**: nine training flights, 13 fights over two maps and a race with an eclipse, plus free flight | Spoken radio calls |
+| **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands | Ships |
 | **Cold start and taxi**: battery to generator by hand or by one key, one engine of a twin after the other, and a line to the runway | |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | People cast no detailed shadow, and lamps at night do not light jets or people |
 | **Crashes with a cause**: legs fold, bellies scrape, wrecks tumble, burn and stay. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | Nothing breaks off a wreck |
 | **Ejection seat** with the published limits of the real one. The debrief says whether you lived | You do not see the parachute |
-| **Campaign**: ten fights over the Sierra and the Vale in a row with five aircraft to lose | |
+| **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
@@ -259,7 +259,12 @@ comes from NASA's F-15 ACTIVE, a real research jet.
 Its cockpit has no weapon controls. A screen shows the canards and nozzles instead, and a plate on the left gives its name and number.
 
 Pick it in the Hangar, or start with `cargo run --release -p sortie-app -- --aircraft xf15`. It carries no weapons and is for
-free flight only: missions, dogfights and online games do not take it.
+free flight: other missions, dogfights and online games do not take it.
+
+It has one mission of its own, **Racing the moon**. The moon's shadow crosses the Sierra at Mach 2.05. You start ahead of it, let it
+catch you, stay in the total eclipse for 74 seconds and land. This eclipse is fictional, and its shadow is about 20 times narrower
+than a real one. For music, put a song of your own with "on the floor" in its name into the game's music folder: the sun goes out on
+its first drop.
 
 Measured in the simulator with half its fuel, beside the two jets it borrows from. Its inputs are estimates, so these figures
 say how the game flies it and nothing about a real aircraft:

@@ -7,6 +7,7 @@ use glam::{DQuat, DVec3, Vec3};
 use sortie_audio::{
     AudioFrameInput, EngineSound, FrameControls, PilotControls, SeekerAudioMode, StartControls,
 };
+use sortie_core::eclipse::{MoonShadow, ShadowPlace};
 use sortie_core::ramp::LandingLight;
 use sortie_core::sky_state::{SkyClock, SkyState};
 use sortie_input::{ActionFrame, ButtonAction};
@@ -59,6 +60,7 @@ use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
 use crate::cockpit::{Cockpit, Eye, Role};
 use crate::drawn::Blend;
+use crate::eclipse_film::{EclipseFilm, Subject, basis_along, hold_in_shadow, time_to_totality_s};
 use crate::effects_sim::{CombatEffects, Surface, burnt};
 use crate::film::{Film, Projector, Tick};
 use crate::flexing::Flexing;
@@ -84,6 +86,9 @@ use ending::{Ending, seen_from_seat};
 pub use engine_demo::EngineDemo;
 pub use panel::DueTask;
 
+/// The film of the eclipse may begin with the song when the sun goes out
+/// within this time, seconds.
+pub const EARLY_FILM_S: f64 = 4.0;
 /// A jump of the player's jet longer than this within one tick means that the
 /// server gave it a new place, metres.
 const NEW_JET_M: f64 = 200.0;
@@ -171,6 +176,13 @@ pub struct FlightSession {
     pub seeker_tone: SeekerTone,
     /// Accumulated player combat events from the latest render frame.
     pub frame_events: CombatTickEvents,
+    /// The film of the eclipse while it runs, and whether this flight had it.
+    pub eclipse_film: Option<EclipseFilm>,
+    eclipse_filmed: bool,
+    /// The song has reached its drop, so the film may begin a little early.
+    pub song_dropped: bool,
+    /// When the film ended, frame time.
+    film_ended_s: Option<f32>,
     /// Active Lua mission runtime (`None` in free flight).
     pub mission: Option<MissionRuntime>,
     /// Index of the active mission in the discovered list (for restart).
@@ -327,6 +339,10 @@ impl FlightSession {
             frame_events: CombatTickEvents::default(),
             mission: None,
             active_mission_idx: None,
+            eclipse_film: None,
+            eclipse_filmed: false,
+            song_dropped: false,
+            film_ended_s: None,
             mission_eval_accum_s: 0.0,
             accumulator_s: 0.0,
             eye_point_local,
@@ -543,6 +559,63 @@ impl FlightSession {
         self.haze = sky.haze as f32;
         self.sky_elapsed_s = 0.0;
         self.sun_rate = sun_rate;
+    }
+
+    /// Starts the film once the sun is gone, and moves it on.
+    fn step_eclipse_film(&mut self, dt_s: f64) {
+        if let Some(film) = &mut self.eclipse_film {
+            if !film.advance(dt_s) || !self.world.player().is_alive() {
+                self.end_eclipse_film();
+            }
+        } else if !self.eclipse_filmed
+            && self.projector.is_none()
+            && self.world.player().is_alive()
+            && self
+                .totality_in_s()
+                .is_some_and(|s| s <= if self.song_dropped { EARLY_FILM_S } else { 0.0 })
+        {
+            self.eclipse_filmed = true;
+            self.eclipse_film = Some(EclipseFilm::default());
+        }
+    }
+
+    /// Gives the jet back to the player as it flies.
+    pub fn end_eclipse_film(&mut self) {
+        if self.eclipse_film.take().is_some() {
+            // The aim circle still points where it was before.
+            self.steering.reset();
+            self.film_ended_s = Some(self.time_s);
+        }
+    }
+
+    /// Seconds until the sun goes out, if the shadow comes nearer.
+    pub fn totality_in_s(&self) -> Option<f64> {
+        let (shadow, place) = self.eclipse()?;
+        let [x, z] = shadow.direction();
+        let v = frames::ned_to_render_vec(self.world.player().state.vel_ned_mps);
+        time_to_totality_s(&shadow, &place, v.x * x + v.z * z)
+    }
+
+    /// How far instruments, cards and engine have gone for the film, 0 to 1:
+    /// they fade in the last seconds before it and come back after it.
+    pub fn film_hush(&self) -> f32 {
+        if self.eclipse_film.is_some() {
+            return 1.0;
+        }
+        if let Some(end) = self.film_ended_s {
+            return (1.0 - (self.time_s - end) / 1.2).clamp(0.0, 1.0);
+        }
+        if self.eclipse_filmed || self.projector.is_some() {
+            return 0.0;
+        }
+        let left_s = self.totality_in_s().unwrap_or(f64::MAX);
+        ((6.0 - left_s) / 4.0).clamp(0.0, 1.0) as f32
+    }
+
+    /// The moon's shadow over this mission, and the player's place in it.
+    pub fn eclipse(&self) -> Option<(MoonShadow, ShadowPlace)> {
+        let at = self.world.player().state.render_pos_m();
+        self.mission.as_ref()?.eclipse_at(self.world.sim_time_s, at)
     }
 
     /// Unit vector towards the sun, Y up.
@@ -893,6 +966,8 @@ impl FlightSession {
     fn take_new_jet(&mut self) {
         self.new_jet = true;
         self.forget_ending();
+        (self.eclipse_film, self.eclipse_filmed) = (None, false);
+        (self.song_dropped, self.film_ended_s) = (false, None);
         self.inputs = ControlInputs {
             fbw_mode: self.inputs.fbw_mode,
             ..StartPlace::Air.inputs()
@@ -1009,6 +1084,7 @@ impl FlightSession {
             trigger_release: self.frame_events.player_bomb_dropped,
             trigger_eject: self.seat_fired,
             alarm_hurries: self.ending.is_falling(),
+            dull: self.film_hush(),
             silent: self.ending.is_dark() && !paused,
             trigger_hit: self.player_hit_something(),
             sonic_boom: self.boom,
@@ -1241,6 +1317,7 @@ impl FlightSession {
         }
         self.bomb_result = self.bomb_result.filter(|r| r.1 > 0.0);
         self.step_panel(clamped_dt);
+        self.step_eclipse_film(clamped_dt);
 
         // The lock goes with its target, or with the radar's power.
         if let Some(tid) = self.locked_target_id
@@ -1457,6 +1534,17 @@ impl FlightSession {
                 ..PlayerCombatCommands::default()
             };
         }
+        if self.eclipse_film.is_some()
+            && let Some((shadow, place)) = self.eclipse()
+        {
+            // The film flies the jet.
+            let st = &self.world.player().state;
+            self.inputs = hold_in_shadow(st, &shadow, &place, &self.inputs);
+            return PlayerCombatCommands {
+                master_arm: self.master_arm,
+                ..PlayerCombatCommands::default()
+            };
+        }
         self.steering.fly(
             &self.world.airframe.spec,
             &self.world.player().state,
@@ -1621,7 +1709,13 @@ impl FlightSession {
     ) -> Scene {
         let aspect = width as f32 / height.max(1) as f32;
         let sun_dir = self.sun_dir();
-        let night = self.sky.night(self.sky_elapsed_s);
+        let mut night = self.sky.night(self.sky_elapsed_s);
+        if let Some((_, place)) = self.eclipse() {
+            night.eclipse = match &self.eclipse_film {
+                Some(film) => film.eclipse(place.eclipse),
+                None => place.eclipse,
+            };
+        }
         let palette = sky_palette(terrain, self.haze);
         // Where the simulation has them, so what looks hidden is.
         let drift_m = self.world.clouds.drift_m();
@@ -1778,6 +1872,20 @@ impl FlightSession {
                 1.0
             };
             self.camera.strike(self.boom * felt);
+        }
+        if let Some(film) = &self.eclipse_film {
+            let shot = film.shot(&Subject {
+                jet_m: jet_pos,
+                forward: jet_vel_render,
+                sun: Vec3::from(sun_dir).as_dvec3(),
+            });
+            pose.pos_m = shot.pos_m;
+            pose.basis = basis_along(shot.look);
+            pose.vertical_fov_rad = shot.vertical_fov_deg.to_radians() as f32;
+            pose.draw_cockpit = false;
+            if film.roars_past(dt_s) {
+                self.camera.strike(0.8);
+            }
         }
         self.camera.tremble(&mut pose, dt_s);
         let scrapes = self.scrapes();
@@ -2208,7 +2316,8 @@ impl FlightSession {
                     self.wheels.get(&ac.id).map_or(0.0, |w| w.travel_m) as f32,
                     tips_empty,
                 );
-                anim.lights_off = !ac.is_manned() || (ac.is_player && !lit);
+                anim.lights_off =
+                    !ac.is_manned() || (ac.is_player && (!lit || self.eclipse_film.is_some()));
                 anim.ejected = ac.state.ejection.is_some();
                 anim.burnt = burnt(ac);
                 anim.flex = self.flex_of(ac.id, Flexing::shape);
@@ -2306,8 +2415,11 @@ impl FlightSession {
             airspeed_mps,
             sun_dir: Vec3::from(sun_dir),
         };
-        self.air
-            .build(&self.world, blend, &p_state, &eye, &mut effects.vapor);
+        // Dust shows up as dark lines in the long shots of the film.
+        if self.eclipse_film.is_none() {
+            self.air
+                .build(&self.world, blend, &p_state, &eye, &mut effects.vapor);
+        }
         if pose.draw_cockpit {
             Scene {
                 view: SkyView {
@@ -2359,6 +2471,7 @@ impl FlightSession {
                 ramp: ramp(pose.pos_m),
                 clouds,
                 night,
+                film_look: self.eclipse_film.map_or(0.0, |f| f.look()),
                 studio: None,
                 time_s: self.time_s,
             }
@@ -2386,6 +2499,7 @@ impl FlightSession {
                 ramp: ramp(pose.pos_m),
                 clouds,
                 night,
+                film_look: self.eclipse_film.map_or(0.0, |f| f.look()),
                 studio: None,
                 time_s: self.time_s,
             }
@@ -2626,7 +2740,7 @@ mod tests {
     #[test]
     fn the_pilots_body_feels_the_jet_and_sits_still_when_it_does() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let jet = data.join("aircraft/f16c");
         let start = |on_runway| {
             FlightSession::new(
@@ -2766,7 +2880,7 @@ mod tests {
     #[test]
     fn wings_bend_and_metal_clinks_in_a_hard_turn_only() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let jet = data.join("aircraft/f16c");
         let mut s = FlightSession::new(
             AircraftSpec::load(&jet.join("aircraft.ron")).expect("f16c"),
@@ -2810,7 +2924,7 @@ mod tests {
     /// speed x time, as a fraction: (latest tick, as drawn).
     fn worst_step_error(refresh_hz: f64) -> (f64, f64) {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let terrain = Terrain::load(&data.join("terrain/vale")).expect("vale terrain");
+        let terrain = Terrain::load(&data.join("terrain/sierra")).expect("terrain");
         let spec = AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("f16c");
         let stores = StoresSpec::load(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c/stores.ron"),
@@ -2887,7 +3001,7 @@ mod tests {
 
     #[test]
     fn a_film_shows_the_same_flight_at_any_speed() {
-        let (terrain, mut s) = mission_session("13_vale_depot");
+        let (terrain, mut s) = mission_session("13_coast_depot");
         for k in 0..1500_i32 {
             let t = f64::from(k);
             // Frames of 3 to 40 ms: some hold no tick, some hold four.
@@ -2907,7 +3021,7 @@ mod tests {
         let film = s.take_film().expect("film");
         assert!((film.duration_s() - s.world.sim_time_s).abs() < 1e-6);
 
-        let (_, mut again) = mission_session("13_vale_depot");
+        let (_, mut again) = mission_session("13_coast_depot");
         again.show_film(film);
         for k in 0.. {
             if again.projector.as_ref().is_none_or(Projector::is_over) {

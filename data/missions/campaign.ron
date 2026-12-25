@@ -1,5 +1,5 @@
 (
-    title: "Sierra and Vale",
+    title: "Sierra and Nordland",
     intro: "Ten flights, five jets. A jet that is lost is not replaced. A flight that fails is flown again.",
     jets: 5,
     flights: [
@@ -32,16 +32,16 @@
             story: "Two of your own were hit on the way back from the north. They can fly, slowly, and they cannot fight.",
         ),
         (
-            mission: "12_vale_sweep",
-            story: "The Sierra is quiet. The fight moves to the Vale, where their fighters still fly as they like.",
+            mission: "12_vestfjord_sweep",
+            story: "The Sierra is quiet. The fight moves to the coast of Norway, where their fighters still fly as they like.",
         ),
         (
-            mission: "13_vale_depot",
-            story: "With the sky clear for a few hours, the depot in the middle of the Vale is open. It feeds every jet they have left.",
+            mission: "13_coast_depot",
+            story: "With the sky clear for a few hours, their depot on the coast is open. It feeds every jet they have left.",
         ),
         (
             mission: "10_ace",
-            story: "One pilot took off before the depot burned and is over the Owens Valley, alone. Everybody on your side knows the name.",
+            story: "One pilot got away before the depot burned and is back over the Owens Valley, alone. Everybody on your side knows the name.",
         ),
     ],
     won: "The last enemy pilot is down and Sierra Range is still open. The campaign is won.",

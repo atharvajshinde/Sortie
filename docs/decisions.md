@@ -1645,7 +1645,50 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-785: "Dusk" in Nordland is the midnight sun**, and "Dark night" is a twilight. The skies keep their dates in June and August, and
   the sun is worked out for 67.4 degrees north, where it does not set in June. That is right, so no sky was changed.
 
-### Two engines, and nozzles that move
+## Racing the moon, an eclipse over the Sierra (2026-12-25)
+
+- **D-790: The eclipse is fictional, its numbers are borrowed.** Mach 2.05 is what Concorde 001 flew on 30 June 1973, and 74 minutes of
+  totality what it got (Beckman et al., Nature 246, 72, 1973). The moon is 1.076 times as wide as the sun, as over Mauritania that day
+  (NASA path table, 10:43 UT). The shadow is 12 km wide instead of 247 km, and 74 s stand for 74 min, so that it all fits on the map.
+- **D-791: The shadow belongs to the mission file** (`eclipse`), at the height of flight, in a straight line at constant speed. Everything
+  follows from the mission's time and the place of the jet (`sortie-core/src/eclipse.rs`), so films need nothing new.
+- **D-792: A mission can bring its own jet** (`aircraft`). This is the only way for a jet for free flight only into a mission (changes D-711).
+  The choice in the Hangar stays as it was. The campaign leaves such missions out.
+- **D-793: The whole picture darkens by what the player's jet sees.** Ground outside the shadow darkens with it; the shadow's edge is
+  shown by a glow all round the horizon, not by a line on the ground. In totality 3% of the daylight is left (estimated): far
+  more than in truth, because the eye adapts and the instruments have to be read.
+- **D-794: The eclipsed sun is drawn 2.6 times its size**, as large as it feels. The moon at night is drawn 1.6 times.
+- **D-795: The song comes from the player's own folder** and is not shipped, because it is under copyright. The edits of the Concorde
+  flight use remixes of "On the Floor" with hardtekk. The game finds the drop itself (the largest lasting jump of the bass) and holds
+  the song until the shadow is as far away in time as the drop is into the song. If the jet enters sooner or later than expected, the
+  song goes to the drop at that moment.
+- **D-796: The mission starts in the air, 12.5 km ahead of the shadow's middle, and ends on the runway.** Takeoff was tried and taken out at
+  the owner's wish. After the 74 s the shadow speeds up (120 m/s2) and runs off ahead. In
+  a test run the sun was still covered 10 s later and full daylight was back by 21 s.
+- **D-797: When the sun goes out, the flyby camera takes over in slow motion for 16.5 s**, with three passes: close by, across the burning
+  horizon, and over the camera's shoulder into the black sun, where it stays. It is the view of the `V` key with other numbers: that one stands still, so a
+  jet at Mach 2 is gone in about a second; this one falls back along the jet at a fraction of its speed and is slowest where the
+  jet is nearest. A film of ten shots cut to the beat was too abrupt for the owner, and they
+  preferred a pass-by to the one slow move round the jet that came next. An autopilot
+  holds the jet in the shadow and the seconds count. Space or the camera key ends it. The sources of the flight of 1973 stand in
+  D-790 only, not in the game.
+- **D-798: The song's first strong drop counts**, not its strongest. In the owner's file the game first took the one at 69 s; the first is at
+  about 23 s. If the drop comes up to 4 s before the shadow, the film begins with it, and the last of the sun fades in its first second.
+
+## Reference pictures of the sea (2026-12-25)
+
+- **D-799: The picture `nordland-sea` may have 2% outliers, all others still 0.5%** (extends D-032). The reference comes from Mesa 26.3 with
+  LLVM 23.1. The CI server's llvmpipe with LLVM 20.1 has 1.36% (GL) and 1.18% (GLES) of the pixels off by more than 8/255, at most 39, mean
+  0.83: small waves are filtered a little differently and their glitter shows it. The limit for the mean stays at 1.0.
+
+## The Vale is gone (2026-12-25)
+
+- **D-870: The invented map, the Vale, is removed at the owner's wish,** with the generator that made it (replaces D-080 and D-081 as far as they
+  speak of it; it stays in the git history). Two real maps are left, and the work goes into those.
+- **D-871: Its two fights moved to Nordland:** the sweep over the Vestfjord, and the depot at dawn on the coast north-east of it, reached low
+  over the sea from the west. The campaign still has ten flights. A film saved in the Vale can no longer be played, and says so.
+
+## Two engines, and nozzles that move (2026-12-25)
 
 - **D-810: Each engine of a twin has its own state**, `AircraftState::twin` (`sortie-sim/src/twin.rs`): speed, flame, nozzle, thrust, fuel
   flow, heat, health and starting. `AircraftState::engine` stays what everybody else reads: thrust and flow are the sum, the rest is the mean.

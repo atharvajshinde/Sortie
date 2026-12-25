@@ -38,7 +38,9 @@ use crate::jets::{LoadedJet, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
 use crate::maps::{self, MapInfo};
-use crate::menu::{self, BindTarget, Command, DANCE_TRACK, FlightInfo, Menu, MenuData, Page};
+use crate::menu::{
+    self, BindTarget, Command, DANCE_TRACK, ECLIPSE_TRACKS, FlightInfo, Menu, MenuData, Page,
+};
 use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::pilot::AutoLook;
@@ -114,6 +116,20 @@ struct Airshow {
     night: NightSky,
 }
 
+/// The song of the race with the moon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SongCue {
+    /// Not looked for yet.
+    #[default]
+    Unset,
+    /// Loaded and held, so that its drop can meet the shadow.
+    Held,
+    /// Under way, with the shadow still to come.
+    Running,
+    /// Nothing more to do.
+    Done,
+}
+
 /// What waits for its map.
 #[derive(Debug, Clone, Copy)]
 enum Next {
@@ -186,6 +202,9 @@ pub struct Game {
     aside: Option<Aside>,
     pending: Option<Pending>,
     airshow: Option<Airshow>,
+    /// The jet that the mission in progress brings, instead of the chosen one.
+    lent: Option<String>,
+    song_cue: SongCue,
     lobby: Lobby,
     wardrobe: Wardrobe,
     /// What the jet in the Hangar wears until the next picture is there.
@@ -282,6 +301,8 @@ impl Game {
             aside: None,
             pending: None,
             airshow: None,
+            lent: None,
+            song_cue: SongCue::Unset,
             lobby: Lobby::default(),
             wardrobe,
             hangar_livery: STANDARD.to_owned(),
@@ -296,7 +317,15 @@ impl Game {
     /// Loads the jet chosen in the Hangar, if it is another one. The Hangar
     /// offers the choice only between flights.
     fn change_jet(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
-        let wanted = &self.settings.aircraft;
+        if self.flight.is_none() {
+            self.lent = None;
+        }
+        self.load_wanted_jet(renderer)
+    }
+
+    /// The same, but keeps to a jet that a mission has just brought.
+    fn load_wanted_jet(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
+        let wanted = self.lent.as_ref().unwrap_or(&self.settings.aircraft);
         if *wanted == self.spec.id || self.flight.is_some() {
             return Ok(());
         }
@@ -397,8 +426,12 @@ impl Game {
 
     /// The flight asked for on the command line, or free flight.
     pub fn launch_for(&self, opts: &Options) -> Launch {
+        let asked = opts.mission.as_ref();
+        let asked = asked.and_then(|id| self.missions.iter().position(|m| m.desc.id == *id));
         if let Some(id) = &opts.mission
-            && self.spec.free_flight_only
+            && asked.map_or(self.spec.free_flight_only, |i| {
+                self.is_barred(Launch::Mission(i))
+            })
         {
             tracing::warn!(
                 "`{}` is for free flight only; not starting mission `{id}`",
@@ -437,7 +470,14 @@ impl Game {
 
     /// Whether the chosen jet may not fly this.
     fn is_barred(&self, launch: Launch) -> bool {
-        self.spec.free_flight_only && !matches!(launch, Launch::Free { .. })
+        self.spec.free_flight_only
+            && !matches!(launch, Launch::Free { .. })
+            && self.jet_of(launch).is_none()
+    }
+
+    /// The jet that a mission brings for its player.
+    fn jet_of(&self, launch: Launch) -> Option<&String> {
+        self.missions.get(launch.mission()?)?.desc.aircraft.as_ref()
     }
 
     /// Whether a scripted fight can be shown with this jet.
@@ -458,7 +498,15 @@ impl Game {
             return Ok(());
         }
         self.log_flight();
+        self.song_cue = SongCue::Unset;
         let map = self.map_of(launch).ok_or(AppError::MissingDataDir)?;
+        let lent = self.jet_of(launch).cloned();
+        if lent != self.lent {
+            // The session belongs to the other jet.
+            self.flight = None;
+            self.lent = lent;
+            self.load_wanted_jet(renderer)?;
+        }
         self.load_map(map, renderer)?;
         self.load_company(launch, renderer)?;
         let squad = self.squad_for(launch);
@@ -744,6 +792,59 @@ impl Game {
             self.menu.close();
         } else {
             self.open_with_show(track);
+        }
+    }
+
+    /// Plays the song of the race with the moon from the player's own folder:
+    /// its drop comes as the sun goes out.
+    fn cue_song(&mut self, io: &mut Io<'_>) {
+        if self.song_cue == SongCue::Done || self.aside.is_some() || !self.persist {
+            return;
+        }
+        let Some(f) = &self.flight else { return };
+        if f.session.eclipse().is_none() {
+            return;
+        }
+        if self.song_cue == SongCue::Unset {
+            io.music.rescan();
+            let song = ECLIPSE_TRACKS.iter().find_map(|name| io.music.find(name));
+            self.song_cue = match song {
+                Some(track) if io.audio.is_active() => {
+                    io.music.cue(track, io.audio);
+                    SongCue::Held
+                }
+                _ => {
+                    tracing::info!("no song for the eclipse in the music folder");
+                    SongCue::Done
+                }
+            };
+            return;
+        }
+        match io.music.state() {
+            PlayState::Loading => return,
+            PlayState::Stopped => {
+                self.song_cue = SongCue::Done;
+                return;
+            }
+            PlayState::Playing | PlayState::Paused => {}
+        }
+        let status = io.music.status();
+        let speed = f64::from(io.music.settings.speed_percent.max(1)) / 100.0;
+        let drop_s = status.drop_s.unwrap_or(0.0);
+        let Some(f) = &mut self.flight else { return };
+        let left_s = f.session.totality_in_s();
+        if left_s == Some(0.0) || f.session.eclipse_film.is_some() {
+            // A small error is less to hear than a jump.
+            if self.song_cue == SongCue::Held || (status.position_s - drop_s).abs() > 0.4 {
+                io.music.go(drop_s, io.audio);
+            }
+            self.song_cue = SongCue::Done;
+        } else if self.song_cue == SongCue::Running {
+            f.session.song_dropped = status.position_s >= drop_s;
+        } else if let Some(left_s) = left_s.filter(|s| *s <= drop_s / speed) {
+            // Late, it begins as far in as the shadow is near.
+            io.music.go((drop_s - left_s * speed).max(0.0), io.audio);
+            self.song_cue = SongCue::Running;
         }
     }
 
@@ -1400,6 +1501,14 @@ impl Game {
             }
         }
         let fl = &mut flight.session;
+        if fl.eclipse_film.is_some() {
+            if pressed(ButtonAction::FireGun) || pressed(ButtonAction::CycleCamera) {
+                fl.end_eclipse_film();
+            } else {
+                self.advance(dt_s);
+                return;
+            }
+        }
         fl.apply_switches(actions);
         fl.step_pointer(actions, dt_s);
         fl.hold_eject(actions.is_held(ButtonAction::Eject), dt_s);
@@ -1788,6 +1897,9 @@ impl Game {
 
         // After the show, which opens the menu when it ends.
         let menu_open = self.menu.is_open();
+        if !menu_open {
+            self.cue_song(io);
+        }
         if menu_open {
             self.debrief_s += dt_s;
         }
@@ -1827,9 +1939,14 @@ impl Game {
             f.session.aim_pointer();
             let alive = f.session.world.player().is_alive();
             // Menus own the screen; the flight HUD would only add noise.
-            let quiet =
-                (menu_open && !writing) || (online && !alive) || ends || f.session.shows_crash();
+            let quiet = (menu_open && !writing)
+                || (online && !alive)
+                || ends
+                || f.session.shows_crash()
+                || f.session.eclipse_film.is_some();
             let film = self.aside.is_some();
+            let hush = f.session.film_hush();
+            let song = io.music.state() == PlayState::Playing;
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
             let from_cockpit = scene.cockpit.is_some();
@@ -1838,6 +1955,7 @@ impl Game {
             for hud in glass.into_iter().chain(&mut scene.hud) {
                 hud.units = self.settings.units.hud();
                 hud.brightness = f32::from(self.settings.hud_brightness_percent) / 100.0;
+                hud.brightness *= 1.0 - hush;
                 if from_cockpit {
                     hud.brightness *= hud_knob;
                 }
@@ -1848,6 +1966,9 @@ impl Game {
                     // The keys on the hint do other things here.
                     (hud.show_hints, hud.steering) = (false, None);
                 }
+                if hush > 0.0 {
+                    (hud.show_hints, hud.show_panel) = (false, hud.show_panel && hush < 0.5);
+                }
                 if quiet {
                     (hud.show_help, hud.crashed) = (false, false);
                     (hud.gaze, hud.steering) = (None, None);
@@ -1857,7 +1978,11 @@ impl Game {
                 scene.hud = None;
             }
             scene.dark = dark.map(|s| if menu_open { page_opacity(s) } else { 1.0 });
-            if (!menu_open || writing) && !(ends && !f.session.ending.is_over()) {
+            let cinema = f.session.eclipse_film.filter(|_| !menu_open);
+            ui.letterbox = cinema.map(|c| c.letterbox());
+            if cinema.is_some() || (hush > 0.3 && !menu_open) {
+                // The song and the picture have this moment to themselves.
+            } else if (!menu_open || writing) && !(ends && !f.session.ending.is_over()) {
                 let objective = if let Some(b) = eject_card(&f.session, io.config) {
                     Some(b)
                 } else if online {
@@ -1885,7 +2010,9 @@ impl Game {
                 // notice is enough.
                 ui.toast = io.music.notice().map(str::to_owned);
             }
-            let mut heard = f.session.audio_frame((menu_open && !online) || stopped);
+            let mut heard = f
+                .session
+                .audio_frame((menu_open && !online) || stopped || (cinema.is_some() && song));
             if !self.settings.sky_effects.lightning {
                 heard.thunder = None;
             }
@@ -2093,6 +2220,11 @@ mod tests {
             assert!(g.is_barred(launch), "{launch:?}");
         }
         assert!(!g.is_barred(g.launch_for(&opts)));
+        // The one mission that brings this jet itself.
+        let own = g.missions.iter().position(|m| m.desc.aircraft.is_some());
+        let own = Launch::Mission(own.expect("race with the moon"));
+        assert!(!g.is_barred(own));
+        assert_eq!(g.jet_of(own).map(String::as_str), Some("xf15"));
         assert!(!g.can_fight());
         for address in [None, Some("127.0.0.1")] {
             g.go_online(address);
