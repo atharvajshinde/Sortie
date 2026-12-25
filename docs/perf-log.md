@@ -1206,3 +1206,52 @@ the chip, so compare the clouds, which are the same work in both builds. 2560x14
 - The first version of this ground cost 30 ms more. What made it affordable: every ground program but those for the shore and the airfield now
   runs 16 pixels wide (D-856).
 - Most in ten views of each map: Potato 79 draws, 143,775 triangles, 49 MB of textures; Medium 185, 390,134, 127 MB; High 246, 755,873, 158 MB.
+
+## Terrain packs and fights (2026-12-25)
+
+Iris Xe, vsync off, resolution 100 %, no motion blur, whole frame and its ground and cloud parts in ms. "Without" is the same build with
+`--no-packs`. Runs alternated without, with, with, without; both values are given. Textures are all textures of the game.
+
+Camera still, 2560x1440, 120 frames:
+
+| View | Quality | Frame without | Frame with | Ground without | Ground with | Clouds without / with | Textures without / with |
+|---|---|---|---|---|---|---|---|
+| Sierra, valley from 1,400 m | High | 14.9, 14.8 | 15.2, 15.2 | 6.6, 6.4 | 5.4, 5.4 | 4.3, 4.3 / 5.0, 5.0 | 473 / 503 MB |
+| Sierra, valley from 1,400 m | Medium | 8.2, 8.3 | 8.9, 10.5 | 5.4, 5.3 | 5.3, 6.2 | 0.1, 0.1 / 0.3, 0.3 | 385 / 410 MB |
+| Nordland, shore at 50 m | High | 20.5, 24.3 | 24.4, 23.7 | 10.0, 12.0 | 11.3, 10.9 | 5.8, 6.9 / 7.1, 6.9 | 474 / 486 MB |
+| Nordland, shore at 50 m | Medium | 14.6, 15.3 | 11.8, 11.7 | 9.6, 10.0 | 7.4, 7.3 | 0.7, 0.8 / 0.6, 0.6 | 386 / 396 MB |
+
+- The clock of the chip moves between runs, most of all in the Nordland rows. Measured against the clouds there, the ground on High costs about
+  8 % less with the pack (1.6 instead of 1.7 times the clouds).
+
+Fast low flight, start at Mach 0.9 and 150 m, 1920x1080, 900 frames:
+
+| Map | Quality | Frame without | Frame with | Worst frame without | Worst frame with | Textures without / with |
+|---|---|---|---|---|---|---|
+| Sierra | High | 17.8, 18.1 | 18.9, 18.8 | 21.8, 21.2 | 22.8, 25.7 | 463 / 533 MB |
+| Sierra | Medium | 11.1, 12.3 | 11.2, 12.0 | 13.9, 16.1 | 14.7, 16.8 | 373 / 435 MB |
+| Nordland | High | 14.0, 14.1 | 14.4, 14.4 | 19.3, 15.9 | 17.9, 18.3 | 463 / 484 MB |
+| Nordland | Medium | 10.6 | 10.5, 10.3 | 12.9 | 13.1, 14.5 | 373 / 391 MB |
+
+- No hitch from loading: the worst frames with a pack are at most 4.5 ms longer than without.
+- **Medium goes over its texture limit of 384 MB with a pack**, by up to 51 MB. Without one it already uses 373 to 386 MB in these views.
+- Every pack program but those of the airfield runs 16 pixels wide. The airfield falls back to 8 without a pack too.
+
+Fight 11_outnumbered, the build before the detailed ground against the one after, no pack, 1920x1080, 500 to 600 frames:
+
+| Quality | Frame | 99 % of frames under | Worst frame | Ground | Peak draws | Peak triangles | Textures |
+|---|---|---|---|---|---|---|---|
+| High | 25.8 → 25.8 ms | 35.6 → 31.5 | 55.9 → 37.1 | 3.9 → 4.2 | 208 → 228 | 526,440 → 538,280 | 510 → 540 MB |
+| Medium | 13.9 → 14.7 ms | 17.2 → 22.9 | 18.0 → 27.5 | 2.5 → 3.4 | 187 → 194 | 478,835 → 485,923 | 406 → 434 MB |
+| Potato | 10.4 → 10.9 ms | 13.4 → 15.4 | 16.0 → 16.1 | 3.5 → 4.4 | 87 → 91 | 134,913 → 141,925 | 62 → 81 MB |
+
+Low fights on Potato, start at Mach 0.7 and 60 m, 1280x720, 600 frames, most triangles in a frame (limit 150,000):
+
+| Mission | Before | After |
+|---|---|---|
+| 07_pair | 155,722 | 201,386 |
+| 11_outnumbered | 155,851 | 197,545 |
+| 18_below_the_ridges | 132,281 | 173,877 |
+| 20_lofoten_wall | 111,907 | 150,941 |
+
+- Over the limit, by the owner's choice (D-866). Draw calls stay at 131 or fewer.
