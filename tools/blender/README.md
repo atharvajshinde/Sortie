@@ -199,3 +199,14 @@ blender --background --python-exit-code 3 --python tools/blender/pilot_f16c.py -
   --jet f16c --out-dir assets/prepared/f16c --tier both
 cp assets/prepared/f16c/f16c_pilot_{high,potato}.glb data/aircraft/f16c/
 ```
+
+## The ships (`ships.py`)
+
+Makes the cargo ship, the fishing boat and the warship with four levels of detail each (D-832). It prints the triangles of each level.
+The solid boxes in `crates/sortie-core/src/ships.rs` must follow a change of the sizes; a test in `sortie-render` compares them.
+
+```sh
+blender --background --python-exit-code 3 --python tools/blender/ships.py -- --out data/ships/ships.glb
+```
+
+Without Blender, its Python module does the same: `pip install bpy`, then `python tools/blender/ships.py -- --out data/ships/ships.glb`.
