@@ -1260,6 +1260,18 @@ ejects. Draws, triangles and textures are from the profiler panel. Other work ra
 - Limits on Potato: 150 draws, 150,000 triangles, 128 MB. The first row had four computer jets, without the one whose pilot ejects.
 - Not measured: frame times on a real GPU, and other jets than the F-16C on Potato. Their smaller models have about as many triangles.
 
+Measured again with all branches of the round together, so over the detailed ground: `--crash-demo wrecks`, chase camera, Potato, 1280x720,
+500 frames on the Iris Xe, mean and most triangles in a frame (limit 150,000):
+
+| Jet | Sierra | Nordland |
+|---|---|---|
+| F-16C | 163,559, 248,839 | 183,868, 256,225 |
+| F-15C | 173,865, 251,649 | 191,386, 254,739 |
+| F/A-18C | 165,272, 246,290 | 183,884, 249,808 |
+
+- Over the limit. A single jet parked in the Sierra already draws 186,827, so most of it is ground, plants and the base.
+- The frames over Nordland took 9.2 ms in the mean, 99 % of them under 10.9 ms.
+
 ## Terrain packs and fights (2026-12-25)
 
 Iris Xe, vsync off, resolution 100 %, no motion blur, whole frame and its ground and cloud parts in ms. "Without" is the same build with
