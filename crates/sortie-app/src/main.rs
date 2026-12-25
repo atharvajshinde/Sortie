@@ -27,6 +27,7 @@ mod flexing;
 mod game;
 mod hangar;
 mod input;
+mod installs;
 mod jets;
 mod logbook;
 mod map_edge;

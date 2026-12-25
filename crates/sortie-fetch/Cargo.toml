@@ -1,0 +1,20 @@
+[package]
+name = "sortie-fetch"
+description = "Downloads files over HTTPS: resumes, reports progress, can be cancelled. Knows nothing about what it fetches."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustls.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

@@ -31,6 +31,9 @@ allow = [
     "Apache-2.0",
     "Zlib",        # SDL2 itself
     "Unicode-3.0", # unicode-ident and friends
+    "ISC",         # ring, rustls-webpki, untrusted (D-880)
+    "BSD-3-Clause", # subtle, used by rustls (D-880)
+    "CDLA-Permissive-2.0", # webpki-roots: Mozilla's list of certificate authorities (D-880)
 ]
 # Add further permissive licences only when a reviewed dependency needs one.
 confidence-threshold = 0.9

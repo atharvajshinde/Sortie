@@ -35,6 +35,7 @@ use crate::cockpit::{Cockpit, Fittings, Role, Task};
 use crate::film::Projector;
 use crate::films::{self, FilmMeta, SavedFilm};
 use crate::hangar::Hangar;
+use crate::installs::{self, Installs};
 use crate::jets::{LoadedJet, load_company, load_jet};
 use crate::logbook::{Logbook, MIN_LOGGED_S, Outcome, Recorder};
 use crate::map_edge::{leaving_area_return_heading_deg, with_leaving_area_banner};
@@ -190,6 +191,9 @@ pub struct Game {
     /// Packs that were found; `None` flies without.
     packs: Option<Vec<Installed>>,
     packs_dir: PathBuf,
+    installs: Installs,
+    /// What the last download or dropped file came to, and seconds left.
+    notice: Option<(String, f64)>,
     /// The pack that the loaded map is drawn with.
     map_pack: Option<PathBuf>,
     logbook: Logbook,
@@ -267,6 +271,7 @@ impl Game {
         let progress = Progress::load(&config_dir);
         let packs = (!opts.no_packs).then(|| packs::list(data_dir, &config_dir));
         let packs_dir = packs::folder(&config_dir);
+        let installs = Installs::new(&config_dir);
         let mut menu = Menu::default();
         menu.select_map(&maps, HOME_MAP);
         Ok(Self {
@@ -302,6 +307,8 @@ impl Game {
             maps,
             packs,
             packs_dir,
+            installs,
+            notice: None,
             map_pack: None,
             logbook,
             films,
@@ -1256,6 +1263,7 @@ impl Game {
             maps: &self.maps,
             packs: self.packs.as_deref().unwrap_or_default(),
             packs_dir: &self.packs_dir,
+            installs: &self.installs,
             logbook: &self.logbook,
             films: &self.films,
             film_message: self.film_message.as_deref(),
@@ -1399,11 +1407,18 @@ impl Game {
             Command::SaveFilm => self.save_current_film(),
             Command::WatchSavedFilm(i) => self.request_saved_film(i, renderer)?,
             Command::DeleteFilm(i) => self.delete_saved_film(i),
-            Command::FindPacks => {
-                if let Some(found) = &mut self.packs {
-                    *found = packs::list(&self.data_dir, &self.config_dir);
+            Command::FindPacks => self.find_packs(),
+            Command::Download(map) => self.installs.download(map),
+            Command::CancelDownload(map) => self.installs.cancel(map),
+            Command::DiscardDownload(map) => self.installs.discard(map),
+            Command::OpenPacksFolder => {
+                if let Err(e) = std::fs::create_dir_all(&self.packs_dir) {
+                    tracing::warn!("cannot make {}: {e}", self.packs_dir.display());
                 }
+                self.open_outside(&file_url(&self.packs_dir));
             }
+            Command::OpenDownloadPage => self.open_outside(installs::RELEASE_PAGE),
+            Command::OpenLink(url) => self.open_outside(url),
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
                 if let Some(c) = self.lobby.client() {
@@ -1427,6 +1442,57 @@ impl Game {
             Command::Quit => return Ok(true),
         }
         Ok(false)
+    }
+
+    fn find_packs(&mut self) {
+        if let Some(found) = &mut self.packs {
+            *found = packs::list(&self.data_dir, &self.config_dir);
+        }
+    }
+
+    /// Opens a page or a folder with the system's own program. Runs of a
+    /// fixed length open nothing.
+    fn open_outside(&mut self, url: &str) {
+        tracing::info!("opening {url}");
+        if !self.persist {
+            return;
+        }
+        match sdl2::url::open_url(url) {
+            Ok(()) => self.say("Opened in your browser or file manager.".to_owned()),
+            Err(e) => {
+                tracing::warn!("cannot open {url}: {e}");
+                self.say(format!("It could not be opened: {url}"));
+            }
+        }
+    }
+
+    fn say(&mut self, text: String) {
+        self.notice = Some((text, NOTICE_S));
+    }
+
+    /// A file was dropped on the window.
+    pub fn drop_file(&mut self, file: &std::path::Path, music: &MusicPlayer) {
+        let said = self.installs.take(file, music.dir());
+        self.say(said);
+    }
+
+    fn poll_installs(&mut self, music: &mut MusicPlayer, dt_s: f64) {
+        if let Some((_, left)) = &mut self.notice {
+            *left -= dt_s;
+            if *left <= 0.0 {
+                self.notice = None;
+            }
+        }
+        for news in self.installs.poll() {
+            if news.packs_changed {
+                self.find_packs();
+                // The next flight reads the new file.
+                self.map_pack = None;
+            } else {
+                music.rescan();
+            }
+            self.say(news.text);
+        }
     }
 
     /// The mission (index) the campaign flies next.
@@ -1938,6 +2004,7 @@ impl Game {
     ) -> Scene {
         self.time_s += dt_s;
         self.look_for_song(io.music, dt_s);
+        self.poll_installs(io.music, dt_s);
         let night = self.settings.night_cards;
         io.audio.set_levels(self.settings.audio_levels());
         if let Some(scene) = self.show_frame(io, width, height, dt_s) {
@@ -2107,6 +2174,11 @@ impl Game {
             scene
         };
         let board = online && (self.show_scores || self.lobby.between_rounds());
+        if let Some(share) = self.installs.checking().filter(|_| menu_open) {
+            ui.toast = Some(format!("Checking the pack: {:.0}%", share * 100.0));
+        } else if let Some((text, _)) = &self.notice {
+            ui.toast = Some(text.clone());
+        }
         ui.page = self.with_menu(io, |menu, d| {
             let page = if writing { None } else { menu.build(d) };
             page.or_else(|| board.then(|| menu.score_board(d)))
@@ -2135,6 +2207,20 @@ const HOME_MAP: &str = "sierra";
 const SHOW_SKY: &str = "dusk";
 /// Seconds between looks into the music folder for the missing song.
 const SONG_LOOK_S: f64 = 1.0;
+
+/// Seconds a notice about a download or a dropped file stays.
+const NOTICE_S: f64 = 6.0;
+
+/// A folder as an address.
+fn file_url(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = path
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23")
+        .replace('?', "%3F");
+    format!("file:///{}", path.trim_start_matches('/'))
+}
 
 /// Cockpit switches that act when pressed.
 fn outcome(s: &FlightSession) -> Outcome {

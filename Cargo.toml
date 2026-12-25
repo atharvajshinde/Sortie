@@ -14,6 +14,7 @@ publish = false
 sortie-assets = { path = "crates/sortie-assets" }
 sortie-audio = { path = "crates/sortie-audio" }
 sortie-core = { path = "crates/sortie-core" }
+sortie-fetch = { path = "crates/sortie-fetch" }
 sortie-gl = { path = "crates/sortie-gl" }
 sortie-input = { path = "crates/sortie-input" }
 sortie-render = { path = "crates/sortie-render" }
@@ -27,17 +28,20 @@ ab_glyph = "0.2"
 glam = "0.34"
 glow = "0.18"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
+libc = "0.2"
 meshopt = "0.7"
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 nanomp3 = { version = "0.2", default-features = false, features = ["std"] }
 png = "0.18"
 ron = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sdl2 = { version = "0.39", features = ["bundled", "static-link"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi", "std"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 winresource = { version = "0.1.34", default-features = false }
 
 [workspace.lints.rust]

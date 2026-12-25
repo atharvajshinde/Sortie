@@ -783,6 +783,9 @@ Each crate added to the workspace, with its justification.
 | `tracing` 0.1 | all | Locked convention for logs. |
 | `tracing-subscriber` 0.3 (`fmt`, `env-filter`, `ansi`) | core | Formats `tracing` output and reads `RUST_LOG`; default features trimmed. |
 | `png` 0.18 | render, terrain, assets | Reads and writes screenshots/goldens and decodes embedded PNG textures in baked `.glb` bundles. Pure Rust, small; `image` would pull many unused codecs. |
+| `ureq` 3.6 (`rustls-no-provider`, `rustls-webpki-roots`) | fetch | Blocking HTTPS client for downloading packs (D-880): redirects and byte ranges, no async runtime. MIT OR Apache-2.0. |
+| `rustls` 0.23 (`ring`, `std`, `tls12`) | fetch | TLS for `ureq` with the `ring` provider, which builds with a C compiler alone (the default `aws-lc-rs` wants CMake and NASM on Windows). Apache-2.0 OR ISC OR MIT. |
+| `libc` 0.2 | fetch (Unix) | `statvfs`, for the free space before a download. Already in the tree. MIT OR Apache-2.0. |
 | `nanomp3` 0.2 (`std` only) | audio | Decodes the user's MP3 files (D-169). Pure Rust without `unsafe`, MIT OR Apache-2.0, no dependencies beyond its own core crate; `symphonia` is MPL-2.0, which D-002 rules out. |
 | `serde` 1 (`derive`) | terrain, sim, audio, tools | Locked decision (data files via `serde`). |
 | `ron` 0.12 | terrain, sim, audio, tools | Locked decision for human-edited data files (`terrain.ron`, `aircraft.ron`, bake manifests). |
@@ -1873,3 +1876,15 @@ The whole of it is in `docs/radar-plan.md`.
 - **The parking brake works online** (part of D-828). The battery, generator, starter and fuel switches still answer "Not available online".
 - **D-829: `sortie-tools online-trip` flies the proof.** Two computer pilots play over real UDP sockets on 127.0.0.1, through a made-up bad link with
   delay, jitter and loss. Both take off, one lands and is rearmed, and it prints how far jets are from the server's.
+
+## Downloading and installing packs (2026-12-25)
+
+- **D-880: The game may download packs, after a click** (replaces the last part of D-860). `sortie-fetch` does HTTPS only (plain HTTP to this
+  computer, for tests), follows redirects, resumes, and sends no name, version or system: the User-Agent is `downloader/1.0`. It blocks, so
+  it runs on its own thread. New licences in `deny.toml`: ISC, BSD-3-Clause and CDLA-Permissive-2.0, all permissive.
+- **D-881: Downloads and dropped files are handled on threads of their own** (`installs.rs`), so no frame waits. A download goes to a `.part`
+  file in the packs folder, is checked part by part, must be for the map asked for, and is renamed; a damaged one is deleted. A dropped
+  song is copied and never replaces a different one of the same name. Packs are published as a release with the fixed tag `packs-1`.
+  `SORTIE_PACKS_URL` points the game at a test server, and `--drop FILE` acts as a drop on the window.
+- **D-882: One line in the main menu and above the missions mentions a map's missing pack,** on Medium and High only, never in flight.
+  `Del` on it, or a switch under Settings > Packs, removes it for good.

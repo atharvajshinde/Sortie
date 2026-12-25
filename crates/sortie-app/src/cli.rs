@@ -64,6 +64,8 @@ pub struct Options {
     pub keys: Vec<Option<Keycode>>,
     /// Ignore installed packs.
     pub no_packs: bool,
+    /// Files to treat as dropped on the window.
+    pub drops: Vec<PathBuf>,
     /// Map of the first free flight, a folder name in `data/terrain`.
     pub map: Option<String>,
     /// Load a specific Lua mission by id (e.g. `01_training` or `02_intercept`).
@@ -137,6 +139,7 @@ impl Default for Options {
             time_s: None,
             free_fly: false,
             no_packs: false,
+            drops: Vec::new(),
             view: None,
             sun: None,
             sky: None,
@@ -278,6 +281,7 @@ Options:
   --fixed-step                 Move the game on by 1/60 s each frame, so that two runs fly the same
   --install-pack <FILE>        Check a downloaded .sortiepack, copy it to its place and quit
   --no-packs                   Fly without the packs
+  --drop <FILE>                Act as if this file was dropped on the window (for checks)
   -h, --help                   Show this help
   -V, --version                Show the version
 
@@ -338,6 +342,9 @@ where
                 return Ok(Command::InstallPack(PathBuf::from(value(
                     "--install-pack",
                 )?)));
+            }
+            "--drop" => {
+                opts.drops.push(PathBuf::from(value("--drop")?));
             }
             "--no-packs" => opts.no_packs = true,
             "--gl" => {

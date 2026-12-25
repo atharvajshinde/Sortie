@@ -6,6 +6,7 @@ use sortie_core::ships::ShipKind;
 use sortie_input::{AxisAction, ButtonAction, apply_bipolar, apply_unipolar};
 use sortie_net::fleet::JET_NAMES;
 use sortie_net::protocol::{MAX_PLAYERS, Mode, RosterEntry, Side, Start};
+use sortie_render::QualityTier;
 use sortie_render::ui_overlay::{Place, UiItem};
 use sortie_script::{CampaignDesc, CampaignFlight, MissionKind, PlayerStart, desc::MissionDesc};
 use sortie_sim::aircraft::START_FUEL_FRACTION;
@@ -24,9 +25,10 @@ use sortie_core::sky_effects::SkyEffect;
 use crate::campaign::{Progress, Standing};
 use crate::films::SavedFilm;
 use crate::hangar::Part;
+use crate::installs::Stage;
 use crate::logbook::{Entry, Fate, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
-use crate::packs;
+use crate::packs::{self, Offer};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 use crate::start_place::StartPlace;
 
@@ -43,6 +45,10 @@ pub const DANCE_TRACK: &str = "macarena";
 /// What the name of the song for the race with the moon contains, best first.
 /// It comes from the player's own music folder, like the other.
 pub const ECLIPSE_TRACKS: [&str; 3] = ["on the floor", "dance floor", "hardtekk"];
+/// Where the two songs can be heard. The game neither ships nor downloads
+/// them (D-169).
+const ECLIPSE_SONG_URL: &str = "https://www.youtube.com/watch?v=-WfYA7kxZZc";
+const DANCE_SONG_URL: &str = "https://www.youtube.com/watch?v=OToBXEuYvmo";
 
 fn row(item: UiItem, act: Act, help: &str) -> Row {
     Row {
@@ -277,7 +283,7 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
     let rows = match page {
         Page::Main => {
             tag = env!("CARGO_PKG_VERSION").to_owned();
-            main(d)
+            main(menu, d)
         }
         Page::Fly => fly(menu, d),
         Page::FreeFlight => {
@@ -424,7 +430,7 @@ fn map_name<'a>(menu: &Menu, d: &'a MenuData<'_>) -> &'a str {
     d.maps.get(menu.map).map_or("the map", |m| m.name.as_str())
 }
 
-fn main(d: &MenuData<'_>) -> Vec<Row> {
+fn main(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     let last = d.settings.last_flight.as_ref().and_then(|l| match l {
         LastFlight::Mission(id) => d
@@ -478,7 +484,36 @@ fn main(d: &MenuData<'_>) -> Vec<Row> {
         ),
         link("Quit", Page::Quit, "Close Sortie."),
     ]);
+    rows.extend(pack_hint(menu, d));
     rows
+}
+
+/// One line about the pack of the chosen map, while it is missing and would
+/// show.
+fn pack_hint(menu: &Menu, d: &MenuData<'_>) -> Option<Row> {
+    let tier = d.settings.quality.tier().unwrap_or(d.tier);
+    if d.flight.is_some() || !d.settings.pack_hint || tier == QualityTier::Potato {
+        return None;
+    }
+    let map = d.maps.get(menu.map)?;
+    let offer = packs::OFFERS.iter().find(|o| o.map == map.id)?;
+    let here = d
+        .packs
+        .iter()
+        .any(|i| i.pack.is_ok() && i.is_for(offer.map));
+    if here || d.installs.stage(offer.map) != Stage::Idle {
+        return None;
+    }
+    let what = match offer.map {
+        "sierra" => "Aerial photographs, the shape of the ground and buildings.",
+        _ => "The shape of the ground and buildings only, without photographs.",
+    };
+    Some(link_with(
+        &format!("Finer ground for {}", map.name),
+        format!("Free, {}", packs::size_label(offer.size_bytes)),
+        Page::Packs,
+        &format!("{what} Del hides this line for good."),
+    ))
 }
 
 /// What stands in the place of the start of a mission or an online game while
@@ -504,6 +539,7 @@ fn fly(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
         Act::Map,
         "Missions and free flight below are for this map.",
     )];
+    rows.extend(pack_hint(menu, d));
     for (kind, title) in [
         (MissionKind::Training, "Training"),
         (MissionKind::Combat, "Missions"),
@@ -1012,13 +1048,20 @@ fn briefing(i: usize, fly: Row, d: &MenuData<'_>) -> Vec<Row> {
         ));
         rows.push(fact("Its width", u.distance(2.0 * e.umbra_radius_m)));
         let song = ECLIPSE_TRACKS.iter().find_map(|name| d.music.find(name));
-        rows.push(match song.and_then(|i| d.music.tracks().get(i)) {
-            Some(track) => fact("Music", track.name.clone()),
-            None => text(format!(
-                "For its music, put a song with \"on the floor\" in its name into {}",
-                d.music.dir().display()
-            )),
-        });
+        match song.and_then(|i| d.music.tracks().get(i)) {
+            Some(track) => rows.push(fact("Music", track.name.clone())),
+            None => rows.extend([
+                text(format!(
+                    "For its music, drop a song with \"on the floor\" in its name on the window, or put it into {}",
+                    d.music.dir().display()
+                )),
+                action(
+                    "Hear that song on YouTube",
+                    Act::Do(Command::OpenLink(ECLIPSE_SONG_URL)),
+                    "Opens your browser. Sortie does not download songs.",
+                ),
+            ]),
+        }
     }
     rows.push(heading("Forces"));
     let hostile: Vec<_> = desc.enemies.iter().filter(|e| !e.friendly).collect();
@@ -1134,6 +1177,11 @@ fn need_song(d: &MenuData<'_>) -> Vec<Row> {
         text(d.music.dir().display().to_string()),
         text("The game goes on by itself once the file is there."),
         action("Look again", Act::Music(MusicRow::Rescan), ""),
+        action(
+            "Hear the song on YouTube",
+            Act::Do(Command::OpenLink(DANCE_SONG_URL)),
+            "Opens your browser. Sortie does not download songs.",
+        ),
         action("Quit to desktop", Act::Do(Command::Quit), ""),
     ]
 }
@@ -1627,7 +1675,7 @@ fn music(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     if p.tracks().is_empty() {
         rows.push(text(format!(
-            "No tracks yet. Put WAV or MP3 files in {}, then choose Look for new files.",
+            "No tracks yet. Drop WAV or MP3 files on the window, or put them in {}.",
             p.dir().display()
         )));
     } else {
@@ -1703,6 +1751,16 @@ fn music(d: &MenuData<'_>) -> Vec<Row> {
             "Look for new files",
             act(MusicRow::Rescan),
             "Read the music folder again.",
+        ),
+        action(
+            "Song of mission 21, on YouTube",
+            Act::Do(Command::OpenLink(ECLIPSE_SONG_URL)),
+            "On the Floor x Hardtekk (ultra slowed), floorage. Opens your browser.",
+        ),
+        action(
+            "Song of the opening, on YouTube",
+            Act::Do(Command::OpenLink(DANCE_SONG_URL)),
+            "Macarena (slowed + reverb), LegoGuy Productions. Opens your browser.",
         ),
     ]);
     if !p.tracks().is_empty() {
@@ -2273,11 +2331,6 @@ fn pilot_look(d: &MenuData<'_>) -> Vec<Row> {
     ]
 }
 
-/// The people whose work ships in the game. Details and links are in
-/// `assets/CREDITS.md`.
-/// Page of the packs to download.
-const PACKS_PAGE: &str = "github.com/atharvajshinde/Sortie/releases";
-
 fn packs(d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = vec![text(
         "Packs add detail to a map's ground on Medium and High quality. They change only the picture: missions, films and online games are the same with and without.",
@@ -2285,57 +2338,136 @@ fn packs(d: &MenuData<'_>) -> Vec<Row> {
     for offer in &packs::OFFERS {
         rows.push(heading(offer.title));
         rows.push(text(offer.about));
-        let usable = d
-            .packs
-            .iter()
-            .find_map(|i| i.pack.as_ref().ok().filter(|p| p.info().map == offer.map));
-        if let Some(p) = usable {
-            let off = d.settings.packs_off.iter().any(|m| m == offer.map);
-            rows.push(choice(
-                "In use",
-                on_off(!off),
-                Act::Set(Field::Pack(offer.map)),
-                "Takes effect with the next flight.",
-            ));
-            let size = packs::size_label(p.size_bytes());
-            rows.push(fact(
-                "Installed",
-                format!("Edition {}, {size}", p.info().edition),
-            ));
-            rows.extend(p.info().credits.iter().map(text));
-        } else if let Some(e) = d
-            .packs
-            .iter()
-            .find(|i| i.is_for(offer.map))
-            .and_then(|i| i.pack.as_ref().err())
-        {
-            rows.push(warning("Installed", "Cannot be used"));
-            rows.push(text(e));
-            // Something to choose, so that the page opens at the reason.
-            rows.push(action(
-                "Look again",
-                Act::Do(Command::FindPacks),
-                "Reads the folder again once the file is replaced.",
-            ));
-        } else {
-            rows.push(fact("Installed", "No"));
-            let size = packs::size_label(offer.size_bytes);
-            rows.push(fact("File", format!("{}, {size}", offer.file)));
-        }
+        pack_rows(d, offer, &mut rows);
     }
-    rows.push(heading("To install"));
-    rows.push(text(format!(
-        "Download the file from {PACKS_PAGE} and put it in {}, then choose Look again. Or start the game once with --install-pack and the file, which also checks it.",
-        d.packs_dir.display()
-    )));
-    rows.push(action(
-        "Look again",
-        Act::Do(Command::FindPacks),
-        "Reads the folder for packs again.",
-    ));
+    rows.extend([
+        heading("By hand"),
+        text(format!(
+            "Download a file from the download page, then drop it on this window, or put it in {}.",
+            d.packs_dir.display()
+        )),
+        action(
+            "Open the download page",
+            Act::Do(Command::OpenDownloadPage),
+            "Opens your browser.",
+        ),
+        action(
+            "Open the packs folder",
+            Act::Do(Command::OpenPacksFolder),
+            "Opens your file manager.",
+        ),
+        action(
+            "Look again",
+            Act::Do(Command::FindPacks),
+            "Reads the folder for packs again.",
+        ),
+        choice(
+            "Mention packs in the menu",
+            on_off(d.settings.pack_hint),
+            Act::Set(Field::PackHint),
+            "One line in the main menu and above the missions.",
+        ),
+    ]);
     rows
 }
 
+/// Where the pack of one map stands, and what can be done.
+fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
+    let map = offer.map;
+    let size = packs::size_label(offer.size_bytes);
+    let share = |done: u64, total: u64| {
+        if total == 0 {
+            return "Connecting".to_owned();
+        }
+        let percent = done * 100 / total;
+        let (done, total) = (packs::size_label(done), packs::size_label(total));
+        format!("{percent}%, {done} of {total}")
+    };
+    let download = |label: &str| {
+        action(
+            label,
+            Act::Do(Command::Download(map)),
+            "Goes on in the background. You can fly meanwhile.",
+        )
+    };
+    let stage = d.installs.stage(map);
+    match &stage {
+        Stage::Downloading {
+            done_bytes,
+            total_bytes,
+            waiting,
+        } => {
+            let now = share(*done_bytes, *total_bytes);
+            if *waiting {
+                rows.push(warning("Waiting for the connection", now));
+            } else {
+                rows.push(fact("Downloading", now));
+            }
+            rows.push(action(
+                "Cancel download",
+                Act::Do(Command::CancelDownload(map)),
+                "What has arrived is kept.",
+            ));
+            return;
+        }
+        Stage::Checking(share) => {
+            rows.push(fact("Checking", format!("{:.0}%", share * 100.0)));
+            return;
+        }
+        _ => {}
+    }
+    let usable = d
+        .packs
+        .iter()
+        .find_map(|i| i.pack.as_ref().ok().filter(|p| p.info().map == map));
+    if let Stage::Failed(why) = &stage {
+        rows.push(warning("Download", "Failed"));
+        rows.push(text(why.clone()));
+    }
+    if let Some(p) = usable {
+        let off = d.settings.packs_off.iter().any(|m| m == map);
+        let size = packs::size_label(p.size_bytes());
+        rows.push(fact(
+            "Installed",
+            format!("Edition {}, {size}", p.info().edition),
+        ));
+        rows.push(choice(
+            "In use",
+            on_off(!off),
+            Act::Set(Field::Pack(map)),
+            "Takes effect with the next flight.",
+        ));
+        rows.extend(p.info().credits.iter().map(text));
+        return;
+    }
+    if let Some(e) = d
+        .packs
+        .iter()
+        .find(|i| i.is_for(map))
+        .and_then(|i| i.pack.as_ref().err())
+    {
+        rows.push(warning("Installed", "Cannot be used"));
+        rows.push(text(e));
+    }
+    if let Stage::Unfinished {
+        done_bytes,
+        total_bytes,
+    } = stage
+    {
+        rows.push(fact("Downloaded so far", share(done_bytes, total_bytes)));
+        rows.push(download("Go on with the download"));
+        rows.push(action(
+            "Delete what has arrived",
+            Act::Do(Command::DiscardDownload(map)),
+            "Frees the space. A new download starts from the beginning.",
+        ));
+    } else {
+        rows.push(download(&format!("Download, {size}")));
+    }
+}
+
+/// The people whose work ships in the game. Details and links are in
+/// `assets/CREDITS.md`.
 fn credits() -> Vec<Row> {
     vec![
         text(

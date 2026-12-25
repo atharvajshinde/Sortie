@@ -379,14 +379,18 @@ with and without it, and players with and without one can fly together. The game
 | HD Terrain: Sierra | Heights every 2.5 to 5 m, aerial photographs with 1.25 to 2.5 m to the pixel, 2,276 real buildings | 883 MB |
 | HD Terrain: Nordland | Heights every 2.5 to 5 m, 3,678 real buildings. No aerial photographs | 101 MB |
 
-**The files are not online yet.** Once you have one, start the game with it once, which checks and copies it:
+In the game, open **Settings > Packs** and press **Download**. It goes on in the background, can be cancelled, and goes on where it stopped.
+Nothing is downloaded without that click. **The two files are not online yet**, so for now the button says they were not found.
+
+If you have a file already, drop it on the game window. It is checked and copied to its place. These work too:
 
 ```sh
 sortie --install-pack hd-terrain-sierra.sortiepack
 ```
 
-Or put it in the folder that **Settings > Packs** shows. Packs are switched on and off there too. A damaged or unfinished file is refused with
-the reason. The scripts that make the packs from public data are in `scripts/hd/`.
+or putting it in the folder that **Settings > Packs** opens. Packs are switched on and off there. A damaged or unfinished file is refused with
+the reason. While a map's pack is missing, the main menu says so in one line on Medium and High; `Del` on that line removes it for good.
+The scripts that make the packs from public data are in `scripts/hd/`.
 
 ## First flight
 
@@ -481,7 +485,7 @@ Padlock keeps the camera on your target. `F2` shows every key and lets you chang
 <details>
 <summary><b>Play your own music</b></summary>
 
-Sortie ships no music, but it plays yours. Put WAV or MP3 files in this folder, then press `F4`:
+Sortie ships no music, but it plays yours. Drop WAV or MP3 files on the game window, or put them in this folder, then press `F4`:
 
 - Linux: `~/.config/sortie/music`, or under `$XDG_CONFIG_HOME`
 - Windows: `%APPDATA%\sortie\music`
@@ -489,6 +493,12 @@ Sortie ships no music, but it plays yours. Put WAV or MP3 files in this folder, 
 In flight, `P` plays or pauses, and `,` and `.` change track. The player has volume, speed (50 to 150%), shuffle and
 repeat. Music gets quieter while a warning or missile tone sounds. A track can be up to 20 minutes long and uses about
 10 MB of memory per minute.
+
+The songs the game was made with can be opened from **Settings > Sound > Music**. They are other people's work, so Sortie neither ships nor
+downloads them:
+
+- Mission 21: [ON THE FLOOR X HARDTEKK (Ultra Slowed)](https://www.youtube.com/watch?v=-WfYA7kxZZc), floorage
+- The opening: [Macarena (Slowed + Reverb)](https://www.youtube.com/watch?v=OToBXEuYvmo), LegoGuy Productions
 
 </details>
 
