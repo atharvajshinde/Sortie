@@ -13,8 +13,8 @@
             acmr_after: 1.025,
             overdraw_after: 1.064,
             fetch_ratio_after: 1.002,
-            file_bytes: 1722040,
-            content_hash: "e9f3b3b80ca1a4e6",
+            file_bytes: 1721972,
+            content_hash: "c88e0acba4624686",
         ),
         (
             lod: "lod1",
