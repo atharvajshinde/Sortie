@@ -68,6 +68,32 @@ const THRIFTY_LOD_SCALE: f32 = 3.0;
 /// model ends at 80 m, where a jet is about 140 pixels wide.
 const POTATO_LOD_SCALE: f32 = 2.5;
 
+/// Coarsest detail that a broken jet has on Potato, by how many broken ones are
+/// nearer and whether there are others at all. Several wrecks lie close
+/// together after a fight, and only one of them is looked at.
+fn wreck_lod(nearer: usize, broken: usize) -> usize {
+    match (nearer, broken) {
+        (0, 0 | 1) => 0,
+        (0, _) => 1,
+        _ => 2,
+    }
+}
+
+/// Floor for the LOD of jet `i` among all that are drawn.
+fn potato_floor(instances: &[AircraftInstance], i: usize) -> usize {
+    let broken = |a: &AircraftInstance| !a.anim.loose.gone.is_empty();
+    let me = &instances[i];
+    if !broken(me) {
+        return 0;
+    }
+    let far = me.position_rel_m.length_squared();
+    let all = instances.iter().filter(|a| broken(a));
+    let nearer = all
+        .clone()
+        .filter(|a| a.position_rel_m.length_squared() < far);
+    wreck_lod(nearer.count(), all.count())
+}
+
 /// Selects external LOD index `0..=3` from camera distance with hysteresis.
 pub fn select_lod(distance_m: f32, prev_lod: Option<usize>) -> usize {
     match prev_lod {
@@ -1352,7 +1378,11 @@ impl AircraftPass {
                     select_lod(dist * scale, Some(self.lod_memory[i]))
                 };
                 self.lod_memory[i] = chosen;
-                chosen
+                if use_potato {
+                    chosen.max(potato_floor(instances, i))
+                } else {
+                    chosen
+                }
             });
             let lod = &aircraft.lods[lod_idx.min(3)];
             let inst_mat = Mat4::from_rotation_translation(inst.rotation, inst.position_rel_m);
@@ -1941,6 +1971,13 @@ mod tests {
     fn plume_grows_with_reheat_and_follows_the_petals() {
         assert!(plume_size_m(true, 1.0, 1.0).1 > 2.0 * plume_size_m(true, 1.0, 0.2).1);
         assert!(plume_size_m(true, 1.0, 1.0).0 > plume_size_m(true, 0.2, 1.0).0);
+    }
+
+    #[test]
+    fn only_a_lone_wreck_is_drawn_in_full_on_potato() {
+        assert_eq!(wreck_lod(0, 1), 0);
+        assert_eq!(wreck_lod(0, 3), 1);
+        assert_eq!((wreck_lod(1, 3), wreck_lod(2, 3)), (2, 2));
     }
 
     #[test]

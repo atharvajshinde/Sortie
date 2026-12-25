@@ -2,6 +2,8 @@
 
 use glam::{DVec3, Quat, Vec2, Vec3};
 use sortie_core::breakup::{Breaks, Section, Sections};
+use sortie_render::color::Rgba8;
+use sortie_render::effects::BillboardParticle;
 use sortie_render::jumper::{Jumper, JumperPose, Parachute};
 use sortie_render::torn::LooseParts;
 use sortie_sim::combat::{CombatAircraft, CombatWorld};
@@ -66,6 +68,26 @@ pub fn jumpers(
         .collect()
 }
 
+/// The fire of the rockets under the seats, for the effects of the frame.
+pub fn rocket_fire(world: &CombatWorld, blend: Blend, cam_pos: DVec3) -> Vec<BillboardParticle> {
+    let all = world.aircraft.iter().chain(&world.wrecks);
+    let burning = (all.filter_map(|ac| ac.escape.as_ref())).filter(|e| e.burns());
+    let puff = |e: &Escape, k: u8| {
+        let back = f32::from(k) / 7.0;
+        let (pos, att) = blend.loose(&e.seat);
+        let down = att * DVec3::new(-0.15, 0.0, 0.55 + 2.4 * f64::from(back));
+        BillboardParticle {
+            pos_rel_m: (frames::ned_to_render_pos(pos + down) - cam_pos).as_vec3(),
+            radius_m: 0.22 + 0.5 * back,
+            color: Rgba8([255, 205 - 14 * k, 120 - 14 * k, 235 - 28 * k]),
+            additive: true,
+        }
+    };
+    burning
+        .flat_map(|e| (0..8).map(move |k| puff(e, k)))
+        .collect()
+}
+
 /// Where the pilot is drawn, in the render world.
 pub fn pilot_at(e: &Escape, blend: Blend) -> DVec3 {
     frames::ned_to_render_pos(blend.moved(e.pilot_ned_m, e.vel_ned_mps))
@@ -99,7 +121,6 @@ fn jumper(e: &Escape, blend: Blend, cam_pos: DVec3, ground: &impl Fn(f64, f64) -
     Jumper {
         canopy: body(&e.canopy),
         seat: body(&e.seat),
-        burns: e.burns(),
         drogue: e.has_drogue().then(|| dir(e.up)),
         pilot: (at - cam_pos).as_vec3(),
         facing: Vec3::new(sin as f32, 0.0, -cos as f32),

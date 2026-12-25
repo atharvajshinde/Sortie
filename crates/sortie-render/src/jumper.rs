@@ -44,9 +44,8 @@ const VEST: Rgb = [0.75, 0.33, 0.02];
 const METAL: Rgb = [0.07, 0.075, 0.08];
 const CUSHION: Rgb = [0.035, 0.04, 0.03];
 const YELLOW: Rgb = [0.70, 0.45, 0.02];
-const GLASS: Rgb = [0.09, 0.11, 0.12];
-const FRAME: Rgb = [0.16, 0.17, 0.18];
-const FLAME: Rgb = [1.0, 0.86, 0.45];
+const GLASS: Rgb = [0.022, 0.030, 0.036];
+const FRAME: Rgb = [0.19, 0.20, 0.21];
 
 /// What the pilot does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +86,6 @@ pub struct Jumper {
     pub canopy: (Vec3, Quat),
     /// The seat, placed the same way.
     pub seat: (Vec3, Quat),
-    /// Its rocket burns.
-    pub burns: bool,
     /// The small parachute behind the seat trails this way.
     pub drogue: Option<Vec3>,
     /// The pilot's hips.
@@ -221,7 +218,7 @@ impl Build {
     /// Thin line that never gets narrower than most of a pixel.
     fn line(&mut self, a: Vec3, b: Vec3, wide_m: f32, color: Rgb) {
         let middle = a.midpoint(b);
-        let half = 0.5 * wide_m.max(middle.length() * 0.000_8);
+        let half = 0.5 * wide_m.max(middle.length() * 0.001_4);
         let side = (b - a).cross(middle).normalize_or(Vec3::X) * half;
         let n = -middle.normalize_or(Vec3::Y);
         self.quad([a - side, a + side, b + side, b - side], [n; 4], color, 1.0);
@@ -253,7 +250,7 @@ impl Build {
     }
 
     /// The seat about its middle; the pilot's hips are at its origin.
-    fn seat(&mut self, (at, turn): (Vec3, Quat), burns: bool) {
+    fn seat(&mut self, (at, turn): (Vec3, Quat)) {
         let a = Axes::turned(at, turn);
         let v = Vec3::new;
         self.block(&a, v(0.0, 0.18, -0.30), v(0.23, 0.55, 0.07), METAL);
@@ -271,10 +268,6 @@ impl Build {
                 (0.025, 0.025),
                 FRAME,
             );
-        }
-        if burns {
-            let (from, to) = (a.p(0.0, -0.5, -0.12), a.p(0.0, -2.3, -0.3));
-            self.bar(from, to, (0.13, 0.01), FLAME);
         }
     }
 
@@ -486,9 +479,10 @@ impl Build {
             self.jet_canopy(j.canopy);
         }
         if near(j.seat.0) {
-            self.seat(j.seat, j.burns);
+            self.seat(j.seat);
             if let Some(trails) = j.drogue {
-                self.drogue(j.seat.0, trails);
+                // Its lines come out behind the head.
+                self.drogue(Axes::turned(j.seat.0, j.seat.1).p(0.0, 0.7, -0.36), trails);
             }
         }
         if !near(j.pilot) {
@@ -576,7 +570,6 @@ mod tests {
         Jumper {
             canopy: (Vec3::new(9.0, 2.0, 30.0), Quat::IDENTITY),
             seat: (Vec3::new(0.0, -5.0, 25.0), Quat::IDENTITY),
-            burns: true,
             drogue: Some(Vec3::Z),
             pilot: Vec3::new(0.0, 0.0, 22.0),
             facing: Vec3::X,

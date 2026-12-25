@@ -28,6 +28,8 @@ const LEFT_S: f64 = 0.42;
 /// pilot is down, seconds.
 const DRIFT_S: f64 = 14.0;
 const STANDS_S: f64 = 4.5;
+/// Lower than this the landing is worth the wait, metres.
+const LANDS_SOON_M: f64 = 55.0;
 /// A jet that still flies this long after it should have hit was saved.
 const SPARED_S: f64 = 1.2;
 /// The eject key has to be held this long, seconds.
@@ -138,10 +140,12 @@ impl Ending {
             }
             // The empty jet may crash meanwhile, that ends nothing.
             State::Drifting { since_s } => {
-                let down_s = me.escape.map(|e| e.down_s.unwrap_or(0.0));
-                let over = down_s.is_none_or(|s| s > STANDS_S);
-                // Whoever is about to land is watched to the end.
-                if over || self.enough || since_s > DRIFT_S && down_s == Some(0.0) {
+                let over = me.escape.is_none_or(|e| {
+                    let at = e.pilot_ned_m;
+                    let high = -at.z - ground_m(at.y, -at.x) > LANDS_SOON_M;
+                    e.down_s.map_or(since_s > DRIFT_S && high, |s| s > STANDS_S)
+                });
+                if over || self.enough {
                     State::Dark { since_s: 0.0 }
                 } else {
                     State::Drifting {
