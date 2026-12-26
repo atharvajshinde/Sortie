@@ -3,7 +3,8 @@
 //! Solid bodies are models ([`figures`]), drawn like the people of the
 //! airbase; cloth and lines are built for every frame ([`cloth`]). An
 //! ejection costs four draws: bodies, cloth, and once the sky is there the
-//! lines and shade that are blended over it.
+//! lines and shade that are blended over it. Medium and High add two for the
+//! shadow of the nearest one ([`shadow`]).
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sortie_gl::{
@@ -14,7 +15,9 @@ use sortie_gl::{
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::livery::block_format;
 use crate::near_lamps::NearLamps;
-use crate::people::{BODY_ATTRIBUTES, PeopleError, PeopleProgram, Pictures, STRIDE, Stream};
+use crate::people::{
+    BODY_ATTRIBUTES, PeopleError, PeopleProgram, Pictures, STRIDE, Stream, sun_patch,
+};
 use crate::renderer::NOWHERE;
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
@@ -22,12 +25,14 @@ use crate::worker::{Job, Progress};
 
 mod cloth;
 mod figures;
+mod shadow;
 
 pub use cloth::Parachute;
 pub use figures::JumperPose;
 
 use cloth::{Cloth, Detail, Hold};
 use figures::{Bodies, Figures, Piece, Prepared, level, pose};
+use shadow::{Caster, FigureShadow, Ground, nearest};
 
 /// Nothing is drawn farther away than this, and no body farther than that,
 /// metres.
@@ -44,7 +49,7 @@ const KIT_RUNS_S: f32 = 1.1;
 /// The raft is blown up this long after the pilot is in the water, seconds.
 const RAFT_S: (f32, f32) = (1.8, 3.4);
 /// The bridle of the drogue comes out behind the head: port, up, ahead.
-const BRIDLE_M: [Vec3; 2] = [Vec3::new(0.17, 0.62, -0.30), Vec3::new(-0.17, 0.62, -0.30)];
+const BRIDLE_M: [Vec3; 2] = [Vec3::new(0.14, 0.70, -0.42), Vec3::new(-0.14, 0.70, -0.42)];
 
 /// One ejection in camera-relative render space.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +78,8 @@ struct Build<'a> {
     bodies: &'a mut Bodies,
     figures: Option<&'a Figures>,
     detail: Detail,
+    /// Everybody whose shadow could be drawn.
+    casters: Vec<Caster>,
 }
 
 impl Build<'_> {
@@ -125,6 +132,13 @@ impl Build<'_> {
             };
             let body = f.add_pilot(self.bodies, level, (at, turn), &pose, wet);
             hold.fittings = body.fittings();
+            self.casters.push(Caster {
+                middle: at,
+                ground: down.then(|| Ground {
+                    at: ground,
+                    slope: j.chute.map_or(Vec2::ZERO, |c| c.slope),
+                }),
+            });
             if let Some(s) = j.kit_s {
                 self.kit(j, f, (level, body.hook()), s, &hold);
             }
@@ -134,7 +148,12 @@ impl Build<'_> {
             if down {
                 let slope = j.chute.map_or(Vec2::ZERO, |c| c.slope);
                 let long = if what == JumperPose::Lying { 1.1 } else { 0.75 };
-                let dark = 0.65 * (t * 3.0).min(1.0);
+                // What the body keeps off the sky. Potato has only this.
+                let dark = match self.detail {
+                    Detail::Coarse => 0.65,
+                    Detail::Middle | Detail::Fine => 0.40,
+                };
+                let dark = dark * (t * 3.0).min(1.0);
                 self.cloth.shade(ground, Vec2::splat(long), dark, slope);
             }
         }
@@ -212,6 +231,8 @@ pub(crate) struct JumperPass {
     /// Those of [`Models::Here`], or a grey dot.
     pictures: Option<Pictures>,
     people: Option<PeopleProgram>,
+    /// Potato has none.
+    shadow: Option<FigureShadow>,
     program: Program,
     atmo: AtmosphereUniforms,
     u_view_proj: Uniform,
@@ -266,6 +287,7 @@ impl JumperPass {
             models: Models::None,
             pictures: None,
             people: None,
+            shadow: None,
             atmo: AtmosphereUniforms::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
             program,
@@ -284,7 +306,14 @@ impl JumperPass {
             self.tier = Some(tier);
             self.models = Models::None;
             self.pictures = Some(Pictures::blank(gl, tier)?);
-            self.people = Some(PeopleProgram::new(gl, tier == QualityTier::Potato)?);
+            self.shadow = None;
+            self.people = Some(if tier == QualityTier::Potato {
+                PeopleProgram::new(gl, true)?
+            } else {
+                let lit = PeopleProgram::with(gl, "#define SUN_SHADOW 1\n")?;
+                self.shadow = Some(FigureShadow::new(gl, tier, &lit)?);
+                lit
+            });
             self.warm.0 = false;
         }
         if matches!(self.models, Models::None) {
@@ -349,20 +378,33 @@ impl JumperPass {
                 Models::None | Models::Coming(_) | Models::Missing => None,
             },
             detail,
+            casters: Vec::new(),
         };
         for j in jumpers {
             b.add(j);
         }
+        let mut caster = nearest(b.casters.into_iter());
         let mut cloth = b.cloth;
         if let (Some(people), Some(pictures)) = (&self.people, &self.pictures) {
             let mut view_proj = view_proj;
             if !self.warm.0 && self.bodies.indices.is_empty() {
                 view_proj = NOWHERE;
+                caster = Some(Caster {
+                    middle: Vec3::ZERO,
+                    ground: None,
+                });
                 self.bodies.vertices = vec![0; 3 * STRIDE];
                 self.bodies.indices = [0_u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()).collect();
             }
             if !self.bodies.indices.is_empty() {
                 self.warm.0 = true;
+                let Bodies { vertices, indices } = &self.bodies;
+                self.figures.upload(vertices, indices)?;
+                let count = indices.len() / 4;
+                if let Some(shadow) = &mut self.shadow {
+                    let sun = Vec3::from_array(view.sun_dir);
+                    shadow.cast(gl, caster, sun, (&self.figures.vao, count), size)?;
+                }
                 gl.set_depth(DepthMode::TestAndWrite);
                 gl.set_blend(BlendMode::Opaque);
                 gl.set_cull(CullMode::None);
@@ -371,8 +413,10 @@ impl JumperPass {
                 people
                     .atmo
                     .light_object(&people.program, palette, &NearLamps::default(), true);
-                let Bodies { vertices, indices } = &self.bodies;
-                self.figures.draw(gl, vertices, indices)?;
+                if let Some(shadow) = &self.shadow {
+                    shadow.apply(people)?;
+                }
+                gl.draw_indexed_triangles(&self.figures.vao, 0, count)?;
             }
         }
         let mut view_proj = view_proj;
@@ -404,7 +448,7 @@ impl JumperPass {
     /// Blends lines and shade over the finished sky and clouds. Call after
     /// [`JumperPass::draw`].
     pub(crate) fn draw_lines(
-        &self,
+        &mut self,
         gl: &Gl,
         view: &SkyView,
         palette: &SkyPalette,
@@ -412,6 +456,17 @@ impl JumperPass {
     ) -> Result<(), GlError> {
         if self.blended.count == 0 {
             return Ok(());
+        }
+        if let (Some(shadow), Some(tier)) = (&mut self.shadow, self.tier) {
+            let sun = Vec3::from_array(view.sun_dir);
+            let (key, sky) = (palette.light.sun, palette.light.sky_ambient);
+            let [r, g, b, dark] = sun_patch(tier, key, sky, sun.y);
+            // That is its colour on light concrete. They may come down on
+            // anything, and on asphalt it would shine blue.
+            let grey = (r + g + b) / 3.0;
+            let shade = [r, g, b].map(|c| 0.6 * (0.3 * c + 0.7 * grey));
+            let shade = [shade[0], shade[1], shade[2], dark];
+            shadow.draw_ground(gl, sun, shade, view_proj)?;
         }
         self.begin(gl, view, palette, view_proj);
         gl.set_depth(DepthMode::TestOnly);

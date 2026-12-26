@@ -35,7 +35,7 @@ use crate::texcomp::compress_srgba_mips;
 pub mod motion;
 mod shadows;
 
-pub(crate) use shadows::ShadowLight;
+pub(crate) use shadows::{ShadowLight, sun_patch};
 
 /// Who somebody is and what they wear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -726,7 +726,11 @@ pub(crate) struct PeopleProgram {
 
 impl PeopleProgram {
     pub(crate) fn new(gl: &Gl, potato: bool) -> Result<Self, GlError> {
-        let define = if potato { "#define POTATO 1\n" } else { "" };
+        Self::with(gl, if potato { "#define POTATO 1\n" } else { "" })
+    }
+
+    /// The variant that `define` names.
+    pub(crate) fn with(gl: &Gl, define: &str) -> Result<Self, GlError> {
         let program = gl.create_program(&ProgramDesc {
             label: "people",
             vertex: &format!("{define}{}", shaders::PEOPLE_VERT),

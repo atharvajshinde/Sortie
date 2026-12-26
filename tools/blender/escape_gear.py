@@ -1,6 +1,6 @@
-"""The fighter pilot of `escape.py` and what leaves the jet with them. All of it is original geometry on the CC0
-MakeHuman body. Places on the body are canonical decimetres, as in `people_gear.py`; the seat, the kit and the raft
-are in metres about the pilot's hips. ESTIMATED: every size of the equipment, by eye from public photographs."""
+"""The fighter pilot of `escape.py` and what leaves the jet with them. The helmet and the seat come from
+`escape_models.py`, everything else is original geometry on the CC0 MakeHuman body. Places on the body are canonical
+decimetres, as in `people_gear.py`; the seat, the kit and the raft are in metres about the pilot's hips. ESTIMATED: every size of the equipment, by eye from public photographs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+import escape_models as em
 import people_body as pb
 import people_gear as pg
 import people_kit as pk
@@ -22,7 +23,7 @@ PILOT = pb.Look("Pilot", 1.80, {
     (190, 138, 112), (52, 38, 28), 0.3, "coverall", iris=(74, 92, 96), curl=(26, 36, 22), thumb=(8, 14, 16), seed=41, stubble=0.4)
 SEAT, KIT, RAFT, LOBES = (pb.Look(n, 1.0, {}, (120, 120, 120), (0, 0, 0), 0.0, "") for n in ("Seat", "Kit", "Raft", "Lobes"))
 LOOKS = [PILOT, SEAT, KIT, RAFT, LOBES]
-BUDGET = {"Pilot": (30000, 7000, 1100), "Seat": (12000, 3200, 420), "Kit": (900, 340, 60), "Raft": (2200, 700, 130), "Lobes": (900, 300, 60)}
+BUDGET = {"Pilot": (33500, 7800, 1200), "Seat": (26000, 12000, 700), "Kit": (900, 340, 60), "Raft": (2200, 700, 130), "Lobes": (900, 300, 60)}
 
 
 # --------------------------------------------------------------------------
@@ -111,72 +112,6 @@ def brow(a):
     return 7.86 - 1.42 * smooth(0.80, 1.16, a) + 0.30 * smooth(1.9, 2.7, a)
 
 
-def helmet(s: pg.Skin) -> Mesh:
-    return pg.shell(s, 0.33, brow, n=72, m=16, lip=0.12)
-
-
-def edge_roll(s: pg.Skin) -> Mesh:
-    """Rubber round the rim."""
-    pts = []
-    mid = V(0, 7.60, 0.22)
-    for a in np.linspace(0, 2 * math.pi, 73)[:-1]:
-        e = math.atan2(brow(a) - mid[1], 1.0)
-        d = V(math.sin(a) * math.cos(e), math.sin(e), math.cos(a) * math.cos(e))
-        pts.append(mid + d * (s.dome(d) + 0.27))
-    p = np.array(pts)
-    for _ in range(3):
-        p = 0.5 * p + 0.25 * (np.roll(p, 1, 0) + np.roll(p, -1, 0))
-    p = np.concatenate([p, p[:1]])
-    return tube(p, 0.075, 8, caps=False)
-
-
-def visor(s: pg.Skin) -> Mesh:
-    """Dark visor, pulled down: one smooth sheet from over the brow to the mask."""
-    a = np.linspace(-1.20, 1.20, 37)
-    top = np.array([s.reach(q, 7.86) for q in a])
-    top = np.convolve(np.r_[top[:3], top, top[-3:]], np.ones(7) / 7, "valid") + 0.42
-    rows = []
-    for f in np.linspace(0, 1, 11):
-        low = 6.90 + 0.20 * smooth(0.45, 0.05, np.abs(a)) + 0.16 * smooth(0.8, 1.2, np.abs(a))
-        y = 8.22 + (low - 8.22) * f
-        bulge = 0.055 * math.sin(math.pi * f) - 0.13 * smooth(0.35, 0.0, f)
-        r = top + bulge - 0.02 * f
-        rows.append(np.stack([np.sin(a) * r, y, 0.25 + np.cos(a) * r * 1.02], 1))
-    inner = [r - unit(r - V(0, 7.5, 0.25)) * 0.035 for r in rows[::-1]]
-    return pk.grid([*rows, *inner, rows[0]])
-
-
-def visor_track(s: pg.Skin) -> Mesh:
-    """The knobs at the temples and the cover edge over the brow."""
-    parts = []
-    for side in (1, -1):
-        d = unit(V(side * math.sin(1.22), 0.13, math.cos(1.22)))
-        at = V(0, 7.60, 0.22) + d * (s.dome(d) + 0.33)
-        k = lathe([(0, -0.03), (0.17, -0.03), (0.17, 0.07), (0.13, 0.10), (0, 0.10)], 14)
-        x = unit(np.cross(V(0, 1, 0), d))
-        k.p = k.p @ np.stack([x, d, np.cross(x, d)], 0) + at
-        parts.append(pk.outward(k))
-    a = np.linspace(-1.20, 1.20, 25)
-    row = [V(0, 7.60, 0.22) + unit(V(math.sin(q), 0.62, math.cos(q))) * (s.dome(unit(V(math.sin(q), 0.62, math.cos(q)))) + 0.345) for q in a]
-    parts.append(sweep(row, (0, 1, -0.5), 0.09, 0.035))
-    return pk.join(parts)
-
-
-MASK = ((1.02, 0.60, 0.50, 6.70), (1.22, 0.59, 0.53, 6.70), (1.50, 0.50, 0.50, 6.70), (1.76, 0.40, 0.43, 6.70), (1.95, 0.32, 0.34, 6.68), (2.06, 0.23, 0.25, 6.64), (2.08, 0.10, 0.10, 6.62))
-
-
-def mask() -> Mesh:
-    """Shell over nose, mouth and chin, narrower at the top."""
-    rows = []
-    th = np.arange(28) * 2 * math.pi / 28
-    for z, hw, hh, cy in MASK:
-        up = np.sin(th)
-        x = hw * np.sign(np.cos(th)) * np.abs(np.cos(th)) ** 0.85 * (1 - 0.34 * np.clip(up, 0, 1) - 0.12 * np.clip(-up, 0, 1))
-        rows.append(np.stack([x, cy + hh * up, z + 0.10 * np.clip(-up, 0, 1) * (z < 1.3) - 0.10 * np.abs(np.cos(th)) * (z < 1.6)], 1))
-    rows.append([[0, 6.62, 2.08]] * 28)
-    return pk.grid(rows, close=True)
-
-
 def turned(profile, n, at, to) -> Mesh:
     """A lathe whose axis runs from `at` towards `to`."""
     m = lathe(profile, n)
@@ -186,23 +121,9 @@ def turned(profile, n, at, to) -> Mesh:
     return pk.outward(m)
 
 
-def mask_fittings(s: pg.Skin) -> Mesh:
-    """Valves, microphone plug and the bayonets that hook into the helmet."""
-    cup = [(0, 0), (0.165, 0), (0.175, 0.05), (0.15, 0.13), (0.10, 0.15), (0, 0.14)]
-    parts = [turned(cup, 18, (0, 6.74, 2.03), (0, 0.12, 1)), turned([(0, 0), (0.17, 0), (0.17, 0.16), (0.14, 0.20), (0, 0.20)], 16, (0, 6.40, 1.80), (0, -0.75, 0.65))]
-    for side in (1, -1):
-        a, r = 1.13, s.reach(1.13, 6.95)
-        end = V(side * math.sin(a) * (r + 0.36), 6.98, 0.25 + math.cos(a) * (r + 0.36))
-        for y0, y1 in ((6.86, 0.05), (6.60, -0.06)):
-            path = spline([(side * 0.40, y0, 1.60), (side * 0.66, 0.5 * (y0 + 6.98 + y1), 1.38), end + V(0, y1, 0)], 4)
-            parts.append(sweep(path, (0, 1, 0), 0.11, 0.03))
-        parts.append(block((0.10, 0.26, 0.24), 0.03, end))
-    return pk.join(parts)
-
-
 def hose(body: pb.Body, head: pg.Head) -> tuple[Mesh, Mesh]:
     """Ribbed oxygen hose from the mask to its connector on the harness, and that connector."""
-    a = V(0, 6.27, 1.93) * head.k + head.o
+    a = em.OUTLET * head.k + head.o
     end = body.at((0.86, 3.30, 1.45)) + V(0.004, 0.0, 0.062)
     pts = [a, a + V(0.001, -0.034, 0.026), body.at((0.06, 5.25, 1.2)) + V(0.004, 0.0, 0.110), body.at((0.32, 4.35, 1.5)) + V(0.004, 0, 0.082), end + V(-0.004, 0.045, 0.008), end]
     path = spline(pts, 18)
@@ -335,12 +256,11 @@ def pilot(base: pk.Base, body: pb.Body, cloth: Mesh) -> list[pg.Part]:
     m = pg.lips_shut(skin.cut(body, skin.head))
     m, _ = pk.clip(m, np.minimum.reduce([DM * (7.98 - m.c[:, 1]), DM * (m.c[:, 1] - 5.45), DM * (collar(m.c) + 0.14 - 0.22 * smooth(0.9, 0.2, m.c[:, 2]))]))
     add("head", m, "skin", (1900, 420, 60), 1.2)
-    add("helmet", head(flat(helmet(skin))), "helmet55", (2300, 560, 130), 1.6)
-    add("helmet edge", head(flat(edge_roll(skin))), "rubber", (800, 180, 0), 0.8)
-    add("visor", head(flat(visor(skin))), "visor", (1100, 260, 60), 1.0)
-    add("visor track", head(flat(visor_track(skin))), "darkmetal", (420, 100, 0))
-    add("mask", head(flat(mask())), "mask", (420, 170, 44), 1.6)
-    add("mask fittings", head(flat(mask_fittings(skin))), "darkmetal", (620, 150, 0), 1.2)
+    # Thick enough that nothing of the skull shows through.
+    whole = em.helmet()
+    worn = pk.metric(head(whole))
+    worn.place = whole.place
+    add("helmet", worn, "helmet", (9000, 2200, 330), 1.5).coarse(head(em.fewer(whole, 320, block=0.12)))
     tubes, joint = hose(body, head)
     add("hose", flat(tubes), "rubber", (2100, 420, 34), 0.9)
     add("connector", flat(joint), "steel", (240, 70, 0))
@@ -348,7 +268,7 @@ def pilot(base: pk.Base, body: pb.Body, cloth: Mesh) -> list[pg.Part]:
 
 
 # --------------------------------------------------------------------------
-# The seat: a sled of the ACES II kind. Metres, hips at the origin, back along -Z.
+# The seat. Metres, hips at the origin, back along -Z.
 # --------------------------------------------------------------------------
 def solid(parts: list[Mesh]) -> Mesh:
     m = pk.join(parts)
@@ -356,100 +276,26 @@ def solid(parts: list[Mesh]) -> Mesh:
     return m.rigid("Hips")
 
 
-def cushion(w, h, d, rows, cols, at, r=None) -> Mesh:
-    """Quilted pad facing +Z."""
-    n = 8
-    u, v = np.linspace(-1, 1, cols * n + 1), np.linspace(-1, 1, rows * n + 1)
-    grid = []
-    for y in v:
-        puff = np.abs(np.sin((u + 1) * 0.5 * cols * math.pi)) ** 0.45 * abs(math.sin((y + 1) * 0.5 * rows * math.pi)) ** 0.45
-        side = smooth(1.0, 0.90, np.abs(u)) * smooth(1.0, 0.94, abs(y))
-        grid.append(np.stack([u * w / 2, np.full_like(u, y * h / 2), d * side * (0.62 + 0.38 * puff)], 1))
-    m = pk.grid(grid)
-    if m.normals()[:, 2].mean() < 0:
-        m.t = m.t[:, ::-1]
-    return m.moved(np.eye(3) if r is None else r, at)
+# Triangles of the pieces by paint, for the first two levels.
+SEAT_COUNTS = {"seatmetal": (9000, 3600), "cushion": (3000, 1000), "wellmetal": (1700, 600), "steel": (3000, 800), "webbing": (2600, 600)}
+# What is left of a piece far away: its largest bodies, and their triangles.
+SEAT_FAR = {0: (2, 90), 1: (2, 60), 5: (3, 70), 6: (2, 270)}
 
 
-def plate_with(points, thick, axis_x) -> Mesh:
-    """Flat plate in the Y-Z plane with this outline (y, z), at `axis_x`."""
-    a = np.array(points, float)
-    mid = a.mean(0)
-    ring = lambda x, k: [(x, *(mid + (q - mid) * k)) for q in a]  # noqa: E731
-    h = thick / 2
-    return pk.outward(pk.grid([[(axis_x - h, *mid)] * len(a), ring(axis_x - h, 0.97), ring(axis_x - h * 0.4, 1.0), ring(axis_x + h * 0.4, 1.0), ring(axis_x + h, 0.97), [(axis_x + h, *mid)] * len(a)], close=True))
-
-
-def rivets(points, normal, r=0.0042) -> list[Mesh]:
-    return [turned([(0, 0), (r, 0), (r * 0.8, r * 0.5), (0, r * 0.65)], 6, p, normal) for p in points]
+def largest_bodies(m: Mesh, n: int) -> Mesh:
+    g = em.groups(m)
+    return em.only(m, np.isin(g, np.argsort(-np.bincount(g))[:n]))
 
 
 def seat() -> list[pg.Part]:
-    parts: list[pg.Part] = []
-
-    def add(name, m, mat, count, density=0.75):
-        parts.append(pg.Part(name, flat(solid(m if isinstance(m, list) else [m])), mat, count, density))
-
-    pan, back = -0.135, -0.175
-    # Frame: two side beams, back shell, bucket.
-    beam = [(-0.47, -0.06), (0.02, -0.05), (0.40, -0.115), (0.60, -0.15), (0.60, -0.31), (-0.44, -0.33), (-0.49, -0.18)]
-    bucket = [(-0.47, 0.30), (-0.20, 0.34), (-0.075, 0.33), (-0.045, 0.27), (-0.035, 0.05), (0.02, -0.05), (-0.47, -0.06), (-0.49, 0.18)]
-    add("sides", [plate_with(q, 0.020, s * 0.246) for s in (1, -1) for q in (beam, bucket)], "seatmetal", (440, 180, 64))
-    add("shell", [block((0.480, 1.10, 0.030), 0.006, (0, 0.10, back - 0.065)), block((0.480, 0.026, 0.52), 0.006, (0, pan - 0.055, 0.045)), block((0.480, 0.30, 0.022), 0.005, (0, pan - 0.20, 0.300)),
-                  block((0.480, 0.022, 0.50), 0.005, (0, -0.475, 0.04))], "seatmetal", (240, 140, 40))
-    ribs = [block((0.030, 0.22, 0.012), 0.003, (s * x, pan - 0.20, 0.316)) for s in (1, -1) for x in (0.08, 0.19)]
-    ribs += [block((0.44, 0.018, 0.016), 0.003, (0, y, back - 0.088)) for y in (-0.38, -0.18, 0.02, 0.22, 0.42)]
-    add("ribs", ribs, "seatmetal", (420, 120, 0))
-    bolts = [(s * 0.257, y, z) for s in (1, -1) for y, z in ((-0.42, 0.24), (-0.42, 0.0), (-0.42, -0.24), (-0.12, 0.28), (-0.10, 0.10), (-0.05, -0.12), (0.15, -0.16), (0.15, -0.28), (0.35, -0.18), (0.35, -0.29), (0.55, -0.20), (0.55, -0.28))]
-    add("bolts", [q for p in bolts for q in rivets([p], (np.sign(p[0]), 0, 0))], "steel", (900, 0, 0))
-    # Rails, rollers, catapult tube with its nozzle, and the pitch rocket below.
-    rails = []
-    for s in (1, -1):
-        rails += [block((0.034, 1.24, 0.034), 0.005, (s * 0.150, 0.06, -0.300)), block((0.052, 1.24, 0.008), 0.002, (s * 0.150, 0.06, -0.318))]
-        rails += [turned([(0, -0.016), (0.024, -0.016), (0.024, 0.016), (0, 0.016)], 14, (s * 0.186, y, -0.318), (1, 0, 0)) for y in (-0.40, 0.05, 0.52)]
-    add("rails", rails, "steel", (620, 220, 32))
-    barrel = [turned([(0, 0), (0.040, 0), (0.040, 0.02), (0.034, 0.03), (0.034, 1.02), (0.040, 1.03), (0.040, 1.07), (0, 1.07)], 18, (0, -0.52, -0.300), (0, 1, 0)),
-              turned([(0.026, 0.0), (0.030, 0.0), (0.050, 0.085), (0.046, 0.085), (0.020, 0.0)], 18, (0, -0.51, -0.290), (0, -1, -0.45))]
-    add("rocket", barrel, "burnt", (460, 170, 24))
-    stapac = [turned([(0, 0), (0.046, 0), (0.046, 0.14), (0, 0.14)], 16, (-0.07, -0.515, 0.02), (1, 0, 0)), turned([(0.014, 0), (0.018, 0), (0.034, 0.05), (0.030, 0.05), (0.012, 0)], 14, (0.0, -0.545, 0.02), (0, -1, 0.1)),
-              block((0.22, 0.05, 0.12), 0.008, (0, -0.505, -0.12))]
-    add("pitch rocket", stapac, "burnt", (420, 120, 0))
-    # Cushions.
-    add("back pad", cushion(0.40, 0.50, 0.050, 3, 2, (0, 0.125, back - 0.045)), "cushion", (1500, 380, 40), 1.0)
-    add("seat pad", cushion(0.41, 0.45, 0.055, 2, 2, (0, pan - 0.050, 0.075), pk.turn((1, 0, 0), -90)), "cushion", (1100, 300, 32), 1.0)
-    # Parachute container that is the head rest, with its lid, straps and pad.
-    box = [block((0.430, 0.300, 0.150), 0.030, (0, 0.600, -0.255)), block((0.440, 0.040, 0.160), 0.012, (0, 0.755, -0.255))]
-    add("container", box, "container", (300, 130, 30), 0.9)
-    add("head pad", cushion(0.24, 0.20, 0.045, 1, 2, (0, 0.610, -0.185)), "leatherpad", (560, 160, 16), 0.9)
-    strap = [block((0.030, 0.315, 0.158), 0.006, (s * 0.150, 0.600, -0.255)) for s in (1, -1)] + [block((0.438, 0.026, 0.156), 0.006, (0, 0.520, -0.255))]
-    add("container straps", strap, "webbing", (180, 80, 0))
-    # Pitots, drogue gun, sequencer, bottles and lines.
-    air = []
-    for s in (1, -1):
-        air += [block((0.030, 0.085, 0.050), 0.005, (s * 0.243, 0.690, -0.240)), tube([(s * 0.262, 0.700, -0.23), (s * 0.300, 0.725, -0.225), (s * 0.306, 0.728, -0.14)], (0.009, 0.008, 0.005), 8)]
-    add("pitots", air, "steel", (260, 90, 0))
-    add("drogue gun", [turned([(0, 0), (0.044, 0), (0.044, 0.02), (0.038, 0.025), (0.038, 0.17), (0.043, 0.175), (0.043, 0.19), (0.033, 0.19), (0.033, 0.15), (0, 0.15)], 18, (-0.292, 0.27, -0.235), (0, 1, -0.12)),
-                       block((0.020, 0.10, 0.06), 0.004, (-0.262, 0.33, -0.235))], "darkmetal", (420, 130, 18))
-    boxes = [block((0.040, 0.170, 0.110), 0.006, (0.276, 0.32, -0.235)), block((0.034, 0.105, 0.130), 0.005, (0.272, -0.28, 0.06)), block((0.030, 0.090, 0.080), 0.005, (-0.270, -0.28, 0.10))]
-    boxes += [turned([(0, -0.055), (0.018, -0.05), (0.024, -0.04), (0.024, 0.055), (0.012, 0.07), (0.012, 0.085), (0, 0.085)], 14, (s * 0.280, 0.10, -0.24), (0, 1, 0)) for s in (1, -1)]
-    add("boxes", boxes, "boxgrey", (420, 170, 20), 0.9)
-    lines = []
-    for s in (1, -1):
-        lines.append(tube(spline([(s * 0.262, -0.24, 0.06), (s * 0.268, -0.10, -0.02), (s * 0.268, 0.03, -0.18), (s * 0.268, 0.16, -0.27), (s * 0.268, 0.30, -0.29)], 6), 0.0048, 6))
-        lines.append(tube(spline([(s * 0.262, -0.30, 0.12), (s * 0.268, -0.35, 0.02), (s * 0.268, -0.36, -0.16), (s * 0.22, -0.40, -0.30)], 6), 0.0040, 6))
-    add("lines", lines, "steel", (700, 160, 0), 0.5)
-    # Guards for the arms, the handles and the belts.
-    guard = [tube(spline([(s * 0.262, -0.085, 0.30), (s * 0.272, 0.055, 0.31), (s * 0.272, 0.095, 0.24), (s * 0.268, 0.090, 0.08), (s * 0.262, -0.02, 0.02)], 6), 0.0095, 8) for s in (1, -1)]
-    add("arm guards", guard, "steel", (460, 130, 16))
-    loop = [tube(spline([(s * 0.036, pan + 0.010, 0.285), (s * 0.040, 0.000, 0.315), (s * 0.028, 0.046, 0.326), (0, 0.055, 0.328)], 6), 0.0085, 9) for s in (1, -1)]
-    side_pull = [tube(spline([(s * 0.262, -0.105, 0.290), (s * 0.268, -0.045, 0.350), (s * 0.268, -0.080, 0.385), (s * 0.262, -0.150, 0.335)], 6), 0.0080, 8) for s in (1, -1)]
-    add("handles", loop + side_pull, "stripes", (720, 220, 20), 1.2)
-    belts = []
-    for s in (1, -1):
-        belts.append(sweep(spline([(s * 0.10, 0.475, -0.195), (s * 0.105, 0.36, -0.130), (s * 0.10, 0.18, -0.105), (s * 0.12, 0.0, -0.095)], 6), (1, 0, 0), 0.044, 0.004))
-        belts.append(sweep(spline([(s * 0.225, -0.10, -0.12), (s * 0.20, -0.095, 0.02), (s * 0.135, -0.090, 0.13), (s * 0.12, -0.092, 0.20)], 6), (s * 0.4, 0, 1), 0.044, 0.004))
-    add("belts", belts, "webbing", (420, 130, 16), 0.9)
-    add("buckles", [block((0.060, 0.050, 0.012), 0.004, (s * 0.12, y, z)) for s in (1, -1) for y, z in ((0.02, -0.088), (-0.085, 0.19))], "steel", (180, 60, 0))
+    parts = []
+    for k, (mat, m) in enumerate(em.seat()):
+        p = pg.Part(f"seat {k}", flat(solid([m])), mat, (*SEAT_COUNTS.get(mat, (1500, 330)), 0), 0.75)
+        p.mesh.crisp = True
+        if k in SEAT_FAR:
+            n, count = SEAT_FAR[k]
+            p.coarse(solid([em.fewer(largest_bodies(m, n), count, block=0.016)]))
+        parts.append(p)
     return parts
 
 

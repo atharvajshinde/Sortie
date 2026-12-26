@@ -215,6 +215,56 @@ def normals(p, t):
     return unit(out)[same]
 
 
+def crisp(m: Mesh, most_deg=38.0) -> np.ndarray:
+    """Normals per triangle corner that do not run round edges sharper than `most_deg`."""
+    n = np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]])
+    face = unit(n)
+    _, same = np.unique(np.round(m.p * 1e5).astype(np.int64), axis=0, return_inverse=True)
+    corner = same.ravel()[m.t].ravel()
+    tri = np.repeat(np.arange(len(m.t)), 3)
+    order = np.argsort(corner, kind="stable")
+    ends = np.flatnonzero(np.diff(corner[order])) + 1
+    out = np.zeros((len(corner), 3))
+    least = np.cos(np.radians(most_deg))
+    for ids in np.split(order, ends):
+        f = tri[ids]
+        near = (face[f] @ face[f].T) > least
+        out[ids] = near @ n[f]
+    return unit(out).reshape(-1, 3, 3)
+
+
+def edged(m: Mesh, most_deg=38.0) -> Mesh:
+    """`m` with vertices of their own on both sides of sharp edges. They lie 0.03 mm apart, so `normals` does not run
+    round the edge."""
+    _, same = np.unique(np.round(m.p * 1e5).astype(np.int64), axis=0, return_inverse=True)
+    t = same.ravel()[m.t]
+    face = unit(np.cross(m.p[m.t[:, 1]] - m.p[m.t[:, 0]], m.p[m.t[:, 2]] - m.p[m.t[:, 0]]))
+    group = {i: i for i in range(3 * len(t))}
+
+    def top(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+
+    least, seen = np.cos(np.radians(most_deg)), {}
+    for f, tri in enumerate(t.tolist()):
+        for k in range(3):
+            a, b = tri[k], tri[(k + 1) % 3]
+            ca, cb = 3 * f + k, 3 * f + (k + 1) % 3
+            for g, oa, ob in seen.get((min(a, b), max(a, b)), ()):
+                if face[f] @ face[g] > least:
+                    group[top(ca if a < b else cb)] = top(oa)
+                    group[top(cb if a < b else ca)] = top(ob)
+            seen.setdefault((min(a, b), max(a, b)), []).append((f, *((ca, cb) if a < b else (cb, ca))))
+    _, first, new = np.unique([top(i) for i in range(3 * len(t))], return_index=True, return_inverse=True)
+    new = new.ravel()
+    old = m.t.ravel()[first]
+    lean = np.zeros((len(first), 3))
+    np.add.at(lean, new, np.repeat(face, 3, 0))
+    return Mesh(m.p[old] - unit(lean) * 3e-5, new.reshape(-1, 3), m.c[old], m.w[old], m.uv)
+
+
 def join(meshes):
     meshes = [m for m in meshes if len(m.t)]
     at = np.cumsum([0] + [len(m.p) for m in meshes])

@@ -3,7 +3,8 @@
 preserver, into `data/escape/` (headless Blender 5.x, or `bpy` from PyPI with Python 3.13).
 
 The body, its joints and weights are the CC0 MakeHuman base mesh (`fetch_assets.py`). The flight suit is dropped on it
-by the cloth solver of `people_body.py`; everything else is in `escape_gear.py` and `escape_paint.py`. The files have
+by the cloth solver of `people_body.py`; the helmet and the seat are the downloaded models of `escape_models.py`;
+everything else is in `escape_gear.py` and `escape_paint.py`. The files have
 the format of `people.py`, so the game reads both with one loader. The seat, the kit and the raft have the same
 skeleton with nothing in it, and their origin is told in `escape_gear.py`.
 
@@ -58,7 +59,8 @@ def shape(k: int, again: bool) -> None:
     else:
         pk.clear()
         parts, joints = {"Seat": eg.seat, "Kit": eg.kit, "Raft": eg.raft}[look.name](), nowhere
-    pg.BUDGET = eg.BUDGET[look.name]
+    # The seat has open edges, at which thinning stops a little early.
+    pg.BUDGET = tuple(int(n * (0.96 if look.name == "Seat" else 1.0)) for n in eg.BUDGET[look.name])
     (pe.WORK / f"{look.name}.pkl").write_bytes(pickle.dumps((pg.within_budget(parts), joints)))
 
 

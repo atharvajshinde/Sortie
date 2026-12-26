@@ -627,8 +627,8 @@ changes.
 
 The Sierra uses public-domain data from the US Geological Survey. Nordland uses heights by Kartverket, colours from EOxCloudless
 (modified Copernicus Sentinel data 2016) and land cover from ESA WorldCover, all CC BY 4.0 and changed for the game. The terrain packs add
-USA Structures and N50 buildings, both CC BY 4.0. The five airframes are based on CC0 models by `mgg8`, and
-the lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
+USA Structures and N50 buildings, both CC BY 4.0. The five airframes are based on CC0 models by `mgg8`. The
+pilot's helmet is by Chenzoss and the ejection seat by LM3D, both CC BY 4.0 and changed. The lettering is [B612](https://github.com/polarsys/b612), a typeface made for cockpit displays. Every asset, author and
 licence is in [`assets/CREDITS.md`](assets/CREDITS.md).
 
 Sortie was inspired by Linux Air Combat but is a separate project. It shares no code, assets, file formats or network

@@ -1,5 +1,5 @@
-"""Painted textures of `escape.py`: flight suit, G-suit, webbing, helmet, visor, mask and the seat. All original and
-made from rules and noise. Colours are 8-bit sRGB, as in `people_paint.py`, whose skin is used for the face."""
+"""Painted textures of `escape.py`: flight suit, G-suit, webbing, helmet, visor, mask and the seat. All made from
+rules and noise, except the helmet and mask, which take the pictures of their model. Colours are 8-bit sRGB, as in `people_paint.py`, whose skin is used for the face."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 import escape_gear as eg
+import escape_models as em
 import people_kit as pk
 import people_paint as pp
 from people_body import arm_part
@@ -120,30 +121,10 @@ def webbing(t):
 
 
 def helmet(t):
-    c = t.c
-    col = np.broadcast_to(rgb(150, 154, 156), c.shape).astype(np.float32) * (1 + 0.03 * N2.layers(c, 2.0, 4))[:, None]
-    # Broad reflective tape in an invented pattern, the seam over the crown, scuffs.
-    ax = np.abs(c[:, 0])
-    tape = smooth(0.012, -0.012, np.abs(c[:, 0]) - 0.13) * smooth(7.9, 8.0, c[:, 1])
-    ear = np.hypot(c[:, 1] - 7.25, c[:, 2] - 0.15)
-    ring = smooth(0.030, 0.015, np.abs(ear - 0.52)) * (ax > 0.7)
-    chevron = np.where((ax > 0.55) & (c[:, 2] < 0.1), smooth(0.075, 0.055, np.abs(c[:, 1] - 7.75 - 0.9 * (c[:, 2] + 0.4))), 0.0)
-    col = mix(col, rgb(46, 60, 88), np.maximum(tape, chevron))
-    col = mix(col, rgb(92, 96, 98), 0.8 * ring)
-    scuff = smooth(0.42, 0.60, N1(c * V(1, 6, 1), 7.0)) * smooth(0.0, 0.4, N2(c, 1.6))
-    col = mix(col, rgb(190, 192, 190), 0.35 * scuff)
-    grime = smooth(6.9, 6.4, c[:, 1])
-    col = mix(col, rgb(86, 82, 74), 0.35 * grime)
-    return col, 0.34 + 0.22 * scuff + 0.10 * N3.layers(c, 4.0, 3) - 0.08 * np.maximum(tape, chevron), 0.0005 * np.maximum(tape, chevron) - 0.0008 * ring
-
-
-def mask(t):
-    c = t.c
-    col = np.broadcast_to(rgb(54, 57, 55), c.shape).astype(np.float32) * (1 + 0.06 * N2.layers(c, 5.0, 3))[:, None]
-    seal = smooth(1.34, 1.24, c[:, 2])
-    col = mix(col, rgb(26, 26, 26), seal)
-    lip = line((c[:, 2] - 1.40) * 0.1, 0.0016, t.m)
-    return col * (1 - 0.35 * lip)[:, None], 0.52 + 0.18 * seal, -0.0010 * lip + 0.0012 * seal
+    """The picture the model came with. `c` begins with the place in it."""
+    path = em.RAW / "helmet.glb"
+    col = em.sampled(em.picture(path, "baseColorTexture"), t.c)
+    return col, em.sampled(em.picture(path, "metallicRoughnessTexture"), t.c)[:, 1] / 255, np.zeros(len(col))
 
 
 def metal(t, base, rough, chips=0.5, bare=(142, 144, 146)):
@@ -159,11 +140,11 @@ def metal(t, base, rough, chips=0.5, bare=(142, 144, 146)):
 
 
 def seat_metal(t):
-    col, rough, h = metal(t, (74, 78, 78), 0.55, 0.05)
+    col, rough, h = metal(t, (98, 102, 101), 0.55, 0.12)
     p = t.p
-    outer = np.abs(np.abs(p[:, 0]) - 0.256) < 0.004
+    outer = (np.abs(t.n[:, 0]) > 0.96) & (np.abs(p[:, 0]) > 0.20)
     # Warning plates on both sides: a red triangle on its point, and lines too small to read.
-    y, z = p[:, 1] + 0.27, p[:, 2] + 0.14
+    y, z = p[:, 1] - 0.06, p[:, 2] + 0.16
     tri = np.maximum(y - 0.030, np.abs(z) * 1.732 - (y + 0.045) * 1.0)
     on = outer & (np.abs(y) < 0.09) & (np.abs(z) < 0.09)
     col = np.where((on & (tri < 0.0))[:, None], rgb(158, 30, 24), col)
@@ -212,11 +193,11 @@ def lobe(t):
     return col * (1 - 0.10 * crease)[:, None], np.full(len(c), 0.45), -0.0012 * crease
 
 
-FLAT = {"steel": ((118, 121, 121), 0.42, 0.06), "darkmetal": ((42, 44, 45), 0.46, 0.45), "boxgrey": ((96, 100, 98), 0.5, 0.08), "burnt": ((92, 84, 76), 0.42, 0.35)}
+FLAT = {"wellmetal": ((84, 88, 88), 0.5, 0.15), "bottle": ((62, 76, 58), 0.45, 0.2), "steel": ((118, 121, 121), 0.42, 0.06), "darkmetal": ((42, 44, 45), 0.46, 0.45), "boxgrey": ((96, 100, 98), 0.5, 0.08), "burnt": ((92, 84, 76), 0.42, 0.35)}
 
 
 def paint(mat, t):
-    made = {"flightsuit": flight_suit, "gsuit": g_suit, "webbing": webbing, "helmet55": helmet, "mask": mask, "seatmetal": seat_metal, "cushion": cushion, "container": container,
+    made = {"flightsuit": flight_suit, "gsuit": g_suit, "webbing": webbing, "helmet": helmet, "seatmetal": seat_metal, "cushion": cushion, "container": container,
             "stripes": stripes, "raft": raft, "lobe": lobe}
     c, n = t.c, len(t.c)
     none = np.zeros(n)
@@ -235,9 +216,6 @@ def paint(mat, t):
         col, h = stitched(t, np.abs(eg.vest(c, t.w)) - 0.007, col, h)
     elif mat == "preserver":
         col, rough, h = fabric(t, rgb(62, 68, 50), 0.3)
-    elif mat == "leatherpad":
-        col = np.broadcast_to(rgb(34, 33, 31), c.shape) * (1 + 0.12 * N2.layers(t.p, 40.0, 3))[:, None]
-        rough, h = np.full(n, 0.55), 0.0002 * N1(t.p, 260.0)
     elif mat == "raftfloor":
         col, rough, h = np.broadcast_to(rgb(58, 62, 64), c.shape) * (1 + 0.08 * N2.layers(t.p, 9.0, 3))[:, None], np.full(n, 0.55), none
     elif mat == "yellow":
@@ -246,10 +224,6 @@ def paint(mat, t):
         col = np.broadcast_to(rgb(44, 46, 45), c.shape) * (1 + 0.08 * N2.layers(t.p, 30.0, 3))[:, None]
         col = mix(col, rgb(92, 94, 90), 0.35 * smooth(0.0002, 0.0010, t.ridge))
         rough, h = np.full(n, 0.62), none
-    elif mat == "visor":
-        col = np.broadcast_to(rgb(14, 15, 17), c.shape) * (1 + 0.04 * N2(c, 3.0))[:, None]
-        scratch = smooth(0.55, 0.7, N1(c * V(1, 9, 1), 6.0))
-        col, rough, h = mix(col, rgb(50, 52, 54), 0.10 * scratch), 0.09 + 0.06 * scratch, none
     elif mat == "flightglove":
         col, rough, h, _ = base_paint("glove", t)
         sage = rgb(84, 92, 72)

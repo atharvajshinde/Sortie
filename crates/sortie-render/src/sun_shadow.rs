@@ -18,8 +18,8 @@ use crate::atmosphere::QualityTier;
 use crate::scene::Scene;
 use crate::shaders;
 
-const VERT: &str = include_str!("../../../data/shaders/ac_shadow.vert");
-const FRAG: &str = include_str!("../../../data/shaders/ac_shadow.frag");
+pub(crate) const VERT: &str = include_str!("../../../data/shaders/ac_shadow.vert");
+pub(crate) const FRAG: &str = include_str!("../../../data/shaders/ac_shadow.frag");
 
 /// Mask resolution: about 10 cm per texel over a fighter.
 const MASK_SIZE: u32 = 256;
@@ -132,7 +132,7 @@ impl AircraftShadow {
             return Ok(());
         };
         let center = inst.position_rel_m;
-        let light = light_matrix(center, sun);
+        let light = light_matrix(center, sun, RADIUS_M);
 
         let output = gl.current_target();
         gl.bind_render_target(Some(&self.target));
@@ -171,7 +171,7 @@ impl AircraftShadow {
             return Ok(());
         };
         let center = inst.position_rel_m;
-        let light = light_matrix(center, sun);
+        let light = light_matrix(center, sun, RADIUS_M);
         let output = gl.current_target();
         gl.bind_depth_target(&self.self_map);
         gl.set_viewport(Viewport::full(SELF_SIZE, SELF_SIZE))?;
@@ -241,13 +241,13 @@ impl AircraftShadow {
 }
 
 /// Orthographic view from the sun, centred on `center`: x and y span
-/// `RADIUS_M` either side, depth +-4 radii along the sun direction.
-fn light_matrix(center: Vec3, sun: Vec3) -> Mat4 {
+/// `radius_m` either side, depth +-4 radii along the sun direction.
+pub(crate) fn light_matrix(center: Vec3, sun: Vec3, radius_m: f32) -> Mat4 {
     let up = if sun.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
     let x = up.cross(sun).normalize();
     let y = sun.cross(x);
-    let k = 1.0 / RADIUS_M;
-    let kz = 1.0 / (4.0 * RADIUS_M);
+    let k = 1.0 / radius_m;
+    let kz = 1.0 / (4.0 * radius_m);
     Mat4::from_cols(
         (x * k).extend(-x.dot(center) * k),
         (y * k).extend(-y.dot(center) * k),
@@ -265,7 +265,7 @@ mod tests {
     fn centre_maps_to_mask_centre_and_sun_ray_stays_put() {
         let c = Vec3::new(30.0, -5.0, -80.0);
         let sun = Vec3::new(0.4, 0.7, -0.3).normalize();
-        let l = light_matrix(c, sun);
+        let l = light_matrix(c, sun, RADIUS_M);
         let p = l.project_point3(c);
         assert!(p.x.abs() < 1e-4 && p.y.abs() < 1e-4, "{p}");
         // A point straight down-sun of the centre lands on the same texel.

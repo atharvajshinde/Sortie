@@ -183,6 +183,10 @@ def paint_person(k: int, px: int) -> None:
             k = np.array([[1 / (h[2] + 1e-4) for h in n] for n in near])
             extra = (np.array([[lips[h[1]] for h in n] for n in near]) * k).sum(1) / k.sum(1)
         layers = np.concatenate([m.p, m.normals(), m.c, m.w, ridge[:, None], extra[:, None]], 1)[m.t]
+        if getattr(m, "crisp", False):
+            layers[:, :, 3:6] = pk.crisp(m)
+        if getattr(m, "place", None) is not None:
+            layers[:, :, 6:8] = m.place
         got, cover = pk.raster(m.uv, layers, px)
         # The frame of the mesh that is drawn, by which the shader turns the normal back.
         frame = drawn_frame(low)
@@ -214,6 +218,9 @@ def paint_person(k: int, px: int) -> None:
         elif p.mat == "skin":
             # Light goes some way into skin, and the collar's shade must not end in a line.
             shade = 0.30 + 0.70 * shade
+        elif getattr(m, "crisp", False):
+            # Bare metal passes light on.
+            shade = 0.34 + 0.66 * shade
         else:
             shade = 0.18 + 0.82 * shade
         fine = np.stack([q[:, 0] * 0.5 + 0.5, q[:, 1] * 0.5 + 0.5, rough, np.clip(shade, 0.12, 1)], 1)
@@ -229,6 +236,7 @@ def thin_person(k: int) -> None:
     parts = pickle.loads((WORK / f"{name}_packed.pkl").read_bytes())
     pk.clear()
     levels = [[None if not p.count[lv] else pk.tinted(p.low, p.mesh) if lv == 2 and p.low else pk.thin(p.mesh, p.count[lv], p.keep) for p in parts] for lv in range(3)]
+    levels = [[pk.edged(m) if m is not None and getattr(p.mesh, "crisp", False) else m for p, m in zip(parts, lv)] for lv in levels]
     (WORK / f"{name}_levels.pkl").write_bytes(pickle.dumps(levels))
 
 

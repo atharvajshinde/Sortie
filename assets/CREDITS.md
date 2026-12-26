@@ -119,7 +119,9 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 
 | Asset | Local Path | Origin | Licence |
 |-------|------------|--------|---------|
-| **Pilot, ejection seat, survival kit, raft and life preserver** (clothes, equipment, textures) | `data/escape/` | Made for Sortie by `tools/blender/escape.py` | `MIT OR Apache-2.0`, as Sortie |
+| **Helmet, visor and oxygen mask** of the pilot | in the files of `data/escape/` | ["Fighter pilot helmet with attached oxygen mask"](https://sketchfab.com/3d-models/16aee17eb67c41e4a44f297163730c72) by Chenzoss. Changed: loose hose, cable and strap cut off, triangles reduced, pictures repainted from the original ones | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **Ejection seat** | in the same files | ["Ejection Seat"](https://sketchfab.com/3d-models/4073d1a99a264958943948318f5d79f3) by LM3D. Changed: nuts left out, triangles reduced, painted for Sortie | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **The rest of the pilot, survival kit, raft and life preserver** (clothes, equipment, textures) | `data/escape/` | Made for Sortie by `tools/blender/escape.py` | `MIT OR Apache-2.0`, as Sortie |
 | **Body** the pilot is built from | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton, weights and body shapes | CC0 1.0 |
 
 ## Fonts (M5)

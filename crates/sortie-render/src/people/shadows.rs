@@ -122,6 +122,29 @@ fn shade(with: Vec3, without: Vec3) -> Shade {
     }
 }
 
+/// What level ground gets from a sun `up` (sine) high, and from the sky.
+fn daylight(tier: QualityTier, sun: [f32; 3], sky: [f32; 3], up: f32) -> (Vec3, Vec3) {
+    let balance = match tier {
+        QualityTier::High => HIGH_BALANCE,
+        _ => (1.0, 1.0),
+    };
+    (
+        Vec3::from(sun) * (GROUND_KEY * balance.0 * up.max(0.0)),
+        Vec3::from(sky) * GROUND_FILL * balance.1,
+    )
+}
+
+/// Colour and opacity of the patch that is a shadow in sunlight alone.
+pub(crate) fn sun_patch(tier: QualityTier, sun: [f32; 3], sky: [f32; 3], up: f32) -> [f32; 4] {
+    let (key, fill) = daylight(tier, sun, sky, up);
+    let s = shade(key + fill, fill);
+    let long = (1.0 - up * up).max(0.0).sqrt() / up.max(1e-3);
+    let short = ((LONG.1 - long) / (LONG.1 - LONG.0)).clamp(0.0, 1.0);
+    s.color
+        .extend(s.opacity * low_sun_fade(up) * short)
+        .to_array()
+}
+
 /// The light whose loss shows most at the feet of somebody, and the patch
 /// that their shadow is.
 fn source_for(
@@ -138,12 +161,7 @@ fn source_for(
     } else {
         0.0
     };
-    let balance = match tier {
-        QualityTier::High => HIGH_BALANCE,
-        _ => (1.0, 1.0),
-    };
-    let key = Vec3::from(air.sun) * (GROUND_KEY * balance.0 * sun.y.max(0.0));
-    let fill = Vec3::from(air.sky_ambient) * GROUND_FILL * balance.1;
+    let (key, fill) = daylight(tier, air.sun, air.sky_ambient, sun.y);
     let lamp = light.lamps.shadow_lamp(feet);
     let lamps = lamp.map_or(Vec3::ZERO, |l| l.with);
     let mut by_sun = shade(key + fill + lamps, fill + lamps);

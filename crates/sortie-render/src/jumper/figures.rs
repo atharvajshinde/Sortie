@@ -262,6 +262,8 @@ fn seated(t: f32) -> PersonPose {
     let mut m = Mannequin::default();
     // On the cushion, which gives by 3 cm.
     m.root.y = 0.055;
+    // The back of the seat leans by 15 degrees.
+    m.turn(Joint::Hips, -18.0, 0.0, 0.0);
     // The rocket pushes for a third of a second, then the wind shakes.
     let pressed = smooth(0.0, 0.05, t) * (1.0 - smooth(0.30, 0.55, t));
     let blast = smooth(0.12, 0.3, t) * (-0.9 * t).exp();
@@ -273,7 +275,7 @@ fn seated(t: f32) -> PersonPose {
         0.0,
         1.5 * shake(47.0, 0.3),
     );
-    m.turn(Joint::Neck, 4.0 + 8.0 * pressed, 0.0, 0.0);
+    m.turn(Joint::Neck, 12.0 + 6.0 * pressed, 0.0, 0.0);
     m.turn(
         Joint::Head,
         2.0 + 12.0 * pressed - 6.0 * blast,
@@ -537,8 +539,8 @@ mod tests {
     #[test]
     fn everything_is_there_within_its_budget() {
         for (k, most) in [
-            (Piece::Pilot, [30_000, 7_000, 1_100]),
-            (Piece::Seat, [12_000, 3_200, 420]),
+            (Piece::Pilot, [33_500, 7_800, 1_200]),
+            (Piece::Seat, [26_000, 12_000, 700]),
             (Piece::Kit, [900, 340, 60]),
             (Piece::Raft, [2_200, 700, 130]),
             (Piece::Lobes, [900, 300, 60]),
@@ -553,8 +555,8 @@ mod tests {
             let all = figures().pieces.iter();
             all.map(|(_, m)| m[level].triangles()).sum()
         };
-        assert!(sizes(level(Detail::Coarse, 23.0)) < 1_800);
-        assert!(sizes(level(Detail::Coarse, 9.0)) < 12_000);
+        assert!(sizes(level(Detail::Coarse, 23.0)) < 1_950);
+        assert!(sizes(level(Detail::Coarse, 9.0)) < 21_000);
     }
 
     #[test]
@@ -614,9 +616,9 @@ mod tests {
         let under = |p: &Vec3| (0.05..0.25).contains(&p.z) && p.x.abs() < 0.12;
         let cushion = (seat.vertices.iter())
             .map(|v| v.position)
-            .filter(|p| under(p) && p.y < 0.0)
+            // Belts lie on it, and its frame is below.
+            .filter(|p| under(p) && (-0.16..-0.13).contains(&p.y))
             .map(|p| p.y)
-            .filter(|y| *y < -0.11)
             .fold(-9.0, f32::max);
         let body = posed(0, &seated(0.0));
         let low = (body.iter().filter(|p| under(p)))

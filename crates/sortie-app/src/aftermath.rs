@@ -137,9 +137,9 @@ fn flame(e: &Escape, blend: Blend, cam_pos: DVec3, k: u8) -> BillboardParticle {
     let long = 1.75 + 0.35 * (e.age_s * 260.0).sin();
     let down = att
         * DVec3::new(
-            -0.27 - 0.25 * back,
+            -0.41 - 0.25 * back,
             0.05 * flicker * back,
-            0.62 + long * back,
+            0.34 + long * back,
         );
     BillboardParticle {
         pos_rel_m: (frames::ned_to_render_pos(pos + down) - cam_pos).as_vec3(),

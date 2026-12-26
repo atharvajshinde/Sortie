@@ -1988,9 +1988,7 @@ The whole of it is in `docs/radar-plan.md`.
 ## A closer look at the ejection (2026-12-26)
 
 - **D-941: The pilot, seat, kit, raft and life preserver are models** (`data/escape/`, 13 MB), built by `tools/blender/escape.py` on the CC0 body that
-  the people of the airbase have. This replaces the simple shapes of D-805. Sketchfab has seats and a fighter pilot under CC-BY, which are
-  not used: downloads need an account, the pilot is put together from parts of unnamed origin, and the best scan of a seat is of another type and
-  marked against use by AI. They are read on another thread while jets fly, so the first ejection waits for nothing.
+  the people of the airbase have. This replaces the simple shapes of D-805. Helmet and seat are the models of D-948. They are read on another thread while jets fly, so the first ejection waits for nothing.
 - **D-942: The parachute is worked out, not modelled** (`jumper/cloth.rs`): 28 gores whose cloth and lines keep their length while it streams, fills,
   overshoots and breathes, and falls over after the landing. Light shines through the cloth. Lines are 10 mm thick, more than real ones, because real
   ones cannot be seen from the camera. The drogue and the pilot parachute are made the same way.
@@ -2003,3 +2001,10 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-946: The seat and the parachute have their own sounds,** made by ear: canopy, catapult, rocket and wind; then the shot, the rattle of the cloth and
   the blow when it fills. The parachute is only heard by who sees it.
 - **D-947: `sortie-tools escape-views`** draws 28 moments of an ejection on one sheet, like `people-views`.
+- **D-948: The helmet with its mask and the seat are CC-BY 4.0 models** by Chenzoss and LM3D (`assets/CREDITS.md`), which the owner downloaded. They
+  replace shapes made for Sortie that looked plainer. The helmet keeps its own paint; the seat came without any and is painted here. The seat
+  looks like a Russian K-36, not like the ACES II of the American jets: no free model of that one was as good. It has up to 26,000 triangles close by,
+  12,000 on Potato and 700 far away, since its many small parts fall to pieces with fewer.
+- **D-949: The pilot, seat and kit of the nearest ejection throw real sun shadows on Medium and High** (`jumper/shadow.rs`), on themselves and, after
+  the landing, on the ground. One depth map of 1024 or 2048 texels over 4.8 m serves both. Without it they looked flat. It costs two draws and only
+  while somebody ejects within 200 m. Potato keeps the soft patch under the body. Jets and buildings do not shade the pilot.

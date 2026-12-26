@@ -17,6 +17,29 @@ in float v_haze_trans;
 in vec3 v_normal;
 uniform sampler2D u_detail_tex;
 
+#ifdef SUN_SHADOW
+// Who ejects shades themselves and the seat (jumper/shadow.rs).
+precision mediump sampler2DShadow;
+uniform sampler2DShadow u_shadow_tex;
+uniform mat4 u_shadow_matrix;  // camera-relative metres to shadow texture space
+uniform float u_shadow_on;
+
+float open_to_sun(vec3 n) {
+    vec3 p = (u_shadow_matrix * vec4(v_rel_pos + n * 0.014, 1.0)).xyz;
+    if (u_shadow_on < 0.5 || any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) {
+        return 1.0;
+    }
+    float step_uv = 1.1 / float(textureSize(u_shadow_tex, 0).x);
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            sum += texture(u_shadow_tex, vec3(p.xy + vec2(float(x), float(y)) * step_uv, p.z));
+        }
+    }
+    return sum / 9.0;
+}
+#endif
+
 // Frame along the directions in which the picture's u and v grow, as
 // tools/blender/people.py used it to store the normals.
 vec3 detailed(vec3 n, vec2 q) {
@@ -58,12 +81,18 @@ void main() {
         n = -n;
     }
     float facing = dot(n, u_sun_dir);
+#ifdef SUN_SHADOW
+    float sun_in = open_to_sun(n);
+#endif
     n = detailed(n, detail.rg * 2.0 - 1.0);
     float rough = detail.b;
     float ao = detail.a;
     float n_dot_l = max(dot(n, u_sun_dir), 0.0) * smoothstep(-0.15, 0.10, facing);
     // Folds and the space under a peak or an arm keep the sun out too.
     n_dot_l *= smoothstep(0.08, 0.62, ao);
+#ifdef SUN_SHADOW
+    n_dot_l *= sun_in;
+#endif
     vec3 key = u_sun_color * n_dot_l * 1.12;
     vec3 hemi = mix(u_ground_ambient, u_sky_ambient, 0.5 + 0.5 * n.y);
     // Under a clear sky the shade would turn everybody blue.

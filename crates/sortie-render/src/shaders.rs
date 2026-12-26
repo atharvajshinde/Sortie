@@ -139,6 +139,10 @@ pub const PEOPLE_SHADOW_FRAG: &str = include_str!("../../../data/shaders/people_
 pub const PEOPLE_SHADE_VERT: &str = include_str!("../../../data/shaders/people_shade.vert");
 /// Soft edge of those shadows.
 pub const PEOPLE_SHADE_FRAG: &str = include_str!("../../../data/shaders/people_shade.frag");
+/// The ground under an ejected pilot.
+pub const FIGURE_SHADOW_VERT: &str = include_str!("../../../data/shaders/figure_shadow.vert");
+/// Their shadow on it.
+pub const FIGURE_SHADOW_FRAG: &str = include_str!("../../../data/shaders/figure_shadow.frag");
 /// Parachutes and their lines, in place already.
 pub const CHUTE_VERT: &str = include_str!("../../../data/shaders/chute.vert");
 /// Light through nylon, seams, soft-edged lines and shade.

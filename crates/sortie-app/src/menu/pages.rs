@@ -2808,6 +2808,8 @@ fn credits() -> Vec<Row> {
         heading("Models"),
         fact("F-16C airframe", "mgg8, CC0"),
         fact("F-16C cockpit", "Sortie contributors"),
+        fact("Pilot's helmet", "Chenzoss, CC BY 4.0, changed"),
+        fact("Ejection seat", "LM3D, CC BY 4.0, changed"),
         heading("Map data"),
         fact("Sierra Range", "U.S. Geological Survey, public domain"),
         fact("Sierra, roads", "U.S. Census Bureau, public domain"),
