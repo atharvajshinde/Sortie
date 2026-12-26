@@ -142,12 +142,12 @@ pub(super) fn lamp_sheet(
     lamp(
         c,
         3,
-        a.engines().any(|e| !e.running) || a.systems.lowest_pressure() < 0.5,
+        l.oil || a.engines().any(|e| !e.running) || a.systems.lowest_pressure() < 0.5,
         RED,
         "HYD/OIL\nPRESS",
     );
     lamp(c, 4, l.flcs_fault, RED, "FLCS");
-    lamp(c, 6, d.landing_config, RED, "TO/LDG\nCONFIG");
+    lamp(c, 6, d.landing_config || l.landing, RED, "TO/LDG\nCONFIG");
     lamp(c, 8, false, RED, "FLOW");
     lamp(c, 12, a.systems.refuel_door >= 1.0, CYAN, "RDY");
     lamp(c, 13, down && h.agl_m < 4.0, GREEN, "AR\nNWS");
@@ -158,9 +158,12 @@ pub(super) fn lamp_sheet(
     let caution = [
         ("FLCS\nFAULT", l.flcs_fault),
         (fault.as_str(), l.engine_fail),
-        ("AVIONICS\nFAULT", false),
+        ("AVIONICS\nFAULT", l.avionics),
         ("SEAT NOT\nARMED", false),
-        ("ELEC\nSYS", !a.power.all || a.systems.emergency),
+        (
+            "ELEC\nSYS",
+            l.electrics || !a.power.all || a.systems.emergency,
+        ),
         (
             "SEC",
             a.engines().any(|e| e.hung) || a.systems.engine_backup,
@@ -170,12 +173,12 @@ pub(super) fn lamp_sheet(
         ("PROBE\nHEAT", a.systems.probes_cold),
         ("FUEL/OIL\nHOT", false),
         ("RADAR\nALT", a.systems.radar_altimeter_off),
-        ("ANTI\nSKID", a.systems.anti_skid_off),
-        ("CADC", false),
+        ("ANTI\nSKID", l.brakes || a.systems.anti_skid_off),
+        ("CADC", l.computer),
         ("INLET\nICING", a.systems.engine_ice),
-        ("IFF", false),
+        ("IFF", l.radios),
         ("HOOK", a.systems.hook_down),
-        ("STORES\nCONFIG", a.systems.wrong_category),
+        ("STORES\nCONFIG", l.hooks || a.systems.wrong_category),
         ("OVER\nHEAT", l.engine_fire),
         (
             "OBOGS",
@@ -186,7 +189,7 @@ pub(super) fn lamp_sheet(
         ),
         (
             "CABIN\nPRESS",
-            a.systems.canopy_open > 0.01 || a.systems.cabin_altitude_m > THIN_CABIN_M,
+            l.cabin || a.systems.canopy_open > 0.01 || a.systems.cabin_altitude_m > THIN_CABIN_M,
         ),
         ("FWD FUEL\nLOW", l.fuel_low),
         ("BUC", a.systems.engine_backup),

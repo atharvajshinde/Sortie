@@ -2,6 +2,7 @@
 //! and fog that come without it.
 
 use super::electrics::{Electrics, Place};
+use super::faults::{Faults, Part};
 use super::panel::{Panel, Switch};
 use super::spec::{AirSpec, Device, OxygenSource};
 use crate::atmosphere::{AtmosphereSample, P0_PA};
@@ -142,7 +143,7 @@ impl AirState {
     pub(super) fn step(
         &mut self,
         spec: &AirSpec,
-        (panel, electrics): (&Panel, &Electrics),
+        (panel, electrics, faults): (&Panel, &Electrics, &Faults),
         engines: &[EngineState],
         at: &Place,
         dt_s: f64,
@@ -154,8 +155,11 @@ impl AirState {
         // In automatic the flow does not follow the knob down to nothing.
         let least = if panel.on(Switch::AirMode) { 0.0 } else { 0.5 };
         let flow = f64::from(panel.knob(Switch::AirFlow)).max(least);
-        let flows =
-            bleed && source == SOURCE_NORMAL && electrics.powers(Device::CabinAir) && flow > 0.1;
+        let flows = bleed
+            && source == SOURCE_NORMAL
+            && electrics.powers(Device::CabinAir)
+            && !faults.has(Part::Cooling)
+            && flow > 0.1;
 
         self.step_cabin(spec, panel, (outside.pressure_pa, flows, flow), dt_s);
         self.step_fog(panel, at.airborne && outside_c < COLD_C, flows, dt_s);
@@ -170,7 +174,8 @@ impl AirState {
         let off = (f64::from(panel.knob(Switch::SuitTemperature)) - 0.5).abs();
         self.suit_uneasy = if off < 0.2 { 0.0 } else { (off - 0.2) / 0.3 };
         let generates = bleed && electrics.powers(Device::CabinAir);
-        self.step_oxygen(spec, panel, generates, dt_s);
+        let whole = !faults.has(Part::Oxygen);
+        self.step_oxygen(spec, panel, (generates, whole), dt_s);
         self.step_ice((panel, electrics), engines, outside_c, dt_s);
     }
 
@@ -221,9 +226,16 @@ impl AirState {
         }
     }
 
-    fn step_oxygen(&mut self, spec: &AirSpec, panel: &Panel, generates: bool, dt_s: f64) {
+    fn step_oxygen(
+        &mut self,
+        spec: &AirSpec,
+        panel: &Panel,
+        (generates, whole): (bool, bool),
+        dt_s: f64,
+    ) {
         let open = !panel.on(Switch::OxygenSupply);
         self.supplied = open
+            && whole
             && match spec.oxygen {
                 OxygenSource::Liquid { litres } => {
                     let faster = if panel.on(Switch::OxygenDiluter) {

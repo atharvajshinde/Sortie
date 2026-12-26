@@ -204,11 +204,11 @@ impl Hydraulics {
     }
 
     /// How fast the surfaces obey while the flight computer lives. `motors`
-    /// says whether the electric ones have power.
-    pub fn surfaces(&self, spec: &HydraulicsSpec, motors: bool) -> SurfacePower {
+    /// says how well the electric ones are fed.
+    pub fn surfaces(&self, spec: &HydraulicsSpec, motors: f64) -> SurfacePower {
         let of = |c: Consumer| {
             if spec.electric.contains(&c) {
-                f64::from(u8::from(motors))
+                motors
             } else {
                 self.power(spec, c)
             }
@@ -236,10 +236,10 @@ impl Hydraulics {
         &mut self,
         spec: &HydraulicsSpec,
         panel: &Panel,
-        lever_down: bool,
+        (lever_down, broken): (bool, bool),
         deployed: f64,
     ) -> bool {
-        let works = self.moves(spec, Consumer::Gear);
+        let works = !broken && self.moves(spec, Consumer::Gear);
         self.needs_release = lever_down && !works && deployed <= 0.0 && spec.gear_release;
         if works {
             self.released = false;

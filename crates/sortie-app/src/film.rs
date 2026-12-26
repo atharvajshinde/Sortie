@@ -7,7 +7,7 @@ use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::ControlInputs;
 use sortie_sim::combat::PlayerCombatCommands;
 use sortie_sim::fbw::FbwMode;
-use sortie_sim::systems::{Panel, Switch};
+use sortie_sim::systems::{Panel, Rules, Switch};
 use sortie_sim::wind::Wind;
 
 use crate::start_place::StartPlace;
@@ -39,6 +39,7 @@ pub struct Shot {
     pub tailhook_down: bool,
     pub direct_law: bool,
     pub eject: bool,
+    pub rules: Rules,
     pub cmds: PlayerCombatCommands,
     pub hud_mode: HudMode,
     pub frame_end: bool,
@@ -57,6 +58,7 @@ impl Shot {
             tailhook_down: i.tailhook_down,
             direct_law: i.fbw_mode == FbwMode::Direct,
             eject: i.eject,
+            rules: i.rules,
             cmds: t.cmds,
             hud_mode: t.hud_mode,
             frame_end: t.frame_end,
@@ -85,6 +87,7 @@ impl Shot {
                 },
                 panel,
                 eject: self.eject,
+                rules: self.rules,
             },
             cmds: self.cmds,
             hud_mode: self.hud_mode,

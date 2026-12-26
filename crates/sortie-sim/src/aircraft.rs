@@ -16,7 +16,7 @@ use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
 use crate::systems::spec::{Consumer, SystemsSpec};
-use crate::systems::{Attitude, Panel, Place, Power, Stick, Switch, SystemsState};
+use crate::systems::{Attitude, Panel, Part, Place, Power, Rules, Stick, Switch, SystemsState};
 use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
@@ -184,6 +184,8 @@ pub struct ControlInputs {
     pub panel: Panel,
     /// The handle between the knees is pulled: the pilot leaves.
     pub eject: bool,
+    /// What the flight forgives.
+    pub rules: Rules,
 }
 
 impl Default for ControlInputs {
@@ -202,6 +204,7 @@ impl Default for ControlInputs {
             fbw_mode: FbwMode::Normal,
             panel: Panel::default(),
             eject: false,
+            rules: Rules::default(),
         }
     }
 }
@@ -716,7 +719,7 @@ pub fn step_aircraft<F>(
     let gear_down = hydraulics.gear_down(
         &spec.systems.hydraulics,
         &inputs.panel,
-        inputs.gear_down,
+        (inputs.gear_down, state.systems.faults.has(Part::Gear)),
         state.gear.deploy,
     );
     let mut wheels = hydraulics.brake(
@@ -726,6 +729,11 @@ pub fn step_aircraft<F>(
         (ground_speed_mps, on_wheels),
         dt_s,
     );
+    for (side, w) in (0u8..).zip(&mut wheels) {
+        if state.systems.faults.has(Part::Brake(side)) {
+            w.brake = 0.0;
+        }
+    }
     if inputs.panel.holds_wheels(ground_speed_mps) {
         wheels.iter_mut().for_each(|w| w.brake = 1.0);
     }
@@ -832,13 +840,34 @@ pub fn step_aircraft<F>(
     // 8. The pilot under G.
     step_pilot(state, dt_s);
 
-    // 9. Update published telemetry.
+    // 9. What the pilot does wrong, and engines without oil.
+    state.systems.faults.strict = inputs.rules.strict;
+    (state.systems).step_handling(atmo.cas_mps(tas), state.gear.deploy, dt_s);
+    state.wear_engines(dt_s);
+
+    // 10. Update published telemetry.
     state.alpha_rad = alpha;
     state.beta_rad = beta;
     state.tas_mps = tas;
     state.mach = mach;
     state.cas_mps = atmo.cas_mps(tas);
     state.last_aero = aero_out;
+}
+
+impl AircraftState {
+    /// Takes the health of engines that run without oil or burn in a hung
+    /// start.
+    fn wear_engines(&mut self, dt_s: f64) {
+        let two = self.engines().len() == 2;
+        let turning = [0, 1].map(|side| (side == 0 || two) && self.engine_on(side).running);
+        let hung = self.engines().iter().any(|e| e.hung);
+        let lost = self.systems.faults.wear_engines(turning, hung, dt_s);
+        for (side, by) in lost.into_iter().enumerate() {
+            if by > 0.0 && (side == 0 || two) {
+                self.hurt_engine(Some(side), by);
+            }
+        }
+    }
 }
 
 /// Load factor that a pilot with G-suit and training bears without tiring.

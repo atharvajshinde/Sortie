@@ -172,6 +172,8 @@ impl Command {
                 panel
             },
             eject: self.switch(7),
+            // The server decides what the flight forgives.
+            rules: Default::default(),
         }
     }
 

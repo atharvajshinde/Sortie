@@ -5,15 +5,17 @@ use sortie_audio::radio::Voice;
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{CabinLights, JetLamps};
-use sortie_render::avionics::{EngineReadout, OxygenReadout, PageText, PanelPower, SystemsReadout};
+use sortie_render::avionics::{
+    EngineReadout, OxygenReadout, PageText, PanelPower, SystemsReadout, WarningLamps,
+};
 use sortie_render::cockpit_displays::wheels_missing;
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
-use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine};
+use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine, SystemsSpec};
 use sortie_sim::systems::{
-    BATTERY_S, Handling, LINES, Lateral, Page, Power, Radios, Source, Speaker, Switch, Vertical,
-    wanted,
+    BATTERY_S, Handling, LINES, Lateral, Page, Part, Power, Radios, Rules, Source, Speaker, Switch,
+    Vertical, wanted,
 };
 
 use super::FlightSession;
@@ -42,7 +44,13 @@ const TOGGLES: [(ButtonAction, Role); 6] = [
 /// The line of the checklist that is due, for the card on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueTask {
-    pub task: Task,
+    pub title: String,
+    /// The control for it.
+    pub role: Option<Role>,
+    /// The key that does it, and what the card says of it.
+    pub key: Option<(ButtonAction, &'static str)>,
+    /// Something is wrong.
+    pub urgent: bool,
     /// Its number, and how many there are.
     pub number: (usize, usize),
     pub hint: String,
@@ -50,6 +58,66 @@ pub struct DueTask {
     pub look: Option<&'static str>,
     /// The control can be clicked from here.
     pub in_reach: bool,
+}
+
+/// What the pages call a broken part.
+pub(super) fn part_name(part: Part, spec: &SystemsSpec) -> String {
+    let two = spec.engines() == 2;
+    let side = |s: u8, what: &str| match (two, s) {
+        (false, _) => what.to_owned(),
+        (_, 0) => format!("L {what}"),
+        _ => format!("R {what}"),
+    };
+    let of = |s: u8, what: &str| format!("{} {what}", if s == 0 { "L" } else { "R" });
+    let name = match part {
+        Part::Generator(s) => return side(s, "GEN FAIL"),
+        Part::Oil(s) => return side(s, "OIL PRESS"),
+        Part::Pump(i) => {
+            let named = spec.hydraulics.systems.get(usize::from(i));
+            return format!("HYD {} EMPTY", named.map_or("", |s| s.id.as_str()));
+        }
+        Part::Tank(i) => {
+            let tank = spec.fuel.tanks.get(usize::from(i));
+            let id = tank.map_or(String::new(), |t| t.id.replace('_', " "));
+            return format!("LEAK {}", id.to_uppercase());
+        }
+        Part::Channel(i) => return format!("FLCS CHANNEL {}", i + 1),
+        Part::Motors(i) => return format!("ACTUATOR POWER {}", i + 1),
+        Part::Hooks(s) => return of(s, "STORES HUNG"),
+        Part::Brake(s) => return of(s, "BRAKE FAIL"),
+        Part::StandbyGenerator => "STBY GEN FAIL",
+        Part::EmergencyUnit => "EMER GEN FAIL",
+        Part::Battery => "BATTERY FAIL",
+        Part::Starter => "STARTER FAIL",
+        Part::Oxygen => "OXYGEN SUPPLY",
+        Part::Cooling => "AIR CONDITIONING",
+        Part::Gear => "GEAR DRIVE",
+        Part::Flaps => "FLAP DRIVE",
+        Part::Device(d) => match d {
+            Device::FlightControls => "FLIGHT COMPUTER",
+            Device::Actuators => "ACTUATORS",
+            Device::EngineControl => "ENGINE CONTROL",
+            Device::FuelPumps => "FUEL PUMPS",
+            Device::Radar => "RADAR FAIL",
+            Device::Defence => "DEFENCE FAIL",
+            Device::Displays => "SCREENS FAIL",
+            Device::Hud => "HUD FAIL",
+            Device::UpFront => "UP-FRONT FAIL",
+            Device::MissionComputer => "MISSION COMPUTER",
+            Device::Navigation => "NAVIGATION FAIL",
+            Device::Beacons => "TACAN AND ILS",
+            Device::Radios => "RADIOS FAIL",
+            Device::Stores => "STORES COMPUTER",
+            Device::CabinAir => "CABIN AIR VALVES",
+            Device::Heaters => "HEATERS FAIL",
+            Device::ExteriorLights => "OUTSIDE LIGHTS",
+            Device::InteriorLights => "COCKPIT LIGHTS",
+            Device::Warnings => "WARNING LAMPS",
+            Device::StandbyInstruments => "STBY INSTRUMENTS",
+            Device::TestRecorder => "RECORDER FAIL",
+        },
+    };
+    name.to_owned()
 }
 
 impl FlightSession {
@@ -174,7 +242,7 @@ impl FlightSession {
         if pressed(ButtonAction::ToggleHelp) {
             self.show_help = !self.show_help;
         }
-        if pressed(ButtonAction::AutoStart) && !self.online {
+        if pressed(ButtonAction::AutoStart) && !self.online && !self.do_step() {
             self.auto_start_s = match self.auto_start_s {
                 Some(_) => None,
                 None => Some(0.0),
@@ -279,6 +347,12 @@ impl FlightSession {
     pub(super) fn step_panel(&mut self, dt_s: f64) {
         if self.projector.is_none() && !self.online {
             self.step_helper();
+            self.inputs.rules = Rules {
+                strict: self.handling == Handling::Full,
+                failures: (self.mission.as_ref())
+                    .and_then(|m| m.failures)
+                    .unwrap_or(self.failures),
+            };
             let due = self.due();
             if matches!(due, None | Some(Task::ParkingBrake)) && !self.ramp.demo() {
                 // The crew pulls the chocks once the jet is ready.
@@ -286,6 +360,7 @@ impl FlightSession {
             }
             self.checklist &= due.is_some() && self.world.player().is_alive();
             self.step_auto_start(due, dt_s);
+            self.step_procedure(dt_s);
         }
         self.horn_silent =
             self.wheels_missing() && (self.horn_silent || self.inputs.panel.on(Switch::GearHorn));
@@ -502,16 +577,19 @@ impl FlightSession {
         Some(PageText::new(&lines))
     }
 
-    /// What is wrong with the jet, the worst first.
-    pub(super) fn faults(&self) -> Vec<&'static str> {
+    /// What is wrong with the jet, the worst first, and a bit for each that
+    /// calls for the pilot.
+    fn trouble(&self) -> Vec<(u128, String)> {
         let me = self.world.player();
         let (s, jet) = (&me.state.systems, &me.state);
         let r = self.systems_readout();
+        let flies = !jet.gear.weight_on_wheels;
         let all = [
             (me.damage.on_fire, "ENG FIRE"),
             (jet.engines().iter().any(|e| !e.running), "ENG OFF"),
             (s.flight.fault || me.damage.flcs_degraded, "FLCS FAULT"),
             (r.lowest_pressure() < 0.5, "HYD PRESS LOW"),
+            (me.damage.fuel_leak_kg_s > 0.0, "FUEL LEAK"),
             (r.engine_backup, "ENG BACKUP"),
             (s.electrics.tripped.contains(&true), "GEN OFF BUS"),
             (r.emergency, "EMERGENCY POWER"),
@@ -521,18 +599,78 @@ impl FlightSession {
             (r.probes_cold, "PROBE HEAT"),
             (!self.world.nav.satellites, "GPS OFF"),
         ];
-        all.into_iter().filter(|f| f.0).map(|f| f.1).collect()
+        let spec = &self.world.airframe.spec.systems;
+        let parts = s.faults.broken(spec);
+        let parts = parts.map(|p| (u128::from(p.bit()), part_name(p, spec)));
+        // On the ground these belong to a jet that has not been started.
+        let quiet = |i: usize| !flies || matches!(i, 1 | 12);
+        (all.into_iter().enumerate())
+            .filter(|(_, f)| f.0)
+            .map(|(i, f)| (if quiet(i) { 0 } else { 1 << (64 + i) }, f.1.to_owned()))
+            .chain(parts)
+            .collect()
+    }
+
+    /// What is wrong with the jet, the worst first.
+    pub(super) fn faults(&self) -> Vec<String> {
+        self.trouble().into_iter().map(|f| f.1).collect()
+    }
+
+    /// The same as bits, for the lamp that calls the pilot.
+    pub(super) fn fault_bits(&self) -> u128 {
+        self.trouble().into_iter().fold(0, |b, f| b | f.0)
+    }
+
+    /// Lamps of what is broken inside.
+    pub(super) fn part_lamps(&self) -> WarningLamps {
+        let spec = &self.world.airframe.spec.systems;
+        let mut l = WarningLamps::default();
+        for part in self.world.player().state.systems.faults.broken(spec) {
+            match part {
+                Part::Generator(_)
+                | Part::StandbyGenerator
+                | Part::EmergencyUnit
+                | Part::Battery
+                | Part::Starter
+                | Part::Device(
+                    Device::ExteriorLights
+                    | Device::InteriorLights
+                    | Device::Heaters
+                    | Device::FuelPumps,
+                ) => {
+                    l.electrics = true;
+                }
+                Part::Pump(_) | Part::Oil(_) => l.oil = true,
+                Part::Channel(_) | Part::Motors(_) => l.flcs_fault = true,
+                Part::Cooling | Part::Device(Device::CabinAir) => l.cabin = true,
+                Part::Hooks(_) | Part::Device(Device::Stores) => l.hooks = true,
+                Part::Gear | Part::Flaps => l.landing = true,
+                Part::Brake(_) => l.brakes = true,
+                Part::Device(Device::MissionComputer) => (l.computer, l.avionics) = (true, true),
+                Part::Device(Device::Radios) => (l.radios, l.avionics) = (true, true),
+                // These light lamps by what they no longer do.
+                Part::Tank(_)
+                | Part::Oxygen
+                | Part::Device(
+                    Device::EngineControl
+                    | Device::Warnings
+                    | Device::FlightControls
+                    | Device::Actuators,
+                ) => {}
+                Part::Device(_) => l.avionics = true,
+            }
+        }
+        l
     }
 
     /// The same for the display below the HUD.
     fn fault_page(&self) -> [String; LINES] {
         let mut found = self.faults().into_iter();
         std::array::from_fn(|i| match i {
-            0 => "FAULTS",
-            1 => found.next().unwrap_or("NONE"),
+            0 => "FAULTS".to_owned(),
+            1 => found.next().unwrap_or_else(|| "NONE".to_owned()),
             _ => found.next().unwrap_or_default(),
         })
-        .map(str::to_owned)
     }
 
     /// The other jets of the flight as the data link shows them. Whoever does
@@ -678,17 +816,41 @@ impl FlightSession {
 
     /// The line of the checklist that is due, while a cold jet is started.
     pub fn due_task(&self) -> Option<DueTask> {
-        let task = self.checklist.then(|| self.due()).flatten()?;
-        let (jet, spec) = (&self.world.player().state, &self.world.airframe.spec);
         let eye = self.eye.as_ref().filter(|_| self.pointer_free());
+        let look = |role: Option<Role>| eye.zip(role).and_then(|(e, r)| self.cockpit.way_to(e, r));
+        let in_reach =
+            |role: Option<Role>| eye.is_some() && role.is_some_and(|r| self.cockpit.has(r));
+        if let Some((p, step, number, of)) = self.due_step() {
+            let role = step.role();
+            return Some(DueTask {
+                title: step.title.to_owned(),
+                role,
+                key: (role.is_some() && !step.done).then_some((ButtonAction::AutoStart, "does it")),
+                urgent: p.is_emergency(),
+                number: (number, of),
+                hint: step.hint.to_owned(),
+                look: look(role),
+                in_reach: in_reach(role),
+            });
+        }
+        let task = (self.checklist || self.may_relight())
+            .then(|| self.due())
+            .flatten()?;
+        let (jet, spec) = (&self.world.player().state, &self.world.airframe.spec);
+        let role = task.role();
         Some(DueTask {
-            task,
+            title: task.title().to_owned(),
+            role,
+            key: Some(if task == Task::ParkingBrake {
+                (ButtonAction::ParkingBrake, "releases it")
+            } else {
+                (ButtonAction::AutoStart, "automatic start")
+            }),
+            urgent: task == Task::Flat,
             number: (task.number(spec), Task::steps(spec).len()),
             hint: task.hint(jet, spec),
-            look: eye
-                .zip(task.role())
-                .and_then(|(e, r)| self.cockpit.way_to(e, r)),
-            in_reach: eye.is_some() && task.role().is_some_and(|r| self.cockpit.has(r)),
+            look: look(role),
+            in_reach: in_reach(role),
         })
     }
 
@@ -698,7 +860,7 @@ impl FlightSession {
         let Some(eye) = self.eye.as_ref().filter(|_| self.pointer_free()) else {
             return Vec::new();
         };
-        let wanted = self.due_task().and_then(|d| d.task.role());
+        let wanted = self.due_task().and_then(|d| d.role);
         self.cockpit.tags(eye, &self.places(), wanted)
     }
 }

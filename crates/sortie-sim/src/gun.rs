@@ -353,6 +353,8 @@ pub struct ProjectileHit {
     pub impact_speed_mps: f64,
     /// Impact kinetic energy in joules.
     pub kinetic_energy_j: f64,
+    /// Its flight as the jet sees it.
+    pub way_ned_mps: DVec3,
 }
 
 /// A round leaving the muzzle of `shooter` now, without dispersion: what the
@@ -714,6 +716,7 @@ pub fn sweep_projectile_vs_target(proj: &Projectile, tgt: &HitTarget<'_>) -> Opt
         pos_ned_m: hit_pos_ned,
         impact_speed_mps: rel_speed,
         kinetic_energy_j: ke,
+        way_ned_mps: proj.vel_ned_mps - tgt_vel,
     })
 }
 

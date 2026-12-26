@@ -7,7 +7,6 @@
 
 use super::panel::{Panel, Switch};
 use super::spec::{FuelSpec, FuelValve, Refuelling, TankSpec};
-use crate::gun::HitPart;
 
 /// Most tanks a jet may have, inside and outside.
 pub const MAX_TANKS: usize = 9;
@@ -58,7 +57,7 @@ pub struct FuelState {
     /// Rate of all leaks, kg/s.
     leak_kg_s: f64,
     /// How the leaks share it: left wing, right wing, body.
-    holes: [f64; 3],
+    holes: [f64; MAX_TANKS],
     /// Fuel leaves through the dump pipe.
     pub dumping: bool,
     /// The pumps have power.
@@ -74,7 +73,7 @@ impl Default for FuelState {
             fitted: [false; MAX_EXTERNAL],
             door: 0.0,
             leak_kg_s: 0.0,
-            holes: [0.0; 3],
+            holes: [0.0; MAX_TANKS],
             dumping: false,
             pumps: true,
             low_enough: true,
@@ -223,20 +222,18 @@ impl FuelState {
         self.fitted.contains(&true)
     }
 
-    /// A hit opened a hole here that lets `kg_s` out.
-    pub fn hole(&mut self, part: HitPart, kg_s: f64) {
-        self.holes[match part {
-            HitPart::WingLeft => 0,
-            HitPart::WingRight => 1,
-            _ => 2,
-        }] += kg_s;
+    /// A hit opened a hole in this tank that lets `kg_s` out.
+    pub fn hole(&mut self, tank: usize, kg_s: f64) {
+        if let Some(h) = self.holes.get_mut(tank) {
+            *h += kg_s;
+        }
     }
 
     /// Sets the rate of all leaks together; none closes every hole.
     pub fn set_leak(&mut self, kg_s: f64) {
         self.leak_kg_s = kg_s;
         if kg_s <= 0.0 {
-            self.holes = [0.0; 3];
+            self.holes = [0.0; MAX_TANKS];
         }
     }
 
@@ -328,37 +325,36 @@ impl FuelState {
     }
 
     fn leak(&mut self, spec: &FuelSpec, total_kg: &mut f64, dt_s: f64) {
-        let all: f64 = self.holes.iter().sum();
-        let holes = if all > 0.0 {
-            self.holes.map(|h| h / all)
-        } else {
-            [0.0, 0.0, 1.0]
-        };
-        for (at, share) in holes.into_iter().enumerate() {
-            let mut kg = self.leak_kg_s * share * dt_s;
-            // A hole in the body finds the next tank once one is dry.
-            while kg > 0.0 {
-                let Some(i) = self.fullest(spec, at) else {
-                    break;
-                };
-                let mut one = [false; MAX_TANKS];
-                one[i] = true;
-                let out = take(&mut self.tanks, one, kg);
-                *total_kg = (*total_kg - out).max(0.0);
-                kg -= out;
-            }
+        if self.leak_kg_s <= 0.0 {
+            return;
+        }
+        let mut left = self.leak_kg_s;
+        for (i, kg_s) in self.holes.into_iter().enumerate() {
+            let kg_s = kg_s.min(left);
+            left -= kg_s;
+            let mut one = [false; MAX_TANKS];
+            one[i] = true;
+            let out = take(&mut self.tanks, one, kg_s * dt_s);
+            *total_kg = (*total_kg - out).max(0.0);
+        }
+        // Where nobody knows the hole, the fuel runs out of the body, from one
+        // tank after the other.
+        let mut kg = left * dt_s;
+        while kg > 0.0 {
+            let Some(i) = self.fullest_in_body(spec) else {
+                break;
+            };
+            let mut one = [false; MAX_TANKS];
+            one[i] = true;
+            let out = take(&mut self.tanks, one, kg);
+            *total_kg = (*total_kg - out).max(0.0);
+            kg -= out;
         }
     }
 
-    /// The fullest tank inside the left wing (0), the right one or the body.
-    fn fullest(&self, spec: &FuelSpec, at: usize) -> Option<usize> {
-        let here = |t: &TankSpec| match at {
-            0 => t.at_m.1 < -WING_TANK_M,
-            1 => t.at_m.1 > WING_TANK_M,
-            _ => t.at_m.1.abs() <= WING_TANK_M,
-        };
+    fn fullest_in_body(&self, spec: &FuelSpec) -> Option<usize> {
         (spec.tanks.iter().enumerate())
-            .filter(|(i, t)| here(t) && self.tanks[*i] > 0.0)
+            .filter(|(i, t)| t.at_m.1.abs() <= WING_TANK_M && self.tanks[*i] > 0.0)
             .max_by(|a, b| self.tanks[a.0].total_cmp(&self.tanks[b.0]))
             .map(|(i, _)| i)
     }
@@ -537,8 +533,10 @@ mod tests {
             jet.inputs.throttle = 1.0;
             jet.inputs.panel.turn(Switch::FuelDump, true);
             jet.state.systems.fuel.set_leak(1.5);
-            jet.state.systems.fuel.hole(HitPart::WingLeft, 1.0);
-            jet.state.systems.fuel.hole(HitPart::Fuselage, 1.0);
+            // A tank that stays full, or its hole would run dry.
+            let tanks = &jet.spec.systems.fuel.tanks;
+            let feed = tanks.iter().position(|t| !t.feeds.is_empty());
+            jet.state.systems.fuel.hole(feed.expect("one"), 1.0);
             let (dump_kg_s, mut burnt, mut dumped, mut leaked) =
                 (jet.spec.systems.fuel.dump_kg_s, 0.0, 0.0, 0.0);
             jet.run_with(60.0, |s| {
@@ -653,7 +651,7 @@ mod tests {
             let (Some(left), Some(right)) = (of(false), of(true)) else {
                 panic!("{id} has no wing tanks");
             };
-            jet.state.systems.fuel.hole(HitPart::WingLeft, 1.2);
+            jet.state.systems.fuel.hole(left, 4.0);
             // Nobody else may drink from the wings meanwhile.
             jet.inputs.panel.set(Switch::FuelTransfer, TRANSFER_STOP);
             jet.state.systems.fuel.set_leak(4.0);

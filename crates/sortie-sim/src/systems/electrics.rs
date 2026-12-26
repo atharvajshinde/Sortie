@@ -6,6 +6,7 @@
 
 use crate::propulsion::EngineState;
 
+use super::faults::{Faults, Part};
 use super::panel::{Panel, Switch};
 use super::spec::{Bus, Device, ElectricsSpec, PowerSource};
 use super::{BATTERY_S, EMERGENCY_S};
@@ -202,7 +203,7 @@ impl Electrics {
     pub(super) fn step(
         &mut self,
         spec: &ElectricsSpec,
-        panel: &Panel,
+        (panel, faults): (&Panel, &Faults),
         engines: &[EngineState],
         at: &Place,
         dt_s: f64,
@@ -210,13 +211,15 @@ impl Electrics {
         self.step_trips(panel, engines);
         self.step_cart(spec, panel, at, dt_s);
         let drives = (0..engines.len()).any(|i| Self::turns(engines, i));
+        let standby = drives && !faults.has(Part::StandbyGenerator);
         let main = |side: usize| {
             Self::turns(engines, side)
                 && panel.on(Switch::generator(side))
                 && !self.tripped[side.min(1)]
+                && !faults.has(Part::Generator(side as u8))
         };
         let has = |s| spec.wiring.sources.iter().any(|o| o.0 == s);
-        let ordinary = main(0) || main(1) || (drives && has(PowerSource::Standby));
+        let ordinary = main(0) || main(1) || (standby && has(PowerSource::Standby));
 
         // It starts by itself in flight when nothing else feeds the jet.
         let wanted = (at.airborne && !ordinary)
@@ -224,17 +227,21 @@ impl Electrics {
             || panel.on(Switch::EmergencyPowerTest)
             || panel.on(Switch::EmergencyGenerator);
         // A running engine gives it air, so it saves its own fuel.
-        self.emergency =
-            wanted && !panel.on(Switch::EmergencyPowerOff) && (drives || self.emergency_s > 0.0);
+        self.emergency = wanted
+            && !faults.has(Part::EmergencyUnit)
+            && !panel.on(Switch::EmergencyPowerOff)
+            && (drives || self.emergency_s > 0.0);
         if self.emergency && !drives {
             self.emergency_s = (self.emergency_s - dt_s).max(0.0);
         }
 
         let works = |s: PowerSource| match s {
             PowerSource::Main(side) => main(usize::from(side)),
-            PowerSource::Standby => drives,
+            PowerSource::Standby => standby,
             PowerSource::Emergency => self.emergency,
-            PowerSource::Battery => panel.on(Switch::Battery) && self.battery_s > 0.0,
+            PowerSource::Battery => {
+                panel.on(Switch::Battery) && self.battery_s > 0.0 && !faults.has(Part::Battery)
+            }
             PowerSource::External => self.cart_accepted,
         };
         let tie_open = panel.on(Switch::BusTie);
@@ -274,6 +281,6 @@ impl Electrics {
                 devices &= !(1 << device as u32);
             }
         }
-        self.devices = devices;
+        self.devices = devices & !faults.devices();
     }
 }

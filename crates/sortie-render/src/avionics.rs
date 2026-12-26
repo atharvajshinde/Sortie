@@ -269,6 +269,18 @@ pub struct WarningLamps {
     pub flcs_fault: bool,
     /// Stall or high-AoA warning.
     pub stall: bool,
+    /// Something inside the jet is broken: generators and battery, oil or a
+    /// pump, a box of electronics, the main computer, radios, cabin air, what
+    /// holds the stores, wheels or flaps, brakes.
+    pub electrics: bool,
+    pub oil: bool,
+    pub avionics: bool,
+    pub computer: bool,
+    pub radios: bool,
+    pub cabin: bool,
+    pub hooks: bool,
+    pub landing: bool,
+    pub brakes: bool,
 }
 
 /// What has electrical power in the cockpit.

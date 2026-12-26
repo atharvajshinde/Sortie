@@ -381,10 +381,11 @@ impl SystemsState {
         at: &Attitude,
         dt_s: f64,
     ) -> (Stick, Aids) {
-        let alive = self.electrics.powers(Device::FlightControls);
+        let gone = self.faults.channels_gone();
+        let alive = self.electrics.powers(Device::FlightControls) && gone < 4;
         let moves = self.surface_power(spec).tail > 0.0;
         let joined = !panel.on(Switch::TrimDisconnect);
-        let whole = alive && moves && at.mode == FbwMode::Normal;
+        let whole = alive && gone == 0 && moves && at.mode == FbwMode::Normal;
         let f = &mut self.flight;
         f.fault |= !alive && !at.on_wheels;
         let reset = panel.at(Switch::ControlReset) == 1

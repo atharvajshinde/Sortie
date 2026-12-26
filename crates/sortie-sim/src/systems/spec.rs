@@ -10,6 +10,7 @@ use super::hydraulics::MAX_HYDRAULICS;
 use serde::{Deserialize, Serialize};
 
 use super::electrics::Wiring;
+use super::faults::{Part, PartBox};
 use crate::SimError;
 
 /// Farthest that full internal tanks may move the centre of gravity, metres.
@@ -386,6 +387,9 @@ pub struct SystemsSpec {
     /// What protects it.
     #[serde(default)]
     pub defence: DefenceSpec,
+    /// Where its parts are.
+    #[serde(default)]
+    pub inside: Vec<PartBox>,
     /// The digits below the HUD open the pages that their labels name.
     #[serde(default)]
     pub digits_open_pages: bool,
@@ -400,6 +404,7 @@ impl Default for SystemsSpec {
         };
         Self {
             digits_open_pages: false,
+            inside: Vec::new(),
             defence: DefenceSpec::default(),
             electrics: ElectricsSpec {
                 sources: Vec::new(),
@@ -476,6 +481,7 @@ impl SystemsSpec {
         self.validate_electrics()?;
         self.validate_fuel()?;
         self.validate_hydraulics()?;
+        self.validate_inside()?;
         let origins = [
             &self.electrics.origin,
             &self.start.origin,
@@ -572,6 +578,24 @@ impl SystemsSpec {
         }
         if !(f.dump_kg_s >= 0.0 && f.dump_kg_s.is_finite()) {
             return Err("fuel cannot be dumped backwards".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Every part of the jet has its place, and nothing else has.
+    fn validate_inside(&self) -> Result<(), String> {
+        let parts = Part::all(self);
+        if let Some(p) = (parts.iter()).find(|p| !self.inside.iter().any(|b| b.part == **p)) {
+            return Err(format!("{p:?} has no place in the jet"));
+        }
+        if let Some(b) = self.inside.iter().find(|b| !parts.contains(&b.part)) {
+            return Err(format!("the jet has no {:?}", b.part));
+        }
+        let sound = |b: &PartBox| {
+            b.half_m.into_iter().all(positive) && b.at_m.iter().all(|v| v.is_finite())
+        };
+        if !self.inside.iter().all(sound) {
+            return Err("a part takes no room".to_owned());
         }
         Ok(())
     }

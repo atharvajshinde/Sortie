@@ -9,7 +9,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::aircraft::{AircraftState, LimitsSpec};
 use crate::gun::{HitPart, ProjectileHit};
-use crate::systems::Fire;
+use crate::systems::{Fire, Part, PartBox, blasted, struck};
 use crate::twin;
 
 /// Battle-damage state attached to one aircraft.
@@ -59,17 +59,31 @@ pub struct ExplosionEvent {
     pub is_aircraft_kill: bool,
 }
 
+/// What a hole in a tank lets out (estimated).
+const HOLE_KG_S: f64 = 1.5;
+
+/// Breaks one part inside a jet. A tank that is hit again leaks more.
+pub fn break_part(part: Part, state: &mut AircraftState, damage: &mut DamageState) {
+    state.systems.faults.break_part(part);
+    if let Part::Tank(i) = part {
+        damage.fuel_leak_kg_s += HOLE_KG_S;
+        state.systems.fuel.hole(usize::from(i), HOLE_KG_S);
+    }
+}
+
 /// Takes from the hydraulics; without them the surfaces move slowly.
 fn leak(state: &mut AircraftState, by: f64) {
     state.health.hydraulics = (state.health.hydraulics - by).max(0.0);
 }
 
-/// Applies a single 20 mm cannon impact to `state` and `damage`.
+/// Applies a single 20 mm cannon impact to `state` and `damage`. `inside` is the
+/// map of the jet's parts.
 ///
 /// Damage values are estimated (`ballistics.md` §8) to match realistic modern
 /// 20 mm HEI lethality (~6–10 direct hits to down a tactical fighter).
 pub fn apply_gun_hit(
     hit: &ProjectileHit,
+    inside: &[PartBox],
     state: &mut AircraftState,
     damage: &mut DamageState,
     rng: &mut SplitMix64,
@@ -78,6 +92,13 @@ pub fn apply_gun_hit(
         return None;
     }
     damage.hits_taken += 1;
+    let to_body = state.att.conjugate();
+    let from = to_body * (hit.pos_ned_m - state.pos_ned_m);
+    let way = to_body * hit.way_ned_mps;
+    let mut dice = SplitMix64::new(rng.next_u64());
+    if let Some(part) = struck(inside, from, way, &mut dice) {
+        break_part(part, state, damage);
+    }
     // Reference 20 mm M56A3 impact energy at 1,050 m/s ≈ 56 kJ; clamp multiplier for glancing/head-on hits.
     let ke_scale = (hit.kinetic_energy_j / 56_000.0).clamp(0.45, 1.85);
     let base = 0.11 * ke_scale;
@@ -89,20 +110,12 @@ pub fn apply_gun_hit(
             if state.health.wing_l < 0.65 {
                 damage.flcs_degraded = true;
             }
-            if rng.next_f64() < 0.25 {
-                damage.fuel_leak_kg_s += 1.2;
-                state.systems.fuel.hole(hit.part, 1.2);
-            }
         }
         HitPart::WingRight => {
             state.health.wing_r = (state.health.wing_r - base * 1.45).max(0.0);
             damage.airframe_hp = (damage.airframe_hp - base * 0.85).max(0.0);
             if state.health.wing_r < 0.65 {
                 damage.flcs_degraded = true;
-            }
-            if rng.next_f64() < 0.25 {
-                damage.fuel_leak_kg_s += 1.2;
-                state.systems.fuel.hole(hit.part, 1.2);
             }
         }
         HitPart::Stabilator => {
@@ -135,10 +148,6 @@ pub fn apply_gun_hit(
         }
         HitPart::Fuselage => {
             damage.airframe_hp = (damage.airframe_hp - base * 1.25).max(0.0);
-            if rng.next_f64() < 0.35 {
-                damage.fuel_leak_kg_s += 1.8;
-                state.systems.fuel.hole(hit.part, 1.8);
-            }
             if damage.airframe_hp < 0.65 {
                 damage.smoking = true;
             }
@@ -155,10 +164,12 @@ pub fn apply_gun_hit(
     evaluate_destruction(state, damage)
 }
 
-/// Applies an AIM-9 WDU-17/B proximity blast at `distance_m` from target CG.
+/// Applies an AIM-9 WDU-17/B proximity blast at `from_ned_m`, `distance_m` from
+/// the target's centre. `inside` is the map of the jet's parts.
 pub fn apply_missile_blast(
-    distance_m: f64,
+    (from_ned_m, distance_m): (DVec3, f64),
     blast_radius_m: f64,
+    inside: &[PartBox],
     state: &mut AircraftState,
     damage: &mut DamageState,
     rng: &mut SplitMix64,
@@ -170,6 +181,12 @@ pub fn apply_missile_blast(
     // Proximity intensity: >= 0.55 inside 9 m fuze radius -> catastrophic kill.
     let norm = (1.0 - distance_m / blast_radius_m.max(1.0)).clamp(0.0, 1.0);
     let sev = (norm * 1.85).clamp(0.15, 1.0);
+
+    let mut dice = SplitMix64::new(rng.next_u64());
+    let from = state.att.conjugate() * (from_ned_m - state.pos_ned_m);
+    for part in blasted(inside, from, sev, &mut dice) {
+        break_part(part, state, damage);
+    }
 
     damage.airframe_hp = (damage.airframe_hp - sev * 1.25).max(0.0);
     state.health.wing_l = (state.health.wing_l - sev * (0.4 + 0.5 * rng.next_f64())).max(0.0);
@@ -317,9 +334,10 @@ mod tests {
             pos_ned_m: st.pos_ned_m,
             impact_speed_mps: 1050.0,
             kinetic_energy_j: 56_000.0,
+            way_ned_mps: DVec3::NEG_Y,
         };
         for _ in 0..3 {
-            apply_gun_hit(&hit, &mut st, &mut dmg, &mut rng);
+            apply_gun_hit(&hit, &[], &mut st, &mut dmg, &mut rng);
         }
         assert!(st.health.wing_r < 0.65, "wing_r={}", st.health.wing_r);
         assert_eq!(st.health.wing_l, 1.0);
@@ -349,7 +367,7 @@ mod tests {
         let mut dmg = DamageState::default();
         let mut rng = SplitMix64::new(7);
 
-        let exp = apply_missile_blast(4.0, 18.0, &mut st, &mut dmg, &mut rng);
+        let exp = apply_missile_blast((st.pos_ned_m, 4.0), 18.0, &[], &mut st, &mut dmg, &mut rng);
         assert!(
             exp.is_some(),
             "close AIM-9 blast should destroy and explode aircraft"

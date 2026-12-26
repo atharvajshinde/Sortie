@@ -165,7 +165,7 @@ pub struct Cockpit {
     hovered: Option<usize>,
     weapon: HudMode,
     /// Cautions the pilot has seen, one bit each.
-    seen: u8,
+    seen: u128,
     /// Seconds since the screens got power.
     powered_s: f32,
     /// What moved last, for its sound.
@@ -374,7 +374,7 @@ impl Cockpit {
         match role {
             Role::Weapon => places.step_weapon(push.forward()),
             Role::Flare => places.flare = true,
-            Role::CautionReset => self.seen = u8::MAX,
+            Role::CautionReset => self.seen = u128::MAX,
             Role::Screen(side, number) => {
                 let now = (places.weapon, places.armed);
                 let displays = &self.fittings.displays;
@@ -570,7 +570,7 @@ impl Cockpit {
 
     /// Whether a caution is on that the pilot has not seen yet. One that goes
     /// out and comes back is new.
-    pub fn caution(&mut self, now: u8) -> bool {
+    pub fn caution(&mut self, now: u128) -> bool {
         self.seen &= now;
         now & !self.seen != 0
     }

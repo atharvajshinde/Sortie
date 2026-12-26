@@ -34,7 +34,7 @@ use crate::airflow::Airflow;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
-use crate::cockpit::{Cockpit, Fittings, Task};
+use crate::cockpit::{Cockpit, Fittings};
 use crate::film::Projector;
 use crate::films::{self, FilmMeta, SavedFilm};
 use crate::hangar::Hangar;
@@ -2174,6 +2174,7 @@ impl Game {
             f.session.hud_style = self.settings.hud_style.hud();
             f.session.require_missile_lock = self.settings.require_missile_lock;
             f.session.handling = self.settings.cockpit_systems;
+            f.session.failures = self.settings.random_failures;
             f.session.ramp.show_line = self.settings.taxi_line;
             f.session.ramp.tier = self.tier;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);
@@ -2420,20 +2421,18 @@ fn start_card(due: &DueTask, config: &InputConfig, touched: bool) -> UiBanner {
         lines.push(format!("Look {way} with {look}."));
     } else if due.in_reach {
         lines.push("Click the control with the ring.".to_owned());
-    } else if due.task == Task::ParkingBrake
-        && let Some(k) = key(ButtonAction::ParkingBrake)
-    {
-        lines.push(format!("{k} releases it."));
     }
-    if due.task != Task::ParkingBrake
-        && let Some(k) = key(ButtonAction::AutoStart)
+    // The brake can be released by a click too, but its key is nearer.
+    if let Some((b, does)) = due.key
+        && (b != ButtonAction::ParkingBrake || !due.in_reach)
+        && let Some(k) = key(b)
     {
-        lines.push(format!("{k}: automatic start."));
+        lines.push(format!("{k}: {does}."));
     }
     UiBanner {
-        header: format!("{}/{}  {}", due.number.0, due.number.1, due.task.title()),
+        header: format!("{}/{}  {}", due.number.0, due.number.1, due.title),
         lines,
-        accent: due.task == Task::Flat,
+        accent: due.urgent,
     }
 }
 

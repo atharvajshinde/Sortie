@@ -53,7 +53,7 @@ use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec};
 use sortie_sim::systems::spec::Device;
-use sortie_sim::systems::{Handling, Helper, Source, Station, Steerpoint, Switch};
+use sortie_sim::systems::{Failures, Handling, Helper, Source, Station, Steerpoint, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
@@ -87,6 +87,7 @@ mod chute_cam;
 mod ending;
 mod engine_demo;
 mod panel;
+mod procedures;
 mod screens;
 mod sensors;
 mod test_kit;
@@ -341,6 +342,12 @@ pub struct FlightSession {
     auto_start_s: Option<f64>,
     /// Who works the switches of the systems.
     pub handling: Handling,
+    /// The list that matters now, and for how many seconds.
+    trouble: Option<(procedures::Procedure, f64)>,
+    /// The jet has been in the air.
+    has_flown: bool,
+    /// How often parts break by themselves.
+    pub failures: Failures,
     helper: Helper,
     /// The pilot has silenced the horn for the wheels, until the next time.
     horn_silent: bool,
@@ -468,6 +475,9 @@ impl FlightSession {
             checklist: start == StartPlace::Parked,
             auto_start_s: None,
             handling: Handling::default(),
+            trouble: None,
+            has_flown: false,
+            failures: Failures::default(),
             helper: Helper::default(),
             horn_silent: false,
         };
@@ -1419,6 +1429,7 @@ impl FlightSession {
         // Nobody arms a jet that stands among others.
         self.master_arm = start != StartPlace::Parked && self.armed();
         self.auto_start_s = None;
+        (self.trouble, self.has_flown) = (None, false);
         self.pointer_key = TapHold::default();
         self.helper = Helper::default();
         self.horn_silent = false;
@@ -1957,10 +1968,17 @@ impl FlightSession {
     }
 
     fn run_script(&mut self) {
-        if let Some(rt) = &mut self.mission
-            && let Err(e) = rt.evaluate(&mut self.world)
-        {
+        let Some(rt) = &mut self.mission else { return };
+        if let Err(e) = rt.evaluate(&mut self.world) {
             tracing::error!("Lua mission evaluation failed: {e}");
+        }
+        let orders = rt.take_orders();
+        // A film has recorded what came of them.
+        if self.projector.is_none() {
+            for (s, to) in orders {
+                self.inputs.panel.set(s, to);
+                self.helper.touch(s);
+            }
         }
     }
 
@@ -2838,18 +2856,12 @@ impl FlightSession {
         let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
         let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
         let launch = rwr_sim.iter().any(|t| t.level >= 2);
-        let cautions = [
-            engine_fire,
-            engine_fail,
-            fuel_low,
-            flcs_fault,
-            stall,
-            launch,
-        ];
-        let bits = (0u8..)
-            .zip(cautions)
-            .fold(0, |bits, (k, on)| bits | u8::from(on) << k);
+        let bits = [engine_fail, fuel_low, stall, launch];
+        let bits = (0u32..).zip(bits).fold(self.fault_bits(), |all, (k, on)| {
+            all | u128::from(on) << (100 + k)
+        });
         let master_caution = self.cockpit.caution(bits);
+        let inside = self.part_lamps();
         let mut stores = StoresReadout {
             master_arm: self.master_arm,
             selected: match self.hud_mode {
@@ -2886,8 +2898,9 @@ impl FlightSession {
                 engine_fire,
                 engine_fail,
                 fuel_low,
-                flcs_fault,
+                flcs_fault: flcs_fault || inside.flcs_fault,
                 stall,
+                ..inside
             },
             elapsed_s: self.world.sim_time_s as f32,
             power,

@@ -17,7 +17,7 @@ use sortie_render::hud::HudMode;
 use sortie_script::discover_missions;
 use sortie_sim::SIM_DT_S;
 use sortie_sim::combat::PlayerCombatCommands;
-use sortie_sim::systems::Switch;
+use sortie_sim::systems::{Failures, Rules, Switch};
 use sortie_sim::wind::{Wind, WindLevel};
 
 use crate::film::{Film, MAX_TICKS, Move, Shot};
@@ -33,7 +33,7 @@ pub const EXT: &str = "film";
 pub const MAGIC: &[u8; 8] = b"SRTIFILM";
 /// Current on-disk film format version. It also changes when the same flight
 /// would play out differently.
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 7;
 /// Hard ceiling on header size so corrupted length prefixes cannot allocate
 /// unbounded memory.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -62,7 +62,9 @@ const FLAG_FIRE_AIM120: u32 = 1 << 10;
 const FLAG_DROP_BOMB: u32 = 1 << 11;
 const FLAG_LOCKED_TARGET: u32 = 1 << 12;
 const FLAG_EJECT: u32 = 1 << 13;
+const FLAG_STRICT: u32 = 1 << 14;
 const HUD_MODE_SHIFT: u32 = 16;
+const FAILURES_SHIFT: u32 = 24;
 
 /// Why a film could not be saved, loaded or deleted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -423,6 +425,10 @@ pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmErro
         if t.eject {
             flags |= FLAG_EJECT;
         }
+        if t.rules.strict {
+            flags |= FLAG_STRICT;
+        }
+        flags |= (t.rules.failures as u32) << FAILURES_SHIFT;
         flags |= encode_hud_mode(t.hud_mode) << HUD_MODE_SHIFT;
         out.extend_from_slice(&flags.to_le_bytes());
         for axis in t.axes {
@@ -530,7 +536,13 @@ pub fn decode_film(
     let mut shots = Vec::with_capacity(tick_count);
     for _ in 0..tick_count {
         let flags = cur.read_u32()?;
-        let hud_mode = decode_hud_mode(flags >> HUD_MODE_SHIFT)?;
+        let hud_mode = decode_hud_mode(flags >> HUD_MODE_SHIFT & 0xFF)?;
+        let failures = match flags >> FAILURES_SHIFT {
+            0 => Failures::Off,
+            1 => Failures::Rare,
+            2 => Failures::Often,
+            n => return Err(FilmError::Damaged(format!("unknown rule {n}"))),
+        };
         let mut axes = [0.0; 7];
         for axis in &mut axes {
             *axis = cur.read_f64()?;
@@ -566,6 +578,10 @@ pub fn decode_film(
             tailhook_down: flags & FLAG_TAILHOOK_DOWN != 0,
             direct_law: flags & FLAG_FBW_DIRECT != 0,
             eject: flags & FLAG_EJECT != 0,
+            rules: Rules {
+                strict: flags & FLAG_STRICT != 0,
+                failures,
+            },
             cmds,
             hud_mode,
             frame_end: flags & FLAG_FRAME_END != 0,
@@ -953,6 +969,10 @@ mod tests {
                         roll: (i as f64 * 0.05).cos() * 0.3,
                         yaw: -0.05,
                         eject: false,
+                        rules: Rules {
+                            strict: i % 2 == 0,
+                            failures: Failures::Often,
+                        },
                         throttle: 0.85,
                         airbrake: if i > 30 { 0.5 } else { 0.0 },
                         gear_down: i == 0,

@@ -11,11 +11,12 @@ use sortie_core::ships::Ship;
 use sortie_sim::SimError;
 use sortie_sim::aircraft::{AircraftState, START_FUEL_FRACTION};
 use sortie_sim::airframe::Airframe;
-use sortie_sim::combat::{CombatWorld, PLAYER_ID};
+use sortie_sim::combat::{CombatAircraft, CombatWorld, PLAYER_ID};
+use sortie_sim::damage::break_part;
 use sortie_sim::frames;
 use sortie_sim::ground::GroundTarget;
 use sortie_sim::missile::MissileTrack;
-use sortie_sim::systems::Power;
+use sortie_sim::systems::{Failures, Part, Power, Switch};
 use sortie_terrain::Terrain;
 
 use crate::desc::{MissionDesc, PlayerStart};
@@ -121,6 +122,10 @@ pub struct MissionRuntime {
     escorted: Vec<(u32, DVec3)>,
     /// Latest update from Lua `step(ctx)`.
     pub latest: MissionUpdate,
+    /// Switches that the script has moved, for the session to put.
+    orders: Vec<(Switch, u8)>,
+    /// How often parts break by themselves, if the mission says so.
+    pub failures: Option<Failures>,
     /// When the script sent the moon's shadow away, mission time.
     eclipse_left_s: Option<f64>,
     runway_pos_render: Option<DVec3>,
@@ -208,6 +213,8 @@ impl MissionRuntime {
             liveries: BTreeMap::new(),
             escorted: Vec::new(),
             latest: initial,
+            orders: Vec::new(),
+            failures: None,
             eclipse_left_s: None,
             runway_pos_render,
         })
@@ -425,6 +432,11 @@ impl MissionRuntime {
         if let Ok(group) = res.get::<u32>("deploy") {
             self.deploy(world, group);
         }
+        self.work_systems(&res, world)
+            .map_err(|message| ScriptError::Lua {
+                mission: self.desc.id.clone(),
+                message,
+            })?;
 
         self.latest = MissionUpdate {
             outcome,
@@ -434,6 +446,64 @@ impl MissionRuntime {
             completed_stages,
         };
         Ok(&self.latest)
+    }
+
+    /// The switches that the script has moved since this was asked last.
+    pub fn take_orders(&mut self) -> Vec<(Switch, u8)> {
+        std::mem::take(&mut self.orders)
+    }
+
+    /// Breaks and mends parts of the player's jet and moves its switches, as
+    /// the table that `step` returns says:
+    ///
+    /// - `breaks = { "Oil(0)", "Device(Radar)" }`: names of [`Part`]s; what
+    ///   this jet does not have is passed over
+    /// - `repairs = true`: everything is whole again
+    /// - `failures = "Off" | "Rare" | "Often"`: from now on
+    /// - `controls = { anti_ice = 1 }`: switches by their id
+    fn work_systems(&mut self, res: &Table, world: &mut CombatWorld) -> Result<(), String> {
+        let me = world.aircraft.iter_mut().find(|a| a.id == PLAYER_ID);
+        let Some(me) = me else { return Ok(()) };
+        if res.get::<bool>("repairs").unwrap_or(false) {
+            me.state.systems.faults.repair();
+        }
+        let has = Part::all(&me.airframe.spec.systems);
+        for name in res.get::<Vec<String>>("breaks").unwrap_or_default() {
+            let part = Part::by_name(&name).ok_or_else(|| format!("no part `{name}`"))?;
+            if has.contains(&part) && !me.state.systems.faults.has(part) {
+                break_part(part, &mut me.state, &mut me.damage);
+            }
+        }
+        if let Ok(often) = res.get::<String>("failures") {
+            self.failures = Some(match often.as_str() {
+                "Off" => Failures::Off,
+                "Rare" => Failures::Rare,
+                "Often" => Failures::Often,
+                _ => return Err(format!("failures cannot be `{often}`")),
+            });
+        }
+        if let Ok(controls) = res.get::<Table>("controls") {
+            for pair in controls.pairs::<String, u8>() {
+                let (id, to) = pair.map_err(|e| e.to_string())?;
+                let switch = Switch::by_id(&id).ok_or_else(|| format!("no switch `{id}`"))?;
+                self.orders.push((switch, to));
+            }
+            self.orders.sort_unstable_by_key(|o| o.0 as usize);
+        }
+        Ok(())
+    }
+
+    /// Where the switches stand, by id, and which parts are broken, by name.
+    fn cockpit_tables(&self, me: &CombatAircraft) -> mlua::Result<(Table, Table)> {
+        let controls = self.lua.create_table()?;
+        for s in Switch::ALL {
+            controls.set(s.id(), me.last_inputs.panel.at(*s))?;
+        }
+        let broken = self.lua.create_table()?;
+        for part in me.state.systems.faults.broken(&me.airframe.spec.systems) {
+            broken.set(format!("{part:?}"), true)?;
+        }
+        Ok((controls, broken))
     }
 
     fn build_context_table(&self, world: &CombatWorld) -> mlua::Result<Table> {
@@ -508,6 +578,9 @@ impl MissionRuntime {
         let mine = (world.missiles.iter())
             .filter(|m| m.shooter_id == PLAYER_ID && m.track != MissileTrack::Lost);
         ctx.set("missiles_flying", mine.count())?;
+        let (controls, broken) = self.cockpit_tables(p)?;
+        pt.set("controls", controls)?;
+        pt.set("broken", broken)?;
         ctx.set("player", pt)?;
 
         let mut enemies_alive = 0u32;
@@ -630,34 +703,19 @@ mod tests {
     use crate::desc::MissionKind;
     use sortie_sim::aircraft::AircraftSpec;
 
-    #[test]
-    fn sandbox_blocks_os_and_io_libraries() {
-        let dir = std::env::temp_dir().join(format!("sortie-lua-sandbox-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let script = dir.join("sandbox.lua");
-        std::fs::write(
-            &script,
-            r#"
-function step(ctx)
-    local safe = (os == nil) and (io == nil) and (package == nil)
-    return {
-        status = safe and "won" or "lost",
-        objective = safe and "SAFE" or "UNSAFE",
-        message = "",
-        completed_stages = 1,
-    }
-end
-"#,
-        )
-        .expect("write");
+    /// A world with an F-16C in the air and a mission with this script.
+    fn mission(name: &str, script: &str) -> (MissionRuntime, CombatWorld) {
+        let dir = std::env::temp_dir().join(format!("sortie-lua-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("m.lua"), script).expect("write");
         let desc = MissionDesc {
-            id: "sandbox".to_owned(),
-            title: "Sandbox".to_owned(),
+            id: name.to_owned(),
+            title: name.to_owned(),
             theatre: "sierra".to_owned(),
             sky: "morning".to_owned(),
             weather: None,
             briefing: String::new(),
-            script_file: "sandbox.lua".to_owned(),
+            script_file: "m.lua".to_owned(),
             seed: 1,
             player_start: PlayerStart::Runway,
             kind: MissionKind::Training,
@@ -670,18 +728,70 @@ end
             ships: Vec::new(),
             waypoints: Vec::new(),
         };
-        let mut rt = MissionRuntime::load(desc, &dir, None).expect("load");
+        let rt = MissionRuntime::load(desc, &dir, None).expect("load");
+        let _ = std::fs::remove_dir_all(&dir);
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let spec = AircraftSpec::load(&manifest.join("../../data/aircraft/f16c/aircraft.ron"))
             .expect("spec");
-        let mut world = CombatWorld::new(
-            spec.clone(),
-            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1000.0), 0.0, 200.0, 0.5, 0.7),
-            1,
+        let state =
+            AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -1000.0), 0.0, 200.0, 0.5, 0.7);
+        (rt, CombatWorld::new(spec, state, 1))
+    }
+
+    #[test]
+    fn sandbox_blocks_os_and_io_libraries() {
+        let (mut rt, mut world) = mission(
+            "sandbox",
+            r#"
+function step(ctx)
+    local safe = (os == nil) and (io == nil) and (package == nil)
+    return { status = safe and "won" or "lost" }
+end
+"#,
         );
         let upd = rt.evaluate(&mut world).expect("eval");
         assert_eq!(upd.outcome, MissionOutcome::Won);
-        let _ = std::fs::remove_file(&script);
-        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn a_script_breaks_waits_moves_switches_and_mends() {
+        let (mut rt, mut world) = mission(
+            "faults",
+            r#"
+local stage = 0
+function step(ctx)
+    local p = ctx.player
+    if stage == 0 then
+        stage = 1
+        return { breaks = { "Oil(0)", "Pump(9)" }, failures = "Rare",
+                 controls = { anti_ice_engine = 2, probe_heat = 1 } }
+    end
+    if p.broken["Oil(0)"] and p.controls.probe_heat == 0 then
+        return { repairs = true, status = "won" }
+    end
+    return {}
+end
+"#,
+        );
+        rt.evaluate(&mut world).expect("eval");
+        assert!(world.player().state.systems.faults.has(Part::Oil(0)));
+        assert_eq!(rt.failures, Some(Failures::Rare));
+        let orders = rt.take_orders();
+        assert_eq!(orders.len(), 2);
+        assert!(orders.contains(&(Switch::AntiIce, 2)));
+        assert!(rt.take_orders().is_empty());
+        let upd = rt.evaluate(&mut world).expect("eval");
+        assert_eq!(upd.outcome, MissionOutcome::Won);
+        assert!(!world.player().state.systems.faults.any());
+
+        for wrong in [
+            "breaks = { 'Oil' }",
+            "failures = 'Always'",
+            "controls = { nothing = 1 }",
+        ] {
+            let script = format!("function step(ctx) return {{ {wrong} }} end");
+            let (mut rt, mut world) = mission("wrong", &script);
+            assert!(rt.evaluate(&mut world).is_err(), "{wrong}");
+        }
     }
 }

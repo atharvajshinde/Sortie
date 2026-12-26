@@ -65,11 +65,11 @@ impl Starter {
         (spec, engine): (&StartMachineSpec, &StartSpec),
         panel: &Panel,
         engines: &[EngineState],
-        (power, pressure): (Power, f64),
+        (power, pressure, works): (Power, f64, bool),
         at: &Place,
         dt_s: f64,
     ) {
-        let able = power != Power::None && at.altitude_m <= engine.starter_ceiling_m;
+        let able = works && power != Power::None && at.altitude_m <= engine.starter_ceiling_m;
         let slow = |e: &EngineState| e.n2 < STARTER_OUT_N2;
         self.refill(spec, pressure, at, dt_s);
 

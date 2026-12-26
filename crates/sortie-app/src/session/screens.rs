@@ -205,6 +205,20 @@ impl FlightSession {
 
     /// The steps of a cold start: done, due and still to come.
     fn checklist_lines(&self) -> TextBlock<LIST> {
+        if let Some((p, _)) = self.trouble {
+            let steps = self.steps_of(p);
+            let first = steps.iter().position(|s| !s.done);
+            let lines = steps.iter().enumerate().map(|(i, s)| {
+                let mark = match (s.done, first == Some(i)) {
+                    (true, _) => "-",
+                    (_, true) => ">",
+                    _ => "",
+                };
+                format!("{mark}{}", s.title.replace(',', ""))
+            });
+            let head = if p.is_emergency() { "!" } else { "" };
+            return TextBlock::new(std::iter::once(format!("{head}{}", p.title())).chain(lines));
+        }
         let spec = &self.world.airframe.spec;
         let due = self.due();
         let at = due.map_or(usize::MAX, |t| t.number(spec));

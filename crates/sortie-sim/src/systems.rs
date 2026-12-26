@@ -9,6 +9,7 @@ mod armament;
 mod defence;
 mod electrics;
 mod engine_care;
+mod faults;
 mod flight_control;
 mod fuel;
 mod helper;
@@ -29,6 +30,8 @@ pub use defence::{Danger, Defence, DispenserMode, JammerState, Release};
 pub use electrics::{Electrics, Place, Power};
 pub use engine_care::EngineCare;
 pub(crate) use engine_care::Fire;
+pub use faults::{FLIGHT_CHANNELS, Failures, Faults, Part, PartBox, Rules};
+pub(crate) use faults::{blasted, struck};
 pub use flight_control::{Aids, FlightControl, Lateral, Vertical};
 pub(crate) use flight_control::{Attitude, Stick};
 pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
@@ -129,6 +132,8 @@ pub struct SystemsState {
     pub flight: FlightControl,
     /// The parking brake is set or the chocks are in.
     pub wheels_held: bool,
+    /// What is broken.
+    pub faults: Faults,
 }
 
 impl Default for SystemsState {
@@ -145,6 +150,7 @@ impl Default for SystemsState {
             care: EngineCare::default(),
             flight: FlightControl::default(),
             wheels_held: false,
+            faults: Faults::default(),
         }
     }
 }
@@ -186,17 +192,28 @@ impl SystemsState {
         self.wheels_held = panel.on(Switch::ParkingBrake) || panel.on(Switch::Chocks);
         self.engines_run = engines.iter().all(|e| e.n2 >= STARTER_OUT_N2);
         self.electrics
-            .step(&spec.electrics, panel, engines, at, dt_s);
-        self.air
-            .step(&spec.air, (panel, &self.electrics), engines, at, dt_s);
+            .step(&spec.electrics, (panel, &self.faults), engines, at, dt_s);
+        self.air.step(
+            &spec.air,
+            (panel, &self.electrics, &self.faults),
+            engines,
+            at,
+            dt_s,
+        );
         if self.air.hot {
             self.electrics.cut_hot();
         }
-        let feeds = (self.power(), self.pressure);
+        let whole = !self.faults.has(Part::Starter);
+        let feeds = (self.power(), self.pressure, whole);
         self.starter
             .step((&spec.start, start), panel, engines, feeds, at, dt_s);
 
         let hydraulics = &spec.hydraulics;
+        for i in 0..hydraulics.systems.len() {
+            if self.faults.has(Part::Pump(i as u8)) {
+                self.hydraulics.drain(i);
+            }
+        }
         let emergency = self.electrics.emergency;
         self.hydraulics.step(hydraulics, engines, emergency, dt_s);
         self.pressure = self.hydraulics.best(hydraulics);
@@ -222,15 +239,27 @@ impl SystemsState {
     /// How well each control surface obeys: they need pressure or motors, and
     /// a live flight computer.
     pub fn surface_power(&self, spec: &SystemsSpec) -> SurfacePower {
-        let motors = self.electrics.powers(Device::Actuators);
+        let motors = if self.electrics.powers(Device::Actuators) {
+            self.faults.motors()
+        } else {
+            0.0
+        };
         let p = self.hydraulics.surfaces(&spec.hydraulics, motors);
-        let alive = f64::from(u8::from(self.electrics.powers(Device::FlightControls)));
+        let alive = if self.electrics.powers(Device::FlightControls) {
+            self.faults.computer()
+        } else {
+            0.0
+        };
         SurfacePower {
             tail: p.tail * alive,
             roll: p.roll * alive,
             rudder: p.rudder * alive,
             leading: p.leading * alive,
-            flaps: p.flaps * alive,
+            flaps: if self.faults.has(Part::Flaps) {
+                0.0
+            } else {
+                p.flaps * alive
+            },
             airbrake: p.airbrake * alive,
             canards: p.canards * alive,
         }
@@ -245,7 +274,11 @@ impl SystemsState {
     pub fn steering_power(&self, spec: &SystemsSpec) -> f64 {
         let alive = self.electrics.powers(Device::FlightControls);
         let p = self.hydraulics.power(&spec.hydraulics, Consumer::Steering);
-        if alive { p } else { 0.0 }
+        if alive {
+            p * self.faults.computer()
+        } else {
+            0.0
+        }
     }
 }
 

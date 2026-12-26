@@ -2163,8 +2163,8 @@ The whole of it is in `docs/radar-plan.md`.
   drop one bomb by hand with the fuse of before.
 - **D-1033: The computer drops a bomb when the predicted impact meets the target,** which is what the laser marks, else what is nearest on the ground within 4 km of
   the mark. The button only gives leave; a second press takes it back. The bomb itself stays unguided (D-1022).
-- **D-1034: A hook can hang.** The bomb then needs the second button (F-16C ALT REL, F/A-18C AUX REL by its own weight), or an emergency jettison. Nothing makes one hang yet
-  but tests; failures come with stage 11.
+- **D-1034: A hook can hang.** The bomb then needs the second button (F-16C ALT REL, F/A-18C AUX REL by its own weight), or an emergency jettison. A broken hook (D-1039) makes
+  every store on its side hang.
 - **D-1035: Each jet has its own gun drum:** F-16C 511, F-15C 940, F/A-18C 578, F-22A 480 rounds, F-35A 180 of 25 mm at 3,300 a minute. Until now all had the F-16C's. The
   gun needs hydraulic pressure. That a 25 mm hit counts twice is estimated, and 940 is the figure that is commonly named, not an official one.
 - **D-1036: Doors that are kept shut forget an order,** so nothing leaves by surprise when they open again.
@@ -2172,3 +2172,18 @@ The whole of it is in `docs/radar-plan.md`.
   samples of six values, and the ground warns by radio when the strain gauges come near the limit. The jet is fictional, and so is all of this.
 - **D-1038: Seat, suit and hand rest act on the pilot.** The seat moves the eyes by up to 5 cm, a suit far too warm or cold costs 30% of the time a pilot bears G, and a hand
   without its rest pulls up to 25% less in a hard turn (all estimated). In their usual places they change nothing.
+- **D-1039: A jet has a map of what is inside it** (`inside:` in `systems.ron`): a box for each part, 20 and more per jet. A round goes 3 m into the jet and breaks the first part
+  on its way with a chance of 60%; a warhead breaks parts on its own side. Where the boxes are and how likely it is are estimated. Fuel leaks and dead hydraulics
+  no longer come from dice: a hit that opens a line empties that system, and a hole empties that tank.
+- **D-1040: Wrong handling breaks things only with Cockpit systems on Full.** An overheated starter, an engine run far too hot, wheels lowered or left out above their
+  speed. Flaps cannot be overstressed, because every one of these flight computers retracts them by airspeed.
+- **D-1041: Random failures are off by default.** Rare is about one in 20 minutes of flight, Often one in 3. They have dice of their own, so the rest of a flight does
+  not change. What a flight forgives is stored in each tick of a film, and the film format is version 7: older films are refused, as at every change.
+- **D-1042: An engine without oil runs for about a minute and then wrecks itself** (estimated).
+- **D-1043: The master caution follows the whole list of faults.** Pressing it puts the lamp out until something new breaks, and mends nothing. On the ground a jet that
+  is not started does not call its pilot. A hole in a tank has no lamp of its own, only the caution and the list.
+- **D-1044: The checklist has 15 further pages:** 10 for things that break or burn, then before taxi, before take-off, descent, landing and shutdown. The right one opens by itself, and the key of
+  the automatic start does its next step. With the helper at work a card appears only when something is wrong. A card that only tells the pilot something goes after 15 s.
+- **D-1045: The lists are our own words for what this simulation does,** not copies of a flight manual.
+- **D-1046: Missions can break and mend parts, move switches, read them and set how often things fail** (`breaks`, `repairs`, `controls`, `failures` in what `step` returns;
+  `player.broken` and `player.controls` in what it gets). A name that does not exist is an error, a part that this jet lacks is passed over.

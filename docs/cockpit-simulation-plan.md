@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 10 are built (D-948 to D-1038); stage 11 is next. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 11 are built (D-948 to D-1046); stage 12 is next. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -321,7 +321,8 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 | 8 | Done | see `git log` | `displays.ron` of each jet says what the 5 or 20 buttons of a screen do; `cockpit_displays/` is split into files. Eight new pages: horizontal situation with course needle, map, fuel, flight controls, faults, checklist, threats, self-test. F/A-18C and F-22A have live lower screens and the F-22A a live threat screen. A test pushes every button on every page and menu of every jet. 88 controls are still without a function. Left for later: the page of the sensor and the raster picture on the HUD, WX of the F-16C, the cameras of the F-35A (stage 9); the F-35A cannot type a frequency or a channel, since its cockpit has no digits |
 | 9 | Done | see `git log` | `systems/{radar,defence}.rs`, `echo.rs`, the page of the camera (`sensor.rs` of the renderer) and `session/sensors.rs`. Seven radar modes, data link, dispenser, jammer, warning receiver with symbols and its own sound, ground map, ships that move, camera and laser, picture on the HUD of the F-16C, night camera of the F-35A. 38 controls are still without a function. Not built: vehicles that move on roads, since the game has none; bombs that follow the laser. Left for later: which of these switches go over the network (stage 12) |
 | 10 | Done | see `git log` | `systems/armament.rs`, `session/weapons.rs`, `session/test_kit.rs`. Power, cooling and warm-up, two bombs with spacing and fuse, release by the computer, three ways of jettison, hooks that hang, doors by hand, a gun for each jet, and the F-16C's tanks come off. **No control is without a function any more.** A test throws every kind of store off every loadout of every jet, and shows that it stays on without power. Left for later: what makes a hook hang (stage 11), the same switches online (stage 12), a sound for a jettison (stage 13) |
-| 11 to 13 | Not started | | |
+| 11 | Done | see `git log` | `systems/faults.rs`, `session/procedures.rs`. A map of parts in each jet, hits and warheads that break the right one, wrong handling, random failures, faults, lamps and master caution, 15 pages of checklists, functions for missions. Tests break each part of each jet once and look for what no longer works, the caution, the line in the list and the lamp. Left for later: faults online (stage 12), spoken warnings (stage 13) |
+| 12 and 13 | Not started | | |
 
 Before the release, each item for all six jets:
 

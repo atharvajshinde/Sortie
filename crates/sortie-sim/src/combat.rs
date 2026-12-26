@@ -21,8 +21,8 @@ use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::breakup::Pieces;
 use crate::clouds::Clouds;
 use crate::damage::{
-    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, leak_and_burn, step_damage,
-    step_over_g,
+    DamageState, ExplosionEvent, apply_gun_hit, apply_missile_blast, break_part, leak_and_burn,
+    step_damage, step_over_g,
 };
 use crate::echo::{Chaff, Echo, drop_chaff, step_chaff};
 use crate::escape::Escape;
@@ -51,8 +51,9 @@ use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, r
 use crate::stores::{Slot, StoreKind, StoresState};
 use crate::systems::spec::Consumer;
 use crate::systems::{
-    Armament, Danger, Defence, FLAME_SEEN_M, Moment, Motion, Navigation, Panel, Radar, RadarHealth,
-    RadarMode, Radios, Refusal, Release, Switch, Track, bay_of, fuse_s, kept_shut,
+    Armament, Danger, Defence, FLAME_SEEN_M, Failures, Moment, Motion, Navigation, Panel, Part,
+    Radar, RadarHealth, RadarMode, Radios, Refusal, Release, Rules, Switch, Track, bay_of, fuse_s,
+    kept_shut,
 };
 use crate::twin;
 use crate::wind::Wind;
@@ -182,6 +183,7 @@ impl CombatAircraft {
         let h = &self.state.health;
         let parts = [h.wing_l, h.wing_r, h.tail_l, h.tail_r, h.fin, h.hydraulics];
         let hurt = self.damage != DamageState::default()
+            || self.state.systems.faults.any()
             || parts.iter().any(|p| *p < 1.0)
             || self.state.worst_engine_health() < 1.0
             || !self.state.all_engines_run();
@@ -205,6 +207,7 @@ impl CombatAircraft {
         state.systems.hydraulics.repair();
         state.systems.care = Default::default();
         state.systems.air.refill();
+        state.systems.faults.repair();
         if state.all_engines_run() {
             state.engine.health = 1.0;
             for e in state.twin.iter_mut().flatten() {
@@ -564,6 +567,8 @@ pub struct CombatWorld {
     /// Set once another machine takes part.
     keeps_history: bool,
     rng: SplitMix64,
+    /// Its own, so that failures change nothing else in the flight.
+    failure_rng: SplitMix64,
 }
 
 /// One step of the player's navigation, which leads the autopilot on.
@@ -669,6 +674,7 @@ impl CombatWorld {
             next_bomb_id: 1,
             keeps_history: false,
             rng: SplitMix64::new(seed),
+            failure_rng: SplitMix64::new(seed ^ 0x0FA1_7E5D),
         }
     }
 
@@ -1061,6 +1067,31 @@ impl CombatWorld {
             events.player_refused = refused;
         }
         drop
+    }
+
+    /// Lets a part of a flying jet break by itself, and hooks that are broken
+    /// hold on to their stores.
+    fn step_failures(&mut self, idx: usize, rules: Rules, dt_s: f64) {
+        let ac = &mut self.aircraft[idx];
+        let inside = &ac.airframe.spec.systems.inside;
+        if rules.failures != Failures::Off
+            && !ac.state.gear.weight_on_wheels
+            && !inside.is_empty()
+            && self.failure_rng.next_f64() < rules.failures.chance(dt_s)
+        {
+            let which = self.failure_rng.below(inside.len() as u32) as usize;
+            break_part(inside[which].part, &mut ac.state, &mut ac.damage);
+        }
+        for side in 0..2 {
+            if !ac.state.systems.faults.has(Part::Hooks(side)) {
+                continue;
+            }
+            for i in 0..ac.stores.slots().len() {
+                if u8::from(ac.stores.slots()[i].pos_body_m.y > 0.0) == side {
+                    ac.stores.hang(i);
+                }
+            }
+        }
     }
 
     /// Lets go of what is being thrown off a jet, once the doors are open.
@@ -1797,6 +1828,8 @@ impl CombatWorld {
             }
             if !self.follower {
                 self.throw_off(idx, &mut events, dt_s);
+                let rules = self.aircraft[idx].last_inputs.rules;
+                self.step_failures(idx, rules, dt_s);
             }
             if !self.follower
                 && let Some(from) = order.aim120
@@ -1958,8 +1991,13 @@ impl CombatWorld {
             }
             if let Some(ac) = self.aircraft.iter_mut().find(|a| a.id == hit.target_id) {
                 let was_alive = ac.is_alive();
-                if let Some(exp) = apply_gun_hit(hit, &mut ac.state, &mut ac.damage, &mut self.rng)
-                {
+                if let Some(exp) = apply_gun_hit(
+                    hit,
+                    &ac.airframe.spec.systems.inside,
+                    &mut ac.state,
+                    &mut ac.damage,
+                    &mut self.rng,
+                ) {
                     if was_alive && hit.shooter_id == PLAYER_ID && !ac.friendly {
                         self.player_kills += 1;
                     }
@@ -2031,8 +2069,9 @@ impl CombatWorld {
                 if let Some(ac) = self.aircraft.iter_mut().find(|a| a.id == tid) {
                     let was_alive = ac.is_alive();
                     if let Some(exp) = apply_missile_blast(
-                        dist,
+                        (det.pos_ned_m, dist),
                         det.blast_radius_m,
+                        &ac.airframe.spec.systems.inside,
                         &mut ac.state,
                         &mut ac.damage,
                         &mut self.rng,
@@ -2379,8 +2418,9 @@ impl CombatWorld {
                     }
                     let target_id = ac.id;
                     let blown = apply_missile_blast(
-                        d,
+                        (impact.pos_ned_m, d),
                         radius,
+                        &ac.airframe.spec.systems.inside,
                         &mut ac.state,
                         &mut ac.damage,
                         &mut self.rng,

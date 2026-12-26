@@ -14,7 +14,7 @@ use sortie_sim::combat::START_FLARES;
 use sortie_sim::echo::Echo;
 use sortie_sim::sensors::DEFAULT_RADAR_RANGE_M;
 use sortie_sim::stores::{StoreKind, StoresState};
-use sortie_sim::systems::Handling;
+use sortie_sim::systems::{Failures, Handling};
 use sortie_sim::wind::WindLevel;
 
 use super::{
@@ -2238,7 +2238,17 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
                 Handling::Full => "Full",
             },
             Act::Set(Field::CockpitSystems),
-            "Assisted works the switches that you leave alone. Full leaves them all to you.",
+            "Assisted works the switches that you leave alone. Full leaves them all to you, and wrong handling breaks parts.",
+        ),
+        choice(
+            "Random failures",
+            match s.random_failures {
+                Failures::Off => "Off",
+                Failures::Rare => "Rare",
+                Failures::Often => "Often",
+            },
+            Act::Set(Field::RandomFailures),
+            "Parts of your jet break by themselves. Rare is about every 20 minutes, Often every 3.",
         ),
         percent_slider(
             "Camera shake",
