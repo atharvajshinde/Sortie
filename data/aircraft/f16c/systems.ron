@@ -63,6 +63,8 @@ SystemsSpec(
         ],
         electric: [],
         brake_uses: 4,
+        brake_channels: Some((Essential, Battery)),
+        gear_release: true,
         origin: (source: "Two systems of 3,000 psi, both on the flight controls, the emergency unit on A: USAF accident reports of 2018 and 2024. Who else hangs on which, and brake uses: estimates", estimated: true),
     ),
     air: (

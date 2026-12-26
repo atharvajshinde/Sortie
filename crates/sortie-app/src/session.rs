@@ -327,6 +327,8 @@ pub struct FlightSession {
     /// Who works the switches of the systems.
     pub handling: Handling,
     helper: Helper,
+    /// The pilot has silenced the horn for the wheels, until the next time.
+    horn_silent: bool,
 }
 
 impl FlightSession {
@@ -447,6 +449,7 @@ impl FlightSession {
             auto_start_s: None,
             handling: Handling::default(),
             helper: Helper::default(),
+            horn_silent: false,
         };
         session.equip();
         session
@@ -1119,6 +1122,7 @@ impl FlightSession {
         };
         self.drop_missing_mode();
         self.helper = Helper::default();
+        self.horn_silent = false;
         self.cockpit.restart(&self.places());
 
         if has_hostile_air {
@@ -1264,6 +1268,7 @@ impl FlightSession {
                 || player.damage.on_fire
                 || (!st.all_engines_run() && !st.gear.weight_on_wheels)
                 || st.worst_engine_health() < 0.35
+                || self.horn_sounds()
                 || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
                 || st.is_fuel_low(&self.world.airframe.spec));
         let seeker_mode = match self.seeker_tone {
@@ -1419,6 +1424,7 @@ impl FlightSession {
         self.auto_start_s = None;
         self.pointer_key = TapHold::default();
         self.helper = Helper::default();
+        self.horn_silent = false;
         self.cockpit.restart(&self.places());
         self.locked_target_id = None;
         self.hit_marker_s = 0.0;

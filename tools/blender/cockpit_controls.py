@@ -57,6 +57,8 @@ SIMULATED = {
     "lamp_test",
     # Fuel.
     "fuel_wing_tanks", "fuel_centre_tank", "fuel_transfer", "fuel_dump", "fuel_gauge", "air_refuel",
+    # Hydraulics, gear and brakes.
+    "brake_channel", "anti_skid", "gear_release", "gear_horn", "launch_bar", "hook_bypass",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

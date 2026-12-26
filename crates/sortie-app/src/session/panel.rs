@@ -5,10 +5,11 @@ use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{CabinLights, JetLamps};
 use sortie_render::avionics::{EngineReadout, PanelPower, SystemsReadout};
+use sortie_render::cockpit_displays::wheels_missing;
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
-use sortie_sim::systems::spec::{Device, PowerSource, StartMachine};
+use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine};
 use sortie_sim::systems::{BATTERY_S, Handling, Power, Switch, wanted};
 
 use super::FlightSession;
@@ -235,6 +236,24 @@ impl FlightSession {
         self.cockpit.point(self.eye.as_ref(), at);
     }
 
+    /// It sinks slowly towards the ground with the wheels up.
+    fn wheels_missing(&self) -> bool {
+        let jet = &self.world.player().state;
+        !jet.gear.weight_on_wheels
+            && jet.agl_m > 4.0
+            && wheels_missing(
+                jet.gear.deploy as f32,
+                (jet.cas_mps * 1.943844) as f32,
+                jet.altitude_m() as f32,
+                jet.climb_rate_mps() as f32,
+            )
+    }
+
+    /// The horn that warns of it, in a jet whose pilot can silence it.
+    pub(super) fn horn_sounds(&self) -> bool {
+        self.cockpit.has_switch(Switch::GearHorn) && !self.horn_silent && self.wheels_missing()
+    }
+
     /// The task that is due; `None` once the jet is ready to roll or flies.
     pub(super) fn due(&self) -> Option<Task> {
         let jet = &self.world.player().state;
@@ -254,6 +273,8 @@ impl FlightSession {
             self.checklist &= due.is_some() && self.world.player().is_alive();
             self.step_auto_start(due, dt_s);
         }
+        self.horn_silent =
+            self.wheels_missing() && (self.horn_silent || self.inputs.panel.on(Switch::GearHorn));
         let power = self.panel_power();
         self.cockpit.step(&self.places(), power, dt_s as f32);
     }
@@ -399,6 +420,7 @@ impl FlightSession {
     pub(super) fn systems_readout(&self) -> SystemsReadout {
         let jet = &self.world.player().state;
         let s = &jet.systems;
+        let plumbing = &self.world.airframe.spec.systems.hydraulics;
         SystemsReadout {
             battery: self.inputs.panel.on(Switch::Battery),
             charge: (s.electrics.battery_s / BATTERY_S) as f32,
@@ -408,6 +430,18 @@ impl FlightSession {
             ),
             emergency: s.electrics.emergency,
             pressure: s.pressure as f32,
+            each_pressure: std::array::from_fn(|i| {
+                s.hydraulics.pressures(plumbing).nth(i).map(|p| p as f32)
+            }),
+            brake_uses: (!s.hydraulics.moves(plumbing, Consumer::Brakes))
+                .then(|| s.hydraulics.brake_uses_left(plumbing)),
+            tyre_burst: (0..2).any(|side| s.hydraulics.tyre_burst(side)),
+            anti_skid_off: self.inputs.panel.on(Switch::AntiSkid),
+            launch_bar: s.hydraulics.launch_bar > 0.0,
+            // They flash while a jet that is to land on a ship has its hook up.
+            indexer_dark: self.inputs.panel.on(Switch::HookBypass)
+                && !self.inputs.tailhook_down
+                && (self.world.sim_time_s * 2.0).fract() > 0.5,
             parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,

@@ -15,6 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::aero::{AeroSpec, SurfaceDeflections};
+use crate::systems::SurfacePower;
 
 /// Flight control law operating mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -123,8 +124,10 @@ pub struct FbwCommand {
     pub weight_on_wheels: bool,
     /// Operating mode.
     pub mode: FbwMode,
-    /// Hydraulic and electrical power behind the surfaces, `0.0..=1.0`.
-    pub power: f64,
+    /// Hydraulic and electrical power behind the surfaces.
+    pub power: SurfacePower,
+    /// How fast damage lets them all move, `0.0..=1.0`.
+    pub health: f64,
 }
 
 /// Flight state measurements fed into the FLCS sensors.
@@ -341,10 +344,11 @@ impl FbwState {
 
         // First-order hydraulic actuator lag for every control surface.
         let a_fast = 1.0 - (-dt_s / fbw.actuator_tau_s.max(0.01)).exp();
-        let a_slow = (1.0 - (-dt_s / 0.45).exp()) * cmd.power;
+        let a_slow = 1.0 - (-dt_s / 0.45).exp();
+        let power = |of: f64| of * cmd.health;
         let surf = &mut self.surfaces;
-        let toward = |now: &mut f64, target: f64, share: f64, rate_deg_s: f64| {
-            let most = rate_deg_s.to_radians() * dt_s * cmd.power;
+        let toward = |now: &mut f64, target: f64, share: f64, rate_deg_s: f64, power: f64| {
+            let most = rate_deg_s.to_radians() * dt_s * power;
             *now += ((target - *now) * share).clamp(-most, most);
         };
         let lef_share = 1.0 - (-dt_s / 0.136).exp();
@@ -353,27 +357,37 @@ impl FbwState {
             target_stab,
             a_fast,
             fbw.stabilator_rate_deg_s,
+            power(cmd.power.tail),
         );
         toward(
             &mut surf.aileron_rad,
             target_ail,
             a_fast,
             fbw.flaperon_rate_deg_s,
+            power(cmd.power.roll),
         );
         toward(
             &mut surf.rudder_rad,
             target_rud,
             a_fast,
             fbw.rudder_rate_deg_s,
+            power(cmd.power.rudder),
         );
-        toward(&mut surf.lef_rad, target_lef, lef_share, fbw.lef_rate_deg_s);
-        surf.flap_frac += (target_flap - surf.flap_frac) * a_slow;
-        surf.airbrake_frac += (cmd.airbrake.clamp(0.0, 1.0) - surf.airbrake_frac) * a_slow;
+        toward(
+            &mut surf.lef_rad,
+            target_lef,
+            lef_share,
+            fbw.lef_rate_deg_s,
+            power(cmd.power.leading),
+        );
+        surf.flap_frac += (target_flap - surf.flap_frac) * (a_slow * power(cmd.power.flaps));
+        surf.airbrake_frac += (cmd.airbrake.clamp(0.0, 1.0) - surf.airbrake_frac)
+            * (a_slow * power(cmd.power.airbrake));
         surf.gear_frac = cmd.gear_frac.clamp(0.0, 1.0);
         if let Some(c) = &aero.canards {
             let targets = c.targets_rad(surf.shares(aero), s.alpha_rad);
             for (now, target) in surf.canard_rad.iter_mut().zip(targets) {
-                toward(now, target, a_fast, c.rate_deg_s);
+                toward(now, target, a_fast, c.rate_deg_s, power(cmd.power.canards));
             }
         }
         *surf

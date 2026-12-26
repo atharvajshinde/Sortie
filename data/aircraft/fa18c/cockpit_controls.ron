@@ -30,14 +30,17 @@
     (id: "weapon_mode", label: "A/A", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
     // The real switch has only ON and OFF, for one lamp.
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_skid", label: "BRAKE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("anti", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // In the real jet a handle on the right of the main panel.
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // In the real jet a switch on the throttle releases countermeasures. Place estimated.
     (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "launch_bar", label: "LAUNCH BAR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ret", 0.0), ("ext", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // In the real jet a handle on the left, pulled and turned.
     (id: "parking_brake", label: "PARK BRK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The real switch is under the right canopy sill.
     (id: "canopy_switch", label: "CANOPY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "hook_bypass", label: "HOOK BYP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("field", 0.0), ("cv", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "lights_indexer", label: "BRT", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
     (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
     // In the real jet the throttles themselves go past a stop to OFF. Here each engine has a latch behind
@@ -151,7 +154,6 @@
     (id: "jettison_emergency", label: "EMER JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.011, simulated: false),
     (id: "jettison_select", label: "SEL JETT", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: false),
     (id: "flaps", label: "FLAP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("full", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "anti_skid", label: "BRAKE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("anti", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "dispenser_mode", label: "DISP", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: false),
     (id: "jammer_mode", label: "ECM", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: false),
     (id: "osb_lower_1", label: "Lower display, button 1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: false),
@@ -189,8 +191,6 @@
     (id: "station_right_inner", label: "RI", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "station_left_outer", label: "LO", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "station_right_outer", label: "RO", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
-    (id: "launch_bar", label: "LAUNCH BAR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ret", 0.0), ("ext", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "hook_bypass", label: "HOOK BYP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("field", 0.0), ("cv", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "fcs_test", label: "BIT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "throttle_friction", label: "Throttle FRICTION", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: false),
     (id: "trim_yaw", label: "RUD TRIM", kind: Toggle, axis: (0.0, -1.0, 0.0), stops: [("centre", 0.0), ("left", -2.3562), ("right", 2.3562)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),

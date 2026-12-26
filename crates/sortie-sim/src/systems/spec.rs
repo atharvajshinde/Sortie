@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use super::fuel::{MAX_EXTERNAL, MAX_TANKS};
+use super::hydraulics::MAX_HYDRAULICS;
 use serde::{Deserialize, Serialize};
 
 use super::electrics::Wiring;
@@ -288,6 +289,13 @@ pub struct HydraulicsSpec {
     pub electric: Vec<Consumer>,
     /// Uses of the wheel brakes that the accumulator holds.
     pub brake_uses: u8,
+    /// Buses of the two brake channels, in a jet whose pilot chooses one.
+    #[serde(default)]
+    pub brake_channels: Option<(Bus, Bus)>,
+    /// Letting the wheels fall without pressure takes a button of its own;
+    /// elsewhere the lever does it (estimated).
+    #[serde(default)]
+    pub gear_release: bool,
     /// Origin of the figures.
     pub origin: Origin,
 }
@@ -388,6 +396,8 @@ impl Default for SystemsSpec {
                 systems: Vec::new(),
                 electric: Vec::new(),
                 brake_uses: 0,
+                brake_channels: None,
+                gear_release: false,
                 origin: origin(),
             },
             air: AirSpec {
@@ -539,6 +549,9 @@ impl SystemsSpec {
         let h = &self.hydraulics;
         if h.systems.is_empty() || !positive(h.pressure_pa) {
             return Err("no hydraulic pressure".to_owned());
+        }
+        if h.systems.len() > MAX_HYDRAULICS {
+            return Err("too many hydraulic systems".to_owned());
         }
         for s in &h.systems {
             if s.engines.is_empty() || s.engines.iter().any(|e| usize::from(*e) >= self.engines()) {

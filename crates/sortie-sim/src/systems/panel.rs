@@ -141,6 +141,19 @@ switches! {
     FuelGauge: "fuel_gauge", Motion::Stops(&[&["norm", "int"], &["test"], &["feed"], &["ext"]]), 0, 0, Pilot;
     /// Door or probe for refuelling in flight.
     AirRefuel: "air_refuel", Motion::Stops(&[&["close", "ret"], &["open", "ext"]]), 0, 0, Helped;
+    /// Which of two channels the brake pedals work through.
+    BrakeChannel: "brake_channel", Motion::Stops(&[&["ch 1"], &["ch 2"]]), 0, 0, Helped;
+    /// Keeps the wheels from locking, or not.
+    AntiSkid: "anti_skid", Motion::Stops(&[&["anti", "on"], &["off"]]), 0, 0, Helped;
+    /// Lets the wheels fall without pressure.
+    GearRelease: "gear_release", BUTTON, 0, 0, Spring;
+    /// Silences the horn that warns of a landing with the wheels up.
+    GearHorn: "gear_horn", BUTTON, 0, 0, PilotSpring;
+    /// Bar on the nose gear for a ship's catapult.
+    LaunchBar: "launch_bar", Motion::Stops(&[&["ret"], &["ext"]]), 0, 0, Helped;
+    /// Landing on a field, or on a ship, where the angle-of-attack lamps
+    /// flash while the hook is still up.
+    HookBypass: "hook_bypass", Motion::Stops(&[&["field"], &["cv"]]), 0, 0, Pilot;
     /// Parking brake.
     ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
@@ -280,6 +293,8 @@ impl Switch {
                     | Self::LightNose
                     | Self::LampTest
                     | Self::FuelGauge
+                    | Self::GearHorn
+                    | Self::HookBypass
             )
     }
 

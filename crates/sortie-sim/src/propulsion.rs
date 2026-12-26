@@ -358,11 +358,11 @@ impl EngineState {
         spec: &EngineSpec,
         shares: SurfaceShares,
         qbar_pa: f64,
-        on_ground: bool,
+        centred: bool,
         dt_s: f64,
     ) {
         let Some(v) = &spec.vectoring else { return };
-        let targets = if on_ground || !self.running {
+        let targets = if centred || !self.running {
             [0.0; 3]
         } else {
             v.targets_rad(shares, qbar_pa)

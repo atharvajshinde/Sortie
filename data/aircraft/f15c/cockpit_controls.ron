@@ -33,6 +33,7 @@
     (id: "fuel_gauge", label: "FUEL QTY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("feed", 0.0), ("int", 2.3562), ("ext", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The holding brake switch.
     (id: "parking_brake", label: "HOLD BRK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
@@ -163,7 +164,6 @@
     (id: "heading_set", label: "HDG", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "course_set", label: "CRS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "nav_source", label: "STEER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("nav", 0.0), ("tcn", 2.3562), ("ils", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "trim_takeoff", label: "T/O TRIM", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "ratio_roll", label: "RATIO", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "ratio_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),

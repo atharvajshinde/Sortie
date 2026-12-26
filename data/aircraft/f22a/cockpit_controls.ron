@@ -30,6 +30,7 @@
     // In the real jet a switch on the throttle. Place estimated.
     (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "parking_brake", label: "PARK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "air_refuel", label: "AIR REFUEL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
@@ -188,7 +189,6 @@
     (id: "screen_lower_symbols", label: "Lower display, SYM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0114, simulated: false),
     (id: "screen_lower_brightness", label: "Lower display, BRT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0114, simulated: false),
     (id: "screen_lower_contrast", label: "Lower display, CON", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0114, simulated: false),
-    (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "jettison_select", label: "SEL JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "throttle_friction", label: "Throttle FRICTION", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: false),
     (id: "fcs_test", label: "BIT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),

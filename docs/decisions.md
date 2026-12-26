@@ -2061,3 +2061,18 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-966: Jets with tanks outside start with all tanks full.** Without them nothing changes. The F-16C's model has had wing tanks from the start, and its drag
   table counts them; the new loadout fills them. The F-35A and the XF-15 carry none.
 - **D-967: The refuelling probe is a part of the stores model** that grows out of its hinge. The jets' own models stay as baked.
+
+### Cockpit simulation, stage 4
+
+- **D-968: Each hydraulic system has its own pressure,** from the engines that `systems.ron` gives it. A consumer on several systems gets 60 % of its speed from the best of them and
+  the rest from their mean (estimated), so one lost system slows and only the last one stops. With all of them up the flight is the same to the last bit.
+- **D-969: In every jet with hydraulic surfaces one system has an emergency pump.** That is published for the F-16C only. For the F-15C, F/A-18C, F-22A and XF-15 it stands for what
+  windmilling engines and accumulators still give; without it a jet that has lost both engines could no longer be steered, which 0.6.0 allowed. An estimate.
+- **D-970: The F-35A's surfaces need no pressure,** only power. They now move on the battery alone, before the engine turns.
+- **D-971: A dead engine of a twin takes its system along.** Fights are the same to the last bit until the first engine dies.
+- **D-972: A hit slows all surfaces as before and does not yet drain one system.** Losses by place of the hit are stage 11.
+- **D-973: Without pressure the wheels fall when the lever goes down.** The F-16C also needs DN REL, which the helper presses in Assisted. They do not come up again, and a lowered hook stays down.
+- **D-974: The accumulator holds four or five uses of the brakes.** A use lasts as long as a pedal is pressed. Without anti-skid a hard braked wheel locks above
+  10 m/s, grips 70 % and bursts after 2.5 s (all estimated).
+- **D-975: Only the F-16C has a horn for forgotten wheels,** because only its cockpit has the button that silences it. It sounds when the lamp TO/LDG CONFIG lights in the air. Online, where the
+  server cannot see the new switches until stage 12, the lever alone lets the wheels fall and the brakes hang on the battery's bus.

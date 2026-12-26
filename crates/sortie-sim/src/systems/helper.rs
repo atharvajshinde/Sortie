@@ -89,6 +89,13 @@ pub fn wanted(s: Switch, panel: &Panel, systems: &SystemsState, spec: &SystemsSp
             u8::from(awake && !systems.engines_run)
         }
         Switch::Apu => u8::from(awake),
+        Switch::GearRelease => u8::from(systems.hydraulics.needs_release),
+        // The first channel, unless only the second has power.
+        Switch::BrakeChannel => u8::from(
+            spec.hydraulics
+                .brake_channels
+                .is_some_and(|(a, b)| !systems.electrics.live(a) && systems.electrics.live(b)),
+        ),
         Switch::ElectricReset => u8::from(systems.electrics.tripped.contains(&true)),
         Switch::ExternalPower => u8::from(
             systems.electrics.cart && systems.electrics.source != Some(PowerSource::External),

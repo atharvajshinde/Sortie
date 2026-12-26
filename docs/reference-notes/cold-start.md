@@ -35,7 +35,7 @@ Not confirmed by anything found, so plain estimates:
    speed up until the fuel is cut.
 4. **Run-up.** From light-off to idle at a steady rate. Then the engine is the ordinary one.
 5. **Generator.** From 50% rpm, feeds the screens, HUD, radar and weapons, and charges the battery.
-6. **Hydraulics.** Pressure follows core speed, up in 3 s and down in 8 s. Surfaces, nosewheel and gear need it.
+6. **Hydraulics.** Pressure follows core speed, up in 3 s and down in 8 s. Surfaces, nosewheel and gear need it; the surfaces of the F-35A are electric.
 
 In the air a dead engine turns in the wind, more with Mach number, and the emergency unit feeds flight controls,
 up-front panel and lamps for 10 min. Screens, HUD, radar and weapons come back with the engine (D-956).
@@ -46,7 +46,7 @@ up-front panel and lamps for 10 min. Screens, HUD, radar and weapons come back w
   unit; at Full the pilot does.
 - The checklist starts the right engine first, as the F-15 procedure in [5] does. That is second hand, and the same order
   for the other twins is a guess. By hand either may come first.
-- One running engine gives full hydraulic pressure.
+- One running engine gives full pressure to the hydraulic systems that it drives (`systems.ron`).
 - The F-16's generator has no switch of its own in the real jet; the game adds one so that the step can be seen.
 - No inertial alignment, no flight control test, no hot start.
 

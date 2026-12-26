@@ -233,18 +233,20 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
         (false, true) => ("GEN", GREEN),
         (false, false) => ("BATT", AMBER),
     };
-    let (pressure, charge) = (
-        format!("{:.0} PCT", s.pressure * 100.0),
-        format!("{:.0} PCT", s.charge * 100.0),
-    );
+    let (pressure, charge) = (s.pressure_text(), format!("{:.0} PCT", s.charge * 100.0));
+    let uses = s.brake_uses.unwrap_or(0).to_string();
     let low = |share: f32| if share < 0.5 { AMBER } else { GREEN };
     let rows = [
         ("POWER", source.0, source.1),
         ("BATTERY", on(s.battery).0, on(s.battery).1),
         ("CHARGE", charge.as_str(), low(s.charge)),
-        ("HYDRAULIC", pressure.as_str(), low(s.pressure)),
+        ("HYDRAULIC", pressure.as_str(), low(s.lowest_pressure())),
         ("ENGINE", "", GREEN),
-        if s.parking_brake {
+        if s.tyre_burst {
+            ("TYRE", "BURST", RED)
+        } else if s.brake_uses.is_some() {
+            ("BRAKE USES", uses.as_str(), AMBER)
+        } else if s.parking_brake {
             ("PARK BRAKE", "SET", AMBER)
         } else {
             ("PARK BRAKE", "OFF", GREEN)
@@ -253,7 +255,9 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
             o if o < 0.01 => ("CANOPY", "CLOSED", GREEN),
             _ => ("CANOPY", "OPEN", AMBER),
         },
-        if s.hook_down {
+        if s.launch_bar {
+            ("LAUNCH BAR", "DOWN", AMBER)
+        } else if s.hook_down {
             ("HOOK", "DOWN", AMBER)
         } else {
             ("HOOK", "UP", GREEN)
@@ -759,16 +763,22 @@ struct Derived {
     launch: bool,
 }
 
+/// Slow, low and sinking with the wheels up, which lights the landing warning
+/// and sounds the horn of a jet in the air.
+pub fn wheels_missing(gear_deploy: f32, cas_kt: f32, altitude_m: f32, climb_mps: f32) -> bool {
+    gear_deploy < 0.5
+        && cas_kt < 190.0
+        && altitude_m * FT_PER_M < 10_000.0
+        && climb_mps * FT_PER_M * 60.0 < -250.0
+}
+
 fn derive(h: &HudState, a: &AvionicsState) -> Derived {
     let deg = h.alpha_rad.to_degrees();
     let airborne = h.agl_m > 4.0;
     let approach = airborne && h.gear_deploy > 0.5;
     Derived {
         landing_config: airborne
-            && h.gear_deploy < 0.5
-            && h.cas_kt < 190.0
-            && h.altitude_m * FT_PER_M < 10_000.0
-            && h.climb_mps * FT_PER_M * 60.0 < -250.0,
+            && wheels_missing(h.gear_deploy, h.cas_kt, h.altitude_m, h.climb_mps),
         aoa: [
             approach && deg > 14.0,
             approach && (11.0..=15.0).contains(&deg),
@@ -810,7 +820,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     lamp(
         c,
         3,
-        a.engines().any(|e| !e.running) || a.systems.pressure < 0.5,
+        a.engines().any(|e| !e.running) || a.systems.lowest_pressure() < 0.5,
         RED,
         "HYD/OIL\nPRESS",
     );
@@ -835,7 +845,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         ("PROBE\nHEAT", false),
         ("FUEL/OIL\nHOT", false),
         ("RADAR\nALT", false),
-        ("ANTI\nSKID", false),
+        ("ANTI\nSKID", a.systems.anti_skid_off),
         ("CADC", false),
         ("INLET\nICING", false),
         ("IFF", false),
@@ -861,7 +871,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     // Approach indexer symbols: too slow, on speed, too fast.
     for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
         let cell = 9 + i as u32;
-        let on = lit(d.aoa[i]);
+        let on = lit(d.aoa[i] && !a.systems.indexer_dark);
         let col = col.map(|v| (f32::from(v) * a.brightness.indexer) as u8);
         if !sheet.changes(cell, on, col, "") {
             continue;
@@ -1207,6 +1217,15 @@ pub(crate) mod tests {
         assert!(derive(&h, &a).landing_config);
         h.cas_kt = 260.0;
         assert!(!derive(&h, &a).landing_config);
+        // One hydraulic system of two is gone, and the anti-skid is off.
+        let good = painted(4, &h, &a);
+        a.systems.each_pressure = [Some(1.0), Some(0.2), None];
+        a.systems.anti_skid_off = true;
+        let bad = painted(4, &h, &a);
+        assert_eq!(a.systems.pressure_text(), "100/20");
+        for cell in [3, 24 + 11] {
+            assert_ne!(centre(&good, cell), centre(&bad, cell), "lamp {cell}");
+        }
     }
 
     #[test]

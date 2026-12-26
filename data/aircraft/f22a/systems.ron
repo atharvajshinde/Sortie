@@ -57,14 +57,14 @@ SystemsSpec(
     hydraulics: (
         pressure_pa: 2.758e7, // 4000 psi
         systems: [
-            (id: "SYS 1", engines: [0], emergency_pump: false,
+            (id: "SYS 1", engines: [0], emergency_pump: true,
                 consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, TurningNozzles, Gear, Brakes, WeaponBays]),
             (id: "SYS 2", engines: [1], emergency_pump: false,
                 consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, TurningNozzles, Steering, Hook, Gun, WeaponBays, AirRefuel]),
         ],
         electric: [],
         brake_uses: 4,
-        origin: (source: "Two systems of 4,000 psi: GlobalSecurity. Consumers and brake uses: estimates", estimated: true),
+        origin: (source: "Two systems of 4,000 psi: GlobalSecurity. Consumers and brake uses: estimates. The emergency pump stands for windmilling engines and accumulators: estimate", estimated: true),
     ),
     air: (
         cabin_altitude_m: 2438.0, // 8,000 ft

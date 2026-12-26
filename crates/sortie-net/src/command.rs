@@ -165,6 +165,10 @@ impl Command {
             panel: {
                 let mut panel = Panel::default();
                 panel.turn(Switch::ParkingBrake, self.switch(8));
+                // Nobody can reach these two yet: the lever lets the wheels
+                // fall, and the brakes use the bus that lives longest.
+                panel.turn(Switch::GearRelease, true);
+                panel.turn(Switch::BrakeChannel, true);
                 panel
             },
             eject: self.switch(7),

@@ -31,9 +31,13 @@
     (id: "fuel_gauge", label: "FUEL QTY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("test", 0.0), ("norm", 2.3562), ("ext", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "fuel_transfer", label: "FUEL XFR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("wing", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "gear_horn", label: "HORN SIL", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     // The real switch has the same three stops, LANDING / OFF / TAXI.
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "brake_channel", label: "BRAKES", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ch 1", 0.0), ("ch 2", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_skid", label: "SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("anti", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "parking_brake", label: "PARK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "gear_release", label: "DN REL", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
     // In the real jet the throttle itself goes past a stop to OFF, with a release on it. Here the release
     // is a latch behind the throttle.
@@ -170,10 +174,6 @@
     (id: "jettison_ground_guard", label: "GND JETT guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: false),
     (id: "jettison_ground", label: "GND JETT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: Some("jettison_ground_guard"), radius_m: 0.011, simulated: false),
     (id: "stores_category", label: "CAT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("i", 0.0), ("iii", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "gear_horn", label: "HORN SIL", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
-    (id: "brake_channel", label: "BRAKES", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ch 1", 0.0), ("ch 2", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "anti_skid", label: "SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("anti", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "gear_release", label: "DN REL", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "jammer_power", label: "JMR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "missile_warning", label: "MWS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "dispenser_mode", label: "CMDS MODE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("off", 0.0), ("stby", 1.1781), ("man", 2.3562), ("semi", 3.5343), ("auto", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),

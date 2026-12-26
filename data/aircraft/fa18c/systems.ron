@@ -58,14 +58,14 @@ SystemsSpec(
     hydraulics: (
         pressure_pa: 2.068e7, // 3000 psi
         systems: [
-            (id: "SYS 1", engines: [0], emergency_pump: false,
+            (id: "SYS 1", engines: [0], emergency_pump: true,
                 consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, Flaps]),
             (id: "SYS 2", engines: [1], emergency_pump: false,
                 consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, Flaps, SpeedBrake, Gear, Brakes, Steering, Hook, Gun, AirRefuel]),
         ],
         electric: [],
         brake_uses: 5,
-        origin: (source: "3,000 psi: NASA TP-3647. Two systems: the two gauges of the cockpit. Consumers and brake uses: estimates", estimated: true),
+        origin: (source: "3,000 psi: NASA TP-3647. Two systems: the two gauges of the cockpit. Consumers and brake uses: estimates. The emergency pump stands for windmilling engines and accumulators: estimate", estimated: true),
     ),
     air: (
         cabin_altitude_m: 2438.0, // 8,000 ft

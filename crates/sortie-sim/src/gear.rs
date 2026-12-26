@@ -4,6 +4,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
+use crate::systems::Wheel;
 use crate::{GRAVITY_MPS2, frames};
 
 /// Stiffness of a tyre along the ground per newton of load, 1/m (estimated: a
@@ -275,8 +276,7 @@ pub fn step_gear<F>(
     state: &mut GearState,
     gear_down_cmd: bool,
     steer_input: f64,
-    brake_l: f64,
-    brake_r: f64,
+    main_wheels: [Wheel; 2],
     pos_ned_m: DVec3,
     vel_ned_mps: DVec3,
     att: DQuat,
@@ -306,16 +306,17 @@ where
     };
 
     let struts = [
-        (&spec.nose, 0usize, 0.0),
-        (&spec.main_l, 1usize, brake_l.clamp(0.0, 1.0)),
-        (&spec.main_r, 2usize, brake_r.clamp(0.0, 1.0)),
+        (&spec.nose, 0usize, Wheel::braked(0.0)),
+        (&spec.main_l, 1usize, main_wheels[0]),
+        (&spec.main_r, 2usize, main_wheels[1]),
     ];
 
     let att_inv = att.conjugate();
     let omega_ned = att * omega_body_rad_s;
 
     if state.deploy > 0.85 && !state.over_water {
-        for (strut, idx, brake) in struts {
+        for (strut, idx, wheel) in struts {
+            let brake = wheel.brake.clamp(0.0, 1.0);
             if state.broken[idx] {
                 state.compression_m[idx] = 0.0;
                 continue;
@@ -402,6 +403,8 @@ where
             } else {
                 (0.0, 1.0)
             };
+            let grip = grip * wheel.grip;
+            let more_roll = more_roll + wheel.roll;
             let mu_brake = strut.mu_brake * grip;
             let mu_lateral = strut.mu_lateral * grip;
             let mu_long =

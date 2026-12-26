@@ -252,6 +252,18 @@ pub struct SystemsReadout {
     pub emergency: bool,
     /// Hydraulic pressure, `0.0..=1.0` of normal.
     pub pressure: f32,
+    /// Pressure of each system; `None` for those that the jet has not got.
+    pub each_pressure: [Option<f32>; 3],
+    /// Uses of the brakes left in the accumulator, once it is all they have.
+    pub brake_uses: Option<u8>,
+    /// A main tyre has burst.
+    pub tyre_burst: bool,
+    /// The anti-skid is switched off.
+    pub anti_skid_off: bool,
+    /// The launch bar is out.
+    pub launch_bar: bool,
+    /// The approach lamps flash and are dark at this moment.
+    pub indexer_dark: bool,
     /// Parking brake set.
     pub parking_brake: bool,
     /// Canopy opening, `0.0..=1.0`.
@@ -264,6 +276,23 @@ pub struct SystemsReadout {
     pub dumping: bool,
     /// Refuelling door or probe, `0.0` shut to `1.0` open.
     pub refuel_door: f32,
+}
+
+impl SystemsReadout {
+    /// Pressure of the hydraulic system that is worst off.
+    pub fn lowest_pressure(&self) -> f32 {
+        (self.each_pressure.into_iter().flatten()).fold(self.pressure, f32::min)
+    }
+
+    /// The pressure in per cent, for each system where they differ.
+    pub(crate) fn pressure_text(&self) -> String {
+        if self.lowest_pressure() == self.pressure {
+            return format!("{:.0} PCT", self.pressure * 100.0);
+        }
+        let each = self.each_pressure.iter().flatten();
+        let each: Vec<_> = each.map(|p| format!("{:.0}", p * 100.0)).collect();
+        each.join("/")
+    }
 }
 
 /// Everything the cockpit shows beyond [`crate::hud::HudState`].

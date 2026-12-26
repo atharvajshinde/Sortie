@@ -57,7 +57,7 @@ SystemsSpec(
     hydraulics: (
         pressure_pa: 2.068e7, // 3000 psi
         systems: [
-            (id: "PC 1", engines: [0], emergency_pump: false,
+            (id: "PC 1", engines: [0], emergency_pump: true,
                 consumers: [Stabilators, Ailerons, Rudders]),
             (id: "PC 2", engines: [1], emergency_pump: false,
                 consumers: [Stabilators, Ailerons, Rudders]),
@@ -66,7 +66,7 @@ SystemsSpec(
         ],
         electric: [],
         brake_uses: 4,
-        origin: (source: "Three systems, and flight controls on the utility system when both others fail: public F-15 overview. 3,000 psi, the other consumers and brake uses: estimates", estimated: true),
+        origin: (source: "Three systems, and flight controls on the utility system when both others fail: public F-15 overview. 3,000 psi, the other consumers and brake uses: estimates. The emergency pump stands for windmilling engines and accumulators: estimate", estimated: true),
     ),
     air: (
         cabin_altitude_m: 2438.0, // 8,000 ft

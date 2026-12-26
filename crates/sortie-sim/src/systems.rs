@@ -7,6 +7,7 @@
 mod electrics;
 mod fuel;
 mod helper;
+mod hydraulics;
 mod panel;
 pub mod spec;
 mod start;
@@ -14,32 +15,26 @@ mod start;
 pub use electrics::{Electrics, Place, Power};
 pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
 pub use helper::{Handling, Helper, wanted};
+pub use hydraulics::{Hydraulics, MAX_HYDRAULICS, SurfacePower, Wheel};
 pub use panel::{KNOB_FULL, Panel, Switch};
 pub use start::{Crank, Starter};
 
 use serde::{Deserialize, Serialize};
 
 use crate::propulsion::{EngineFeed, EngineState};
-use spec::{Device, SystemsSpec};
+use spec::{Consumer, Device, SystemsSpec};
 
 /// Seconds a full battery carries the jet without a generator (estimated).
 pub const BATTERY_S: f64 = 600.0;
 /// Seconds of the emergency power unit in the air (estimated; the F-16's
 /// is said to last 10 to 17 minutes, see docs/reference-notes/cold-start.md).
 pub const EMERGENCY_S: f64 = 600.0;
-/// Core speed that gives full hydraulic pressure (estimated).
-const FULL_PRESSURE_N2: f64 = 0.40;
-/// Seconds to build the hydraulic pressure up, and to lose it (estimated).
-const PRESSURE_UP_S: f64 = 3.0;
-const PRESSURE_DOWN_S: f64 = 8.0;
 /// The starter lets go of the engine at this core speed.
 const STARTER_OUT_N2: f64 = 0.55;
 /// It also stops by itself after this time.
 const STARTER_LIMIT_S: f64 = 60.0;
 /// Chocks hold a jet that stands; one already rolling has jumped them.
 const CHOCKS_HOLD_BELOW_MPS: f64 = 1.0;
-/// Pressure below which the wheels cannot be raised.
-const RAISE_GEAR_PRESSURE: f64 = 0.3;
 
 /// How one kind of engine is started.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,7 +93,9 @@ pub struct SystemsState {
     pub fuel: FuelState,
     /// Every engine turns faster than the starter could turn it.
     pub engines_run: bool,
-    /// Hydraulic pressure, `0.0..=1.0` of normal.
+    /// Hydraulic systems, brakes and tyres.
+    pub hydraulics: Hydraulics,
+    /// The best hydraulic pressure there is, `0.0..=1.0` of normal.
     pub pressure: f64,
     /// The parking brake is set or the chocks are in.
     pub wheels_held: bool,
@@ -112,6 +109,7 @@ impl Default for SystemsState {
             starter: Starter::ready(None),
             fuel: FuelState::default(),
             engines_run: true,
+            hydraulics: Hydraulics::default(),
             pressure: 1.0,
             wheels_held: false,
         }
@@ -124,6 +122,7 @@ impl SystemsState {
         Self {
             electrics: Electrics::cold(),
             engines_run: false,
+            hydraulics: Hydraulics::cold(),
             pressure: 0.0,
             wheels_held: true,
             ..Self::default()
@@ -140,8 +139,8 @@ impl SystemsState {
         self.starter.crank.is_some()
     }
 
-    /// Follows the switches and the engines for one step. One engine that runs
-    /// is enough for full pressure. `fuel_kg` is what the jet has on board.
+    /// Follows the switches and the engines for one step. `fuel_kg` is what
+    /// the jet has on board.
     pub fn step(
         &mut self,
         (spec, start): (&SystemsSpec, &StartSpec),
@@ -159,21 +158,14 @@ impl SystemsState {
         self.starter
             .step((&spec.start, start), panel, engines, feeds, at, dt_s);
 
-        let target = if self.electrics.emergency {
-            1.0
-        } else {
-            let fastest_n2 = engines.iter().fold(0.0, |n: f64, e| n.max(e.n2));
-            (fastest_n2 / FULL_PRESSURE_N2).min(1.0)
-        };
-        let most = if target > self.pressure {
-            dt_s / PRESSURE_UP_S
-        } else {
-            dt_s / PRESSURE_DOWN_S
-        };
-        self.pressure += (target - self.pressure).clamp(-most, most);
+        let hydraulics = &spec.hydraulics;
+        let emergency = self.electrics.emergency;
+        self.hydraulics.step(hydraulics, engines, emergency, dt_s);
+        self.pressure = self.hydraulics.best(hydraulics);
 
         let pumps = self.electrics.powers(Device::FuelPumps);
-        let feeds = (pumps, self.pressure, at.altitude_m);
+        let door = self.hydraulics.power(hydraulics, Consumer::AirRefuel);
+        let feeds = (pumps, door, at.altitude_m);
         self.fuel.step(&spec.fuel, panel, feeds, fuel_kg, dt_s);
     }
 
@@ -188,22 +180,33 @@ impl SystemsState {
         }
     }
 
-    /// How well the control surfaces and the nosewheel obey, `0.0..=1.0`:
-    /// they need pressure and a live flight computer.
-    pub fn control_power(&self) -> f64 {
-        // A jet without electric actuators cannot lose their power.
-        let powered = [Device::FlightControls, Device::Actuators];
-        if powered.into_iter().all(|d| self.electrics.powers(d)) {
-            self.pressure
-        } else {
-            0.0
+    /// How well each control surface obeys: they need pressure or motors, and
+    /// a live flight computer.
+    pub fn surface_power(&self, spec: &SystemsSpec) -> SurfacePower {
+        let motors = self.electrics.powers(Device::Actuators);
+        let p = self.hydraulics.surfaces(&spec.hydraulics, motors);
+        let alive = f64::from(u8::from(self.electrics.powers(Device::FlightControls)));
+        SurfacePower {
+            tail: p.tail * alive,
+            roll: p.roll * alive,
+            rudder: p.rudder * alive,
+            leading: p.leading * alive,
+            flaps: p.flaps * alive,
+            airbrake: p.airbrake * alive,
+            canards: p.canards * alive,
         }
     }
 
-    /// Where the wheels are sent: without pressure they fall out but do not
-    /// come up.
-    pub fn gear_down(&self, lever_down: bool, deployed: f64) -> bool {
-        lever_down || (deployed > 0.0 && self.pressure < RAISE_GEAR_PRESSURE)
+    /// Whether something heavy on the hydraulics still moves.
+    pub fn moves(&self, spec: &SystemsSpec, what: Consumer) -> bool {
+        self.hydraulics.moves(&spec.hydraulics, what)
+    }
+
+    /// How well the nosewheel obeys the pedals.
+    pub fn steering_power(&self, spec: &SystemsSpec) -> f64 {
+        let alive = self.electrics.powers(Device::FlightControls);
+        let p = self.hydraulics.power(&spec.hydraulics, Consumer::Steering);
+        if alive { p } else { 0.0 }
     }
 }
 
@@ -267,6 +270,12 @@ mod tests {
                 );
                 self.inputs.panel.release();
             }
+        }
+
+        /// Stick and pedals move the jet.
+        fn obeys(&self) -> bool {
+            let p = self.state.systems.surface_power(&self.spec.systems);
+            p.tail > 0.3 && p.roll > 0.3 && p.rudder > 0.3
         }
 
         fn crank(&mut self) {
@@ -396,10 +405,11 @@ mod tests {
             jet.inputs.yaw = 1.0;
             jet.run(3.0);
             let s = jet.state.fbw.surfaces;
-            assert_eq!(
-                (s.stabilator_rad, s.aileron_rad, s.rudder_rad),
-                (0.0, 0.0, 0.0)
-            );
+            // The battery alone runs the F-35A's electric motors.
+            let motors = !jet.spec.systems.hydraulics.electric.is_empty();
+            for angle in [s.stabilator_rad, s.aileron_rad, s.rudder_rad] {
+                assert_eq!(angle != 0.0, motors, "{}", jet.spec.id);
+            }
             assert_eq!(jet.state.gear.steer_rad, 0.0);
             jet.start();
             assert!(jet.state.fbw.surfaces.stabilator_rad.abs() > 0.1);
@@ -436,7 +446,7 @@ mod tests {
             jet.run(20.0);
             assert!(!jet.state.engine.running && jet.state.engine.thrust_n == 0.0);
             assert!(jet.state.systems.electrics.emergency, "{id}");
-            assert_eq!(jet.state.systems.control_power(), 1.0, "{id}");
+            assert!(jet.obeys(), "{id}");
             for side in 0..jet.state.engines().len() {
                 jet.crank_side(side);
                 jet.inputs.panel.turn(Switch::fuel(side), true);
@@ -502,14 +512,14 @@ mod tests {
             jet.inputs.panel.set_fuel(false);
             jet.run(20.0);
             assert_powered(&jet, &[Bus::Emergency, Bus::Battery], "gliding");
-            assert_eq!(jet.state.systems.control_power(), 1.0);
+            assert!(jet.obeys());
             jet.state.systems.electrics.emergency_s = 0.0;
             jet.run(0.1);
             assert_powered(&jet, &[Bus::Battery], "without emergency power");
             jet.state.systems.electrics.battery_s = 0.0;
             jet.run(0.1);
             assert_powered(&jet, &[], "with nothing left");
-            assert_eq!(jet.state.systems.control_power(), 0.0);
+            assert!(!jet.obeys());
         }
     }
 
@@ -691,12 +701,245 @@ mod tests {
         }
     }
 
+    /// What hangs on the systems of this jet, each thing once.
+    fn consumers(spec: &AircraftSpec) -> Vec<Consumer> {
+        let mut all = Vec::new();
+        for c in spec
+            .systems
+            .hydraulics
+            .systems
+            .iter()
+            .flat_map(|s| &s.consumers)
+        {
+            if !all.contains(c) {
+                all.push(*c);
+            }
+        }
+        all
+    }
+
+    /// A flying jet whose systems named in `lost` ran dry.
+    fn drained(spec: &AircraftSpec, lost: &[usize]) -> Bench {
+        let mut jet = Bench::flying(spec.clone());
+        lost.iter()
+            .for_each(|i| jet.state.systems.hydraulics.drain(*i));
+        jet.run(9.0);
+        jet
+    }
+
     #[test]
-    fn wheels_do_not_come_up_without_pressure() {
-        let mut dead = SystemsState::cold();
-        assert!(dead.gear_down(false, 1.0));
-        assert!(!dead.gear_down(false, 0.0), "raised wheels stay raised");
-        dead.pressure = 1.0;
-        assert!(!dead.gear_down(false, 1.0));
+    fn a_lost_system_takes_what_hangs_on_it_and_nothing_else() {
+        for spec in test_jets() {
+            let (id, h) = (&spec.id, &spec.systems.hydraulics);
+            let count = h.systems.len();
+            // Every system alone, and every set of them.
+            for set in 1..1usize << count {
+                let lost: Vec<_> = (0..count).filter(|i| set >> i & 1 == 1).collect();
+                let jet = drained(&spec, &lost);
+                for c in consumers(&spec) {
+                    let on: Vec<_> = (0..count)
+                        .filter(|i| h.systems[*i].consumers.contains(&c))
+                        .collect();
+                    let gone = on.iter().filter(|i| lost.contains(i)).count();
+                    let power = jet.state.systems.hydraulics.power(h, c);
+                    let when = format!("{id} without {lost:?}: {c:?} has {power}");
+                    if gone == 0 {
+                        assert_eq!(power, 1.0, "{when}");
+                    } else if gone == on.len() {
+                        assert_eq!(power, 0.0, "{when}");
+                    } else {
+                        assert!((0.5..0.95).contains(&power), "{when}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn surfaces_slow_down_with_one_system_and_stop_with_the_last() {
+        for spec in test_jets() {
+            let all: Vec<_> = (0..spec.systems.hydraulics.systems.len()).collect();
+            let moved = |lost: &[usize]| {
+                let mut jet = drained(&spec, lost);
+                let was = jet.state.fbw.surfaces.aileron_rad;
+                jet.inputs.roll = 1.0;
+                jet.run(3.0 * SIM_DT_S);
+                (jet.state.fbw.surfaces.aileron_rad - was).abs()
+            };
+            let (full, one, none) = (moved(&[]), moved(&[0]), moved(&all));
+            let id = &spec.id;
+            assert!(full > 0.0);
+            if spec.systems.hydraulics.electric.is_empty() {
+                assert!(one < 0.95 * full && one > 0.4 * full, "{id}: {one} {full}");
+                assert_eq!(none, 0.0, "{id}");
+            } else {
+                assert!((one - full).abs() < 0.1 * full && none > 0.9 * full, "{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn wheels_fall_but_do_not_come_up_without_pressure() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let all: Vec<_> = (0..spec.systems.hydraulics.systems.len()).collect();
+            let mut jet = drained(&spec, &all);
+            assert_eq!(
+                jet.state.gear.deploy, 0.0,
+                "{id}: raised wheels stay raised"
+            );
+            jet.inputs.gear_down = true;
+            jet.run(1.0);
+            // Only the F-16C has a button for it.
+            assert_eq!(jet.state.gear.deploy == 0.0, id == "f16c", "{id}");
+            assert_eq!(jet.state.systems.hydraulics.needs_release, id == "f16c");
+            jet.inputs.panel.turn(Switch::GearRelease, true);
+            jet.run(12.0);
+            assert_eq!(jet.state.gear.deploy, 1.0, "{id}");
+            jet.inputs.gear_down = false;
+            jet.run(3.0);
+            assert_eq!(jet.state.gear.deploy, 1.0, "{id}: they came up");
+        }
+    }
+
+    #[test]
+    fn the_helper_lets_the_wheels_fall() {
+        let spec = test_jets().remove(0);
+        assert_eq!(spec.id, "f16c");
+        let mut jet = drained(&spec, &[0, 1]);
+        jet.inputs.gear_down = true;
+        jet.run(0.1);
+        Helper::default().step(
+            &mut jet.inputs.panel,
+            &jet.state.systems,
+            &spec.systems,
+            |_| true,
+        );
+        jet.run(12.0);
+        assert_eq!(jet.state.gear.deploy, 1.0);
+    }
+
+    #[test]
+    fn a_dead_engine_takes_the_system_that_it_drives() {
+        for spec in test_jets() {
+            if spec.systems.engines() < 2 {
+                continue;
+            }
+            let mut jet = Bench::flying(spec);
+            jet.inputs.panel.turn(Switch::Fuel, false);
+            jet.run(60.0);
+            let h = &jet.spec.systems.hydraulics;
+            let left: Vec<_> = jet.state.systems.hydraulics.pressures(h).collect();
+            assert!(
+                left[0] < 1.0 && left[1..].iter().all(|p| *p == 1.0),
+                "{left:?}"
+            );
+        }
+    }
+
+    /// A jet that rolls at this speed on level ground.
+    fn rolling(spec: AircraftSpec, speed_mps: f64) -> Bench {
+        let state = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.5);
+        let inputs = ControlInputs {
+            throttle: 0.0,
+            gear_down: true,
+            ..ControlInputs::default()
+        };
+        let mut jet = Bench {
+            spec,
+            state,
+            inputs,
+        };
+        jet.run(1.0);
+        jet.state.vel_ned_mps = jet.state.att * DVec3::X * speed_mps;
+        jet
+    }
+
+    #[test]
+    fn the_accumulator_brakes_a_counted_number_of_times() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let all = 0..spec.systems.hydraulics.systems.len();
+            let mut jet = rolling(spec, 30.0);
+            all.for_each(|i| jet.state.systems.hydraulics.drain(i));
+            jet.run(9.0);
+            let uses = jet.spec.systems.hydraulics.brake_uses;
+            for n in 0..=uses {
+                jet.state.vel_ned_mps = jet.state.att * DVec3::X * 30.0;
+                jet.inputs.brake_l = 1.0;
+                jet.inputs.brake_r = 1.0;
+                jet.run(1.0);
+                let braked = jet.state.vel_ned_mps.length() < 28.0;
+                assert_eq!(braked, n < uses, "{id}: use {n}");
+                jet.inputs.brake_l = 0.0;
+                jet.inputs.brake_r = 0.0;
+                jet.run(0.2);
+            }
+            let h = &jet.spec.systems.hydraulics;
+            assert_eq!(jet.state.systems.hydraulics.brake_uses_left(h), 0);
+        }
+    }
+
+    #[test]
+    fn without_anti_skid_the_tyres_lock_and_burst() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let stop = |off: bool| {
+                let mut jet = rolling(spec.clone(), 60.0);
+                jet.inputs.panel.turn(Switch::AntiSkid, off);
+                jet.inputs.brake_l = 1.0;
+                jet.inputs.brake_r = 1.0;
+                jet.run(4.0);
+                (jet.state.vel_ned_mps.length(), jet.state.systems.hydraulics)
+            };
+            let ((held, sound), (slid, locked)) = (stop(false), stop(true));
+            assert!(slid > held + 1.0, "{id}: {slid} {held}");
+            assert!((0..2).all(|s| locked.tyre_burst(s) && !sound.tyre_burst(s)));
+        }
+    }
+
+    #[test]
+    fn each_brake_channel_hangs_on_its_bus() {
+        let mut jet = rolling(test_jets().remove(0), 30.0);
+        // Without engine and generator the essential bus is dead.
+        jet.inputs.panel.set_fuel(false);
+        jet.run(15.0);
+        let obey = |jet: &Bench| {
+            let s = &jet.state.systems;
+            Hydraulics::brakes_obey(
+                &jet.spec.systems.hydraulics,
+                &jet.inputs.panel,
+                &s.electrics,
+            )
+        };
+        assert!(!jet.state.systems.electrics.live(Bus::Essential) && !obey(&jet));
+        let (s, spec) = (&jet.state.systems, &jet.spec.systems);
+        assert_eq!(
+            wanted(Switch::BrakeChannel, &jet.inputs.panel, s, spec),
+            Some(1)
+        );
+        jet.inputs.panel.turn(Switch::BrakeChannel, true);
+        assert!(obey(&jet));
+    }
+
+    #[test]
+    fn the_launch_bar_comes_down_on_the_ground_and_keeps_the_wheels_out() {
+        let spec = test_jets().into_iter().find(|s| s.id == "fa18c");
+        let spec = spec.expect("there is an F/A-18C");
+        let mut up = Bench::flying(spec.clone());
+        up.inputs.panel.turn(Switch::LaunchBar, true);
+        up.run(3.0);
+        assert_eq!(up.state.systems.hydraulics.launch_bar, 0.0);
+        let mut jet = rolling(spec, 0.0);
+        jet.inputs.panel.turn(Switch::LaunchBar, true);
+        jet.run(3.0);
+        assert_eq!(jet.state.systems.hydraulics.launch_bar, 1.0);
+        up.state.gear.deploy = 1.0;
+        up.state.systems.hydraulics = jet.state.systems.hydraulics;
+        up.run(2.0);
+        assert_eq!(up.state.gear.deploy, 1.0);
+        up.inputs.panel.turn(Switch::LaunchBar, false);
+        up.run(12.0);
+        assert_eq!(up.state.gear.deploy, 0.0);
     }
 }

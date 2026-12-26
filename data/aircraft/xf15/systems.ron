@@ -54,7 +54,7 @@ SystemsSpec(
     hydraulics: (
         pressure_pa: 2.068e7, // 3000 psi
         systems: [
-            (id: "PC 1", engines: [0], emergency_pump: false,
+            (id: "PC 1", engines: [0], emergency_pump: true,
                 consumers: [Stabilators, Ailerons, Rudders, Canards, TurningNozzles]),
             (id: "PC 2", engines: [1], emergency_pump: false,
                 consumers: [Stabilators, Ailerons, Rudders, Canards, TurningNozzles]),
@@ -63,7 +63,7 @@ SystemsSpec(
         ],
         electric: [],
         brake_uses: 4,
-        origin: (source: "Fictional: as the F-15C, with canards and nozzles on both flight control systems", estimated: true),
+        origin: (source: "Fictional: as the F-15C, with canards and nozzles on both flight control systems. The emergency pump stands for windmilling engines and accumulators: estimate", estimated: true),
     ),
     air: (
         cabin_altitude_m: 2438.0, // 8,000 ft

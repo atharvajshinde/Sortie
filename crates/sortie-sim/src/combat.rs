@@ -49,6 +49,7 @@ use crate::sensors::{
 use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, ship_of};
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
+use crate::systems::spec::Consumer;
 use crate::twin;
 use crate::wind::Wind;
 
@@ -188,6 +189,7 @@ impl CombatAircraft {
         let full_kg = state.service_fuel_kg(spec, fuel_fraction);
         state.fuel_kg = state.fuel_kg.max(full_kg);
         state.health = SurfaceHealth::default();
+        state.systems.hydraulics.repair();
         if state.all_engines_run() {
             state.engine.health = 1.0;
             for e in state.twin.iter_mut().flatten() {
@@ -1428,7 +1430,10 @@ impl CombatWorld {
                 bomb,
                 ..order
             };
-            ac.state.bays.step(dt_s);
+            let systems = &ac.airframe.spec.systems;
+            if ac.state.systems.moves(systems, Consumer::WeaponBays) {
+                ac.state.bays.step(dt_s);
+            }
             if !self.follower
                 && let Some(from) = order.aim120
             {
@@ -1441,7 +1446,11 @@ impl CombatWorld {
             let (emitted, recoil_n) = step_gun_fire(
                 &self.gun_spec,
                 &mut ac.gun,
-                order.gun,
+                order.gun
+                    && ac
+                        .state
+                        .systems
+                        .moves(&ac.airframe.spec.systems, Consumer::Gun),
                 pose_start,
                 pose_end,
                 &mut self.next_proj_id,

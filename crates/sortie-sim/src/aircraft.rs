@@ -15,7 +15,7 @@ use crate::ejection::Ejection;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
-use crate::systems::spec::SystemsSpec;
+use crate::systems::spec::{Consumer, SystemsSpec};
 use crate::systems::{Panel, Place, Power, SystemsState};
 use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
@@ -596,7 +596,7 @@ pub fn step_aircraft<F>(
         &mut state.fuel_kg,
         dt_s,
     );
-    let control_power = state.systems.control_power() * state.health.control_speed();
+    let control_speed = state.health.control_speed();
 
     // 1. Update FLCS / flight control laws and control-surface actuators.
     let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
@@ -608,7 +608,8 @@ pub fn step_aircraft<F>(
         gear_frac: state.gear.deploy,
         weight_on_wheels: state.gear.weight_on_wheels,
         mode: inputs.fbw_mode,
-        power: control_power,
+        power: state.systems.surface_power(&spec.systems),
+        health: control_speed,
     };
     let fbw_sensors = FbwSensors {
         tas_mps: tas,
@@ -648,7 +649,8 @@ pub fn step_aircraft<F>(
         &spec.engine,
         surfaces.shares(&spec.aero),
         qbar,
-        state.gear.weight_on_wheels,
+        state.gear.weight_on_wheels
+            || !state.systems.moves(&spec.systems, Consumer::TurningNozzles),
         dt_s,
     );
 
@@ -666,16 +668,32 @@ pub fn step_aircraft<F>(
     );
 
     // 4. Evaluate tricycle landing gear & ground contacts.
-    let gear_down = state.systems.gear_down(inputs.gear_down, state.gear.deploy);
-    let held = inputs.panel.holds_wheels(ground_speed_mps);
-    let brake = |pedal: f64| if held { 1.0 } else { pedal };
+    let steering = state.systems.steering_power(&spec.systems) * control_speed;
+    let on_wheels = state.gear.weight_on_wheels;
+    let (hydraulics, electrics) = (&mut state.systems.hydraulics, &state.systems.electrics);
+    hydraulics.step_launch_bar(&inputs.panel, on_wheels, dt_s);
+    let gear_down = hydraulics.gear_down(
+        &spec.systems.hydraulics,
+        &inputs.panel,
+        inputs.gear_down,
+        state.gear.deploy,
+    );
+    let mut wheels = hydraulics.brake(
+        &spec.systems,
+        (&inputs.panel, electrics),
+        [inputs.brake_l, inputs.brake_r],
+        (ground_speed_mps, on_wheels),
+        dt_s,
+    );
+    if inputs.panel.holds_wheels(ground_speed_mps) {
+        wheels.iter_mut().for_each(|w| w.brake = 1.0);
+    }
     let gear_out = gear::step_gear(
         &spec.gear,
         &mut state.gear,
         gear_down,
-        inputs.yaw * control_power,
-        brake(inputs.brake_l),
-        brake(inputs.brake_r),
+        inputs.yaw * steering,
+        wheels,
         state.pos_ned_m,
         state.vel_ned_mps,
         state.att,
@@ -760,7 +778,14 @@ pub fn step_aircraft<F>(
         0.0
     };
     state.canopy_open = move_toward(state.canopy_open, canopy_target, dt_s / 3.5);
-    let hook_target = if inputs.tailhook_down { 1.0 } else { 0.0 };
+    // Without pressure it cannot be raised again.
+    let hook_stays =
+        state.tailhook_deploy > 0.0 && !state.systems.moves(&spec.systems, Consumer::Hook);
+    let hook_target = if inputs.tailhook_down || hook_stays {
+        1.0
+    } else {
+        0.0
+    };
     state.tailhook_deploy = move_toward(state.tailhook_deploy, hook_target, dt_s / 2.5);
 
     // 8. The pilot under G.
