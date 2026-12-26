@@ -1,0 +1,98 @@
+//! The assistant that works the switches which the pilot leaves alone.
+
+use serde::{Deserialize, Serialize};
+
+use super::SystemsState;
+use super::panel::{Panel, Switch};
+use super::spec::{PowerSource, StartMachine, SystemsSpec};
+
+/// Who works the switches of the systems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Handling {
+    /// The helper sets every switch that the pilot does not touch, save those
+    /// of a start.
+    #[default]
+    Assisted,
+    /// Nobody helps.
+    Full,
+}
+
+/// Works switches for one pilot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Helper {
+    /// Switches that the pilot has worked keep their place.
+    touched: [bool; Switch::COUNT],
+    /// Generators it has switched off to take them back on the bus.
+    resetting: [bool; 2],
+}
+
+impl Default for Helper {
+    fn default() -> Self {
+        Self {
+            touched: [false; Switch::COUNT],
+            resetting: [false; 2],
+        }
+    }
+}
+
+impl Helper {
+    /// The pilot has worked this switch, so the helper leaves it alone.
+    pub fn touch(&mut self, s: Switch) {
+        self.touched[s.index()] = true;
+    }
+
+    /// Sets the switches for one step. `has` says which the jet has.
+    pub fn step(
+        &mut self,
+        panel: &mut Panel,
+        systems: &SystemsState,
+        spec: &SystemsSpec,
+        has: impl Fn(Switch) -> bool,
+    ) {
+        for &s in Switch::ALL {
+            if self.touched[s.index()] || !has(s) {
+                continue;
+            }
+            if let Some(at) = wanted(s, panel, systems, spec) {
+                panel.set(s, at);
+            }
+        }
+        // A jet without a reset button takes a generator back when its switch
+        // goes off and on again.
+        for side in 0..2 {
+            let s = Switch::generator(side);
+            if self.resetting[side] {
+                self.resetting[side] = false;
+                panel.turn(s, true);
+            } else if systems.electrics.tripped[side] && panel.on(s) && !has(Switch::ElectricReset)
+            {
+                self.resetting[side] = true;
+                panel.turn(s, false);
+            }
+        }
+    }
+}
+
+/// Where a switch belongs at this moment. `None` for those that are the
+/// pilot's own business.
+pub fn wanted(s: Switch, panel: &Panel, systems: &SystemsState, spec: &SystemsSpec) -> Option<u8> {
+    if !s.is_helped() {
+        return None;
+    }
+    let awake = panel.on(Switch::Battery);
+    Some(match s {
+        Switch::Generator2 => panel.at(Switch::Generator),
+        Switch::LightStrobe => u8::from(panel.on(Switch::ExteriorLights)),
+        // The switch of an auxiliary power unit falls back once the engines
+        // run, and nobody holds it.
+        Switch::Apu if spec.start.machine == StartMachine::Apu => {
+            u8::from(awake && !systems.engines_run)
+        }
+        Switch::Apu => u8::from(awake),
+        Switch::ElectricReset => u8::from(systems.electrics.tripped.contains(&true)),
+        Switch::ExternalPower => u8::from(
+            systems.electrics.cart && systems.electrics.source != Some(PowerSource::External),
+        ),
+        _ => s.flight(),
+    })
+}

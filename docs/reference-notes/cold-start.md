@@ -25,8 +25,11 @@ Not confirmed by anything found, so plain estimates:
 
 ## The model
 
-1. **Battery.** Feeds lamps, engine gauges, the spark and the flight computer.
-2. **Starter.** Brings the core to the crank speed in a fixed time and holds it there. It stops at 55% rpm, after 60 s, or
+1. **Battery.** Feeds lamps, engine gauges, the spark and the flight computer. If it is empty, the ground crew brings a power
+   cart after 20 s.
+2. **Starting unit.** Jet fuel starter, auxiliary power unit or integrated power package, with a switch of its own in every jet but the
+   F-16C. It must run up first; the F-15C's needs one of two pressure bottles for each try.
+   **Starter.** Brings the core to the crank speed in a fixed time and holds it there. It stops at 55% rpm, after 60 s, or
    without battery.
 3. **Fuel.** Lights if there is spark and the core turns fast enough. Too early, the start hangs: it burns, but does not
    speed up until the fuel is cut.
@@ -34,17 +37,18 @@ Not confirmed by anything found, so plain estimates:
 5. **Generator.** From 50% rpm, feeds the screens, HUD, radar and weapons, and charges the battery.
 6. **Hydraulics.** Pressure follows core speed, up in 3 s and down in 8 s. Surfaces, nosewheel and gear need it.
 
-In the air a dead engine turns in the wind, more with Mach number, and the emergency unit feeds everything for 10 min.
+In the air a dead engine turns in the wind, more with Mach number, and the emergency unit feeds flight controls,
+up-front panel and lamps for 10 min. Screens, HUD, radar and weapons come back with the engine (D-956).
 
 ## What is simpler than the real jet
 
-- One starter serves both engines of a twin, so they start in turn. The real F-15's JFS and F/A-18's APU, which drive it, have
-  switches in the cockpit that do nothing here: the battery alone runs it.
+- One starter serves both engines of a twin, so they start in turn. With "Cockpit systems" at Assisted the helper runs the starting
+  unit; at Full the pilot does.
 - The checklist starts the right engine first, as the F-15 procedure in [5] does. That is second hand, and the same order
   for the other twins is a guess. By hand either may come first.
-- One running engine gives full electrical power and hydraulic pressure.
+- One running engine gives full hydraulic pressure.
 - The F-16's generator has no switch of its own in the real jet; the game adds one so that the step can be seen.
-- No external power, no inertial alignment, no flight control test, no hot start.
+- No inertial alignment, no flight control test, no hot start.
 
 ## Sources
 

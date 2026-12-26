@@ -14,6 +14,7 @@ use sortie_sim::combat::START_FLARES;
 use sortie_sim::echo::Echo;
 use sortie_sim::sensors::DEFAULT_RADAR_RANGE_M;
 use sortie_sim::stores::{StoreKind, StoresState};
+use sortie_sim::systems::Handling;
 use sortie_sim::wind::WindLevel;
 
 use super::{
@@ -2219,6 +2220,15 @@ fn interface(d: &MenuData<'_>) -> Vec<Row> {
             on_off(s.taxi_line),
             Act::Set(Field::TaxiLine),
             "A line on the ground from your jet to the runway.",
+        ),
+        choice(
+            "Cockpit systems",
+            match s.cockpit_systems {
+                Handling::Assisted => "Assisted",
+                Handling::Full => "Full",
+            },
+            Act::Set(Field::CockpitSystems),
+            "Assisted works the switches that you leave alone. Full leaves them all to you.",
         ),
         percent_slider(
             "Camera shake",

@@ -74,7 +74,7 @@ pub(crate) fn files(data: &Path) -> impl Iterator<Item = PathBuf> {
     let aircraft = data.join("aircraft");
     ONLINE_JETS.into_iter().flat_map(move |id| {
         let dir = aircraft.join(id);
-        [dir.join("aircraft.ron"), dir.join("stores.ron")]
+        ["aircraft.ron", "stores.ron", "systems.ron"].map(|f| dir.join(f))
     })
 }
 

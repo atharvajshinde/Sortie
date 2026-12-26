@@ -3,14 +3,16 @@
 
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
+use sortie_render::aircraft::{CabinLights, JetLamps};
 use sortie_render::avionics::{EngineReadout, PanelPower, SystemsReadout};
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
-use sortie_sim::systems::{BATTERY_S, Power, Switch};
+use sortie_sim::systems::spec::{Device, PowerSource, StartMachine};
+use sortie_sim::systems::{BATTERY_S, Handling, Power, Switch, wanted};
 
 use super::FlightSession;
-use crate::cockpit::{Places, Push, Role, Task};
+use crate::cockpit::{Astray, Places, Push, Role, Task};
 
 /// Seconds between two steps of the automatic start.
 const AUTO_STEP_S: f64 = 0.8;
@@ -50,7 +52,14 @@ impl FlightSession {
     pub fn places(&self) -> Places {
         Places {
             panel: self.inputs.panel,
-            cranking: self.world.player().state.systems.crank.map(|c| c.side),
+            cranking: self
+                .world
+                .player()
+                .state
+                .systems
+                .starter
+                .crank
+                .map(|c| c.side),
             gear_down: self.inputs.gear_down,
             hook_down: self.inputs.tailhook_down,
             canopy_open: self.inputs.canopy_open,
@@ -64,6 +73,30 @@ impl FlightSession {
             flare: false,
             armed: self.armed(),
             online: self.online,
+            astray: self.astray(),
+        }
+    }
+
+    /// Switches that the pilot must see to. With the helper at work that is
+    /// only one that the pilot has moved and that stops a start.
+    fn astray(&self) -> Astray {
+        if self.online {
+            return Astray::default();
+        }
+        let (panel, systems) = (&self.inputs.panel, &self.world.player().state.systems);
+        let spec = &self.world.airframe.spec.systems;
+        let wrong = |start: bool| {
+            Switch::ALL.iter().find_map(|&s| {
+                if s.stops_a_start() != start {
+                    return None;
+                }
+                let to = wanted(s, panel, systems, spec)?;
+                (to != panel.at(s) && self.cockpit.has_switch(s)).then_some((s, to))
+            })
+        };
+        Astray {
+            start: wrong(true),
+            other: wrong(false).filter(|_| self.handling == Handling::Full),
         }
     }
 
@@ -184,6 +217,11 @@ impl FlightSession {
     pub fn push_control(&mut self, push: Push) {
         let mut p = self.places();
         self.cockpit.push(push, &mut p);
+        for (s, _) in p.panel.moved_since(&self.inputs.panel) {
+            if !s.springs() {
+                self.helper.touch(s);
+            }
+        }
         self.put(&p);
     }
 
@@ -207,6 +245,7 @@ impl FlightSession {
     /// panel. Call before the simulation steps.
     pub(super) fn step_panel(&mut self, dt_s: f64) {
         if self.projector.is_none() && !self.online {
+            self.step_helper();
             let due = self.due();
             if matches!(due, None | Some(Task::ParkingBrake)) && !self.ramp.demo() {
                 // The crew pulls the chocks once the jet is ready.
@@ -217,6 +256,26 @@ impl FlightSession {
         }
         let power = self.panel_power();
         self.cockpit.step(&self.places(), power, dt_s as f32);
+    }
+
+    /// Works the switches that are not the pilot's business now.
+    fn step_helper(&mut self) {
+        let (systems, spec) = (
+            &self.world.player().state.systems,
+            &self.world.airframe.spec.systems,
+        );
+        let (panel, cockpit) = (&mut self.inputs.panel, &self.cockpit);
+        panel.forget(|s| cockpit.has_switch(s));
+        cockpit.hold(panel);
+        if self.handling == Handling::Assisted || self.auto_start_s.is_some() {
+            self.helper
+                .step(panel, systems, spec, |s| cockpit.has_switch(s));
+        }
+        // A magnet holds this switch until every engine runs (estimated for
+        // the F-22A).
+        if spec.start.machine == StartMachine::Apu && systems.engines_run {
+            panel.turn(Switch::Apu, false);
+        }
     }
 
     fn step_auto_start(&mut self, due: Option<Task>, dt_s: f64) {
@@ -230,6 +289,9 @@ impl FlightSession {
         *wait_s = AUTO_STEP_S;
         match due {
             // The brake stays with the pilot, who must be ready to steer.
+            Some(Task::Flat) if self.inputs.panel.on(Switch::Chocks) => {
+                // The crew is on its way with a power cart.
+            }
             None | Some(Task::ParkingBrake | Task::Flat) => {
                 self.auto_start_s = None;
                 self.set_note("AUTOMATIC START DONE", NOTE_S, false);
@@ -252,20 +314,61 @@ impl FlightSession {
         self.inputs.panel.release();
     }
 
+    /// Whether a device of the player's jet has power. A server keeps all of
+    /// them running.
+    pub(super) fn powers(&self, device: Device) -> bool {
+        self.online || self.world.player().state.systems.electrics.powers(device)
+    }
+
     /// How the lamp on the nose gear burns: as switched, with power.
     pub fn lamp(&self) -> LandingLight {
-        match self.panel_power() {
-            PanelPower::Dark => LandingLight::Off,
-            _ => self.inputs.panel.landing_light(),
+        if !self.powers(Device::ExteriorLights) {
+            return LandingLight::Off;
+        }
+        match self.inputs.panel.at(Switch::LightNose) {
+            0 => self.inputs.panel.landing_light(),
+            1 => LandingLight::Landing,
+            _ => LandingLight::Off,
         }
     }
 
-    /// What has electrical power in the player's jet.
+    /// How the other lamps outside are switched.
+    pub(super) fn jet_lamps(&self) -> JetLamps {
+        let panel = &self.inputs.panel;
+        let all = panel.knob(Switch::LightMaster);
+        let on = |s| if panel.on(s) { all } else { 0.0 };
+        JetLamps {
+            position: on(Switch::ExteriorLights),
+            flashing: panel.on(Switch::LightFlash),
+            strobe: panel.at(Switch::LightStrobe),
+            strobe_level: all,
+            formation: all * panel.knob(Switch::LightFormation),
+            tail: on(Switch::LightTail),
+            refuel: all * panel.knob(Switch::LightRefuel),
+            identification: on(Switch::LightIdentification),
+        }
+    }
+
+    /// The lights in the cockpit.
+    pub(super) fn cabin_lights(&self) -> CabinLights {
+        if self.powers(Device::InteriorLights) {
+            self.cockpit.lights(&self.inputs.panel)
+        } else {
+            CabinLights::default()
+        }
+    }
+
+    /// What has electrical power in the cockpit.
     pub fn panel_power(&self) -> PanelPower {
-        match self.world.player().state.systems.power {
-            Power::None => PanelPower::Dark,
-            Power::Battery => PanelPower::Battery,
-            Power::Full => PanelPower::Full,
+        let on = |d| self.powers(d);
+        PanelPower {
+            lamps: on(Device::Warnings),
+            dials: on(Device::StandbyInstruments),
+            up_front: on(Device::UpFront),
+            screens: on(Device::Displays),
+            hud: on(Device::Hud) && on(Device::MissionComputer),
+            threats: on(Device::Defence),
+            all: self.online || self.world.player().state.systems.power() == Power::Full,
         }
     }
 
@@ -286,7 +389,7 @@ impl FlightSession {
                 failed: !e.running || e.health < 0.35,
                 // The fire eats at the engine that is worse off.
                 on_fire: me.damage.on_fire && e.health <= worst,
-                starting: jet.systems.crank.is_some_and(|c| c.side == side),
+                starting: jet.systems.starter.crank.is_some_and(|c| c.side == side),
                 hung: e.hung,
             })
         })
@@ -298,9 +401,12 @@ impl FlightSession {
         let s = &jet.systems;
         SystemsReadout {
             battery: self.inputs.panel.on(Switch::Battery),
-            charge: (s.battery_s / BATTERY_S) as f32,
-            generator: s.power == Power::Full && !s.emergency,
-            emergency: s.emergency,
+            charge: (s.electrics.battery_s / BATTERY_S) as f32,
+            generator: matches!(
+                s.electrics.source,
+                Some(PowerSource::Main(_) | PowerSource::Standby | PowerSource::External)
+            ),
+            emergency: s.electrics.emergency,
             pressure: s.pressure as f32,
             parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
@@ -396,7 +502,7 @@ mod tests {
     /// pilot's own controls, and then the same once more as a film.
     fn from_cold_to_the_air(jet: &str) {
         let (terrain, mut s) = mission_in(jet, "02_cold_start");
-        assert_eq!(s.panel_power(), PanelPower::Dark);
+        assert_eq!(s.panel_power(), PanelPower::DARK);
         assert!(!s.master_arm, "{jet}: safe on the stand");
         assert_eq!(s.due(), Some(Task::Battery));
 
@@ -408,7 +514,7 @@ mod tests {
             |_| {},
             |s| s.due() == Some(Task::ParkingBrake) && s.auto_start_s.is_none(),
         );
-        assert_eq!(s.panel_power(), PanelPower::Full, "{jet}");
+        assert_eq!(s.panel_power(), PanelPower::FULL, "{jet}");
         assert!(!s.inputs.panel.on(Switch::Chocks) && s.checklist);
         press(&mut s, ButtonAction::ParkingBrake);
 
@@ -483,33 +589,158 @@ mod tests {
         from_cold_to_the_air("f35a");
     }
 
-    /// Every step of the checklist done with the mouse on the real panel.
+    /// Does every step of the checklist with the mouse on the real panel.
+    /// Returns what was clicked.
+    fn start_by_clicks(
+        jet: &str,
+        handling: Handling,
+        battery_s: f64,
+    ) -> (FlightSession, Vec<Role>) {
+        let (terrain, mut s) = mission_in(jet, "02_cold_start");
+        s.cockpit = real_cockpit(jet, &s.places());
+        s.handling = handling;
+        s.world.player_mut().state.systems.electrics.battery_s = battery_s;
+        let mut clicked = Vec::new();
+        fly(
+            &mut s,
+            &terrain,
+            240.0,
+            |s| {
+                let Some(role) = s.due().and_then(Task::role) else {
+                    return;
+                };
+                let mut places = s.places();
+                click_role(&mut s.cockpit, role, &mut places);
+                s.put(&places);
+                s.cockpit.let_go();
+                clicked.push(role);
+            },
+            |s| s.due().is_none(),
+        );
+        assert!(s.world.player().state.all_engines_run(), "{jet}");
+        assert_eq!(s.panel_power(), PanelPower::FULL, "{jet}");
+        (s, clicked)
+    }
+
     #[test]
     fn every_jet_starts_by_clicks_alone() {
         for jet in crate::jets::JETS {
-            let (terrain, mut s) = mission_in(jet, "02_cold_start");
-            s.cockpit = real_cockpit(jet, &s.places());
-            let mut clicked = Vec::new();
-            fly(
-                &mut s,
-                &terrain,
-                180.0,
-                |s| {
-                    let Some(role) = s.due().and_then(Task::role) else {
-                        return;
-                    };
-                    let mut places = s.places();
-                    click_role(&mut s.cockpit, role, &mut places);
-                    s.put(&places);
-                    s.cockpit.let_go();
-                    clicked.push(role);
-                },
-                |s| s.due().is_none(),
-            );
+            let (s, clicked) = start_by_clicks(jet, Handling::Assisted, BATTERY_S);
             let steps = Task::steps(&s.world.airframe.spec).len();
             assert_eq!(clicked.len(), steps, "{jet}: {clicked:?}");
-            assert!(s.world.player().state.all_engines_run(), "{jet}");
         }
+    }
+
+    #[test]
+    fn without_the_helper_every_switch_is_the_pilots() {
+        for jet in crate::jets::JETS {
+            let (s, clicked) = start_by_clicks(jet, Handling::Full, BATTERY_S);
+            let spec = &s.world.airframe.spec;
+            assert!(
+                clicked.len() > Task::steps(spec).len(),
+                "{jet}: {clicked:?}"
+            );
+            let own = spec.systems.start.own_switch;
+            let apu = Role::Panel(Switch::Apu);
+            assert_eq!(clicked.contains(&apu), own, "{jet}: {clicked:?}");
+            // In the end it is the jet that the helper would have made.
+            let (helped, _) = start_by_clicks(jet, Handling::Assisted, BATTERY_S);
+            assert_eq!(s.inputs.panel, helped.inputs.panel, "{jet}");
+        }
+    }
+
+    #[test]
+    fn a_power_cart_helps_a_jet_with_a_flat_battery() {
+        for jet in crate::jets::JETS {
+            for handling in [Handling::Assisted, Handling::Full] {
+                start_by_clicks(jet, handling, 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_switch_that_the_pilot_moved_stays_there() {
+        let (terrain, mut s) = mission_in("f15c", "00_handling");
+        s.cockpit = real_cockpit("f15c", &s.places());
+        let run = |s: &mut FlightSession| {
+            for _ in 0..20 {
+                s.step_sim(&terrain, FRAME_S, None);
+            }
+        };
+        run(&mut s);
+        let mut places = s.places();
+        click_role(&mut s.cockpit, Role::Panel(Switch::Generator2), &mut places);
+        s.put(&places);
+        run(&mut s);
+        assert!(
+            s.inputs.panel.on(Switch::Generator2),
+            "the helper puts it back"
+        );
+        s.inputs.panel.turn(Switch::Generator2, false);
+        s.helper.touch(Switch::Generator2);
+        run(&mut s);
+        assert!(
+            !s.inputs.panel.on(Switch::Generator2),
+            "but not from the pilot"
+        );
+    }
+
+    /// Every device of the cockpit follows its own power.
+    #[test]
+    fn a_switch_cuts_off_its_own_device_alone() {
+        let (terrain, mut s) = mission_in("f16c", "00_handling");
+        s.cockpit = real_cockpit("f16c", &s.places());
+        s.handling = Handling::Full;
+        let full = PanelPower::FULL;
+        for (switch, left) in [
+            (
+                Switch::PowerDisplays,
+                PanelPower {
+                    screens: false,
+                    ..full
+                },
+            ),
+            (
+                Switch::PowerUpFront,
+                PanelPower {
+                    up_front: false,
+                    ..full
+                },
+            ),
+            (
+                Switch::PowerMissionComputer,
+                PanelPower { hud: false, ..full },
+            ),
+            (Switch::PowerStores, full),
+        ] {
+            s.inputs.panel.turn(switch, false);
+            s.step_sim(&terrain, FRAME_S, None);
+            assert_eq!(s.panel_power(), left, "{switch:?}");
+            assert_eq!(s.powers(Device::Stores), switch != Switch::PowerStores);
+            s.inputs.panel.turn(switch, true);
+        }
+    }
+
+    #[test]
+    fn lamps_and_lights_need_power_and_their_switches() {
+        let (terrain, mut s) = mission_in("f15c", "02_cold_start");
+        s.cockpit = real_cockpit("f15c", &s.places());
+        assert_eq!(
+            s.cabin_lights(),
+            CabinLights::default(),
+            "a dead jet is dark"
+        );
+        assert_eq!(s.lamp(), LandingLight::Off);
+        s.start_free_flight(StartPlace::Air, &terrain);
+        s.cockpit = real_cockpit("f15c", &s.places());
+        assert_eq!(s.cabin_lights(), CabinLights::MARKS);
+        assert_eq!(s.jet_lamps(), JetLamps::default());
+        assert_eq!(s.lamp(), LandingLight::Landing);
+        s.inputs.panel.set(Switch::LightNose, 2);
+        assert_eq!(s.lamp(), LandingLight::Off);
+        s.inputs.panel.set(Switch::LightInstruments, 0);
+        let lights = s.cabin_lights();
+        assert_eq!((lights.front, lights.consoles), (0.0, 1.0));
     }
 
     #[test]
@@ -602,8 +833,10 @@ mod tests {
         fly(&mut s, &terrain, 20.0, hold, |s| {
             s.world.player().state.engine.n2 < 0.5
         });
-        assert!(s.world.player().state.systems.emergency);
-        assert_eq!(s.panel_power(), PanelPower::Full, "from the emergency unit");
+        assert!(s.world.player().state.systems.electrics.emergency);
+        let power = s.panel_power();
+        assert!(power.up_front && power.lamps, "from the emergency unit");
+        assert!(!power.screens && !power.hud && !s.powers(Device::Radar));
         press(&mut s, ButtonAction::AutoStart);
         fly(&mut s, &terrain, 60.0, hold, |s| s.due().is_none());
         assert!(s.world.player().state.engine.running);

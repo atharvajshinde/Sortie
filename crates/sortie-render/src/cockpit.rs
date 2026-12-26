@@ -24,7 +24,7 @@ use crate::aircraft::{
 };
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cockpit_dials::instrument_rotation;
-use crate::cockpit_displays::CockpitDisplays;
+use crate::cockpit_displays::{CockpitDisplays, brightness};
 use crate::cockpit_glass::{CockpitProbe, PROBE_EYE_M, PROBE_SPAN, probe_projection, wear_texture};
 use crate::cockpit_switches::{Batch, Switches, is_switch};
 use crate::fasteners;
@@ -48,6 +48,8 @@ const SHADOW_RADIUS_M: f32 = 1.30;
 
 /// Brightness of a white marking under its own light.
 const PANEL_LIGHT: f32 = 0.6;
+/// Strength of a floodlight turned fully up, by eye.
+const FLOOD_LIGHT: f32 = 0.8;
 /// Daylight at which the instrument lights are fully on, and off.
 const PANEL_LIGHT_LEVELS: (f32, f32) = (0.18, 0.28);
 /// Sunlight reaches the panel less than the sky's light does.
@@ -392,6 +394,7 @@ impl CockpitGpu {
             model,
             mode: Mode::Lit,
             canopy: false,
+            shine: 1.0,
         }
     }
 
@@ -405,6 +408,7 @@ impl CockpitGpu {
             model,
             mode,
             canopy: is_canopy_glass(&prim.node_name),
+            shine: 1.0,
         }
     }
 }
@@ -504,6 +508,8 @@ struct Item<'a> {
     model: Mat4,
     mode: Mode,
     canopy: bool,
+    /// Brightness of a display.
+    shine: f32,
 }
 
 /// A stretch of the indices of a list of things drawn one after the other.
@@ -704,7 +710,11 @@ struct Programs {
     shadow_u_model: Uniform,
     shadow_u_light: Uniform,
     /// Instrument lights of the first two; the pilot's body has none.
-    u_panel_light: Option<[Uniform; 2]>,
+    u_marks: Option<[Uniform; 2]>,
+    /// Where the keys with their own light are.
+    u_key_pad: Uniform,
+    /// Floodlights and chart lamp of the first two.
+    u_flood: [Uniform; 2],
     /// Joint matrices of the three, in the same order.
     u_bones: [Uniform; 3],
     /// Slack and clock of the loose screws, for both paths; the body has none.
@@ -790,8 +800,14 @@ impl Programs {
         let potato = PotatoProgram::with_prelude(gl, prelude, attributes)?;
         let lit_by_panel = prelude == shaders::LOOSE_VERT;
         Ok(Self {
-            u_panel_light: lit_by_panel
-                .then(|| [&pbr.program, &potato.program].map(|p| p.uniform("u_panel_light"))),
+            u_marks: lit_by_panel.then(|| {
+                [
+                    pbr.program.uniform("u_marks"),
+                    potato.program.uniform("u_panel_light"),
+                ]
+            }),
+            u_key_pad: pbr.program.uniform("u_key_pad"),
+            u_flood: [&pbr.program, &potato.program].map(|p| p.uniform("u_flood")),
             u_bones: [&pbr.program, &potato.program, &shadow].map(|p| p.uniform("u_bones")),
             u_loose: lit_by_panel.then(|| {
                 [&pbr.program, &potato.program]
@@ -966,6 +982,7 @@ impl CockpitPass {
                 model: root,
                 mode: Mode::Lit,
                 canopy: false,
+                shine: 1.0,
             };
             p.draw(gl, &item, range, potato)?;
         }
@@ -983,6 +1000,7 @@ impl CockpitPass {
                 p.draw(gl, &cockpit.switch_item(batch, root), range, potato)?;
             }
         }
+        let night = panel_light(light.palette) / PANEL_LIGHT;
         for prim in &cockpit.displays_prims {
             let Some(range) = share.of(prim.index_count) else {
                 continue;
@@ -990,6 +1008,7 @@ impl CockpitPass {
             let model = root * prim.rest_model;
             let item = Item {
                 live: cockpit.displays.texture_for_node(&prim.node_name),
+                shine: brightness(&prim.node_name, &inst.avionics, night),
                 ..cockpit.item(prim, model, Mode::Display)
             };
             p.draw(gl, &item, range, potato)?;
@@ -1016,11 +1035,6 @@ impl CockpitPass {
         if let Some((probe, wear)) = &cockpit.canopy {
             probe.picture().color().bind(UNIT_PROBE)?;
             wear.bind(UNIT_WEAR)?;
-            let p = &parts.pbr;
-            let to_cockpit = Mat3::from_quat(inst.rotation.inverse());
-            p.program
-                .set_mat3(&p.u_to_cockpit, &to_cockpit.to_cols_array());
-            p.program.set_vec3(&p.u_head, inst.head_offset_m.to_array());
         }
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::TestOnly);
@@ -1060,10 +1074,14 @@ impl Programs {
             p.program.bind();
             p.program.set_mat4(&p.u_view_proj, &view_proj);
             p.program.set_i32(&p.u_base_tex, UNIT_BASE as i32);
-            if let Some([_, u]) = &self.u_panel_light {
-                p.program
-                    .set_f32(u, inst.panel_light * panel_light(light.palette));
+            // One light for the whole cockpit.
+            let l = &inst.lights;
+            if let Some([_, u]) = &self.u_marks {
+                let marks = 0.5 * (l.front + l.consoles);
+                p.program.set_f32(u, marks * panel_light(light.palette));
             }
+            let flood = 0.5 * (l.flood_front + l.flood_consoles);
+            p.program.set_f32(&self.u_flood[1], flood * FLOOD_LIGHT);
             if let Some([_, u]) = &self.u_loose {
                 set_loose(&p.program, u, &inst.working);
             }
@@ -1076,10 +1094,18 @@ impl Programs {
         p.program.set_mat4(&p.u_view_proj, &view_proj);
         p.atmo
             .apply(&p.program, light.view, light.palette, light.ground_linear);
-        if let Some([u, _]) = &self.u_panel_light {
-            p.program
-                .set_f32(u, inst.panel_light * panel_light(light.palette));
+        let l = &inst.lights;
+        if let Some([u, _]) = &self.u_marks {
+            let marks = [l.front, l.consoles, l.keys].map(|v| v * panel_light(light.palette));
+            p.program.set_vec3(u, marks);
+            p.program.set_vec4(&self.u_key_pad, l.key_pad);
         }
+        let flood = [l.flood_front, l.flood_consoles, l.chart].map(|v| v * FLOOD_LIGHT);
+        p.program.set_vec3(&self.u_flood[0], flood);
+        let to_cockpit = Mat3::from_quat(inst.rotation.inverse());
+        p.program
+            .set_mat3(&p.u_to_cockpit, &to_cockpit.to_cols_array());
+        p.program.set_vec3(&p.u_head, inst.head_offset_m.to_array());
         if let Some([u, _]) = &self.u_loose {
             set_loose(&p.program, u, &inst.working);
         }
@@ -1133,7 +1159,7 @@ impl Programs {
                 factor = [0.16, 0.60, 0.40, 0.07];
             }
             let tint = match mode {
-                Mode::Display => [0.92; 3],
+                Mode::Display => [0.92 * item.shine; 3],
                 _ => [0.0; 3],
             };
             p.program.set_mat4(&p.u_model, &model.to_cols_array());
@@ -1156,6 +1182,9 @@ impl Programs {
             }
             p.program.set_mat4(&p.u_model, &model.to_cols_array());
             p.program.set_mat3(&p.u_normal_matrix, &normal_mat);
+            if mode == Mode::Display {
+                factor = [item.shine, item.shine, item.shine, 1.0];
+            }
             p.program.set_vec4(&p.u_base_color_factor, factor);
             p.program.set_f32(&p.u_has_base_tex, flag(base.is_some()));
             p.program.set_f32(&p.u_has_orm_tex, flag(orm.is_some()));

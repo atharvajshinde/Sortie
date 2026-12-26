@@ -10,9 +10,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-use crate::avionics::{
-    AvionicsState, DisplayPage, PanelPower, SelectedWeapon, TestReadout, ThreatLevel,
-};
+use crate::avionics::{AvionicsState, DisplayPage, SelectedWeapon, TestReadout, ThreatLevel};
 use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
 use crate::stroke_font;
@@ -42,6 +40,20 @@ const SURFACES: usize = 5;
 const LAMPS: usize = 4;
 const NAMES: [&str; SURFACES] = ["mfd_L", "mfd_R", "rwr", "ded", "indicators"];
 const SIZES: [(u32, u32); SURFACES] = [(256, 256), (256, 256), (128, 128), (256, 112), (512, 256)];
+
+/// The least that dimmed warning lamps still give (estimated).
+const WARNINGS_LEAST: f32 = 0.12;
+
+/// How bright the surface of a display node is. `night` runs from 0 by day to
+/// 1, when the warning lamps obey their dimmer.
+pub(crate) fn brightness(node: &str, a: &AvionicsState, night: f32) -> f32 {
+    let b = &a.brightness;
+    match node {
+        "ded" => b.data,
+        "indicators" => 1.0 - night * (1.0 - b.warnings.max(WARNINGS_LEAST)),
+        _ => b.screens,
+    }
+}
 
 /// GPU textures and paint buffers of the cockpit displays.
 #[derive(Debug)]
@@ -130,13 +142,19 @@ fn paint(
     if surface == LAMPS {
         return lamp_sheet(c, lamps, h, a);
     }
-    if a.power != PanelPower::Full {
+    let live = match surface {
+        0 | 1 => a.power.screens,
+        2 => a.power.threats,
+        _ => a.power.up_front,
+    };
+    if !live {
         c.clear(DEAD);
         return true;
     }
     c.clear(SCREEN);
     c.test_jet = a.test.is_some();
-    if let Some(done) = a.booting {
+    // The small displays also work while the large ones have no power.
+    if let Some(done) = a.booting.filter(|_| surface < 2 || a.power.screens) {
         boot_page(c, surface, done);
         return true;
     }
@@ -752,7 +770,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         c.clear(SCREEN);
     }
     let mut changed = false;
-    let live = a.power != PanelPower::Dark;
+    let live = a.power.lamps;
     let lit = |on: bool| live && (on || a.lamp_test);
     let mut lamp = |c: &mut Canvas, cell, on, rgb, text: &str| {
         let on = lit(on);
@@ -792,10 +810,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         (fault.as_str(), l.engine_fail),
         ("AVIONICS\nFAULT", false),
         ("SEAT NOT\nARMED", false),
-        (
-            "ELEC\nSYS",
-            a.power != PanelPower::Full || a.systems.emergency,
-        ),
+        ("ELEC\nSYS", !a.power.all || a.systems.emergency),
         ("SEC", a.engines().any(|e| e.hung)),
         ("EQUIP\nHOT", false),
         ("NWS\nFAIL", false),
@@ -822,13 +837,14 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     lamp(c, 56, d.launch, RED, "MISSILE\nLAUNCH");
     lamp(c, 57, threat, GREEN, "ACTIVITY");
     lamp(c, 58, false, GREEN, "PRIORITY\nMODE");
-    lamp(c, 59, a.power == PanelPower::Full, GREEN, "SYSTEM\nPOWER");
+    lamp(c, 59, a.power.threats, GREEN, "SYSTEM\nPOWER");
     lamp(c, 60, a.stores.master_arm, AMBER, "ARMED");
     lamp(c, 61, false, GREEN, "STBY\nACTIVE");
     // Approach indexer symbols: too slow, on speed, too fast.
     for (i, col) in [RED, GREEN, AMBER].into_iter().enumerate() {
         let cell = 9 + i as u32;
         let on = lit(d.aoa[i]);
+        let col = col.map(|v| (f32::from(v) * a.brightness.indexer) as u8);
         if !sheet.changes(cell, on, col, "") {
             continue;
         }
@@ -986,7 +1002,7 @@ impl Canvas {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::avionics::{RadarContact, RwrThreat, StoresReadout};
+    use crate::avionics::{PanelPower, RadarContact, RwrThreat, StoresReadout};
 
     /// Level, clean and cold: a base for tests to change.
     pub(crate) fn blank_hud() -> HudState {
@@ -1062,17 +1078,17 @@ pub(crate) mod tests {
     fn power_wakes_the_lamps_first_and_the_screens_later() {
         let h = blank_hud();
         let mut a = AvionicsState {
-            power: PanelPower::Dark,
+            power: PanelPower::DARK,
             lamp_test: true,
             ..AvionicsState::default()
         };
         let bright = |c: &Canvas| c.buf.as_chunks::<4>().0.iter().any(|p| p[1] > 120);
         assert!((0..SURFACES).all(|s| !bright(&painted(s, &h, &a))));
         assert!(!a.hud_on());
-        a.power = PanelPower::Battery;
+        a.power = PanelPower::BATTERY;
         assert!(bright(&painted(LAMPS, &h, &a)));
         assert!((0..LAMPS).all(|s| !bright(&painted(s, &h, &a))));
-        a.power = PanelPower::Full;
+        a.power = PanelPower::FULL;
         a.booting = Some(0.5);
         assert!((0..LAMPS).all(|s| bright(&painted(s, &h, &a))) && !a.hud_on());
         a.booting = None;

@@ -12,7 +12,7 @@ use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, JETS};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
 use sortie_sim::flight_test::{FlightTestReport, run_flight_tests, verify_targets};
 use sortie_sim::last_seconds::{LastSeconds, doomed};
-use sortie_sim::systems::Panel;
+use sortie_sim::systems::{Panel, Place};
 
 /// Rolling ground, so that looking a height up costs what it does in the game.
 fn hills(x: f64, z: f64) -> f64 {
@@ -57,6 +57,11 @@ fn systems_us(spec: &AircraftSpec) -> f64 {
     let at = DVec3::NEG_Z * 3_000.0;
     let mut jets = [AircraftState::airborne(spec, at, 0.0, 230.0, 0.6, 0.8); JETS];
     let panel = Panel::default();
+    let place = Place {
+        altitude_m: 3_000.0,
+        airborne: true,
+        standing: false,
+    };
     let mut spans: Vec<f64> = (0..101)
         .map(|_| {
             let begin = Instant::now();
@@ -65,7 +70,7 @@ fn systems_us(spec: &AircraftSpec) -> f64 {
                     let engines = std::slice::from_ref(&jet.engine);
                     let start = &spec.engine.start;
                     let panel = std::hint::black_box(&panel);
-                    (jet.systems).step(start, panel, engines, 3_000.0, true, SIM_DT_S);
+                    (jet.systems).step((&spec.systems, start), panel, engines, &place, SIM_DT_S);
                 }
             }
             std::hint::black_box(&jets);

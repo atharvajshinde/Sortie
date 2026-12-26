@@ -134,7 +134,7 @@ impl FlightSession {
         if st.gear.weight_on_wheels {
             line += &format!(
                 " | {:?} hyd {:3.0}%, {}",
-                st.systems.power,
+                st.systems.power(),
                 st.systems.pressure * 100.0,
                 self.due().map_or("ready", crate::cockpit::Task::title)
             );

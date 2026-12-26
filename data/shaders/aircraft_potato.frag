@@ -13,6 +13,7 @@ uniform float u_has_base_tex;
 uniform float u_emissive_mode;
 uniform vec3 u_emissive_tint;
 uniform float u_panel_light;  // the cockpit's instrument lights; 0 for everything else
+uniform float u_flood;        // and its floodlight
 
 void main() {
     vec4 texel = u_has_base_tex > 0.5 ? texture(u_base_tex, v_uv) : vec4(1.0);
@@ -24,6 +25,8 @@ void main() {
     vec3 c = base.rgb * v_light + u_emissive_tint * base.rgb;
     // The baked shade makes these markings darker than on the other tiers.
     c += panel_glow(base.rgb, vec2(0.07, 0.20), u_panel_light * 1.6);
+    // Without the baked shade of the other tiers it takes far less.
+    c += base.rgb * vec3(0.72, 1.0, 0.80) * (u_flood * 0.3);
     vec3 hazed = mix(v_haze_color, c, v_haze_trans);
     vec3 out_srgb = encode_output(hazed).rgb;
     frag_color = vec4(out_srgb, base.a);

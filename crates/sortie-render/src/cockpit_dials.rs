@@ -7,7 +7,7 @@
 
 use glam::Quat;
 
-use crate::avionics::{AvionicsState, PanelPower};
+use crate::avionics::AvionicsState;
 use crate::hud::HudState;
 
 /// Feet in one metre.
@@ -34,7 +34,7 @@ fn gauge_deg(value: f32, lo: f32, hi: f32) -> f32 {
 /// The gauges whose names end in `_2` belong to a twin's right engine.
 pub fn needle_deg(node: &str, h: &HudState, a: &AvionicsState) -> Option<f32> {
     // The speed of the engine drives its own gauge; the others fall back.
-    let powered = |v: f32| if a.power == PanelPower::Dark { 0.0 } else { v };
+    let powered = |v: f32| if a.power.dials { v } else { 0.0 };
     let (node, engine) = match node.strip_suffix("_2") {
         Some(node) => (node, a.right_engine.as_ref().unwrap_or(&a.engine)),
         None => (node, &a.engine),

@@ -11,6 +11,7 @@ use sortie_render::hud::{GunSightMode, HudStyle as RenderHudStyle, HudUnits};
 
 use sortie_core::sky_effects::SkyEffects;
 use sortie_core::sky_state::{DEFAULT_SKY, Weather};
+use sortie_sim::systems::Handling;
 use sortie_sim::wind::WindLevel;
 
 use crate::online::OnlineSettings;
@@ -445,6 +446,8 @@ pub struct Settings {
     pub flight_hints: bool,
     /// Line on the ground from the jet to the runway.
     pub taxi_line: bool,
+    /// Who works the switches that the pilot leaves alone.
+    pub cockpit_systems: Handling,
     /// How strongly the view reacts to speed and G, percent; 0 is rigid.
     pub camera_shake_percent: u8,
     pub pilot: PilotSettings,
@@ -494,6 +497,7 @@ impl Default for Settings {
             night_cards: false,
             flight_hints: true,
             taxi_line: true,
+            cockpit_systems: Handling::default(),
             camera_shake_percent: 100,
             pilot: PilotSettings::default(),
             online: OnlineSettings::default(),

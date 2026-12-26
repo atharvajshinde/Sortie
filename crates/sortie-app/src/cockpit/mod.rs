@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use sortie_assets::{Control, ControlKind, ControlSite, ModelAsset};
 use sortie_core::ramp::SwitchKind;
-use sortie_render::avionics::{DisplayPage, PanelPower};
+use sortie_render::aircraft::CabinLights;
+use sortie_render::avionics::{Brightness, DisplayPage, PanelPower};
 use sortie_render::hud::HudMode;
 use sortie_render::ui_overlay::ControlTag;
 
@@ -22,7 +23,8 @@ pub use checklist::Task;
 pub use checklist::Which;
 pub use pointing::Eye;
 use role::set_rest;
-pub use role::{Places, Role};
+pub use role::{Astray, Places, Role};
+use sortie_sim::systems::{Panel, Switch};
 
 /// Seconds the screens need for their start-up test (estimated).
 const BOOT_S: f32 = 6.0;
@@ -34,6 +36,8 @@ const PRESS_S: f32 = 0.15;
 const LAMP_TEST_S: f32 = 0.6;
 /// Buttons under a screen that lie this close in height are one row.
 const ROW_M: f32 = 0.008;
+/// Half a key, with its margin.
+const KEY_M: f32 = 0.012;
 
 /// What the bottom row of buttons under a screen does, from the left. The
 /// labels on the screens say the same.
@@ -128,6 +132,8 @@ pub struct Cockpit {
     roles: Vec<Role>,
     /// Page button in the row under its screen, per control.
     page_buttons: Vec<Option<usize>>,
+    /// Where the up-front keys are, for a jet that lights them by themselves.
+    key_pad: [f32; 4],
     /// Rests that only the cockpit knows.
     own: Vec<usize>,
     /// Where each control is drawn, on its way to its stop.
@@ -166,6 +172,7 @@ impl Cockpit {
         let count = controls.len();
         let mut cockpit = Self {
             page_buttons: page_buttons(&fittings, &roles),
+            key_pad: key_pad(&fittings, &roles),
             roles,
             own: vec![0; count],
             shown: vec![0.0; count],
@@ -232,7 +239,7 @@ impl Cockpit {
 
     /// Moves the drawn controls and runs the clocks of the screens.
     pub fn step(&mut self, places: &Places, power: PanelPower, dt_s: f32) {
-        if power == PanelPower::Full {
+        if power.screens {
             self.powered_s += dt_s;
         } else {
             self.powered_s = 0.0;
@@ -414,10 +421,53 @@ impl Cockpit {
         (self.powered_s < BOOT_S).then_some(self.powered_s / BOOT_S)
     }
 
-    /// Every lamp is lit: the caution reset is held down.
+    /// Every lamp is lit: the caution reset or the test button is held down.
     pub fn lamp_test(&self) -> bool {
-        self.held
-            .is_some_and(|(i, s)| s > LAMP_TEST_S && self.roles[i] == Role::CautionReset)
+        self.held.is_some_and(|(i, s)| match self.roles[i] {
+            Role::CautionReset => s > LAMP_TEST_S,
+            role => role == Role::Panel(Switch::LampTest),
+        })
+    }
+
+    /// Whether the jet has a control for this switch.
+    pub fn has_switch(&self, s: Switch) -> bool {
+        self.roles.contains(&Role::Panel(s))
+    }
+
+    /// Keeps the button down on which the mouse button rests.
+    pub fn hold(&self, panel: &mut Panel) {
+        if let Some((i, _)) = self.held
+            && let Role::Panel(s) = self.roles[i]
+            && s.springs()
+            && self.roles[i].starts().is_none()
+        {
+            panel.set(s, 1);
+        }
+    }
+
+    /// The lights in the cockpit as its knobs stand. Jets differ in which knob
+    /// lights what.
+    pub fn lights(&self, panel: &Panel) -> CabinLights {
+        let own = |s, or| panel.knob(if self.has_switch(s) { s } else { or });
+        CabinLights {
+            front: own(Switch::LightInstruments, Switch::PanelLight),
+            consoles: own(Switch::LightConsole, Switch::PanelLight),
+            keys: panel.knob(Switch::LightKeys),
+            flood_front: own(Switch::LightFloodInstruments, Switch::LightFlood),
+            flood_consoles: panel.knob(Switch::LightFlood),
+            chart: panel.knob(Switch::LightChart),
+            key_pad: self.key_pad,
+        }
+    }
+
+    /// How bright its screens and lamps are.
+    pub fn brightness(&self, panel: &Panel) -> Brightness {
+        Brightness {
+            screens: panel.knob(Switch::LightDisplays),
+            data: panel.knob(Switch::LightData),
+            warnings: panel.knob(Switch::LightWarning),
+            indexer: panel.knob(Switch::LightIndexer),
+        }
     }
 
     /// Whether a caution is on that the pilot has not seen yet. One that goes
@@ -503,6 +553,25 @@ fn sound_of(kind: ControlKind) -> SwitchKind {
         ControlKind::Knob => SwitchKind::Knob,
         ControlKind::Button => SwitchKind::Button,
     }
+}
+
+/// Middle and half size of the up-front keys on the panel. Nothing for a jet
+/// whose keys shine with the other marks.
+fn key_pad(fittings: &Fittings, roles: &[Role]) -> [f32; 4] {
+    if !roles.contains(&Role::Panel(Switch::LightKeys)) {
+        return [0.0; 4];
+    }
+    let all = fittings.controls.iter().zip(&fittings.sites);
+    let own = |id: &str| id.starts_with("ufc_") || id.starts_with("key_");
+    let keys = all.filter(|(c, _)| c.kind == ControlKind::Button && own(&c.id));
+    let at = keys.filter_map(|(_, site)| Some(site.as_ref()?.centre_m.truncate()));
+    let far = (glam::Vec2::INFINITY, glam::Vec2::NEG_INFINITY);
+    let (lo, hi) = at.fold(far, |(lo, hi), p| (lo.min(p), hi.max(p)));
+    if lo.x > hi.x {
+        return [0.0; 4];
+    }
+    let (middle, half) = (0.5 * (lo + hi), 0.5 * (hi - lo) + KEY_M);
+    [middle.x, middle.y, half.x, half.y]
 }
 
 /// Finds the bottom row of buttons under each screen by where they are, since

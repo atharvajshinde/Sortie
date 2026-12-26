@@ -46,6 +46,15 @@ SIMULATED = {
     "battery", "generator", "starter", "starter_2", "fuel_cutoff", "fuel_cutoff_2", "parking_brake", "gear_handle",
     "hook", "canopy_switch", "master_arm", "fcs_mode", "lights_exterior", "lights_landing", "lights_panel",
     "hud_brightness", "caution_reset", "weapon_mode", "flare",
+    # Electrics and start.
+    "generator_2", "bus_tie", "electric_reset", "external_power", "emergency_power_on", "emergency_power_off",
+    "emergency_power_test", "emergency_generator", "power_mission_computer", "power_stores", "power_displays",
+    "power_up_front", "apu", "engine_master", "engine_master_2",
+    # Lights.
+    "lights_master", "lights_strobe", "lights_flash", "lights_formation", "lights_tail", "lights_identification",
+    "lights_refuel", "lights_nose", "lights_console", "lights_instruments", "lights_data", "lights_displays",
+    "lights_keys", "lights_warning", "lights_indexer", "lights_flood", "lights_flood_instruments", "lights_chart",
+    "lamp_test",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

@@ -208,8 +208,10 @@ pub struct AircraftAnim {
     pub loadout: u8,
     /// Bit per store slot, set once that store has left.
     pub stores_gone: u32,
-    /// Nobody aboard: no navigation, beacon or landing lights.
+    /// No power for any lamp outside, or nobody aboard.
     pub lights_off: bool,
+    /// Switches of the lamps outside, but for the one on the nose gear.
+    pub lamps: JetLamps,
     /// Switch of the lamp on the nose gear, which burns with the gear down.
     pub landing_light: LandingLight,
     /// Pilot's head, `+` right and `+` up.
@@ -223,6 +225,43 @@ pub struct AircraftAnim {
     pub burnt: f32,
     /// What has broken off it.
     pub loose: LooseParts,
+}
+
+/// How the lamps outside are switched, brightnesses `0.0..=1.0`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JetLamps {
+    /// Red, green and white position lights.
+    pub position: f32,
+    /// They flash.
+    pub flashing: bool,
+    /// Flashes of the anti-collision light in one turn; 0 is off.
+    pub strobe: u8,
+    /// How bright those are.
+    pub strobe_level: f32,
+    /// Dim strips for pilots in formation.
+    pub formation: f32,
+    /// Floodlights on the fins.
+    pub tail: f32,
+    /// Light on the refuelling door.
+    pub refuel: f32,
+    /// White light that says who this is.
+    pub identification: f32,
+}
+
+impl Default for JetLamps {
+    /// As in ordinary flight.
+    fn default() -> Self {
+        Self {
+            position: 1.0,
+            flashing: false,
+            strobe: 1,
+            strobe_level: 1.0,
+            formation: 0.0,
+            tail: 0.0,
+            refuel: 0.0,
+            identification: 0.0,
+        }
+    }
 }
 
 impl AircraftAnim {
@@ -283,6 +322,39 @@ pub struct CockpitControls {
     pub canopy_gone: bool,
 }
 
+/// The lights in a cockpit, `0.0..=1.0` each.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CabinLights {
+    /// Glowing marks of the instrument panel. These come on when it is dark.
+    pub front: f32,
+    /// Those of the side consoles.
+    pub consoles: f32,
+    /// Those of the keys within `key_pad`.
+    pub keys: f32,
+    /// Floodlight over the instrument panel.
+    pub flood_front: f32,
+    /// Floodlight over the consoles.
+    pub flood_consoles: f32,
+    /// Lamp over the pilot's papers.
+    pub chart: f32,
+    /// Where the up-front keys are: `x` and `y` from the design eye point and
+    /// half sizes, metres in cockpit space. Zero without a light of their own.
+    pub key_pad: [f32; 4],
+}
+
+impl CabinLights {
+    /// Every glowing mark on, no floodlight.
+    pub const MARKS: Self = Self {
+        front: 1.0,
+        consoles: 1.0,
+        keys: 1.0,
+        flood_front: 0.0,
+        flood_consoles: 0.0,
+        chart: 0.0,
+        key_pad: [0.0; 4],
+    };
+}
+
 /// First-person 3D cockpit state anchored at `eye_point_cockpit`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CockpitInstance {
@@ -299,8 +371,8 @@ pub struct CockpitInstance {
     /// Place of each switch, radians or metres, in the order of the jet's
     /// [`sortie_assets::CockpitControls`]; those left out stay as they are.
     pub switches: Arc<[f32]>,
-    /// How far the knob of the instrument lights is turned up, `0.0..=1.0`.
-    pub panel_light: f32,
+    /// The lights in it.
+    pub lights: CabinLights,
     /// Telemetry rendered onto `mfd_L`, `mfd_R`, `rwr`, and `ded`.
     pub hud: HudState,
     /// Engine, radar, threat, weapon and warning data for the cockpit.

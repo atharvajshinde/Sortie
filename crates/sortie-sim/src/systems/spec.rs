@@ -1,12 +1,13 @@
 //! What systems a jet has: `systems.ron` beside its `aircraft.ron`.
 //!
-//! A draft (`docs/cockpit-simulation-plan.md`, stage 0): the flight does not read
-//! it yet. Each later stage takes over its part and may refine the figures.
+//! Electrics and start are at work. The rest is a draft that the flight does not
+//! read yet (`docs/cockpit-simulation-plan.md`).
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::electrics::Wiring;
 use crate::SimError;
 
 /// Farthest that full internal tanks may move the centre of gravity, metres.
@@ -110,6 +111,11 @@ pub enum Device {
     TestRecorder,
 }
 
+impl Device {
+    /// How many kinds there are.
+    pub const COUNT: usize = Self::TestRecorder as usize + 1;
+}
+
 /// One device on its bus.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,8 +136,13 @@ pub struct ElectricsSpec {
     pub sources: Vec<PowerSourceSpec>,
     /// Devices.
     pub loads: Vec<LoadSpec>,
+    /// Power from outside flows only after a switch in the cockpit lets it in.
+    pub external_reset: bool,
     /// Origin of the figures.
     pub origin: Origin,
+    /// The same, quicker to go through.
+    #[serde(skip)]
+    pub(crate) wiring: Wiring,
 }
 
 /// The machine that turns the engines for a start.
@@ -154,6 +165,8 @@ pub enum StartMachine {
 pub struct StartMachineSpec {
     /// Kind.
     pub machine: StartMachine,
+    /// It has a switch of its own; else the starter's switch does it all.
+    pub own_switch: bool,
     /// Seconds until it can turn an engine.
     pub ready_s: f64,
     /// A running engine can start the other with its air.
@@ -317,6 +330,53 @@ pub struct SystemsSpec {
     pub radar: Option<RadarSpec>,
 }
 
+impl Default for SystemsSpec {
+    /// A jet with nothing in it, until its `systems.ron` is read.
+    fn default() -> Self {
+        let origin = || Origin {
+            source: String::new(),
+            estimated: true,
+        };
+        Self {
+            electrics: ElectricsSpec {
+                sources: Vec::new(),
+                loads: Vec::new(),
+                external_reset: false,
+                origin: origin(),
+                wiring: Wiring::default(),
+            },
+            start: StartMachineSpec {
+                machine: StartMachine::Apu,
+                own_switch: false,
+                ready_s: 1.0,
+                crossbleed: false,
+                origin: origin(),
+            },
+            fuel: FuelSpec {
+                tanks: Vec::new(),
+                external: Vec::new(),
+                dump_kg_s: 0.0,
+                origin: origin(),
+            },
+            hydraulics: HydraulicsSpec {
+                pressure_pa: 0.0,
+                systems: Vec::new(),
+                electric: Vec::new(),
+                brake_uses: 0,
+                origin: origin(),
+            },
+            air: AirSpec {
+                cabin_altitude_m: 0.0,
+                max_difference_pa: 0.0,
+                oxygen: OxygenSource::Generator,
+                emergency_oxygen_s: 0.0,
+                origin: origin(),
+            },
+            radar: None,
+        }
+    }
+}
+
 impl SystemsSpec {
     /// Loads and checks `systems.ron`.
     pub fn load(path: &Path) -> Result<Self, SimError> {
@@ -324,11 +384,12 @@ impl SystemsSpec {
             path: path.to_path_buf(),
             source,
         })?;
-        let spec: Self = ron::from_str(&text).map_err(|e| SimError::Parse {
+        let mut spec: Self = ron::from_str(&text).map_err(|e| SimError::Parse {
             path: path.to_path_buf(),
             message: e.to_string(),
         })?;
         spec.validate().map_err(SimError::Invalid)?;
+        spec.electrics.wiring = Wiring::of(&spec.electrics);
         Ok(spec)
     }
 

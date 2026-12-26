@@ -21,6 +21,7 @@ use sortie_render::ui_overlay::{Place, UiItem, UiPage};
 use sortie_script::{CampaignDesc, desc::MissionEntry};
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
+use sortie_sim::systems::Handling;
 use sortie_sim::wind::WindLevel;
 
 use crate::campaign::Progress;
@@ -262,6 +263,7 @@ enum Field {
     NightCards,
     FlightHints,
     TaxiLine,
+    CockpitSystems,
     CameraShake,
     AutoLook,
     LookStrength,
@@ -1240,6 +1242,12 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
         Field::TaxiLine => s.taxi_line = !s.taxi_line,
+        Field::CockpitSystems => {
+            s.cockpit_systems = match s.cockpit_systems {
+                Handling::Assisted => Handling::Full,
+                Handling::Full => Handling::Assisted,
+            }
+        }
         Field::RadioCalls => s.radio_calls = !s.radio_calls,
         Field::DefaultGraphics => s.reset_graphics(),
         Field::DefaultSkyEffects => s.sky_effects = SkyEffects::default(),
@@ -1261,6 +1269,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.night_cards = d.night_cards;
             s.flight_hints = d.flight_hints;
             s.taxi_line = d.taxi_line;
+            s.cockpit_systems = d.cockpit_systems;
             s.camera_shake_percent = d.camera_shake_percent;
         }
         Field::Master

@@ -1,5 +1,5 @@
-// Systems of the XF-15 Altair: a draft for docs/cockpit-simulation-plan.md, which the
-// flight does not read yet. Links to the sources: docs/reference-notes/cockpit-systems.md.
+// Systems of the XF-15 Altair: electrics and start are at work; the rest is a draft
+// that the flight does not read yet (docs/cockpit-simulation-plan.md). Links to the sources: docs/reference-notes/cockpit-systems.md.
 // A fictional jet: the F-15C's systems, with canards, turning nozzles and test recording.
 SystemsSpec(
     electrics: (
@@ -8,12 +8,12 @@ SystemsSpec(
             (source: Main(0), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
             (source: Main(1), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
             (source: Emergency, power_w: 8000.0, buses: [Emergency, Battery]),
-            (source: Battery, power_w: 500.0, buses: [Battery]),
+            (source: Battery, power_w: 2500.0, buses: [Battery]),
             (source: External, power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
         ],
         loads: [
-            (device: FlightControls, bus: Emergency, power_w: 900.0),
-            (device: EngineControl, bus: Emergency, power_w: 300.0),
+            (device: FlightControls, bus: Battery, power_w: 900.0),
+            (device: EngineControl, bus: Battery, power_w: 300.0),
             (device: FuelPumps, bus: Essential, power_w: 2500.0),
             (device: Displays, bus: Essential, power_w: 900.0),
             (device: Hud, bus: Essential, power_w: 300.0),
@@ -25,14 +25,15 @@ SystemsSpec(
             (device: CabinAir, bus: Essential, power_w: 700.0),
             (device: Heaters, bus: Essential, power_w: 2200.0),
             (device: ExteriorLights, bus: Main, power_w: 800.0),
-            (device: InteriorLights, bus: Essential, power_w: 300.0),
+            (device: InteriorLights, bus: Battery, power_w: 300.0),
             (device: Warnings, bus: Battery, power_w: 120.0),
             (device: StandbyInstruments, bus: Battery, power_w: 60.0),
             (device: TestRecorder, bus: Main, power_w: 2500.0),
         ],
+        external_reset: true,
         origin: (source: "Fictional. Layout of the F-15C with the larger generators of the F-22A", estimated: true),
     ),
-    start: (machine: Jfs(bottles: 2), ready_s: 20.0, crossbleed: false,
+    start: (machine: Jfs(bottles: 2), own_switch: true, ready_s: 20.0, crossbleed: false,
         origin: (source: "Fictional: as the F-15C", estimated: true)),
     fuel: (
         // Metres ahead of the centre of gravity and to the right.

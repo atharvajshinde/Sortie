@@ -1,5 +1,5 @@
-// Systems of the F-22A: a draft for docs/cockpit-simulation-plan.md, which the
-// flight does not read yet. Links to the sources: docs/reference-notes/cockpit-systems.md.
+// Systems of the F-22A: electrics and start are at work; the rest is a draft
+// that the flight does not read yet (docs/cockpit-simulation-plan.md). Links to the sources: docs/reference-notes/cockpit-systems.md.
 // Little is public about the systems of this jet: general knowledge of modern jets fills the gaps.
 SystemsSpec(
     electrics: (
@@ -8,12 +8,12 @@ SystemsSpec(
             (source: Main(0), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
             (source: Main(1), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
             (source: Emergency, power_w: 27000.0, buses: [Emergency, Battery]),
-            (source: Battery, power_w: 500.0, buses: [Battery]),
+            (source: Battery, power_w: 2500.0, buses: [Battery]),
             (source: External, power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
         ],
         loads: [
-            (device: FlightControls, bus: Emergency, power_w: 900.0),
-            (device: EngineControl, bus: Emergency, power_w: 300.0),
+            (device: FlightControls, bus: Battery, power_w: 900.0),
+            (device: EngineControl, bus: Battery, power_w: 300.0),
             (device: FuelPumps, bus: Essential, power_w: 2500.0),
             (device: Radar, bus: Main, power_w: 15000.0),
             (device: Defence, bus: Main, power_w: 3000.0),
@@ -28,13 +28,14 @@ SystemsSpec(
             (device: CabinAir, bus: Essential, power_w: 700.0),
             (device: Heaters, bus: Essential, power_w: 2200.0),
             (device: ExteriorLights, bus: Main, power_w: 800.0),
-            (device: InteriorLights, bus: Essential, power_w: 300.0),
+            (device: InteriorLights, bus: Battery, power_w: 300.0),
             (device: Warnings, bus: Battery, power_w: 120.0),
             (device: StandbyInstruments, bus: Battery, power_w: 60.0),
         ],
+        external_reset: false,
         origin: (source: "Two generators of 65 kW and one of 27 kW on the auxiliary power unit: Flight International. The rest is estimated", estimated: true),
     ),
-    start: (machine: Apu, ready_s: 15.0, crossbleed: true,
+    start: (machine: Apu, own_switch: true, ready_s: 15.0, crossbleed: true,
         origin: (source: "Auxiliary power unit: Flight International. Crossbleed and time: estimates", estimated: true)),
     fuel: (
         // Metres ahead of the centre of gravity and to the right.

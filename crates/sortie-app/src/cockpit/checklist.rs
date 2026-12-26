@@ -3,6 +3,7 @@
 
 use sortie_core::ramp::LandingLight;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState};
+use sortie_sim::systems::spec::StartMachine;
 use sortie_sim::systems::{Power, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
 
@@ -47,8 +48,10 @@ impl Which {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
     Battery,
-    /// The battery is empty: this jet will not start any more.
+    /// The battery is empty: the ground crew must help.
     Flat,
+    /// Another switch of the systems stands wrong and belongs in this place.
+    Set(Switch, u8),
     /// Fuel came too early, so the engine burns but does not speed up.
     CutFuel(Which),
     Starter(Which),
@@ -92,6 +95,9 @@ impl Task {
             return Some(task);
         }
         let on_ground = jet.gear.weight_on_wheels;
+        if let Some((s, at)) = p.astray.other.filter(|_| on_ground) {
+            return Some(Self::Set(s, at));
+        }
         let open = [
             (!s.on(Switch::Generator), Self::Generator),
             (
@@ -123,7 +129,9 @@ impl Task {
         }
         Some(if !s.on(Switch::Battery) {
             Self::Battery
-        } else if jet.systems.power == Power::None {
+        } else if let Some((s, at)) = p.astray.start {
+            Self::Set(s, at)
+        } else if jet.systems.power() == Power::None {
             Self::Flat
         } else if s.fuel(side) && (e.hung || !lights) {
             Self::CutFuel(which)
@@ -140,7 +148,8 @@ impl Task {
     /// before it.
     pub fn number(self, spec: &AircraftSpec) -> usize {
         let step = match self {
-            Self::Flat => Self::Battery,
+            Self::Set(s, _) if !s.stops_a_start() => Self::Generator,
+            Self::Flat | Self::Set(..) => Self::Battery,
             Self::Turning(w) | Self::CutFuel(w) => Self::Starter(w),
             Self::RunningUp(w) => Self::Fuel(w),
             step => step,
@@ -152,6 +161,7 @@ impl Task {
     pub fn role(self) -> Option<Role> {
         Some(match self {
             Self::Battery => Role::Panel(Switch::Battery),
+            Self::Set(s, _) => Role::Panel(s),
             Self::Starter(w) => Role::Panel(Switch::starter(w.side())),
             Self::Fuel(w) | Self::CutFuel(w) => Role::Panel(Switch::fuel(w.side())),
             Self::Generator => Role::Panel(Switch::Generator),
@@ -167,6 +177,7 @@ impl Task {
     pub fn perform(self, p: &mut Places) {
         match self {
             Self::TaxiLight => p.panel.set_landing_light(LandingLight::Taxi),
+            Self::Set(s, at) => p.panel.set(s, at),
             Self::Battery
             | Self::Starter(_)
             | Self::Fuel(_)
@@ -193,6 +204,20 @@ impl Task {
         match self {
             Self::Battery => "Battery on",
             Self::Flat => "The battery is flat",
+            Self::Set(s, at) => match (s, at) {
+                (Switch::Apu, 1) => "Starting unit on",
+                (Switch::Apu, _) => "Starting unit off",
+                (Switch::ExternalPower, 1) => "Let the outside power in",
+                (Switch::Generator2, 1) => "Right generator on",
+                (Switch::LightStrobe, 1) => "Anti-collision light on",
+                (Switch::EngineMaster | Switch::EngineMaster2, _) => "Engine master on",
+                (Switch::PowerMissionComputer, _) => "Mission computer on",
+                (Switch::PowerStores, _) => "Weapon stations on",
+                (Switch::PowerDisplays, _) => "Screens on",
+                (Switch::PowerUpFront, _) => "Up-front keys on",
+                (Switch::ElectricReset, _) => "Reset the generator",
+                _ => "Put this switch back",
+            },
             Self::CutFuel(w) => of(
                 w,
                 [
@@ -242,7 +267,18 @@ impl Task {
         let rpm = |w: Which| jet.engine_on(w.side()).n2 * 100.0;
         match self {
             Self::Battery => "It feeds the lamps, the engine gauges and the spark.".to_owned(),
+            Self::Flat if jet.systems.wheels_held => {
+                "The ground crew brings a power cart. Wait a moment.".to_owned()
+            }
             Self::Flat => "Nothing can turn the engine now. Begin the flight again.".to_owned(),
+            Self::Set(Switch::Apu, 1) => match spec.systems.start.machine {
+                StartMachine::Jfs { .. } => "The jet fuel starter turns the engines.",
+                StartMachine::Apu => "Its air turns the engines.",
+                StartMachine::Ipp => "The integrated power package turns the engine.",
+            }
+            .to_owned(),
+            Self::Set(Switch::ExternalPower, 1) => "The power cart is plugged in.".to_owned(),
+            Self::Set(..) => "It is not where it belongs in flight.".to_owned(),
             Self::CutFuel(_) => {
                 "It came before the engine turned fast enough. Cut it, then crank again.".to_owned()
             }

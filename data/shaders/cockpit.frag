@@ -27,13 +27,16 @@ uniform float u_mode;            // 0 = lit surface, 1 = self-lit display, 2 = g
 uniform mat4 u_shadow_matrix;    // camera-relative metres to shadow texture space
 uniform float u_shadow_texel;    // 1 / shadow map size
 uniform vec3 u_cockpit_up;       // aircraft up axis in world space
-uniform float u_panel_light;     // instrument lights, 0 by day
+uniform vec3 u_marks;            // glow of the marks on panel, consoles and keys; 0 by day
+uniform vec4 u_key_pad;          // the keys: middle and half size on the panel, metres
+uniform vec3 u_flood;            // floodlight on panel and consoles, lamp on the lap
+
+uniform mat3 u_to_cockpit;       // world axes to cockpit axes (+X left, +Y up, +Z forward)
+uniform vec3 u_head;             // the eye's offset from the design eye point
 
 // Canopy glass only (cockpit_glass.rs).
 uniform float u_canopy;          // 1 = canopy bubble, 0 = any other pane
 uniform mat4 u_pane;             // camera-relative metres to the canopy's own space
-uniform mat3 u_to_cockpit;       // world axes to cockpit axes (+X left, +Y up, +Z forward)
-uniform vec3 u_head;             // the eye's offset from the design eye point
 uniform vec3 u_probe_eye;        // where u_probe_tex was taken from, relative to that point
 uniform vec2 u_probe_span;       // its half extents one metre below
 uniform sampler2D u_probe_tex;   // the cockpit from above; alpha 0 = no cockpit there
@@ -202,7 +205,7 @@ void main() {
         vec3 r = reflect(view_dir, geo_n);
         float open_sky = smoothstep(0.0, 0.5, dot(r, u_cockpit_up));
         vec3 sheen = texture(u_sky_cube, r).rgb * 0.03 * open_sky;
-        frag_color = encode_output(texel.rgb * 0.92 + sheen);
+        frag_color = encode_output(texel.rgb * u_base_color_factor.rgb * 0.92 + sheen);
         return;
     }
 
@@ -243,7 +246,24 @@ void main() {
     float open_sky = smoothstep(-0.15, 0.45, dot(r, u_cockpit_up)) * ao;
     vec3 env = texture(u_sky_cube, r).rgb * fresnel_schlick(n_dot_v, f0) * (0.20 + 0.90 * gloss) * open_sky;
 
-    vec3 glow = panel_glow(base, vec2(0.18, 0.42), u_panel_light * (1.0 - smoothstep(0.1, 0.4, metallic)));
+    // From the design eye point. The instrument panel stands ahead of the
+    // consoles.
+    vec3 at = u_to_cockpit * v_rel_pos + u_head;
+    float front = smoothstep(0.38, 0.48, at.z);
+    float marks = mix(u_marks.y, u_marks.x, front);
+    if (all(lessThan(abs(at.xy - u_key_pad.xy), u_key_pad.zw))) {
+        marks = mix(marks, u_marks.z, front);
+    }
+    vec3 glow = panel_glow(base, vec2(0.18, 0.42), marks * (1.0 - smoothstep(0.1, 0.4, metallic)));
+    if (u_flood.x + u_flood.y + u_flood.z > 0.0) {
+        // Lamps under the canopy rail and the glare shield, and one that hangs
+        // over the lap.
+        vec3 lap = at - vec3(0.0, -0.62, 0.30);
+        float papers = exp(-dot(lap, lap) * 30.0);
+        float level = mix(u_flood.y, u_flood.x, front) * (0.35 + 0.65 * up) * ao;
+        glow += (1.0 - 0.6 * metallic) * base
+            * (vec3(0.72, 1.0, 0.80) * level + vec3(1.0, 0.92, 0.78) * (u_flood.z * 3.0 * papers * up));
+    }
     vec3 lamps = vec3(0.0);
     if (u_near.x > 0.5) {
         // Deep in the tub the frame and the panels are in the way. The rim is

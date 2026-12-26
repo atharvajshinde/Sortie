@@ -135,15 +135,81 @@ pub struct WarningLamps {
 }
 
 /// What has electrical power in the cockpit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum PanelPower {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelPower {
+    /// Warning lamps and counters.
+    pub lamps: bool,
+    /// Gauges with needles.
+    pub dials: bool,
+    /// Data display and keys below the HUD.
+    pub up_front: bool,
+    /// The two large screens.
+    pub screens: bool,
+    /// Head-up display, with the computer that draws it.
+    pub hud: bool,
+    /// Threat warning.
+    pub threats: bool,
+    /// Every bus of the jet is fed.
+    pub all: bool,
+}
+
+impl PanelPower {
     /// Nothing.
-    Dark,
+    pub const DARK: Self = Self {
+        lamps: false,
+        dials: false,
+        up_front: false,
+        screens: false,
+        hud: false,
+        threats: false,
+        all: false,
+    };
     /// Lamps, counters and engine gauges, but no screen and no HUD.
-    Battery,
+    pub const BATTERY: Self = Self {
+        lamps: true,
+        dials: true,
+        ..Self::DARK
+    };
     /// Everything.
-    #[default]
-    Full,
+    pub const FULL: Self = Self {
+        lamps: true,
+        dials: true,
+        up_front: true,
+        screens: true,
+        hud: true,
+        threats: true,
+        all: true,
+    };
+}
+
+impl Default for PanelPower {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+/// How far the pilot has turned up what shines by itself, `0.0..=1.0`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Brightness {
+    /// The two large screens and the threat warning.
+    pub screens: f32,
+    /// Data display.
+    pub data: f32,
+    /// Warning lamps and counters; by day they stay at full.
+    pub warnings: f32,
+    /// Angle-of-attack lamps.
+    pub indexer: f32,
+}
+
+impl Default for Brightness {
+    fn default() -> Self {
+        Self {
+            screens: 1.0,
+            data: 1.0,
+            warnings: 1.0,
+            indexer: 1.0,
+        }
+    }
 }
 
 /// What the screens of a jet show that has test gear in the place of radar and
@@ -213,6 +279,8 @@ pub struct AvionicsState {
     pub elapsed_s: f32,
     /// What has electrical power.
     pub power: PanelPower,
+    /// Dimmers.
+    pub brightness: Brightness,
     /// How far the screens are with their start-up test, `0.0..1.0`; `None`
     /// once they work.
     pub booting: Option<f32>,
@@ -233,7 +301,7 @@ const HUD_ON: f32 = 0.6;
 impl AvionicsState {
     /// The HUD has power and is ready.
     pub fn hud_on(&self) -> bool {
-        self.power == PanelPower::Full && self.booting.is_none_or(|b| b >= HUD_ON)
+        self.power.hud && self.booting.is_none_or(|b| b >= HUD_ON)
     }
 }
 

@@ -2027,3 +2027,22 @@ The whole of it is in `docs/radar-plan.md`.
   every tick. The knobs of the instrument lights and the HUD are on the panel now, so a film shows them as they were.
 - **D-954: The setting Assisted / Full and its helper come with stage 2,** not stage 1. No switch exists yet that the helper would set, so
   the setting would have done nothing.
+
+### Cockpit simulation, stage 2
+
+- **D-955: A bus takes the first source that works,** in the order of `systems.ron`, and everything asks one question: has this device power?
+  `AircraftSpec` carries its `systems.ron`, and online games compare that file too. Flight computer, engine control and the F-35A's electric
+  actuators hang on the battery bus in every jet, so that a jet that has lost everything else flies as it did before. The battery's
+  power in the files was raised to match and is an estimate.
+- **D-956: After a flame-out only the emergency and battery buses live.** The emergency unit used to feed the whole jet; now screens, HUD, radar and weapons
+  stay dark until an engine runs. In the air it still starts by itself.
+- **D-957: A generator trips when its engine takes a hit** and comes back with the reset button, or by switching it off and on in a jet without one.
+  An engine with less than 35 % health has no generator any more. Losses by place of the hit come with stage 11.
+- **D-958: The helper owns the switches that 0.6.0 did not have,** and only until the pilot moves one; then that one is the pilot's until the next flight. It
+  works on the panel before a tick, so films hold what it did and do not need it. The setting is "Cockpit systems" on the Interface page: Assisted is the default, Full
+  leaves every switch to the pilot and the checklist names each that stands wrong. The automatic start calls the helper in Full too.
+  Online the server keeps everything running until stage 12.
+- **D-959: The ground crew brings a power cart** 20 s after the battery of a jet on chocks is empty, so a forgotten battery no longer ends the flight. The F-15C and the XF-15
+  need EXT PWR at RESET to let it in.
+- **D-960: New outside lamps get their places from the shape of the jet,** by rays against its model, not from new nodes: the models stay as baked. All
+  of them, and the floodlights in the cockpit, are off in ordinary flight, so the picture stays that of 0.6.0. A dead jet's instrument lights are now dark.

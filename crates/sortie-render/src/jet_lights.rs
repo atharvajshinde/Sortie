@@ -9,7 +9,7 @@ use sortie_gl::{
     Program, ProgramDesc, Uniform, VertexArray, VertexAttribute,
 };
 
-use crate::aircraft::{AircraftGpu, AircraftInstance};
+use crate::aircraft::{AircraftGpu, AircraftInstance, JetLamps};
 use crate::camera::CameraBasis;
 use crate::effects::{EFFECTS_FRAG, EFFECTS_VERT};
 use crate::lamp::GEAR_DOWN;
@@ -23,14 +23,24 @@ const MIN_ANGLE_RAD: f32 = 0.0015;
 const BEACON_PERIOD_S: f32 = 1.2;
 /// Length of one flash, seconds.
 const BEACON_FLASH_S: f32 = 0.14;
+/// Between two flashes of a pattern of several.
+const BEACON_GAP_S: f32 = 0.24;
+/// Flashing position lights are on for half of this.
+const FLASH_PERIOD_S: f32 = 1.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Port,
     Starboard,
     Tail,
     Beacon,
     Landing,
+    /// Strip on the left or right side.
+    Strip(f32),
+    /// Floodlight on the outside of a fin.
+    Fin(f32),
+    Refuel,
+    Identification,
 }
 
 /// Lamp positions in the aircraft frame, read from the model's empties.
@@ -62,8 +72,10 @@ impl JetLights {
             let node = model.find_node(name)?;
             Some((kind, model.rest_world_matrix(node).w_axis.truncate()))
         })
-        .collect();
-        Self { lamps }
+        .collect::<Vec<_>>();
+        Self {
+            lamps: lamps.into_iter().chain(from_skin(model)).collect(),
+        }
     }
 
     /// Where the landing light is, if the model has one.
@@ -73,15 +85,88 @@ impl JetLights {
     }
 }
 
+/// Lamps that the models have no node for: their places come from the shape of
+/// the jet (estimated).
+fn from_skin(model: &ModelAsset) -> Vec<(Kind, Vec3)> {
+    let eye = model.empties.eye_point_cockpit;
+    let node = |name| {
+        let at = model.rest_world_matrix(model.find_node(name)?).w_axis;
+        Some(at.truncate())
+    };
+    let (Some(tip), Some(tail)) = (node("nav_light_L"), node("nav_light_tail")) else {
+        return Vec::new();
+    };
+    let skin = Skin::of(model);
+    let mut lamps = Vec::new();
+    for side in [1.0, -1.0] {
+        let far = |y: f32, z: f32| Vec3::new(side * 9.0, y, z);
+        let nose = skin.first(far(eye.y - 0.75, eye.z + 0.5), Vec3::X * -side);
+        // High enough to pass over wings and tailplanes.
+        let fin = [1.2, 2.0, 2.8, 3.6]
+            .into_iter()
+            .find_map(|ahead| skin.first(far(eye.y + 0.9, tail.z + ahead), Vec3::X * -side));
+        lamps.extend(nose.map(|at| (Kind::Strip(side), at)));
+        lamps.extend(fin.map(|at| (Kind::Strip(side), at)));
+        lamps.extend(fin.map(|at| (Kind::Fin(side), at)));
+        let inboard = Vec3::new(side * tip.x * 0.96, tip.y + 0.04, tip.z);
+        lamps.push((Kind::Strip(side), inboard));
+    }
+    let door = skin.first(Vec3::new(0.0, 9.0, eye.z - 3.2), Vec3::NEG_Y);
+    lamps.extend(door.map(|at| (Kind::Refuel, at)));
+    let id = skin.first(Vec3::new(9.0, eye.y - 0.6, eye.z + 1.2), Vec3::NEG_X);
+    lamps.extend(id.map(|at| (Kind::Identification, at)));
+    lamps
+}
+
+/// Every triangle of a model at rest.
+struct Skin(Vec<[Vec3; 3]>);
+
+impl Skin {
+    fn of(model: &ModelAsset) -> Self {
+        let mut all = Vec::with_capacity(model.total_triangles);
+        for (i, node) in model.nodes.iter().enumerate() {
+            let to_root = model.rest_world_matrix(i);
+            for prim in &node.primitives {
+                let at = |v: u32| {
+                    let v = &prim.vertices[v as usize];
+                    to_root.transform_point3(Vec3::from(v.position))
+                };
+                all.extend(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
+            }
+        }
+        Self(all)
+    }
+
+    /// Where a ray first meets it.
+    fn first(&self, from: Vec3, dir: Vec3) -> Option<Vec3> {
+        let hits = self.0.iter().filter_map(|&[a, b, c]| {
+            let (e1, e2) = (b - a, c - a);
+            let p = dir.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-9 {
+                return None;
+            }
+            let s = (from - a) / det;
+            let u = s.dot(p);
+            let q = s.cross(e1);
+            let (v, t) = (dir.dot(q), e2.dot(q));
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
+        });
+        hits.min_by(f32::total_cmp).map(|t| from + dir * t)
+    }
+}
+
 /// `to_eye` is the unit direction from the lamp to the observer in the
 /// aircraft frame (`+X` port, `+Y` up, `+Z` nose).
 fn glow(
     kind: Kind,
     to_eye: Vec3,
-    gear_down: f32,
-    switch: LandingLight,
+    (gear_down, switch): (f32, LandingLight),
+    lamps: &JetLamps,
     time_s: f32,
 ) -> Option<Glow> {
+    let steady = !lamps.flashing || time_s.rem_euclid(FLASH_PERIOD_S) < 0.5 * FLASH_PERIOD_S;
+    let position = if steady { lamps.position } else { 0.0 };
     let fade = |from: f32, to: f32, x: f32| ((x - from) / (to - from)).clamp(0.0, 1.0);
     // Wingtip lights cover dead ahead to 110 degrees on their own side, the
     // tail light the remaining 140 degrees aft; the edges are softened.
@@ -90,31 +175,53 @@ fn glow(
     let g = match kind {
         Kind::Port => Glow {
             rgb: [1.0, 0.10, 0.06],
-            level: 0.85 * side(bearing),
+            level: 0.85 * position * side(bearing),
             radius_m: 0.16,
         },
         Kind::Starboard => Glow {
             rgb: [0.08, 1.0, 0.42],
-            level: 0.85 * side(-bearing),
+            level: 0.85 * position * side(-bearing),
             radius_m: 0.16,
         },
         Kind::Tail => Glow {
             rgb: [1.0, 0.96, 0.88],
-            level: 0.75 * fade(100.0, 115.0, bearing.abs()),
+            level: 0.75 * position * fade(100.0, 115.0, bearing.abs()),
             radius_m: 0.14,
         },
         Kind::Beacon => {
-            let t = time_s.rem_euclid(BEACON_PERIOD_S) / BEACON_FLASH_S;
+            let t = time_s.rem_euclid(BEACON_PERIOD_S);
+            let nth = (t / BEACON_GAP_S).floor();
+            let t = (t - nth * BEACON_GAP_S) / BEACON_FLASH_S;
             Glow {
                 rgb: [1.0, 0.12, 0.08],
-                level: if t < 1.0 {
-                    (t * std::f32::consts::PI).sin()
+                level: if t < 1.0 && nth < f32::from(lamps.strobe) {
+                    lamps.strobe_level * (t * std::f32::consts::PI).sin()
                 } else {
                     0.0
                 },
                 radius_m: 0.38,
             }
         }
+        Kind::Strip(side) => Glow {
+            rgb: [0.62, 1.0, 0.40],
+            level: 0.35 * lamps.formation * fade(-0.1, 0.3, side * to_eye.x),
+            radius_m: 0.13,
+        },
+        Kind::Fin(side) => Glow {
+            rgb: [1.0, 0.95, 0.85],
+            level: 0.30 * lamps.tail * fade(0.0, 0.4, side * to_eye.x),
+            radius_m: 0.9,
+        },
+        Kind::Refuel => Glow {
+            rgb: [1.0, 0.97, 0.90],
+            level: 0.45 * lamps.refuel * fade(0.0, 0.3, to_eye.y),
+            radius_m: 0.30,
+        },
+        Kind::Identification => Glow {
+            rgb: [1.0, 1.0, 0.96],
+            level: 0.8 * lamps.identification * fade(0.0, 0.3, to_eye.x),
+            radius_m: 0.18,
+        },
         Kind::Landing => {
             // A forward beam aimed slightly down, with some stray light.
             let aim = to_eye.dot(Vec3::new(0.0, -0.07, 1.0).normalize());
@@ -230,8 +337,8 @@ impl JetLightPass {
                 let Some(g) = glow(
                     kind,
                     to_eye,
-                    inst.anim.gear_nose_deploy,
-                    inst.anim.landing_light,
+                    (inst.anim.gear_nose_deploy, inst.anim.landing_light),
+                    &inst.anim.lamps,
                     time_s,
                 ) else {
                     continue;
@@ -304,7 +411,8 @@ mod tests {
     use super::*;
 
     fn lit(kind: Kind, dir: [f32; 3], gear: f32, switch: LandingLight, t: f32) -> f32 {
-        let g = glow(kind, Vec3::from(dir).normalize(), gear, switch, t);
+        let dir = Vec3::from(dir).normalize();
+        let g = glow(kind, dir, (gear, switch), &JetLamps::default(), t);
         g.map_or(0.0, |g| g.level)
     }
 
@@ -319,6 +427,74 @@ mod tests {
 
     fn level(kind: Kind, dir: [f32; 3], gear: f32, t: f32) -> f32 {
         lit(kind, dir, gear, LandingLight::Landing, t)
+    }
+
+    #[test]
+    fn every_jet_has_every_lamp_on_its_skin() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+            let path = data.join(jet).join(format!("{jet}_high_lod0.glb"));
+            let model = sortie_assets::load_glb(&path).expect("jet");
+            let lamps = JetLights::from_model(&model).lamps;
+            let count = |what: fn(&Kind) -> bool| lamps.iter().filter(|l| what(&l.0)).count();
+            assert_eq!(count(|k| matches!(k, Kind::Strip(_))), 6, "{jet}");
+            assert_eq!(count(|k| matches!(k, Kind::Fin(_))), 2, "{jet}");
+            assert_eq!(count(|k| matches!(k, Kind::Refuel)), 1, "{jet}");
+            assert_eq!(count(|k| matches!(k, Kind::Identification)), 1, "{jet}");
+        }
+    }
+
+    #[test]
+    fn each_lamp_obeys_its_own_switch() {
+        let side = Vec3::new(1.0, 0.3, 0.2).normalize();
+        let aloft = (0.0, LandingLight::Off);
+        let seen = |kind, lamps: JetLamps, t| glow(kind, side, aloft, &lamps, t).is_some();
+        let usual = JetLamps::default();
+        for (kind, on) in [
+            (
+                Kind::Strip(1.0),
+                JetLamps {
+                    formation: 1.0,
+                    ..usual
+                },
+            ),
+            (Kind::Fin(1.0), JetLamps { tail: 1.0, ..usual }),
+            (
+                Kind::Refuel,
+                JetLamps {
+                    refuel: 1.0,
+                    ..usual
+                },
+            ),
+            (
+                Kind::Identification,
+                JetLamps {
+                    identification: 1.0,
+                    ..usual
+                },
+            ),
+        ] {
+            assert!(!seen(kind, usual, 0.0) && seen(kind, on, 0.0), "{kind:?}");
+        }
+        let flashing = JetLamps {
+            flashing: true,
+            ..usual
+        };
+        assert!(seen(Kind::Port, flashing, 0.2) && !seen(Kind::Port, flashing, 0.7));
+        assert!(!seen(
+            Kind::Port,
+            JetLamps {
+                position: 0.0,
+                ..usual
+            },
+            0.0
+        ));
+        let flashes = |strobe| {
+            let lamps = JetLamps { strobe, ..usual };
+            let lit = |k: i32| seen(Kind::Beacon, lamps, k as f32 * 0.01);
+            (0..120).filter(|&k| lit(k) && !lit(k - 1)).count()
+        };
+        assert_eq!([0, 1, 2, 3, 4].map(flashes), [0, 1, 2, 3, 4]);
     }
 
     #[test]

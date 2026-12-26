@@ -11,7 +11,7 @@ use glam::{DMat3, DQuat, DVec3, Quat, Vec3};
 use sortie_core::night::NightSky;
 
 use crate::aircraft::{
-    AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance, CockpitWorking,
+    AircraftAnim, AircraftInstance, CabinLights, CockpitControls, CockpitInstance, CockpitWorking,
 };
 use crate::atmosphere::QualityTier;
 use crate::avionics::{AvionicsState, EngineReadout};
@@ -539,7 +539,7 @@ impl TestScene {
                         rotation: jet_rot,
                         head_offset_m: Vec3::ZERO,
                         switches: [].into(),
-                        panel_light: 1.0,
+                        lights: CabinLights::MARKS,
                         controls: CockpitControls {
                             stick_pitch: 0.25,
                             stick_roll: -0.20,

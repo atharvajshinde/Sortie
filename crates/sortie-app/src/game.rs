@@ -2163,6 +2163,7 @@ impl Game {
             f.session.gun_sight = self.settings.gun_sight.hud();
             f.session.hud_style = self.settings.hud_style.hud();
             f.session.require_missile_lock = self.settings.require_missile_lock;
+            f.session.handling = self.settings.cockpit_systems;
             f.session.ramp.show_line = self.settings.taxi_line;
             f.session.ramp.tier = self.tier;
             let air = self.air_effects.unwrap_or(self.settings.air_effects);

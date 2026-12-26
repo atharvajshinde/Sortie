@@ -36,10 +36,26 @@ struct Row {
     flight: u8,
     /// Position in a jet that the ground crew has left.
     parked: u8,
+    /// Who sets it when the pilot does not.
+    care: Care,
 }
 
+/// Who looks after a switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Care {
+    /// The pilot always does.
+    Pilot,
+    /// The helper does until the pilot touches it.
+    Helped,
+    /// Like `Helped`, and it goes back to its first stop when let go.
+    Spring,
+    /// The pilot, and it springs back.
+    PilotSpring,
+}
+use Care::{Helped, Pilot, PilotSpring, Spring};
+
 macro_rules! switches {
-    ($($(#[$doc:meta])* $name:ident: $id:literal, $motion:expr, $flight:expr, $parked:expr;)+) => {
+    ($($(#[$doc:meta])* $name:ident: $id:literal, $motion:expr, $flight:expr, $parked:expr, $care:expr;)+) => {
         /// A control of the cockpit that does something in the simulation.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[repr(u8)]
@@ -58,6 +74,7 @@ macro_rules! switches {
                         motion: $motion,
                         flight: $flight,
                         parked: $parked,
+                        care: $care,
                     },)+
                 }
             }
@@ -65,34 +82,112 @@ macro_rules! switches {
     };
 }
 
-// Name: id in `cockpit_controls.ron`, motion, position in flight, parked.
+// Name: id in `cockpit_controls.ron`, motion, position in flight, parked, and
+// who looks after it.
 switches! {
     /// Battery.
-    Battery: "battery", Motion::Stops(OFF_ON), 1, 0;
-    /// Generator.
-    Generator: "generator", Motion::Stops(OFF_ON), 1, 0;
-    /// Spring-loaded switch of the starter, for the left or only engine.
-    Starter: "starter", STARTER, 0, 0;
+    Battery: "battery", STOPS_OFF_ON, 1, 0, Pilot;
+    /// Generator of the left or only engine.
+    Generator: "generator", STOPS_OFF_ON, 1, 0, Pilot;
+    /// Generator of the right engine.
+    Generator2: "generator_2", STOPS_OFF_ON, 1, 0, Helped;
+    /// Ties the buses of the two generators together, or not.
+    BusTie: "bus_tie", GUARDED, 0, 0, Helped;
+    /// Takes generators back that a fault threw off the bus.
+    ElectricReset: "electric_reset", BUTTON, 0, 0, Spring;
+    /// Lets the power of the ground crew's cart in.
+    ExternalPower: "external_power", Motion::Stops(&[&["norm"], &["reset"]]), 0, 0, Helped;
+    /// Runs the emergency power unit whatever happens.
+    EmergencyPowerOn: "emergency_power_on", GUARDED, 0, 0, Helped;
+    /// Stops it.
+    EmergencyPowerOff: "emergency_power_off", GUARDED, 0, 0, Helped;
+    /// Tries it on the ground.
+    EmergencyPowerTest: "emergency_power_test", Motion::Stops(&[&["off"], &["test"]]), 0, 0, Helped;
+    /// Emergency generator: by itself, or running all the time.
+    EmergencyGenerator: "emergency_generator", Motion::Stops(&[&["auto"], &["man"]]), 0, 0, Helped;
+    /// Cuts the mission computer off, and with it the head-up display.
+    PowerMissionComputer: "power_mission_computer", POWER, 1, 0, Helped;
+    /// Cuts the stores off.
+    PowerStores: "power_stores", POWER, 1, 0, Helped;
+    /// Cuts the screens off.
+    PowerDisplays: "power_displays", POWER, 1, 0, Helped;
+    /// Cuts the up-front panel off.
+    PowerUpFront: "power_up_front", POWER, 1, 0, Helped;
+    /// The machine that turns the engines: starter, auxiliary power unit or
+    /// integrated power package.
+    Apu: "apu", Motion::Stops(&[&["off"], &["on", "run", "auto"]]), 1, 0, Helped;
+    /// Lets fuel and starter work for the left or only engine.
+    EngineMaster: "engine_master", MASTER, 1, 1, Helped;
     /// The same for the right engine.
-    Starter2: "starter_2", STARTER, 0, 0;
+    EngineMaster2: "engine_master_2", MASTER, 1, 1, Helped;
+    /// Spring-loaded switch of the starter, for the left or only engine.
+    Starter: "starter", STARTER, 0, 0, PilotSpring;
+    /// The same for the right engine.
+    Starter2: "starter_2", STARTER, 0, 0, PilotSpring;
     /// Fuel to the left or only engine; off is the throttle's cut-off.
-    Fuel: "fuel_cutoff", FUEL, 1, 0;
+    Fuel: "fuel_cutoff", FUEL, 1, 0, Pilot;
     /// Fuel to the right engine.
-    Fuel2: "fuel_cutoff_2", FUEL, 1, 0;
+    Fuel2: "fuel_cutoff_2", FUEL, 1, 0, Pilot;
     /// Parking brake.
-    ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1;
+    ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
-    Chocks: "chocks", Motion::Stops(OFF_ON), 0, 1;
-    /// Navigation, strobe and formation lights.
-    ExteriorLights: "lights_exterior", Motion::Stops(OFF_ON), 1, 0;
+    Chocks: "chocks", STOPS_OFF_ON, 0, 1, Pilot;
+    /// Position lights at the wingtips and the tail.
+    ExteriorLights: "lights_exterior", STOPS_OFF_ON, 1, 0, Pilot;
     /// Lamp on the nose gear.
-    LandingLight: "lights_landing", Motion::Stops(&[&["off"], &["taxi"], &["landing"]]), 2, 0;
+    LandingLight: "lights_landing", Motion::Stops(&[&["off"], &["taxi"], &["landing"]]), 2, 0, Pilot;
+    /// Dims all lamps outside together.
+    LightMaster: "lights_master", Motion::Knob, KNOB_FULL, KNOB_FULL, Helped;
+    /// Anti-collision light: off, or a pattern of up to four flashes.
+    LightStrobe: "lights_strobe", STROBE, 1, 0, Helped;
+    /// Position lights steady or flashing.
+    LightFlash: "lights_flash", Motion::Stops(&[&["steady"], &["flash"]]), 0, 0, Helped;
+    /// Strips of dim light for pilots in formation.
+    LightFormation: "lights_formation", Motion::Knob, 0, 0, Helped;
+    /// Floodlights on the fins.
+    LightTail: "lights_tail", STOPS_OFF_ON, 0, 0, Helped;
+    /// White light that says who this is.
+    LightIdentification: "lights_identification", STOPS_OFF_ON, 0, 0, Helped;
+    /// Light on the refuelling door.
+    LightRefuel: "lights_refuel", Motion::Knob, 0, 0, Helped;
+    /// Lamp on the nose gear: as its own switch says, always, or never.
+    LightNose: "lights_nose", Motion::Stops(&[&["middle"], &["on"], &["off"]]), 0, 0, Helped;
+    /// Brightness of the console lights, or of all panels.
+    PanelLight: "lights_panel", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of the consoles where `PanelLight` is the front panel.
+    LightConsole: "lights_console", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
     /// Brightness of the instrument lights.
-    PanelLight: "lights_panel", Motion::Knob, KNOB_FULL, KNOB_FULL;
+    LightInstruments: "lights_instruments", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of the data display.
+    LightData: "lights_data", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of all screens.
+    LightDisplays: "lights_displays", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of the up-front keys.
+    LightKeys: "lights_keys", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of the warning lamps by night.
+    LightWarning: "lights_warning", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Brightness of the angle-of-attack lamps.
+    LightIndexer: "lights_indexer", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Floodlight over the consoles or the whole cockpit.
+    LightFlood: "lights_flood", Motion::Knob, 0, 0, Pilot;
+    /// Floodlight over the instruments.
+    LightFloodInstruments: "lights_flood_instruments", Motion::Knob, 0, 0, Pilot;
+    /// Lamp over the pilot's papers.
+    LightChart: "lights_chart", Motion::Knob, 0, 0, Pilot;
+    /// Lights every warning lamp while it is held.
+    LampTest: "lamp_test", BUTTON, 0, 0, PilotSpring;
     /// Brightness of the head-up display.
-    HudBrightness: "hud_brightness", Motion::Knob, KNOB_FULL, KNOB_FULL;
+    HudBrightness: "hud_brightness", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
 }
 
+const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
+/// Under a cover, up when all is well.
+const GUARDED: Motion = Motion::Stops(&[&["up"], &["down"]]);
+/// Up feeds a device, down cuts it off.
+const POWER: Motion = Motion::Stops(&[&["down"], &["up"]]);
+const MASTER: Motion = Motion::Stops(&[&["off", "down"], &["on", "up"]]);
+const BUTTON: Motion = Motion::Stops(&[&["out"], &["in"]]);
+const STROBE: Motion = Motion::Stops(&[&["off"], &["on", "1"], &["2"], &["3"], &["4"]]);
 /// The starter's switch has a third position that no jet labels: a second
 /// click stops the starter.
 const STARTER: Motion = Motion::Stops(&[&["off"], &["start"], &["stop"]]);
@@ -148,6 +243,60 @@ impl Switch {
         };
         let is_named = |names: &&[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
         (stops.iter().position(is_named)).and_then(|i| u8::try_from(i).ok())
+    }
+
+    /// Whether the helper may set it.
+    pub const fn is_helped(self) -> bool {
+        matches!(self.row().care, Helped | Spring)
+    }
+
+    /// Whether it changes nothing but lights and brakes, so that a pilot can
+    /// work it while a server runs the systems.
+    pub const fn is_own_affair(self) -> bool {
+        self.is_knob()
+            || matches!(
+                self,
+                Self::ParkingBrake
+                    | Self::ExteriorLights
+                    | Self::LandingLight
+                    | Self::LightStrobe
+                    | Self::LightFlash
+                    | Self::LightTail
+                    | Self::LightIdentification
+                    | Self::LightNose
+                    | Self::LampTest
+            )
+    }
+
+    /// Whether no engine can be started while it stands wrong.
+    pub const fn stops_a_start(self) -> bool {
+        matches!(
+            self,
+            Self::Apu | Self::EngineMaster | Self::EngineMaster2 | Self::ExternalPower
+        )
+    }
+
+    /// Whether it goes back to its first stop when let go.
+    pub const fn springs(self) -> bool {
+        matches!(self.row().care, Spring | PilotSpring)
+    }
+
+    /// The generator's switch for this engine, as in [`Panel::fuel`].
+    pub const fn generator(side: usize) -> Self {
+        if side == 0 {
+            Self::Generator
+        } else {
+            Self::Generator2
+        }
+    }
+
+    /// The master switch of this engine.
+    pub const fn engine_master(side: usize) -> Self {
+        if side == 0 {
+            Self::EngineMaster
+        } else {
+            Self::EngineMaster2
+        }
     }
 
     /// The starter's switch for this engine, as in [`Panel::fuel`].
@@ -257,9 +406,10 @@ impl Panel {
     }
 
     /// Lets go of everything that springs back.
-    pub const fn release(&mut self) {
-        self.set_starter(0, StarterOrder::None);
-        self.set_starter(1, StarterOrder::None);
+    pub fn release(&mut self) {
+        for &s in Switch::ALL.iter().filter(|s| s.springs()) {
+            self.at[s.index()] = 0;
+        }
     }
 
     /// Lamp on the nose gear.
@@ -279,6 +429,15 @@ impl Panel {
             LandingLight::Landing => 2,
         };
         self.set(Switch::LandingLight, at);
+    }
+
+    /// Puts the switches that a jet has not got where they belong in flight,
+    /// so that nothing waits for them. The pilot's oldest ones stay: every jet
+    /// has them, or a part of another that does their work.
+    pub fn forget(&mut self, has: impl Fn(Switch) -> bool) {
+        for &s in Switch::ALL.iter().filter(|&&s| s.is_helped() && !has(s)) {
+            self.at[s.index()] = s.flight();
+        }
     }
 
     /// Whether brake or chocks hold the main wheels at this ground speed.

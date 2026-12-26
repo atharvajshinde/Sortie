@@ -156,7 +156,7 @@ impl Seat {
     fn settle(&mut self) {
         for _ in 0..30 {
             self.cockpit
-                .step(&self.places, PanelPower::Full, 1.0 / 60.0);
+                .step(&self.places, PanelPower::FULL, 1.0 / 60.0);
         }
     }
 
@@ -219,7 +219,10 @@ fn every_switch_sets_its_system_and_turns() {
     ready.set_landing_light(LandingLight::Off);
     ready.turn(Switch::Chocks, true);
     ready.turn(Switch::Fuel2, false);
-    assert_eq!(seat.places.panel, ready);
+    // The panel has none of the helper's switches.
+    let mut worked = seat.places.panel;
+    worked.forget(|_| false);
+    assert_eq!(worked, ready);
     assert!(!seat.places.gear_down && !seat.places.canopy_open && seat.places.master_arm);
 }
 
@@ -321,7 +324,7 @@ fn holding_the_caution_reset_tests_the_lamps() {
     seat.cockpit.push(Push::Next, &mut seat.places);
     for _ in 0..60 {
         seat.cockpit
-            .step(&seat.places, PanelPower::Full, 1.0 / 60.0);
+            .step(&seat.places, PanelPower::FULL, 1.0 / 60.0);
     }
     assert!(seat.cockpit.lamp_test());
     seat.cockpit.let_go();
@@ -353,7 +356,7 @@ fn nothing_pretends_to_work() {
 fn the_screens_test_themselves_when_power_comes() {
     let mut seat = Seat::new();
     assert_eq!(seat.cockpit.booting(), None, "a flight begins with them on");
-    seat.cockpit.step(&seat.places, PanelPower::Battery, 0.1);
+    seat.cockpit.step(&seat.places, PanelPower::BATTERY, 0.1);
     assert_eq!(seat.cockpit.booting(), Some(0.0));
     seat.settle();
     assert!(seat.cockpit.booting().is_some_and(|b| b > 0.05 && b < 0.2));
@@ -370,7 +373,7 @@ fn a_rocker_springs_back_from_both_sides() {
         seat.push("ufc_weather", push);
         for _ in 0..6 {
             seat.cockpit
-                .step(&seat.places, PanelPower::Full, 1.0 / 60.0);
+                .step(&seat.places, PanelPower::FULL, 1.0 / 60.0);
         }
         assert!(seat.drawn("ufc_weather") * side > 0.05, "{push:?}");
         seat.settle();
@@ -488,4 +491,55 @@ fn every_jets_list_is_understood() {
             assert_ne!(role.stop(c, rests(c), &p), was, "{jet}: {}", c.id);
         }
     }
+}
+
+#[test]
+fn every_switch_of_every_jet_has_a_stop_for_flight_and_for_the_stand() {
+    for jet in crate::jets::JETS {
+        let cockpit = real_cockpit(jet, &Places::parked());
+        for (c, role) in cockpit.fittings.controls.iter().zip(&cockpit.roles) {
+            let Role::Panel(s) = *role else {
+                continue;
+            };
+            assert_eq!(c.spring_back, s.springs(), "{jet}: {}", c.id);
+            if s.is_knob() {
+                continue;
+            }
+            for panel in [Panel::parked(), Panel::default()] {
+                let at = panel.at(s);
+                let stops = |name: &str| s.at_stop(name) == Some(at);
+                assert!(
+                    c.stops.iter().any(|n| stops(&n.0)),
+                    "{jet}: {} at {at}",
+                    c.id
+                );
+            }
+            let known = c.stops.iter().all(|n| s.at_stop(&n.0).is_some());
+            assert!(known, "{jet}: {}", c.id);
+        }
+    }
+}
+
+#[test]
+fn the_test_button_lights_the_lamps_while_it_is_held() {
+    let places = Places::parked();
+    let mut cockpit = real_cockpit("f16c", &places);
+    let i = cockpit.fittings.find("lamp_test").expect("there");
+    assert!(!cockpit.lamp_test());
+    cockpit.held = Some((i, 0.0));
+    assert!(cockpit.lamp_test());
+    let mut panel = places.panel;
+    cockpit.hold(&mut panel);
+    assert!(panel.on(Switch::LampTest));
+}
+
+#[test]
+fn only_a_jet_with_a_knob_for_them_lights_its_keys_apart() {
+    let pad = |jet| {
+        let cockpit = real_cockpit(jet, &Places::parked());
+        cockpit.lights(&Panel::default()).key_pad
+    };
+    assert_eq!(pad("f16c"), [0.0; 4]);
+    let [x, y, w, h] = pad("f22a");
+    assert!(x.abs() < 0.1 && y < 0.0 && w > 0.03 && w < 0.2 && h > 0.02 && h < 0.2);
 }

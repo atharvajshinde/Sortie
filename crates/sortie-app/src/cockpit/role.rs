@@ -27,6 +27,18 @@ pub struct Places {
     pub armed: bool,
     /// The server runs the jet's systems, always switched on.
     pub online: bool,
+    /// Switches of the systems that stand wrong and that the pilot must see
+    /// to, with the place where each belongs.
+    pub astray: Astray,
+}
+
+/// The first switch that stands wrong, of two sorts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Astray {
+    /// No engine starts without it.
+    pub start: Option<(Switch, u8)>,
+    /// It belongs to a jet that is ready.
+    pub other: Option<(Switch, u8)>,
 }
 
 impl Places {
@@ -45,6 +57,7 @@ impl Places {
             flare: false,
             armed: true,
             online: false,
+            astray: Astray::default(),
         }
     }
 
@@ -125,11 +138,7 @@ impl Role {
     /// Part of the jet's systems, which only a flight without a server can
     /// switch off.
     pub fn is_system(self) -> bool {
-        use Switch as S;
-        matches!(
-            self,
-            Self::Panel(S::Battery | S::Generator | S::Starter | S::Starter2 | S::Fuel | S::Fuel2)
-        )
+        matches!(self, Self::Panel(s) if !s.is_own_affair())
     }
 
     /// The engine whose starter it works.

@@ -1,6 +1,7 @@
 //! 6-DOF modern tactical jet rigid body, state, inputs and 120 Hz integrator.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,8 @@ use crate::ejection::Ejection;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
-use crate::systems::{Panel, Power, SystemsState};
+use crate::systems::spec::SystemsSpec;
+use crate::systems::{Panel, Place, Power, SystemsState};
 use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
@@ -102,20 +104,28 @@ pub struct AircraftSpec {
     pub limits: LimitsSpec,
     /// Automated flight-test validation targets.
     pub targets: PerformanceTargets,
+    /// Electrics, hydraulics and the rest, from `systems.ron` beside it.
+    #[serde(skip)]
+    pub systems: Arc<SystemsSpec>,
 }
 
 impl AircraftSpec {
-    /// Loads and validates an aircraft specification from a RON file.
+    /// Loads and validates an aircraft specification from a RON file, and the
+    /// `systems.ron` beside it.
     pub fn load(path: &Path) -> Result<Self, SimError> {
         let text = std::fs::read_to_string(path).map_err(|source| SimError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        Self::parse(&text, path)
+        let systems = SystemsSpec::load(&path.with_file_name("systems.ron"))?;
+        Ok(Self {
+            systems: Arc::new(systems),
+            ..Self::parse(&text, path)?
+        })
     }
 
     /// Parses and validates an aircraft specification from RON text.
-    pub fn parse(text: &str, path: &Path) -> Result<Self, SimError> {
+    fn parse(text: &str, path: &Path) -> Result<Self, SimError> {
         let spec: Self = ron::from_str(text).map_err(|e| SimError::Parse {
             path: path.to_path_buf(),
             message: e.to_string(),
@@ -546,14 +556,17 @@ pub fn step_aircraft<F>(
     // 0. Power, starter and hydraulics.
     let ground_speed_mps = state.vel_ned_mps.truncate().length();
     state.systems.step(
-        &spec.engine.start,
+        (&spec.systems, &spec.engine.start),
         &inputs.panel,
         state
             .twin
             .as_ref()
             .map_or(std::slice::from_ref(&state.engine), |t| t.as_slice()),
-        alt_m,
-        !state.gear.weight_on_wheels && tas > FLYING_MPS,
+        &Place {
+            altitude_m: alt_m,
+            airborne: !state.gear.weight_on_wheels && tas > FLYING_MPS,
+            standing: state.gear.weight_on_wheels && ground_speed_mps < FLYING_MPS,
+        },
         dt_s,
     );
     let control_power = state.systems.control_power() * state.health.control_speed();
@@ -702,7 +715,7 @@ pub fn step_aircraft<F>(
     }
 
     // 7. Canopy & tailhook kinematic animation states.
-    let canopy_works = state.systems.power != Power::None;
+    let canopy_works = state.systems.power() != Power::None;
     let canopy_target = if !canopy_works && state.gear.weight_on_wheels {
         state.canopy_open
     } else if inputs.canopy_open && state.gear.weight_on_wheels && tas < 20.0 {
