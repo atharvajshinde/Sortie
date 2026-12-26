@@ -5,7 +5,17 @@ set -euo pipefail
 app=io.github.atharvajshinde.sortie
 own=/sdcard/Android/data/$app/files
 mkdir -p shots
-trap 'adb logcat -d > shots/logcat.txt; adb pull "$own" shots/own > /dev/null || true' EXIT
+
+# What a person needs who can read the job's log but not fetch its files.
+finish() {
+    adb logcat -d > shots/logcat.txt
+    echo "--- the phone's log"
+    grep -E ' (Sortie|SDL|SDL/APP|AndroidRuntime|DEBUG|libc|linker|ActivityTaskManager) *:' shots/logcat.txt | tail -n 80 | cut -c1-240
+    for f in shots/*.png; do
+        convert "$f" -resize 960x -quality 60 "${f%.png}.jpg" && echo "PICTURE $f $(base64 -w0 "${f%.png}.jpg")"
+    done
+}
+trap finish EXIT
 
 # start <name> <text the log must have> <seconds after it> [options of the game]
 start() {
@@ -22,7 +32,8 @@ start() {
     sleep "$rest"
     adb exec-out screencap -p > "shots/$name.png"
     adb shell cat "$own/log.txt" > "shots/$name.log" || true
-    tail -n 5 "shots/$name.log"
+    echo "--- the game's log: $name"
+    tail -n 30 "shots/$name.log" | cut -c1-240
     grep -q "$text" "shots/$name.log"
     adb shell pidof "$app" > /dev/null
 }
