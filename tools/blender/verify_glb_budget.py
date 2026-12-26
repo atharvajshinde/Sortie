@@ -229,7 +229,6 @@ REQUIRED_COCKPIT_NODES = [
     "hud_combiner",
     "mfd_L",
     "mfd_R",
-    "rwr",
     "ded",
     "eye_point_cockpit",
 ]
@@ -248,6 +247,8 @@ def validate_cockpit_glb(path: Path, tier: str) -> Tuple[List[str], List[str], d
     for req in REQUIRED_COCKPIT_NODES:
         if req not in node_names:
             errors.append(f"Missing required cockpit node `{req}`")
+    if not {"rwr", "mfd_T"} & set(node_names):
+        errors.append("Missing threat display `rwr` or `mfd_T`")
 
     total_tris = 0
     total_verts = 0

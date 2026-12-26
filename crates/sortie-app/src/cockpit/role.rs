@@ -1,8 +1,11 @@
 //! What each control of a cockpit does.
 
+use sortie_assets::displays::DisplayPage;
 use sortie_assets::{Control, ControlKind};
 use sortie_render::hud::HudMode;
 use sortie_sim::systems::{KNOB_FULL, Panel, StarterOrder, Switch};
+
+use super::screens::Rocker;
 
 /// Everything the pilot can set with a control, as the flight has it now.
 /// A click changes a copy; the flight then takes it over.
@@ -87,12 +90,78 @@ pub enum Role {
     CautionReset,
     Weapon,
     Flare,
-    /// Button beside the left (0) or right (1) screen.
-    Screen(usize),
+    /// Button beside a screen: left (0), right (1), threat (2) or lower (3),
+    /// with its number from 1.
+    Screen(usize, usize),
+    /// Rocker at the corner of a screen.
+    Tune(usize, Rocker),
+    /// Key that shows a page on a screen.
+    Page(usize, DisplayPage),
+    /// Something about how the HUD or a small display looks.
+    Look(Look),
     /// Hinged cover over another switch.
     Cover,
     /// Moves, but the game has nothing behind it.
     Inert,
+}
+
+/// Controls that change only what the pilot sees of the HUD and the small
+/// displays. The cockpit itself keeps where they stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Speed, height and heading: shown or not.
+    Scales,
+    /// Pitch ladder and flight path marker, the marker alone, or neither.
+    Attitude,
+    /// The lines of the display below the HUD on it too.
+    Data,
+    /// A ring that is lowered by hand.
+    ReticleMode,
+    /// How far it is lowered.
+    Reticle,
+    /// Speed through the air or over the ground.
+    Airspeed,
+    /// Height above the sea, the ground, or what fits.
+    Altitude,
+    /// By day or by night.
+    Day,
+    /// Test picture.
+    Test,
+    /// The helmet of the F-35A, which has no HUD.
+    Helmet,
+    /// Brightness of the threat display.
+    Threats,
+    /// Brightness of the fuel flow counter.
+    FuelFlow,
+}
+
+impl Look {
+    const IDS: [(&'static str, Self); 12] = [
+        ("hud_velocity", Self::Scales),
+        ("hud_attitude", Self::Attitude),
+        ("hud_data", Self::Data),
+        ("hud_reticle_mode", Self::ReticleMode),
+        ("hud_reticle", Self::Reticle),
+        ("hud_airspeed", Self::Airspeed),
+        ("hud_altitude", Self::Altitude),
+        ("hud_day", Self::Day),
+        ("hud_test", Self::Test),
+        ("helmet_power", Self::Helmet),
+        ("rwr_brightness", Self::Threats),
+        ("fuel_flow_brightness", Self::FuelFlow),
+    ];
+
+    /// Where a crew leaves it: the name of the stop, or how far a knob is
+    /// turned up. The HUD then shows what it always has.
+    pub fn usual(self, control: &Control, rests: usize) -> usize {
+        let name = match self {
+            Self::Attitude => "up",
+            Self::Data => "down",
+            Self::Threats | Self::FuelFlow => return rests - 1,
+            _ => return 0,
+        };
+        named(control, &[name]).unwrap_or(0)
+    }
 }
 
 /// Names of the stops at which something is on.
@@ -126,13 +195,46 @@ impl Role {
             "caution_reset" => Self::CautionReset,
             "weapon_mode" => Self::Weapon,
             "flare" => Self::Flare,
-            id if id.starts_with("osb_L_") => Self::Screen(0),
-            id if id.starts_with("osb_R_") => Self::Screen(1),
-            id => {
+            id => Self::of_screen(id).unwrap_or_else(|| {
                 tracing::warn!("cockpit control `{id}` is unknown");
                 Self::Inert
-            }
+            }),
         }
+    }
+
+    fn of_screen(id: &str) -> Option<Self> {
+        if let Some((_, look)) = Look::IDS.iter().find(|(of, _)| *of == id) {
+            return Some(Self::Look(*look));
+        }
+        let of = |name: &str| match name {
+            "L" => Some(0),
+            "R" => Some(1),
+            "threat" => Some(2),
+            "lower" => Some(3),
+            _ => None,
+        };
+        if let Some((screen, number)) = id.strip_prefix("osb_").and_then(|r| r.rsplit_once('_')) {
+            return Some(Self::Screen(of(screen)?, number.parse().ok()?));
+        }
+        if let Some((screen, what)) = id.strip_prefix("screen_").and_then(|r| r.split_once('_')) {
+            let rocker = match what {
+                "brightness" => Rocker::Brightness,
+                "contrast" => Rocker::Contrast,
+                "symbols" => Rocker::Symbols,
+                "gain" => Rocker::Gain,
+                _ => return None,
+            };
+            return Some(Self::Tune(of(screen)?, rocker));
+        }
+        // The keys beside each half of the F-35A's screen work that half.
+        Some(match id {
+            "page_radar" => Self::Page(0, DisplayPage::Radar),
+            "page_map" => Self::Page(0, DisplayPage::Situation),
+            "page_stores" => Self::Page(0, DisplayPage::Stores),
+            "page_ground" => Self::Page(1, DisplayPage::Map),
+            "page_threats" => Self::Page(1, DisplayPage::Threats),
+            _ => return None,
+        })
     }
 
     /// Part of the jet's systems, which only a flight without a server can

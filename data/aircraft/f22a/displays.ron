@@ -1,0 +1,15 @@
+// What the buttons round the screens do. They are numbered clockwise from the
+// left end of the top row: 1 to 5 along the top, 6 to 10 down the right side,
+// 11 to 15 along the bottom from right to left, 16 to 20 up the left side.
+// Nothing about the screens of this jet is published in detail: all estimated.
+(
+    names: [(Radar, "RDR"), (Stores, "SMS"), (Engine, "ENG"), (Systems, "SYS"), (Fuel, "FUEL"), (Controls, "FCS"),
+        (Situation, "NAV"), (Map, "TSD"), (Faults, "ICAW"), (Checklist, "CHKL"), (Threats, "DEF"), (SelfTest, "BIT")],
+    menu: "MENU",
+    frame: [(15, Open(Radar)), (14, Open(Stores)), (13, Menu(0)), (12, Open(Situation)), (11, Swap)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (5, Declutter)],
+    menus: [[
+        (20, Open(Map)), (19, Open(Threats)), (18, Open(Engine)), (17, Open(Fuel)),
+        (6, Open(Systems)), (7, Open(Controls)), (8, Open(Faults)), (9, Open(Checklist)), (10, Open(SelfTest)),
+    ]],
+)

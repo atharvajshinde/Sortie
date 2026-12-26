@@ -99,7 +99,7 @@ fn panel() -> Arc<Fittings> {
             )
         },
     ];
-    controls.extend((1..=5).map(|k| button(&format!("osb_R_{k}"))));
+    controls.extend((11..=20).map(|k| button(&format!("osb_R_{k}"))));
     let sites = (0..controls.len())
         .map(|i| {
             let (x, y) = ((i % 6) as f32 * 0.04 - 0.1, (i / 6) as f32 * 0.04);
@@ -109,15 +109,12 @@ fn panel() -> Arc<Fittings> {
             })
         })
         .collect::<Vec<_>>();
-    let mut fittings = Fittings { controls, sites };
-    for k in 1..=5 {
-        // Numbered from the right, as some jets do.
-        let i = fittings.find(&format!("osb_R_{k}")).expect("there");
-        fittings.sites[i] = Some(ControlSite {
-            centre_m: Vec3::new(0.03 * k as f32 - 0.1, 0.1, 0.6),
-            radius_m: 0.012,
-        });
-    }
+    let displays = Displays::load(&aircraft_dir("f22a")).expect("displays.ron");
+    let fittings = Fittings {
+        controls,
+        sites,
+        displays,
+    };
     Arc::new(fittings)
 }
 
@@ -280,23 +277,27 @@ fn the_wheel_stops_at_the_ends_and_a_click_goes_round() {
 }
 
 #[test]
-fn the_row_under_a_screen_picks_its_page() {
+fn the_buttons_of_a_screen_pick_its_page() {
     let mut seat = Seat::new();
-    let right = |s: &Seat| s.cockpit.pages(s.places.weapon, true)[1];
-    assert_eq!(right(&seat), DisplayPage::Engine);
-    // The leftmost button has the highest number on this panel.
-    seat.click("osb_R_5");
-    assert_eq!(right(&seat), DisplayPage::Systems);
-    seat.click("osb_R_1");
+    let page = |s: &Seat, side: usize| s.cockpit.views(s.places.weapon, true)[side].page;
+    assert_eq!(page(&seat, 1), DisplayPage::Engine);
+    seat.click("osb_R_15");
+    assert_eq!(page(&seat, 1), DisplayPage::Radar);
+    assert_eq!(seat.label("osb_R_16"), "Not used on this page");
+    seat.click("osb_R_13");
+    assert!(seat.cockpit.views(HudMode::Nav, true)[1].menu);
+    seat.click("osb_R_17");
+    assert_eq!(page(&seat, 1), DisplayPage::Fuel);
+    seat.click("osb_R_11");
     assert_eq!(
-        seat.cockpit.pages(HudMode::Nav, true),
-        [DisplayPage::Systems, DisplayPage::Radar]
+        [page(&seat, 0), page(&seat, 1)],
+        [DisplayPage::Fuel, DisplayPage::Radar]
     );
     // A new weapon brings its own page up.
     seat.click("weapon_mode");
     assert_eq!(seat.places.weapon, HudMode::Gun);
     seat.settle();
-    assert_eq!(right(&seat), DisplayPage::Stores);
+    assert_eq!(page(&seat, 1), DisplayPage::Stores);
     seat.push("weapon_mode", Push::Back);
     assert_eq!(seat.places.weapon, HudMode::Nav);
 }
@@ -397,7 +398,11 @@ fn real(jet: &str, tier: &str) -> (Arc<Fittings>, Vec<String>) {
     let model = model.expect("cockpit");
     let nodes = model.nodes.iter().map(|n| n.name.clone());
     let nodes = nodes.filter(|n| n.starts_with("ctl_")).collect();
-    let fittings = Fittings::new(list.iter().cloned().collect(), &model);
+    let fittings = Fittings::new(
+        list.iter().cloned().collect(),
+        &model,
+        Displays::load(&dir).expect("displays.ron"),
+    );
     (Arc::new(fittings), nodes)
 }
 
@@ -456,11 +461,6 @@ fn every_switch_of_every_jet_is_in_the_model_and_can_be_pointed_at() {
             cockpit.let_go();
         }
         assert!(hidden.is_empty(), "{jet} {tier}: {hidden:?}");
-        for side in 0..2 {
-            let row = (cockpit.roles.iter().zip(&cockpit.page_buttons))
-                .filter(|(r, p)| **r == Role::Screen(side) && p.is_some());
-            assert_eq!(row.count(), 5, "{jet} {tier}: pages of screen {side}");
-        }
     }
 }
 
@@ -563,4 +563,112 @@ fn every_control_can_be_turned_all_the_way_round() {
             }
         }
     }
+}
+
+/// Every button of every screen changes what the screen shows or has no label.
+#[test]
+fn every_button_of_every_screen_does_what_its_label_says() {
+    for jet in crate::jets::JETS {
+        let mut places = Places::parked();
+        places.carries = [true; 2];
+        places.armed = jet != "xf15";
+        let fresh = real_cockpit(jet, &places);
+        let buttons: Vec<_> = (fresh.roles.iter().enumerate())
+            .filter_map(|(i, r)| match r {
+                Role::Screen(side, number) => Some((i, *side, *number)),
+                _ => None,
+            })
+            .collect();
+        assert!(buttons.len() >= 10, "{jet}");
+        let mut opened = Vec::new();
+        // Each page, and each menu, on every screen.
+        let mut states = vec![fresh.clone()];
+        let mut done = 0;
+        while done < states.len() {
+            let state = states[done].clone();
+            done += 1;
+            for &(i, side, number) in &buttons {
+                let mut cockpit = state.clone();
+                let mut after = places;
+                let before = cockpit.views(places.weapon, places.armed);
+                cockpit.work(i, Push::Next, &mut after);
+                let now = cockpit.views(after.weapon, after.armed);
+                let label = before[side].labels[number - 1].as_str();
+                let changed = now != before || after.weapon != places.weapon;
+                // The page that is there already stays.
+                let same = before[side].boxed == Some(number as u8 - 1);
+                if label.is_empty() {
+                    assert!(!changed, "{jet}: {side} {number} does something");
+                } else {
+                    // At the end of a list or of the ranges, and with the
+                    // same page on both screens, there is nothing to do.
+                    let ends = ["+", "-", "<", ">"].contains(&label)
+                        || label == "SWAP" && before[0].page == before[1].page;
+                    assert!(changed || same || ends, "{jet}: {side} {number} {label}");
+                }
+                if now[side].page != before[side].page {
+                    opened.push((side, now[side].page));
+                }
+                let new = |s: &Cockpit| {
+                    let v = s.views(places.weapon, places.armed);
+                    (v[side].page, v[side].labels, v[side].parts.map(|p| p.1))
+                };
+                let known = states.iter().any(|s| new(s) == new(&cockpit));
+                if !known && states.len() < 600 {
+                    states.push(cockpit);
+                }
+            }
+        }
+        for &(_, side, _) in &buttons {
+            let pages = &fresh.fittings.displays.names;
+            for (page, name) in pages {
+                let start = fresh.views(places.weapon, places.armed)[side].page == *page;
+                let there = start || opened.contains(&(side, *page));
+                assert!(there, "{jet}: no way to {name} on screen {side}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rockers_and_hud_switches_change_what_is_seen() {
+    let places = Places::parked();
+    let work = |c: &mut Cockpit, id: &str, push: Push| {
+        let i = c.fittings.find(id).unwrap_or_else(|| panic!("{id}"));
+        c.work(i, push, &mut places.clone());
+    };
+    let mut c = real_cockpit("fa18c", &places);
+    for (id, side) in [("screen_L", 0), ("screen_R", 1), ("screen_lower", 3)] {
+        for (what, usual) in [
+            ("brightness", 1.0),
+            ("contrast", 0.5),
+            ("symbols", 1.0),
+            ("gain", 0.5),
+        ] {
+            let id = format!("{id}_{what}");
+            let tune = |c: &Cockpit| {
+                let t = c.views(HudMode::Nav, true)[side].tune;
+                match what {
+                    "brightness" => t.brightness,
+                    "contrast" => t.contrast,
+                    "symbols" => t.symbols,
+                    _ => t.gain,
+                }
+            };
+            assert_eq!(tune(&c), usual, "{id}");
+            work(&mut c, &id, Push::Down);
+            assert!(tune(&c) < usual, "{id}");
+            work(&mut c, &id, Push::Up);
+            assert!((tune(&c) - usual).abs() < 1e-6, "{id}");
+        }
+    }
+    let mut c = real_cockpit("f16c", &places);
+    assert_eq!(c.look(Look::Attitude), Some(("up", 0.5)));
+    work(&mut c, "hud_attitude", Push::Next);
+    assert_eq!(c.look(Look::Attitude).map(|l| l.0), Some("down"));
+    assert_eq!(c.look(Look::Data).map(|l| l.0), Some("down"));
+    assert_eq!(c.brightness(&places.panel).threats, 1.0);
+    work(&mut c, "rwr_brightness", Push::Down);
+    assert!(c.brightness(&places.panel).threats < 1.0);
+    assert!(real_cockpit("f15c", &places).look(Look::Data).is_none());
 }

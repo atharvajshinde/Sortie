@@ -67,6 +67,15 @@ pub enum AssetError {
         /// What is wrong.
         detail: String,
     },
+    /// `displays.ron` cannot be used.
+    #[error("{path}: {detail}")]
+    Displays {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        detail: String,
+    },
+
     /// The list of liveries of a jet is wrong.
     #[error("bad liveries in `{path}`: {detail}")]
     Liveries {

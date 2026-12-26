@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 7 are built (D-948 to D-1004); stage 8 is next. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 8 are built (D-948 to D-1012); stage 9 is next. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -318,7 +318,8 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 | 5 | Done | see `git log` | `systems/air.rs` and `systems/engine_care.rs`. 465 controls are still without a function. Left for later: gauges for oil temperature, vibration and oil pressure need the engine pages (stage 8); a sound for the suit test (stage 13); online the oxygen and fire switches do nothing until stage 12 |
 | 6 | Done | see `git log` | `systems/flight_control.rs`. 415 controls are still without a function. The autopilot has the key `9`, since only the F-16C and the F/A-18C have a switch for it. Left for later: a chosen heading for HDG SEL and a set height for the radar altimeter (stage 7), voice for ALTITUDE (stage 13) |
 | 7 | Done | see `git log` | `systems/{navigation,radios,up_front}.rs`, beacons in `terrain.ron`. In a test every jet flies five steerpoints with the autopilot and lands on TACAN and the landing system alone. 217 controls are still without a function. Left for later: the F-35A has no keys of its own, so its pages come with the free division of its touch screen, and the course needle with the page of the horizontal situation (both stage 8; until then the HUD marks the chosen heading); WX of the F-16C and the volume of TF (stages 8 and 9); HOT MIC, IFF ANT SEL (stage 9); whether friends in an online game see a jet that does not answer (stage 12) |
-| 8 to 13 | Not started | | |
+| 8 | Done | see `git log` | `displays.ron` of each jet says what the 5 or 20 buttons of a screen do; `cockpit_displays/` is split into files. Eight new pages: horizontal situation with course needle, map, fuel, flight controls, faults, checklist, threats, self-test. F/A-18C and F-22A have live lower screens and the F-22A a live threat screen. A test pushes every button on every page and menu of every jet. 88 controls are still without a function. Left for later: the page of the sensor and the raster picture on the HUD, WX of the F-16C, the cameras of the F-35A (stage 9); the F-35A cannot type a frequency or a channel, since its cockpit has no digits |
+| 9 to 13 | Not started | | |
 
 Before the release, each item for all six jets:
 

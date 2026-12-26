@@ -60,7 +60,7 @@ def raptor_panel(c: Cockpit) -> None:
     f16.mfd(c, p, 0, v(-176), "mfd_R", 1.28)
     f16.mfd(c, p, -198, v(-190), "mfd_L", 1.10)
     f16.mfd(c, p, 198, v(-190), None, 1.10, "Threat")
-    c.quad("rwr", p.at(198, v(-190), 7.8), 121, 121)
+    c.quad("mfd_T", p.at(198, v(-190), 7.8), 121, 121)
 
     # Two small displays above them.
     s = p.sub(-172, v(-62), 134, 72, mat="black")
@@ -93,13 +93,11 @@ def raptor_panel(c: Cockpit) -> None:
     s.knob(-10, -26, 7, 11, "JMR@jammer_mode")
     s.button(20, -6, 13, 13, "REL@flare", "yellow", 6, size=3.4, what="Flare release")
 
-    # The fourth display holds the compass, so its card turns behind the glass.
+    # The fourth display begins with the compass.
     q = Panel(c, fr(-396, 20), 198, 194)
     q.put(extrude(round_rect(198, 194, 8, c.seg(3, 1)), 190, "grey", 2.0), 0, 0, -190, density=0.6)
     f16.mfd(c, q, 0, 0, None, 1.10)
-    s = Sub(q, 0, 0, 178, 178, 0.8)
-    s.put(box(122, 122, 0.6, "face"), 0, 0, density=0.4)
-    f16.compass_card(c, s, 0, 0)
+    c.quad("mfd_C", q.at(0, 0, 7.8), 121, 121)
 
 
 # --------------------------------------------------------------------------

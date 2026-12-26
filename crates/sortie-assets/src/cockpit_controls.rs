@@ -283,7 +283,7 @@ mod tests {
             }
         }
         // Each stage of docs/cockpit-simulation-plan.md brings this down, to 0.
-        assert_eq!(without_function, 217);
+        assert_eq!(without_function, 88);
     }
 
     fn check_model(all: &CockpitControls, model: &ModelAsset, file: &str) {

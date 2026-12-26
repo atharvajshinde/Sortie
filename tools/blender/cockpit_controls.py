@@ -73,6 +73,10 @@ SIMULATED = {
     "trim_takeoff", "trim_disconnect", "stores_category", "limiter_override", "flaps",
     "flaps_leading_edge", "cas_pitch", "cas_roll", "cas_yaw", "ratio_pitch", "ratio_roll",
     "fcs_reset", "fcs_test", "fcs_power_test", "stick_force", "thrust_vectoring",
+    # Screens and HUD.
+    "hud_velocity", "hud_attitude", "hud_data", "hud_reticle", "hud_reticle_mode", "hud_airspeed",
+    "hud_altitude", "hud_day", "hud_test", "helmet_power", "rwr_brightness", "fuel_flow_brightness",
+    "page_radar", "page_map", "page_stores", "page_ground", "page_threats",
     # Navigation, up-front keys and radios.
     "ins_mode", "power_gps", "nav_update", "nav_source", "nav_beacon", "ils_power", "heading_set",
     "course_set", "nav_steerpoint", "attitude_trim", "radio_1_channel", "radio_2_channel",
@@ -89,7 +93,7 @@ SIMULATED = {
     "ufc_right_3", "ufc_option_1", "ufc_option_2", "ufc_option_3", "ufc_option_4", "ufc_option_5",
     "fault_ack", "ufc_emergency", "ufc_data_control",
 }
-SIMULATED_SCREENS = ("osb_L_", "osb_R_")
+SIMULATED_SCREENS = ("osb_", "screen_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")
 
 

@@ -480,7 +480,7 @@ impl FlightSession {
         let nav = &self.world.nav;
         let jet = &self.world.player().state;
         let lines = match nav.up_front.page {
-            Page::Faults => self.faults(),
+            Page::Faults => self.fault_page(),
             Page::Datalink => self.flight_members(),
             _ => {
                 let flow = jet.engines().iter().map(|e| e.fuel_flow_kg_s).sum();
@@ -491,7 +491,7 @@ impl FlightSession {
     }
 
     /// What is wrong with the jet, the worst first.
-    fn faults(&self) -> [String; LINES] {
+    pub(super) fn faults(&self) -> Vec<&'static str> {
         let me = self.world.player();
         let (s, jet) = (&me.state.systems, &me.state);
         let r = self.systems_readout();
@@ -509,15 +509,18 @@ impl FlightSession {
             (r.probes_cold, "PROBE HEAT"),
             (!self.world.nav.satellites, "GPS OFF"),
         ];
-        let mut found = all.into_iter().filter(|f| f.0).map(|f| f.1.to_owned());
-        let mut lines: [String; LINES] = std::array::from_fn(|i| match i {
-            0 => "FAULTS".to_owned(),
+        all.into_iter().filter(|f| f.0).map(|f| f.1).collect()
+    }
+
+    /// The same for the display below the HUD.
+    fn fault_page(&self) -> [String; LINES] {
+        let mut found = self.faults().into_iter();
+        std::array::from_fn(|i| match i {
+            0 => "FAULTS",
+            1 => found.next().unwrap_or("NONE"),
             _ => found.next().unwrap_or_default(),
-        });
-        if lines[1].is_empty() {
-            "NONE".clone_into(&mut lines[1]);
-        }
-        lines
+        })
+        .map(str::to_owned)
     }
 
     /// The other jets of the flight as the data link shows them. Whoever does

@@ -8,13 +8,15 @@
 mod checklist;
 mod pointing;
 mod role;
+mod screens;
 
 use std::sync::Arc;
 
+use sortie_assets::displays::{DisplayPage, Displays, SCREENS};
 use sortie_assets::{Control, ControlKind, ControlSite, ModelAsset};
 use sortie_core::ramp::SwitchKind;
 use sortie_render::aircraft::CabinLights;
-use sortie_render::avionics::{Brightness, DisplayPage, PanelPower};
+use sortie_render::avionics::{Brightness, PanelPower, ScreenView};
 use sortie_render::hud::HudMode;
 use sortie_render::ui_overlay::ControlTag;
 
@@ -23,7 +25,8 @@ pub use checklist::Task;
 pub use checklist::Which;
 pub use pointing::Eye;
 use role::set_rest;
-pub use role::{Astray, Places, Role};
+pub use role::{Astray, Look, Places, Role};
+use screens::Screens;
 use sortie_sim::systems::{Panel, Switch};
 
 /// Seconds the screens need for their start-up test (estimated).
@@ -34,20 +37,12 @@ const MOVE_S: f32 = 0.12;
 const PRESS_S: f32 = 0.15;
 /// Holding the caution reset this long lights every lamp.
 const LAMP_TEST_S: f32 = 0.6;
-/// Buttons under a screen that lie this close in height are one row.
-const ROW_M: f32 = 0.008;
+/// Keys on the glass below a screen that has no buttons round it.
+const TOUCH_KEYS: usize = 5;
+/// Number of the leftmost button of the row below a screen.
+const LAST_OF_ROW: usize = 15;
 /// Half a key, with its margin.
 const KEY_M: f32 = 0.012;
-
-/// What the bottom row of buttons under a screen does, from the left. The
-/// labels on the screens say the same.
-const PAGE_ROW: [(&str, Option<DisplayPage>); 5] = [
-    ("Systems page", Some(DisplayPage::Systems)),
-    ("Radar page", Some(DisplayPage::Radar)),
-    ("Engine page", Some(DisplayPage::Engine)),
-    ("Weapons page", Some(DisplayPage::Stores)),
-    ("Swaps the screens", None),
-];
 
 /// The controls of a jet and where they are, the same for every flight.
 #[derive(Debug, Clone, Default)]
@@ -55,11 +50,13 @@ pub struct Fittings {
     pub controls: Vec<Control>,
     /// From the design eye point; `None` for a control the model lacks.
     pub sites: Vec<Option<ControlSite>>,
+    /// What the buttons round its screens do.
+    pub displays: Displays,
 }
 
 impl Fittings {
     /// Finds `controls` in the model of a cockpit.
-    pub fn new(controls: Vec<Control>, model: &ModelAsset) -> Self {
+    pub fn new(controls: Vec<Control>, model: &ModelAsset, displays: Displays) -> Self {
         let eye = model.empties.eye_point_cockpit;
         let site = |c: &Control| {
             let site = ControlSite::find(c, model)?;
@@ -71,6 +68,7 @@ impl Fittings {
         Self {
             sites: controls.iter().map(site).collect(),
             controls,
+            displays,
         }
     }
 
@@ -133,8 +131,7 @@ impl Push {
 pub struct Cockpit {
     fittings: Arc<Fittings>,
     roles: Vec<Role>,
-    /// Page button in the row under its screen, per control.
-    page_buttons: Vec<Option<usize>>,
+    screens: Screens,
     /// Where the up-front keys are, for a jet that lights them by themselves.
     key_pad: [f32; 4],
     /// Rests that only the cockpit knows.
@@ -147,8 +144,6 @@ pub struct Cockpit {
     /// The control under the mouse button, and for how long.
     held: Option<(usize, f32)>,
     hovered: Option<usize>,
-    /// Pages the pilot chose; `None` shows what fits the moment.
-    pages: [Option<DisplayPage>; 2],
     weapon: HudMode,
     /// Cautions the pilot has seen, one bit each.
     seen: u8,
@@ -171,18 +166,34 @@ impl Cockpit {
     /// every knob turned up.
     pub fn new(fittings: Arc<Fittings>, places: &Places) -> Self {
         let controls = &fittings.controls;
-        let roles: Vec<Role> = controls.iter().map(Role::of).collect();
+        let mut roles: Vec<Role> = controls.iter().map(Role::of).collect();
+        // Touch keys below a screen stand for the row of buttons there, which
+        // is numbered from the right.
+        for side in 0..SCREENS {
+            let of = |r: &&mut Role| matches!(r, Role::Screen(s, _) if *s == side);
+            if roles.iter_mut().filter(of).count() == TOUCH_KEYS {
+                for role in roles.iter_mut().filter(of) {
+                    if let Role::Screen(_, number) = role {
+                        *number = LAST_OF_ROW + 1 - *number;
+                    }
+                }
+            }
+        }
         let count = controls.len();
         let mut cockpit = Self {
-            page_buttons: page_buttons(&fittings, &roles),
+            screens: Screens::new(&fittings.displays),
             key_pad: key_pad(&fittings, &roles),
+            own: (controls.iter().zip(&roles))
+                .map(|(c, r)| match r {
+                    Role::Look(look) => look.usual(c, rests(c, *r)),
+                    _ => 0,
+                })
+                .collect(),
             roles,
-            own: vec![0; count],
             shown: vec![0.0; count],
             pressed: vec![(0, 0.0); count],
             held: None,
             hovered: None,
-            pages: [None; 2],
             weapon: places.weapon,
             seen: 0,
             powered_s: BOOT_S,
@@ -252,9 +263,8 @@ impl Cockpit {
         }
         self.power = Some(power);
         if places.weapon != self.weapon {
-            // The page of the weapon matters more than the one chosen before.
             self.weapon = places.weapon;
-            self.pages[1] = None;
+            self.screens.weapon_changed();
         }
         if let Some((_, s)) = &mut self.held {
             *s += dt_s;
@@ -330,7 +340,15 @@ impl Cockpit {
             Role::Weapon => places.step_weapon(push.forward()),
             Role::Flare => places.flare = true,
             Role::CautionReset => self.seen = u8::MAX,
-            Role::Screen(side) => self.press_page(i, side, places),
+            Role::Screen(side, number) => {
+                let now = (places.weapon, places.armed);
+                let displays = &self.fittings.displays;
+                if self.screens.press(displays, side, number, now) {
+                    places.step_weapon(true);
+                }
+            }
+            Role::Page(side, page) => self.screens.open(side, page),
+            Role::Tune(side, rocker) => self.screens.turn(side, rocker, push.forward()),
             Role::Panel(s) if role.starts().is_none() => {
                 set_rest(s, self.control(i), (to, rests), &mut places.panel);
             }
@@ -367,19 +385,6 @@ impl Cockpit {
         }
     }
 
-    fn press_page(&mut self, i: usize, side: usize, places: &Places) {
-        let Some(k) = self.page_buttons[i] else {
-            return;
-        };
-        match PAGE_ROW[k].1 {
-            Some(page) => self.pages[side] = Some(page),
-            None => {
-                let [left, right] = self.pages(places.weapon, places.armed);
-                self.pages = [Some(right), Some(left)];
-            }
-        }
-    }
-
     /// Why control `i` does nothing now.
     fn refusal(&self, i: usize, places: &Places) -> Option<&'static str> {
         if !places.armed && self.roles[i].is_weapon() {
@@ -407,22 +412,25 @@ impl Cockpit {
         self.shown.as_slice().into()
     }
 
-    /// Pages of the two screens. A jet that is not `armed` has no radar either
-    /// and begins with its nozzles, which take the page of the weapons.
-    pub fn pages(&self, weapon: HudMode, armed: bool) -> [DisplayPage; 2] {
-        let fits = if weapon == HudMode::Nav {
-            DisplayPage::Engine
-        } else {
-            DisplayPage::Stores
-        };
-        [
-            self.pages[0].unwrap_or(if armed {
-                DisplayPage::Radar
-            } else {
-                DisplayPage::Stores
-            }),
-            self.pages[1].unwrap_or(fits),
-        ]
+    /// The four screens as they are drawn.
+    pub fn views(&self, weapon: HudMode, armed: bool) -> [ScreenView; SCREENS] {
+        let displays = &self.fittings.displays;
+        std::array::from_fn(|side| self.screens.view(displays, side, (weapon, armed)))
+    }
+
+    /// Whether a screen shows this page.
+    pub fn shows(&self, page: DisplayPage, weapon: HudMode, armed: bool) -> bool {
+        self.screens.shows(page, weapon, armed)
+    }
+
+    /// Name of the stop at which a control of the HUD stands, and how far a
+    /// knob is turned up; `None` if the jet has not got it.
+    pub fn look(&self, look: Look) -> Option<(&str, f32)> {
+        let i = self.roles.iter().position(|r| *r == Role::Look(look))?;
+        let c = self.control(i);
+        let share = self.own[i] as f32 / (rests(c, self.roles[i]) - 1) as f32;
+        let stop = c.stops.get(self.own[i]).map_or("", |s| s.0.as_str());
+        Some((stop, share))
     }
 
     /// How far the screens are with their start-up test.
@@ -476,6 +484,8 @@ impl Cockpit {
             data: panel.knob(Switch::LightData),
             warnings: panel.knob(Switch::LightWarning),
             indexer: panel.knob(Switch::LightIndexer),
+            threats: self.look(Look::Threats).map_or(1.0, |l| l.1),
+            fuel_flow: self.look(Look::FuelFlow).map_or(1.0, |l| l.1),
         }
     }
 
@@ -535,9 +545,18 @@ impl Cockpit {
         let c = self.control(i);
         match self.roles[i] {
             Role::Inert => "Not simulated".to_owned(),
-            Role::Screen(_) => self.page_buttons[i]
-                .map_or("Not used on this page", |k| PAGE_ROW[k].0)
-                .to_owned(),
+            Role::Screen(side, number) => {
+                let now = (places.weapon, places.armed);
+                let key = (self.screens).key(&self.fittings.displays, side, number, now);
+                key.map_or_else(
+                    || "Not used on this page".to_owned(),
+                    |key| screens::in_words(key, &self.screens, side),
+                )
+            }
+            Role::Page(_, page) => format!("{} page", page.name()),
+            Role::Tune(side, rocker) => {
+                format!("{:.0}%", 100.0 * self.screens.tuned(side, rocker))
+            }
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
             Role::Flare => "Press to release one of each".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
@@ -581,29 +600,6 @@ fn key_pad(fittings: &Fittings, roles: &[Role]) -> [f32; 4] {
     }
     let (middle, half) = (0.5 * (lo + hi), 0.5 * (hi - lo) + KEY_M);
     [middle.x, middle.y, half.x, half.y]
-}
-
-/// Finds the bottom row of buttons under each screen by where they are, since
-/// jets number them differently.
-fn page_buttons(fittings: &Fittings, roles: &[Role]) -> Vec<Option<usize>> {
-    let mut out = vec![None; roles.len()];
-    for side in 0..2 {
-        let mut row: Vec<(usize, glam::Vec3)> = roles
-            .iter()
-            .zip(&fittings.sites)
-            .enumerate()
-            .filter(|(_, (r, _))| **r == Role::Screen(side))
-            .filter_map(|(i, (_, site))| Some((i, site.as_ref()?.centre_m)))
-            .collect();
-        let lowest = row.iter().map(|b| b.1.y).fold(f32::INFINITY, f32::min);
-        row.retain(|b| b.1.y < lowest + ROW_M);
-        // The cockpit's x points to the left.
-        row.sort_by(|a, b| b.1.x.total_cmp(&a.1.x));
-        for (k, (i, _)) in row.into_iter().take(PAGE_ROW.len()).enumerate() {
-            out[i] = Some(k);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

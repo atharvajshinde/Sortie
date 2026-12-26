@@ -1,0 +1,19 @@
+// What the buttons round the screens do. They are numbered clockwise from the
+// left end of the top row: 1 to 5 along the top, 6 to 10 down the right side,
+// 11 to 15 along the bottom from right to left, 16 to 20 up the left side.
+// Three formats below each screen with SWAP and DCLT beside them, and a menu
+// behind the format that is shown: as in the F-16's published manuals. The
+// places in the menu follow them where the page is the same, else estimated.
+(
+    names: [(Radar, "FCR"), (Stores, "SMS"), (Engine, "ENG"), (Systems, "SYS"), (Fuel, "FUEL"), (Controls, "FLCS"),
+        (Situation, "HSD"), (Map, "MAP"), (Faults, "FLT"), (Checklist, "CHKL"), (Threats, "RWR"), (SelfTest, "TEST")],
+    menu: "MENU",
+    frame: [(15, Swap), (14, Slot(0)), (13, Slot(1)), (12, Slot(2)), (11, Declutter)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon)],
+    menus: [[
+        (20, Open(Radar)), (19, Open(Engine)), (18, Open(Fuel)), (17, Open(Systems)), (16, Open(Faults)),
+        (6, Open(Stores)), (7, Open(Situation)), (8, Open(Map)), (9, Open(SelfTest)), (10, Open(Controls)),
+        (2, Open(Checklist)), (4, Open(Threats)),
+    ]],
+    slots: ([Radar, Situation, Systems], [Engine, Stores, Fuel]),
+)

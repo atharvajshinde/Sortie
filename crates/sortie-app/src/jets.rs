@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glam::DVec3;
+use sortie_assets::displays::Displays;
 use sortie_assets::{
     AircraftAssetTier, CockpitControls, Control, load_cockpit, load_external_bundle, load_glb,
     load_pilot,
@@ -109,7 +110,7 @@ pub fn load_jet(
         Some(model) => {
             let controls = load_controls(&dir)?;
             renderer.load_switches(model, &controls)?;
-            Fittings::new(controls, model)
+            Fittings::new(controls, model, Displays::load(&dir)?)
         }
         None => Fittings::default(),
     };

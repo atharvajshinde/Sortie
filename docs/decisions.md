@@ -2119,3 +2119,15 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-1002: A voice that is not heard has no subtitle and does not turn the jet down.** It is lost, and is not said again.
 - **D-1003: A jet that does not answer is left out of the data link.** The wingmen of this game never shoot at a friend, so nothing worse follows yet.
 - **D-1004: Navigation and radio switches work online,** since they change only what the pilot sees and hears.
+- **D-1005: Each jet has a `displays.ron`** with the names of its pages and what each button round a screen does. Code knows a dozen kinds of key and no jet.
+  Which page stands in which place of a menu is estimated.
+- **D-1006: Screens and the switches of the HUD belong to the cockpit, not to the simulation.** They change only what the pilot sees, so films and online
+  games carry nothing more. A film therefore shows the pages that fit the moment, not those the pilot had chosen.
+- **D-1007: A button without a label does nothing, and one with a label does what it says.** A test goes through every page and menu of every jet.
+- **D-1008: The lower screens of the F/A-18C and F-22A are live** and begin with the horizontal situation, in place of a compass card behind glass. The
+  threat screen of the F-22A has its own 20 buttons.
+- **D-1009: The two halves of the F-35A's screen can each be split into four.** The jet's real screen can be divided more freely; how is not published.
+- **D-1010: The map shows heights in 32 by 32 squares,** looked up four rows a frame while a screen shows it. Ground above the jet is red, ground less than
+  150 m below it amber.
+- **D-1011: The usual places of the HUD's switches give the HUD as it was.** Only the HUD in the cockpit obeys them, not the one of the outside view.
+- **D-1012: The rockers of a screen move by a tenth a push.** In their usual places the picture is the one of before.

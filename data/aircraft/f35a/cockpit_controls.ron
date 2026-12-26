@@ -21,6 +21,11 @@
 //              mesh (handles stand away from their hinge).
 // simulated    False: it moves, and nothing else happens.
 (controls: [
+    (id: "page_radar", label: "Touch key FCR", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
+    (id: "page_map", label: "Touch key TSD", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
+    (id: "page_stores", label: "Touch key SMS", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
+    (id: "page_ground", label: "Touch key ASR", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
+    (id: "page_threats", label: "Touch key EW", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
     // The real jet has a master arm switch; place estimated.
     (id: "master_arm", label: "MASTER ARM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("safe", 0.0), ("arm", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // On the stick and the touch screen in the real jet. The button is beside the master arm here.
@@ -32,6 +37,7 @@
     (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
     // This jet has no HUD: it is the brightness of the helmet's symbols.
     (id: "hud_brightness", label: "HELMET BRT", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "helmet_power", label: "HELMET", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The real switch is on the left of the panel; place and stops estimated.
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "parking_brake", label: "PARK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
@@ -96,15 +102,9 @@
     (id: "osb_R_3", label: "Right display, touch key 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
     (id: "osb_R_4", label: "Right display, touch key 4", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
     (id: "osb_R_5", label: "Right display, touch key 5", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
-    (id: "page_radar", label: "Touch key FCR", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
-    (id: "page_map", label: "Touch key TSD", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
-    (id: "page_stores", label: "Touch key SMS", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
-    (id: "page_ground", label: "Touch key ASR", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
     (id: "page_cameras", label: "Touch key DAS", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
-    (id: "page_threats", label: "Touch key EW", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: false),
     (id: "jettison_emergency", label: "JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: false),
     (id: "bay_main", label: "WPN BAY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("shut", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "helmet_power", label: "HELMET", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "jettison_select", label: "SEL JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "master_volume", label: "MASTER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),

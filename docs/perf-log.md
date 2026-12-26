@@ -1389,3 +1389,20 @@ The navigation of stage 7 belongs to the player's jet alone and is not in the fi
 Cockpit of the F-16C at noon, High, 960x540, 80 frames on llvmpipe, three runs each in turn: 119.3, 121.0, 119.4 ms at stage 1 and 121.3, 119.9,
 118.2 ms at stage 2, so no difference that can be told from noise. Fourteen pictures of the six cockpits by day and night, one of them on Potato, and of
 an F-15C from outside are the same in every pixel.
+
+Screens of stage 8, drawing one of them once, us, best of 15 runs of 40 on the same idle machine. One surface is drawn per frame.
+
+| | Stage 7 | Stage 8, 256 px | Stage 8, 384 px (F-35A) |
+|---|---|---|---|
+| Radar | 116 | 90 | 162 |
+| Stores | 160 | 130 | 229 |
+| Engine | 277 | 202 | 328 |
+| Hydraulics and electrics | 248 | 207 | 348 |
+| Small threat display | 48 | 34 | |
+| Display below the HUD | 130 | 95 | |
+| Situation, map | none | 118, 261 | 198, 356 |
+| Four parts at once | none | none | 309 |
+
+With radar and engine page that is 114 us per frame at stage 7. Now it is 84 in the F-16C, 90 in the F/A-18C, 104 in the F-22A (threat and lower screen
+with buttons) and 124 in the F-35A: 8% more, within the 10% allowed. Strokes got faster because rows of a slanted one skip what is out of reach and
+because rounding no longer calls a function. The averages count the sheet of lamps as nothing, since it is drawn only when something on it changes.

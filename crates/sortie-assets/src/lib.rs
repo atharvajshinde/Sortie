@@ -9,6 +9,7 @@
 
 pub mod cockpit_controls;
 mod control_sites;
+pub mod displays;
 pub mod error;
 pub mod image_decode;
 pub mod liveries;
@@ -113,14 +114,21 @@ mod tests {
     #[test]
     fn loads_the_other_jets_potato_bundles() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for id in ["f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        // Two of them have a live screen between the knees too.
+        for (id, screens) in [
+            ("f15c", 5),
+            ("fa18c", 6),
+            ("f22a", 6),
+            ("f35a", 5),
+            ("xf15", 5),
+        ] {
             let bundle = load_external_bundle(&base.join(id), id, AircraftAssetTier::Potato)
                 .expect("bundle loads");
             assert!(bundle.lods[0].total_triangles > 5_000);
             assert!(bundle.lods[3].total_triangles < 1_000);
             let cp =
                 load_cockpit(&base.join(id), id, AircraftAssetTier::Potato).expect("cockpit loads");
-            assert_eq!(cp.display_quads.len(), 5);
+            assert_eq!(cp.display_quads.len(), screens);
         }
     }
 }

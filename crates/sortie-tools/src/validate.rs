@@ -58,7 +58,6 @@ const REQUIRED_COCKPIT_NODES: &[&str] = &[
     "hud_combiner",
     "mfd_L",
     "mfd_R",
-    "rwr",
     "ded",
     "eye_point_cockpit",
 ];
@@ -185,6 +184,9 @@ pub fn validate_glb(
             if !node_names.contains(req) {
                 errors.push(format!("missing required cockpit node `{req}`"));
             }
+        }
+        if !["rwr", "mfd_T"].iter().any(|t| node_names.contains(*t)) {
+            errors.push("missing threat display `rwr` or `mfd_T`".to_owned());
         }
         let dir = path.parent().unwrap_or(Path::new("."));
         match CockpitControls::load(dir) {

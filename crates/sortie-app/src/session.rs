@@ -88,6 +88,7 @@ mod chute_cam;
 mod ending;
 mod engine_demo;
 mod panel;
+mod screens;
 
 use chute_cam::ChuteCam;
 pub use ending::page_opacity;
@@ -289,6 +290,8 @@ pub struct FlightSession {
     range: Range,
     /// Result of the last bomb and the seconds it stays on the HUD.
     bomb_result: Option<(HudBombResult, f64)>,
+    /// The ground on the map of the cockpit.
+    ground: screens::Ground,
     /// A server decides what happens; this world follows it.
     online: bool,
     /// Where the player's jet is drawn beside its true place, so that
@@ -431,6 +434,7 @@ impl FlightSession {
             gun_trace: GunTrace::default(),
             range: Range::new(terrain),
             bomb_result: None,
+            ground: screens::Ground::default(),
             online: false,
             drawn_offset: (DVec3::ZERO, DQuat::IDENTITY),
             new_jet: false,
@@ -1725,6 +1729,7 @@ impl FlightSession {
         self.time_s += clamped_dt as f32;
         self.sky_elapsed_s += clamped_dt * self.sun_rate;
         self.accumulator_s = (self.accumulator_s + clamped_dt * pace).min(0.1);
+        self.step_ground(terrain);
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         self.fly_demo(&ground, clamped_dt);
         self.fly_bomb_demo(&ground);
@@ -2735,6 +2740,7 @@ impl FlightSession {
             ir_max_range_m,
         };
 
+        let page = self.page_text();
         let hud = HudState {
             heading_deg: hdg_rad.to_degrees() as f32,
             pitch_rad: pitch_rad as f32,
@@ -2768,6 +2774,7 @@ impl FlightSession {
             fbw_normal: self.inputs.fbw_mode == FbwMode::Normal,
             autopilot: self.autopilot_text(),
             landing: self.landing_needles(),
+            look: self.hud_look(page),
             heading_set_deg: (self.world.nav.heading_set_rad)
                 .map(|h| h.to_degrees().rem_euclid(360.0) as f32),
             crashed: p_state.gear.crashed || player.damage.destroyed,
@@ -2847,7 +2854,7 @@ impl FlightSession {
             .zip(cautions)
             .fold(0, |bits, (k, on)| bits | u8::from(on) << k);
         let master_caution = self.cockpit.caution(bits);
-        let avionics = AvionicsState {
+        let mut avionics = AvionicsState {
             engine: engine.unwrap_or_default(),
             right_engine,
             contacts,
@@ -2887,14 +2894,17 @@ impl FlightSession {
             power,
             brightness: self.cockpit.brightness(&self.inputs.panel),
             booting: self.cockpit.booting(),
-            pages: self.cockpit.pages(self.hud_mode, self.armed()),
+            screens: self.cockpit.views(self.hud_mode, self.armed()),
             lamp_test: self.cockpit.lamp_test(),
             systems: self.systems_readout(),
             test: self.test_readout(&p_state),
-            page: self.page_text(),
+            page,
             altimeter_off_m: self.world.nav.altimeter_off_m() as f32,
             ball_off_rad: 0.35 * (self.inputs.panel.knob(Switch::AttitudeTrim) - 0.5),
+            ..AvionicsState::default()
         };
+
+        self.fill_pages(&mut avionics);
 
         let lit = self.powers(Device::ExteriorLights);
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).

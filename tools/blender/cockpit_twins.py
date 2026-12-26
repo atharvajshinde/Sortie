@@ -6,7 +6,7 @@ All geometry, labels and textures are original and made by these scripts.
 The main arrangement follows public descriptions of both cockpits. F-15C: radar
 scope over the armament display on the left, warning scope and two columns of
 engine gauges on the right. F/A-18C: two displays beside the up-front control, a
-third with the compass below it, digital fuel display under the left one. Both
+third with its own pages below it, digital fuel display under the left one. Both
 have a centre stick, two throttles and a windscreen bow with mirrors.
 ESTIMATED: every size and position, colours, and most of the switches on the
 side consoles. The tub, walls and seat are the F-16C's.
@@ -313,12 +313,9 @@ def hornet_panel(c: Cockpit) -> None:
 
     q = f16.pedestal_base(c, fr)
     w = lambda y: y + 292.0
-    # The third display shows the compass, so the card turns behind its glass.
+    # The third display has its own pages; it begins with the compass.
     f16.mfd(c, q, 0, w(-192), None)
-    s = Sub(q, 0, w(-192), 162, 162, 2.0)
-    s.z = 4.0
-    s.put(box(112, 112, 0.6, "face"), 0, 0, density=0.4)
-    f16.compass_card(c, s, 0, 0)
+    c.quad("mfd_C", q.at(0, w(-192), 7.8), 110, 110)
     s = q.sub(0, w(-326), 192, 104, mat="black", screws=False)
     f16.attitude(c, s)
     tapes(c, s)

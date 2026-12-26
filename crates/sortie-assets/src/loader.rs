@@ -13,7 +13,15 @@ use crate::types::{
     DisplayQuad, MaterialData, MeshVertex, ModelAsset, ModelNode, PrimitiveData,
 };
 
-const DISPLAY_QUAD_NAMES: &[&str] = &["hud_combiner", "mfd_L", "mfd_R", "rwr", "ded"];
+const DISPLAY_QUAD_NAMES: &[&str] = &[
+    "hud_combiner",
+    "mfd_L",
+    "mfd_R",
+    "mfd_T",
+    "mfd_C",
+    "rwr",
+    "ded",
+];
 
 /// Loads a single `.glb` file from disk, decoding all embedded textures.
 pub fn load_glb(path: &Path) -> Result<ModelAsset, AssetError> {

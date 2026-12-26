@@ -4,6 +4,8 @@
 //! and combat systems) and the cockpit renderer (which only reads it). Lists are
 //! fixed-size so a snapshot is `Copy` and building one never allocates.
 
+pub use sortie_assets::displays::{BUTTONS, DisplayPage, SCREENS};
+
 /// Most radar contacts shown at once.
 pub const MAX_CONTACTS: usize = 8;
 /// Most RWR threats shown at once.
@@ -199,6 +201,10 @@ pub struct Brightness {
     pub warnings: f32,
     /// Angle-of-attack lamps.
     pub indexer: f32,
+    /// Threat display.
+    pub threats: f32,
+    /// Counter of the fuel flow.
+    pub fuel_flow: f32,
 }
 
 impl Default for Brightness {
@@ -208,6 +214,8 @@ impl Default for Brightness {
             data: 1.0,
             warnings: 1.0,
             indexer: 1.0,
+            threats: 1.0,
+            fuel_flow: 1.0,
         }
     }
 }
@@ -225,18 +233,191 @@ pub struct TestReadout {
     pub nozzle_most_deg: f32,
 }
 
-/// Page of one of the two large screens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DisplayPage {
-    /// Radar.
-    #[default]
-    Radar,
-    /// Weapons.
-    Stores,
-    /// Engine and aircraft state.
-    Engine,
-    /// Electrical power, hydraulics, brakes and doors.
-    Systems,
+/// How the four rockers round a screen stand, `0.0..=1.0`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tune {
+    /// Of the whole screen.
+    pub brightness: f32,
+    /// Between symbols and background.
+    pub contrast: f32,
+    /// Brightness of the symbols alone.
+    pub symbols: f32,
+    /// Strength of the picture behind them.
+    pub gain: f32,
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Self {
+            brightness: 1.0,
+            contrast: 0.5,
+            symbols: 1.0,
+            gain: 0.5,
+        }
+    }
+}
+
+/// One screen with buttons, as the cockpit has it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScreenView {
+    /// What it shows.
+    pub page: DisplayPage,
+    /// A menu is open instead.
+    pub menu: bool,
+    /// What stands beside each button; empty where one does nothing.
+    pub labels: [TextLine<5>; BUTTONS],
+    /// The button whose label has a box.
+    pub boxed: Option<u8>,
+    /// Range chosen by the pilot, NM.
+    pub range_nm: Option<f32>,
+    /// Only what is needed.
+    pub declutter: bool,
+    /// First line of a list.
+    pub from: u8,
+    /// Its rockers.
+    pub tune: Tune,
+    /// The pages of a screen that is split into four, and which of them the
+    /// buttons work.
+    pub parts: Option<([DisplayPage; 4], u8)>,
+}
+
+/// A short text, kept in place so that [`AvionicsState`] stays cheap to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLine<const N: usize>([u8; N]);
+
+impl<const N: usize> Default for TextLine<N> {
+    fn default() -> Self {
+        Self([b' '; N])
+    }
+}
+
+impl<const N: usize> TextLine<N> {
+    /// Takes as much of `text` as there is room for.
+    pub fn new(text: &str) -> Self {
+        let mut line = Self::default();
+        for (to, from) in line.0.iter_mut().zip(text.bytes().filter(u8::is_ascii)) {
+            *to = from;
+        }
+        line
+    }
+
+    /// The text, without the spaces behind it.
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default().trim_end()
+    }
+}
+
+/// Letters in a line of a list or of the display below the HUD.
+const PAGE_WIDTH: usize = 26;
+
+/// Some lines of text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextBlock<const N: usize>([TextLine<PAGE_WIDTH>; N]);
+
+impl<const N: usize> Default for TextBlock<N> {
+    fn default() -> Self {
+        Self([TextLine::default(); N])
+    }
+}
+
+impl<const N: usize> TextBlock<N> {
+    /// Takes the first `N` lines.
+    pub fn new<T: AsRef<str>>(lines: impl IntoIterator<Item = T>) -> Self {
+        let mut block = Self::default();
+        for (to, from) in block.0.iter_mut().zip(lines) {
+            *to = TextLine::new(from.as_ref());
+        }
+        block
+    }
+
+    /// The lines, without the spaces behind them.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(TextLine::as_str)
+    }
+}
+
+/// The five lines of the display below the HUD.
+pub type PageText = TextBlock<5>;
+/// Most lines of a list on a screen.
+pub const LIST: usize = 20;
+/// Most tanks and steerpoints that a page shows.
+pub const MOST_TANKS: usize = 10;
+pub const MOST_POINTS: usize = 16;
+
+/// One fuel tank.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TankReadout {
+    /// Its name.
+    pub name: TextLine<10>,
+    /// Fuel in it, and when it is full.
+    pub kg: f32,
+    pub full_kg: f32,
+}
+
+/// Where the control surfaces stand, degrees.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SurfaceReadout {
+    /// Leading edge, left and right flap, left and right tail.
+    pub edges_deg: [f32; 5],
+    /// Rudder, positive to the left.
+    pub rudder_deg: f32,
+    /// Speed brake.
+    pub brake_deg: f32,
+    /// Trim in pitch, roll and yaw, per cent.
+    pub trim: [f32; 3],
+}
+
+/// A steerpoint near the jet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointReadout {
+    /// Its name.
+    pub label: TextLine<6>,
+    /// Metres north and east of the jet.
+    pub at_m: [f32; 2],
+    /// The pilot steers to it.
+    pub chosen: bool,
+}
+
+/// Navigation round the jet.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SituationReadout {
+    /// Steerpoints.
+    pub points: [Option<PointReadout>; MOST_POINTS],
+    /// Heading and course that the pilot has set, degrees.
+    pub heading_set_deg: Option<f32>,
+    pub course_deg: Option<f32>,
+    /// How far the course is to the right, `-1.0..=1.0`.
+    pub deviation: f32,
+    /// Way to the TACAN station, degrees, and distance, m.
+    pub tacan: Option<(f32, f32)>,
+}
+
+/// Cells along each side of [`GroundReadout`].
+pub const GROUND_CELLS: usize = 32;
+
+/// Heights of the ground round the jet, with north up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundReadout {
+    /// In steps of 20 m, from the south-west corner north; 0 is water.
+    pub cells: [[u8; GROUND_CELLS]; GROUND_CELLS],
+    /// Half the width of the square, m.
+    pub half_m: f32,
+    /// The jet from its middle, metres north and east.
+    pub off_m: [f32; 2],
+}
+
+/// Metres to one step of [`GroundReadout::cells`].
+pub const GROUND_STEP_M: f32 = 20.0;
+
+impl GroundReadout {
+    /// Row and column of a place, metres north and east of the middle.
+    pub fn cell_at(&self, at_m: [f32; 2]) -> Option<(usize, usize)> {
+        let cell = |m: f32| {
+            let i = (m + self.half_m) / (2.0 * self.half_m) * GROUND_CELLS as f32;
+            (i >= 0.0 && i < GROUND_CELLS as f32).then_some(i as usize)
+        };
+        Some((cell(at_m[0])?, cell(at_m[1])?))
+    }
 }
 
 /// The jet's own systems, for their page and their lamps.
@@ -356,8 +537,22 @@ pub struct AvionicsState {
     /// How far the screens are with their start-up test, `0.0..1.0`; `None`
     /// once they work.
     pub booting: Option<f32>,
-    /// Pages of the left and the right screen.
-    pub pages: [DisplayPage; 2],
+    /// Left, right, threat and lower screen.
+    pub screens: [ScreenView; SCREENS],
+    /// Fuel tanks.
+    pub tanks: [Option<TankReadout>; MOST_TANKS],
+    /// Control surfaces.
+    pub surfaces: SurfaceReadout,
+    /// Steerpoints and beacons.
+    pub situation: SituationReadout,
+    /// The ground, while a screen shows it.
+    pub ground: Option<GroundReadout>,
+    /// What is broken. A `!` in front makes a line amber, `>` white, `-` dim.
+    pub faults: TextBlock<LIST>,
+    /// What to do next, marked in the same way.
+    pub checklist: TextBlock<LIST>,
+    /// Which devices work, marked in the same way.
+    pub self_test: TextBlock<LIST>,
     /// Every lamp is lit, to find dead ones.
     pub lamp_test: bool,
     /// Battery, hydraulics, starter and brakes.
@@ -371,32 +566,6 @@ pub struct AvionicsState {
     /// Set on a jet without radar and weapons: canards and nozzles take the
     /// page of the weapons.
     pub test: Option<TestReadout>,
-}
-
-/// Letters in a line of the display below the HUD.
-const PAGE_WIDTH: usize = 26;
-
-/// Five lines of text, kept in place so that [`AvionicsState`] stays cheap to
-/// copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageText([[u8; PAGE_WIDTH]; 5]);
-
-impl PageText {
-    /// Takes as much of each line as there is room for.
-    pub fn new(lines: &[String; 5]) -> Self {
-        let mut text = [[b' '; PAGE_WIDTH]; 5];
-        for (to, from) in text.iter_mut().zip(lines) {
-            for (to, from) in to.iter_mut().zip(from.bytes().filter(u8::is_ascii)) {
-                *to = from;
-            }
-        }
-        Self(text)
-    }
-
-    /// The lines, without the spaces behind them.
-    pub fn lines(&self) -> impl Iterator<Item = &str> {
-        (self.0.iter()).map(|l| std::str::from_utf8(l).unwrap_or_default().trim_end())
-    }
 }
 
 /// Share of the start-up test after which the HUD comes on.

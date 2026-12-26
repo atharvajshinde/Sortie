@@ -224,11 +224,15 @@ impl CockpitGpu {
             opaque,
             shadow_shapes,
             switches: Switches::default(),
-            displays_prims,
             glass,
             eye_point_local: model.empties.eye_point_cockpit,
             hud_combiner_corners_local: combiner_corners(model),
-            displays: CockpitDisplays::new(gl)?,
+            displays: CockpitDisplays::new(gl, |name| {
+                let quad = model.display_quads.iter().find(|q| q.name == name);
+                (displays_prims.iter().any(|p| p.node_name == name))
+                    .then(|| quad.map_or(0.0, |q| q.width_m))
+            })?,
+            displays_prims,
             shadow,
             canopy,
             side_stick,
