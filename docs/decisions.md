@@ -1988,8 +1988,9 @@ The whole of it is in `docs/radar-plan.md`.
 ## A closer look at the ejection (2026-12-26)
 
 - **D-941: The pilot, seat, kit, raft and life preserver are models** (`data/escape/`, 13 MB), built by `tools/blender/escape.py` on the CC0 body that
-  the people of the airbase have. No fighter pilot or ejection seat under CC0 or CC-BY was found to download. This replaces the simple shapes of
-  D-805. They are read on another thread while jets fly, so the first ejection waits for nothing.
+  the people of the airbase have. This replaces the simple shapes of D-805. Sketchfab has seats and a fighter pilot under CC-BY, which are
+  not used: downloads need an account, the pilot is put together from parts of unnamed origin, and the best scan of a seat is of another type and
+  marked against use by AI. They are read on another thread while jets fly, so the first ejection waits for nothing.
 - **D-942: The parachute is worked out, not modelled** (`jumper/cloth.rs`): 28 gores whose cloth and lines keep their length while it streams, fills,
   overshoots and breathes, and falls over after the landing. Light shines through the cloth. Lines are 10 mm thick, more than real ones, because real
   ones cannot be seen from the camera. The drogue and the pilot parachute are made the same way.
