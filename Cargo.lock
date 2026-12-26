@@ -749,6 +749,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
+name = "sortie-android"
+version = "0.6.0"
+dependencies = [
+ "sortie-app",
+]
+
+[[package]]
 name = "sortie-app"
 version = "0.6.0"
 dependencies = [

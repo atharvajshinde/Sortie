@@ -478,7 +478,7 @@ impl Default for Settings {
             fps_limit: None,
             fullscreen: false,
             vsync: true,
-            show_fps: false,
+            show_fps: cfg!(target_os = "android"),
             master_percent: 100,
             engine_percent: 100,
             weapons_percent: 100,

@@ -82,6 +82,8 @@ const ES_30: Attempt = Attempt {
 
 fn attempts(request: ApiRequest) -> &'static [Attempt] {
     match request {
+        // Phones have no desktop GL, and some fail badly when asked for it.
+        ApiRequest::Auto if cfg!(target_os = "android") => &[ES_30],
         ApiRequest::Auto => &[DESKTOP, DESKTOP_FORWARD, ES_30],
         ApiRequest::Desktop => &[DESKTOP, DESKTOP_FORWARD],
         ApiRequest::Es => &[ES_30],

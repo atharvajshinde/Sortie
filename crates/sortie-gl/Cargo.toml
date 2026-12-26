@@ -16,3 +16,6 @@ sdl2.workspace = true
 [lints]
 workspace = true
 
+# Android's Java side loads SDL as a library of its own.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sdl2 = { workspace = true, features = ["static-link"] }
