@@ -351,6 +351,7 @@ impl MissionRuntime {
                 if let Some(n) = e.rounds {
                     ac.gun.rounds_left = n;
                 }
+                ac.jams = e.jams;
                 if let Some(ai) = &mut ac.ai {
                     ai.skill = e.skill;
                     ai.drone = e.drone || e.escorted;

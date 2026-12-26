@@ -10,11 +10,13 @@ mod canvas;
 mod lamps;
 mod more_pages;
 mod pages;
+mod sensor_pages;
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
 use crate::avionics::{AvionicsState, DisplayPage, ScreenView};
 use crate::hud::HudState;
+use crate::sensor::Picture;
 use canvas::Canvas;
 pub use lamps::wheels_missing;
 use lamps::{LampSheet, lamp_sheet};
@@ -178,7 +180,12 @@ impl CockpitDisplays {
     }
 
     /// Repaints the next surface in turn (all of them after a reset).
-    pub fn update(&mut self, h: &HudState, a: &AvionicsState) -> Result<(), GlError> {
+    pub(crate) fn update(
+        &mut self,
+        h: &HudState,
+        a: &AvionicsState,
+        picture: Option<&Picture>,
+    ) -> Result<(), GlError> {
         let range = if self.repaint_all {
             0..self.surfaces.len()
         } else {
@@ -188,7 +195,7 @@ impl CockpitDisplays {
         self.next = (self.next + 1) % self.surfaces.len().max(1);
         for &i in self.surfaces.get(range).unwrap_or_default() {
             let c = &mut self.canvases[i];
-            if paint(i, c, &mut self.lamps, h, a)
+            if paint(i, c, &mut self.lamps, h, (a, picture))
                 && let Some(texture) = &self.textures[i]
             {
                 texture.update_sub_image(0, 0, c.w, c.h, &c.buf)?;
@@ -204,7 +211,7 @@ fn paint(
     c: &mut Canvas,
     lamps: &mut LampSheet,
     h: &HudState,
-    a: &AvionicsState,
+    (a, picture): (&AvionicsState, Option<&Picture>),
 ) -> bool {
     if surface == LAMPS {
         return lamp_sheet(c, lamps, h, a);
@@ -248,7 +255,7 @@ fn paint(
             let at = [(i % 2) as f32, (i / 2) as f32].map(|k| 0.5 * k * c.w as f32);
             // The strip of keys keeps its room.
             c.view = (at, 0.46 * whole);
-            show_page(c, page, screen, h, a);
+            show_page(c, page, screen, h, (a, picture));
             if usize::from(chosen) == i {
                 c.rect(3.0, 3.0, 250.0, 250.0, WHITE);
             }
@@ -256,16 +263,24 @@ fn paint(
         c.view = ([0.0; 2], whole);
         more_pages::button_labels(c, screen);
     } else {
-        show_page(c, screen.page, screen, h, a);
+        show_page(c, screen.page, screen, h, (a, picture));
         more_pages::button_labels(c, screen);
     }
     true
 }
 
-fn show_page(c: &mut Canvas, page: DisplayPage, v: &ScreenView, h: &HudState, a: &AvionicsState) {
+fn show_page(
+    c: &mut Canvas,
+    page: DisplayPage,
+    v: &ScreenView,
+    h: &HudState,
+    (a, picture): (&AvionicsState, Option<&Picture>),
+) {
     match page {
         DisplayPage::Radar if a.test.is_some() => pages::no_radar_page(c),
+        DisplayPage::Radar if a.radar.maps => sensor_pages::ground_page(c, h, a, v),
         DisplayPage::Radar => pages::radar_page(c, h, a, v.range_nm),
+        DisplayPage::Sensor => sensor_pages::sensor_page(c, a, v, picture),
         DisplayPage::Stores => match &a.test {
             Some(t) => pages::test_page(c, t),
             None => pages::stores_page(c, a),
@@ -282,9 +297,10 @@ fn show_page(c: &mut Canvas, page: DisplayPage, v: &ScreenView, h: &HudState, a:
         DisplayPage::Threats => {
             // It is drawn for a screen half as wide.
             let (at, k) = c.view;
-            c.view = ([at[0] + 24.0 * k, at[1] + 24.0 * k], 1.62 * k);
+            c.view = ([at[0] + 38.0 * k, at[1] + 30.0 * k], 1.4 * k);
             pages::rwr_page(c, a);
             c.view = (at, k);
+            sensor_pages::defence_lines(c, a);
         }
     }
 }
@@ -317,7 +333,7 @@ pub(crate) mod tests {
     use super::pages::radar_scale_nm;
     use super::*;
     use crate::avionics::{
-        PanelPower, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, TestReadout,
+        PanelPower, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, TestReadout, TextLine,
         ThreatLevel,
     };
 
@@ -358,7 +374,7 @@ pub(crate) mod tests {
 
     fn painted(surface: usize, h: &HudState, a: &AvionicsState) -> Canvas {
         let mut c = Canvas::new(SIZES[surface].0, SIZES[surface].1);
-        paint(surface, &mut c, &mut LampSheet::default(), h, a);
+        paint(surface, &mut c, &mut LampSheet::default(), h, (a, None));
         c
     }
 
@@ -473,6 +489,7 @@ pub(crate) mod tests {
             azimuth_rad: FRAC_PI_2,
             strength: 1.0,
             level: ThreatLevel::Launch,
+            symbol: TextLine::new("29"),
         });
         let c = painted(2, &h, &a);
         let red = |x0: u32, x1: u32| {
@@ -549,8 +566,8 @@ pub(crate) mod tests {
         let mut a = AvionicsState::default();
         let mut sheet = LampSheet::default();
         let mut kept = Canvas::new(SIZES[LAMPS].0, SIZES[LAMPS].1);
-        assert!(paint(LAMPS, &mut kept, &mut sheet, &h, &a));
-        assert!(!paint(LAMPS, &mut kept, &mut sheet, &h, &a));
+        assert!(paint(LAMPS, &mut kept, &mut sheet, &h, (&a, None)));
+        assert!(!paint(LAMPS, &mut kept, &mut sheet, &h, (&a, None)));
         for i in 0..40 {
             h.mach = 0.3 * i as f32;
             h.altitude_m = 317.0 * i as f32;
@@ -560,7 +577,7 @@ pub(crate) mod tests {
             a.engine.running = i % 4 != 0;
             a.lamps.master_caution = i % 2 == 0;
             a.stores.flares = 60 - i;
-            assert!(paint(LAMPS, &mut kept, &mut sheet, &h, &a));
+            assert!(paint(LAMPS, &mut kept, &mut sheet, &h, (&a, None)));
             assert!(kept.buf == painted(LAMPS, &h, &a).buf, "step {i}");
         }
     }

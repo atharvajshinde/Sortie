@@ -11,6 +11,7 @@ use crate::avionics::PageText;
 use crate::color::Rgba8;
 use crate::font::Face;
 use crate::overlay::Overlay;
+use crate::sensor::Picture;
 use crate::ui::{hud_scale, touch_dpi};
 
 /// Active F-16C HUD master/weapon mode.
@@ -112,6 +113,18 @@ pub struct HudTargetCue {
     pub gun_hits: bool,
     /// True if this target is friendly.
     pub friendly: bool,
+    /// Its noise hides how far it is.
+    pub jammed: bool,
+}
+
+impl HudTargetCue {
+    fn range_text(&self, text: impl FnOnce(f32) -> String) -> String {
+        if self.jammed {
+            "JAM".to_owned()
+        } else {
+            text(self.range_m)
+        }
+    }
 }
 
 /// Points along each rail of the gunsight funnel.
@@ -828,7 +841,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
             y,
             body,
             col,
-            &format!("RNG {:.1}", h.units.distance(tgt.range_m).0),
+            &tgt.range_text(|m| format!("RNG {:.1}", h.units.distance(m).0)),
         );
         y += line;
         hud_text(
@@ -1085,7 +1098,9 @@ pub(crate) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
             let Some(tgt) = h.target else {
                 return Some(("TAB TO LOCK", HUD_AB));
             };
-            if h.missile.in_shoot_zone {
+            if tgt.jammed {
+                Some(("GET CLOSER", HUD_GREEN))
+            } else if h.missile.in_shoot_zone {
                 Some(("SHOOT", HUD_AB))
             } else if tgt.range_m < h.missile.r_min_m {
                 Some(("TOO CLOSE", HUD_WARN))
@@ -1357,6 +1372,41 @@ fn draw_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool, title: &str,
 
 /// Brightness of the HUD with its switch at night, as a share of that by day.
 const NIGHT_HUD: f32 = 0.45;
+
+/// The picture of the camera that looks ahead, on the glass of the HUD.
+/// `fov_rad` is that of the view and that of the picture; `tone` is brightness
+/// and contrast.
+pub(crate) fn draw_picture(
+    overlay: &mut Overlay,
+    height: u32,
+    ([x0, y0, x1, y1], [cx, cy]): ([f32; 4], [f32; 2]),
+    picture: &Picture,
+    fov_rad: (f32, f32),
+    [brightness, contrast]: [f32; 2],
+) {
+    /// Patches across the glass.
+    const ACROSS: usize = 48;
+    let step = (x1 - x0) / ACROSS as f32;
+    if step < 1.0 {
+        return;
+    }
+    let half = 0.5 * height as f32 * (0.5 * fov_rad.1).tan() / (0.5 * fov_rad.0).tan().max(0.05);
+    for j in 0..((y1 - y0) / step) as usize {
+        for i in 0..ACROSS {
+            let (x, y) = (x0 + step * i as f32, y0 + step * j as f32);
+            let at = [(x - cx) / half, (y - cy) / half].map(|v| 0.5 + 0.5 * v);
+            if at.iter().any(|v| !(0.0..1.0).contains(v)) {
+                continue;
+            }
+            let v = f32::from(picture.at(at[0], at[1])) / 255.0;
+            let v = ((v - 0.5) * (0.5 + contrast) + 0.5).clamp(0.0, 1.0);
+            let alpha = (150.0 * brightness * v) as u8;
+            if alpha > 2 {
+                overlay.rect(x, y, step, step, Rgba8([40, 255, 90, alpha]));
+            }
+        }
+    }
+}
 
 /// Draws collimated cockpit HUD symbology aligned strictly inside the projected
 /// 3D `hud_combiner` pixel rect `[min_x, min_y, max_x, max_y]`.
@@ -1916,10 +1966,10 @@ fn draw_mode_symbology(
         let col = if tgt.friendly { HUD_FRIEND } else { HUD_GREEN };
         if tgt.in_front && inside(tx, ty) {
             draw_box_outline(overlay, tx, ty, 14.0, 2.0, col);
-            let rng_txt = {
-                let (d, unit) = h.units.distance(tgt.range_m);
+            let rng_txt = tgt.range_text(|m| {
+                let (d, unit) = h.units.distance(m);
                 format!("{d:.1}{}", &unit[..1])
-            };
+            });
             if inside(tx + 16.0, ty - 4.0) {
                 hud_text(
                     overlay,
@@ -2331,6 +2381,7 @@ mod tests {
             gun_pipper_uv: None,
             gun_hits: false,
             friendly: false,
+            jammed: false,
         });
         assert!(!guide_shown(&h));
     }
@@ -2387,6 +2438,7 @@ mod tests {
                 gun_pipper_uv: None,
                 gun_hits,
                 friendly: false,
+                jammed: false,
             })
         };
 

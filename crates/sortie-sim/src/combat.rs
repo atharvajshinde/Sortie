@@ -43,14 +43,17 @@ use crate::radar_missile::{SEEKER_RANGE_M, launch_zone};
 use crate::remote::{PoseHistory, Remote};
 use crate::sea_targets::{Decks, nearest_m, strike_with_bomb, strike_with_rounds};
 use crate::sensors::{
-    DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, has_terrain_los, scan_radar,
-    solve_gun_lead,
+    DEFAULT_RADAR_RANGE_M, GunTarget, RadarContactSim, SensorTarget, Volume, has_terrain_los,
+    scan_radar, solve_gun_lead,
 };
 use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, ship_of};
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
 use crate::systems::spec::Consumer;
-use crate::systems::{Motion, Navigation, Panel};
+use crate::systems::{
+    Danger, Defence, FLAME_SEEN_M, Motion, Navigation, Panel, Radar, RadarHealth, RadarMode,
+    Radios, Release, Switch, Track,
+};
 use crate::twin;
 use crate::wind::Wind;
 
@@ -123,6 +126,12 @@ pub struct CombatAircraft {
     /// It has just been put on the ground of an online game: nothing harms it,
     /// no seeker follows it, and other jets pass through it.
     pub safe: bool,
+    /// Its radar. Only that of a person has switches.
+    pub radar: Radar,
+    /// What protects it, likewise.
+    pub defence: Defence,
+    /// Its pilot is told by a jammer of the mission to hide it in noise.
+    pub jams: bool,
 }
 
 /// What a fuel tank outside adds to the echo of a jet built to have none, m^2
@@ -255,7 +264,25 @@ impl CombatAircraft {
             let tanks = self.stores.slots().iter().filter(|s| s.kind.is_tank());
             echo.extra_m2 += TANK_ECHO_M2 * tanks.filter(|s| s.loaded).count() as f64;
         }
+        echo.noise = if self.state.gear.weight_on_wheels {
+            0.0
+        } else if self.jams {
+            1.0
+        } else {
+            self.defence.noise
+        };
         echo
+    }
+
+    /// How far its radar reaches against an echo of 1 m^2.
+    pub fn radar_range_m(&self) -> f64 {
+        let radar = self.airframe.spec.systems.radar.as_ref();
+        radar.map_or(DEFAULT_RADAR_RANGE_M, |r| r.range_m)
+    }
+
+    /// Where its radar looks now.
+    fn radar_volume(&self, locked: bool) -> Volume {
+        self.radar.volume(self.radar_range_m(), locked)
     }
 
     /// What a radar sees of it.
@@ -343,6 +370,7 @@ struct FireOrder {
     /// Bomb drop position on the jet, body FRD metres.
     bomb: Option<DVec3>,
     flare: bool,
+    chaff: bool,
 }
 
 /// Starboard pylon of the computer's jets, body FRD metres; near enough for
@@ -398,6 +426,8 @@ pub struct RwrThreatSim {
     pub strength: f64,
     /// `0` = Search, `1` = Track, `2` = Launch.
     pub level: u8,
+    /// What it is: two letters on the display.
+    pub symbol: [u8; 2],
 }
 
 /// Events emitted during one `CombatWorld::step_tick` (for audio, effects and mission scripts).
@@ -570,6 +600,9 @@ impl CombatWorld {
             remote: Remote::None,
             history: PoseHistory::default(),
             safe: false,
+            radar: Radar::default(),
+            defence: Defence::default(),
+            jams: false,
         };
         Self {
             airframe,
@@ -668,6 +701,9 @@ impl CombatWorld {
             remote: Remote::None,
             history: PoseHistory::default(),
             safe: false,
+            radar: Radar::default(),
+            defence: Defence::default(),
+            jams: false,
         };
         self.aircraft.push(ac.built());
         id
@@ -727,7 +763,7 @@ impl CombatWorld {
     {
         let p = self.player();
         // An unarmed jet has no radar either.
-        if !p.airframe.armed() {
+        if !p.airframe.armed() || !p.radar.sees_jets() {
             return Vec::new();
         }
         let targets: Vec<SensorTarget> = self
@@ -736,15 +772,134 @@ impl CombatWorld {
             .filter(|a| a.id != PLAYER_ID)
             .map(CombatAircraft::sensor_target)
             .collect();
-        scan_radar(
-            p.state.pos_ned_m,
-            p.state.vel_ned_mps,
-            p.state.att,
-            &targets,
-            locked_id,
-            DEFAULT_RADAR_RANGE_M,
-            ground_height_m,
-        )
+        let st = &p.state;
+        let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
+        let volume = p.radar_volume(locked_id.is_some());
+        let mut seen = scan_radar(pos, vel, att, &targets, locked_id, &volume, ground_height_m);
+        // What it lost a moment ago stays where it should be now.
+        for t in p.radar.tracks() {
+            if seen.iter().any(|c| c.id == t.id) {
+                continue;
+            }
+            let Some(ac) = self.aircraft_by_id(t.id).filter(|a| a.is_alive()) else {
+                continue;
+            };
+            let rel = t.at(self.sim_time_s) - pos;
+            let range_m = rel.length().max(1.0);
+            let body = att.conjugate() * rel;
+            let azimuth_rad = body.y.atan2(body.x);
+            if azimuth_rad.abs() > volume.side_rad {
+                continue;
+            }
+            seen.push(RadarContactSim {
+                id: t.id,
+                azimuth_rad,
+                elevation_rad: (-body.z).atan2(body.x.hypot(body.y)),
+                range_m,
+                closure_mps: -(t.vel_ned_mps - vel).dot(rel / range_m),
+                locked: locked_id == Some(t.id),
+                friendly: ac.friendly,
+                jammed: false,
+                remembered: true,
+            });
+        }
+        // All its energy is on one target, so it sees no other.
+        if p.radar.mode == RadarMode::Single && seen.iter().any(|c| c.locked) {
+            seen.retain(|c| c.locked);
+        }
+        seen
+    }
+
+    /// Whether the player's radar can lead an AIM-120 to this aircraft now.
+    pub fn player_can_guide<F>(&self, id: u32, ground_height_m: &F) -> bool
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let target = self.aircraft_by_id(id);
+        target.is_some_and(|t| Self::radar_sees(self.player(), t, ground_height_m))
+    }
+
+    /// Lets the radar of person `idx` look and its warning receiver listen, a
+    /// few times a second.
+    fn sense<F>(&mut self, idx: usize, panel: &Panel, ground_height_m: &F, dt_s: f64)
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let ac = &mut self.aircraft[idx];
+        ac.radar.step(panel, &ac.state.systems.electrics, dt_s);
+        if !ac.radar.looks_now(dt_s) || !ac.airframe.armed() || !ac.is_player {
+            return;
+        }
+        let time_s = self.sim_time_s;
+        let p = &self.aircraft[idx];
+        let mut seen: Vec<Track> = Vec::new();
+        let mut link: Vec<Track> = Vec::new();
+        let linked = self.nav.radios.answers
+            && !panel.on(Switch::DatalinkPower)
+            && !panel.on(Switch::DatalinkMode);
+        let mut grabbed = None;
+        for eye in &self.aircraft {
+            let own = eye.id == p.id;
+            let to = p.state.att.conjugate() * (eye.state.pos_ned_m - p.state.pos_ned_m);
+            let helps = own && p.radar.sees_jets()
+                || !own
+                    && linked
+                    && eye.friendly == p.friendly
+                    && eye.is_manned()
+                    && Radios::antenna_reaches(panel, to);
+            if !helps {
+                continue;
+            }
+            let targets: Vec<SensorTarget> = (self.aircraft.iter())
+                .filter(|a| a.id != eye.id && a.id != p.id)
+                .filter(|a| own || a.friendly != p.friendly)
+                .map(CombatAircraft::sensor_target)
+                .collect();
+            let st = &eye.state;
+            let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
+            let volume = eye.radar_volume(false);
+            let found = scan_radar(pos, vel, att, &targets, None, &volume, ground_height_m);
+            for c in found.iter().filter(|c| !c.jammed) {
+                let Some(t) = targets.iter().find(|t| t.id == c.id) else {
+                    continue;
+                };
+                let track = Track {
+                    id: t.id,
+                    pos_ned_m: t.pos_ned_m,
+                    vel_ned_mps: t.vel_ned_mps,
+                    at_s: time_s,
+                };
+                if own {
+                    grabbed = grabbed.or((!t.friendly).then_some(t.id));
+                    seen.push(track);
+                } else if !link.iter().any(|l| l.id == t.id) {
+                    link.push(track);
+                }
+            }
+        }
+        let threats = self.player_rwr_threats(ground_height_m);
+        let heard = threats.iter().map(|t| t.level + 1).max().unwrap_or(0);
+        let ac = &mut self.aircraft[idx];
+        ac.radar.remember(&seen, link, grabbed, time_s);
+        ac.defence.heard = heard;
+    }
+
+    /// Whether the player's sensor for flames sees this missile.
+    fn sees_flame(&self, m: &ActiveMissile) -> bool {
+        let p = self.player();
+        let rel = p.state.pos_ned_m - m.pos_ned_m;
+        p.defence.sees_flames
+            && m.shooter_id != p.id
+            && m.motor_burning
+            && rel.length() < FLAME_SEEN_M
+            && m.vel_ned_mps.dot(rel) > 0.0
+    }
+
+    /// Whether something on aircraft `idx` knows of a missile that comes.
+    fn knows_of_missile(&self, idx: usize) -> bool {
+        let ac = &self.aircraft[idx];
+        ac.defence.hears && self.missiles.iter().any(|m| m.is_heard_by(ac.id))
+            || ac.is_player && self.missiles.iter().any(|m| self.sees_flame(m))
     }
 
     /// Evaluates the player's rail-mounted AIM-9 seeker against real aircraft that it can see.
@@ -786,8 +941,12 @@ impl CombatWorld {
         let st = &own.state;
         let one = [target.sensor_target()];
         let (pos, vel, att) = (st.pos_ned_m, st.vel_ned_mps, st.att);
-        let range = DEFAULT_RADAR_RANGE_M;
-        own.is_alive() && !scan_radar(pos, vel, att, &one, None, range, ground_height_m).is_empty()
+        let volume = own.radar_volume(true);
+        own.is_alive()
+            && own.radar.sees_jets()
+            && scan_radar(pos, vel, att, &one, None, &volume, ground_height_m)
+                .iter()
+                .any(|c| !c.jammed)
     }
 
     /// Launch zone of an AIM-120 from `own` against `target`, and whether the
@@ -822,6 +981,36 @@ impl CombatWorld {
         range > zone.r_min_m
             && range < AI_REACH_SHARE * zone.r_max_m
             && Self::radar_sees(own, target, ground_height_m)
+    }
+
+    /// Steps what protects aircraft `idx`, and says what leaves its dispenser.
+    fn protect(&mut self, idx: usize, panel: &Panel, press: bool, dt_s: f64) -> Release {
+        if !self.aircraft[idx].airframe.armed() {
+            return Release::default();
+        }
+        let danger = Danger {
+            followed: self.aircraft[idx].defence.heard >= 2,
+            missile: self.knows_of_missile(idx),
+        };
+        let ac = &mut self.aircraft[idx];
+        ac.defence.step(
+            panel,
+            &ac.state.systems.electrics,
+            &ac.airframe.spec.systems.defence,
+            (press, danger, ac.state.gear.weight_on_wheels),
+            dt_s,
+        )
+    }
+
+    /// The person whose radar follows this aircraft alone, which it hears.
+    fn follower_of(&self, aircraft_id: u32) -> Option<u32> {
+        let follows = |a: &&CombatAircraft| {
+            a.is_manned()
+                && a.radar.health == RadarHealth::On
+                && a.radar.mode == RadarMode::Single
+                && a.radar.follows == Some(aircraft_id)
+        };
+        self.aircraft.iter().find(follows).map(|a| a.id)
     }
 
     /// The nearest radar missile whose seeker the warning receiver of this
@@ -879,20 +1068,27 @@ impl CombatWorld {
         let p = self.player();
         let att_inv = p.state.att.conjugate();
         let mut out = Vec::new();
+        if !p.defence.hears {
+            return self.flames_seen(att_inv);
+        }
         // First, because the display has room for only so many.
-        for m in self.missiles.iter().filter(|m| m.is_heard_by(PLAYER_ID)) {
+        let told = |m: &&ActiveMissile| p.defence.tells_launch && m.is_heard_by(PLAYER_ID);
+        for m in self.missiles.iter().filter(told) {
             let rel = att_inv * (m.pos_ned_m - p.state.pos_ned_m);
             out.push(RwrThreatSim {
                 azimuth_rad: rel.y.atan2(rel.x),
                 strength: (1.0 - rel.length() / SEEKER_RANGE_M).clamp(0.3, 0.95),
                 level: 2,
+                symbol: *b"M ",
             });
         }
+        out.extend(self.flames_seen(att_inv));
         let time_s = self.sim_time_s + self.wind_ahead_s;
         for (i, s) in self.ships.iter().enumerate() {
             let at = ship_defence::radar_ned_m(s, time_s);
             let rel = at - p.state.pos_ned_m;
-            if !ship_defence::hostile(s, p.friendly)
+            if !p.defence.shows_ships
+                || !ship_defence::hostile(s, p.friendly)
                 || rel.length() > RWR_HEARS_SHIP_M
                 || !has_terrain_los(p.state.pos_ned_m, at, ground_height_m)
             {
@@ -905,6 +1101,7 @@ impl CombatWorld {
                 azimuth_rad: body.y.atan2(body.x),
                 strength: (1.0 - rel.length() / RWR_HEARS_SHIP_M).clamp(0.15, 0.95),
                 level: u8::from(follows || self.missiles.iter().any(fired)),
+                symbol: *b"S ",
             });
         }
         for a in &self.aircraft {
@@ -926,15 +1123,35 @@ impl CombatWorld {
             let enemy_to_player = (-rel_ned) / dist;
             let enemy_fwd = (a.state.att * DVec3::X).normalize();
             // It cannot track what it does not see.
-            let echoes = dist < DEFAULT_RADAR_RANGE_M * p.echo().range_share(rel_ned);
+            let echo = p.echo();
+            let echoes =
+                dist < a.radar_range_m() * echo.range_share(rel_ned) && !echo.hides_range(dist);
             let tracking = enemy_fwd.dot(enemy_to_player) > 0.82 && dist < 14_000.0 && echoes;
             out.push(RwrThreatSim {
                 azimuth_rad: az,
                 strength,
                 level: if tracking { 1 } else { 0 },
+                symbol: (a.airframe.spec.systems.radar.as_ref()).map_or(*b"A ", |r| r.symbol()),
             });
         }
         out
+    }
+
+    /// Missiles that the player's sensor for flames sees and nothing hears.
+    fn flames_seen(&self, att_inv: glam::DQuat) -> Vec<RwrThreatSim> {
+        let own = self.player().state.pos_ned_m;
+        (self.missiles.iter())
+            .filter(|m| self.sees_flame(m) && !m.is_heard_by(PLAYER_ID))
+            .map(|m| {
+                let rel = att_inv * (m.pos_ned_m - own);
+                RwrThreatSim {
+                    azimuth_rad: rel.y.atan2(rel.x),
+                    strength: (1.0 - rel.length() / FLAME_SEEN_M).clamp(0.3, 0.95),
+                    level: 2,
+                    symbol: *b"F ",
+                }
+            })
+            .collect()
     }
 
     /// The wind at a place without its gusts, as the sights of a jet know it,
@@ -1194,6 +1411,9 @@ impl CombatWorld {
                     cmds = PlayerCombatCommands::default();
                 }
                 self.aircraft[idx].last_inputs = inputs;
+                let release = self.protect(idx, &inputs.panel, cmds.deploy_flare, dt_s);
+                self.aircraft[idx].radar.follows = cmds.locked_target_id;
+                self.sense(idx, &inputs.panel, ground_height_m, dt_s);
                 let ac = &mut self.aircraft[idx];
                 step_aircraft(
                     &ac.airframe.spec,
@@ -1234,7 +1454,8 @@ impl CombatWorld {
                     aim120: cmds.fire_aim120.filter(|_| cmds.master_arm),
                     aim120_target: cmds.locked_target_id,
                     bomb: cmds.drop_bomb.filter(|_| cmds.master_arm),
-                    flare: cmds.deploy_flare,
+                    flare: release.flare,
+                    chaff: release.chaff,
                 });
             } else {
                 // Honest AI sensing: forward radar scan + 6 km visual sphere. The ground hides
@@ -1262,16 +1483,18 @@ impl CombatWorld {
                     own_att,
                     &hostile_targets,
                     None,
-                    DEFAULT_RADAR_RANGE_M,
+                    &self.aircraft[idx].radar_volume(false),
                     ground_height_m,
                 );
+                // One that is followed by a radar turns to it.
+                let follower = self.follower_of(ac_id).filter(|_| !drone);
                 let nearest_enemy = hostile_targets
                     .iter()
                     .filter(|t| {
                         let on_radar = radar_seen.iter().any(|c| c.id == t.id);
                         let visual = (t.pos_ned_m - own_pos).length() <= 6_000.0
                             && self.clouds.let_see(own_pos, t.pos_ned_m, ground_height_m);
-                        on_radar || visual
+                        on_radar || visual || follower == Some(t.id)
                     })
                     .min_by(|a, b| {
                         (a.pos_ned_m - own_pos)
@@ -1400,6 +1623,7 @@ impl CombatWorld {
                         aim120_target: nearest_enemy.map(|(id, _, _)| id),
                         bomb: None,
                         flare: d.weapons.deploy_flare,
+                        chaff: d.weapons.deploy_flare,
                     });
                 }
             }
@@ -1546,22 +1770,26 @@ impl CombatWorld {
                     }
                 }
             }
-            if order.flare && !self.follower && ac.flares_left > 0 {
+            if (order.flare || order.chaff) && !self.follower && ac.flares_left > 0 {
                 ac.flares_left -= 1;
-                self.flares.push(Flare::dispense(
-                    self.next_flare_id,
-                    ac.id,
-                    ac.state.pos_ned_m,
-                    ac.state.vel_ned_mps,
-                    ac.state.att,
-                    &mut self.rng,
-                ));
-                self.chaff.push(drop_chaff(
-                    self.next_flare_id,
-                    ac.state.pos_ned_m,
-                    ac.state.vel_ned_mps,
-                    ac.state.att,
-                ));
+                self.flares.extend(order.flare.then(|| {
+                    Flare::dispense(
+                        self.next_flare_id,
+                        ac.id,
+                        ac.state.pos_ned_m,
+                        ac.state.vel_ned_mps,
+                        ac.state.att,
+                        &mut self.rng,
+                    )
+                }));
+                self.chaff.extend(order.chaff.then(|| {
+                    drop_chaff(
+                        self.next_flare_id,
+                        ac.state.pos_ned_m,
+                        ac.state.vel_ned_mps,
+                        ac.state.att,
+                    )
+                }));
                 self.next_flare_id += 1;
                 if ac.is_player {
                     events.player_flare_deployed = true;
@@ -2581,7 +2809,8 @@ mod tests {
         ));
         let threats = world.player_rwr_threats(&flat);
         assert!(
-            threats.iter().all(|t| t.level < 2),
+            // The sensor for flames may see it.
+            threats.iter().all(|t| t.level < 2 || t.symbol == *b"F "),
             "passive IR AIM-9 must not trigger RWR Launch warning"
         );
     }

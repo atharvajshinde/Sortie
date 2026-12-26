@@ -60,6 +60,8 @@
     // In the real jet a switch on the stick or throttle. Place estimated.
     (id: "weapon_mode", label: "Weapon select", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
     (id: "fire_extinguisher", label: "FIRE EXTINGUISHER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("disch", -0.4189), ("test", 0.4189)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
+    (id: "dispenser_mode", label: "MODE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "jammer_mode", label: "JMR", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
     // In the real jet a switch on the throttle. Place estimated.
     (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "screen_lower_gain", label: "Lower display, GAIN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0114, simulated: true),
@@ -108,7 +110,9 @@
     (id: "guard_receiver", label: "GUARD", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "secure_mode", label: "SECURE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "datalink_mode", label: "LINK", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "radar_transmit", label: "RADAR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "radio_transmit", label: "RADIO", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "emission_level", label: "LEVEL", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
     (id: "suit_test", label: "ANTI-G TEST", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
     (id: "stick_force", label: "STICK", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
     (id: "limiter_override", label: "OVRD", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.01, simulated: true),
@@ -215,11 +219,7 @@
     (id: "jettison_emergency", label: "JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: false),
     (id: "bay_side", label: "SIDE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("shut", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "bay_main", label: "MAIN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("shut", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "dispenser_mode", label: "MODE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),
-    (id: "jammer_mode", label: "JMR", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: false),
     (id: "jettison_select", label: "SEL JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "radar_transmit", label: "RADAR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "emission_level", label: "LEVEL", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),
     (id: "hand_rest", label: "HAND", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: false),
 ])

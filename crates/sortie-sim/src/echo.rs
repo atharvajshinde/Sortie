@@ -48,6 +48,10 @@ impl EchoSpec {
     }
 }
 
+/// A radar sees through the noise of a jammer at full strength from here on
+/// (estimated).
+const BURN_THROUGH_M: f64 = 12_000.0;
+
 /// Echo of one aircraft as it is now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Echo {
@@ -56,6 +60,8 @@ pub struct Echo {
     tail_m2: f64,
     /// Added from every side by what is open.
     pub(crate) extra_m2: f64,
+    /// Strength of the noise with which its jammer covers it, `0.0..=1.0`.
+    pub(crate) noise: f64,
     att: DQuat,
 }
 
@@ -66,6 +72,7 @@ impl Default for Echo {
             side_m2: ORDINARY_ECHO_M2,
             tail_m2: ORDINARY_ECHO_M2,
             extra_m2: 0.0,
+            noise: 0.0,
             att: DQuat::IDENTITY,
         }
     }
@@ -79,6 +86,7 @@ impl Echo {
             side_m2: s.side_m2,
             tail_m2: s.tail_m2,
             extra_m2: s.open_bays_m2 * doors_open.clamp(0.0, 1.0),
+            noise: 0.0,
             att,
         })
     }
@@ -95,6 +103,12 @@ impl Echo {
         let along = d.x * d.x;
         let body = (end.ln() * along + self.side_m2.ln() * (1.0 - along)).exp();
         body + self.extra_m2
+    }
+
+    /// Whether a radar this far away finds only the direction of it, because of
+    /// its noise. Close in its echo is stronger.
+    pub fn hides_range(&self, range_m: f64) -> bool {
+        self.noise > 0.0 && range_m > BURN_THROUGH_M / self.noise.sqrt()
     }
 
     /// Share of a radar's full range from which it sees this, 0 to 1.

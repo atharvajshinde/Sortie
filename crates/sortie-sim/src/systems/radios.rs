@@ -86,6 +86,19 @@ impl Radios {
             && (self.codes || self.mode_3 != 0);
     }
 
+    /// Whether the antenna of the set that answers reaches somebody, whose
+    /// direction from the jet is `body`, FRD. The wing and the body hide from
+    /// each antenna what is steeply on the other side (estimated).
+    pub fn antenna_reaches(panel: &Panel, body: glam::DVec3) -> bool {
+        const HIDDEN_SIN: f64 = 0.5;
+        let down = body.normalize_or_zero().z;
+        if panel.on(Switch::IdentAntenna) {
+            down > -HIDDEN_SIN
+        } else {
+            down < HIDDEN_SIN
+        }
+    }
+
     /// How loud somebody is heard, `0.0..=1.0`. `below` says that the jet is
     /// upright and above who speaks, so that the lower antenna sees them.
     pub fn loudness(&self, panel: &Panel, who: Speaker, below: bool) -> f32 {

@@ -2131,3 +2131,20 @@ The whole of it is in `docs/radar-plan.md`.
   150 m below it amber.
 - **D-1011: The usual places of the HUD's switches give the HUD as it was.** Only the HUD in the cockpit obeys them, not the one of the outside view.
 - **D-1012: The rockers of a screen move by a tenth a push.** In their usual places the picture is the one of before.
+- **D-1013: Each jet has its own radar range** (`systems.ron`, estimated), also when a computer flies it. A jet with every switch in its flight place sees at
+  least as far as before.
+- **D-1014: A target hides in the echo of the ground only more than 2° below the jet and beyond 4 km.** Otherwise the drones of the gunnery lesson, level with
+  the player, could not be locked.
+- **D-1015: The radar warms up for 60 s after a cold start and cools four times slower.** A jet that begins in the air is warm.
+- **D-1016: Radar mode, search width and antenna are the pilot's own** and the helper never moves them. The page of the radar has buttons for them, because
+  only the F-15C has knobs.
+- **D-1017: A contact from the data link cannot be locked,** since a missile needs the own radar.
+- **D-1018: A jammer is never switched on by the helper.** It gives the jet away, and nobody expects that of a switch they did not touch.
+- **D-1019: The buttons of a screen never switch the dispenser off.** Jets without a knob for it could not see why no flares leave.
+- **D-1020: No flares leave on the ground, and a note says so,** as for a dispenser that is off or in standby.
+- **D-1021: The camera for targets is a second small picture (128 by 128) from the game's own renderer,** drawn every sixth frame and read back three frames later, so nothing
+  waits for the graphics card. It has no clouds: where they are in the way the page says CLOUDS. Potato shows marks alone.
+- **D-1022: The laser measures and marks; no bomb follows it.** The jets of this game carry only Mk 82 without guidance. With bombs selected the HUD leads to the mark.
+- **D-1023: The picture on the HUD is drawn in 48 patches across,** which is enough for hills and a runway and needs no new pass.
+- **D-1024: The camera of the F-35A's helmet turns the light of a dark night into green daylight** for the world outside. By day it changes nothing.
+- **D-1025: The warning receiver has a sound of its own,** three chirps when it hears something worse than before. Its knob set the loudness of nothing until now.

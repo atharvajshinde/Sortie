@@ -3,7 +3,7 @@
 use glam::{Quat, Vec3};
 use sortie_render::aircraft::CockpitWorking;
 use sortie_render::avionics::{
-    AvionicsState, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, ThreatLevel,
+    AvionicsState, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, TextLine, ThreatLevel,
     WarningLamps,
 };
 use sortie_render::camera::CameraBasis;
@@ -302,11 +302,13 @@ fn test_picture(real: AvionicsState) -> AvionicsState {
         azimuth_rad: 0.3,
         strength: 0.7,
         level: ThreatLevel::Track,
+        symbol: TextLine::new("29"),
     });
     a.threats[1] = Some(RwrThreat {
         azimuth_rad: -2.2,
         strength: 0.3,
         level: ThreatLevel::Search,
+        symbol: TextLine::new("S"),
     });
     a.stores = StoresReadout {
         master_arm: true,

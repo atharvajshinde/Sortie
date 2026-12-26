@@ -92,12 +92,18 @@ impl FlightSession {
     /// Looks at the ground while a screen shows the map.
     pub(super) fn step_ground(&mut self, terrain: &Terrain) {
         let (weapon, armed) = (self.hud_mode, self.armed());
-        if !self.cockpit.shows(DisplayPage::Map, weapon, armed) {
+        let radar = &self.world.player().radar;
+        let maps = |v: &sortie_render::avionics::ScreenView| {
+            v.page == DisplayPage::Map || (radar.sees_ground() && v.page == DisplayPage::Radar)
+        };
+        let shown = self.cockpit.shows(DisplayPage::Map, weapon, armed)
+            || radar.sees_ground() && self.cockpit.shows(DisplayPage::Radar, weapon, armed);
+        if !shown {
             self.ground = Ground::default();
             return;
         }
         let views = self.cockpit.views(weapon, armed);
-        let ranges = views.iter().filter(|v| v.page == DisplayPage::Map);
+        let ranges = views.iter().filter(|v| maps(v));
         let range_nm = ranges.filter_map(|v| v.range_nm).fold(20.0, f32::max);
         let at = self.world.player().state.pos_ned_m;
         let water = terrain.desc.sea_level_m.unwrap_or(0.0);

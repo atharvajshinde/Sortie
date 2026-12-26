@@ -6,12 +6,13 @@
 // menus are estimated.
 (
     names: [(Radar, "RDR"), (Stores, "STORE"), (Engine, "ENG"), (Systems, "HYD"), (Fuel, "FUEL"), (Controls, "FCS"),
-        (Situation, "HSI"), (Map, "SA"), (Faults, "CAUT"), (Checklist, "CHKL"), (Threats, "EW"), (SelfTest, "BIT")],
+        (Situation, "HSI"), (Map, "SA"), (Faults, "CAUT"), (Checklist, "CHKL"), (Threats, "EW"), (SelfTest, "BIT"), (Sensor, "FLIR")],
     menu: "MENU",
     frame: [(13, Menu(0)), (11, Swap)],
-    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (15, Declutter)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (15, Declutter),
+        (1, RadarMode), (2, RadarWidth), (6, AntennaUp), (7, AntennaDown), (1, DispenserMode), (2, DispenserProgram), (1, SensorTarget), (2, SensorInvert)],
     menus: [
-        [(20, Open(Radar)), (19, Open(Stores)), (18, Open(Threats)), (6, Open(Map)), (7, Open(Situation))],
+        [(20, Open(Radar)), (19, Open(Stores)), (18, Open(Threats)), (6, Open(Map)), (7, Open(Situation)), (17, Open(Sensor))],
         [
             (20, Open(Situation)), (19, Open(Fuel)), (18, Open(Engine)), (17, Open(Systems)),
             (6, Open(Controls)), (7, Open(SelfTest)), (8, Open(Checklist)), (9, Open(Faults)),

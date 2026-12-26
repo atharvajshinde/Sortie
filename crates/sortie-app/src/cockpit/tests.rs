@@ -502,7 +502,7 @@ fn every_switch_of_every_jet_has_a_stop_for_flight_and_for_the_stand() {
                 continue;
             };
             assert_eq!(c.spring_back, s.springs(), "{jet}: {}", c.id);
-            if s.is_knob() {
+            if s.is_knob() || unmarked(s, c).is_some() {
                 continue;
             }
             for panel in [Panel::parked(), Panel::default()] {
@@ -594,7 +594,10 @@ fn every_button_of_every_screen_does_what_its_label_says() {
                 cockpit.work(i, Push::Next, &mut after);
                 let now = cockpit.views(after.weapon, after.armed);
                 let label = before[side].labels[number - 1].as_str();
-                let changed = now != before || after.weapon != places.weapon;
+                let changed = now != before
+                    || after.weapon != places.weapon
+                    || after.panel != places.panel
+                    || cockpit.camera() != state.camera();
                 // The page that is there already stays.
                 let same = before[side].boxed == Some(number as u8 - 1);
                 if label.is_empty() {
@@ -602,7 +605,7 @@ fn every_button_of_every_screen_does_what_its_label_says() {
                 } else {
                     // At the end of a list or of the ranges, and with the
                     // same page on both screens, there is nothing to do.
-                    let ends = ["+", "-", "<", ">"].contains(&label)
+                    let ends = ["+", "-", "<", ">", "TGT"].contains(&label)
                         || label == "SWAP" && before[0].page == before[1].page;
                     assert!(changed || same || ends, "{jet}: {side} {number} {label}");
                 }

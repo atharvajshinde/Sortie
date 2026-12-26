@@ -74,7 +74,24 @@ impl Places {
         }
         self.weapon = to;
     }
+
+    /// Bombs, if there are any, and the radar's map of the ground; or back to
+    /// where all that is off.
+    pub fn look_at_ground(&mut self) {
+        let mapping = self.panel.at(Switch::RadarMode) >= GROUND_MODE;
+        let on = self.weapon != HudMode::Bomb && !mapping;
+        self.weapon = match (on, self.carries[1]) {
+            (true, true) => HudMode::Bomb,
+            (true, false) => self.weapon,
+            _ => HudMode::Nav,
+        };
+        let mode = if on { GROUND_MODE } else { 0 };
+        self.panel.set(Switch::RadarMode, mode);
+    }
 }
+
+/// Place of the ground map among the modes of the radar.
+const GROUND_MODE: u8 = 5;
 
 /// What a control is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +114,12 @@ pub enum Role {
     Tune(usize, Rocker),
     /// Key that shows a page on a screen.
     Page(usize, DisplayPage),
+    /// Gain or level of the camera for targets.
+    Camera(Rocker),
+    /// Range of the left screen.
+    Range,
+    /// Weapons for the ground and the radar's map.
+    Ground,
     /// Something about how the HUD or a small display looks.
     Look(Look),
     /// Hinged cover over another switch.
@@ -133,10 +156,16 @@ pub enum Look {
     Threats,
     /// Brightness of the fuel flow counter.
     FuelFlow,
+    /// Picture of a camera on the HUD.
+    PictureBrightness,
+    PictureContrast,
+    /// Camera of the helmet for the night.
+    NightCamera,
+    NightCameraBrightness,
 }
 
 impl Look {
-    const IDS: [(&'static str, Self); 12] = [
+    const IDS: [(&'static str, Self); 16] = [
         ("hud_velocity", Self::Scales),
         ("hud_attitude", Self::Attitude),
         ("hud_data", Self::Data),
@@ -149,6 +178,10 @@ impl Look {
         ("helmet_power", Self::Helmet),
         ("rwr_brightness", Self::Threats),
         ("fuel_flow_brightness", Self::FuelFlow),
+        ("hud_raster_brightness", Self::PictureBrightness),
+        ("hud_raster_contrast", Self::PictureContrast),
+        ("helmet_camera", Self::NightCamera),
+        ("helmet_camera_brightness", Self::NightCameraBrightness),
     ];
 
     /// Where a crew leaves it: the name of the stop, or how far a knob is
@@ -157,7 +190,8 @@ impl Look {
         let name = match self {
             Self::Attitude => "up",
             Self::Data => "down",
-            Self::Threats | Self::FuelFlow => return rests - 1,
+            Self::Threats | Self::FuelFlow | Self::NightCameraBrightness => return rests - 1,
+            Self::PictureContrast => return rests / 2,
             _ => return 0,
         };
         named(control, &[name]).unwrap_or(0)
@@ -195,6 +229,10 @@ impl Role {
             "caution_reset" => Self::CautionReset,
             "weapon_mode" => Self::Weapon,
             "flare" => Self::Flare,
+            "radar_range" => Self::Range,
+            "mode_ground" => Self::Ground,
+            "sensor_gain" => Self::Camera(Rocker::Gain),
+            "sensor_level" => Self::Camera(Rocker::Brightness),
             id => Self::of_screen(id).unwrap_or_else(|| {
                 tracing::warn!("cockpit control `{id}` is unknown");
                 Self::Inert
@@ -233,6 +271,7 @@ impl Role {
             "page_stores" => Self::Page(0, DisplayPage::Stores),
             "page_ground" => Self::Page(1, DisplayPage::Map),
             "page_threats" => Self::Page(1, DisplayPage::Threats),
+            "page_cameras" => Self::Page(0, DisplayPage::Sensor),
             _ => return None,
         })
     }
@@ -296,6 +335,9 @@ impl Role {
                 let share = f32::from(p.panel.at(s)) / f32::from(KNOB_FULL);
                 return Some((share * last as f32).round() as usize);
             }
+            Self::Panel(s) if rests != control.stops.len() => {
+                return Some(usize::from(p.panel.at(s)).min(last));
+            }
             Self::Panel(s) if self.starts().is_none() => {
                 let at = Some(p.panel.at(s));
                 let stop = control.stops.iter().position(|(n, _)| s.at_stop(n) == at);
@@ -326,6 +368,8 @@ pub fn set_rest(s: Switch, control: &Control, (rest, rests): (usize, usize), pan
     if s.is_knob() {
         let share = rest as f32 / (rests - 1) as f32;
         panel.set(s, (share * f32::from(KNOB_FULL)).round() as u8);
+    } else if rests != control.stops.len() {
+        panel.set(s, rest as u8);
     } else if let Some(at) = s.at_stop(&control.stops[rest].0) {
         panel.set(s, at);
     }

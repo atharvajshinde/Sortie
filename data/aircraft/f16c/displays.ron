@@ -6,14 +6,15 @@
 // places in the menu follow them where the page is the same, else estimated.
 (
     names: [(Radar, "FCR"), (Stores, "SMS"), (Engine, "ENG"), (Systems, "SYS"), (Fuel, "FUEL"), (Controls, "FLCS"),
-        (Situation, "HSD"), (Map, "MAP"), (Faults, "FLT"), (Checklist, "CHKL"), (Threats, "RWR"), (SelfTest, "TEST")],
+        (Situation, "HSD"), (Map, "MAP"), (Faults, "FLT"), (Checklist, "CHKL"), (Threats, "RWR"), (SelfTest, "TEST"), (Sensor, "TGP")],
     menu: "MENU",
     frame: [(15, Swap), (14, Slot(0)), (13, Slot(1)), (12, Slot(2)), (11, Declutter)],
-    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon),
+        (1, RadarMode), (2, RadarWidth), (6, AntennaUp), (7, AntennaDown), (1, DispenserMode), (2, DispenserProgram), (1, SensorTarget), (2, SensorInvert)],
     menus: [[
         (20, Open(Radar)), (19, Open(Engine)), (18, Open(Fuel)), (17, Open(Systems)), (16, Open(Faults)),
         (6, Open(Stores)), (7, Open(Situation)), (8, Open(Map)), (9, Open(SelfTest)), (10, Open(Controls)),
-        (2, Open(Checklist)), (4, Open(Threats)),
+        (2, Open(Checklist)), (4, Open(Threats)), (3, Open(Sensor)),
     ]],
     slots: ([Radar, Situation, Systems], [Engine, Stores, Fuel]),
 )

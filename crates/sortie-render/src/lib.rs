@@ -62,6 +62,7 @@ pub mod scene;
 pub mod scenery;
 pub mod sea;
 pub mod sections;
+pub mod sensor;
 mod shaders;
 pub mod ships;
 pub mod sky;

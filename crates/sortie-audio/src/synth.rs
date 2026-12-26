@@ -374,6 +374,26 @@ pub fn synth_warning_beep() -> SoundBuffer {
     }
 }
 
+/// Three quick rising chirps: the warning receiver hears something new.
+pub fn synth_threat_chirp() -> SoundBuffer {
+    const CHIRP_S: f32 = 0.07;
+    let n = (SAMPLE_RATE as f32 * 3.0 * CHIRP_S) as usize;
+    let mut phase = 0.0f32;
+    let samples: Vec<f32> = (0..n)
+        .map(|i| {
+            let t = (i as f32 / SAMPLE_RATE as f32) % CHIRP_S;
+            phase = (phase + (1500.0 + 12_000.0 * t) / SAMPLE_RATE as f32).fract();
+            let env = (t / 0.004).min(1.0) * ((CHIRP_S - t) / 0.02).clamp(0.0, 1.0);
+            (TAU * phase).sin() * env * 0.30
+        })
+        .collect();
+    SoundBuffer {
+        sample_rate: SAMPLE_RATE,
+        samples: Arc::from(samples),
+        looping: false,
+    }
+}
+
 /// Crossfades the last 20 ms into the start so loops have zero click artefacts.
 fn make_looping(mut samples: Vec<f32>) -> SoundBuffer {
     let xfade = (SAMPLE_RATE / 50) as usize; // 20 ms

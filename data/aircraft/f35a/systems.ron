@@ -70,6 +70,8 @@ SystemsSpec(
         emergency_oxygen_s: 600.0,
         origin: (source: "8,000 ft and 5 psi: usual for fighters, US defence report ADA426909 as read in a search extract. Oxygen: made on board, public", estimated: true),
     ),
-    radar: Some((name: "AN/APG-81", range_m: 55000.0, half_width_rad: 1.0472, scan_rad_s: None,
+    radar: Some((name: "AN/APG-81", range_m: 55000.0, half_width_rad: 1.0472, symbol: "35", scan_rad_s: None,
         origin: (source: "Name: public. Range is in the scale of the game, where the F-16C's stays at 35 km; the ratio to the others, the width and the speed are estimates", estimated: true))),
+    defence: (jammer_warm_s: None, missile_warning: true,
+        origin: Some((source: "Six cameras AN/AAQ-37 warn of missiles: public. The range is an estimate", estimated: true))),
 )

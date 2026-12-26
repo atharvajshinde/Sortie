@@ -46,11 +46,13 @@ pub enum DisplayPage {
     Threats,
     /// Which devices work.
     SelfTest,
+    /// Camera for targets.
+    Sensor,
 }
 
 impl DisplayPage {
     /// All of them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Radar,
         Self::Stores,
         Self::Engine,
@@ -63,6 +65,7 @@ impl DisplayPage {
         Self::Checklist,
         Self::Threats,
         Self::SelfTest,
+        Self::Sensor,
     ];
 
     /// Its name in plain words.
@@ -80,6 +83,7 @@ impl DisplayPage {
             Self::Checklist => "Checklist",
             Self::Threats => "Threats",
             Self::SelfTest => "Self-test",
+            Self::Sensor => "Camera",
         }
     }
 }
@@ -109,17 +113,37 @@ pub enum DisplayKey {
     Divide,
     /// Goes on to the next of the four parts.
     Part,
+    /// Next mode of the radar.
+    RadarMode,
+    /// Next width of its search.
+    RadarWidth,
+    /// It looks higher, or lower.
+    AntennaUp,
+    AntennaDown,
+    /// Next mode of the dispenser of flares and chaff.
+    DispenserMode,
+    /// How much leaves it at once.
+    DispenserProgram,
+    /// Next target of the camera.
+    SensorTarget,
+    /// Shows bright things dark.
+    SensorInvert,
 }
 
 impl DisplayKey {
     /// Whether it does anything on this page.
     pub fn works_on(self, page: DisplayPage) -> bool {
-        use DisplayPage::{Checklist, Faults, Map, Radar, Situation, Stores};
+        use DisplayPage::{Checklist, Faults, Map, Radar, Sensor, Situation, Stores, Threats};
         match self {
-            Self::Wider | Self::Nearer => matches!(page, Radar | Situation | Map),
+            Self::Wider | Self::Nearer => matches!(page, Radar | Situation | Map | Sensor),
             Self::Declutter => matches!(page, Situation | Map),
             Self::Next | Self::Back => matches!(page, Faults | Checklist),
             Self::Weapon => page == Stores,
+            Self::RadarMode | Self::RadarWidth | Self::AntennaUp | Self::AntennaDown => {
+                page == Radar
+            }
+            Self::DispenserMode | Self::DispenserProgram => page == Threats,
+            Self::SensorTarget | Self::SensorInvert => page == Sensor,
             _ => true,
         }
     }
@@ -171,7 +195,8 @@ impl Displays {
             found.map(|k| k.1).find(|k| k.works_on(page))
         };
         match menu {
-            Some(m) => self.menus.get(m).and_then(|keys| of(keys)),
+            // There such a key works whatever the page behind it is.
+            Some(m) => (self.menus.get(m)?.iter().find(|k| k.0 == number)).map(|k| k.1),
             None => of(&self.tools),
         }
         .or_else(|| of(&self.frame).filter(|k| menu.is_none() || *k != DisplayKey::Declutter))

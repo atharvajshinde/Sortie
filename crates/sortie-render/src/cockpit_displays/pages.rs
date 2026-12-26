@@ -199,14 +199,50 @@ pub(super) fn radar_page(c: &mut Canvas, h: &HudState, a: &AvionicsState, range_
     let scale = range_nm.unwrap_or_else(|| radar_scale_nm(a));
     c.text(4.0, 62.0, 11.0, GREEN, &format!("{scale:.0}"));
 
+    let r = &a.radar;
+    c.text(
+        4.0,
+        80.0,
+        9.0,
+        if r.works { GREEN } else { AMBER },
+        r.state.as_str(),
+    );
+    c.text(4.0, 96.0, 9.0, GREEN, &format!("{:+.0}", r.tilt_deg));
+    let at = |az_rad: f32| mid + (az_rad.to_degrees() / 60.0).clamp(-1.0, 1.0) * 0.5 * (X1 - X0);
+    if r.works && r.half_width_rad.to_degrees() < 59.0 {
+        for side in [-1.0, 1.0] {
+            let x = at(side * r.half_width_rad);
+            c.line(x, Y1, x, Y0, 1.0, DIM);
+        }
+    }
+    if let Some(beam) = r.beam.filter(|_| r.works) {
+        let x = at(beam * r.half_width_rad);
+        c.line(x - 4.0, Y0 + 6.0, x, Y0, 1.6, CYAN);
+        c.line(x, Y0, x + 4.0, Y0 + 6.0, 1.6, CYAN);
+    }
+
     let mut any = false;
     for t in a.contacts.iter().flatten() {
         any = true;
+        if t.jammed {
+            // Only the direction is known.
+            let x = at(t.azimuth_rad);
+            for i in 0..12 {
+                let y = Y1 + 15.0 * i as f32;
+                c.line(x, y, x, y + 8.0, 2.0, if t.locked { AMBER } else { WHITE });
+            }
+            c.text_mid(x, Y1 + 4.0, 9.0, AMBER, "JAM");
+            continue;
+        }
         let x = mid + (t.azimuth_rad.to_degrees() / 60.0).clamp(-1.0, 1.0) * 0.5 * (X1 - X0);
         let y = Y0 + (Y1 - Y0) * (t.range_m / M_PER_NM / scale).clamp(0.0, 1.0);
         let col = if t.friendly { GREEN } else { WHITE };
         if t.friendly {
             c.circle(x, y, 6.0, 2.0, col);
+        } else if t.linked {
+            c.rect(x - 5.0, y - 5.0, 10.0, 10.0, CYAN);
+        } else if t.remembered {
+            c.rect(x - 4.0, y - 4.0, 8.0, 8.0, DIM);
         } else {
             c.fill(x - 5.0, y - 5.0, 10.0, 10.0, col);
         }
@@ -425,9 +461,16 @@ pub(super) fn rwr_page(c: &mut Canvas, a: &AvionicsState) {
         let r = if i % 3 == 0 { 50.0 } else { 54.0 };
         c.line(m + s * r, m - k * r, m + s * 58.0, m - k * 58.0, 1.4, GREEN);
     }
+    let mut before: Vec<(f32, f32)> = Vec::new();
     for t in a.threats.iter().flatten() {
-        let r = 12.0 + 40.0 * (1.0 - t.strength.clamp(0.0, 1.0));
+        let mut r = 12.0 + 40.0 * (1.0 - t.strength.clamp(0.0, 1.0));
         let (s, k) = t.azimuth_rad.sin_cos();
+        // Outwards until nothing covers it any more.
+        let free = |r: f32| (before.iter()).all(|b| (b.0 - s * r).hypot(b.1 + k * r) > 15.0);
+        while a.defence.apart && r < 52.0 && !free(r) {
+            r += 3.0;
+        }
+        before.push((s * r, -k * r));
         let (x, y) = (m + s * r, m - k * r);
         let col = match t.level {
             ThreatLevel::Search => GREEN,
@@ -437,6 +480,7 @@ pub(super) fn rwr_page(c: &mut Canvas, a: &AvionicsState) {
         // A hat marks an airborne radar.
         c.line(x - 5.0, y + 4.0, x, y - 5.0, 1.8, col);
         c.line(x, y - 5.0, x + 5.0, y + 4.0, 1.8, col);
+        c.text_mid(x, y + 1.5, 7.0, col, t.symbol.as_str());
         if t.level != ThreatLevel::Search {
             let d = 9.5;
             for (p, q) in [

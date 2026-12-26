@@ -91,7 +91,16 @@ SIMULATED = {
     "ufc_tacan", "ufc_ils", "ufc_beacon", "ufc_datalink", "ufc_com_1", "ufc_com_2", "ufc_iff",
     "ufc_list", "ufc_left_1", "ufc_left_2", "ufc_left_3", "ufc_right_1", "ufc_right_2",
     "ufc_right_3", "ufc_option_1", "ufc_option_2", "ufc_option_3", "ufc_option_4", "ufc_option_5",
-    "fault_ack", "ufc_emergency", "ufc_data_control",
+    "fault_ack", "ufc_emergency", "ufc_data_control", "ufc_weather",
+    # Radar, sensors and defence.
+    "radar_power", "radar_transmit", "radar_mode", "radar_range", "radar_elevation", "mode_ground",
+    "emission_silent", "emission_level", "rwr_power", "rwr_separate", "rwr_ship", "ew_warning",
+    "missile_warning", "dispenser_power", "dispenser_mode", "dispenser_select", "jammer_power",
+    "jammer_enable", "jammer_mode", "jammer_set", "jammer_transmit", "jammer_receive",
+    "jammer_standby", "sensor_power", "sensor_station_left", "sensor_station_right", "sensor_gain",
+    "sensor_level", "laser_arm", "page_cameras", "hud_raster_brightness", "hud_raster_contrast",
+    "helmet_camera", "helmet_camera_brightness", "iff_antenna", "intercom_hot_mic",
+    "terrain_volume", "master_volume",
 }
 SIMULATED_SCREENS = ("osb_", "screen_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

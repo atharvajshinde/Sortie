@@ -340,8 +340,31 @@ pub struct RadarSpec {
     pub half_width_rad: f64,
     /// Speed of the beam from side to side; none for a fixed electronic antenna.
     pub scan_rad_s: Option<f64>,
+    /// Two letters for it on the warning receiver of another jet.
+    pub symbol: String,
     /// Origin of the figures.
     pub origin: Origin,
+}
+
+impl RadarSpec {
+    /// [`Self::symbol`], filled up with blanks.
+    pub fn symbol(&self) -> [u8; 2] {
+        let mut letters = self.symbol.bytes().filter(u8::is_ascii_graphic);
+        [(); 2].map(|()| letters.next().unwrap_or(b' '))
+    }
+}
+
+/// What protects a jet, beside flares, chaff and a warning receiver, which
+/// every armed one has.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefenceSpec {
+    /// Time until its jammer is ready, if it has one.
+    pub jammer_warm_s: Option<f64>,
+    /// It has a sensor that sees the flames of missiles.
+    pub missile_warning: bool,
+    /// Origin of the figures.
+    pub origin: Option<Origin>,
 }
 
 /// Every system of one kind of jet.
@@ -360,6 +383,9 @@ pub struct SystemsSpec {
     pub air: AirSpec,
     /// Radar, if it has one.
     pub radar: Option<RadarSpec>,
+    /// What protects it.
+    #[serde(default)]
+    pub defence: DefenceSpec,
     /// The digits below the HUD open the pages that their labels name.
     #[serde(default)]
     pub digits_open_pages: bool,
@@ -374,6 +400,7 @@ impl Default for SystemsSpec {
         };
         Self {
             digits_open_pages: false,
+            defence: DefenceSpec::default(),
             electrics: ElectricsSpec {
                 sources: Vec::new(),
                 loads: Vec::new(),

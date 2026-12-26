@@ -3,7 +3,7 @@
 // screen of this jet is published in detail: all estimated.
 (
     names: [(Radar, "FCR"), (Stores, "SMS"), (Engine, "ENG"), (Systems, "SYS"), (Fuel, "FUEL"), (Controls, "FCS"),
-        (Situation, "TSD"), (Map, "MAP"), (Faults, "ICAW"), (Checklist, "CHKL"), (Threats, "EW"), (SelfTest, "BIT")],
+        (Situation, "TSD"), (Map, "MAP"), (Faults, "ICAW"), (Checklist, "CHKL"), (Threats, "EW"), (SelfTest, "BIT"), (Sensor, "EOTS")],
     menu: "MENU",
     frame: [(15, Menu(0))],
     tools: [(14, Nearer), (13, Wider), (14, Back), (13, Next), (14, Weapon), (12, Part), (11, Divide)],
@@ -11,5 +11,8 @@
         [(14, Open(Radar)), (13, Open(Stores)), (12, Open(Situation)), (11, Open(Map))],
         [(14, Open(Engine)), (13, Open(Fuel)), (12, Open(Systems)), (11, Open(Controls))],
         [(14, Open(Threats)), (13, Open(Faults)), (12, Open(Checklist)), (11, Open(SelfTest))],
+        [(14, Open(Sensor)), (13, SensorTarget), (12, SensorInvert)],
+        [(14, RadarMode), (13, RadarWidth), (12, AntennaUp), (11, AntennaDown)],
+        [(14, DispenserMode), (13, DispenserProgram)],
     ],
 )

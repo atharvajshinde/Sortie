@@ -48,6 +48,8 @@ pub enum Page {
     Datalink,
     /// Faults of the jet.
     Faults,
+    /// Wind and clouds.
+    Weather,
 }
 
 /// Pages that MENU goes through.
@@ -64,7 +66,7 @@ const ROUND: [Page; 9] = [
 ];
 
 /// Keys, and what they mean.
-const KEYS: [(Switch, Key); 39] = {
+const KEYS: [(Switch, Key); 40] = {
     use Key::*;
     [
         (Switch::Key0, Digit(0)),
@@ -106,6 +108,7 @@ const KEYS: [(Switch, Key); 39] = {
         (Switch::DataControl, Sequence),
         (Switch::FaultAcknowledge, Open(Page::Faults, 0)),
         (Switch::EmergencyKey, Emergency),
+        (Switch::PageWeather, Open(Page::Weather, 0)),
     ]
 };
 
@@ -378,7 +381,7 @@ impl Navigation {
             }
         };
         Some(match me.page {
-            Page::Home | Page::Faults | Page::Datalink => return None,
+            Page::Home | Page::Faults | Page::Datalink | Page::Weather => return None,
             Page::Steer => {
                 let number = match self.number() {
                     Some(n) => format!("{n}  {label}"),

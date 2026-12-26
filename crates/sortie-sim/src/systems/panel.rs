@@ -479,6 +479,70 @@ switches! {
     LampTest: "lamp_test", BUTTON, 0, 0, PilotSpring;
     /// Brightness of the head-up display.
     HudBrightness: "hud_brightness", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Radar.
+    RadarPower: "radar_power", Motion::Stops(&[&["max", "on"], &["min", "off"]]), 0, 1, Helped;
+    /// It sends, or keeps silent.
+    RadarTransmit: "radar_transmit", CUT, 0, 0, Helped;
+    /// What it does, as [`super::RadarMode`].
+    RadarMode: "radar_mode", Motion::Stops(&[&["min", "search"], &["single target"], &["combat in the HUD"], &["combat, vertical"], &["combat, straight ahead"], &["ground map"], &["max", "moving targets"]]), 0, 0, Pilot;
+    /// How far it looks to the sides. No control but keys of its page.
+    RadarWidth: "radar_width", Motion::Stops(&[&["wide"], &["medium"], &["narrow"]]), 0, 0, Pilot;
+    /// How high it looks; the middle is level.
+    RadarElevation: "radar_elevation", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// All that sends keeps silent.
+    EmissionSilent: "emission_silent", Motion::Stops(&[&["norm"], &["silent"]]), 0, 0, Helped;
+    /// How strongly the radar sends.
+    EmissionLevel: "emission_level", Motion::Knob, KNOB_FULL, KNOB_FULL, Helped;
+    /// Warning receiver.
+    RwrPower: "rwr_power", CUT, 0, 1, Helped;
+    /// Moves symbols of the warning receiver apart, or back.
+    RwrSeparate: "rwr_separate", BUTTON, 0, 0, PilotSpring;
+    /// Shows ships on it, or not.
+    RwrShip: "rwr_ship", BUTTON, 0, 0, PilotSpring;
+    /// Sensor for the flames of missiles.
+    MissileWarning: "missile_warning", CUT, 0, 1, Helped;
+    /// Tells of launches, or not.
+    LaunchWarning: "ew_warning", CUT, 0, 0, Helped;
+    /// Dispenser of flares and chaff.
+    DispenserPower: "dispenser_power", CUT, 0, 1, Helped;
+    /// What it does, as [`super::DispenserMode`].
+    DispenserMode: "dispenser_mode", Motion::Stops(&[&["min", "off"], &["stby"], &["man"], &["semi"], &["max", "auto"]]), 2, 0, Helped;
+    /// Flares and chaff, flares, or chaff.
+    DispenserLoad: "dispenser_select", Motion::Stops(&[&["min", "flares and chaff"], &["flares"], &["max", "chaff"]]), 0, 0, Helped;
+    /// Bundles for one press: 1, 2 or 4. No control but a key of a page.
+    DispenserProgram: "dispenser_program", Motion::Stops(&[&["1"], &["2"], &["4"]]), 0, 0, Pilot;
+    /// Jammer.
+    JammerPower: "jammer_power", MASTER, 0, 0, Helped;
+    /// It sends all the time.
+    JammerEnable: "jammer_enable", GUARDED, 0, 0, Helped;
+    /// Off, standby, by itself, all the time.
+    JammerMode: "jammer_mode", Motion::Stops(&[&["min", "off"], &["stby"], &["auto"], &["max", "always"]]), 0, 0, Helped;
+    /// It answers, or sends all the time.
+    JammerSet: "jammer_set", TWO, 0, 0, Helped;
+    /// Strength of its noise.
+    JammerTransmit: "jammer_transmit", Motion::Knob, KNOB_FULL, KNOB_FULL, Helped;
+    /// How closely it listens.
+    JammerReceive: "jammer_receive", Motion::Knob, KNOB_FULL, KNOB_FULL, Helped;
+    /// Keeps it warm while it is silent, or not.
+    JammerStandby: "jammer_standby", Motion::Stops(&[&["max", "kept warm"], &["min", "cools"]]), 0, 0, Helped;
+    /// Camera for targets on the ground.
+    SensorPower: "sensor_power", Motion::Stops(&[&["on"], &["middle"], &["off"]]), 0, 2, Helped;
+    /// Station with the camera that looks ahead for the HUD.
+    SensorLeft: "sensor_station_left", CUT, 0, 1, Helped;
+    /// Station with the camera for targets.
+    SensorRight: "sensor_station_right", CUT, 0, 1, Helped;
+    /// Laser that measures how far the target is.
+    LaserArm: "laser_arm", Motion::Stops(&[&["off"], &["arm", "on"]]), 0, 0, Pilot;
+    /// Antenna of the set that answers who the jet is.
+    IdentAntenna: "iff_antenna", Motion::Stops(&[&["upper"], &["lower"]]), 0, 0, Helped;
+    /// The pilot's own microphone is always heard.
+    HotMic: "intercom_hot_mic", STOPS_OFF_ON, 0, 0, Helped;
+    /// Loudness of the warning that the ground is near.
+    TerrainVolume: "terrain_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of everything in the helmet.
+    MasterVolume: "master_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Page with wind and clouds.
+    PageWeather: "ufc_weather", Motion::Stops(&[&["middle"], &["up"], &["down"]]), 0, 0, PilotSpring;
 }
 
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
@@ -537,6 +601,25 @@ impl Switch {
         matches!(self.row().motion, Motion::Stops(s) if s.len() == 2)
     }
 
+    /// How many places it has, if it does not turn freely.
+    pub const fn stops(self) -> Option<usize> {
+        match self.row().motion {
+            Motion::Stops(s) => Some(s.len()),
+            Motion::Knob => None,
+        }
+    }
+
+    /// What its place `at` is called.
+    pub fn stop_name(self, at: u8) -> &'static str {
+        match self.row().motion {
+            Motion::Stops(s) => s
+                .get(usize::from(at))
+                .and_then(|n| n.last())
+                .map_or("", |n| *n),
+            Motion::Knob => "",
+        }
+    }
+
     /// Whether it can stand at `at`.
     pub const fn can_be(self, at: u8) -> bool {
         let last = match self.row().motion {
@@ -579,6 +662,22 @@ impl Switch {
                     | Self::FuelGauge
                     | Self::GearHorn
                     | Self::HookBypass
+                    | Self::RadarPower
+                    | Self::RadarTransmit
+                    | Self::RadarMode
+                    | Self::RadarWidth
+                    | Self::RwrPower
+                    | Self::RwrSeparate
+                    | Self::RwrShip
+                    | Self::MissileWarning
+                    | Self::LaunchWarning
+                    | Self::SensorPower
+                    | Self::SensorLeft
+                    | Self::SensorRight
+                    | Self::LaserArm
+                    | Self::IdentAntenna
+                    | Self::HotMic
+                    | Self::PageWeather
             )
     }
 

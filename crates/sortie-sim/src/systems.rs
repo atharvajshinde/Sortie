@@ -5,6 +5,7 @@
 //! here changes how the jet flies.
 
 mod air;
+mod defence;
 mod electrics;
 mod engine_care;
 mod flight_control;
@@ -13,12 +14,15 @@ mod helper;
 mod hydraulics;
 mod navigation;
 mod panel;
+mod radar;
 mod radios;
 pub mod spec;
 mod start;
 mod up_front;
 
 pub use air::AirState;
+pub(crate) use defence::FLAME_SEEN_M;
+pub use defence::{Danger, Defence, DispenserMode, JammerState, Release};
 pub use electrics::{Electrics, Place, Power};
 pub use engine_care::EngineCare;
 pub(crate) use engine_care::Fire;
@@ -31,6 +35,7 @@ pub use navigation::{
     Landing, MOST_POINTS, Motion, Navigation, STANDARD_HPA, Source, Station, Steerpoint, Tacan,
 };
 pub use panel::{KNOB_FULL, Panel, Switch};
+pub use radar::{Radar, RadarHealth, RadarMode, Track};
 pub use radios::{CHANNELS, Radios, Speaker};
 pub use start::{Crank, Starter};
 pub use up_front::{LINES, Page, UpFront};

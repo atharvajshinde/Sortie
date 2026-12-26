@@ -79,6 +79,10 @@ pub struct EnemySpawn {
     /// A target drone: flies its circle and never fights.
     #[serde(default)]
     pub drone: bool,
+    /// Covers itself with noise, so that a radar sees only its direction until
+    /// close in.
+    #[serde(default)]
+    pub jams: bool,
     /// An aircraft to protect or, if not friendly, a raider to stop: flies
     /// straight to `patrol_m` and never fights.
     #[serde(default)]

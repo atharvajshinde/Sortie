@@ -7,7 +7,8 @@
         (Situation, "HSI"), (Map, "TSD"), (Faults, "FAULT"), (Checklist, "CHKL"), (Threats, "TEWS"), (SelfTest, "BIT")],
     menu: "M",
     frame: [(13, Menu(0)), (11, Swap)],
-    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (15, Declutter)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (15, Declutter),
+        (1, RadarMode), (2, RadarWidth), (6, AntennaUp), (7, AntennaDown), (1, DispenserMode), (2, DispenserProgram)],
     menus: [[
         (20, Open(Radar)), (19, Open(Stores)), (18, Open(Situation)), (17, Open(Map)), (16, Open(Threats)),
         (6, Open(Engine)), (7, Open(Fuel)), (8, Open(Systems)), (9, Open(Controls)), (10, Open(SelfTest)),

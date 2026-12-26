@@ -12,7 +12,8 @@ use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine};
 use sortie_sim::systems::{
-    BATTERY_S, Handling, LINES, Lateral, Page, Power, Source, Speaker, Switch, Vertical, wanted,
+    BATTERY_S, Handling, LINES, Lateral, Page, Power, Radios, Source, Speaker, Switch, Vertical,
+    wanted,
 };
 
 use super::FlightSession;
@@ -104,7 +105,7 @@ impl FlightSession {
         }
     }
 
-    fn put(&mut self, p: &Places) {
+    pub(super) fn put(&mut self, p: &Places) {
         self.inputs.panel = p.panel;
         self.inputs.gear_down = p.gear_down;
         self.inputs.tailhook_down = p.hook_down;
@@ -116,7 +117,9 @@ impl FlightSession {
         };
         self.master_arm = p.master_arm;
         self.hud_mode = p.weapon;
-        self.pending_deploy_flare |= p.flare;
+        if p.flare {
+            self.ask_flares();
+        }
     }
 
     /// Does what keys and buttons ask of the switches.
@@ -297,7 +300,9 @@ impl FlightSession {
             &self.world.airframe.spec.systems,
         );
         let (panel, cockpit) = (&mut self.inputs.panel, &self.cockpit);
-        panel.forget(|s| cockpit.has_switch(s));
+        let at = *panel;
+        // What only a key works begins where it belongs in flight.
+        panel.forget(|s| cockpit.has_switch(s) || (at.at(s) > 0 && cockpit.has_key(s)));
         cockpit.hold(panel);
         // One switch for both engines.
         if !cockpit.has_switch(Switch::AntiIce2) {
@@ -444,8 +449,14 @@ impl FlightSession {
         };
         let panel = &self.inputs.panel;
         let bank_rad = self.world.player().state.euler_rad().2;
-        let own = panel.knob(Switch::VoiceVolume) * panel.knob(Switch::IntercomVolume);
+        let own = panel.knob(Switch::VoiceVolume) * self.helmet_volume();
         own * (self.world.nav.radios).loudness(panel, who, bank_rad.cos() > 0.0)
+    }
+
+    /// Loudness of everything that comes out of the helmet.
+    pub(super) fn helmet_volume(&self) -> f32 {
+        let panel = &self.inputs.panel;
+        panel.knob(Switch::IntercomVolume) * panel.knob(Switch::MasterVolume)
     }
 
     /// Loudness of the letters that a beacon sends at this moment.
@@ -482,6 +493,7 @@ impl FlightSession {
         let lines = match nav.up_front.page {
             Page::Faults => self.fault_page(),
             Page::Datalink => self.flight_members(),
+            Page::Weather => self.weather_page(),
             _ => {
                 let flow = jet.engines().iter().map(|e| e.fuel_flow_kg_s).sum();
                 nav.page_lines(jet.fuel_kg, flow)?
@@ -532,6 +544,10 @@ impl FlightSession {
             && !panel.on(Switch::DatalinkMode);
         let mut others = (self.world.aircraft.iter())
             .filter(|a| linked && a.id != me.id && a.friendly && a.is_alive())
+            .filter(|a| {
+                let to = a.state.pos_ned_m - me.state.pos_ned_m;
+                Radios::antenna_reaches(panel, me.state.att.conjugate() * to)
+            })
             .map(|a| {
                 let to = a.state.pos_ned_m - me.state.pos_ned_m;
                 let bearing = to.y.atan2(to.x).to_degrees().rem_euclid(360.0);

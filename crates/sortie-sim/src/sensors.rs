@@ -49,7 +49,52 @@ pub struct RadarContactSim {
     pub locked: bool,
     /// True if identified as friendly.
     pub friendly: bool,
+    /// Its noise hides how far it is. Range and closure are then what they
+    /// really are, and nobody may show or use them.
+    pub jammed: bool,
+    /// It is out of sight, and shown where it should be by now.
+    pub remembered: bool,
 }
+
+/// Where a radar looks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Volume {
+    /// Range against an echo of 1 m^2.
+    pub range_m: f64,
+    /// What it reaches beyond that because it dwells longer, or less because
+    /// it sends weakly.
+    pub gain: f64,
+    /// To either side of the nose.
+    pub side_rad: f64,
+    /// From the lowest to the highest place, from the nose.
+    pub up_rad: (f64, f64),
+    /// The same above the horizon, if that counts too.
+    pub above_horizon_rad: Option<(f64, f64)>,
+}
+
+impl Volume {
+    /// Everything the antenna can see.
+    pub const fn search(range_m: f64) -> Self {
+        Self {
+            range_m,
+            gain: 1.0,
+            side_rad: RADAR_MAX_AZ_RAD,
+            up_rad: (-RADAR_MAX_EL_RAD, RADAR_MAX_EL_RAD),
+            above_horizon_rad: None,
+        }
+    }
+}
+
+/// A jet below the radar that comes nearer or goes away more slowly than this
+/// over the ground looks like the ground (estimated, as in
+/// [`crate::radar_missile`]).
+const NOTCH_MPS: f64 = 45.0;
+/// The beam must point down this steeply for that, as a sine.
+const DOWN_SIN: f64 = 0.035;
+/// An ordinary echo is too strong for that any closer.
+const CLUTTER_ENDS_M: f64 = 4_000.0;
+/// The noise of a jammer is seen from farther than a jet, by this much.
+const NOISE_REACH: f64 = 1.5;
 
 /// Tests unobstructed terrain line-of-sight between two NED points by marching
 /// samples along the segment and checking altitude against `ground_height_m(render_x, render_z)`.
@@ -84,7 +129,7 @@ pub fn scan_radar<F>(
     own_att: DQuat,
     targets: &[SensorTarget],
     locked_id: Option<u32>,
-    max_range_m: f64,
+    volume: &Volume,
     ground_height_m: &F,
 ) -> Vec<RadarContactSim>
 where
@@ -98,7 +143,20 @@ where
         }
         let rel_ned = t.pos_ned_m - own_pos_ned;
         let range_m = rel_ned.length();
-        if range_m < 1.0 || range_m > max_range_m * t.echo.range_share(-rel_ned) {
+        let share = t.echo.range_share(-rel_ned);
+        let jammed = t.echo.hides_range(range_m);
+        let reach_m = volume.range_m
+            * if jammed {
+                NOISE_REACH
+            } else {
+                share * volume.gain
+            };
+        if range_m < 1.0 || range_m > reach_m {
+            continue;
+        }
+        let los_unit = rel_ned / range_m;
+        let looks_down = los_unit.z > DOWN_SIN && range_m > CLUTTER_ENDS_M * share;
+        if looks_down && !jammed && t.vel_ned_mps.dot(los_unit).abs() < NOTCH_MPS {
             continue;
         }
         let rel_body = att_inv * rel_ned;
@@ -108,13 +166,17 @@ where
         let az = rel_body.y.atan2(rel_body.x);
         let horiz = rel_body.x.hypot(rel_body.y).max(1e-6);
         let el = (-rel_body.z).atan2(horiz);
-        if az.abs() > RADAR_MAX_AZ_RAD || el.abs() > RADAR_MAX_EL_RAD {
+        let (low, high) = volume.up_rad;
+        if az.abs() > volume.side_rad || el < low || el > high {
+            continue;
+        }
+        let above = -los_unit.z.asin();
+        if (volume.above_horizon_rad).is_some_and(|(low, high)| above < low || above > high) {
             continue;
         }
         if !has_terrain_los(own_pos_ned, t.pos_ned_m, ground_height_m) {
             continue;
         }
-        let los_unit = rel_ned / range_m;
         let closure_mps = -(t.vel_ned_mps - own_vel_ned).dot(los_unit);
         out.push(RadarContactSim {
             id: t.id,
@@ -124,6 +186,8 @@ where
             closure_mps,
             locked: locked_id == Some(t.id),
             friendly: t.friendly,
+            jammed,
+            remembered: false,
         });
     }
     out.sort_by(|a, b| {
@@ -264,7 +328,7 @@ mod tests {
             DQuat::IDENTITY,
             &[],
             None,
-            DEFAULT_RADAR_RANGE_M,
+            &Volume::search(DEFAULT_RADAR_RANGE_M),
             &flat,
         );
         assert!(contacts.is_empty());
@@ -311,7 +375,7 @@ mod tests {
             own_att,
             &targets,
             Some(1),
-            DEFAULT_RADAR_RANGE_M,
+            &Volume::search(DEFAULT_RADAR_RANGE_M),
             &flat,
         );
         assert_eq!(res.len(), 1);
@@ -356,7 +420,7 @@ mod tests {
             DQuat::IDENTITY,
             &targets,
             None,
-            DEFAULT_RADAR_RANGE_M,
+            &Volume::search(DEFAULT_RADAR_RANGE_M),
             &ridge,
         );
         assert!(

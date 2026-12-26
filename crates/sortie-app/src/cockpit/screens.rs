@@ -6,14 +6,18 @@
 use sortie_assets::displays::{BUTTONS, DisplayKey, DisplayPage, Displays, SCREENS};
 use sortie_render::avionics::{ScreenView, TextLine, Tune};
 use sortie_render::hud::HudMode;
+use sortie_sim::systems::Switch;
 
 /// Ranges of radar, situation and map, NM.
-const RANGES_NM: [f32; 6] = [5.0, 10.0, 20.0, 40.0, 80.0, 160.0];
+pub(super) const RANGES_NM: [f32; 6] = [5.0, 10.0, 20.0, 40.0, 80.0, 160.0];
 /// Place in it from which the pilot starts.
 const FIRST_RANGE: usize = 2;
+/// Angle across the picture of the camera for each of these places, degrees.
+const ZOOMS_DEG: [f32; 6] = [0.8, 1.6, 3.2, 6.4, 13.0, 26.0];
 /// Lines that one push moves a list by.
 const LIST_STEP: u8 = 4;
 const LIST_END: u8 = 16;
+
 /// How far one push moves a rocker.
 const TUNE_STEP: f32 = 0.1;
 
@@ -24,6 +28,80 @@ pub enum Rocker {
     Contrast,
     Symbols,
     Gain,
+}
+
+/// What a button asks of the flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The next weapon.
+    Weapon,
+    /// The next place of a switch.
+    Next(Switch),
+    /// The antenna of the radar higher, or lower.
+    Tilt(bool),
+}
+
+/// How the camera for targets is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    /// 0 follows the lock or the steerpoint; above it counts targets on the
+    /// ground.
+    pub target: usize,
+    /// How many of those it can see now.
+    pub count: usize,
+    pub inverted: bool,
+    pub gain: f32,
+    pub level: f32,
+    pub fov_deg: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            target: 0,
+            count: 0,
+            inverted: false,
+            gain: 0.5,
+            level: 0.5,
+            fov_deg: ZOOMS_DEG[FIRST_RANGE],
+        }
+    }
+}
+
+impl Camera {
+    pub(super) fn turn(&mut self, rocker: Rocker, up: bool) {
+        let v = match rocker {
+            Rocker::Gain => &mut self.gain,
+            _ => &mut self.level,
+        };
+        *v = (*v + if up { TUNE_STEP } else { -TUNE_STEP }).clamp(0.0, 1.0);
+    }
+
+    pub(super) fn tuned(&self, rocker: Rocker) -> f32 {
+        match rocker {
+            Rocker::Gain => self.gain,
+            _ => self.level,
+        }
+    }
+
+    pub(super) fn zoomed(self, place: usize) -> Self {
+        Self {
+            fov_deg: ZOOMS_DEG[place],
+            ..self
+        }
+    }
+}
+
+/// The switch that a key moves to its next place.
+fn switch_of(key: DisplayKey) -> Option<Switch> {
+    Some(match key {
+        DisplayKey::RadarMode => Switch::RadarMode,
+        DisplayKey::RadarWidth => Switch::RadarWidth,
+        DisplayKey::AntennaUp | DisplayKey::AntennaDown => Switch::RadarElevation,
+        DisplayKey::DispenserMode => Switch::DispenserMode,
+        DisplayKey::DispenserProgram => Switch::DispenserProgram,
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -57,6 +135,7 @@ pub struct Screens {
     all: [Screen; SCREENS],
     /// Pages kept under numbers on the left and the right screen.
     slots: [Vec<DisplayPage>; 2],
+    pub camera: Camera,
 }
 
 impl Screens {
@@ -64,6 +143,7 @@ impl Screens {
         Self {
             all: Default::default(),
             slots: displays.slots.clone(),
+            camera: Camera::default(),
         }
     }
 
@@ -119,18 +199,40 @@ impl Screens {
         }
     }
 
-    /// Pushes button `number`. True if it asks for the next weapon, which the
-    /// flight must do.
+    /// The switches that buttons of the screens work.
+    pub fn keys<'a>(&self, displays: &'a Displays) -> impl Iterator<Item = Switch> + 'a {
+        let menus = displays.menus.iter().flatten();
+        (displays.tools.iter().chain(menus)).filter_map(|k| switch_of(k.1))
+    }
+
+    /// Place of the range of a screen, and a new one.
+    pub fn range(&self, side: usize) -> usize {
+        self.all[side].range.unwrap_or(FIRST_RANGE)
+    }
+
+    pub fn set_range(&mut self, side: usize, to: usize) {
+        self.all[side].range = Some(to.min(RANGES_NM.len() - 1));
+    }
+
+    /// Place of the range of the first screen that was opened at this page.
+    pub fn range_of(&self, page: DisplayPage) -> usize {
+        let shows = |s: &&Screen| match s.parts {
+            Some((pages, _)) => pages.contains(&page),
+            None => s.page == Some(page),
+        };
+        let found = self.all.iter().find(shows).and_then(|s| s.range);
+        found.unwrap_or(FIRST_RANGE)
+    }
+
+    /// Pushes button `number`. Says what the flight must do for it.
     pub fn press(
         &mut self,
         displays: &Displays,
         side: usize,
         number: usize,
         now: (HudMode, bool),
-    ) -> bool {
-        let Some(key) = self.key(displays, side, number, now) else {
-            return false;
-        };
+    ) -> Option<Ask> {
+        let key = self.key(displays, side, number, now)?;
         let page = self.page(side, now.0, now.1);
         let s = &mut self.all[side];
         match key {
@@ -170,7 +272,17 @@ impl Screens {
             }
             DisplayKey::Next => s.from = (s.from + LIST_STEP).min(LIST_END),
             DisplayKey::Back => s.from = s.from.saturating_sub(LIST_STEP),
-            DisplayKey::Weapon => return true,
+            DisplayKey::Weapon => return Some(Ask::Weapon),
+            DisplayKey::AntennaUp => return Some(Ask::Tilt(true)),
+            DisplayKey::AntennaDown => return Some(Ask::Tilt(false)),
+            DisplayKey::RadarMode
+            | DisplayKey::RadarWidth
+            | DisplayKey::DispenserMode
+            | DisplayKey::DispenserProgram => return switch_of(key).map(Ask::Next),
+            DisplayKey::SensorTarget => {
+                self.camera.target = (self.camera.target + 1) % (self.camera.count + 1);
+            }
+            DisplayKey::SensorInvert => self.camera.inverted = !self.camera.inverted,
             DisplayKey::Declutter => s.declutter = !s.declutter,
             DisplayKey::Divide => {
                 s.parts = match s.parts {
@@ -195,7 +307,7 @@ impl Screens {
                 }
             }
         }
-        false
+        None
     }
 
     /// Shows a page on a screen, for a key that does only that.
@@ -259,6 +371,13 @@ impl Screens {
                 DisplayKey::Declutter => ("DCLT", s.declutter),
                 DisplayKey::Divide => ("DIV", s.parts.is_some()),
                 DisplayKey::Part => ("PART", false),
+                DisplayKey::RadarMode | DisplayKey::DispenserMode => ("MODE", false),
+                DisplayKey::RadarWidth => ("WIDE", false),
+                DisplayKey::AntennaUp => ("ANT+", false),
+                DisplayKey::AntennaDown => ("ANT-", false),
+                DisplayKey::DispenserProgram => ("PROG", false),
+                DisplayKey::SensorTarget => ("TGT", self.camera.target > 0),
+                DisplayKey::SensorInvert => ("POL", self.camera.inverted),
             };
             view.labels[i] = TextLine::new(label);
             if shows {
@@ -284,5 +403,13 @@ pub fn in_words(key: DisplayKey, screens: &Screens, side: usize) -> String {
         DisplayKey::Declutter => "Leaves out the details".to_owned(),
         DisplayKey::Divide => "Splits the screen, or joins it".to_owned(),
         DisplayKey::Part => "Next part of the screen".to_owned(),
+        DisplayKey::RadarMode => "Next mode of the radar".to_owned(),
+        DisplayKey::RadarWidth => "Searches wide, less wide, narrow".to_owned(),
+        DisplayKey::AntennaUp => "The radar looks higher".to_owned(),
+        DisplayKey::AntennaDown => "The radar looks lower".to_owned(),
+        DisplayKey::DispenserMode => "Next mode of the dispenser".to_owned(),
+        DisplayKey::DispenserProgram => "Bundles for one press: 1, 2 or 4".to_owned(),
+        DisplayKey::SensorTarget => "Next target on the ground".to_owned(),
+        DisplayKey::SensorInvert => "Shows bright things dark".to_owned(),
     }
 }

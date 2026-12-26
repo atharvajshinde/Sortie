@@ -29,6 +29,7 @@ use crate::cockpit_glass::{CockpitProbe, PROBE_EYE_M, PROBE_SPAN, probe_projecti
 use crate::cockpit_switches::{Batch, Switches, is_switch};
 use crate::fasteners;
 use crate::pilot_body::{Controls, PilotBody, PilotPose, rows};
+use crate::sensor::Picture;
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
 use crate::weld::ShadowShape;
@@ -313,9 +314,13 @@ impl CockpitGpu {
 
     /// Repaints the display whose turn it is and moves the switches. Call
     /// before [`CockpitPass::prepare`].
-    pub fn update(&mut self, inst: &CockpitInstance) -> Result<(), GlError> {
+    pub(crate) fn update(
+        &mut self,
+        inst: &CockpitInstance,
+        picture: Option<&Picture>,
+    ) -> Result<(), GlError> {
         self.switches.pose(&inst.switches)?;
-        self.displays.update(&inst.hud, &inst.avionics)
+        self.displays.update(&inst.hud, &inst.avionics, picture)
     }
 
     /// Makes the next frame repaint every display at once instead of one per

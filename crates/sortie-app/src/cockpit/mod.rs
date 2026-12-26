@@ -26,8 +26,8 @@ pub use checklist::Which;
 pub use pointing::Eye;
 use role::set_rest;
 pub use role::{Astray, Look, Places, Role};
-use screens::Screens;
-use sortie_sim::systems::{Panel, Switch};
+use screens::{Ask, Camera, RANGES_NM, Screens};
+use sortie_sim::systems::{KNOB_FULL, Panel, Switch};
 
 /// Seconds the screens need for their start-up test (estimated).
 const BOOT_S: f32 = 6.0;
@@ -41,6 +41,8 @@ const LAMP_TEST_S: f32 = 0.6;
 const TOUCH_KEYS: usize = 5;
 /// Number of the leftmost button of the row below a screen.
 const LAST_OF_ROW: usize = 15;
+/// How far one push of a key moves the antenna of the radar.
+const TILT_STEP: u8 = 25;
 /// Half a key, with its margin.
 const KEY_M: f32 = 0.012;
 
@@ -82,11 +84,28 @@ impl Fittings {
 fn rests(c: &Control, role: Role) -> usize {
     // In some jets a knob does the work of a switch, and has its two places.
     let switch = matches!(role, Role::Panel(s) if !s.is_knob());
+    if let Role::Range = role {
+        return RANGES_NM.len();
+    }
+    if let Role::Panel(s) = role
+        && let Some(places) = unmarked(s, c)
+    {
+        return places;
+    }
     if c.kind == ControlKind::Knob && c.stops.len() == 2 && !switch {
         11
     } else {
         c.stops.len()
     }
+}
+
+/// How many places a switch has on a knob on which only the two ends are
+/// marked. Jets differ in how many of them the knob has room for.
+fn unmarked(s: Switch, c: &Control) -> Option<usize> {
+    let places = s.stops().filter(|n| *n > 2)?;
+    let ends = s.at_stop("min") == Some(0) && s.at_stop("max").is_some();
+    let last = s.at_stop("max").map(usize::from) == Some(places - 1);
+    (c.kind == ControlKind::Knob && c.stops.len() == 2 && ends && last).then_some(places)
 }
 
 /// How far a control is from its pose in the model at one of its rests.
@@ -223,6 +242,9 @@ impl Cockpit {
 
     fn stop(&self, i: usize, places: &Places) -> usize {
         let c = self.control(i);
+        if self.roles[i] == Role::Range {
+            return self.screens.range(0);
+        }
         self.roles[i]
             .stop(c, rests(c, self.roles[i]), places)
             .unwrap_or(self.own[i])
@@ -316,6 +338,19 @@ impl Cockpit {
         }
     }
 
+    /// Shows a page on a screen, for tests.
+    #[cfg(test)]
+    pub fn open_page(&mut self, side: usize, page: DisplayPage) {
+        self.screens.open(side, page);
+    }
+
+    /// Turns the control for `role`, for tests.
+    #[cfg(test)]
+    pub fn push_role(&mut self, role: Role, push: Push, places: &mut Places) {
+        let i = self.roles.iter().position(|r| *r == role);
+        self.work(i.expect("the jet has it"), push, places);
+    }
+
     /// The mouse button is up again.
     pub fn let_go(&mut self) {
         self.held = None;
@@ -343,12 +378,32 @@ impl Cockpit {
             Role::Screen(side, number) => {
                 let now = (places.weapon, places.armed);
                 let displays = &self.fittings.displays;
-                if self.screens.press(displays, side, number, now) {
-                    places.step_weapon(true);
+                match self.screens.press(displays, side, number, now) {
+                    None => {}
+                    Some(Ask::Weapon) => places.step_weapon(true),
+                    Some(Ask::Next(s)) => {
+                        let count = s.stops().unwrap_or(1) as u8;
+                        let to = (places.panel.at(s) + 1) % count;
+                        // The key does not switch the dispenser off.
+                        let off = s == Switch::DispenserMode && to == 0;
+                        places.panel.set(s, to + u8::from(off));
+                    }
+                    Some(Ask::Tilt(up)) => {
+                        let at = places.panel.at(Switch::RadarElevation);
+                        let to = if up {
+                            at.saturating_add(TILT_STEP).min(KNOB_FULL)
+                        } else {
+                            at.saturating_sub(TILT_STEP)
+                        };
+                        places.panel.set(Switch::RadarElevation, to);
+                    }
                 }
             }
             Role::Page(side, page) => self.screens.open(side, page),
             Role::Tune(side, rocker) => self.screens.turn(side, rocker, push.forward()),
+            Role::Camera(rocker) => self.screens.camera.turn(rocker, push.forward()),
+            Role::Range => self.screens.set_range(0, to),
+            Role::Ground => places.look_at_ground(),
             Role::Panel(s) if role.starts().is_none() => {
                 set_rest(s, self.control(i), (to, rests), &mut places.panel);
             }
@@ -449,6 +504,30 @@ impl Cockpit {
     /// Whether the jet has a control for this switch.
     pub fn has_switch(&self, s: Switch) -> bool {
         self.roles.contains(&Role::Panel(s))
+    }
+
+    /// Whether only the buttons of a screen work a switch.
+    pub fn has_key(&self, s: Switch) -> bool {
+        let mut keys = self.screens.keys(&self.fittings.displays);
+        !self.has_switch(s) && keys.any(|k| k == s)
+    }
+
+    /// Whether its screens can show this page.
+    pub fn has_page(&self, page: DisplayPage) -> bool {
+        !self.fittings.displays.name(page).is_empty()
+    }
+
+    /// Notes how many targets on the ground the camera can see.
+    pub fn note_targets(&mut self, count: usize) {
+        let camera = &mut self.screens.camera;
+        camera.count = count;
+        camera.target = camera.target.min(count);
+    }
+
+    /// How the camera for targets is set.
+    pub fn camera(&self) -> Camera {
+        let zoom = self.screens.range_of(DisplayPage::Sensor);
+        self.screens.camera.zoomed(zoom)
     }
 
     /// Keeps the button down on which the mouse button rests.
@@ -560,6 +639,13 @@ impl Cockpit {
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
             Role::Flare => "Press to release one of each".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
+            Role::Camera(rocker) => {
+                format!("{:.0}%", 100.0 * self.screens.camera.tuned(rocker))
+            }
+            Role::Range => format!("{:.0} NM", RANGES_NM[self.screens.range(0)]),
+            Role::Ground if places.weapon == HudMode::Bomb => "Bombs".to_owned(),
+            Role::Ground => "Press for bombs, or the radar's map".to_owned(),
+            Role::Panel(s) if unmarked(s, c).is_some() => sentence(s.stop_name(places.panel.at(s))),
             role if rests(c, role) != c.stops.len() => format!("{}%", 10 * self.stop(i, places)),
             _ => sentence(&c.stops[self.stop(i, places)].0),
         }

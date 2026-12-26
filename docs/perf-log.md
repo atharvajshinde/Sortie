@@ -1377,10 +1377,10 @@ D-938 to D-940:
 `cargo run --release -p sortie-sim --example figures`, 4 shared cores of a server, median of 101 spans. A frame is two ticks at 60 frames per
 second. The plan of 0.7.0 allows 100 us for 16 jets.
 
-| | Before stage 1 | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stage 5 | Stage 6 | Stage 7 |
-|---|---|---|---|---|---|---|---|---|
-| Systems of 16 jets, us per frame | not measured | 0.13 | 0.62 | 1.95 | 2.42 | 4.85 | 4.86 | 4.92 |
-| Eight jets at 3,000 m, us per tick | 299.2 | 299.7 | 299.7 | 300.3 | 301.6 | 302.8 | 304.8 | 304.3 |
+| | Before stage 1 | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stage 5 | Stage 6 | Stage 7 | Stage 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| Systems of 16 jets, us per frame | not measured | 0.13 | 0.62 | 1.95 | 2.42 | 4.85 | 4.86 | 4.92 | 4.96 |
+| Eight jets at 3,000 m, us per tick | 299.2 | 299.7 | 299.7 | 300.3 | 301.6 | 302.8 | 304.8 | 304.3 | 305.6 |
 
 The first line leaves out the trim and the autopilot of stage 6, which run with the flight computer. One jet went from 1.2 to 1.3 us per tick with them, so
 for 16 jets they take about 3 us per frame.
@@ -1406,3 +1406,7 @@ Screens of stage 8, drawing one of them once, us, best of 15 runs of 40 on the s
 With radar and engine page that is 114 us per frame at stage 7. Now it is 84 in the F-16C, 90 in the F/A-18C, 104 in the F-22A (threat and lower screen
 with buttons) and 124 in the F-35A: 8% more, within the 10% allowed. Strokes got faster because rows of a slanted one skip what is out of reach and
 because rounding no longer calls a function. The averages count the sheet of lamps as nothing, since it is drawn only when something on it changes.
+
+Stage 9: a radar page takes 76 us at 256 px, the ground map 82, the threats 86 and the page of the camera 209, against 172 for the engine page, the dearest until
+then. At 384 px (F-35A) these are 146, 138, 161, 296 and 290. The cockpit of the F-16C, measured as above in turn with stage 8: 125.2 and 125.1 ms before, 125.7 and
+124.1 ms after. With the camera on it goes from 127.2 to 129.0 ms (two runs each), because its small picture of the world is drawn every sixth frame. **Not measured on a real card.**

@@ -18,8 +18,8 @@ use sortie_net::transport::Udp;
 use sortie_render::airbase::{ParkedJet, parked_jets};
 use sortie_render::aircraft::{AircraftAnim, AircraftInstance, CockpitControls, CockpitInstance};
 use sortie_render::avionics::{
-    AvionicsState, MAX_CONTACTS, MAX_THREATS, RadarContact, RwrThreat, SelectedWeapon,
-    StoresReadout, TestReadout, ThreatLevel, WarningLamps,
+    AvionicsState, MAX_THREATS, RwrThreat, SelectedWeapon, StoresReadout, TestReadout, TextLine,
+    ThreatLevel, WarningLamps,
 };
 use sortie_render::camera::direction;
 use sortie_render::clouds::CloudWeather;
@@ -89,6 +89,7 @@ mod ending;
 mod engine_demo;
 mod panel;
 mod screens;
+mod sensors;
 
 use chute_cam::ChuteCam;
 pub use ending::page_opacity;
@@ -284,6 +285,10 @@ pub struct FlightSession {
     pending_fire_missile: bool,
     pending_fire_aim120: bool,
     pending_deploy_flare: bool,
+    /// The worst that the warning receiver heard before, and whether it hears
+    /// worse now.
+    threat_before: u8,
+    threat_rose: bool,
     pending_drop_bomb: bool,
     /// Rounds the gunsight imagines, for its funnel.
     gun_trace: GunTrace,
@@ -430,6 +435,8 @@ impl FlightSession {
             pending_fire_missile: false,
             pending_fire_aim120: false,
             pending_deploy_flare: false,
+            threat_before: 0,
+            threat_rose: false,
             pending_drop_bomb: false,
             gun_trace: GunTrace::default(),
             range: Range::new(terrain),
@@ -1268,7 +1275,14 @@ impl FlightSession {
             && !self.ending.is_leaving();
         let sounds = self.powers(Device::Warnings);
         let knob = |s| self.inputs.panel.knob(s);
-        let helmet = knob(Switch::IntercomVolume);
+        let helmet = self.helmet_volume();
+        // The ground is near: its own knob is for that.
+        let ground = st.systems.flight.recovers;
+        let alarm = if ground {
+            Switch::TerrainVolume
+        } else {
+            Switch::WarningVolume
+        };
         let quiet = self.inputs.panel.on(Switch::VoiceWarning) && !self.ending.is_falling();
         let warning_active = sounds
             && !quiet
@@ -1277,6 +1291,7 @@ impl FlightSession {
                 || (!st.all_engines_run() && !st.gear.weight_on_wheels)
                 || st.worst_engine_health() < 0.35
                 || self.horn_sounds()
+                || ground
                 || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
                 || st.is_fuel_low(&self.world.airframe.spec));
         let seeker_mode = match self.seeker_tone {
@@ -1307,7 +1322,17 @@ impl FlightSession {
             seeker_mode,
             warning_active,
             seeker_down: 1.0 - helmet * knob(Switch::MissileVolume),
-            warning_down: 1.0 - helmet * knob(Switch::WarningVolume),
+            warning_down: 1.0 - helmet * knob(alarm),
+            trigger_threat: if self.threat_rose && sounds {
+                helmet * knob(Switch::ThreatVolume)
+            } else {
+                0.0
+            },
+            hot_mic: if self.inputs.panel.on(Switch::HotMic) && sounds {
+                helmet
+            } else {
+                0.0
+            },
             beacon: if sounds && in_cockpit {
                 helmet * self.beacon_loudness()
             } else {
@@ -1539,12 +1564,21 @@ impl FlightSession {
             return;
         }
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
-        let valid_lock = self.locked_target_id.is_some_and(|tid| {
-            self.world
-                .player_radar_contacts(self.locked_target_id, &ground)
-                .iter()
-                .any(|c| c.id == tid)
+        let contact = self.locked_target_id.and_then(|tid| {
+            let contacts = self
+                .world
+                .player_radar_contacts(self.locked_target_id, &ground);
+            contacts.into_iter().find(|c| c.id == tid)
         });
+        if contact.is_some_and(|c| c.jammed) {
+            self.set_note("TARGET JAMS — GET CLOSER", panel::NOTE_S, true);
+            return;
+        }
+        if contact.is_some_and(|c| c.remembered) {
+            self.set_note("RADAR LOST SIGHT OF IT", panel::NOTE_S, true);
+            return;
+        }
+        let valid_lock = contact.is_some();
         if !valid_lock {
             self.locked_target_id = None;
             self.set_note("NO RADAR LOCK — PRESS TAB", panel::NOTE_S, true);
@@ -1687,7 +1721,7 @@ impl FlightSession {
             }
         }
         if frame.just_pressed(ButtonAction::DeployFlare) {
-            self.pending_deploy_flare = true;
+            self.ask_flares();
         }
         if frame.just_pressed(ButtonAction::CycleTarget) {
             self.cycle_target(terrain);
@@ -1832,6 +1866,7 @@ impl FlightSession {
             steps += 1;
         }
         self.frame_events = merged;
+        self.step_sensors();
         let me = self.world.player().id;
         let gun_hit = self.server_hit
             || !self.frame_events.target_hits.is_empty()
@@ -2247,6 +2282,7 @@ impl FlightSession {
             };
         }
         let palette = sky_palette(terrain, self.haze);
+        self.count_targets(self.world.player().state.render_pos_m(), terrain);
         // Where the simulation has them, so what looks hidden is.
         let drift_m = self.world.clouds.drift_m();
         let drifted_s = drift_m.length() / self.day.wind.speed_mps.max(0.1);
@@ -2513,9 +2549,12 @@ impl FlightSession {
         };
         // With bombs selected the way to the range matters, not home.
         let to_range = (self.hud_mode == HudMode::Bomb)
-            .then_some(self.range.center_m)
+            .then(|| {
+                let marked = self.marked_spot(terrain).map(|at| (at, "LASER"));
+                marked.or(self.range.center_m.map(|at| (at, "RANGE")))
+            })
             .flatten()
-            .map(|at| {
+            .map(|(at, label)| {
                 let rel = at - pose.pos_m;
                 HudSteerpoint {
                     screen_uv: project(at),
@@ -2523,7 +2562,7 @@ impl FlightSession {
                         .rem_euclid(std::f64::consts::TAU)
                         .to_degrees() as f32,
                     distance_m: rel.length() as f32,
-                    label: SteerName::new("RANGE"),
+                    label: SteerName::new(label),
                 }
             });
         let led = to_range.or(mission_wp).or_else(|| {
@@ -2573,17 +2612,7 @@ impl FlightSession {
                 self.note_amber = true;
             }
         }
-        let mut contacts = [None; MAX_CONTACTS];
-        for (slot, c) in contacts.iter_mut().zip(radar_sim.iter()) {
-            *slot = Some(RadarContact {
-                azimuth_rad: c.azimuth_rad as f32,
-                elevation_rad: c.elevation_rad as f32,
-                range_m: c.range_m as f32,
-                closure_mps: c.closure_mps as f32,
-                locked: c.locked,
-                friendly: c.friendly,
-            });
-        }
+        let contacts = self.drawn_contacts(&radar_sim);
         let radar_hostiles = radar_sim.iter().filter(|c| !c.friendly).count().min(255) as u8;
         let mut hud_contacts = [None; MAX_HUD_CONTACTS];
         let mut hc = 0;
@@ -2619,6 +2648,7 @@ impl FlightSession {
                     1 => ThreatLevel::Track,
                     _ => ThreatLevel::Launch,
                 },
+                symbol: TextLine::new(std::str::from_utf8(&th.symbol).unwrap_or("?")),
             });
         }
 
@@ -2711,6 +2741,7 @@ impl FlightSession {
                     gun_pipper_uv,
                     gun_hits: lcos.is_some_and(|g| g.miss_m < GUN_HIT_M) && range_m < GUN_RANGE_M,
                     friendly: tgt.friendly,
+                    jammed: radar_sim.iter().any(|c| c.locked && c.jammed),
                 }
             });
 
@@ -2905,6 +2936,7 @@ impl FlightSession {
         };
 
         self.fill_pages(&mut avionics);
+        self.fill_sensors(&mut avionics, pose.pos_m, terrain);
 
         let lit = self.powers(Device::ExteriorLights);
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).

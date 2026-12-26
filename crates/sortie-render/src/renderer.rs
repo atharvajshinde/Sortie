@@ -10,9 +10,10 @@ use sortie_terrain::Terrain;
 use sortie_terrain::near::Surface;
 use sortie_terrain::pack::{Pack, PackHeights};
 
-use crate::air::luminance;
+use crate::air::{AirLight, luminance};
 use crate::aircraft::{AircraftAnim, AircraftGpu, AircraftInstance, AircraftPass};
 use crate::atmosphere::QualityTier;
+use crate::avionics::CameraLook;
 use crate::canopy::{CanopyTracker, DazzlePass};
 use crate::cloud_light::CloudLight;
 use crate::clouds::{CloudFrame, in_murk};
@@ -34,6 +35,7 @@ use crate::profiler::Profiler;
 use crate::scene::Scene;
 use crate::sea::GroundLook;
 use crate::sections::Section;
+use crate::sensor::SensorCamera;
 use crate::ships::ShipPass;
 use crate::sky::{SKY_CUBE_SIZE, SeaBeyond, SkyPalette, SkyPass};
 use crate::terrain::{PackLook, TerrainGpu, TerrainPass};
@@ -77,6 +79,31 @@ struct SkyCubeKey {
     plain_y_m: f32,
     altitude_step: i32,
     weather: sortie_core::sky_state::Weather,
+}
+
+/// The light as the camera of a helmet shows it: a dark night becomes green
+/// daylight, and the day stays as it is.
+fn seen_at_night(light: &AirLight, strength: f32) -> AirLight {
+    /// As bright as a clouded day (estimated).
+    const ENOUGH: f32 = 0.3;
+    /// Most that the camera adds (estimated).
+    const MOST: f32 = 400.0;
+    let now = luminance(light.sky_ambient) + luminance(light.sun);
+    if strength <= 0.0 || now >= ENOUGH {
+        return *light;
+    }
+    let gain = 1.0 + strength * ((ENOUGH / now.max(1e-6)).min(MOST) - 1.0);
+    let green = |c: [f32; 3]| {
+        let l = luminance(c) * gain;
+        [0.35 * l, 1.2 * l, 0.45 * l]
+    };
+    AirLight {
+        sun: green(light.sun),
+        sky_ambient: green(light.sky_ambient),
+        ground_ambient: green(light.ground_ambient),
+        horizon: green(light.horizon),
+        ..*light
+    }
 }
 
 /// The light a sky cubemap was baked in.
@@ -155,6 +182,8 @@ pub struct Renderer {
     ships: Option<ShipPass>,
     /// Loading the ships failed; it is not tried again.
     no_ships: bool,
+    /// Cameras for targets and for the HUD.
+    cameras: [SensorCamera; 2],
     /// Frame statistics and the profiler panel.
     pub profiler: Profiler,
 }
@@ -224,6 +253,7 @@ impl Renderer {
             people_level: None,
             ships: None,
             no_ships: false,
+            cameras: Default::default(),
             profiler,
         })
     }
@@ -600,6 +630,7 @@ impl Renderer {
             weather: scene.clouds.weather,
         };
         let scene = &self.in_its_light(scene, plain_albedo, plain_y_m)?;
+        self.look_through_cameras(scene, plain_albedo)?;
         let palette = scene.palette;
         let light = SkyCubeLight::of(scene, &palette);
         if !self
@@ -628,13 +659,104 @@ impl Renderer {
                 sky_cube: &self.sky_cube,
             };
             self.profiler.sections.enter(Section::Displays);
-            cp.update(inst)?;
+            cp.update(inst, self.cameras[0].picture.as_ref())?;
             self.profiler.sections.enter(Section::CockpitLight);
             self.cockpit_pass.prepare(&self.gl, cp, inst, &light)?;
         }
         self.profiler.sections.enter(Section::JetShadow);
         if let Some(shadow) = &mut self.aircraft_shadow {
             shadow.prepare(&self.gl, &self.fleet, scene, self.tier)?;
+        }
+        Ok(())
+    }
+
+    /// Lets the cameras of the jet draw their small pictures. The cheapest
+    /// tier goes without; its screens show marks alone.
+    fn look_through_cameras(&mut self, scene: &Scene, plain: [f32; 3]) -> Result<(), RenderError> {
+        let wanted = scene.cockpit.as_ref().map(|c| c.avionics.cameras);
+        let able = self.tier != QualityTier::Potato && scene.show_terrain;
+        for i in 0..self.cameras.len() {
+            let mut camera = std::mem::take(&mut self.cameras[i]);
+            let done = match wanted.and_then(|w| w[i]).filter(|_| able) {
+                None => {
+                    camera.stop();
+                    Ok(())
+                }
+                Some(look) => {
+                    let gl = self.gl.clone();
+                    let now = self.patient;
+                    camera.step(&gl, &look, now, |look| {
+                        self.draw_for_camera(scene, look, plain)
+                    })
+                }
+            };
+            self.cameras[i] = camera;
+            done?;
+        }
+        Ok(())
+    }
+
+    /// Ground, ships and jets as a camera sees them, into the bound target.
+    fn draw_for_camera(
+        &mut self,
+        scene: &Scene,
+        look: &CameraLook,
+        plain: [f32; 3],
+    ) -> Result<(), RenderError> {
+        let size = crate::sensor::PICTURE as u32;
+        let mut scene = scene.clone();
+        scene.view.camera = look.basis;
+        scene.view.vertical_fov_rad = look.fov_rad;
+        scene.view.aspect = 1.0;
+        let scene = &scene;
+        let view_proj = view_projection(&scene.view);
+        self.gl.set_viewport(Viewport::full(size, size))?;
+        let sky = scene
+            .palette
+            .light
+            .horizon
+            .map(|v| v.clamp(0.0, 1.0).sqrt());
+        self.gl.clear_frame([sky[0], sky[1], sky[2], 1.0]);
+        if let Some(terrain) = &mut self.terrain_gpu {
+            self.terrain_pass.draw_with_shadows(
+                &self.gl,
+                terrain,
+                scene,
+                view_proj,
+                &self.sky_cube,
+                None,
+                None,
+            )?;
+        }
+        if let Some(scenery) = &mut self.scenery {
+            scenery.prepare(scene, self.patient)?;
+            scenery.draw(&self.gl, scene, view_proj, None)?;
+        }
+        let sea = self.terrain_gpu.as_ref().and_then(TerrainGpu::sea);
+        if let (Some(ships), Some(sea)) = (&mut self.ships, sea) {
+            ships.draw(&self.gl, scene, view_proj, sea)?;
+        }
+        let lamps = Lamps::default();
+        for (ac, k) in self.fleet.iter().zip(0..) {
+            if !scene.aircraft.iter().any(|a| a.model == k) {
+                continue;
+            }
+            self.aircraft_pass.draw_external(
+                &self.gl,
+                (k, ac),
+                &scene.aircraft,
+                &[],
+                true,
+                self.tier,
+                &scene.view,
+                &scene.palette,
+                plain,
+                view_proj,
+                &self.sky_cube,
+                None,
+                &|_| 1.0,
+                &lamps,
+            )?;
         }
         Ok(())
     }
@@ -706,6 +828,9 @@ impl Renderer {
             ..scene.clone()
         };
         lit.view.sun_dir = palette.light.key_dir;
+        if let Some(c) = &lit.cockpit {
+            lit.palette.light = seen_at_night(&lit.palette.light, c.avionics.night_camera);
+        }
         Ok(lit)
     }
 
@@ -1135,6 +1260,20 @@ impl Renderer {
         if let Some((rect, boresight)) = combiner_proj
             && let Some(cp_inst) = &scene.cockpit
         {
+            let a = &cp_inst.avionics;
+            if let (true, Some(p), Some(look)) =
+                (a.hud_on(), &self.cameras[1].picture, a.cameras[1])
+            {
+                let fov = (cp_inst.hud.vertical_fov_rad, look.fov_rad);
+                hud::draw_picture(
+                    &mut self.overlay,
+                    height,
+                    (rect, boresight),
+                    p,
+                    fov,
+                    a.hud_picture,
+                );
+            }
             if cp_inst.avionics.hud_on() && cp_inst.hud.show_symbology {
                 hud::draw_cockpit_hud(
                     &mut self.overlay,

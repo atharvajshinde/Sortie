@@ -47,6 +47,12 @@ pub struct AudioFrameInput {
     pub seeker_down: f32,
     /// How far the alarm is turned down.
     pub warning_down: f32,
+    /// One-shot trigger: the warning receiver hears something worse than
+    /// before, this loud; 0 for nothing.
+    pub trigger_threat: f32,
+    /// Loudness of the pilot's own breath on the intercom, 0 when the
+    /// microphone is not left open.
+    pub hot_mic: f32,
     /// Loudness of the letters of a beacon at this moment.
     pub beacon: f32,
     /// True when any cockpit master caution / pull-up / stall alarm is active.
@@ -247,6 +253,8 @@ pub struct FighterMixer {
     touchdown_sfx: SoundBuffer,
     hit_cooldown_s: f32,
     warning_sfx: SoundBuffer,
+    threat_sfx: SoundBuffer,
+    own_mic: f32,
     one_shots: Vec<OneShotVoice>,
     warning_cooldown_s: f32,
     /// The radio call on the air, and the end of one that was cut off.
@@ -311,6 +319,8 @@ impl FighterMixer {
             touchdown_sfx: synth::synth_touchdown(),
             hit_cooldown_s: 0.0,
             warning_sfx: synth::synth_warning_beep(),
+            threat_sfx: synth::synth_threat_chirp(),
+            own_mic: 1.0,
             one_shots: Vec::with_capacity(MAX_ONE_SHOTS),
             warning_cooldown_s: 0.0,
             speech: None,
@@ -355,6 +365,8 @@ impl FighterMixer {
         });
         let aboard = input.in_cockpit && !input.paused;
         self.pilot.set(input.pilot, aboard);
+        // An open microphone brings the own breath into the ears.
+        self.own_mic = 1.0 + 1.5 * input.hot_mic;
         // Outside, wind and engine leave little of it.
         let creaks = match (input.paused, input.in_cockpit) {
             (true, _) => 0.0,
@@ -498,6 +510,11 @@ impl FighterMixer {
             self.hit_cooldown_s = 0.07;
         }
 
+        if input.trigger_threat > 0.0 {
+            let loud = 0.30 * self.levels.warnings * input.trigger_threat;
+            self.spawn_one_shot(self.threat_sfx.clone(), loud);
+        }
+
         // 4. Periodic cockpit warning beep.
         self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
         if input.warning_active && self.warning_cooldown_s <= 0.0 {
@@ -582,7 +599,8 @@ impl FighterMixer {
             let behind = if speaks { BEHIND_SPEECH } else { 1.0 };
             self.behind_speech += (behind - self.behind_speech) * smooth_alpha * 0.2;
             let jet = jet.map(|s| s * self.behind_speech);
-            let sum = self.pilot.next_sample() * self.levels.pilot + self.next_speech();
+            let sum =
+                self.pilot.next_sample() * self.levels.pilot * self.own_mic + self.next_speech();
 
             // Silence comes at once and goes slowly.
             self.gate = if self.silent {

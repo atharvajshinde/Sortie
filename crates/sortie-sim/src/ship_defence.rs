@@ -201,6 +201,7 @@ where
     let range = from.distance(jet.pos_ned_m);
     let hidden = -jet.pos_ned_m.z < LOW_M && range > LOW_SEEN_M;
     !hidden
+        && !jet.echo.hides_range(range)
         && range < SHIP_RADAR_M * jet.echo.range_share(from - jet.pos_ned_m)
         && has_terrain_los(from, jet.pos_ned_m, ground_height_m)
 }

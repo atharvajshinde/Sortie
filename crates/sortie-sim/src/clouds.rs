@@ -73,6 +73,11 @@ impl Clouds {
         DVec3::new(ned.y - self.drift_m.x, -ned.z, -ned.x - self.drift_m.y)
     }
 
+    /// Lowest base and highest top, m above the sea, if there are any.
+    pub fn heights_m(&self) -> Option<(f64, f64)> {
+        self.map.as_ref().map(|m| (m.base_m, m.top_m))
+    }
+
     /// Whether a place, NED metres, is inside one.
     pub fn are_at(&self, ned: DVec3) -> bool {
         (self.map.as_ref()).is_some_and(|m| m.density(self.at(ned)) > 0.1)

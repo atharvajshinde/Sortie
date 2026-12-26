@@ -6,8 +6,10 @@
 
 pub use sortie_assets::displays::{BUTTONS, DisplayPage, SCREENS};
 
+use crate::camera::CameraBasis;
+
 /// Most radar contacts shown at once.
-pub const MAX_CONTACTS: usize = 8;
+pub const MAX_CONTACTS: usize = 12;
 /// Most RWR threats shown at once.
 pub const MAX_THREATS: usize = 8;
 
@@ -51,6 +53,12 @@ pub struct RadarContact {
     pub locked: bool,
     /// True if identified as friendly.
     pub friendly: bool,
+    /// Its noise hides how far it is.
+    pub jammed: bool,
+    /// Out of sight, and shown where it should be.
+    pub remembered: bool,
+    /// Seen by another jet of the flight and not by the own radar.
+    pub linked: bool,
 }
 
 /// How dangerous an RWR threat is.
@@ -74,6 +82,79 @@ pub struct RwrThreat {
     pub strength: f32,
     /// Threat level.
     pub level: ThreatLevel,
+    /// Two letters that say what it is.
+    pub symbol: TextLine<2>,
+}
+
+/// Most ships and vehicles that a radar shows on the ground.
+pub const MOST_MOVING: usize = 16;
+
+/// What the radar does.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RadarReadout {
+    /// Its mode, or why it sees nothing.
+    pub state: TextLine<12>,
+    /// It sends and sees.
+    pub works: bool,
+    /// It paints the ground.
+    pub maps: bool,
+    /// Half the width of its search, radians.
+    pub half_width_rad: f32,
+    /// How high it looks, degrees above the horizon.
+    pub tilt_deg: f32,
+    /// Where its beam is, `-1.0..=1.0` of its width; `None` without a moving
+    /// antenna.
+    pub beam: Option<f32>,
+    /// What moves on the ground: bearing from the nose, radians, and distance,
+    /// m.
+    pub moving: [Option<[f32; 2]>; MOST_MOVING],
+}
+
+/// What protects the jet.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DefenceReadout {
+    /// What the dispenser does, and how much leaves it at once.
+    pub dispenser: TextLine<12>,
+    /// What the jammer does; empty for a jet without one.
+    pub jammer: TextLine<10>,
+    /// Symbols that cover each other are moved apart.
+    pub apart: bool,
+}
+
+/// Where a camera of the jet looks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraLook {
+    /// Its axes in the world.
+    pub basis: CameraBasis,
+    /// Angle from the top to the bottom of its picture, radians.
+    pub fov_rad: f32,
+}
+
+/// Most marks on the picture of the camera for targets.
+pub const MOST_MARKS: usize = 8;
+
+/// The camera for targets.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SensorReadout {
+    /// Why there is no picture; empty while there is one.
+    pub state: TextLine<14>,
+    /// What it looks at.
+    pub name: TextLine<12>,
+    /// It follows that.
+    pub tracks: bool,
+    /// Distance that the laser has measured, m.
+    pub laser_m: Option<f32>,
+    /// Direction from the nose, degrees right and up.
+    pub off_deg: [f32; 2],
+    /// Angle across the picture, degrees.
+    pub fov_deg: f32,
+    /// Difference between dark and bright, and brightness, `0.0..=1.0`.
+    pub gain: f32,
+    pub level: f32,
+    /// Bright is shown dark.
+    pub inverted: bool,
+    /// Ships, vehicles and jets in the picture, `0.0..1.0` across and down.
+    pub marks: [Option<[f32; 2]>; MOST_MARKS],
 }
 
 /// Weapon selected on the stick.
@@ -553,6 +634,19 @@ pub struct AvionicsState {
     pub checklist: TextBlock<LIST>,
     /// Which devices work, marked in the same way.
     pub self_test: TextBlock<LIST>,
+    /// The radar.
+    pub radar: RadarReadout,
+    /// Dispenser and jammer.
+    pub defence: DefenceReadout,
+    /// The camera for targets.
+    pub sensor: SensorReadout,
+    /// The cameras that have to draw a picture now: for targets, and the one
+    /// that looks ahead for the HUD.
+    pub cameras: [Option<CameraLook>; 2],
+    /// Brightness and contrast of the picture on the HUD, `0.0..=1.0`.
+    pub hud_picture: [f32; 2],
+    /// How far the camera of the helmet brightens the night, `0.0..=1.0`.
+    pub night_camera: f32,
     /// Every lamp is lit, to find dead ones.
     pub lamp_test: bool,
     /// Battery, hydraulics, starter and brakes.
