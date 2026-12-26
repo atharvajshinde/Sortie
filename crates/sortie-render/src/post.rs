@@ -304,7 +304,6 @@ impl PostPass {
         }
         let w = ((width as f32 * scale).round() as u32).max(1);
         let h = ((height as f32 * scale).round() as u32).max(1);
-        // Saved first: creating a target leaves the window bound.
         let output = gl.current_target();
         // The target is sized for the full output and reused at any scale.
         let fits = self

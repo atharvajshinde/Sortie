@@ -13,9 +13,11 @@
 //!   afterburner plume, gear, canopy and tailhook. The 3D cockpit is drawn by
 //!   [`crate::cockpit`].
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
+use crate::renderer::NOWHERE;
 use crate::sun_shadow::ShadowFrame;
 use std::sync::Arc;
 
@@ -1251,6 +1253,8 @@ pub struct AircraftPass {
     rig_high: PbrProgram,
     rig_potato: PotatoProgram,
     rig_glass: PbrProgram,
+    /// Whether the driver has finished `rig_glass`; see [`NOWHERE`].
+    glass_warm: Cell<bool>,
     plume_prog: Program,
     plume_u_model: Uniform,
     plume_u_view_proj: Uniform,
@@ -1321,6 +1325,7 @@ impl AircraftPass {
             )?,
             rig_potato: PotatoProgram::variant(gl, true)?,
             rig_glass: PbrProgram::glass(gl)?,
+            glass_warm: Cell::new(false),
             plume_prog,
             plume_u_model,
             plume_u_view_proj,
@@ -1739,6 +1744,24 @@ impl AircraftPass {
         });
         let g = &self.rig_glass;
         let mut started = false;
+        let start = || -> Result<(), GlError> {
+            g.program.bind();
+            g.program.set_i32(&g.u_sky_cube, 2);
+            g.atmo.apply(&g.program, view, palette, ground_linear);
+            sky_cube.bind(2)?;
+            gl.set_blend(BlendMode::Alpha);
+            gl.set_depth(DepthMode::TestOnly);
+            gl.set_cull(CullMode::None);
+            Ok(())
+        };
+        if let (false, Some(mesh)) = (self.glass_warm.get(), rig.mesh(0, true)) {
+            self.glass_warm.set(true);
+            start()?;
+            g.program.set_mat4(&g.u_view_proj, &NOWHERE.to_cols_array());
+            g.program
+                .set_mat4(&g.u_model, &Mat4::IDENTITY.to_cols_array());
+            gl.draw_indexed_triangles(&mesh.vao, 0, 3)?;
+        }
         for i in order {
             let inst = &instances[i];
             let lod = inst
@@ -1751,15 +1774,9 @@ impl AircraftPass {
                 continue;
             }
             if !started {
-                g.program.bind();
+                start()?;
                 g.program
                     .set_mat4(&g.u_view_proj, &view_proj.to_cols_array());
-                g.program.set_i32(&g.u_sky_cube, 2);
-                g.atmo.apply(&g.program, view, palette, ground_linear);
-                sky_cube.bind(2)?;
-                gl.set_blend(BlendMode::Alpha);
-                gl.set_depth(DepthMode::TestOnly);
-                gl.set_cull(CullMode::None);
                 started = true;
             }
             let near = lamps.near(inst.position_rel_m, &[]);

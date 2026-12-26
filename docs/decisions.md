@@ -1953,3 +1953,23 @@ The whole of it is in `docs/radar-plan.md`.
   fired and arrives at 340 m/s, so it comes late, and whoever flies away faster than sound does not hear it.
 - **D-921: Launches carry 8 km and guns 4 km,** at full loudness within 200 m. These figures are chosen for the game: in a real cockpit the
   own engine would drown nearly all of it. From the cockpit both sound dull. The volume is the one for **Weapons**.
+
+## Packs with pictures (0.6.0, 2026-12-26)
+
+- **D-930: Each pack has a page with pictures of the same place without and with it,** and an edge between them to drag. They are taken in the game
+  by `scripts/pack_pictures.py` and lie in `data/pictures/`. Take them again when the ground changes its look. Installing by hand has its own page.
+
+## Speed (0.6.0, 2026-12-26)
+
+- **D-931: Every program draws once in the first frame,** outside the picture (`NOWHERE` in `renderer.rs`). Drivers finish a program when something is
+  first drawn with it. Trees, bushes, ships, aircraft glass and parachutes did that in flight. A new pass whose things may come into sight later must
+  do the same.
+- **D-932: A program declares only the textures it reads, and all of them are bound whenever it draws.** Otherwise a driver may build it anew each time
+  something else is left in the slot, as happened to the buildings and the cockpit.
+- **D-933: Creating a render target leaves the bound one bound.** It used to bind the window, so the first frame with people was drawn past the
+  picture on Medium and High.
+- **D-934: Ground behind nearer ground is not drawn** (`sortie-terrain/src/horizon.rs`). The test only uses the lowest points of the ground in front, so
+  it never hides what can be seen; two tests check that against lines of sight and against the shape of the fine ground. Quarters of a chunk
+  out of view are left out too, and whole chunks have no skirts inside.
+- **D-935: Potato morphs its ground over the last 23 % of each range** instead of 28 %, so that the ranges can be 6 % shorter. With D-934 this
+  ends D-866: the eight low fights measured stay under 150,000 triangles.

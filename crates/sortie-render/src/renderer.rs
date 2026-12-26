@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 use sortie_assets::{AircraftExternalBundle, Control, ModelAsset};
 use sortie_core::sky_effects::SkyEffects;
 use sortie_gl::{CompressedFormat, CubeTarget, Gl, GlError, TextureFormat, Viewport};
@@ -50,6 +50,17 @@ pub enum RenderError {
     #[error(transparent)]
     Overlay(#[from] crate::overlay::OverlayError),
 }
+
+/// A view that puts every point outside the picture. Drivers finish a program
+/// when something is first drawn with it, which can take a tenth of a second.
+/// Passes whose things may first come into sight in flight draw one triangle
+/// with this in their first frame, while the game still loads.
+pub(crate) const NOWHERE: Mat4 = Mat4::from_cols(
+    Vec4::ZERO,
+    Vec4::ZERO,
+    Vec4::ZERO,
+    Vec4::new(2.0, 2.0, 2.0, 1.0),
+);
 
 /// Tessellation of the test torus: 2 304 triangles, smooth at 720p.
 const TEST_TORUS_RINGS: u32 = 48;
@@ -939,7 +950,7 @@ impl Renderer {
             )?;
         }
 
-        if !scene.ordnance.jumpers.is_empty() {
+        if scene.show_terrain {
             self.jumpers.draw(
                 &self.gl,
                 &self.lit,

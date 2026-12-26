@@ -8,6 +8,7 @@
 //! first part of them. Tiles out of view are not drawn; beyond the tier's
 //! range the forest is the terrain's own colour.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4};
@@ -25,6 +26,7 @@ use super::{PlantShade, Rng, TreeGround};
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::clouds::GroundShade;
 use crate::near_ground::JUMP_M;
+use crate::renderer::NOWHERE;
 use crate::scene::Scene;
 use crate::terrain::Frustum;
 use crate::worker::Pool;
@@ -246,7 +248,9 @@ struct Slot {
 
 impl Slot {
     fn new(gl: &Gl) -> Result<Self, GlError> {
-        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
+        let mut vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
+        // Something to read for the first draw; see [`NOWHERE`].
+        vbo.upload(&[0; STRIDE])?;
         let at = |location, components, kind, offset| VertexAttribute {
             location,
             components,
@@ -313,6 +317,8 @@ pub(super) struct Forest {
     reach_m: f64,
     /// Where the trees were last counted.
     counted_at: Option<DVec2>,
+    /// Whether the driver has finished the program; see [`NOWHERE`].
+    warm: Cell<bool>,
 }
 
 impl Forest {
@@ -372,6 +378,7 @@ impl Forest {
             seen_from: None,
             reach_m: 0.0,
             counted_at: None,
+            warm: Cell::new(false),
         })
     }
 
@@ -458,7 +465,8 @@ impl Forest {
             .filter_map(|s| Some((distance_to(at, s.tile?), s)))
             .filter(|(d, s)| *d < self.reach_m && frustum.intersects_world_aabb(&s.bounds, cam))
             .collect();
-        if tiles.is_empty() {
+        let first = self.slots.first().filter(|_| !self.warm.get());
+        if tiles.is_empty() && first.is_none() {
             return Ok(());
         }
         tiles.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
@@ -475,6 +483,12 @@ impl Forest {
         gl.set_cull(CullMode::None);
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
+        if let Some(slot) = first {
+            self.warm.set(true);
+            p.set_mat4(&self.u_view_proj, &NOWHERE.to_cols_array());
+            gl.draw_triangle_instances(&slot.vao, 3, 1)?;
+            p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        }
         for (d, slot) in tiles {
             let near = self.budget.near_cards && d < NEAR_M;
             let near_m = if near { NEAR_M as f32 } else { 0.0 };

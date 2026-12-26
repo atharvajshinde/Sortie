@@ -42,7 +42,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **25 missions**: nine training flights, 15 fights over two maps and a race with an eclipse, plus free flight | |
 | **Spoken radio calls**: your wingman or a controller calls missiles, bandits by the clock, kills and low fuel, and an instructor reads out the hints of the training flights. With subtitles, a volume slider and a switch. The voices are computer-made | The checklist of the cold start is not read out |
 | **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands. Gullies, rock, grass, roads and streams hold up close to the ground | |
-| **[Terrain packs](#terrain-packs)** for Medium and High: the measured shape of the ground every 2.5 to 5 m and the real buildings, for both maps | The two files are not online yet |
+| **[Terrain packs](#terrain-packs)** for Medium and High: the measured shape of the ground every 2.5 to 5 m and the real buildings, for both maps | Aerial photographs for Nordland |
 | **Ships off Nordland**: cargo ships, fishing boats and a warship sail fixed courses with wakes, and with lamps when the sun is low. They are solid. Bombs and the gun can sink them, and every player online sees the same. **The warship shoots back** when it is hit, and in one mission from the start: a radar missile out to 11 km and two fast guns inside 1.5 km. Low water, chaff and a turn across it are the way past ([ranges are estimates](docs/decisions.md)) | |
 | **Cold start and taxi**: battery to generator by hand or by one key, one engine of a twin after the other, and a line to the runway | |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | Lamps shine through things at night: jets cast no shadow under them |
@@ -50,7 +50,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Ejection seat** with the published limits of the real one. You watch your parachute from outside, and computer pilots eject too. The debrief says whether you lived | You cannot steer the parachute |
 | **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
-| **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | A download for Linux: you build it yourself for now |
+| **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight. At night the lamps of the base, landing lights and afterburners light jets and people, and people cast shadows | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |
@@ -386,7 +386,7 @@ with and without it, and players with and without one can fly together. The game
 | HD Terrain: Sierra | Heights every 2.5 to 5 m, aerial photographs with 1.25 to 2.5 m to the pixel, 2,276 real buildings | 883 MB |
 | HD Terrain: Nordland | Heights every 2.5 to 5 m, 3,678 real buildings. No aerial photographs | 101 MB |
 
-In the game, open **Settings > Packs** and press **Download**. It goes on in the background, can be cancelled, and goes on where it stopped.
+In the game, open **Settings > Packs** and choose a pack. Its page compares the same place without and with it. Press **Download** there. It goes on in the background, can be cancelled, and goes on where it stopped.
 Nothing is downloaded without that click. Packs are hosted on the [`packs-1`](https://github.com/atharvajshinde/Sortie/releases/tag/packs-1) release.
 
 If you have a file already, drop it on the game window. It is checked and copied to its place. These work too:

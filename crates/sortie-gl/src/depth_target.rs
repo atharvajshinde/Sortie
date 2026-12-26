@@ -55,6 +55,7 @@ impl Gl {
             size,
         };
         self.bind_texture_raw(0, glow::TEXTURE_2D, texture)?;
+        let before = self.current_target();
         self.bind_framebuffer_raw(Some(fbo));
         // SAFETY: (current) (owned) both objects are live and bound above.
         // DEPTH_COMPONENT24 with UNSIGNED_INT, depth comparison and an empty
@@ -93,7 +94,7 @@ impl Gl {
             gl.read_buffer(glow::NONE);
             gl.check_framebuffer_status(glow::FRAMEBUFFER)
         };
-        self.bind_framebuffer_raw(None);
+        self.restore_target(before);
         if status != glow::FRAMEBUFFER_COMPLETE {
             return Err(GlError::Create {
                 kind: "depth target",

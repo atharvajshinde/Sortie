@@ -849,6 +849,12 @@ impl CockpitPass {
     ) -> Result<(), GlError> {
         let potato = tier == QualityTier::Potato;
         let view_proj = cockpit_projection(light.view_proj);
+        // Only the glass reads these, but all parts share its program, which a
+        // driver may build anew when other textures are in their place.
+        if let Some((probe, wear)) = cockpit.canopy.as_ref().filter(|_| !potato) {
+            probe.target.color().bind(UNIT_PROBE)?;
+            wear.bind(UNIT_WEAR)?;
+        }
         self.draw_solid(gl, cockpit, inst, potato, light, view_proj)
     }
 

@@ -12,6 +12,7 @@ use sortie_gl::{
 };
 use sortie_terrain::Terrain;
 use sortie_terrain::bake::{self, RgbaRaster};
+use sortie_terrain::horizon::{Horizon, LowGround};
 use sortie_terrain::lod::{
     Aabb, CHUNK_CELLS, ChunkDraw, ChunkGrid, LodRanges, LodSettings, LodTree, NODE_VERTS,
     NodeRegion,
@@ -116,14 +117,14 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
     // Morphing starts this far through each level's band. A node may reach
     // one diagonal beyond its range, and that must still be before the next
     // level starts morphing, so the finest range must be at least
-    // diagonal / ratio. Potato starts later (a 38% morph zone) for a ~20%
+    // diagonal / ratio. Potato starts later (a 23% morph zone) for a third
     // shorter range and fewer terrain triangles; the others keep 50%.
     let morph_start_ratio = match tier {
-        QualityTier::Potato => 0.72,
+        QualityTier::Potato => 0.77,
         QualityTier::Medium | QualityTier::High => 0.50,
     };
     let (finest_level, target_cells) = match tier {
-        QualityTier::Potato => (2u32.min(tree.root_level()), 52.0),
+        QualityTier::Potato => (2u32.min(tree.root_level()), 50.0),
         QualityTier::Medium => (1u32.min(tree.root_level()), 56.0),
         QualityTier::High => (0, 64.0),
     };
@@ -175,6 +176,7 @@ pub struct TerrainGpu {
     outer_tex: Option<OuterTextures>,
     ground: GroundTextures,
     near: NearGround,
+    horizon: Horizon,
     hd: Option<HdTiles>,
     sea: Option<Sea>,
     origin_m: DVec2,
@@ -230,6 +232,13 @@ impl TerrainGpu {
         if let Err(msg) = ranges.validate(&tree) {
             tracing::warn!("terrain LOD ranges warning: {msg}");
         }
+
+        let horizon = Horizon::new(
+            LowGround::new(terrain),
+            &ranges,
+            tree.levels(),
+            tree.cell_size_m(0),
+        );
 
         let grid = ChunkGrid::new();
         let mut grid_vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
@@ -406,6 +415,7 @@ impl TerrainGpu {
             outer_tex,
             ground,
             near,
+            horizon,
             hd,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
@@ -894,7 +904,10 @@ impl TerrainPass {
         let aircraft_shadow = aircraft_shadow.filter(|_| shade.is_some());
         let camera_pos_m = scene.camera_pos_m;
         let frustum = Frustum::from_view_proj(view_proj);
-        let mut visible = |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m);
+        let horizon = &mut terrain.horizon;
+        horizon.look_from(camera_pos_m);
+        let mut visible =
+            |aabb: &Aabb| frustum.intersects_world_aabb(aabb, camera_pos_m) && !horizon.hides(aabb);
         terrain.near.prepare(gl, camera_pos_m)?;
         terrain.tree.select(
             camera_pos_m,
@@ -912,7 +925,14 @@ impl TerrainPass {
                 &mut terrain.near_draws,
             );
         }
+        for draw in &mut terrain.draws {
+            terrain.tree.trim(draw, &mut visible);
+        }
         terrain.draws.retain(|d| d.quadrants != 0);
+        for draw in &mut terrain.near_draws {
+            terrain.near.trim(draw, &mut visible);
+        }
+        terrain.near_draws.retain(|d| d.quadrants != 0);
 
         if terrain.draws.is_empty() && terrain.near_draws.is_empty() {
             return Ok(());
@@ -1354,12 +1374,8 @@ fn draw_batch<'a>(
             node_idx * node_bytes,
         )?;
 
-        for (first_block, block_count) in draw.runs() {
-            gl.draw_indexed_triangles(
-                &terrain.vao,
-                first_block * ChunkGrid::QUADRANT_INDICES,
-                block_count * ChunkGrid::QUADRANT_INDICES,
-            )?;
+        for (first, count) in draw.runs() {
+            gl.draw_indexed_triangles(&terrain.vao, first, count)?;
         }
     }
     Ok(())
@@ -1399,12 +1415,8 @@ fn draw_near<'a>(
             near_ground::STRIDE,
             0,
         )?;
-        for (first_block, block_count) in draw.runs() {
-            gl.draw_indexed_triangles(
-                &terrain.vao,
-                first_block * ChunkGrid::QUADRANT_INDICES,
-                block_count * ChunkGrid::QUADRANT_INDICES,
-            )?;
+        for (first, count) in draw.runs() {
+            gl.draw_indexed_triangles(&terrain.vao, first, count)?;
         }
     }
     Ok(())
@@ -1595,9 +1607,9 @@ mod tests {
             let mut draw_calls = 0usize;
             let mut tris = 0usize;
             for d in &draws {
-                for (_, blocks) in d.runs() {
+                for (_, count) in d.runs() {
                     draw_calls += 1;
-                    tris += blocks * ChunkGrid::QUADRANT_INDICES / 3;
+                    tris += count / 3;
                 }
             }
             let mut uncovered = 0usize;

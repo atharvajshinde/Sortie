@@ -1320,3 +1320,19 @@ Low fights on Potato, start at Mach 0.7 and 60 m, 1280x720, 600 frames, most tri
 | 20_lofoten_wall | 111,907 | 150,941 |
 
 - Over the limit, by the owner's choice (D-866). Draw calls stay at 131 or fewer.
+
+## Hitches and hidden ground (2026-12-26)
+
+Cloud machine without a GPU: llvmpipe (LLVM 20.1.2, 256 bits), 4 cores, driver's shader cache off. Potato, 1280x720 at 40 % resolution, 600 frames, start
+at Mach 0.7 and 60 m, no packs. Old is the merge of 0.6.0's radio calls and ships. Two runs each for 07_pair, one for the other.
+
+| Mission | Frame | 99 % of frames under | Worst frame | Peak draws | Peak triangles |
+|---|---|---|---|---|---|
+| 07_pair | 20.1, 20.2 → 18.9, 17.9 ms | 28.0, 28.4 → 28.4, 26.7 ms | 693, 680 → 56, 53 ms | 129 → 117 | 204,310 → 149,026 |
+| 18_below_the_ridges | 22.7 → 20.5 ms | 32.3 → 29.2 ms | 353 → 33 ms | 106 → 103 | 175,141 → 143,781 |
+
+- The worst frames were programs that the driver built in flight (D-931, D-932). **How long a real GPU's driver took for them is not measured**;
+  it depends on the driver and its cache.
+- Most triangles in a frame in the other low fights: 11_outnumbered 208,448 → 147,174, 20_lofoten_wall 180,881 → 136,969, 10_ace 143,536,
+  01_training 139,455, 22_before_the_fjord 139,230, 12_vestfjord_sweep 135,529.
+- On High, hiding ground behind ridges takes 07_pair from 808,096 to 766,582 triangles (peak, 300 frames).

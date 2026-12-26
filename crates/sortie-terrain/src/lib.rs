@@ -18,6 +18,7 @@ pub mod bake;
 pub mod desc;
 pub mod error;
 pub mod heightfield;
+pub mod horizon;
 mod image_io;
 pub mod landuse;
 pub mod lod;

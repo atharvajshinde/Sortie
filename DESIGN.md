@@ -20,6 +20,7 @@ stands on a drawing sheet, with its real dimensions.
 | Contrast | At least 4.5:1 for all text, in day and night cards. A test checks it. |
 | Day and night | The same layout with paper and ink exchanged. |
 | Movement | Only the jet moves. Pages change at once. |
+| Pictures | Only where they show what a choice changes, such as a pack. Both sides from the same place, each with its label. |
 | Words | Sentence case, plain verbs, units on every number. No slogans. |
 
 ## Pages

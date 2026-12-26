@@ -23,7 +23,8 @@ pub struct RenderTarget {
 }
 
 impl Gl {
-    /// Creates a `width` x `height` render target.
+    /// Creates a `width` x `height` render target. Rendering goes on to where
+    /// it went before.
     pub fn create_render_target(&self, width: u32, height: u32) -> Result<RenderTarget, GlError> {
         let color = self.create_texture_2d(&TextureDesc {
             width,
@@ -62,6 +63,7 @@ impl Gl {
             color,
         };
         self.bind_texture_raw(0, glow::TEXTURE_2D, depth)?;
+        let before = self.current_target();
         self.bind_framebuffer_raw(Some(fbo));
         // SAFETY: (current) (owned) `fbo`, `depth` and the colour texture are
         // live; the FBO and depth texture are bound above; DEPTH_COMPONENT24
@@ -103,7 +105,7 @@ impl Gl {
             );
             gl.check_framebuffer_status(glow::FRAMEBUFFER)
         };
-        self.bind_framebuffer_raw(None);
+        self.restore_target(before);
         if status != glow::FRAMEBUFFER_COMPLETE {
             return Err(GlError::Create {
                 kind: "render target",

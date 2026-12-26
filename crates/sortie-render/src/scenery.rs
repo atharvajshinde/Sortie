@@ -10,6 +10,7 @@ mod houses;
 mod plants;
 mod ramp;
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3};
@@ -30,6 +31,7 @@ use crate::clouds::GroundShade;
 use crate::color::Srgb8;
 use crate::near_lamps::BasePlace;
 use crate::range::{RangeProp, build_range};
+use crate::renderer::NOWHERE;
 use crate::scene::Scene;
 use crate::sun_map::low_sun_fade;
 
@@ -683,6 +685,8 @@ pub struct SceneryLayer {
     /// Real buildings of a pack.
     houses: Option<houses::Houses>,
     ramp: ramp::RampLayer,
+    /// Whether the driver has finished `program`; see [`NOWHERE`].
+    warm: Cell<bool>,
 }
 
 impl SceneryLayer {
@@ -772,6 +776,7 @@ impl SceneryLayer {
             clutter: clutter::ClutterLayer::new(gl, terrain, &ground, tier)?,
             houses,
             ramp: ramp::RampLayer::new(gl)?,
+            warm: Cell::new(false),
         })
     }
 
@@ -888,6 +893,11 @@ impl SceneryLayer {
         gl.set_depth(DepthMode::TestAndWrite);
         p.set_f32(&self.u_mode, 0.0);
         p.set_vec3(&self.u_origin_rel_m, rel(&self.buildings));
+        if !self.warm.replace(true) {
+            p.set_mat4(&self.u_view_proj, &NOWHERE.to_cols_array());
+            gl.draw_triangles(&self.buildings.vao, 0, 3)?;
+            p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        }
         // Below zero, only the simple shapes make way for the close ones.
         p.set_f32(&self.u_fade_end_m, -range_m);
         for (first, count) in close::visible(&self.building_cells, eye, &view_proj, f32::MAX, 3) {

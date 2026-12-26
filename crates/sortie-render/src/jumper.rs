@@ -13,6 +13,7 @@ use sortie_gl::{Buffer, BufferKind, BufferUsage, CullMode, Gl, GlError, VertexAr
 use crate::atmosphere::QualityTier;
 use crate::lit::LitPass;
 use crate::mesh::Vertex;
+use crate::renderer::NOWHERE;
 use crate::sky::{SkyPalette, SkyView};
 
 /// Nothing is drawn farther away than this, metres.
@@ -515,6 +516,8 @@ pub(crate) struct JumperPass {
     vbo: Buffer,
     vao: VertexArray,
     bytes: Vec<u8>,
+    /// Whether the driver has finished the program; see [`NOWHERE`].
+    warm: bool,
 }
 
 impl JumperPass {
@@ -525,6 +528,7 @@ impl JumperPass {
             vbo,
             vao,
             bytes: Vec::new(),
+            warm: false,
         })
     }
 
@@ -547,9 +551,15 @@ impl JumperPass {
         for j in jumpers {
             b.add(j);
         }
+        let mut view_proj = view_proj;
         if b.vertices.is_empty() {
-            return Ok(());
+            if self.warm {
+                return Ok(());
+            }
+            view_proj = NOWHERE;
+            b.vertices = vec![Vertex::new([0.0; 3], [0.0; 3], [0.0; 3], 0.0); 3];
         }
+        self.warm = true;
         self.bytes.clear();
         for v in &b.vertices {
             v.write(&mut self.bytes);

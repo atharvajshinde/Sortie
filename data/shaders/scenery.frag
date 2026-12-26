@@ -10,8 +10,10 @@ in vec2 v_uv;
 in float v_finish;
 out vec4 frag_color;
 
-uniform sampler2D u_trees;
 #ifdef TREES
+// Only for trees. A sampler in the other programs would make the driver build
+// them anew whenever something else is left bound to its unit.
+uniform sampler2D u_trees;
 in float v_sun;
 #endif
 uniform float u_mode;
@@ -222,25 +224,22 @@ void main() {
     vec3 n = normalize(v_normal);
     vec3 key;
     float ao = 1.0;
-    if (u_mode > 0.5) {
-        vec4 t = texture(u_trees, v_uv);
-        // Small pictures of a tree are mostly half-covered texels.
-        if (t.a < mix(0.5, 0.22, smoothstep(150.0, 1500.0, dist))) {
-            discard;
-        }
-        albedo *= t.rgb * 2.0;
-        // A crown lets light through and scatters it: seen against the sun it
-        // glows at the edge, seen from the sun it is evenly lit.
-        float wrap = clamp((dot(n, u_sun_dir) + 0.45) / 1.45, 0.0, 1.0);
-        float through = pow(max(dot(view_dir, u_sun_dir), 0.0), 3.0) * 0.35;
-        key = u_sun_color * (wrap + through) * 0.95;
 #ifdef TREES
-        key *= v_sun;
-#endif
-        ao = mix(0.55, 1.0, v_uv.y);
-    } else {
-        key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);
+    vec4 t = texture(u_trees, v_uv);
+    // Small pictures of a tree are mostly half-covered texels.
+    if (t.a < mix(0.5, 0.22, smoothstep(150.0, 1500.0, dist))) {
+        discard;
     }
+    albedo *= t.rgb * 2.0;
+    // A crown lets light through and scatters it: seen against the sun it
+    // glows at the edge, seen from the sun it is evenly lit.
+    float wrap = clamp((dot(n, u_sun_dir) + 0.45) / 1.45, 0.0, 1.0);
+    float through = pow(max(dot(view_dir, u_sun_dir), 0.0), 3.0) * 0.35;
+    key = u_sun_color * (wrap + through) * 0.95 * v_sun;
+    ao = mix(0.55, 1.0, v_uv.y);
+#else
+    key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);
+#endif
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y) * ao;
     vec3 light = key * ao + fill + base_light(lp, base_rel.y, n, u_rwy_dir);

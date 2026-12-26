@@ -71,13 +71,18 @@ pub struct ChunkGrid {
     /// [`NODE_VERTS`] grid vertices.
     pub vertices: Vec<GridVertex>,
     /// Triangle-list indices: quadrants in ring order, then the first two
-    /// quadrants again, each block [`ChunkGrid::QUADRANT_INDICES`] long.
+    /// quadrants again, each block [`ChunkGrid::QUADRANT_INDICES`] long. Last
+    /// all four once more, without the skirts between them.
     pub indices: Vec<u16>,
 }
 
 impl ChunkGrid {
     /// Indices per quadrant block: surface plus four skirts.
     pub const QUADRANT_INDICES: usize = (HALF * HALF * 6 + 4 * HALF * 6) as usize;
+    /// Indices of a whole node: surface plus the skirts along its border.
+    pub const WHOLE_INDICES: usize = (4 * HALF * HALF * 6 + 8 * HALF * 6) as usize;
+    /// Where those begin.
+    const WHOLE_FIRST: usize = 6 * Self::QUADRANT_INDICES;
 
     /// Builds the shared grid.
     pub fn new() -> Self {
@@ -99,6 +104,17 @@ impl ChunkGrid {
             .collect();
         let first_two = [blocks[0].clone(), blocks[1].clone()];
         blocks.extend(first_two);
+        let mut whole = Vec::with_capacity(Self::WHOLE_INDICES);
+        let inside = |k: u16| {
+            let line = u32::from(k).checked_sub(GRID_VERTS);
+            line.is_some_and(|k| k / CHUNK_VERTS >= LINE_MID_ROW.min(LINE_MID_COL))
+        };
+        for t in blocks[..4].iter().flat_map(|b| b.as_chunks::<3>().0) {
+            if !t.iter().any(|&k| inside(k)) {
+                whole.extend_from_slice(t);
+            }
+        }
+        blocks.push(whole);
         Self {
             vertices,
             indices: blocks.concat(),
@@ -196,6 +212,9 @@ pub struct NodeInfo {
     /// Largest difference between a vertex's height and its morph target,
     /// in metres (how far the node's shape moves while morphing).
     pub max_morph_m: f32,
+    /// Lowest and highest vertex of each quadrant, in the order of
+    /// [`QUADRANTS`]; its morph targets lie between them too.
+    pub quadrants_m: [[f32; 2]; 4],
 }
 
 /// An axis-aligned world-space box.
@@ -599,8 +618,7 @@ impl LodTree {
         }
     }
 
-    /// Bounds of quadrant `q` (ring order) of a node. Uses the node's
-    /// height range, which contains the quadrant's.
+    /// Bounds of quadrant `q` (ring order) of a node.
     fn quadrant_bounds(&self, level: u32, ix: u32, iz: u32, q: usize) -> Aabb {
         let mut b = self.node_bounds(level, ix, iz);
         let half = self.node_size_m(level) * 0.5;
@@ -609,7 +627,21 @@ impl LodTree {
         b.min.z += f64::from(qz) * half;
         b.max.x = b.min.x + half;
         b.max.z = b.min.z + half;
+        let [low, high] = self.node(level, ix, iz).quadrants_m[q];
+        b.min.y = f64::from(low);
+        b.max.y = f64::from(high);
         b
+    }
+
+    /// Leaves out the quadrants of `draw` that `visible` rejects.
+    pub fn trim(&self, draw: &mut ChunkDraw, visible: &mut dyn FnMut(&Aabb) -> bool) {
+        for q in 0..4 {
+            if draw.quadrants & (1 << q) != 0
+                && !visible(&self.quadrant_bounds(draw.level, draw.ix, draw.iz, q))
+            {
+                draw.quadrants &= !(1 << q);
+            }
+        }
     }
 
     /// Height of the quantisation zero, in metres.
@@ -796,7 +828,20 @@ fn node_heights(
             out.push(out[(j * CHUNK_VERTS + i) as usize]);
         }
     }
+    let half = i64::from(HALF);
+    let quadrants_m = QUADRANTS.map(|(qx, qz)| {
+        let (i0, j0) = (i64::from(qx) * half, i64::from(qz) * half);
+        let (mut lo, mut hi) = (u16::MAX, 0u16);
+        for j in j0..=j0 + half {
+            for i in i0..=i0 + half {
+                let h = out[(j * i64::from(CHUNK_VERTS) + i) as usize][0];
+                (lo, hi) = (lo.min(h), hi.max(h));
+            }
+        }
+        [lo, hi].map(|h| hf.dequantise(h) as f32)
+    });
     NodeInfo {
+        quadrants_m,
         min_h_m: hf.dequantise(lo) as f32,
         max_h_m: hf.dequantise(hi) as f32,
         max_morph_m: (f64::from(morph) * hf.quantum_m()) as f32,
@@ -821,8 +866,8 @@ impl ChunkDraw {
     /// Mask with every quadrant set.
     pub const ALL_QUADRANTS: u8 = 0b1111;
 
-    /// Index ranges to draw, as `(first quadrant block, block count)` pairs
-    /// into [`ChunkGrid::indices`]. Runs of ring-adjacent quadrants are
+    /// Index ranges to draw, as `(first, count)` pairs into
+    /// [`ChunkGrid::indices`]. Runs of ring-adjacent quadrants are
     /// merged (the buffer repeats blocks 0 and 1 after block 3), so most masks need
     /// one draw and only diagonal pairs need two.
     pub fn runs(&self) -> impl Iterator<Item = (usize, usize)> {
@@ -830,7 +875,7 @@ impl ChunkDraw {
         let mut runs = [(0usize, 0usize); 2];
         let mut n = 0;
         if m == 0b1111 {
-            runs[0] = (0, 4);
+            runs[0] = (ChunkGrid::WHOLE_FIRST, ChunkGrid::WHOLE_INDICES);
             n = 1;
         } else if m != 0 {
             // Start each run at a set quadrant whose ring predecessor is
@@ -842,7 +887,8 @@ impl ChunkDraw {
                     while len < 4 && m & (1 << ((start + len) % 4)) != 0 {
                         len += 1;
                     }
-                    runs[n] = (start, len);
+                    let q = ChunkGrid::QUADRANT_INDICES;
+                    runs[n] = (start * q, len * q);
                     n += 1;
                 }
             }
@@ -1009,11 +1055,33 @@ mod tests {
     fn grid_topology() {
         let g = ChunkGrid::new();
         assert_eq!(g.vertices.len(), NODE_VERTS as usize);
-        assert_eq!(g.indices.len(), 6 * ChunkGrid::QUADRANT_INDICES);
+        assert_eq!(
+            g.indices.len(),
+            ChunkGrid::WHOLE_FIRST + ChunkGrid::WHOLE_INDICES
+        );
         assert!(g.indices.iter().all(|&i| u32::from(i) < NODE_VERTS));
         // The repeated blocks equal the first two.
         let q = ChunkGrid::QUADRANT_INDICES;
-        assert_eq!(g.indices[..2 * q], g.indices[4 * q..]);
+        assert_eq!(g.indices[..2 * q], g.indices[4 * q..6 * q]);
+    }
+
+    #[test]
+    fn a_whole_node_is_its_quadrants_without_the_skirts_between_them() {
+        let g = ChunkGrid::new();
+        let whole = &g.indices[ChunkGrid::WHOLE_FIRST..];
+        let on_border = |k: u16| {
+            let [i, j, ..] = g.vertices[usize::from(k)].map(u32::from);
+            i == 0 || j == 0 || i == CHUNK_CELLS || j == CHUNK_CELLS
+        };
+        let skirt = |t: &&[u16; 3]| t.iter().any(|&k| g.vertices[usize::from(k)][2] == 1);
+        let tris = whole.as_chunks::<3>().0;
+        assert_eq!(
+            tris.iter().filter(|t| !skirt(t)).count(),
+            (CHUNK_CELLS * CHUNK_CELLS * 2) as usize
+        );
+        let skirts: Vec<_> = tris.iter().filter(skirt).collect();
+        assert_eq!(skirts.len(), (4 * CHUNK_CELLS * 2) as usize);
+        assert!(skirts.iter().all(|t| t.iter().all(|&k| on_border(k))));
     }
 
     #[test]
@@ -1132,9 +1200,13 @@ mod tests {
                 quadrants: m,
             }
             .runs()
+            .map(|(first, count)| {
+                let q = ChunkGrid::QUADRANT_INDICES;
+                assert_eq!((first % q, count % q), (0, 0));
+                (first / q, count / q)
+            })
             .collect::<Vec<_>>()
         };
-        assert_eq!(runs(0b1111), vec![(0, 4)]);
         assert_eq!(runs(0b0001), vec![(0, 1)]);
         assert_eq!(runs(0b0011), vec![(0, 2)]);
         assert_eq!(runs(0b1001), vec![(3, 2)]);
@@ -1148,8 +1220,19 @@ mod tests {
     /// quadrants in the mask, once each.
     #[test]
     fn runs_fit_the_index_buffer() {
-        let blocks = ChunkGrid::new().indices.len() / ChunkGrid::QUADRANT_INDICES;
-        for m in 0u8..16 {
+        let q = ChunkGrid::QUADRANT_INDICES;
+        let blocks = ChunkGrid::WHOLE_FIRST / q;
+        let whole = ChunkDraw {
+            level: 0,
+            ix: 0,
+            iz: 0,
+            quadrants: ChunkDraw::ALL_QUADRANTS,
+        };
+        assert_eq!(
+            whole.runs().collect::<Vec<_>>(),
+            [(ChunkGrid::WHOLE_FIRST, ChunkGrid::WHOLE_INDICES)]
+        );
+        for m in 0u8..15 {
             let draw = ChunkDraw {
                 level: 0,
                 ix: 0,
@@ -1157,7 +1240,7 @@ mod tests {
                 quadrants: m,
             };
             let mut drawn = 0u8;
-            for (first, count) in draw.runs() {
+            for (first, count) in draw.runs().map(|(f, n)| (f / q, n / q)) {
                 assert!(
                     first + count <= blocks,
                     "mask {m:04b} run ({first}, {count})"

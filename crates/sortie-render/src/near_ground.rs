@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 use sortie_gl::{Buffer, BufferKind, BufferUsage, Gl, GlError};
-use sortie_terrain::lod::{Aabb, ChunkDraw, LodTree, QUADRANTS};
+use sortie_terrain::lod::{Aabb, CHUNK_CELLS, CHUNK_VERTS, ChunkDraw, LodTree, QUADRANTS};
 use sortie_terrain::near::{Chunk, Grid, Key, Surface, around, chunk};
 
 use crate::atmosphere::QualityTier;
@@ -49,7 +49,24 @@ struct Slot {
     vbo: Buffer,
     base_m: f64,
     bounds: Aabb,
+    /// Lowest and highest point of each quadrant.
+    heights_m: [[f64; 2]; 4],
     max_morph_m: f32,
+}
+
+/// Lowest and highest point of the quadrant at `side`, of its own shape and
+/// of the coarser one.
+fn quadrant_heights(made: &Chunk, side: (u32, u32)) -> [f64; 2] {
+    let half = CHUNK_CELLS / 2;
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for j in side.1 * half..=(side.1 + 1) * half {
+        for i in side.0 * half..=(side.0 + 1) * half {
+            for h in made.heights[(j * CHUNK_VERTS + i) as usize] {
+                (low, high) = (low.min(h), high.max(h));
+            }
+        }
+    }
+    [low, high].map(|h| made.base_m + f64::from(h))
 }
 
 /// One chunk to draw, with the quadrants that finer ones leave to it.
@@ -209,6 +226,7 @@ impl NearGround {
                 vbo,
                 base_m: made.base_m,
                 bounds: made.bounds,
+                heights_m: QUADRANTS.map(|side| quadrant_heights(made, side)),
                 max_morph_m: made.max_morph_m,
             },
         );
@@ -306,6 +324,25 @@ impl NearGround {
             out.push(NearDraw { key, quadrants });
         }
         true
+    }
+
+    /// Leaves out the quadrants of `draw` that `visible` rejects.
+    pub(crate) fn trim(&self, draw: &mut NearDraw, visible: &mut dyn FnMut(&Aabb) -> bool) {
+        let Some(slot) = self.slots.get(&draw.key) else {
+            return;
+        };
+        let half = 0.5 * self.grid.size_m(draw.key.level);
+        for (q, &(qx, qz)) in QUADRANTS.iter().enumerate() {
+            let [low, high] = slot.heights_m[q];
+            let min = slot.bounds.min + DVec3::new(f64::from(qx), 0.0, f64::from(qz)) * half;
+            let bounds = Aabb {
+                min: min.with_y(low),
+                max: (min + DVec3::new(half, 0.0, half)).with_y(high),
+            };
+            if draw.quadrants & (1 << q) != 0 && !visible(&bounds) {
+                draw.quadrants &= !(1 << q);
+            }
+        }
     }
 
     /// Where and how to draw `key`.

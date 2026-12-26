@@ -7,6 +7,7 @@
 //! tile draws only the first part of its buffer. Bushes and boulders reach
 //! far in large tiles; grass is a second, denser and nearer layer.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3, Vec4Swizzles};
@@ -26,6 +27,7 @@ use super::{
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::clouds::GroundShade;
 use crate::near_ground::{JUMP_M, drawn_cell_m};
+use crate::renderer::NOWHERE;
 use crate::scene::Scene;
 use crate::worker::Pool;
 
@@ -714,6 +716,9 @@ pub(super) struct ClutterLayer {
     u_bushes: Uniform,
     atlas: Texture2d,
     fields: Vec<Field>,
+    /// For the first draw; see [`NOWHERE`].
+    spare: Batch,
+    warm: Cell<bool>,
 }
 
 impl ClutterLayer {
@@ -751,7 +756,11 @@ impl ClutterLayer {
             .chain(ClutterBudget::grass(tier))
             .map(|budget| Field::new(gl, budget, ground, clear, cell_m))
             .collect::<Result<_, _>>()?;
+        let mut spare = Batch::new(gl)?;
+        spare.set(&[0; 3 * STRIDE], DVec3::ZERO)?;
         Ok(Self {
+            spare,
+            warm: Cell::new(false),
             atmo: AtmosphereUniforms::new(&program),
             shade: PlantShade::new(&program),
             u_view_proj: program.uniform("u_view_proj"),
@@ -789,6 +798,25 @@ impl ClutterLayer {
     ) -> Result<(), GlError> {
         let cam = scene.camera_pos_m;
         let planes = side_planes(view_proj);
+        let bind = |view_proj: Mat4| -> Result<(), GlError> {
+            let p = &self.program;
+            p.bind();
+            self.atmo
+                .apply(p, &scene.view, &scene.palette, ground_linear);
+            self.shade.apply(p, cam, shade)?;
+            p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+            self.atlas.bind(0)?;
+            p.set_i32(&self.u_bushes, 0);
+            gl.set_cull(CullMode::None);
+            gl.set_blend(BlendMode::Opaque);
+            gl.set_depth(DepthMode::TestAndWrite);
+            Ok(())
+        };
+        if !self.warm.replace(true) {
+            bind(NOWHERE)?;
+            gl.draw_triangles(&self.spare.vao, 0, 3)?;
+            gl.set_cull(CullMode::Back);
+        }
         let mut bound = false;
         for field in &self.fields {
             let mut ranged = false;
@@ -800,16 +828,7 @@ impl ClutterLayer {
                 let p = &self.program;
                 if !bound {
                     bound = true;
-                    p.bind();
-                    self.atmo
-                        .apply(p, &scene.view, &scene.palette, ground_linear);
-                    self.shade.apply(p, cam, shade)?;
-                    p.set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
-                    self.atlas.bind(0)?;
-                    p.set_i32(&self.u_bushes, 0);
-                    gl.set_cull(CullMode::None);
-                    gl.set_blend(BlendMode::Opaque);
-                    gl.set_depth(DepthMode::TestAndWrite);
+                    bind(view_proj)?;
                 }
                 if !ranged {
                     ranged = true;

@@ -16,6 +16,7 @@ use crate::color::Rgba8;
 use crate::effects::BillboardParticle;
 use crate::jet_lights::OtherLamp;
 use crate::mesh::{ATTRIBUTE_BINDINGS, GpuMesh, MeshData, Vertex};
+use crate::renderer::NOWHERE;
 use crate::scene::Scene;
 use crate::sea::{Sea, WAVES_UNIT};
 use crate::shaders;
@@ -221,6 +222,8 @@ pub struct ShipPass {
     hull: HullProgram,
     wake: WakeProgram,
     water: WaterProgram,
+    /// Whether the driver has finished the programs; see [`NOWHERE`].
+    warm: bool,
 }
 
 /// A ship in the picture.
@@ -263,6 +266,7 @@ impl ShipPass {
             hull: HullProgram::new(gl, tier)?,
             wake: WakeProgram::new(gl)?,
             water: WaterProgram::new(gl)?,
+            warm: false,
         })
     }
 
@@ -280,6 +284,7 @@ impl ShipPass {
         view_proj: Mat4,
         sea: &Sea,
     ) -> Result<(), GlError> {
+        self.warm_up(gl, scene, sea)?;
         let seen = in_sight(scene);
         let strips = self.wake.fill(scene);
         if seen.is_empty() && !strips {
@@ -311,6 +316,38 @@ impl ShipPass {
             };
             self.hull.apply(scene, view_proj, s, self.tier);
             levels[level(s.size, self.tier)].draw(gl)?;
+        }
+        Ok(())
+    }
+
+    /// Draws one ship outside the picture, the first time.
+    fn warm_up(&mut self, gl: &Gl, scene: &Scene, sea: &Sea) -> Result<(), GlError> {
+        let Some(ship) = scene.ships.ships.first().filter(|_| !self.warm) else {
+            return Ok(());
+        };
+        self.warm = true;
+        let s = Seen {
+            ship,
+            number: 0,
+            pose: ship.pose(scene.ships.time_s),
+            rel: Vec3::ZERO,
+            dist_m: 0.0,
+            size: 1.0,
+        };
+        sea.bind()?;
+        gl.set_depth(DepthMode::TestOnly);
+        gl.set_cull(CullMode::None);
+        gl.set_blend(BlendMode::Alpha);
+        self.water.draw(gl, scene, NOWHERE, [0.0; 4], &s)?;
+        self.wake.bytes.clear();
+        self.wake.bytes.resize(3 * WAKE_STRIDE, 0);
+        self.wake.draw(gl, scene, NOWHERE, [0.0; 4])?;
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        gl.set_cull(CullMode::Back);
+        self.hull.apply(scene, NOWHERE, &s, self.tier);
+        if let Some(levels) = self.models.first() {
+            levels[SHIP_LEVELS - 1].draw(gl)?;
         }
         Ok(())
     }
