@@ -592,7 +592,16 @@ up to 200 km away, so most of the ten minutes tested empty air:
 | 40 ms, 2% loss in runs | 10 | 60 s | 0.117 m | 2.9% | 0.8% | 118 kbit/s | 58 kbit/s |
 | 40 ms, 2% loss in runs | 10 + 22 | 600 s | 0.047 m | 1.7% | 0.6% | 229 kbit/s | 55 kbit/s |
 
-- This run found a fault: a client left leaking fuel and engine fire out of its own flight, so a damaged jet was corrected
+Measured with protocol 14, where the server runs the systems of each jet and sends them to its pilot twice a second (26 December 2026):
+
+| Link (one way) | Players + AI | Time | Off | Guessed | Own flight corrected | Down | Up |
+|---|---|---|---|---|---|---|---|
+| 1 ms | 2 | 60 s | 0.011 m | 0% | 0.06% | 72 kbit/s | 55 kbit/s |
+| 40 ms, 2% loss in runs | 2 | 120 s | 0.019 m | 1.4% | 0.4% | 70 kbit/s | 52 kbit/s |
+| 40 ms, 2% loss in runs | 10 | 60 s | 0.129 m | 2.9% | 0.5% | 143 kbit/s | 61 kbit/s |
+| 40 ms, 2% loss in runs | 10 + 22 | 600 s | 0.069 m | 2.1% | 0.5% | 251 kbit/s | 56 kbit/s |
+
+- The run with 0.6% found a fault: a client left leaking fuel and engine fire out of its own flight, so a damaged jet was corrected
   in up to 19% of snapshots (11.5% for the worst player over the run). Now 0.6%.
 - In single half minutes with hard manoeuvres nearby, "off" reached 1.6 m for one player.
 

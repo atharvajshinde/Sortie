@@ -1,7 +1,7 @@
 //! The flight's side of the cockpit: what its switches read and set, the
 //! checklist, and the free pointer.
 
-use sortie_audio::radio::Voice;
+use sortie_audio::radio::{Topic, Voice};
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{CabinLights, JetLamps};
@@ -19,12 +19,16 @@ use sortie_sim::systems::{
 };
 
 use super::FlightSession;
+use super::procedures::Procedure;
 use crate::cockpit::{Astray, Places, Push, Role, Task};
+use crate::radio::JetSays;
 
 /// Seconds between two steps of the automatic start.
 const AUTO_STEP_S: f64 = 0.8;
 /// Seconds a short note stays beside the view.
 pub(super) const NOTE_S: f64 = 2.0;
+/// Flares of which the jet says that few are left.
+const FEW_FLARES: u16 = 10;
 /// The answer to every weapon key on a jet without weapons.
 const UNARMED: &str = "THIS JET IS UNARMED";
 
@@ -517,14 +521,54 @@ impl FlightSession {
 
     /// How loud a voice on the radio is, as the radios of the jet stand.
     pub fn radio_loudness(&self, voice: Voice) -> f32 {
+        if voice == Voice::Jet {
+            return self.helmet_volume() * self.inputs.panel.knob(Switch::WarningVolume);
+        }
         let who = match voice {
             Voice::Control => Speaker::Tower,
-            Voice::Wingman => Speaker::Flight,
+            Voice::Wingman | Voice::Jet => Speaker::Flight,
         };
         let panel = &self.inputs.panel;
         let bank_rad = self.world.player().state.euler_rad().2;
         let own = panel.knob(Switch::VoiceVolume) * self.helmet_volume();
         own * (self.world.nav.radios).loudness(panel, who, bank_rad.cos() > 0.0)
+    }
+
+    /// What the jet has to say to its pilot.
+    pub fn jet_says(&self) -> JetSays {
+        let (me, spec) = (self.world.player(), &self.world.airframe.spec);
+        let jet = &me.state;
+        let flies = !jet.gear.weight_on_wheels;
+        let twin = jet.twin.is_some();
+        let fire = match self.procedure() {
+            Some(Procedure::Fire(side)) if twin && side == 0 => Topic::FireLeft,
+            Some(Procedure::Fire(_)) if twin => Topic::FireRight,
+            _ => Topic::Fire,
+        };
+        let f = &jet.systems.flight;
+        let engine = jet.engines().iter().any(|e| !e.running);
+        let pressure = jet.systems.pressure < 0.5;
+        let dangers = [
+            (f.recovers, Topic::PullUp),
+            (me.damage.on_fire, fire),
+            (flies && (engine || pressure), Topic::Warning),
+            (flies && f.low, Topic::Altitude),
+            (flies && jet.is_fuel_low(spec), Topic::Bingo),
+            (me.flares_left == 0, Topic::FlaresOut),
+            ((1..=FEW_FLARES).contains(&me.flares_left), Topic::FlaresLow),
+        ];
+        JetSays {
+            speaks: self.powers(Device::Warnings)
+                && !self.inputs.panel.on(Switch::VoiceWarning)
+                && !self.ending.is_leaving(),
+            dangers: dangers.into_iter().filter(|d| d.0).map(|d| d.1).collect(),
+            faults: self.fault_bits(),
+        }
+    }
+
+    /// How bright the knob in the cockpit has the HUD.
+    pub fn hud_knob(&self) -> f32 {
+        self.inputs.panel.knob(Switch::HudBrightness)
     }
 
     /// Loudness of everything that comes out of the helmet.

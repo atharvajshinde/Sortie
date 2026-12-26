@@ -8,9 +8,10 @@ use glam::DVec3;
 use sortie_script::{MissionKind, MissionOutcome, MissionRuntime, discover_missions};
 use sortie_sim::SIM_DT_S;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
-use sortie_sim::combat::{PLAYER_ID, PlayerCombatCommands};
+use sortie_sim::combat::{CombatWorld, PLAYER_ID, PlayerCombatCommands};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::frames;
+use sortie_sim::systems::{Station, Switch};
 use sortie_terrain::Terrain;
 
 fn data_dir() -> PathBuf {
@@ -264,11 +265,11 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
 #[test]
 fn discovers_the_shipped_missions_training_first() {
     let list = discover_missions(&data_dir()).expect("discover");
-    assert_eq!(list.len(), 25);
+    assert_eq!(list.len(), 31);
     let training = list
         .iter()
         .take_while(|m| m.desc.kind == MissionKind::Training);
-    assert_eq!(training.count(), 9);
+    assert_eq!(training.count(), 15);
     assert!(list.iter().any(|m| m.desc.id == "02_intercept"));
 }
 
@@ -446,4 +447,296 @@ fn intercept_mission_scripted_win_and_lose() {
         }
     }
     assert_eq!(lose_outcome, MissionOutcome::Lost);
+}
+
+/// The jets that a mission can be flown in.
+const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+
+/// Flies the lesson `id` in `jet` until it ends. `fly` gives the controls;
+/// the lesson has to be won within `limit_s`, or to reach stage `enough`.
+fn lesson(
+    (id, enough): (&str, u32),
+    jet: &str,
+    limit_s: f64,
+    mut fly: impl FnMut(&MissionRuntime, &CombatWorld, &mut ControlInputs) -> Option<u32>,
+) {
+    let path = data_dir().join(format!("aircraft/{jet}/aircraft.ron"));
+    let spec = AircraftSpec::load(&path).expect("jet");
+    let terrain = Terrain::load(&data_dir().join("terrain/sierra")).expect("map");
+    let ground = |x: f64, z: f64| terrain.height_at(x, z);
+    let entry = (discover_missions(&data_dir())
+        .expect("missions")
+        .into_iter())
+    .find(|m| m.desc.id == id)
+    .expect("lesson");
+    let home = runway_pos_render(&terrain);
+    let mut rt = MissionRuntime::load(entry.desc, &entry.dir, Some(home)).expect("script");
+    let mut world = rt.build_world(spec, &terrain);
+    world.nav.stations = terrain
+        .desc
+        .airfields
+        .iter()
+        .filter_map(|a| {
+            let b = a.beacons.as_ref()?;
+            Some(Station {
+                ident: b.ident.clone(),
+                at_m: [-a.center_z_m, a.center_x_m],
+                elevation_m: a.elevation_m,
+                heading_rad: a.heading_deg.to_radians(),
+                half_length_m: 0.5 * a.length_m,
+                tacan: b.tacan,
+                ils: b.ils,
+            })
+        })
+        .collect();
+    let mut inputs = ControlInputs {
+        gear_down: world.player().state.gear.weight_on_wheels,
+        ..ControlInputs::default()
+    };
+    let mut stages = vec![0];
+    for tick in 0..(limit_s / SIM_DT_S) as u32 {
+        let cmds = PlayerCombatCommands {
+            locked_target_id: fly(&rt, &world, &mut inputs),
+            ..PlayerCombatCommands::default()
+        };
+        world.step_tick(&inputs, &cmds, &ground, SIM_DT_S);
+        inputs.panel.release();
+        if tick.is_multiple_of(12) {
+            let now = rt.evaluate(&mut world).expect("step").clone();
+            if stages.last() != Some(&now.completed_stages) {
+                stages.push(now.completed_stages);
+            }
+            if now.completed_stages >= enough {
+                return;
+            }
+            match now.outcome {
+                MissionOutcome::Active => {}
+                MissionOutcome::Won => return,
+                MissionOutcome::Lost => {
+                    let p = world.player().state;
+                    panic!(
+                        "{id} {jet}: {stages:?}, {} {:?} {} m/s",
+                        now.message,
+                        p.render_pos_m(),
+                        p.tas_mps,
+                    )
+                }
+            }
+        }
+    }
+    let p = world.player();
+    panic!("{id} {jet}: {stages:?}, {:?}", p.state.pos_ned_m);
+}
+
+/// Until a lesson is won.
+const ALL: u32 = u32::MAX;
+
+/// Each jet on its own processor.
+fn in_each_jet(check: impl Fn(&'static str) + Sync) {
+    std::thread::scope(|s| {
+        for jet in JETS {
+            let check = &check;
+            s.spawn(move || check(jet));
+        }
+    });
+}
+
+/// Level at `alt_m` towards a place.
+fn level(world: &CombatWorld, to: (f64, f64), alt_m: f64, tas: f64) -> ControlInputs {
+    fly_autopilot(&world.player().state, to, alt_m, tas, 12.0, false)
+}
+
+/// Takes over what a pilot does with stick and throttle, and leaves the
+/// switches as they are.
+fn steer(inputs: &mut ControlInputs, by: ControlInputs) {
+    *inputs = ControlInputs {
+        panel: inputs.panel,
+        ..by
+    };
+}
+
+#[test]
+fn the_power_lesson_is_won_with_the_switches() {
+    in_each_jet(|jet| {
+        lesson(("24_power", ALL), jet, 240.0, |rt, world, inputs| {
+            let p = &mut inputs.panel;
+            (inputs.brake_l, inputs.brake_r, inputs.throttle) = (1.0, 1.0, 0.0);
+            match rt.latest.completed_stages {
+                0 | 1 => {
+                    p.set(Switch::Generator, 0);
+                    p.set(Switch::Generator2, 0);
+                }
+                2 => {
+                    p.set(Switch::Generator, 1);
+                    p.set(Switch::Generator2, 1);
+                }
+                3 => p.set_fuel(false),
+                _ => {
+                    // What the list does: starter, then fuel.
+                    let jet = &world.player().state;
+                    let engines = jet.engines();
+                    for (i, e) in engines.iter().enumerate() {
+                        let first = i == 0 || engines[0].running;
+                        if !e.running && first {
+                            p.set([Switch::Starter, Switch::Starter2][i], 1);
+                            if e.n2 > 0.2 {
+                                p.set([Switch::Fuel, Switch::Fuel2][i], 1);
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        });
+    });
+}
+
+#[test]
+fn the_fuel_lesson_is_won_and_the_leak_brought_home() {
+    let (_, terrain) = load_spec_and_terrain();
+    let mut leg = LandingLeg::Base;
+    let mut round = false;
+    lesson(("25_fuel", ALL), "f16c", 700.0, |rt, world, inputs| {
+        let st = &world.player().state;
+        let by = match rt.latest.completed_stages {
+            0 => ControlInputs {
+                throttle: 1.0,
+                ..level(world, (5_000.0, -8_000.0), 3_600.0, 240.0)
+            },
+            1 => level(world, (5_000.0, -8_000.0), 3_600.0, 190.0),
+            // East past the field first, for a long final.
+            _ if !round => {
+                let p = st.render_pos_m();
+                round = (p.x - 15_000.0).hypot(p.z - 12_000.0) < 1_500.0;
+                level(world, (15_000.0, 12_000.0), 2_600.0, 190.0)
+            }
+            _ => fly_landing(st, &terrain, &mut leg),
+        };
+        steer(inputs, by);
+        None
+    });
+    in_each_jet(|jet| {
+        lesson(("25_fuel", 2), jet, 60.0, |rt, world, inputs| {
+            let mut by = level(world, (5_000.0, -8_000.0), 3_600.0, 190.0);
+            if rt.latest.completed_stages == 0 {
+                by.throttle = 1.0;
+            }
+            steer(inputs, by);
+            None
+        });
+    });
+}
+
+#[test]
+fn the_way_is_found_with_autopilot_and_needles() {
+    in_each_jet(|jet| {
+        lesson(("26_navigation", ALL), jet, 400.0, |rt, world, inputs| {
+            let st = &world.player().state;
+            let gate = &rt.desc.waypoints[0];
+            let at_gate = (gate.render_x_m, gate.render_z_m);
+            match rt.latest.completed_stages {
+                0 => {
+                    // Hands off after a press of the button.
+                    let on = world.player().state.systems.flight.holds.is_some();
+                    let mut by = level(world, at_gate, 1_900.0, 200.0);
+                    if on || world.sim_time_s > 2.0 {
+                        (by.pitch, by.roll, by.yaw) = (0.0, 0.0, 0.0);
+                    }
+                    steer(inputs, by);
+                    let press = !on && world.sim_time_s > 2.5;
+                    inputs.panel.turn(Switch::Autopilot, press);
+                }
+                1 => steer(inputs, level(world, at_gate, 1_900.0, 200.0)),
+                2 => {
+                    steer(inputs, level(world, at_gate, 1_850.0, 160.0));
+                    inputs.panel.set(Switch::NavigationSource, 2);
+                }
+                _ => {
+                    // To the line of the runway, then down along it.
+                    let home = rt.desc.waypoints[1].clone();
+                    let way = 340_f64.to_radians();
+                    let (dx, dz) = (way.sin(), -way.cos());
+                    let p = st.render_pos_m();
+                    let (rx, rz) = (home.render_x_m, home.render_z_m);
+                    let to_go = (rx - p.x) * dx + (rz - p.z) * dz;
+                    let aim = to_go - 3_000.0;
+                    let to = (rx - dx * aim, rz - dz * aim);
+                    // The autopilot stays 25 m above a height that sinks.
+                    let alt = 1_098.0 + (to_go + 180.0).max(0.0) * 3_f64.to_radians().tan();
+                    steer(inputs, level(world, to, alt.min(1_850.0), 120.0));
+                }
+            }
+            None
+        });
+    });
+}
+
+#[test]
+fn the_radar_lesson_is_won_by_watching() {
+    in_each_jet(|jet| {
+        lesson(("27_radar", ALL), jet, 300.0, |rt, world, inputs| {
+            let me = world.player();
+            let near = (world.aircraft.iter())
+                .filter(|a| a.id != PLAYER_ID)
+                .min_by(|a, b| {
+                    let d = |p: DVec3| (p - me.state.pos_ned_m).length();
+                    d(a.state.pos_ned_m).total_cmp(&d(b.state.pos_ned_m))
+                })
+                .expect("drone");
+            let at = near.state.render_pos_m();
+            let away = (near.state.pos_ned_m - me.state.pos_ned_m).length();
+            steer(inputs, level(world, (at.x, at.z), at.y, 230.0));
+            let mode = rt.latest.completed_stages.min(2) as u8;
+            inputs.panel.set(Switch::RadarMode, mode);
+            // In close combat it locks by itself, within its reach.
+            (mode < 2 || away < 15_000.0).then_some(near.id)
+        });
+    });
+}
+
+/// Outliving the missiles is in `fights.rs`.
+#[test]
+fn jammer_and_dispenser_are_set_in_every_jet() {
+    in_each_jet(|jet| {
+        lesson(("28_jammer", 2), jet, 60.0, |rt, world, inputs| {
+            steer(inputs, level(world, (5_000.0, -8_000.0), 5_500.0, 240.0));
+            let p = &mut inputs.panel;
+            p.set(Switch::JammerPower, 1);
+            p.set(Switch::JammerMode, 2);
+            let warm = rt.latest.completed_stages >= 1;
+            p.set(Switch::DispenserMode, if warm { 4 } else { 2 });
+            None
+        });
+    });
+}
+
+#[test]
+fn a_jet_without_oxygen_pump_and_generator_comes_home() {
+    let (_, terrain) = load_spec_and_terrain();
+    let mut leg = LandingLeg::Base;
+    lesson(
+        ("29_emergencies", ALL),
+        "f16c",
+        900.0,
+        |rt, world, inputs| {
+            let st = &world.player().state;
+            let by = match rt.latest.completed_stages {
+                0 => level(world, (9_000.0, 0.0), 9_000.0, 210.0),
+                1 => {
+                    inputs.panel.set(Switch::OxygenEmergency, 0);
+                    let mut by =
+                        fly_autopilot(st, (14_000.0, 24_000.0), 3_000.0, 220.0, 70.0, false);
+                    by.airbrake = 1.0;
+                    by
+                }
+                2 => ControlInputs {
+                    gear_down: st.tas_mps < 150.0,
+                    ..level(world, (14_000.0, 20_000.0), 3_000.0, 135.0)
+                },
+                _ => fly_landing(st, &terrain, &mut leg),
+            };
+            steer(inputs, by);
+            None
+        },
+    );
 }

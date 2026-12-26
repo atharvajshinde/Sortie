@@ -2197,3 +2197,19 @@ The whole of it is in `docs/radar-plan.md`.
   failure all silence a jet. A jammer that is on hides its jet from other pilots' radar.
 - **D-1052: Online nothing breaks by wrong handling or by chance,** only by hits: one pilot's choice of a harder game must not decide a fight between several.
 - **D-1053: A new jet online has a new cockpit,** ready to fly, whatever was switched off in the last one.
+- **D-1054: The jet speaks in a voice of its own,** clean and not over the radio: PULL UP, ALTITUDE, fires, WARNING, CAUTION, BINGO, FLARES LOW and FLARES OUT. The words
+  and what sets them off are the same in all six jets and estimated. The ground silences everybody else. Its loudness follows the knobs for the helmet and the warnings, and where
+  a jet has a switch for the voice, that switch silences it.
+- **D-1055: The jet's voice is a third Piper voice from the same model as the controller's** (`en_US-libritts-high`, CC BY 4.0), five other speakers averaged, so no new
+  licence comes in and it is again nobody's voice.
+- **D-1056: Three sounds more in the cockpit:** the turbine that starts the engines, the fuel pumps and the air of the cabin. They are synthesised and quiet, and stop with
+  the thing that makes them. How they sound is estimated; nobody has listened to them yet.
+- **D-1057: Six training flights teach the cockpit:** power, fuel, finding the way, radar, jammer and dispenser, emergencies. Each can be flown in any jet, and says so where a jet
+  has no jammer or a second supply takes over. A test wins each of them, four in every jet and the two that end with a landing in the F-16C.
+- **D-1058: Mission scripts read the systems:** `player.fuel_flow_kg_s`, `fuel_leak_kg_s`, `hydraulics`, `cabin_alt_m`, `hypoxia`, `autopilot`, `power_source`, `jammer`,
+  `dispenser_automatic`, `radar_mode`, `radar_locked`, `landing` and `tacan_m`.
+- **D-1059: One test turns every control of every jet** in eight situations and compares the jet with one left alone. It found that the temperature knob of the F-15C and the XF-15 did
+  nothing, since it only counted beside a defogger that they lack. Now cold air alone mists the canopy at height unless the defogger is at full. Only the F-16C's key for ships
+  is left out, because it needs a warship; it has its own test.
+- **D-1060: The edge smoothing of Medium and High leaves the screens of the cockpit alone.** It ran small letters together, so that pages were easier to read on Potato than on High.
+  A screen marks its pixels in the alpha channel of the picture, which nothing else uses, and `post.frag` skips them.

@@ -1,0 +1,32 @@
+MissionDesc(
+    id: "26_navigation",
+    title: "Finding the way",
+    kind: Training,
+    theatre: "sierra",
+    sky: "golden_hour",
+    briefing: "Let the autopilot fly to a gate, turn for home on TACAN, and follow the needles of the landing system to the runway.",
+    script_file: "mission.lua",
+    seed: 1026,
+    player_start: Airborne(
+        render_x_m: 19500.0,
+        altitude_m: 2200.0,
+        render_z_m: 32500.0,
+        heading_deg: 340.0,
+        speed_mps: 200.0,
+    ),
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "GATE",
+            render_x_m: 15100.0,
+            altitude_m: 1850.0,
+            render_z_m: 22140.0,
+        ),
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

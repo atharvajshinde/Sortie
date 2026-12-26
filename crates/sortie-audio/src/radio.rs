@@ -32,16 +32,19 @@ pub enum Voice {
     Control,
     /// The player's wingman.
     Wingman,
+    /// The jet itself, in the helmet and not on the radio.
+    Jet,
 }
 
 impl Voice {
-    pub const ALL: [Self; 2] = [Self::Control, Self::Wingman];
+    pub const ALL: [Self; 3] = [Self::Control, Self::Wingman, Self::Jet];
 
     /// Folder of its files.
     pub fn folder(self) -> &'static str {
         match self {
             Self::Control => "control",
             Self::Wingman => "wingman",
+            Self::Jet => "jet",
         }
     }
 }
@@ -71,10 +74,26 @@ pub enum Topic {
     LostContact,
     /// A training flight is won.
     LessonWon,
+    /// The ground is near and the jet pulls up, or ought to.
+    PullUp,
+    /// Lower than the height that the pilot has set.
+    Altitude,
+    /// The engine burns; of a twin the left or the right one.
+    Fire,
+    FireLeft,
+    FireRight,
+    /// Something is wrong that cannot wait.
+    Warning,
+    /// Something else is.
+    Caution,
+    /// Fuel for the way home and no more.
+    Bingo,
+    FlaresLow,
+    FlaresOut,
 }
 
 impl Topic {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 23] = [
         Self::MissileHeat,
         Self::MissileRadar,
         Self::CheckSix,
@@ -88,7 +107,42 @@ impl Topic {
         Self::Lost,
         Self::LostContact,
         Self::LessonWon,
+        Self::PullUp,
+        Self::Altitude,
+        Self::Fire,
+        Self::FireLeft,
+        Self::FireRight,
+        Self::Warning,
+        Self::Caution,
+        Self::Bingo,
+        Self::FlaresLow,
+        Self::FlaresOut,
     ];
+
+    /// Who may say it.
+    fn said_by(self, voice: Voice) -> bool {
+        match voice {
+            Voice::Control => !self.only_jet(),
+            Voice::Wingman => !self.only_jet() && !self.only_control(),
+            Voice::Jet => self.only_jet(),
+        }
+    }
+
+    fn only_jet(self) -> bool {
+        matches!(
+            self,
+            Self::PullUp
+                | Self::Altitude
+                | Self::Fire
+                | Self::FireLeft
+                | Self::FireRight
+                | Self::Warning
+                | Self::Caution
+                | Self::Bingo
+                | Self::FlaresLow
+                | Self::FlaresOut
+        )
+    }
 
     /// Only the controller says these.
     fn only_control(self) -> bool {
@@ -126,8 +180,9 @@ enum Rank {
     News,
     Result,
     Warning,
-    /// Cuts off everything below it.
+    /// Cuts off everything below it, as does the next one.
     Urgent,
+    Ground,
 }
 
 impl Call {
@@ -136,8 +191,21 @@ impl Call {
             Self::Lesson(_) => Rank::Lesson,
             Self::Bandit(..) => Rank::News,
             Self::Topic(t) => match t {
-                Topic::MissileHeat | Topic::MissileRadar | Topic::CheckSix => Rank::Urgent,
-                Topic::FriendDown | Topic::FuelLow => Rank::Warning,
+                Topic::PullUp => Rank::Ground,
+                Topic::MissileHeat
+                | Topic::MissileRadar
+                | Topic::CheckSix
+                | Topic::Fire
+                | Topic::FireLeft
+                | Topic::FireRight
+                | Topic::Warning
+                | Topic::Altitude => Rank::Urgent,
+                Topic::FriendDown
+                | Topic::FuelLow
+                | Topic::Caution
+                | Topic::Bingo
+                | Topic::FlaresLow
+                | Topic::FlaresOut => Rank::Warning,
                 Topic::Kill | Topic::FriendKill | Topic::TargetDown | Topic::ShipDown => {
                     Rank::Result
                 }
@@ -154,7 +222,8 @@ impl Call {
             Self::Topic(t) => match t {
                 Topic::MissileHeat | Topic::MissileRadar => 6.0,
                 Topic::CheckSix => 15.0,
-                Topic::FuelLow => 120.0,
+                Topic::PullUp => 1.8,
+                Topic::FuelLow | Topic::Bingo => 120.0,
                 Topic::Kill | Topic::FriendKill | Topic::TargetDown => 3.0,
                 _ => 10.0,
             },
@@ -165,6 +234,7 @@ impl Call {
     fn lapses_after_s(self) -> f64 {
         match self.rank() {
             Rank::Closing | Rank::Lesson => f64::INFINITY,
+            Rank::Ground => 0.5,
             Rank::News | Rank::Urgent => 2.5,
             Rank::Result => 5.0,
             Rank::Warning => 15.0,
@@ -244,12 +314,12 @@ impl RadioBook {
         let mut all = Vec::new();
         for (topic, ways) in &self.lines.calls {
             for voice in Voice::ALL {
-                if voice == Voice::Control || !topic.only_control() {
+                if topic.said_by(voice) {
                     all.extend(ways.iter().map(|w| (voice, w.clone())));
                 }
             }
         }
-        for voice in Voice::ALL {
+        for voice in [Voice::Control, Voice::Wingman] {
             for hour in 1..=12 {
                 for height in [Height::High, Height::Level, Height::Low] {
                     all.push((voice, bandit_words(hour, height)));
@@ -394,7 +464,7 @@ impl Radio {
             .retain(|w| w.0.rank() != Rank::Lesson || call.rank() != Rank::Lesson);
         let cuts = self.on_air.as_ref().is_some_and(|a| {
             let on = a.call.rank();
-            ends || (call.rank() == Rank::Urgent && on < Rank::Urgent)
+            ends || (call.rank() >= Rank::Urgent && on < call.rank())
                 || (call.rank() == Rank::Lesson && on == Rank::Lesson)
                 || (call.rank() == Rank::Closing && on == Rank::Lesson)
         });
@@ -591,5 +661,22 @@ mod tests {
         // And the same call may come again at once.
         r.call(topic(Topic::FuelLow), Voice::Control);
         assert_eq!(listen(&mut r, 0.2).len(), 1);
+    }
+
+    #[test]
+    fn the_ground_silences_everybody_and_the_jet_says_only_its_own() {
+        let mut r = radio();
+        r.call(topic(Topic::MissileHeat), Voice::Wingman);
+        assert_eq!(listen(&mut r, 0.2).len(), 1);
+        r.call(topic(Topic::PullUp), Voice::Jet);
+        assert_eq!(listen(&mut r, 0.05), [topic(Topic::PullUp)]);
+        for t in Topic::ALL {
+            let by: Vec<_> = Voice::ALL.into_iter().filter(|v| t.said_by(*v)).collect();
+            assert_eq!(
+                by.contains(&Voice::Jet),
+                by.len() == 1 && t.only_jet(),
+                "{t:?}"
+            );
+        }
     }
 }

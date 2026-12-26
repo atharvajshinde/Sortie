@@ -2,7 +2,7 @@
 
 use super::canvas::Canvas;
 use super::{AMBER, CYAN, DIM, GREEN, M_PER_NM, Rgb, WHITE};
-use crate::avionics::{AvionicsState, GROUND_STEP_M, ScreenView};
+use crate::avionics::{AvionicsState, GROUND_STEP_M, ScreenView, TextLine};
 use crate::hud::HudState;
 use crate::sensor::Picture;
 
@@ -198,7 +198,10 @@ pub(super) fn ground_page(c: &mut Canvas, h: &HudState, a: &AvionicsState, v: &S
 pub(super) fn defence_lines(c: &mut Canvas, a: &AvionicsState) {
     let d = &a.defence;
     c.text(26.0, 212.0, 9.0, GREEN, d.dispenser.as_str());
-    c.text(26.0, 199.0, 9.0, GREEN, &format!("{}", a.stores.flares));
+    // The unarmed jet has no dispenser.
+    if d.dispenser != TextLine::default() {
+        c.text(26.0, 197.0, 9.0, GREEN, &format!("FLR {}", a.stores.flares));
+    }
     let col = if d.jammer.as_str() == "JAM SENDS" {
         AMBER
     } else {

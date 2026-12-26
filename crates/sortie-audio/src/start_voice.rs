@@ -26,6 +26,13 @@ pub struct StartControls {
     pub avionics: bool,
     /// Pressure that the hydraulic pump holds, `0..=1`.
     pub hydraulics: f32,
+    /// Speed of a small turbine on board, `0..=1`: auxiliary power unit, jet
+    /// fuel starter or emergency power unit.
+    pub unit: f32,
+    /// The electric fuel pumps run.
+    pub pumps: bool,
+    /// Air blows into the cabin.
+    pub cabin_air: bool,
     /// How hard the pump works beyond that, `0..=1`: controls that move.
     pub hydraulic_flow: f32,
 }
@@ -43,6 +50,10 @@ const PUMP_HZ: f32 = 780.0;
 const MAINS_HZ: f32 = 400.0;
 /// Blade tone of the cooling fans at full speed, Hz.
 const FAN_HZ: f32 = 1_040.0;
+/// Whine of the small turbine at full speed, Hz, and the pitch of the fuel
+/// pumps.
+const UNIT_HZ: f32 = 2_350.0;
+const FUEL_PUMP_HZ: f32 = 187.0;
 /// Samples between two changes of filters and pitches.
 const CONTROL_SAMPLES: u32 = 32;
 
@@ -62,6 +73,10 @@ struct Levels {
     pump: f32,
     pump_step: f32,
     rumble: f32,
+    unit: f32,
+    unit_step: f32,
+    fuel: f32,
+    vents: f32,
 }
 
 /// The voice.
@@ -92,10 +107,17 @@ pub struct StartVoice {
     fan_phase: f32,
     pump_phase: f32,
     mains_phase: f32,
+    /// Turbine, fuel pumps and cabin air, and how each stands.
+    unit: f32,
+    fuel: f32,
+    vents: f32,
+    unit_phase: f32,
+    fuel_phase: f32,
     waver: f32,
     air: Filter,
     fan_air: Filter,
     low: Filter,
+    vent_air: Filter,
 }
 
 impl StartVoice {
@@ -126,11 +148,18 @@ impl StartVoice {
             fan_phase: 0.0,
             pump_phase: 0.0,
             mains_phase: 0.0,
+            unit: 0.0,
+            fuel: 0.0,
+            vents: 0.0,
+            unit_phase: 0.0,
+            fuel_phase: 0.0,
             waver: 0.0,
             air: Filter::default(),
             fan_air: Filter::default(),
             low: Filter::default(),
+            vent_air: Filter::default(),
         };
+        v.vent_air.tune(900.0, 0.5, rate);
         v.fan_air.tune(1_500.0, 0.6, rate);
         v.low.tune(70.0, 0.6, rate);
         v
@@ -147,6 +176,9 @@ impl StartVoice {
             self.fans = f32::from(u8::from(c.avionics));
             self.mains = self.fans;
             self.pump = c.hydraulics;
+            self.unit = c.unit;
+            self.fuel = f32::from(u8::from(c.pumps));
+            self.vents = f32::from(u8::from(c.cabin_air));
             self.was_burning = c.burning;
             self.cockpit = self.inside;
         }
@@ -184,6 +216,9 @@ impl StartVoice {
             if c.avionics { 0.12 } else { 0.05 },
         );
         ease(&mut self.pump, c.hydraulics.clamp(0.0, 1.0), 0.25);
+        ease(&mut self.unit, c.unit.clamp(0.0, 1.0), 0.4);
+        ease(&mut self.fuel, on(c.pumps), 0.15);
+        ease(&mut self.vents, on(c.cabin_air), 0.8);
         ease(&mut self.flow, c.hydraulic_flow.clamp(0.0, 1.0), 0.06);
         ease(&mut self.cockpit, self.inside, 0.03);
         self.waver += (self.noise() - self.waver) * (dt * 5.0).min(1.0);
@@ -220,6 +255,11 @@ impl StartVoice {
             fan_step: FAN_HZ * self.fans * wobble / self.rate,
             pump: (0.010 + 0.035 * self.flow) * self.pump * pump_turns * mix(0.4, 1.0),
             pump_step: PUMP_HZ * self.core * (1.0 - 0.04 * self.flow) * wobble / self.rate,
+            // The turbine sits in the back; of the pumps only the pilot hears.
+            unit: 0.022 * self.unit.powi(2) * mix(2.0, 1.0),
+            unit_step: UNIT_HZ * self.unit * wobble / self.rate,
+            fuel: 0.0035 * self.fuel * avionics,
+            vents: 0.022 * self.vents * avionics,
             rumble: 0.55 * self.rumble * mix(1.3, 1.0),
         };
         self.air.tune(700.0 + 2_600.0 * self.core, 0.7, self.rate);
@@ -258,6 +298,18 @@ impl StartVoice {
             let p = wave(&mut self.fan_phase, l.fan_step);
             let white = self.noise();
             out += l.fans * (0.006 * p.sin() + 0.050 * self.fan_air.run(white).1);
+        }
+        if l.unit > 1e-5 {
+            let p = wave(&mut self.unit_phase, l.unit_step);
+            out += l.unit * (p.sin() + 0.3 * (2.0 * p).sin() + 0.2 * (0.5 * p).sin());
+        }
+        if l.fuel > 1e-5 {
+            let p = wave(&mut self.fuel_phase, FUEL_PUMP_HZ / self.rate);
+            out += l.fuel * (p.sin() + 0.6 * (3.0 * p).sin());
+        }
+        if l.vents > 1e-5 {
+            let white = self.noise();
+            out += l.vents * self.vent_air.run(white).1;
         }
         if l.pump > 1e-5 {
             let p = wave(&mut self.pump_phase, l.pump_step);
@@ -424,6 +476,9 @@ mod tests {
             hydraulics: 1.0,
             hydraulic_flow: 1.0,
             burning: false,
+            unit: 1.0,
+            pumps: true,
+            cabin_air: true,
         };
         let mut s = hear(&mut v, all, 1.0);
         s.extend(hear(&mut v, StartControls::default(), 1.0));
@@ -432,5 +487,28 @@ mod tests {
             .windows(2)
             .fold(0.0_f32, |m, w| m.max((w[1] - w[0]).abs()));
         assert!(step < 0.06, "{step}");
+    }
+
+    #[test]
+    fn turbine_pumps_and_cabin_air_are_heard_and_stay_quiet() {
+        let level = |c: StartControls| {
+            let mut v = quiet();
+            hear(&mut v, c, 4.0);
+            rms(&hear(&mut v, c, 0.5))
+        };
+        let none = StartControls::default();
+        let unit = level(StartControls { unit: 1.0, ..none });
+        assert!((0.008..0.04).contains(&unit), "{unit}");
+        assert!(level(StartControls { unit: 0.3, ..none }) < 0.2 * unit);
+        let pumps = level(StartControls {
+            pumps: true,
+            ..none
+        });
+        assert!((0.001..0.006).contains(&pumps), "{pumps}");
+        let vents = level(StartControls {
+            cabin_air: true,
+            ..none
+        });
+        assert!((0.002..0.02).contains(&vents), "{vents}");
     }
 }

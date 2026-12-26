@@ -1,0 +1,26 @@
+MissionDesc(
+    id: "29_emergencies",
+    title: "Emergencies",
+    kind: Training,
+    theatre: "sierra",
+    sky: "noon",
+    briefing: "High over the base things begin to break. Keep breathing, keep flying, and bring the jet back.",
+    script_file: "mission.lua",
+    seed: 1029,
+    player_start: Airborne(
+        render_x_m: 9000.0,
+        altitude_m: 9000.0,
+        render_z_m: 24000.0,
+        heading_deg: 340.0,
+        speed_mps: 210.0,
+    ),
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

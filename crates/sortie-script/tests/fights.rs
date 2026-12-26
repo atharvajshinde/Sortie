@@ -20,6 +20,7 @@ use sortie_sim::frames;
 use sortie_sim::missile::MissileTrack;
 use sortie_sim::sensors::{GunTarget, solve_gun_lead};
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_sim::systems::Switch;
 use sortie_sim::wind::{Wind, WindLevel};
 use sortie_terrain::Terrain;
 
@@ -396,6 +397,12 @@ fn radar_missile_defence() {
     survive("17_radar_defence", 3);
 }
 
+/// With the jammer on, and the dispenser left to itself.
+#[test]
+fn a_jammer_and_an_automatic_dispenser_help() {
+    survive("28_jammer", 3);
+}
+
 /// Evades with flares, chaff and turns, and never shoots back.
 fn survive(id: &str, wins: usize) {
     tries(id, wins, |gusts| {
@@ -413,8 +420,13 @@ fn survive(id: &str, wins: usize) {
                 to.z = -(highest + 1_200.0).max(3_000.0);
                 inputs = point_at(f, to, 230.0);
             }
+            let alone = id == "28_jammer";
+            if alone {
+                inputs.panel.set(Switch::JammerMode, 2);
+                inputs.panel.set(Switch::DispenserMode, 4);
+            }
             let only_flares = PlayerCombatCommands {
-                deploy_flare: cmds.deploy_flare,
+                deploy_flare: cmds.deploy_flare && !alone,
                 ..PlayerCombatCommands::default()
             };
             (inputs, only_flares)

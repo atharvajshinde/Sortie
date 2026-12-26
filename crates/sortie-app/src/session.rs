@@ -87,6 +87,8 @@ use crate::wardrobe::{Dress, Squad};
 mod chute_cam;
 mod ending;
 mod engine_demo;
+#[cfg(test)]
+mod every_control;
 mod panel;
 mod procedures;
 mod screens;
@@ -1314,7 +1316,8 @@ impl FlightSession {
             others_gun: self.din.gun,
             trigger_flare: self.frame_events.player_flare_deployed,
             trigger_explosion: !self.frame_events.explosions.is_empty(),
-            trigger_release: self.frame_events.player_bomb_dropped,
+            trigger_release: self.frame_events.player_bomb_dropped
+                || self.frame_events.player_jettisoned > 0,
             trigger_eject: self.seat_fired,
             alarm_hurries: self.ending.is_falling(),
             dull: self.film_hush(),
@@ -1336,7 +1339,12 @@ impl FlightSession {
             },
             boom_far: self.air.realistic && self.boom < FAR_BOOM,
             pilot: if player.is_alive() {
-                self.body.sounds(st.pilot_g_effect as f32)
+                let mut body = self.body.sounds(st.pilot_g_effect as f32);
+                if self.inputs.panel.on(Switch::SuitTest) && st.systems.air.suit {
+                    // The test fills the suit.
+                    body.suit = 1.0;
+                }
+                body
             } else {
                 PilotControls::default()
             },
@@ -1349,6 +1357,13 @@ impl FlightSession {
                 burning: started.map_or(st.all_engines_run(), |c| st.engine_on(c.side).running),
                 avionics: self.powers(Device::Displays),
                 hydraulics: st.systems.pressure as f32,
+                unit: if st.systems.electrics.emergency {
+                    1.0
+                } else {
+                    st.systems.starter.speed as f32
+                },
+                pumps: self.powers(Device::FuelPumps),
+                cabin_air: st.systems.air.suit && self.powers(Device::CabinAir),
                 hydraulic_flow: self.inputs.pitch.abs().max(self.inputs.roll.abs()) as f32,
             },
             switch: None,

@@ -160,14 +160,14 @@ pub(super) fn situation_page(c: &mut Canvas, h: &HudState, a: &AvionicsState, v:
         );
         c.line(x, y, l.0, l.1, 1.8, WHITE);
         c.line(x, y, m.0, m.1, 1.8, WHITE);
-        c.text(34.0, 28.0, 9.0, WHITE, p.label.as_str());
+        c.text(34.0, 35.0, 9.0, WHITE, p.label.as_str());
         let text = format!("{:03.0}/{:.1}", p.bearing_deg, p.distance_m / M_PER_NM);
-        c.text(34.0, 42.0, 9.0, WHITE, &text);
+        c.text(34.0, 47.0, 9.0, WHITE, &text);
     }
     if let Some((bearing, distance_m)) = n.tacan {
-        c.text(172.0, 28.0, 9.0, GREEN, "TCN");
+        c.text(172.0, 35.0, 9.0, GREEN, "TCN");
         let text = format!("{bearing:03.0}/{:.1}", distance_m / M_PER_NM);
-        c.text(172.0, 42.0, 9.0, GREEN, &text);
+        c.text(172.0, 47.0, 9.0, GREEN, &text);
     }
     if !v.declutter {
         route(c, h, a, mid, r - 8.0, r / (range * M_PER_NM));

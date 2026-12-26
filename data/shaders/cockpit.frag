@@ -206,6 +206,8 @@ void main() {
         float open_sky = smoothstep(0.0, 0.5, dot(r, u_cockpit_up));
         vec3 sheen = texture(u_sky_cube, r).rgb * 0.03 * open_sky;
         frag_color = encode_output(texel.rgb * u_base_color_factor.rgb * 0.92 + sheen);
+        // Tells post.frag to leave the small letters as sharp as they are.
+        frag_color.a = 0.0;
         return;
     }
 

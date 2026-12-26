@@ -216,8 +216,9 @@ impl AirState {
     fn step_fog(&mut self, panel: &Panel, cold: bool, flows: bool, dt_s: f64) {
         let defog = f64::from(panel.knob(Switch::CanopyDefog));
         let warm = f64::from(panel.knob(Switch::AirTemperature));
-        // Cold glass takes the damp of the breath without warm, dry air.
-        let blind = cold && (!flows || defog + warm < 0.1);
+        // Cold glass takes the damp of the breath without warm, dry air. Cold
+        // air keeps it clear only with the defogger at full.
+        let blind = cold && (!flows || (warm < 0.1 && defog < 0.9));
         let floor = if blind { 0.5 } else { 0.0 };
         if self.fog < floor {
             self.fog = (self.fog + dt_s / 120.0).min(floor);

@@ -548,6 +548,7 @@ impl FlightSession {
 
 #[cfg(test)]
 mod tests {
+    use sortie_audio::radio::{Topic, Voice};
     use sortie_render::avionics::WarningLamps;
     use sortie_sim::damage::break_part;
     use sortie_sim::stores::StoreKind;
@@ -742,6 +743,39 @@ mod tests {
             assert!(!bombs, "{jet}: {left:?}");
         }
     }
+    #[test]
+    fn the_voice_names_what_is_wrong() {
+        for jet in ["f16c", "f15c", "f35a"] {
+            let (terrain, mut s) = flying(jet);
+            s.handling = Handling::Full;
+            let fly = |s: &mut FlightSession| {
+                for _ in 0..5 {
+                    s.step_sim(&terrain, 1.0 / 60.0, None);
+                }
+                s.jet_says()
+            };
+            let well = fly(&mut s);
+            assert!(
+                well.speaks && well.dangers.is_empty() && well.faults == 0,
+                "{jet}"
+            );
+            s.world.player_mut().damage.on_fire = true;
+            let burns = fly(&mut s);
+            let twin = jet == "f15c";
+            assert_eq!(burns.dangers.contains(&Topic::Fire), !twin, "{jet}");
+            s.world.player_mut().damage.on_fire = false;
+            breaks(&mut s, Part::Cooling);
+            assert!(fly(&mut s).faults != 0, "{jet}");
+            if s.cockpit.has_switch(Switch::VoiceWarning) {
+                s.inputs.panel.set(Switch::VoiceWarning, 1);
+                assert!(!fly(&mut s).speaks, "{jet}");
+            }
+            assert_eq!(s.radio_loudness(Voice::Jet), 1.0);
+            s.inputs.panel.set(Switch::WarningVolume, 0);
+            assert_eq!(s.radio_loudness(Voice::Jet), 0.0);
+        }
+    }
+
     /// The whole cockpit works in an online game: the server hears of the
     /// switches, and what breaks there calls the pilot here.
     #[test]

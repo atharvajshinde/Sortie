@@ -53,7 +53,13 @@ vec3 scene_at(vec2 uv) {
 }
 
 vec3 fxaa(vec2 uv) {
-    vec3 m = scene_at(uv);
+    vec4 here = texture(u_scene, min(uv, u_uv_scale - 0.5 * u_texel));
+    vec3 m = here.rgb;
+    // A screen of the cockpit: its letters are finer than the edges this
+    // looks for, and would run together.
+    if (here.a < 0.1) {
+        return m;
+    }
     float lm = luma(m);
     float lnw = luma(scene_at(uv + vec2(-1.0, 1.0) * u_texel));
     float lne = luma(scene_at(uv + vec2(1.0, 1.0) * u_texel));

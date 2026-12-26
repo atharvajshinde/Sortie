@@ -36,11 +36,11 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | Works today | Not yet |
 |---|---|
 | **Five jets**: F-16C, F-15C, F/A-18C, F-22A and F-35A, with afterburner, exhaust nozzles that open and close, stall protection, moving gear, flaps and airbrakes. In the twins each engine runs, fails and is hit on its own. The last two carry their weapons inside, behind doors that open to fire. **A sixth is fictional**: the unarmed XF-15 Altair | |
-| **A cockpit for each jet** with HUD, radar, stores and radar-warning displays, lit instruments at dusk, and switches that work | |
+| **A cockpit for each jet in which every control does something.** Behind the switches run electrics, fuel, hydraulics, cabin air and oxygen, engines, flight computer, navigation, radios, radar, defence and stores. Parts break by the place of a hit or by wrong handling, lamps and a voice tell you, and a card has the checklist. [Much inside is an estimate](#what-is-estimated) | Vehicles that move on roads, bombs that follow the laser, typing a frequency in the F-35A |
 | **Combat** against AI in every jet: 20 mm cannon, AIM-9 and AIM-120 missiles, flares, chaff and battle damage. Mk 82 bombs and a range to drop them on | |
 | **Stealth**: radars find the F-22A and F-35A late from ahead, sooner from the side, and at once with their weapon doors open. [The ranges are estimates](docs/radar-plan.md) | |
-| **25 missions**: nine training flights, 15 fights over two maps and a race with an eclipse, plus free flight | |
-| **Spoken radio calls**: your wingman or a controller calls missiles, bandits by the clock, kills and low fuel, and an instructor reads out the hints of the training flights. With subtitles, a volume slider and a switch. The voices are computer-made | The checklist of the cold start is not read out |
+| **31 missions**: 15 training flights, 15 fights over two maps and a race with an eclipse, plus free flight | |
+| **Spoken radio calls**: your wingman or a controller calls missiles, bandits by the clock, kills and low fuel, and an instructor reads out the hints of the training flights. With subtitles, a volume slider and a switch. The voices are computer-made | The checklists are not read out |
 | **Two maps**: the Sierra Nevada, and Nordland with open sea, fjords and the end of the Lofoten islands. Gullies, rock, grass, roads and streams hold up close to the ground | |
 | **[Terrain packs](#terrain-packs)** for Medium and High: the measured shape of the ground every 2.5 to 5 m and the real buildings, for both maps | Aerial photographs for Nordland |
 | **Ships off Nordland**: cargo ships, fishing boats and a warship sail fixed courses with wakes, and with lamps when the sun is low. They are solid. Bombs and the gun can sink them, and every player online sees the same. **The warship shoots back** when it is hit, and in one mission from the start: a radar missile out to 11 km and two fast guns inside 1.5 km. Low water, chaff and a turn across it are the way past ([ranges are estimates](docs/decisions.md)) | |
@@ -49,7 +49,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Crashes with a cause**: legs fold, bellies scrape, wings, tails and noses break off and stay where they fall, wrecks tumble and burn. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | The middle of a jet never breaks in two |
 | **Ejection seat** with the published limits of the real one. You watch your parachute from outside, and computer pilots eject too. The debrief says whether you lived | You cannot steer the parachute |
 | **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
-| **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
+| **Online**: free for all, teams or duel, on a local network or by address, with computer pilots. The whole cockpit works there too | A list of servers on the internet |
 | **Hangar** with up to five loadouts, five liveries for each jet (four for the XF-15), and moving parts | |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight. At night the lamps of the base, landing lights and afterburners light jets and people, and people cast shadows | |
@@ -329,7 +329,7 @@ self-update in place inside Sortie; managed packages notify and open the release
 flies, the right one has the throttle and the weapons, a drag looks round, and a gamepad works too. Quality starts at Low;
 Medium and High are under **Settings > Graphics**, and packs work with them.
 
-Version 0.6.0 has everything described here. The rest of this section is for building the game yourself.
+Version 0.7.0 has everything described here; the latest release may be older. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
@@ -438,6 +438,8 @@ but most of the times are estimates ([sources](docs/reference-notes/cold-start.m
 Press `H` in flight for key hints. In free flight `R` starts again in the air and `T` on the runway;
 in a mission both start it again.
 
+**Power**, **Fuel**, **Finding the way**, **Radar**, **Jammer and dispenser** and **Emergencies** teach the cockpit, one subject each and in any jet.
+
 The other training flights cover the cannon, missiles, defence and bombs. The fights run from a pair of bandits to an
 ace, a convoy, a depot at dawn and two damaged jets to bring home. Three more are flown over Nordland: up a fjord below
 the ridges, from the runway against raiders over the sea, and among the Lofoten peaks. **Campaign** flies the other ten in
@@ -472,7 +474,7 @@ cargo run --release -p sortie-net --bin sortie-server -- --start runway
 | `Q` `E` | Rudder, and steering on the ground | `X` | Drop a flare and chaff |
 | `Shift` `Ctrl` | Throttle up, down | `Tab` | Next target |
 | `G` `B` `K` | Gear, airbrake, wheel brakes | `N` `M` | Master arm, weapon mode |
-| `I` | Start a cold jet by itself | `Z` | Parking brake |
+| `I` | Start a cold jet by itself, or do the next step of the list | `Z` | Parking brake |
 | `0` | Taxi light, landing light, off | `O` | Canopy, on the ground |
 | `Alt` | Pointer for the switches, while held or after a tap | `C` or middle mouse | Look round in the cockpit |
 | `1` `2` `3` `4` | Cockpit, chase, flyby, padlock | `C` + mouse | Look around |
@@ -482,8 +484,11 @@ cargo run --release -p sortie-net --bin sortie-server -- --start runway
 | `Backspace` | Eject, held for half a second | `9` | Autopilot: hold height and heading |
 
 **Every switch in the cockpit can be clicked.** Left click moves it on, right click back, and the wheel turns knobs. Click a
-red cover first to open it. A label names the switch and says so if it does nothing. The buttons under each screen
-choose its page. Online the switches for starting the jet stay as they are; the parking brake works.
+red cover first to open it. A label names the switch. The buttons beside each screen choose its page. All of it works online too.
+
+**How much of it is yours** is up to **Settings > Pilot > Cockpit**. *Assisted* is the default: every switch that you do not touch is
+set for you. In *Full* nobody helps. When something is wrong a card shows the list for it, and `I` does its next step.
+**Random failures** breaks things without a reason; it is off unless you turn it on, and never works online.
 
 You sit in the cockpit with a body of your own. In a fight the pilot's head turns to the threat; **Settings > Pilot**
 sets what it turns to and how fast. Tap `C` to keep looking around with the mouse, and tap again to stop.
@@ -536,6 +541,13 @@ at sea level unless noted. The target is in brackets:
 - The test allows 5% on speed, climb and stall, and 15% on the take-off roll.
 - Sources are in [`hero-aircraft.md`](docs/reference-notes/hero-aircraft.md), and for the F-22A and F-35A in `data/aircraft/<jet>/aircraft.ron`.
 
+### What is estimated
+
+The switches are named and placed as in public pictures and documents, and what they do follows openly published sources, listed in
+[`cockpit-systems.md`](docs/reference-notes/cockpit-systems.md). Nobody publishes how these jets work inside in detail. So pressures, flows, temperatures,
+times, ranges of the radar and the places of most parts are estimates, marked as such in `data/aircraft/<jet>/systems.ron`. The game does not claim to be
+accurate enough to learn a real aircraft from.
+
 ### Online play on a bad connection
 
 Ten simulated players and 22 computer pilots fought for ten minutes with 40 ms of delay each way and 2% of the traffic
@@ -544,8 +556,8 @@ lost, on a simulated network:
 | Measure | Result |
 |---|---|
 | Error in where you see another jet within 10 km, 99% of the time | under 0.07 m |
-| Updates that had to correct your own jet | 0.6% |
-| Traffic for each player | 222 kbit/s down, 52 kbit/s up |
+| Updates that had to correct your own jet | 0.5% |
+| Traffic for each player | 251 kbit/s down, 56 kbit/s up |
 
 ### Frame cost
 

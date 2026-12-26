@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 12 are built (D-948 to D-1053); stage 13 is next. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. All 13 stages are built (D-948 to D-1060). Left is what needs a person with a PC: see the end of section 12. The release itself waits for the user. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -323,18 +323,25 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 | 10 | Done | see `git log` | `systems/armament.rs`, `session/weapons.rs`, `session/test_kit.rs`. Power, cooling and warm-up, two bombs with spacing and fuse, release by the computer, three ways of jettison, hooks that hang, doors by hand, a gun for each jet, and the F-16C's tanks come off. **No control is without a function any more.** A test throws every kind of store off every loadout of every jet, and shows that it stays on without power. Left for later: what makes a hook hang (stage 11), the same switches online (stage 12), a sound for a jettison (stage 13) |
 | 11 | Done | see `git log` | `systems/faults.rs`, `session/procedures.rs`. A map of parts in each jet, hits and warheads that break the right one, wrong handling, random failures, faults, lamps and master caution, 15 pages of checklists, functions for missions. Tests break each part of each jet once and look for what no longer works, the caution, the line in the list and the lamp. Left for later: faults online (stage 12), spoken warnings (stage 13) |
 | 12 | Done | see `git log` | `sortie-net/src/cockpit.rs`, `systems/exchange.rs`, protocol 14. Every switch, the systems, faults, jettison, dispenser and jammer work online; lamps and identity are seen by others. Tests let two jets with different switches agree on a good, a bad and a hostile link, break parts on the server, and work the cockpit of the app against a server. **Not tried between two real computers.** |
-| 13 | Not started | | |
+| 13 | Done | see `git log` | The jet speaks (10 calls), the instructor has 31 new lines, and starter turbine, fuel pumps and cabin air are heard. Six training flights, each won by a test. Pages of all jets looked at on all three quality levels, which led to sharper letters (D-1060). README, website and version 0.7.0. **Nobody has listened to the new sounds and voices, and there is no release yet.** |
 
 Before the release, each item for all six jets:
 
 - [x] No control with `simulated: false` (the count in the test `ids_say_what_a_control_does` is 0)
-- [ ] Every control moved by a test, with its effect checked
-- [ ] Cold start to shutdown by hand in Full, and by the helper in Assisted
-- [ ] Every emergency page of the checklist flown
-- [ ] Pictures of every screen page looked at on all three quality levels
-- [ ] `docs/perf-log.md` has the cost of systems and screens
-- [ ] Films, online play and all missions pass
-- [ ] Texts say what is estimated
+- [x] Every control moved by a test, with its effect checked (`session/every_control.rs`: whatever a pilot sees, hears or feels must differ)
+- [x] Cold start by clicks in Full and in Assisted, and the lists up to shutdown in Full (`panel.rs`, `procedures.rs`; by tests, not by a person)
+- [x] Every emergency page of the checklist worked through after its part broke (`the_key_works_through_every_list`; by a test, not by a person)
+- [x] Pictures of every screen page looked at on all three quality levels
+- [x] `docs/perf-log.md` has the cost of systems and screens
+- [x] Films, online play and the missions pass (the automatic tests; no game between two real computers)
+- [x] Texts say what is estimated
+
+Not checked yet, because it needs a person with a PC:
+
+- Listening to the jet's voice, the instructor's new lines and the three new cockpit sounds.
+- The frame rate in the cockpit on a real graphics card; every figure so far is from software rendering.
+- An online game between two computers over the new protocol 14.
+- Flying a cold start, a landing and an emergency by hand.
 
 Checks that a session without a graphics card cannot do: frame rate on a real card, sound by ear, comfort of the mouse on small switches. The user has only cloud
 sessions and a phone at the moment, so these stay open until someone with a PC tries a build.

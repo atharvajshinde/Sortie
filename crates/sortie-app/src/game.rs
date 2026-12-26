@@ -25,7 +25,6 @@ use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missio
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
-use sortie_sim::systems::Switch;
 use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
 
@@ -2091,7 +2090,7 @@ impl Game {
                     watch.look(
                         &s.world,
                         s.mission.as_ref(),
-                        online,
+                        (online, s.jet_says()),
                         s.new_jet,
                         hints,
                         radio,
@@ -2201,7 +2200,7 @@ impl Game {
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
             let from_cockpit = scene.cockpit.is_some();
-            let hud_knob = f.session.inputs.panel.knob(Switch::HudBrightness);
+            let hud_knob = f.session.hud_knob();
             let glass = scene.cockpit.as_mut().map(|c| &mut c.hud);
             for hud in glass.into_iter().chain(&mut scene.hud) {
                 hud.units = self.settings.units.hud();

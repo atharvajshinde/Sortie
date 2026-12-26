@@ -357,7 +357,11 @@ impl FlightSession {
         };
         let has = self.world.airframe.spec.systems.defence.jammer_warm_s;
         DefenceReadout {
-            dispenser: TextLine::new(&format!("CMDS {mode} {bundles}")),
+            dispenser: if self.armed() {
+                TextLine::new(&format!("CMDS {mode} {bundles}"))
+            } else {
+                TextLine::default()
+            },
             jammer: TextLine::new(match d.jammer {
                 _ if has.is_none() => "",
                 JammerState::Off => "JAM OFF",

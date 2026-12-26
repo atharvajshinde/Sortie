@@ -82,6 +82,7 @@ fn main() -> std::io::Result<()> {
                     avionics: (2.0..58.0).contains(&t),
                     hydraulics: pressure,
                     hydraulic_flow: f32::from(u8::from(moving)),
+                    ..StartControls::default()
                 },
                 switch: SWITCHES
                     .iter()

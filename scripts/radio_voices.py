@@ -9,10 +9,12 @@ Only missing files are made, and files that no line needs are removed; --all
 makes every file again. Needs cargo and ffmpeg. The voice models (260 MB) are
 downloaded once into .cache/radio.
 
-Both voices come from Piper models that anybody may use for anything:
+All voices come from Piper models that anybody may use for anything:
   wingman  en_US-joe-medium, recorded for speech programs, CC0
   control  en_US-libritts-high, CC BY 4.0. Five of its 904 speakers are
            averaged, so the voice belongs to nobody.
+  jet      the same model, five other speakers. It speaks inside the helmet,
+           so it does not go over the radio.
 A speech recogniser listens to every line. It is spoken again until the
 recogniser has understood it, and the best attempt is kept. The models speak a
 little differently each time, so a new run does not give the same bytes.
@@ -38,9 +40,10 @@ from piper import PiperVoice, SynthesisConfig
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache/radio"
 MODELS = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US"
-CONTROL_SPEAKERS = [12, 13, 18, 21, 23]
+# Speakers of the big model whose average speaks, and its place in the model.
+BLENDS = {"control": (0, [12, 13, 18, 21, 23]), "jet": (1, [9, 30, 45, 53, 56])}
 # Longer is slower. A wingman in a fight speaks faster than a teacher.
-PACE = {"control": 0.97, "wingman": 0.88}
+PACE = {"control": 0.97, "wingman": 0.88, "jet": 0.95}
 RATE = 16_000
 TRIES = 6
 WORKERS = 4
@@ -87,12 +90,14 @@ def voice_of(path, config=None):
 
 
 def blended():
-    """The model for the controller, with the average speaker in place 0."""
+    """The big model, with the average speakers in their places."""
     source = model("libritts/high", "en_US-libritts-high")
     net = onnx.load(source)
     table = next(i for i in net.graph.initializer if i.name == "emb_g.weight")
     speakers = onnx.numpy_helper.to_array(table).copy()
-    speakers[0] = speakers[CONTROL_SPEAKERS].mean(axis=0)
+    means = {at: speakers[of].mean(axis=0) for at, of in BLENDS.values()}
+    for at, mean in means.items():
+        speakers[at] = mean
     table.CopyFrom(onnx.numpy_helper.from_array(speakers, table.name))
     path = CACHE / "control.onnx"
     onnx.save(net, path)
@@ -171,8 +176,10 @@ def main():
         print("Nothing to do.")
         return
 
+    big = blended()
     voices = {
-        "control": blended(),
+        "control": big,
+        "jet": big,
         "wingman": voice_of(model("joe/medium", "en_US-joe-medium")),
     }
     ears = WhisperModel("base.en", compute_type="int8", cpu_threads=2,
@@ -188,12 +195,15 @@ def main():
         best = (-1.0, None, "")
         for attempt in range(TRIES):
             how = SynthesisConfig(length_scale=PACE[voice],
-                                  speaker_id=0 if voice == "control" else None)
+                                  speaker_id=BLENDS[voice][0] if voice in BLENDS else None)
             chunks = list(voices[voice].synthesize(words, how))
             x = np.concatenate([c.audio_float_array for c in chunks])
             rate = chunks[0].sample_rate
             x = resampled(trimmed(x, rate), rate, RATE)
-            x = over_the_radio(x, np.random.default_rng(attempt))
+            if voice == "jet":
+                x = 0.7 * x / np.abs(x).max()
+            else:
+                x = over_the_radio(x, np.random.default_rng(attempt))
             text = understood(x)
             score = difflib.SequenceMatcher(None, plain(words), plain(text)).ratio()
             if score > best[0]:

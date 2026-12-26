@@ -351,6 +351,28 @@ impl Cockpit {
         self.work(i.expect("the jet has it"), push, places);
     }
 
+    /// Works control `i`, for tests.
+    #[cfg(test)]
+    pub fn work_at(&mut self, i: usize, push: Push, places: &mut Places) {
+        self.held = Some((i, 0.0));
+        self.work(i, push, places);
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.roles.len()
+    }
+
+    #[cfg(test)]
+    pub fn role(&self, i: usize) -> Role {
+        self.roles[i]
+    }
+
+    #[cfg(test)]
+    pub fn id(&self, i: usize) -> &str {
+        &self.control(i).id
+    }
+
     /// The mouse button is up again.
     pub fn let_go(&mut self) {
         self.held = None;

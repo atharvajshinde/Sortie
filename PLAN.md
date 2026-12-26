@@ -272,6 +272,8 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 **0.7.0 — Simulated cockpits.** Every control, gauge and screen of all six jets gets a working system behind it. Stages, rules, progress and the list of
 controls: `docs/cockpit-simulation-plan.md`.
 
+*Status (2026-12-26):* all stages are built and version 0.7.0 is set. **Left:** a try by a person on a real PC, then the release.
+
 ---
 
 ## 9. Testing and verification strategy

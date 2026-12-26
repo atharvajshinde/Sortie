@@ -16,7 +16,10 @@ use sortie_sim::damage::break_part;
 use sortie_sim::frames;
 use sortie_sim::ground::GroundTarget;
 use sortie_sim::missile::MissileTrack;
-use sortie_sim::systems::{Failures, Part, Power, Switch};
+use sortie_sim::systems::spec::PowerSource;
+use sortie_sim::systems::{
+    DispenserMode, Failures, JammerState, Part, Power, RadarMode, Source, Switch,
+};
 use sortie_terrain::Terrain;
 
 use crate::desc::{MissionDesc, PlayerStart};
@@ -493,6 +496,63 @@ impl MissionRuntime {
         Ok(())
     }
 
+    /// How the systems of the player's jet do.
+    fn systems_into(
+        &self,
+        pt: &Table,
+        me: &CombatAircraft,
+        world: &CombatWorld,
+    ) -> mlua::Result<()> {
+        let s = &me.state.systems;
+        let flow: f64 = me.state.engines().iter().map(|e| e.fuel_flow_kg_s).sum();
+        pt.set("fuel_flow_kg_s", flow)?;
+        pt.set("fuel_leak_kg_s", me.damage.fuel_leak_kg_s)?;
+        pt.set("hydraulics", s.pressure)?;
+        pt.set("cabin_alt_m", s.air.cabin_altitude_m())?;
+        pt.set("hypoxia", s.air.hypoxia)?;
+        pt.set("autopilot", s.flight.holds.is_some())?;
+        let source = match s.electrics.source {
+            Some(PowerSource::Main(_)) => "main",
+            Some(PowerSource::Standby) => "standby",
+            Some(PowerSource::Emergency) => "emergency",
+            Some(PowerSource::Battery) => "battery",
+            Some(PowerSource::External) => "external",
+            None => "none",
+        };
+        pt.set("power_source", source)?;
+        let jammer = match me.defence.jammer {
+            _ if me.airframe.spec.systems.defence.jammer_warm_s.is_none() => "none",
+            JammerState::Off => "off",
+            JammerState::Warming => "warming",
+            JammerState::Standby => "standby",
+            JammerState::Listening | JammerState::Sending => "ready",
+        };
+        pt.set("jammer", jammer)?;
+        pt.set(
+            "dispenser_automatic",
+            me.defence.dispenser == DispenserMode::Auto,
+        )?;
+        // Any wide search, one target alone, or a mode that locks by itself.
+        let radar = match me.radar.mode {
+            RadarMode::Search => "search",
+            RadarMode::Single => "single",
+            m if m.grabs() => "combat",
+            _ => "ground",
+        };
+        pt.set("radar_mode", radar)?;
+        pt.set("radar_locked", me.radar.follows.is_some())?;
+        // The landing system while the pilot looks at it, and TACAN.
+        let nav = &world.nav;
+        if let Some(l) = nav.heard_landing.filter(|_| nav.source == Source::Landing) {
+            let lt = self.lua.create_table()?;
+            lt.set("localizer", l.localizer)?;
+            lt.set("glide", l.glide)?;
+            lt.set("dist_m", l.distance_m)?;
+            pt.set("landing", lt)?;
+        }
+        pt.set("tacan_m", nav.heard_tacan.map(|t| t.distance_m))
+    }
+
     /// Where the switches stand, by id, and which parts are broken, by name.
     fn cockpit_tables(&self, me: &CombatAircraft) -> mlua::Result<(Table, Table)> {
         let controls = self.lua.create_table()?;
@@ -581,6 +641,7 @@ impl MissionRuntime {
         let (controls, broken) = self.cockpit_tables(p)?;
         pt.set("controls", controls)?;
         pt.set("broken", broken)?;
+        self.systems_into(&pt, p, world)?;
         ctx.set("player", pt)?;
 
         let mut enemies_alive = 0u32;

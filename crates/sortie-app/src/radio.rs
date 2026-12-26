@@ -66,10 +66,27 @@ struct Facts {
     wingman: bool,
     /// Against other people.
     online: bool,
+    jet: JetSays,
+}
+
+/// What the jet has to tell its pilot at this moment.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JetSays {
+    /// Its voice is switched on and has power.
+    pub speaks: bool,
+    /// Dangers that last, the worst first.
+    pub dangers: Vec<Topic>,
+    /// Everything that is broken, a bit for each.
+    pub faults: u128,
 }
 
 impl Facts {
-    fn of(world: &CombatWorld, mission: Option<&MissionRuntime>, online: bool) -> Self {
+    fn of(
+        world: &CombatWorld,
+        mission: Option<&MissionRuntime>,
+        online: bool,
+        jet: JetSays,
+    ) -> Self {
         let me = world.player();
         let at = me.state.pos_ned_m;
         let (heading, _, _) = me.state.euler_rad();
@@ -119,6 +136,7 @@ impl Facts {
                 .count(),
             wingman: others().any(|a| is_wingman(&a.callsign) && a.friendly && a.is_alive()),
             online,
+            jet,
         }
     }
 }
@@ -162,12 +180,17 @@ impl Watch {
         &mut self,
         world: &CombatWorld,
         mission: Option<&MissionRuntime>,
-        online: bool,
+        (online, jet): (bool, JetSays),
         new_jet: bool,
         hints: bool,
         radio: &mut Radio,
     ) {
-        self.see(Facts::of(world, mission, online), new_jet, hints, radio);
+        self.see(
+            Facts::of(world, mission, online, jet),
+            new_jet,
+            hints,
+            radio,
+        );
     }
 
     /// Forgets the flight.
@@ -199,6 +222,9 @@ impl Watch {
             self.warn(&now, voice, radio);
             Self::report(&last, &now, voice, radio);
         }
+        if now.flies && now.jet.speaks {
+            Self::speak(&last.jet, &now.jet, radio);
+        }
         if now.flies && now.airborne && now.fuel < LOW_FUEL && last.fuel >= LOW_FUEL {
             radio.call(Call::Topic(Topic::FuelLow), Voice::Control);
         }
@@ -215,6 +241,22 @@ impl Watch {
             if let Some(t) = topic {
                 radio.call(Call::Topic(t), Voice::Control);
             }
+        }
+    }
+
+    /// What the jet says by itself: a danger when it comes, the ground for as
+    /// long as it is near, and a caution for anything else that breaks.
+    fn speak(last: &JetSays, now: &JetSays, radio: &mut Radio) {
+        let mut new = false;
+        for &t in &now.dangers {
+            let came = !last.dangers.contains(&t);
+            new |= came;
+            if came || t == Topic::PullUp {
+                radio.call(Call::Topic(t), Voice::Jet);
+            }
+        }
+        if !new && now.faults & !last.faults != 0 {
+            radio.call(Call::Topic(Topic::Caution), Voice::Jet);
         }
     }
 
@@ -322,6 +364,7 @@ pub fn subtitle(radio: &Radio, training: bool) -> Option<String> {
     }
     let who = match on.voice {
         Voice::Wingman => "Viper 2",
+        Voice::Jet => "Jet",
         Voice::Control if training => "Instructor",
         Voice::Control => "Control",
     };
@@ -572,9 +615,31 @@ mod tests {
                 used.insert(call);
             }
         }
-        assert_eq!(flights, 9);
+        assert_eq!(flights, 15);
         for (i, l) in book.lessons().iter().enumerate() {
             assert!(used.contains(&Call::Lesson(i)), "never shown: {l:?}");
         }
+    }
+
+    #[test]
+    fn the_jet_speaks_of_its_own_troubles_while_its_voice_is_on() {
+        let mut set = Set::new();
+        let mut f = fight();
+        f.jet.speaks = true;
+        assert_eq!(set.fly(&mut f, 1.0), []);
+        let said = |t| (Call::Topic(t), Voice::Jet);
+        // A danger once, a part that breaks once.
+        f.jet.dangers = vec![Topic::FireLeft];
+        f.jet.faults = 1;
+        assert_eq!(set.fly(&mut f, 9.0), [said(Topic::FireLeft)]);
+        f.jet.faults = 0b11;
+        assert_eq!(set.fly(&mut f, 9.0), [said(Topic::Caution)]);
+        // The ground for as long as it is near.
+        f.jet.dangers = vec![Topic::PullUp];
+        assert!(set.fly(&mut f, 9.0).len() >= 3);
+        (f.jet.speaks, f.jet.dangers) = (false, Vec::new());
+        set.fly(&mut f, 1.0);
+        f.jet.dangers = vec![Topic::Altitude];
+        assert_eq!(set.fly(&mut f, 9.0), []);
     }
 }
