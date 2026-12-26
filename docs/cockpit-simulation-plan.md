@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Nothing is built. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stage 0 is built (D-948 to D-951); stage 1 is next. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -82,12 +82,13 @@ The covers counted here lie over switches that have no function yet. Section 13 
 
 ### 4.1 Names for the controls
 
-- Today a dead control is called `ns_12`, a number that changes when the model does. First every control gets a lasting id such as `fuel_transfer`.
+- Built in stage 0. A dead control was called `ns_12`, a number that changed with the model. Now every control has a lasting id such as `fuel_transfer`.
   The same function has the same id in every jet, although its printed label differs.
+- Stops keep their names and differ between jets (`auto`, `norm`, `on`), so a reader in the game goes by the name of the stop, never by its number.
+- When a stage gives a control its function, add its id to `SIMULATED` in `cockpit_controls.py` and write the lists again (`--controls-only`).
 - The ids are given in the Blender scripts (`cockpit_controls.py`, `cockpit_f16c.py`, `cockpit_twins.py`, `cockpit_stealth.py`), because
-  `cockpit_controls.ron` is written by them. `pip install bpy` offers Blender's module here (5.3.1 for this Python), but nobody has yet built the cockpits with it in this container.
-- If the scripts cannot run, rename the nodes inside the `.glb` files with a small tool, and change the scripts to match. Check both ways that the
-  geometry is unchanged.
+  `cockpit_controls.ron` is written by them. `pip install bpy` gives Blender's module here, and the scripts write the same lists with it as before. No full bake has been tried.
+- The nodes were renamed inside the `.glb` files instead of baking again, so geometry and textures are the same bytes (D-949).
 - The files hold two models a jet, High and Potato. Both need the same names.
 
 ### 4.2 Positions
@@ -202,7 +203,7 @@ The covers counted here lie over switches that have no function yet. Section 13 
 - Trim in three axes, and take-off trim. The fly-by-wire jets trim G or rate as they really do.
 - Flap switches, leading-edge lock, probe choice, G and angle limits by stores (F-16C `CAT`), override, automatic ground recovery.
 - Self-test before taxi: surfaces move in order and the lamp shows the result. A failed channel can be reset.
-- Speed brake, vectoring and canards obey their switches (F-22A, XF-15).
+- Vectoring obeys its switch (F-22A). The XF-15 has no switch for nozzles or canards: those labels are on its CAMERAS panel.
 - Autopilot: hold attitude, altitude, heading; follow steerpoints; automatic throttle for approach in the F/A-18C. It lets go at the stick force, bank and
   angle limits and drops its switch.
 - Terrain following only where a jet of this game had it; where a switch exists without it, the switch runs a radar altimeter warning.
@@ -308,11 +309,12 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 
 | Stage | State | Commit | Notes |
 |---|---|---|---|
-| 0 to 13 | Not started | | |
+| 0 | Done | see `git log` | Ids, notes in `docs/reference-notes/cockpit-systems.md`, `systems.ron` for each jet with `systems/spec.rs`. The flight does not read `systems.ron` yet |
+| 1 to 13 | Not started | | |
 
 Before the release, each item for all six jets:
 
-- [ ] No control with `simulated: false`, and no `ns_` id
+- [ ] No control with `simulated: false` (the count in the test `ids_say_what_a_control_does` is 0)
 - [ ] Every control moved by a test, with its effect checked
 - [ ] Cold start to shutdown by hand in Full, and by the helper in Assisted
 - [ ] Every emergency page of the checklist flown
@@ -327,7 +329,9 @@ sessions and a phone at the moment, so these stay open until someone with a PC t
 ## 13. Every control without a function
 
 Printed labels as in `cockpit_controls.ron`, sorted by the system that will drive them. Covers are left out; they belong to their switch. `x2` marks a label
-that appears twice; stage 0 finds which is which by its place in the cockpit. Where the purpose is a guess from the label, stage 0 checks it.
+that appears twice; stage 0 finds which is which by its place in the cockpit. 
+Stage 0 has given each an id, listed in `cockpit_controls.ron`; some guesses here were wrong and are corrected
+(`docs/reference-notes/cockpit-systems.md` says why).
 
 ### F-16C (136)
 
@@ -353,9 +357,9 @@ that appears twice; stage 0 finds which is which by its place in the cockpit. Wh
 - **Air and oxygen:** TEMP; FLOW; SOURCE; MODE; WINDSHLD; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
 - **Engine:** FIRE EXTINGUISHER; L EEC; R EEC; L ENG; R ENG; PITOT; Throttle FRICTION
 - **Flight controls and autopilot:** T/O TRIM; RATIO; PITCH x2; YAW; ROLL; BIT; FLY-UP
-- **Navigation and up-front:** F-ACK; Up-front left key 1; Up-front left key 2; Up-front left key 3; Up-front right key 1; Up-front right key 2; Up-front right key 3; 1; 2; 3; 4; 5; 6; 7; 8; 9; 0; CLR; SHF; MENU; Attitude indicator PITCH TRIM; HDG; CRS; STEER; INS; UPDATE; WAYPOINT; ENTER; SET
-- **Radar, HUD and screens:** POWER; RANGE; ELEV; Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON
-- **Defence:** MODE x2; DISP; RWR; ICS; EWWS
+- **Navigation and up-front:** F-ACK; Up-front left key 1; Up-front left key 2; Up-front left key 3; Up-front right key 1; Up-front right key 2; Up-front right key 3; 1; 2; 3; 4; 5; 6; 7; 8; 9; 0; CLR; SHF; MENU; Attitude indicator PITCH TRIM; HDG; CRS; STEER; INS; UPDATE; WAYPOINT; ENTER
+- **Radar, HUD and screens:** POWER; RANGE; ELEV; MODE; Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON
+- **Defence:** MODE (CMD panel); DISP; RWR; ICS; EWWS; SET
 - **Stores:** EMER JETT
 - **Radio and sound:** I/P; IFF IDENT; RADIO 1; RADIO 2; CREW; MSL; TEWS; ILS; TCN; MASTER; MODE 1; MODE 3; MODE 4; REPLY
 - **Seat:** SEAT ADJ
@@ -363,44 +367,45 @@ that appears twice; stage 0 finds which is which by its place in the cockpit. Wh
 ### F/A-18C (132)
 
 - **Electrics and start:** R GEN; GEN TIE; APU
-- **Lights:** FORMATION; STROBE; ID LT; INSTR; FLOOD; WARN; CHART; BRT; TEST
+- **Lights:** FORMATION; STROBE; ID LT; INSTR; FLOOD; WARN; CHART; BRT
 - **Fuel:** PROBE; WINGS; CTR; DUMP
 - **Hydraulics, gear, brakes:** BRAKE; LAUNCH BAR; HOOK BYP
-- **Air and oxygen:** OBOGS; FLOW; MODE; TEMP; SUIT; PRESS; DEFOG; WINDSHLD; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
-- **Engine:** ENG FUEL; ENGINE; PITOT; Throttle FRICTION
+- **Air and oxygen:** OBOGS; FLOW; MASTER; MODE; TEMP; SUIT; PRESS; DEFOG; WINDSHLD; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
+- **Engine:** ENG FUEL; TEST (fire); ENGINE; PITOT; Throttle FRICTION
 - **Flight controls and autopilot:** A/P; FLAP; RUD TRIM; RESET; T/O TRIM; BIT
 - **Navigation and up-front:** F-ACK; 1; 2 N; 3; 4 W; 5; 6 E; 7; 8 S; 9; CLR; 0; ENT; Option key 1; Option key 2; Option key 3; Option key 4; Option key 5; TCN; ILS; D/L; BCN; INS
 - **Radar, HUD and screens:** RADAR; FLIR; Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON; Lower display, button 1 to 20; Lower display, GAIN; Lower display, SYM; Lower display, BRT; Lower display, CON
 - **Defence:** DISP; ECM; ALE; XMIT; RCV; STBY
 - **Stores:** A/G; EMER JETT; SEL JETT; AUX REL; LASER; CTR; LI; RI; LO; RO
-- **Radio and sound:** ILS x2; TCN; IFF; IFF IDENT; COM 1; COM 2; ICS; RWR; WPN; RELAY; G XMIT; CRYPTO; MASTER; MODE; FILL; VOLUME; ZEROIZE
+- **Radio and sound:** ILS x2; TCN; IFF; IFF IDENT; COM 1; COM 2; ICS; RWR; WPN; RELAY; G XMIT; CRYPTO; MODE; FILL; VOLUME; ZEROIZE
 
 ### F-22A (128)
 
 - **Electrics and start:** APU; R GEN
-- **Lights:** FORMATION; ANTI-COLL; REFUEL; FLOOD; CONSOLE; DISPLAY; KEYS; WARN; LEVEL
+- **Lights:** FORMATION; ANTI-COLL; REFUEL; FLOOD; CONSOLE; DISPLAY; KEYS; WARN
 - **Fuel:** AIR REFUEL; TANKS; DUMP
 - **Hydraulics, gear, brakes:** ANTI-SKID
 - **Air and oxygen:** TEMP; FLOW; SUIT; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
 - **Engine:** FIRE EXTINGUISHER; PROBES; ENGINES; Throttle FRICTION
 - **Flight controls and autopilot:** BIT; VECTOR; YAW TRIM; RESET; STICK; HAND; OVRD; RECOVER
 - **Navigation and up-front:** F-ACK; 1; 2; 3; 4; 5; 6; 7; 8; 9; 0; NAV; TCN; ILS; ENT; CLR; Yellow key; LOAD
-- **Radar, HUD and screens:** RADAR; Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON; Threat display, button 1 to 20; Threat display, GAIN; Threat display, SYM; Threat display, BRT; Threat display, CON; Lower display, button 1 to 20; Lower display, GAIN; Lower display, SYM; Lower display, BRT; Lower display, CON
-- **Defence:** MODE; JMR
+- **Radar, HUD and screens:** Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON; Threat display, button 1 to 20; Threat display, GAIN; Threat display, SYM; Threat display, BRT; Threat display, CON; Lower display, button 1 to 20; Lower display, GAIN; Lower display, SYM; Lower display, BRT; Lower display, CON
+- **Defence:** MODE; JMR; RADAR; RADIO; LEVEL
 - **Stores:** JETT; SEL JETT; SIDE; MAIN
-- **Radio and sound:** COM; IFF; IFF IDENT; RADIO 1; RADIO 2; MSL; WARN; GUARD; SECURE; LINK; RADIO; ZEROIZE
+- **Radio and sound:** COM; IFF; IFF IDENT; RADIO 1; RADIO 2; MSL; WARN; GUARD; SECURE; LINK; ZEROIZE
 - **Seat:** SEAT ADJ
 
 ### F-35A (47)
 
-- **Electrics and start:** IPP; MASTER
-- **Lights:** FORMATION; ANTI-COLL; FLOOD; PANEL; HELMET; LEVEL
+- **Electrics and start:** IPP; MASTER (engine)
+- **Lights:** FORMATION; ANTI-COLL; FLOOD; PANEL
 - **Fuel:** AIR REFUEL; TANKS; DUMP
 - **Air and oxygen:** TEMP; FLOW; SUIT; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
 - **Engine:** FIRE EXTINGUISHER; ENGINE; Throttle FRICTION
 - **Flight controls and autopilot:** BIT; RESET; STICK; HAND; OVRD; RECOVER
 - **Navigation and up-front:** LOAD
-- **Radar, HUD and screens:** Touch key FCR; Touch key TSD; Touch key SMS; Touch key ASR; Touch key DAS; Touch key EW; HELMET; NIGHT; RADAR
+- **Radar, HUD and screens:** Touch key FCR; Touch key TSD; Touch key SMS; Touch key ASR; Touch key DAS; Touch key EW; HELMET x2; NIGHT
+- **Defence:** RADAR; LEVEL
 - **Stores:** JETT; SEL JETT; WPN BAY
 - **Radio and sound:** MASTER; VOICE; MSL; GUARD; SECURE; ZEROIZE
 - **Seat:** SEAT ADJ
@@ -413,9 +418,9 @@ that appears twice; stage 0 finds which is which by its place in the cockpit. Wh
 - **Hydraulics, gear, brakes:** ANTI-SKID
 - **Air and oxygen:** TEMP; FLOW; SOURCE; MODE; WINDSHLD; OXYGEN EMER; OXYGEN 100%; OXYGEN SUPPLY; ANTI-G TEST
 - **Engine:** FIRE EXTINGUISHER; L EEC; R EEC; L ENG; R ENG; PITOT; Throttle FRICTION
-- **Flight controls and autopilot:** T/O TRIM; RATIO; PITCH x2; YAW; ROLL; BIT; FLY-UP; NOZZLE; CANARD; TAIL; SPEED
+- **Flight controls and autopilot:** T/O TRIM; RATIO; PITCH x2; YAW; ROLL; BIT; FLY-UP
 - **Navigation and up-front:** F-ACK; Up-front left key 1; Up-front left key 2; Up-front left key 3; Up-front right key 1; Up-front right key 2; Up-front right key 3; 1; 2; 3; 4; 5; 6; 7; 8; 9; 0; CLR; SHF; MENU; Attitude indicator PITCH TRIM; HDG; CRS; STEER; INS; UPDATE; WAYPOINT; ENTER
 - **Screens:** Left display, GAIN; Left display, SYM; Left display, BRT; Left display, CON; Right display, GAIN; Right display, SYM; Right display, BRT; Right display, CON
-- **Test recording:** RECORD; EVENT; CHANNEL x2; RATE; LINK; POWER; STRAIN
+- **Test recording:** NOZZLE, CANARD, TAIL, SPEED (cameras); RECORD; EVENT; CHANNEL x2; RATE; LINK; POWER; STRAIN
 - **Radio and sound:** I/P; IFF IDENT; RADIO 1; RADIO 2; TOWER; CHASE; TONE; ILS; TCN; MASTER; MODE 1; MODE 3; REPLY
 - **Seat:** SEAT ADJ

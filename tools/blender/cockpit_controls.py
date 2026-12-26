@@ -8,6 +8,7 @@ the panels it notes each one here, and `write` puts the list into
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -39,13 +40,29 @@ STOPS = {
 }
 SPRING_BACK = {"starter", "starter_2"}
 
+# What the game has a function for. All others move, and nothing else happens;
+# each goes in here when its system is built (`docs/cockpit-simulation-plan.md`).
+SIMULATED = {
+    "battery", "generator", "starter", "starter_2", "fuel_cutoff", "fuel_cutoff_2", "parking_brake", "gear_handle",
+    "hook", "canopy_switch", "master_arm", "fcs_mode", "lights_exterior", "lights_landing", "lights_panel",
+    "hud_brightness", "caution_reset", "weapon_mode", "flare",
+}
+SIMULATED_SCREENS = ("osb_L_", "osb_R_")
+ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")
+
+
+def simulated(ident: str) -> bool:
+    """Whether the game has a function for a control; a cover goes with its switch."""
+    ident = ident.removesuffix("_guard")
+    return ident in SIMULATED or ident.startswith(SIMULATED_SCREENS)
+
 HEADER = """\
 // Every control in the cockpit of this jet that a hand can move. Written by
 // tools/blender/{script}; do not edit it, change the script instead.
 //
 // id           The node of the control is `ctl_<id>` in both cockpit models, with
 //              its origin at the real hinge or shaft. Only `gear_handle` is
-//              called just that. `ctl_ns_<number>` is a switch without a function.
+//              called just that. The same function has the same id in every jet.
 // label        The name printed on or beside it, or a plain description.
 // kind         Toggle: goes from stop to stop, also a turning one. Guard: cover over
 //              the switch that names it. Knob: with two stops it turns freely between
@@ -110,28 +127,20 @@ def _plain(text: str) -> str:
 class Registry:
     def __init__(self):
         self.all: List[Control] = []
-        self.unnamed = 0
 
     def add(self, ident: Optional[str], label: str, kind: str, axis, stops, radius_m: float,
             spring_back: bool = False, guard: Optional[str] = None) -> Control:
-        """Notes a control; one without an id gets the next `ns_` number."""
-        simulated = ident is not None and not ident.startswith("ns_")
-        if ident is None:
-            self.unnamed += 1
-            ident = f"ns_{self.unnamed}"
+        """Notes a control. Each needs an id that says what it does and stays the same."""
+        if ident is None or not ID.fullmatch(ident):
+            raise ValueError(f"control {label!r} needs a lasting id, not {ident!r}")
+        if ident.endswith("_guard") != (kind == "Guard"):
+            raise ValueError(f"control {ident}: only the cover of a switch ends in _guard")
         if any(c.id == ident for c in self.all):
             raise ValueError(f"control {ident} exists twice")
         c = Control(ident, " ".join(label.split()), kind, axis, list(stops),
-                    spring_back or kind == "Button" or ident in SPRING_BACK, guard, radius_m, simulated)
+                    spring_back or kind == "Button" or ident in SPRING_BACK, guard, radius_m, simulated(ident))
         self.all.append(c)
         return c
-
-    def reserve(self, ident: Optional[str]) -> str:
-        """The id a guarded switch will have, so that its cover can be named."""
-        if ident is not None:
-            return ident
-        self.unnamed += 1
-        return f"ns_{self.unnamed}"
 
 
 def _number(v: float) -> str:
@@ -146,7 +155,7 @@ def write(path: Path, script: str, controls: Sequence[Control], notes: Dict[str,
     if unknown:
         raise ValueError(f"notes about controls that do not exist: {sorted(unknown)}")
     # The simulated ones first, in a fixed order.
-    ordered = sorted(controls, key=lambda c: (not c.simulated, c.id.startswith("osb_")))
+    ordered = sorted(controls, key=lambda c: (not c.simulated, c.simulated and c.id.startswith("osb_")))
     rows = [HEADER.format(script=script), "(controls: [\n"]
     for c in ordered:
         if c.id in notes:

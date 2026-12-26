@@ -137,7 +137,7 @@ class Sub:
         if self.hi:
             self.put(lathe([(2.9, 0), (2.7, 0.9), (0, 1.1)], 8, "steel"), x, y, decal=True)
 
-    # ---- controls. A name may carry the id of a simulated one: `PARK@parking_brake`.
+    # ---- controls. A name carries the id behind an `@`: `PARK@parking_brake`.
     def moving(self, control: ctl.Control, x, y, z, *parts) -> None:
         """Puts the parts of a control in its own node, whose origin is at
         (x, y, z). A part is (part, matrix in the node, key, density, mm that it
@@ -180,7 +180,6 @@ class Sub:
             self.text(x, y + 16.5, name, 3.4)
         self.put(box(15, 5, 7, "black", 0.6), x, y + 10, key="hinge", density=0.7)
         controls = self.p.c.controls
-        ident = controls.reserve(ident)
         label = name or f"{self.title} switch"
         guard = controls.add(f"{ident}_guard", f"{label} guard", "Guard", ctl.RIGHT,
                              [("closed", 0.0), ("open", math.radians(-self.GUARD_DEG))], 0.016)
@@ -255,7 +254,8 @@ class Sub:
 
     def rocker(self, x, y, w, h, d, what, z=0.0, chamfer=1.4):
         """Rocking switch that springs back to its middle."""
-        control = self.p.c.controls.add(None, what, "Toggle", ctl.RIGHT,
+        what, ident = ctl.split_id(what)
+        control = self.p.c.controls.add(ident, what, "Toggle", ctl.RIGHT,
                                         ctl.bat_angles((("middle", 0), ("up", 1), ("down", -1)), 7.0),
                                         max(w, h) / 2 * MM + 0.002, spring_back=True)
         self.moving(control, x, y, z, (box(w, h, d, "knob", chamfer), np.eye(4), f"rock{w}{h}{d}", 1.0, 0))
@@ -263,8 +263,9 @@ class Sub:
     def lever(self, x, y, mat, name, up, down, pos=1):
         """Short handle in a slot, leaning towards one of its ends."""
         self.put(box(9, 40, 1.6, "black", 0.5), x, y, key="levslot")
-        stops = ctl.bat_stops(None, pos, up, down)
-        control = self.p.c.controls.add(None, name, "Lever", ctl.RIGHT, ctl.bat_angles(stops, 14.0), 0.015)
+        name, ident = ctl.split_id(name)
+        stops = ctl.bat_stops(ident, pos, up, down)
+        control = self.p.c.controls.add(ident, name, "Lever", ctl.RIGHT, ctl.bat_angles(stops, 14.0), 0.015)
         self.moving(control, x, y, 1.0, (box(8, 14, 20, mat, 2.0), rotate("X", -14.0 * pos), f"lever{mat}", 1.0, 45))
 
     def cutoff(self, x, y, ident, label):
@@ -468,8 +469,8 @@ def eyebrows(c: Cockpit, armed=True) -> None:
         s = Sub(p, 0, 0, 130, 24, -3.2)
         if side < 0:
             s.lamp_button(44, 0, 0, 30, 15, "MASTER CAUTION@caution_reset")
-            s.button(12, 0, 15, 13, "F-ACK", size=3.4)
-            s.button(-9, 0, 15, 13, "IFF\nIDENT", size=3.0)
+            s.button(12, 0, 15, 13, "F-ACK@fault_ack", size=3.4)
+            s.button(-9, 0, 15, 13, "IFF\nIDENT@iff_ident", size=3.0)
             if armed:
                 s.lamp(-40, 0, 60, 26, 13)
         else:
@@ -484,26 +485,26 @@ def icp(c: Cockpit) -> None:
     keys = [("1", "T-ILS"), ("2", "ALOW"), ("3", ""), ("4", "STPT"), ("5", "CRUS"), ("6", "TIME"), ("7", "MARK"), ("8", "FIX"), ("9", "A-CAL")]
     for i, (n, lab) in enumerate(keys):
         x, y = -36 + 22 * (i % 3), 15 - 18.5 * (i // 3)
-        s.button(x, y, 19, 15.5, f"{n}\n{lab}" if lab else n, d=6, size=3.9)
-    for i, lab in enumerate(("COM1", "COM2", "IFF", "LIST")):
+        s.button(x, y, 19, 15.5, (f"{n}\n{lab}" if lab else n) + f"@key_{n}", d=6, size=3.9)
+    for i, lab in enumerate(("COM1@ufc_com_1", "COM2@ufc_com_2", "IFF@ufc_iff", "LIST@ufc_list")):
         s.button(-48 + 19 * i, 38, 16.5, 11, lab, d=5, size=3.4)
     s.button(37, 38, 16.5, 11, "A-A@weapon_mode", d=5, size=3.8)
-    s.button(56, 38, 16.5, 11, "A-G", d=5, size=3.8)
-    s.button(31, -22, 19, 15.5, "0\nM-SEL", d=6, size=3.9)
-    s.button(31, -3.5, 19, 15.5, "ENTR", d=6, size=3.7)
-    s.button(31, 15, 19, 15.5, "RCL", d=6, size=3.7)
-    for x, lab in ((-66, "SYM@hud_brightness"), (66, "BRT")):
+    s.button(56, 38, 16.5, 11, "A-G@mode_ground", d=5, size=3.8)
+    s.button(31, -22, 19, 15.5, "0\nM-SEL@key_0", d=6, size=3.9)
+    s.button(31, -3.5, 19, 15.5, "ENTR@key_enter", d=6, size=3.7)
+    s.button(31, 15, 19, 15.5, "RCL@key_recall", d=6, size=3.7)
+    for x, lab in ((-66, "SYM@hud_brightness"), (66, "BRT@hud_raster_brightness")):
         s.knob(x, 15, 6.5, 12, lab, label="HUD SYM brightness" if x < 0 else "")
-        s.knob(x, -16, 6.5, 12, "RET\nDEPR" if x < 0 else "CONT")
+        s.knob(x, -16, 6.5, 12, "RET\nDEPR@hud_reticle" if x < 0 else "CONT@hud_raster_contrast")
     # Data control switch (four-way) and rockers along the bottom.
-    dcs = c.controls.add(None, "SEQ / RTN data control", "Toggle", ctl.RIGHT,
+    dcs = c.controls.add("ufc_data_control", "SEQ / RTN data control", "Toggle", ctl.RIGHT,
                          ctl.bat_angles((("middle", 0), ("up", 1), ("down", -1)), 12.0), 0.010, spring_back=True)
     s.moving(dcs, 52, -42, 0.0, (lathe([(8, 0), (7.5, 5), (4, 7), (4, 11), (0, 12)], c.seg(12, 6), "knob"), np.eye(4), "dcs", 1.0, 0))
     s.text(52, -30, "SEQ", 2.9)
     s.text(38, -42, "RTN", 2.9)
-    for x, lab in ((-52, "WX"), (-28, "FLIR"), (-4, "GAIN")):
+    for x, lab in ((-52, "WX@ufc_weather"), (-28, "FLIR@sensor_level"), (-4, "GAIN@sensor_gain")):
         s.rocker(x, -43, 13, 9, 7, lab, chamfer=1.5)
-        s.text(x + 11.5, -43, lab, 2.6)
+        s.text(x + 11.5, -43, ctl.split_id(lab)[0], 2.6)
 
 
 def dial_ball(c: Cockpit, s: Sub, x, y, r) -> None:
@@ -616,9 +617,9 @@ def main_panel(c: Cockpit) -> None:
     s = p.sub(-256, v(-78), 66, 80, "THREAT WARN")
     for i, (cell, x, y) in enumerate(((56, -16, 18), (57, 16, 18), (58, -16, 0), (59, 16, 0))):
         s.lamp(x, y, cell, 26, 13)
-    s.button(-16, -20, 14, 9, "SHIP", size=3.0)
-    s.button(0.5, -20, 14, 9, "T", size=3.4)
-    s.knob(20, -22, 6, 9, label="Threat warning DIM")
+    s.button(-16, -20, 14, 9, "SHIP@rwr_ship", size=3.0)
+    s.button(0.5, -20, 14, 9, "T@rwr_separate", size=3.4)
+    s.knob(20, -22, 6, 9, "@rwr_brightness", label="Threat warning DIM")
     s.text(-7, -31, "HANDOFF      DIM", 2.9)
 
     # ---- data entry display and fuel flow
@@ -630,7 +631,7 @@ def main_panel(c: Cockpit) -> None:
     s = p.sub(251, v(-78), 60, 72, "FUEL FLOW")
     s.digits(0, 4, 51, 40, 14)
     s.text(0, -13, "PPH", 4.2)
-    s.knob(0, -26, 4.5, 8, flutes=False, label="Fuel flow panel knob")
+    s.knob(0, -26, 4.5, 8, "@fuel_flow_brightness", flutes=False, label="Fuel flow panel knob")
 
     # ---- displays
     for side, name in ((-1, "mfd_L"), (1, "mfd_R")):
@@ -653,16 +654,16 @@ def main_panel(c: Cockpit) -> None:
 
     # ---- miscellaneous switches: master arm, autopilot
     s = p.sub(-313, v(-172), 64, 226, "MISC")
-    s.toggle(-15, 80, "RF", "NORM", "SILENT", 1)
-    s.toggle(15, 80, "LASER", "ARM", "OFF", -1)
+    s.toggle(-15, 80, "RF@emission_silent", "NORM", "SILENT", 1)
+    s.toggle(15, 80, "LASER@laser_arm", "ARM", "OFF", -1)
     s.toggle(-15, 40, "MASTER@master_arm", "ARM", "SIM", red=True, label="MASTER ARM", stops=(("safe", 0), ("arm", 1)))
-    s.button(16, 42, 14, 14, "", "red", 6, "ALT REL")
-    s.toggle(-15, 0, "PITCH", "ALT\nHOLD", "ATT\nHOLD", 0)
-    s.toggle(15, 0, "ROLL", "HDG\nSEL", "STRG\nSEL", 0)
+    s.button(16, 42, 14, 14, "", "red", 6, "ALT REL@weapon_alt_release")
+    s.toggle(-15, 0, "PITCH@autopilot_pitch", "ALT\nHOLD", "ATT\nHOLD", 0)
+    s.toggle(15, 0, "ROLL@autopilot_roll", "HDG\nSEL", "STRG\nSEL", 0)
     s.lamp(0, -28, 61, 34, 13)
-    s.button(-15, -56, 13, 13, "", "knob", 6, "ADV MODE")
-    s.guarded(15, -64, "ECM ENBL", "black")
-    s.toggle(-15, -90, "", "TF", "NORM", -1, label="ADV MODE TF")
+    s.button(-15, -56, 13, 13, "", "knob", 6, "ADV MODE@terrain_advanced")
+    s.guarded(15, -64, "ECM ENBL@jammer_enable", "black")
+    s.toggle(-15, -90, "@terrain_follow", "TF", "NORM", -1, label="ADV MODE TF")
 
     pedestal(c, fr)
 
@@ -687,15 +688,17 @@ def mfd(c: Cockpit, p: Panel, x, y, name, k=1.0, what="Lower") -> None:
     # Numbered clockwise from the left end of the top row.
     places = [(a, edge) for a in q] + [(edge, -a) for a in q] + [(-a, -edge) for a in q] + [(-edge, a) for a in q]
     side = {"mfd_L": "Left", "mfd_R": "Right"}.get(name, what)
+    place = side[0] if name else side.lower()
     for i, (bx, by) in enumerate(places, 1):
         s.button(bx, by, 11 * k, 9 * k, d=4.5, z=12.6, key="osb" + tag, what=f"{side} display, button {i}",
-                 name=f"@osb_{side[0]}_{i}" if name else "")
+                 name=f"@osb_{place}_{i}")
         if abs(by) == edge:
             p.d.line([(x + bx, y + by * 0.90), (x + bx, y + by * 0.865)], WHITE, 0.7)
         else:
             p.d.line([(x + bx * 0.90, y + by), (x + bx * 0.865, y + by)], WHITE, 0.7)
-    for sx, sy, lab in ((-1, 1, "GAIN"), (1, 1, "SYM"), (-1, -1, "BRT"), (1, -1, "CON")):
-        s.rocker(sx * 71 * k, sy * 63 * k, 9 * k, 17 * k, 6, f"{side} display, {lab}", 12.6)
+    for sx, sy, lab, ident in ((-1, 1, "GAIN", "gain"), (1, 1, "SYM", "symbols"), (-1, -1, "BRT", "brightness"),
+                           (1, -1, "CON", "contrast")):
+        s.rocker(sx * 71 * k, sy * 63 * k, 9 * k, 17 * k, 6, f"{side} display, {lab}@screen_{place}_{ident}", 12.6)
         p.d.text(x + sx * 58 * k, y + sy * 75 * k, lab, 3.0)
     if name:
         c.quad(name, p.at(x, y, 7.8), 2 * inner, 2 * inner)
@@ -725,7 +728,7 @@ def pedestal(c: Cockpit, fr) -> None:
 
     s = p.sub(0, v(-264), 192, 104, mat="black", screws=False)
     attitude(c, s)
-    s.knob(43, -44, 5, 10, flutes=False, label="Attitude indicator PITCH TRIM")
+    s.knob(43, -44, 5, 10, "@attitude_trim", flutes=False, label="Attitude indicator PITCH TRIM")
     marks = []
     for d in range(-5, 36):
         col = GREEN if 11 <= d <= 15 else (RED if d > 25 else WHITE)
@@ -736,10 +739,10 @@ def pedestal(c: Cockpit, fr) -> None:
 
     s = p.sub(0, v(-390), 192, 140, mat="black", screws=False)
     hsi(c, s, 0, 10)
-    s.knob(-76, 24, 9, 12, "INSTR", ("ILS", "", "NAV", "", "TCN"))
-    s.knob(76, 24, 9, 12, "FUEL QTY", ("TEST", "", "NORM", "", "EXT"))
-    s.toggle(-76, -34, "", "ILS", "TCN", 1, label="ILS / TCN")
-    s.toggle(76, -34, "FUEL XFR", "NORM", "WING", 1)
+    s.knob(-76, 24, 9, 12, "INSTR@nav_source", ("ILS", "", "NAV", "", "TCN"))
+    s.knob(76, 24, 9, 12, "FUEL QTY@fuel_gauge", ("TEST", "", "NORM", "", "EXT"))
+    s.toggle(-76, -34, "@nav_beacon", "ILS", "TCN", 1, label="ILS / TCN")
+    s.toggle(76, -34, "FUEL XFR@fuel_transfer", "NORM", "WING", 1)
 
 
 def attitude(c: Cockpit, s: Sub) -> None:
@@ -786,8 +789,8 @@ def hsi(c: Cockpit, s: Sub, x, y) -> None:
     n = c.seg(36, 18)
     s.put(lathe([(54, 2.5), (53, 9), (51, 9.6), (48.5, 4.0)], n, "black"), x, y)
     compass_card(c, s, x, y)
-    s.knob(x - 46, y - 58, 5, 10, flutes=False, label="HDG")
-    s.knob(x + 46, y - 58, 5, 10, flutes=False, label="CRS")
+    s.knob(x - 46, y - 58, 5, 10, "@heading_set", flutes=False, label="HDG")
+    s.knob(x + 46, y - 58, 5, 10, "@course_set", flutes=False, label="CRS")
     s.text(x - 32, y - 60, "HDG", 3.2)
     s.text(x + 32, y - 60, "CRS", 3.2)
 
@@ -815,23 +818,23 @@ def left_aux(c: Cockpit) -> None:
     p = Panel(c, aux_frame(-1), 219, 142)
     p.put(box(219, 142, 40, "tub"), 0, 0, -40, density=0.4)
     s = p.sub(-34, 27, 149, 86, "LANDING GEAR / STORES")
-    s.button(-58, 14, 17, 17, "", "hazard", 7, "EMER JETT")
-    s.guarded(-29, 8, "GND JETT", "red")
+    s.button(-58, 14, 17, 17, "", "hazard", 7, "EMER JETT@jettison_emergency")
+    s.guarded(-29, 8, "GND JETT@jettison_ground", "red")
     s.toggle(-3, 10, "HOOK@hook", "UP", "DN", 1)
-    s.toggle(25, 10, "CAT", "I", "III", 1)
-    s.button(56, 14, 13, 13, "", "knob", 6, "HORN SIL")
+    s.toggle(25, 10, "CAT@stores_category", "I", "III", 1)
+    s.button(56, 14, 13, 13, "", "knob", 6, "HORN SIL@gear_horn")
     s.toggle(-58, -24, "LIGHTS@lights_landing", "LDG", "TAXI")
-    s.toggle(-29, -24, "BRAKES", "CH 1", "CH 2", 1)
-    s.toggle(-3, -24, "SKID", "ANTI", "OFF", 1)
+    s.toggle(-29, -24, "BRAKES@brake_channel", "CH 1", "CH 2", 1)
+    s.toggle(-3, -24, "SKID@anti_skid", "ANTI", "OFF", 1)
     s.toggle(25, -24, "PARK@parking_brake", "ON", "OFF")
-    s.button(56, -24, 13, 13, "", "knob", 6, "DN REL")
+    s.button(56, -24, 13, 13, "", "knob", 6, "DN REL@gear_release")
     s = p.sub(-34, -43, 149, 52, "CMDS")
     for i, (lab, cell) in enumerate((("CHAFF", 53), ("FLARE", 54))):
         s.digits(-58 + 30 * i, 1, cell, 22, 10)
         s.text(-58 + 30 * i, -11, lab, 3.2)
-    s.toggle(-3, -8, "JMR", "ON", "OFF", -1)
-    s.toggle(18, -8, "MWS", "ON", "OFF", -1)
-    s.knob(52, -5, 9, 12, "", ("OFF", "STBY", "MAN", "SEMI", "AUTO"), label="CMDS MODE")
+    s.toggle(-3, -8, "JMR@jammer_power", "ON", "OFF", -1)
+    s.toggle(18, -8, "MWS@missile_warning", "ON", "OFF", -1)
+    s.knob(52, -5, 9, 12, "@dispenser_mode", ("OFF", "STBY", "MAN", "SEMI", "AUTO"), label="CMDS MODE")
     gear_lever(c, p)
 
 
@@ -899,76 +902,77 @@ def left_console(c: Cockpit) -> None:
     for y, lab in ((-96, "OFF"), (-64, "IDLE"), (46, "MIL"), (92, "MAX AB")):
         s.text(-27, y, lab, 4.0)
         p.d.line([(s.x - 16, s.y + y), (s.x - 12, s.y + y)], WHITE, 0.8)
-    s.knob(28, -122, 6, 10, label="Throttle FRICTION")
+    s.knob(28, -122, 6, 10, "@throttle_friction", label="Throttle FRICTION")
     s.text(12, -122, "FRICTION", 2.8)
     s.cutoff(26, -90, "fuel_cutoff", "Throttle CUTOFF release")
     s.text(26, -71, "IDLE", 2.7, DIM)
     s.text(26, -108.5, "CUTOFF", 2.7, DIM)
 
     s = p.sub(41, 339, 102, 92, "MANUAL TRIM")
-    s.knob(-28, 10, 8, 14, "ROLL", ("L", "", "", "", "R"), label="ROLL TRIM", centre=True)
-    s.knob(28, 10, 8, 14, "YAW", ("L", "", "", "", "R"), label="YAW TRIM", centre=True)
-    s.toggle(-28, -30, "TRIM/AP", "DISC", "NORM", -1)
+    s.knob(-28, 10, 8, 14, "ROLL@trim_roll", ("L", "", "", "", "R"), label="ROLL TRIM", centre=True)
+    s.knob(28, 10, 8, 14, "YAW@trim_yaw", ("L", "", "", "", "R"), label="YAW TRIM", centre=True)
+    s.toggle(-28, -30, "TRIM/AP@trim_disconnect", "DISC", "NORM", -1)
     wheel = lathe([(0, -5), (13, -5), (14, 0), (13, 5), (0, 5)], c.seg(18, 9), "knob", 40, 0.06 if c.high else 0).xform(rotate("Y", 90))
-    trim = c.controls.add(None, "PITCH TRIM wheel", "Knob", ctl.RIGHT, [("nose down", 0.0), ("nose up", 2.6)], 0.015)
+    trim = c.controls.add("trim_pitch", "PITCH TRIM wheel", "Knob", ctl.RIGHT, [("nose down", 0.0), ("nose up", 2.6)], 0.015)
     s.moving(trim, 28, -28, 1.0, (wheel, np.eye(4), "trimwheel", 1.0, 0))
     s.text(28, -10, "PITCH", 3.3)
 
     s = p.sub(41, 244, 102, 94, "FLT CONTROL")
     s.guarded(-34, 8, "DIGITAL@fcs_mode", "red")
-    s.toggle(0, 10, "ALT FLAPS", "EXT", "NORM", -1)
-    s.toggle(32, 10, "FLYUP", "ENBL", "DSBL", 1)
-    s.toggle(-34, -30, "FLCS", "RESET", "OFF", 0, spring=True)
-    s.toggle(0, -30, "LE FLAPS", "AUTO", "LOCK", 1)
-    s.button(32, -30, 13, 13, "BIT", "knob", 6)
+    s.toggle(0, 10, "ALT FLAPS@flaps", "EXT", "NORM", -1)
+    s.toggle(32, 10, "FLYUP@fly_up", "ENBL", "DSBL", 1)
+    s.toggle(-34, -30, "FLCS@fcs_reset", "RESET", "OFF", 0, spring=True)
+    s.toggle(0, -30, "LE FLAPS@flaps_leading_edge", "AUTO", "LOCK", 1)
+    s.button(32, -30, 13, 13, "BIT@fcs_test", "knob", 6)
 
     s = p.sub(41, 150, 102, 90, "TEST")
-    s.button(-34, 12, 13, 13, "", "knob", 6, "FIRE & OHT")
-    s.button(0, 12, 13, 13, "", "knob", 6, "MAL & IND")
-    s.toggle(33, 10, "PROBE", "HEAT", "TEST", 0)
-    s.toggle(-34, -28, "EPU/GEN", "TEST", "OFF", -1)
-    s.toggle(0, -28, "FLCS PWR", "TEST", "NORM", -1)
-    s.toggle(33, -28, "OXY QTY", "TEST", "NORM", -1)
+    s.button(-34, 12, 13, 13, "", "knob", 6, "FIRE & OHT@fire_test")
+    s.button(0, 12, 13, 13, "", "knob", 6, "MAL & IND@lamp_test")
+    s.toggle(33, 10, "PROBE@probe_heat", "HEAT", "TEST", 0)
+    s.toggle(-34, -28, "EPU/GEN@emergency_power_test", "TEST", "OFF", -1)
+    s.toggle(0, -28, "FLCS PWR@fcs_power_test", "TEST", "NORM", -1)
+    s.toggle(33, -28, "OXY QTY@oxygen_test", "TEST", "NORM", -1)
 
     s = p.sub(0, 59, 184, 88, "EXT LIGHTING")
-    s.knob(-68, -4, 9, 13, "ANTI-COLL", ("OFF", "1", "2", "3", "4"))
-    s.toggle(-34, 6, "FLASH", "STDY", "", 1, stops=(("steady", 1), ("flash", -1)))
+    s.knob(-68, -4, 9, 13, "ANTI-COLL@lights_strobe", ("OFF", "1", "2", "3", "4"))
+    s.toggle(-34, 6, "FLASH@lights_flash", "STDY", "", 1, stops=(("steady", 1), ("flash", -1)))
     s.toggle(-34, -26, "@lights_exterior", "WING", "OFF", label="WING / TAIL position lights")
-    s.knob(0, -4, 9, 13, "FORM")
-    s.knob(36, -4, 9, 13, "MASTER", ("OFF", "", "", "", "NORM"))
-    s.knob(70, -4, 9, 13, "AR LT")
+    s.knob(0, -4, 9, 13, "FORM@lights_formation")
+    s.knob(36, -4, 9, 13, "MASTER@lights_master", ("OFF", "", "", "", "NORM"))
+    s.knob(70, -4, 9, 13, "AR LT@lights_refuel")
 
     s = p.sub(-47, -22, 90, 70, "EPU")
-    s.guarded(-22, -6, "ON", "black")
-    s.guarded(8, -6, "OFF", "black")
+    s.guarded(-22, -6, "ON@emergency_power_on", "black")
+    s.guarded(8, -6, "OFF@emergency_power_off", "black")
     s.text(32, 12, "RUN", 3.6)
     s.button(32, -3, 14, 9, "", "face", 3, moves=False)
     s.button(32, -18, 14, 9, "", "face", 3, moves=False)
     s = p.sub(47, -22, 90, 70, "ELEC")
     s.toggle(-33, -6, "MAIN PWR@battery", "MAIN", "OFF")
     s.toggle(-10, -6, "GEN@generator", "ON", "OFF", label="Main generator")
-    s.button(14, -5, 12, 12, "", "knob", 6, "CAUT RST")
+    s.button(14, -5, 12, 12, "", "knob", 6, "CAUT RST@electric_reset")
     for i in range(2):
         s.button(34, 6 - 16 * i, 14, 9, "", "face", 3, moves=False)
 
     s = p.sub(0, -98, 184, 78, "ENG & JET START")
     s.toggle(-66, -4, "JFS@starter", "START 2", "START 1", label="JFS START 2", stops=(("off", 0), ("start", 1)))
-    s.guarded(-24, -8, "ENG CONT", "black")
-    s.toggle(14, -4, "AB RESET", "RESET", "NORM", -1)
-    s.toggle(54, -4, "MAX PWR", "ON", "OFF", -1)
+    s.guarded(-24, -8, "ENG CONT@engine_control", "black")
+    s.toggle(14, -4, "AB RESET@afterburner_reset", "RESET", "NORM", -1)
+    s.toggle(54, -4, "MAX PWR@engine_max_power", "ON", "OFF", -1)
 
     s = p.sub(0, -180, 184, 82, "AUDIO 1")
-    for i, lab in enumerate(("COMM 1", "COMM 2", "SEC V", "MSL", "TF", "THREAT")):
+    for i, lab in enumerate(("COMM 1@radio_1_volume", "COMM 2@radio_2_volume", "SEC V@secure_volume", "MSL@missile_volume",
+                             "TF@terrain_volume", "THREAT@rwr_volume")):
         s.knob(-72 + 29 * i, 2, 7, 12, lab)
         s.text(-72 + 29 * i, -22, ("SQL", "SQL", "", "TONE", "", "TONE")[i], 3.0, DIM)
     s = p.sub(0, -260, 184, 74, "AUDIO 2")
-    for i, lab in enumerate(("INTERCOM", "TACAN", "ILS")):
+    for i, lab in enumerate(("INTERCOM@intercom_volume", "TACAN@tacan_volume", "ILS@ils_volume")):
         s.knob(-66 + 38 * i, 0, 8, 12, lab)
-    s.toggle(50, 0, "HOT MIC", "ON", "OFF", -1)
-    s.toggle(76, 0, "", "UPPER", "LOWER", 1, label="IFF ANT SEL")
+    s.toggle(50, 0, "HOT MIC@intercom_hot_mic", "ON", "OFF", -1)
+    s.toggle(76, 0, "@iff_antenna", "UPPER", "LOWER", 1, label="IFF ANT SEL")
     s = p.sub(0, -342, 184, 86, "ANTI-G")
     s.put(lathe([(20, 0), (20, 6), (13, 8), (12, 22), (0, 22)], c.seg(16, 8), "steel"), -40, -4)
-    s.button(20, 0, 22, 22, "TEST", "knob", 7, what="ANTI-G TEST")
+    s.button(20, 0, 22, 22, "TEST@suit_test", "knob", 7, what="ANTI-G TEST")
     # G-suit hose runs back to the seat.
     c.s(tube(hose_points([(-0.367, -0.321, -0.525), (-0.36, -0.33, -0.44), (-0.27, -0.28, -0.42), (-0.205, -0.20, -0.52)], c.seg(8, 4)),
              11, c.seg(10, 6), "rubber"), density=0.7)
@@ -990,23 +994,25 @@ def right_console(c: Cockpit) -> None:
     p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
 
     s = p.sub(-42, 339, 100, 92, "SNSR PWR")
-    for i, lab in enumerate(("L HDPT", "R HDPT")):
+    for i, lab in enumerate(("L HDPT@sensor_station_left", "R HDPT@sensor_station_right")):
         s.toggle(-26 + 50 * i, 12, lab, "ON", "OFF", -1)
-    for i, lab in enumerate(("FCR", "RDR ALT")):
+    for i, lab in enumerate(("FCR@radar_power", "RDR ALT@radar_altimeter")):
         s.toggle(-26 + 50 * i, -28, lab, "ON", "OFF", 1)
     s = p.sub(-42, 243, 100, 96, "HUD")
-    for i, lab in enumerate(("VV/VAH", "ATT/FPM", "DED DTA", "DEPR RT", "CAS", "ALT", "DAY", "TEST")):
+    for i, lab in enumerate(("VV/VAH@hud_velocity", "ATT/FPM@hud_attitude", "DED DTA@hud_data", "DEPR RT@hud_reticle_mode", "CAS@hud_airspeed",
+                             "ALT@hud_altitude", "DAY@hud_day", "TEST@hud_test")):
         s.toggle(-39 + 24.5 * (i % 4), 14 - 40 * (i // 4), lab, pos=(1, 0, 1, -1)[i % 4])
     s = p.sub(-42, 138, 100, 110, "INTERIOR LIGHTS")
-    for i, lab in enumerate(("CONSOLE", "INSTR", "DATA", "FLOOD CON", "FLOOD INS", "MAL IND")):
-        s.knob(-32 + 32 * (i % 3), 18 - 47 * (i // 3), 8, 12, lab + ("@lights_panel" if i == 0 else ""))
+    for i, lab in enumerate(("CONSOLE@lights_panel", "INSTR@lights_instruments", "DATA@lights_data", "FLOOD CON@lights_flood",
+                             "FLOOD INS@lights_flood_instruments", "MAL IND@lights_warning")):
+        s.knob(-32 + 32 * (i % 3), 18 - 47 * (i // 3), 8, 12, lab)
     s = p.sub(-42, 46, 100, 70, "ZEROIZE / VOICE")
-    s.guarded(-30, -8, "ZERO", "red")
-    s.toggle(4, -6, "VMS", "ON", "INHIB", 1)
-    s.toggle(32, -6, "PLAIN", "CRAD", "NORM", -1)
+    s.guarded(-30, -8, "ZERO@zeroize", "red")
+    s.toggle(4, -6, "VMS@voice_warning", "ON", "INHIB", 1)
+    s.toggle(32, -6, "PLAIN@secure_mode", "CRAD", "NORM", -1)
     s = p.sub(-42, -29, 100, 76, "AIR COND")
-    s.knob(-26, -5, 9, 13, "TEMP", ("COLD", "", "AUTO", "", "HOT"))
-    s.knob(24, -5, 9, 13, "SOURCE", ("OFF", "NORM", "", "DUMP", "RAM"))
+    s.knob(-26, -5, 9, 13, "TEMP@air_temperature", ("COLD", "", "AUTO", "", "HOT"))
+    s.knob(24, -5, 9, 13, "SOURCE@air_source", ("OFF", "NORM", "", "DUMP", "RAM"))
 
     # Stick base and padded armrest.
     s = p.sub(50, 296, 82, 180, "", mat="black")
@@ -1018,9 +1024,10 @@ def right_console(c: Cockpit) -> None:
     p.put(box(50, 180, 16, "black", 2), 50, 88, 0)
 
     s = p.sub(0, -109, 184, 82, "AVIONICS POWER")
-    for i, lab in enumerate(("MMC", "ST STA", "MFD", "UFC", "GPS", "DL")):
+    for i, lab in enumerate(("MMC@power_mission_computer", "ST STA@power_stores", "MFD@power_displays", "UFC@power_up_front",
+                             "GPS@power_gps", "DL@power_datalink")):
         s.toggle(-76 + 21 * i, -4, lab, pos=1)
-    s.knob(62, -6, 10, 13, "INS", ("OFF", "ALGN", "NAV", "CAL", "ATT"))
+    s.knob(62, -6, 10, 13, "INS@ins_mode", ("OFF", "ALGN", "NAV", "CAL", "ATT"))
 
     s = p.sub(0, -208, 184, 114, "OXYGEN")
     s.dial(-58, 10, 50, -150, 150, ("0", "1", "2", "3", "4", "5"), 2, "PSI", "x100", 5.0)
@@ -1031,7 +1038,7 @@ def right_console(c: Cockpit) -> None:
         s.text(x, 34, lab, 3.4)
         s.text(x, 26, a, 2.8, DIM)
         s.text(x, -24, d, 2.8, DIM)
-        s.lever(x, 1, mat, f"OXYGEN {lab}", a, d)
+        s.lever(x, 1, mat, f"OXYGEN {lab}@oxygen_{('emergency', 'diluter', 'supply')[i]}", a, d)
     s.lamp(-58, -36, 8, 26, 12)
     s.text(28, -40, "REGULATOR  CRU-73 TYPE", 3.0, DIM)
 
@@ -1039,8 +1046,8 @@ def right_console(c: Cockpit) -> None:
     s.put(box(96, 58, 12, "black", 2.0), -34, -4)
     s.put(box(80, 7, 3, "face", 0.6), -34, 8, 12)
     s.put(tube([(-66, -18, 12), (-66, -18, 24), (-2, -18, 24), (-2, -18, 12)], 3, c.seg(8, 5), "steel"), 0, 0)
-    s.toggle(44, 0, "ANT SEL", "UPPER", "LOWER", 0)
-    s.toggle(72, 0, "ANTI-ICE", "ON", "OFF", 0)
+    s.toggle(44, 0, "ANT SEL@radio_antenna", "UPPER", "LOWER", 0)
+    s.toggle(72, 0, "ANTI-ICE@anti_ice_engine", "ON", "OFF", 0)
 
     # Oxygen and communications hose with clip.
     pts = hose_points([(0.30, -0.36, -0.53), (0.27, -0.30, -0.40), (0.215, -0.20, -0.40), (0.14, -0.16, -0.46), (0.07, -0.13, -0.42)], c.seg(14, 5))

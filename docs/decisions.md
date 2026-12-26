@@ -2004,3 +2004,16 @@ The whole of it is in `docs/radar-plan.md`.
   from one table; a test fails when a mission names a key that is not in it.
 - **D-947: On a touch screen a long menu list scrolls** under the finger and coasts after a flick, instead of being split into pages. A row is chosen
   when the finger leaves it without having moved, never when it lands. The overlay cuts the rows off at the edges of the list.
+
+### Cockpit simulation, stage 0
+
+- **D-948: Every control has a lasting id that says what it does,** the same in every jet whatever is printed there. The numbers `ctl_ns_<n>` (D-626)
+  are gone. A script stops at a control without an id. Only covers end in `_guard`, so the guard channel is `guard_receiver`.
+  Whether a control has a function no longer follows from having an id: `SIMULATED` in `cockpit_controls.py` lists those.
+- **D-949: The nodes were renamed inside the baked models,** not baked again. The scripts were checked to build the same parts, decals and
+  movements as before, and the models' binary data, with its hash, is unchanged. A new bake would have changed every texture for nothing.
+- **D-950: `systems.ron` is a draft that nothing in the game reads yet.** Its loader checks what later stages rely on: the tanks add up to
+  the fuel in `aircraft.ron` and balance at the centre of gravity, so a full jet flies as before; each source can carry the buses it names
+  alone; something moves every surface that a jet cannot do without.
+- **D-951: Sources for the systems were read as search extracts,** and `docs/reference-notes/cockpit-systems.md` says so for each. Power of generators,
+  shares of tanks and radar ranges were not found in open sources and are marked `estimated`.

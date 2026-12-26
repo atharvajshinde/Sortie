@@ -1,0 +1,76 @@
+// Systems of the F-22A: a draft for docs/cockpit-simulation-plan.md, which the
+// flight does not read yet. Links to the sources: docs/reference-notes/cockpit-systems.md.
+// Little is public about the systems of this jet: general knowledge of modern jets fills the gaps.
+SystemsSpec(
+    electrics: (
+        // Alone, each source carries all the buses it names.
+        sources: [
+            (source: Main(0), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Main(1), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Emergency, power_w: 27000.0, buses: [Emergency, Battery]),
+            (source: Battery, power_w: 500.0, buses: [Battery]),
+            (source: External, power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+        ],
+        loads: [
+            (device: FlightControls, bus: Emergency, power_w: 900.0),
+            (device: EngineControl, bus: Emergency, power_w: 300.0),
+            (device: FuelPumps, bus: Essential, power_w: 2500.0),
+            (device: Radar, bus: Main, power_w: 15000.0),
+            (device: Defence, bus: Main, power_w: 3000.0),
+            (device: Displays, bus: Essential, power_w: 1500.0),
+            (device: Hud, bus: Essential, power_w: 300.0),
+            (device: UpFront, bus: Emergency, power_w: 80.0),
+            (device: MissionComputer, bus: Essential, power_w: 5000.0),
+            (device: Navigation, bus: Emergency, power_w: 300.0),
+            (device: Beacons, bus: Essential, power_w: 120.0),
+            (device: Radios, bus: Emergency, power_w: 350.0),
+            (device: Stores, bus: Main, power_w: 900.0),
+            (device: CabinAir, bus: Essential, power_w: 700.0),
+            (device: Heaters, bus: Essential, power_w: 2200.0),
+            (device: ExteriorLights, bus: Main, power_w: 800.0),
+            (device: InteriorLights, bus: Essential, power_w: 300.0),
+            (device: Warnings, bus: Battery, power_w: 120.0),
+            (device: StandbyInstruments, bus: Battery, power_w: 60.0),
+        ],
+        origin: (source: "Two generators of 65 kW and one of 27 kW on the auxiliary power unit: Flight International. The rest is estimated", estimated: true),
+    ),
+    start: (machine: Apu, ready_s: 15.0, crossbleed: true,
+        origin: (source: "Auxiliary power unit: Flight International. Crossbleed and time: estimates", estimated: true)),
+    fuel: (
+        // Metres ahead of the centre of gravity and to the right.
+        tanks: [
+            (id: "forward", capacity_kg: 2165.0, at_m: (2.4942, 0.0), feeds: []),
+            (id: "feed_left", capacity_kg: 1000.0, at_m: (-0.7, -0.6), feeds: [0]),
+            (id: "feed_right", capacity_kg: 1000.0, at_m: (-0.7, 0.6), feeds: [1]),
+            (id: "wing_left", capacity_kg: 2000.0, at_m: (-1.0, -2.6), feeds: []),
+            (id: "wing_right", capacity_kg: 2000.0, at_m: (-1.0, 2.6), feeds: []),
+        ],
+        external: [
+            (id: "external_left", capacity_kg: 1817.0, at_m: (0.0, -3.6), feeds: []),
+            (id: "external_right", capacity_kg: 1817.0, at_m: (0.0, 3.6), feeds: []),
+        ],
+        dump_kg_s: 7.0,
+        origin: (source: "Sum: aircraft.ron. External: 600 US gallons, GlobalSecurity, at 0.8 kg per litre. Tanks inside, their places and the dump rate: estimates", estimated: true),
+    ),
+    hydraulics: (
+        pressure_pa: 2.758e7, // 4000 psi
+        systems: [
+            (id: "SYS 1", engines: [0], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, TurningNozzles, Gear, Brakes, WeaponBays]),
+            (id: "SYS 2", engines: [1], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, LeadingEdge, TurningNozzles, Steering, Hook, Gun, WeaponBays, AirRefuel]),
+        ],
+        electric: [],
+        brake_uses: 4,
+        origin: (source: "Two systems of 4,000 psi: GlobalSecurity. Consumers and brake uses: estimates", estimated: true),
+    ),
+    air: (
+        cabin_altitude_m: 2438.0, // 8,000 ft
+        max_difference_pa: 34474.0, // 5 psi
+        oxygen: Generator,
+        emergency_oxygen_s: 600.0,
+        origin: (source: "8,000 ft and 5 psi: usual for fighters, US defence report ADA426909 as read in a search extract. Oxygen: made on board, public", estimated: true),
+    ),
+    radar: Some((name: "AN/APG-77", range_m: 60000.0, half_width_rad: 1.0472, scan_rad_s: None,
+        origin: (source: "Name: public. Range is in the scale of the game, where the F-16C's stays at 35 km; the ratio to the others, the width and the speed are estimates", estimated: true))),
+)

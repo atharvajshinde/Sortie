@@ -1,0 +1,74 @@
+// Systems of the XF-15 Altair: a draft for docs/cockpit-simulation-plan.md, which the
+// flight does not read yet. Links to the sources: docs/reference-notes/cockpit-systems.md.
+// A fictional jet: the F-15C's systems, with canards, turning nozzles and test recording.
+SystemsSpec(
+    electrics: (
+        // Alone, each source carries all the buses it names.
+        sources: [
+            (source: Main(0), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Main(1), power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Emergency, power_w: 8000.0, buses: [Emergency, Battery]),
+            (source: Battery, power_w: 500.0, buses: [Battery]),
+            (source: External, power_w: 65000.0, buses: [Main, Essential, Emergency, Battery]),
+        ],
+        loads: [
+            (device: FlightControls, bus: Emergency, power_w: 900.0),
+            (device: EngineControl, bus: Emergency, power_w: 300.0),
+            (device: FuelPumps, bus: Essential, power_w: 2500.0),
+            (device: Displays, bus: Essential, power_w: 900.0),
+            (device: Hud, bus: Essential, power_w: 300.0),
+            (device: UpFront, bus: Emergency, power_w: 80.0),
+            (device: MissionComputer, bus: Essential, power_w: 600.0),
+            (device: Navigation, bus: Emergency, power_w: 300.0),
+            (device: Beacons, bus: Essential, power_w: 120.0),
+            (device: Radios, bus: Emergency, power_w: 350.0),
+            (device: CabinAir, bus: Essential, power_w: 700.0),
+            (device: Heaters, bus: Essential, power_w: 2200.0),
+            (device: ExteriorLights, bus: Main, power_w: 800.0),
+            (device: InteriorLights, bus: Essential, power_w: 300.0),
+            (device: Warnings, bus: Battery, power_w: 120.0),
+            (device: StandbyInstruments, bus: Battery, power_w: 60.0),
+            (device: TestRecorder, bus: Main, power_w: 2500.0),
+        ],
+        origin: (source: "Fictional. Layout of the F-15C with the larger generators of the F-22A", estimated: true),
+    ),
+    start: (machine: Jfs(bottles: 2), ready_s: 20.0, crossbleed: false,
+        origin: (source: "Fictional: as the F-15C", estimated: true)),
+    fuel: (
+        // Metres ahead of the centre of gravity and to the right.
+        tanks: [
+            (id: "forward", capacity_kg: 1000.0, at_m: (2.82, 0.0), feeds: []),
+            (id: "centre", capacity_kg: 500.0, at_m: (0.4, 0.0), feeds: []),
+            (id: "feed_left", capacity_kg: 1000.0, at_m: (-0.6, -0.5), feeds: [0]),
+            (id: "feed_right", capacity_kg: 1000.0, at_m: (-0.6, 0.5), feeds: [1]),
+            (id: "wing_left", capacity_kg: 1300.0, at_m: (-0.7, -2.6), feeds: []),
+            (id: "wing_right", capacity_kg: 1300.0, at_m: (-0.7, 2.6), feeds: []),
+        ],
+        external: [
+        ],
+        dump_kg_s: 7.0,
+        origin: (source: "Fictional. Sum: aircraft.ron. As the F-15C, with a centre tank for the CTR switch", estimated: true),
+    ),
+    hydraulics: (
+        pressure_pa: 2.068e7, // 3000 psi
+        systems: [
+            (id: "PC 1", engines: [0], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, Canards, TurningNozzles]),
+            (id: "PC 2", engines: [1], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, Canards, TurningNozzles]),
+            (id: "UTIL", engines: [0, 1], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, Flaps, SpeedBrake, Gear, Brakes, Steering, Hook, AirRefuel]),
+        ],
+        electric: [],
+        brake_uses: 4,
+        origin: (source: "Fictional: as the F-15C, with canards and nozzles on both flight control systems", estimated: true),
+    ),
+    air: (
+        cabin_altitude_m: 2438.0, // 8,000 ft
+        max_difference_pa: 34474.0, // 5 psi
+        oxygen: Liquid(litres: 10.0),
+        emergency_oxygen_s: 600.0,
+        origin: (source: "8,000 ft and 5 psi: usual for fighters, US defence report ADA426909 as read in a search extract. Oxygen: as the F-15C", estimated: true),
+    ),
+    radar: None,
+)

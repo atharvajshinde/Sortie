@@ -1,0 +1,78 @@
+// Systems of the F-15C: a draft for docs/cockpit-simulation-plan.md, which the
+// flight does not read yet. Links to the sources: docs/reference-notes/cockpit-systems.md.
+SystemsSpec(
+    electrics: (
+        // Alone, each source carries all the buses it names.
+        sources: [
+            (source: Main(0), power_w: 50000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Main(1), power_w: 50000.0, buses: [Main, Essential, Emergency, Battery]),
+            (source: Emergency, power_w: 6000.0, buses: [Emergency, Battery]),
+            (source: Battery, power_w: 500.0, buses: [Battery]),
+            (source: External, power_w: 50000.0, buses: [Main, Essential, Emergency, Battery]),
+        ],
+        loads: [
+            (device: FlightControls, bus: Emergency, power_w: 900.0),
+            (device: EngineControl, bus: Emergency, power_w: 300.0),
+            (device: FuelPumps, bus: Essential, power_w: 2500.0),
+            (device: Radar, bus: Main, power_w: 6000.0),
+            (device: Defence, bus: Main, power_w: 3000.0),
+            (device: Displays, bus: Essential, power_w: 900.0),
+            (device: Hud, bus: Essential, power_w: 300.0),
+            (device: UpFront, bus: Emergency, power_w: 80.0),
+            (device: MissionComputer, bus: Essential, power_w: 600.0),
+            (device: Navigation, bus: Emergency, power_w: 300.0),
+            (device: Beacons, bus: Essential, power_w: 120.0),
+            (device: Radios, bus: Emergency, power_w: 350.0),
+            (device: Stores, bus: Main, power_w: 900.0),
+            (device: CabinAir, bus: Essential, power_w: 700.0),
+            (device: Heaters, bus: Essential, power_w: 2200.0),
+            (device: ExteriorLights, bus: Main, power_w: 800.0),
+            (device: InteriorLights, bus: Essential, power_w: 300.0),
+            (device: Warnings, bus: Battery, power_w: 120.0),
+            (device: StandbyInstruments, bus: Battery, power_w: 60.0),
+        ],
+        origin: (source: "Two generators and an emergency one: switches of the cockpit. All power figures are estimates", estimated: true),
+    ),
+    start: (machine: Jfs(bottles: 2), ready_s: 20.0, crossbleed: false,
+        origin: (source: "Jet fuel starter: public. Bottles and time: estimates", estimated: true)),
+    fuel: (
+        // Metres ahead of the centre of gravity and to the right.
+        tanks: [
+            (id: "forward", capacity_kg: 1500.0, at_m: (2.0133, 0.0), feeds: []),
+            (id: "feed_left", capacity_kg: 1000.0, at_m: (-0.6, -0.5), feeds: [0]),
+            (id: "feed_right", capacity_kg: 1000.0, at_m: (-0.6, 0.5), feeds: [1]),
+            (id: "wing_left", capacity_kg: 1300.0, at_m: (-0.7, -2.6), feeds: []),
+            (id: "wing_right", capacity_kg: 1300.0, at_m: (-0.7, 2.6), feeds: []),
+        ],
+        external: [
+            (id: "external_left", capacity_kg: 1847.0, at_m: (0.0, -3.2), feeds: []),
+            (id: "external_right", capacity_kg: 1847.0, at_m: (0.0, 3.2), feeds: []),
+            (id: "external_centre", capacity_kg: 1847.0, at_m: (0.0, 0.0), feeds: []),
+        ],
+        dump_kg_s: 7.0,
+        origin: (source: "Sum: aircraft.ron. External: 610 US gallons, F-15C characteristics sheet of 1992, at 0.8 kg per litre. Tanks inside, their places and the dump rate: estimates", estimated: true),
+    ),
+    hydraulics: (
+        pressure_pa: 2.068e7, // 3000 psi
+        systems: [
+            (id: "PC 1", engines: [0], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders]),
+            (id: "PC 2", engines: [1], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders]),
+            (id: "UTIL", engines: [0, 1], emergency_pump: false,
+                consumers: [Stabilators, Ailerons, Rudders, Flaps, SpeedBrake, Gear, Brakes, Steering, Hook, Gun, AirRefuel]),
+        ],
+        electric: [],
+        brake_uses: 4,
+        origin: (source: "Three systems, and flight controls on the utility system when both others fail: public F-15 overview. 3,000 psi, the other consumers and brake uses: estimates", estimated: true),
+    ),
+    air: (
+        cabin_altitude_m: 2438.0, // 8,000 ft
+        max_difference_pa: 34474.0, // 5 psi
+        oxygen: Liquid(litres: 10.0),
+        emergency_oxygen_s: 600.0,
+        origin: (source: "8,000 ft and 5 psi: usual for fighters, US defence report ADA426909 as read in a search extract. Oxygen: estimated", estimated: true),
+    ),
+    radar: Some((name: "AN/APG-63", range_m: 45000.0, half_width_rad: 1.0472, scan_rad_s: Some(1.22),
+        origin: (source: "Name: public. Range is in the scale of the game, where the F-16C's stays at 35 km; the ratio to the others, the width and the speed are estimates", estimated: true))),
+)

@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn only_new_nodes_are_switches() {
-        assert!(is_switch("ctl_battery") && is_switch("ctl_ns_12"));
+        assert!(is_switch("ctl_battery") && is_switch("ctl_fuel_transfer"));
         assert!(!is_switch("gear_handle") && !is_switch("cockpit_tub"));
     }
 }

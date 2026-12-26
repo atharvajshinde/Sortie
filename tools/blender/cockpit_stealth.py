@@ -43,13 +43,13 @@ def raptor_keys(c: Cockpit) -> None:
     p.put(extrude(round_rect(156, 62, 7, c.seg(4, 2)), 46, "black", 2.0), 0, 0, -46, decal=True)
     s = Sub(p, 0, 0, 156, 62, -3.2, "Up-front keypad")
     for i, lab in enumerate("1234567890"):
-        s.button(-52 + 18 * (i % 5), 18 - 15 * (i // 5), 15, 12, lab, d=5, size=5.0)
-    for i, lab in enumerate(("COM", "NAV", "TCN", "ILS", "IFF")):
+        s.button(-52 + 18 * (i % 5), 18 - 15 * (i // 5), 15, 12, f"{lab}@key_{lab}", d=5, size=5.0)
+    for i, lab in enumerate(("COM@ufc_com_1", "NAV@ufc_nav", "TCN@ufc_tacan", "ILS@ufc_ils", "IFF@ufc_iff")):
         s.button(-52 + 18 * i, -14, 15, 10, lab, d=5, size=3.4)
-    for y, lab in ((18, "ENT"), (3, "CLR")):
+    for y, lab in ((18, "ENT@key_enter"), (3, "CLR@key_clear")):
         s.button(41, y, 15, 12, lab, d=5, size=3.6)
     s.knob(63, 8, 6.5, 11, "BRT@hud_brightness", label="HUD BRT")
-    s.button(63, -16, 14, 10, "", "yellow", 5, what="Yellow key")
+    s.button(63, -16, 14, 10, "", "yellow", 5, what="Yellow key", name="@ufc_emergency")
 
 
 def raptor_panel(c: Cockpit) -> None:
@@ -79,18 +79,18 @@ def raptor_panel(c: Cockpit) -> None:
     s = p.sub(-313, v(-118), 68, 84, "MASTER ARM")
     s.toggle(-14, -4, "@master_arm", "ARM", "SAFE", red=True, label="MASTER ARM")
     s.lamp(16, 16, 60, 24, 12)
-    s.button(16, -9, 15, 13, "", "hazard", 7, "JETT")
+    s.button(16, -9, 15, 13, "", "hazard", 7, "JETT@jettison_emergency")
     s.button(15, -28, 14, 10, "WPN@weapon_mode", d=5, size=3.4, what="Weapon select")
     s = p.sub(-313, v(-214), 68, 96, "FIRE")
     s.lamp(-16, 20, 1, 24, 13)
     s.lamp(16, 20, 2, 24, 13)
-    s.toggle(0, -20, "", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
+    s.toggle(0, -20, "@fire_extinguisher", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
     s = p.sub(313, v(-118), 68, 84, "WPN BAY")
-    s.toggle(-15, -4, "SIDE", "AUTO", "SHUT", 1)
-    s.toggle(15, -4, "MAIN", "AUTO", "SHUT", 1)
+    s.toggle(-15, -4, "SIDE@bay_side", "AUTO", "SHUT", 1)
+    s.toggle(15, -4, "MAIN@bay_main", "AUTO", "SHUT", 1)
     s = p.sub(313, v(-214), 68, 96, "CMD")
-    s.knob(-10, 14, 8, 11, "MODE")
-    s.knob(-10, -26, 7, 11, "JMR")
+    s.knob(-10, 14, 8, 11, "MODE@dispenser_mode")
+    s.knob(-10, -26, 7, 11, "JMR@jammer_mode")
     s.button(20, -6, 13, 13, "REL@flare", "yellow", 6, size=3.4, what="Flare release")
 
     # The fourth display holds the compass, so its card turns behind the glass.
@@ -105,11 +105,15 @@ def raptor_panel(c: Cockpit) -> None:
 # --------------------------------------------------------------------------
 # F-35A
 # --------------------------------------------------------------------------
-def touch_key(s: Sub, x, y, w, h, text, what, ident="") -> None:
+# What the fixed keys on the glass call up.
+TOUCH_PAGES = {"FCR": "page_radar", "TSD": "page_map", "SMS": "page_stores", "ASR": "page_ground", "DAS": "page_cameras", "EW": "page_threats"}
+
+
+def touch_key(s: Sub, x, y, w, h, text, what, ident) -> None:
     """Key drawn on the glass, `x` and `y` in the panel's millimetres: a thin
     pane that gives a little when touched."""
     s.p.d.rect(x, y, w, h, (10, 20, 24, 255), LINE, 0.6, min(2, h / 4))
-    s.button(x - s.x, y - s.y, w, h, f"{text}@{ident}" if ident else text, "face", 0.7, size=min(4.2, h * 0.55), what=what)
+    s.button(x - s.x, y - s.y, w, h, f"{text}@{ident}", "face", 0.7, size=min(4.2, h * 0.55), what=what)
 
 
 def lightning_panel(c: Cockpit) -> None:
@@ -156,7 +160,7 @@ def lightning_panel(c: Cockpit) -> None:
     for side in (-1, 1):
         for i, lab in enumerate(("FCR", "TSD", "SMS") if side < 0 else ("ASR", "DAS", "EW")):
             x = side * 213 + 26 * (i - 1)
-            touch_key(s, x, top - h + 16, 23, 14, lab, f"Touch key {lab}")
+            touch_key(s, x, top - h + 16, 23, 14, lab, f"Touch key {lab}", TOUCH_PAGES[lab])
     # The strip under each display answers to its number, like the keys round
     # the displays of the other jets.
     for side, key in ((-1, "L"), (1, "R")):
@@ -170,18 +174,18 @@ def lightning_panel(c: Cockpit) -> None:
     s = p.sub(-312, BELOW - 92, 72, 84, "MASTER ARM")
     s.toggle(-15, -4, "@master_arm", "ARM", "SAFE", red=True, label="MASTER ARM")
     s.lamp(17, 16, 60, 24, 12)
-    s.button(17, -9, 15, 13, "", "hazard", 7, "JETT")
+    s.button(17, -9, 15, 13, "", "hazard", 7, "JETT@jettison_emergency")
     s.button(16, -28, 14, 10, "WPN@weapon_mode", d=5, size=3.4, what="Weapon select")
     s = p.sub(-312, BELOW - 188, 72, 96, "FIRE")
     s.lamp(0, 20, 1, 30, 14)
-    s.toggle(-14, -20, "", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
+    s.toggle(-14, -20, "@fire_extinguisher", "DISCH", "TEST", 0, label="FIRE EXTINGUISHER", spring=True)
     s.button(18, -20, 13, 13, "", "knob", 6, "CAUT RST@caution_reset")
     s = p.sub(312, BELOW - 92, 72, 84, "WPN BAY")
-    s.toggle(-15, -4, "", "AUTO", "SHUT", 1, label="WPN BAY")
+    s.toggle(-15, -4, "@bay_main", "AUTO", "SHUT", 1, label="WPN BAY")
     s.button(18, -6, 14, 13, "REL@flare", "yellow", 6, size=3.4, name="FLARE", what="Flare release")
     s = p.sub(312, BELOW - 188, 72, 96, "HELMET")
     s.knob(0, 14, 8, 11, "BRT@hud_brightness", label="HELMET BRT")
-    s.toggle(0, -26, "", "ON", "OFF", 1, label="HELMET")
+    s.toggle(0, -26, "@helmet_power", "ON", "OFF", 1, label="HELMET")
 
     q = Panel(c, fr(-364, 20), 198, 222)
     q.put(extrude(round_rect(198, 222, 8, c.seg(3, 1)), 190, "grey", 2.0), 0, 0, -190, density=0.6)
@@ -221,10 +225,10 @@ def right_console(c: Cockpit, wide) -> None:
     p.put(box(186, 772, 60, "tub"), 0, 0, -60, density=0.4)
     s = p.sub(0, 290, 184, 180, mat="black")
     s.put(lathe([(46, 0), (45, 3), (38, 5), (0, 5)], c.seg(24, 12), "rubber"), 50, 3)
-    fill_low(Sub(p, -52, 262, 80, 90), "STICK", "HAND")
+    fill_low(Sub(p, -52, 262, 80, 90), "STICK@stick_force", "HAND@hand_rest")
     s.text(-52, 60, "SIDE STICK", 4.0)
-    s.button(-68, 34, 16, 16, "", "knob", 6, "OVRD")
-    s.button(-36, 34, 16, 16, "", "yellow", 6, "RECOVER")
+    s.button(-68, 34, 16, 16, "", "knob", 6, "OVRD@limiter_override")
+    s.button(-36, 34, 16, 16, "", "yellow", 6, "RECOVER@auto_recover")
     # Padded rest for the forearm.
     s.put(extrude(round_rect(78, 150, 14, c.seg(5, 2)), 26, "coaming", 8.0), 50, -176)
     for (title, *rows), y in zip(wide[:2], (150, 60)):
@@ -242,49 +246,49 @@ def right_console(c: Cockpit, wide) -> None:
 
 
 LEFT_AUX = {
-    "f22a": (("GEAR / BRAKES", (("T", "LIGHTS@lights_landing", "LDG", "TAXI", 0), ("T", "ANTI-SKID", 1), ("T", "PARK@parking_brake", -1), ("T", "HOOK@hook", "UP", "DN", 1))),
-             ("STORES", (("B", "SEL JETT"), ("T", "AIR REFUEL", "OPEN", "CLOSE", -1)))),
+    "f22a": (("GEAR / BRAKES", (("T", "LIGHTS@lights_landing", "LDG", "TAXI", 0), ("T", "ANTI-SKID@anti_skid", 1), ("T", "PARK@parking_brake", -1), ("T", "HOOK@hook", "UP", "DN", 1))),
+             ("STORES", (("B", "SEL JETT@jettison_select"), ("T", "AIR REFUEL@air_refuel", "OPEN", "CLOSE", -1)))),
     "f35a": (("GEAR / BRAKES", (("T", "LIGHTS@lights_landing", "LDG", "TAXI", 0), ("T", "PARK@parking_brake", -1), ("G", "HOOK@hook", "black"))),
-             ("STORES", (("B", "SEL JETT"), ("T", "AIR REFUEL", "OPEN", "CLOSE", -1)))),
+             ("STORES", (("B", "SEL JETT@jettison_select"), ("T", "AIR REFUEL@air_refuel", "OPEN", "CLOSE", -1)))),
 }
 RIGHT_AUX = {
-    "f22a": (("ENGINES", (("T", "L START@starter", "RUN", "OFF", -1), ("T", "R START@starter_2", "RUN", "OFF", -1), ("T", "APU", "RUN", "OFF", -1))),
-             ("POWER", (("T", "BATT@battery", 1), ("T", "L GEN@generator", 1), ("T", "R GEN", 1)))),
-    "f35a": (("ENGINE", (("T", "MASTER", 1), ("T", "START@starter", "RUN", "OFF", -1))),
-             ("POWER", (("T", "BATT@battery", 1), ("T", "GEN@generator", 1), ("T", "IPP", "AUTO", "OFF", 1)))),
+    "f22a": (("ENGINES", (("T", "L START@starter", "RUN", "OFF", -1), ("T", "R START@starter_2", "RUN", "OFF", -1), ("T", "APU@apu", "RUN", "OFF", -1))),
+             ("POWER", (("T", "BATT@battery", 1), ("T", "L GEN@generator", 1), ("T", "R GEN@generator_2", 1)))),
+    "f35a": (("ENGINE", (("T", "MASTER@engine_master", 1), ("T", "START@starter", "RUN", "OFF", -1))),
+             ("POWER", (("T", "BATT@battery", 1), ("T", "GEN@generator", 1), ("T", "IPP@apu", "AUTO", "OFF", 1)))),
 }
 LEFT_CONSOLE = {
     "f22a": (
-        (("FLIGHT", (("B", "BIT"), ("T", "VECTOR", "AUTO", "OFF", 1)), (("K", "YAW TRIM", "centre"), ("G", "FLCS@fcs_mode"), ("B", "RESET"))),
-         ("FUEL", (("T", "TANKS", "AUTO", "STOP", 1), ("T", "DUMP", -1))),
-         ("SEAT", (("T", "SEAT ADJ", "UP", "DN", 0), ("T", "SUIT", 1)))),
-        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION"), ("T", "ANTI-COLL", 1), ("T", "REFUEL", -1))),
-         ("VOLUME", (("K", "RADIO 1"), ("K", "RADIO 2"), ("K", "MSL"), ("K", "WARN"))),
-         ("COMM", (("T", "GUARD", 1), ("T", "SECURE", -1), ("K", "LINK"))),
-         ("EMISSION", (("T", "RADAR", 1), ("T", "RADIO", 1), ("K", "LEVEL")))),
+        (("FLIGHT", (("B", "BIT@fcs_test"), ("T", "VECTOR@thrust_vectoring", "AUTO", "OFF", 1)), (("K", "YAW TRIM@trim_yaw", "centre"), ("G", "FLCS@fcs_mode"), ("B", "RESET@fcs_reset"))),
+         ("FUEL", (("T", "TANKS@fuel_transfer", "AUTO", "STOP", 1), ("T", "DUMP@fuel_dump", -1))),
+         ("SEAT", (("T", "SEAT ADJ@seat_height", "UP", "DN", 0), ("T", "SUIT@suit_supply", 1)))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION@lights_formation"), ("T", "ANTI-COLL@lights_strobe", 1), ("T", "REFUEL@lights_refuel", -1))),
+         ("VOLUME", (("K", "RADIO 1@radio_1_volume"), ("K", "RADIO 2@radio_2_volume"), ("K", "MSL@missile_volume"), ("K", "WARN@warning_volume"))),
+         ("COMM", (("T", "GUARD@guard_receiver", 1), ("T", "SECURE@secure_mode", -1), ("K", "LINK@datalink_mode"))),
+         ("EMISSION", (("T", "RADAR@radar_transmit", 1), ("T", "RADIO@radio_transmit", 1), ("K", "LEVEL@emission_level")))),
     ),
     "f35a": (
-        (("FLIGHT", (("B", "BIT"), ("G", "FLCS@fcs_mode"), ("B", "RESET"))),
-         ("FUEL", (("T", "TANKS", "AUTO", "STOP", 1), ("T", "DUMP", -1))),
-         ("SEAT", (("T", "SEAT ADJ", "UP", "DN", 0), ("T", "SUIT", 1)))),
-        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION"), ("T", "ANTI-COLL", 1))),
-         ("VOLUME", (("K", "MASTER"), ("K", "VOICE"), ("K", "MSL"))),
-         ("COMM", (("T", "GUARD", 1), ("T", "SECURE", -1))),
-         ("EMISSION", (("T", "RADAR", 1), ("K", "LEVEL")))),
+        (("FLIGHT", (("B", "BIT@fcs_test"), ("G", "FLCS@fcs_mode"), ("B", "RESET@fcs_reset"))),
+         ("FUEL", (("T", "TANKS@fuel_transfer", "AUTO", "STOP", 1), ("T", "DUMP@fuel_dump", -1))),
+         ("SEAT", (("T", "SEAT ADJ@seat_height", "UP", "DN", 0), ("T", "SUIT@suit_supply", 1)))),
+        (("EXTERIOR LIGHTS", (("K", "POSITION@lights_exterior"), ("K", "FORMATION@lights_formation"), ("T", "ANTI-COLL@lights_strobe", 1))),
+         ("VOLUME", (("K", "MASTER@master_volume"), ("K", "VOICE@voice_volume"), ("K", "MSL@missile_volume"))),
+         ("COMM", (("T", "GUARD@guard_receiver", 1), ("T", "SECURE@secure_mode", -1))),
+         ("EMISSION", (("T", "RADAR@radar_transmit", 1), ("K", "LEVEL@emission_level")))),
     ),
 }
 RIGHT_CONSOLE = {
     "f22a": (
-        ("LIGHTS", (("K", "PANEL@lights_panel"), ("K", "FLOOD"))),
-        ("AIR", (("K", "TEMP"), ("K", "FLOW"))),
-        ("INTERIOR LIGHTS", (("K", "CONSOLE"), ("K", "DISPLAY"), ("K", "WARN"), ("K", "KEYS"))),
-        ("ANTI-ICE / DATA", (("T", "PROBES", 1), ("T", "ENGINES", 0), ("G", "ZEROIZE"), ("B", "LOAD"))),
+        ("LIGHTS", (("K", "PANEL@lights_panel"), ("K", "FLOOD@lights_flood"))),
+        ("AIR", (("K", "TEMP@air_temperature"), ("K", "FLOW@air_flow"))),
+        ("INTERIOR LIGHTS", (("K", "CONSOLE@lights_console"), ("K", "DISPLAY@lights_displays"), ("K", "WARN@lights_warning"), ("K", "KEYS@lights_keys"))),
+        ("ANTI-ICE / DATA", (("T", "PROBES@probe_heat", 1), ("T", "ENGINES@anti_ice_engine", 0), ("G", "ZEROIZE@zeroize"), ("B", "LOAD@data_load"))),
     ),
     "f35a": (
-        ("LIGHTS", (("K", "PANEL@lights_panel"), ("K", "FLOOD"))),
-        ("AIR", (("K", "TEMP"), ("K", "FLOW"))),
-        ("HELMET / DISPLAY", (("K", "PANEL"), ("K", "HELMET"), ("T", "NIGHT", -1))),
-        ("ANTI-ICE / DATA", (("T", "ENGINE", 0), ("G", "ZEROIZE"), ("B", "LOAD"))),
+        ("LIGHTS", (("K", "PANEL@lights_panel"), ("K", "FLOOD@lights_flood"))),
+        ("AIR", (("K", "TEMP@air_temperature"), ("K", "FLOW@air_flow"))),
+        ("HELMET / DISPLAY", (("K", "PANEL@lights_displays"), ("K", "HELMET@helmet_camera_brightness"), ("T", "NIGHT@helmet_camera", -1))),
+        ("ANTI-ICE / DATA", (("T", "ENGINE@anti_ice_engine", 0), ("G", "ZEROIZE@zeroize"), ("B", "LOAD@data_load"))),
     ),
 }
 
@@ -294,7 +298,7 @@ RIGHT_CONSOLE = {
 NOTES = {
     "f22a": {
         "battery": "Place estimated, like every switch of this jet without a note.",
-        "generator": "Stands for both generators; R GEN beside it has no function.",
+        "generator": "Stands for both generators; R GEN beside it has no function yet.",
         "starter": "In the real jet the start is automatic once the throttle is at idle. Switch estimated.",
         "starter_2": "See `starter`.",
         "fuel_cutoff": tw.LATCHES,
@@ -303,7 +307,7 @@ NOTES = {
         "weapon_mode": "In the real jet a switch on the stick or throttle. Place estimated.",
         "flare": "In the real jet a switch on the throttle. Place estimated.",
         "osb_R_1": "`osb_R_*` are round the large middle display, the node `mfd_R`. The keys of the right-hand "
-                   "display, which shows the threats, have no function.",
+                   "display, which shows the threats, have no function yet.",
     },
     "f35a": {
         "battery": "Place estimated, like every switch of this jet without a note.",

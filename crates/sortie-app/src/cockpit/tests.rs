@@ -87,13 +87,13 @@ fn panel() -> Arc<Fittings> {
         button("flare"),
         Control {
             simulated: false,
-            ..toggle("ns_1")
+            ..toggle("fuel_transfer")
         },
         Control {
             simulated: false,
             spring_back: true,
             ..control(
-                "ns_2",
+                "ufc_weather",
                 ControlKind::Toggle,
                 &[("middle", 0.0), ("up", -0.2), ("down", 0.2)],
             )
@@ -185,7 +185,7 @@ fn a_parked_panel_stands_where_a_crew_leaves_it() {
         ("canopy_switch", "open"),
         ("fcs_mode_guard", "closed"),
         ("lights_panel", "max"),
-        ("ns_1", "off"),
+        ("fuel_transfer", "off"),
     ] {
         stands(id, stop);
     }
@@ -335,10 +335,10 @@ fn holding_the_caution_reset_tests_the_lamps() {
 fn nothing_pretends_to_work() {
     let mut seat = Seat::new();
     let was = seat.places;
-    seat.click("ns_1");
+    seat.click("fuel_transfer");
     seat.settle();
-    assert!(seat.places == was && seat.drawn("ns_1") > 0.5);
-    assert_eq!(seat.label("ns_1"), "Not simulated");
+    assert!(seat.places == was && seat.drawn("fuel_transfer") > 0.5);
+    assert_eq!(seat.label("fuel_transfer"), "Not simulated");
     // A server runs the systems of an online jet.
     seat.places.online = true;
     seat.click("battery");
@@ -370,14 +370,14 @@ fn the_screens_test_themselves_when_power_comes() {
 fn a_rocker_springs_back_from_both_sides() {
     let mut seat = Seat::new();
     for (push, side) in [(Push::Next, -1.0), (Push::Back, 1.0)] {
-        seat.push("ns_2", push);
+        seat.push("ufc_weather", push);
         for _ in 0..6 {
             seat.cockpit
                 .step(&seat.places, PanelPower::Full, 1.0 / 60.0);
         }
-        assert!(seat.drawn("ns_2") * side > 0.05, "{push:?}");
+        assert!(seat.drawn("ufc_weather") * side > 0.05, "{push:?}");
         seat.settle();
-        assert_eq!(seat.drawn("ns_2"), 0.0);
+        assert_eq!(seat.drawn("ufc_weather"), 0.0);
     }
 }
 

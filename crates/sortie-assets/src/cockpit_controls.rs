@@ -34,7 +34,8 @@ pub enum ControlKind {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Control {
-    /// Short name, for example `battery`; `ns_<number>` has no function.
+    /// Lasting short name, for example `battery`. The same function has the same
+    /// one in every jet, whatever is printed there.
     pub id: String,
     /// The name printed on or beside it, or a plain description.
     pub label: String,
@@ -263,6 +264,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A control keeps its id when the cockpit changes (D-948).
+    #[test]
+    fn ids_say_what_a_control_does() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        let mut without_function = 0;
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+            let all = CockpitControls::load(&data.join(jet)).expect("cockpit_controls.ron");
+            for c in all.iter() {
+                assert!(!c.id.starts_with("ns_"), "{jet} {} is a number", c.id);
+                let cover = c.kind == ControlKind::Guard;
+                assert_eq!(c.id.ends_with("_guard"), cover, "{jet} {}", c.id);
+                let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+                assert!(c.id.bytes().all(plain), "{jet} {}", c.id);
+                without_function += usize::from(!c.simulated && !cover);
+            }
+        }
+        // Each stage of docs/cockpit-simulation-plan.md brings this down, to 0.
+        assert_eq!(without_function, 657);
     }
 
     fn check_model(all: &CockpitControls, model: &ModelAsset, file: &str) {

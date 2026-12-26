@@ -91,8 +91,8 @@ of the file explains the fields and says where that jet differs from the real on
 
 - `--controls-only` writes just this list, in about 10 seconds, without baking.
 - A switch is named where it is placed: `s.toggle(x, y, "PARK@parking_brake", ...)` prints `PARK` and makes the node
-  `ctl_parking_brake`. Without `@` it becomes the next `ctl_ns_<number>`. Adding one in the middle therefore renumbers
-  those after it.
+  `ctl_parking_brake`. The id says what the switch does, is the same in every jet and never changes; without one the script
+  stops. Ids whose function the game has are in `SIMULATED` in `cockpit_controls.py`.
 - `Sub.toggle`, `guarded`, `knob`, `button`, `rocker`, `lever`, `cutoff` and `lamp_button` in `cockpit_f16c.py` make the
   moving kinds, for all five jets. The stops of the simulated ones are in `STOPS`.
 - The model is exported at the first stop of every control. Shadows are baked with levers and covers held clear of the panel,

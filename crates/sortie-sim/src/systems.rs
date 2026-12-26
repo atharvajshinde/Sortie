@@ -4,6 +4,8 @@
 //! With every switch in its flight position and the engine running, nothing
 //! here changes how the jet flies.
 
+pub mod spec;
+
 use serde::{Deserialize, Serialize};
 use sortie_core::ramp::LandingLight;
 
