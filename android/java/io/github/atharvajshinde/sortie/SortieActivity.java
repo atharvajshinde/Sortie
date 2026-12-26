@@ -70,7 +70,7 @@ public class SortieActivity extends SDLActivity {
         List<String> args = new ArrayList<>(List.of("--fullscreen", "--gl", "es", "--tier", "potato"));
         // For tests: adb shell am start -n ... --es args "--mission 07_pair"
         String more = getIntent().getStringExtra("args");
-        if (more != null) {
+        if (more != null && !more.trim().isEmpty()) {
             args.addAll(List.of(more.trim().split(" +")));
         }
         return args.toArray(new String[0]);

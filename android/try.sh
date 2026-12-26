@@ -10,7 +10,7 @@ mkdir -p shots
 finish() {
     adb logcat -d > shots/logcat.txt
     echo "--- the phone's log"
-    grep -E ' (Sortie|SDL|SDL/APP|AndroidRuntime|DEBUG|libc|linker|ActivityTaskManager) *:' shots/logcat.txt | tail -n 80 | cut -c1-240
+    grep -E ' (Sortie|SDL|SDL/APP|AndroidRuntime|DEBUG|linker) *:' shots/logcat.txt | tail -n 80 | cut -c1-240
     for f in shots/*.png; do
         convert "$f" -resize 960x -quality 60 "${f%.png}.jpg" && echo "PICTURE $f $(base64 -w0 "${f%.png}.jpg")"
     done
