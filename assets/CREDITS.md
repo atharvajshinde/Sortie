@@ -147,7 +147,7 @@ No recording, model or picture was used. All of it is under the project's licenc
 ## Voices on the radio
 
 Computer speech, made with [Piper](https://github.com/OHF-Voice/piper1-gpl) by `scripts/radio_voices.py`. All of it is changed: filtered to sound
-like a radio. No model and no part of Piper is shipped.
+like a radio, or for the jet, blended and set in level. No model and no part of Piper is shipped.
 
 | Asset | Local Path | Attribution | Licence | Source URL |
 |-------|------------|-------------|---------|------------|
