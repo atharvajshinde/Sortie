@@ -457,7 +457,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
     }
 
-    let mut pointer = MenuPointer::default();
+    let mut pointer = touch
+        .as_ref()
+        .map_or_else(MenuPointer::default, |t| MenuPointer::for_touch(t.dpi()));
     let mut scripted_keys = opts.keys.iter().copied();
     // `--drop`: handled as a file dropped on the window would be.
     let mut scripted_drops = opts.drops.iter();
@@ -715,6 +717,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     && let Some(ui) = &mut scene.ui_overlay
                 {
                     ui.touch = t.panel((width, height), &state);
+                }
+                if let Some(page) = scene.ui_overlay.as_mut().and_then(|u| u.page.as_mut()) {
+                    pointer.scroll(renderer.ui_font(), page, (width, height), dt_s as f32);
                 }
                 scene
             }

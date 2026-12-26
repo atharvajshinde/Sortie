@@ -50,6 +50,8 @@ pub struct Overlay {
     vertices: Vec<u8>,
     vertex_count: usize,
     opacity: f32,
+    /// Top and bottom that nothing queued now is drawn beyond.
+    clip: Option<[f32; 2]>,
     logo: Option<Logo>,
     pictures: Pictures,
     /// Pictures of this frame, each with the vertices that lie under it.
@@ -65,6 +67,17 @@ pub enum OverlayError {
     /// The embedded font atlas did not decode.
     #[error(transparent)]
     Font(#[from] crate::font::FontError),
+}
+
+/// The part of a strip from `y[0]` to `y[1]` inside `clip`, with its share of
+/// the picture coordinates `v`; `None` if nothing is left.
+fn clipped(clip: [f32; 2], y: [f32; 2], v: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    let cut = y.map(|e| e.clamp(clip[0], clip[1]));
+    if cut[1] <= cut[0] {
+        return None;
+    }
+    let at = |e: f32| v[0] + (v[1] - v[0]) * (e - y[0]) / (y[1] - y[0]);
+    Some((cut, cut.map(at)))
 }
 
 impl Overlay {
@@ -137,6 +150,7 @@ impl Overlay {
             vertices: Vec::with_capacity(STRIDE * 6 * 2048),
             vertex_count: 0,
             opacity: 1.0,
+            clip: None,
             logo: None,
             pictures: Pictures::new(gl)?,
             placed: Vec::new(),
@@ -158,6 +172,7 @@ impl Overlay {
         self.vertices.clear();
         self.vertex_count = 0;
         self.opacity = 1.0;
+        self.clip = None;
         self.placed.clear();
     }
 
@@ -170,6 +185,16 @@ impl Overlay {
     /// Queues a part of a picture (left, top, right and bottom, as shares of
     /// it), over what is queued already and under what comes later.
     pub fn picture(&mut self, name: &str, rect: Rect, part: [f32; 4]) {
+        let (mut rect, mut part) = (rect, part);
+        if let Some(clip) = self.clip {
+            let Some(([y0, y1], [v0, v1])) =
+                clipped(clip, [rect.y, rect.bottom()], [part[1], part[3]])
+            else {
+                return;
+            };
+            (rect.y, rect.h) = (y0, y1 - y0);
+            (part[1], part[3]) = (v0, v1);
+        }
         let placed = Placed {
             name: name.to_owned(),
             rect,
@@ -183,6 +208,12 @@ impl Overlay {
     /// call or [`Overlay::clear`]. The HUD brightness setting uses it.
     pub fn set_opacity(&mut self, opacity: f32) {
         self.opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    /// Cuts everything queued from now on off above `top` and below `bottom`,
+    /// until the next call or [`Overlay::clear`]. For lists that scroll.
+    pub fn set_clip(&mut self, clip: Option<[f32; 2]>) {
+        self.clip = clip;
     }
 
     /// Queues a solid rectangle.
@@ -417,7 +448,15 @@ impl Overlay {
 
     #[allow(clippy::too_many_arguments)]
     fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, uv: UvRect, color: Rgba8, threshold: f32) {
-        let (x0, y0, x1, y1) = (x, y, x + w, y + h);
+        let (x0, mut y0, x1, mut y1) = (x, y, x + w, y + h);
+        let mut uv = uv;
+        if let Some(clip) = self.clip {
+            let Some((ys, vs)) = clipped(clip, [y0, y1], [uv.v0, uv.v1]) else {
+                return;
+            };
+            [y0, y1] = ys;
+            [uv.v0, uv.v1] = vs;
+        }
         let corners = [
             (x0, y0, uv.u0, uv.v0),
             (x1, y0, uv.u1, uv.v0),
@@ -433,6 +472,8 @@ impl Overlay {
     }
 
     fn vertex(&mut self, x: f32, y: f32, u: f32, v: f32, color: Rgba8, edge: [f32; 3]) {
+        // Rectangles are cut exactly before; small arrows only end here.
+        let y = self.clip.map_or(y, |[top, bottom]| y.clamp(top, bottom));
         for f in [x, y, u, v] {
             self.vertices.extend_from_slice(&f.to_ne_bytes());
         }

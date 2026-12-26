@@ -117,6 +117,9 @@ pub struct UiPage {
     /// `(key, action)` pairs along the bottom.
     pub keys: Vec<(String, String)>,
     pub place: Place,
+    /// Pixels the list is scrolled by, on a touch screen. `None` splits a long
+    /// list into pages instead.
+    pub scroll: Option<f32>,
     /// Darken the scene behind the card.
     pub dim: bool,
 }

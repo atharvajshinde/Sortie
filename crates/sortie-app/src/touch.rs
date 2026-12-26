@@ -116,6 +116,11 @@ impl Touch {
         }
     }
 
+    /// Dots per inch of the screen.
+    pub fn dpi(&self) -> f32 {
+        self.dpi
+    }
+
     /// The fingers fly now.
     pub fn is_active(&self) -> bool {
         self.active

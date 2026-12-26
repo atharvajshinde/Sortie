@@ -37,6 +37,19 @@ enum Drag {
     Jet,
 }
 
+/// A finger on the card, until it is clear what it does.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    hit: Hit,
+    from: (f32, f32),
+    y: f32,
+    /// It moves the list.
+    scrolls: bool,
+}
+
+/// How soon a list let go in motion comes to rest, 1/s.
+const COAST_PER_S: f32 = 3.5;
+
 /// Turn per screen height dragged, radians.
 const DRAG_TURN: f32 = 3.0;
 
@@ -49,9 +62,64 @@ pub struct MenuPointer {
     window: (u32, u32),
     hovered: Option<usize>,
     drag: Option<Drag>,
+    /// Movement of a finger that is no tap any more, pixels; `None` for a mouse.
+    slop: Option<f32>,
+    press: Option<Press>,
+    /// Where the list is, its speed, and what the finger moved it since the
+    /// last frame, pixels.
+    scroll: f32,
+    speed: f32,
+    dragged: f32,
+    focus: usize,
 }
 
 impl MenuPointer {
+    /// For a screen worked with the fingers, with `dpi` pixels to the inch:
+    /// lists scroll, and a row is chosen when the finger leaves it.
+    pub fn for_touch(dpi: f32) -> Self {
+        Self {
+            slop: Some(dpi / 16.0),
+            ..Self::default()
+        }
+    }
+
+    /// Moves the list of `page`, before it is drawn.
+    pub fn scroll(&mut self, font: &FontAtlas, page: &mut UiPage, size: (u32, u32), dt_s: f32) {
+        if self.slop.is_none() {
+            return;
+        }
+        let same =
+            (self.page.as_ref()).is_some_and(|p| p.title == page.title && p.path == page.path);
+        if !same {
+            (self.scroll, self.speed, self.dragged) = (0.0, 0.0, 0.0);
+            self.press = None;
+        }
+        let dt = dt_s.max(1.0e-3);
+        if self.press.is_some_and(|p| p.scrolls) {
+            let now = std::mem::take(&mut self.dragged);
+            self.scroll += now;
+            self.speed += (now / dt - self.speed) * (dt * 20.0).min(1.0);
+        } else {
+            self.scroll += std::mem::take(&mut self.dragged) + self.speed * dt;
+            self.speed *= (-COAST_PER_S * dt).exp();
+        }
+        page.scroll = Some(self.scroll);
+        let l = layout_page(font, size.0, size.1, page);
+        if let Some(w) = l.window
+            && (!same || page.focus != self.focus)
+        {
+            // A pad or keys moved the cursor: keep it in sight.
+            let [top, bottom] = l.focus_span;
+            self.scroll = self.scroll.min(top).max(bottom - w.h);
+        }
+        self.focus = page.focus;
+        let held = self.scroll.clamp(0.0, l.scroll[0]);
+        if held != self.scroll {
+            (self.scroll, self.speed) = (held, 0.0);
+        }
+        page.scroll = Some(self.scroll);
+    }
+
     /// Records the page shown this frame and the window and drawable sizes
     /// (they differ on high-DPI displays).
     pub fn set_frame(&mut self, page: Option<&UiPage>, drawable: (u32, u32), window: (u32, u32)) {
@@ -61,6 +129,7 @@ impl MenuPointer {
                 _ => false,
             };
             if !same {
+                self.press = None;
                 self.drag = None;
                 self.hovered = None;
             }
@@ -81,6 +150,15 @@ impl MenuPointer {
                 mouse_x,
                 mouse_y,
                 ..
+            } if *y != 0 && self.slop.is_some() && self.hit(font, *mouse_x, *mouse_y).is_some() => {
+                self.dragged -= *y as f32 * self.drawable.1 as f32 * 0.08;
+                None
+            }
+            Event::MouseWheel {
+                y,
+                mouse_x,
+                mouse_y,
+                ..
             } if *y != 0 => Some(match self.hit(font, *mouse_x, *mouse_y) {
                 None => MenuInput::Zoom(1.1f32.powi(*y)),
                 Some(_) if *y > 0 => MenuInput::Key(Keycode::Up),
@@ -89,6 +167,28 @@ impl MenuPointer {
             Event::MouseMotion {
                 x, y, xrel, yrel, ..
             } => self.moved(font, (*x, *y), (*xrel, *yrel)),
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } if self.slop.is_some() => {
+                self.speed = 0.0;
+                self.press = None;
+                self.drag = None;
+                match (self.hit(font, *x, *y), self.to_drawable(*x, *y)) {
+                    (Some(hit), Some(at)) => {
+                        self.press = Some(Press {
+                            hit,
+                            from: at,
+                            y: at.1,
+                            scrolls: false,
+                        });
+                    }
+                    _ => self.drag = Some(Drag::Jet),
+                }
+                None
+            }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
                 x,
@@ -113,7 +213,14 @@ impl MenuPointer {
                 ..
             } => {
                 self.drag = None;
-                None
+                let tapped = self.press.take().filter(|p| !p.scrolls)?;
+                match tapped.hit {
+                    Hit::Item(i) => Some(MenuInput::Activate(i)),
+                    Hit::Track(i, f) => Some(MenuInput::Slide(i, f)),
+                    Hit::Back => Some(MenuInput::Key(Keycode::Escape)),
+                    Hit::Pager(first) => Some(MenuInput::Focus(first)),
+                    Hit::Card => None,
+                }
             }
             _ => None,
         }
@@ -146,6 +253,30 @@ impl MenuPointer {
         (x, y): (i32, i32),
         (dx, dy): (i32, i32),
     ) -> Option<MenuInput> {
+        let at = self.to_drawable(x, y);
+        if let (Some(slop), Some(at)) = (self.slop, at)
+            && let Some(p) = &mut self.press
+        {
+            let far = (at.0 - p.from.0, at.1 - p.from.1);
+            if !p.scrolls && far.0.hypot(far.1) > slop {
+                if let Hit::Track(i, _) = p.hit
+                    && far.0.abs() > far.1.abs()
+                {
+                    self.drag = Some(Drag::Slider(i));
+                    self.press = None;
+                } else {
+                    p.scrolls = true;
+                    p.y = at.1;
+                }
+            }
+        }
+        if let (Some(p), Some(at)) = (&mut self.press, at) {
+            if p.scrolls {
+                self.dragged += p.y - at.1;
+                p.y = at.1;
+            }
+            return None;
+        }
         match self.drag {
             Some(Drag::Slider(i)) => {
                 let page = self.page.as_ref()?;
@@ -158,6 +289,7 @@ impl MenuPointer {
                 let per_px = DRAG_TURN / self.window.1.max(1) as f32;
                 Some(MenuInput::Turn(dx as f32 * per_px, dy as f32 * per_px))
             }
+            None if self.slop.is_some() => None,
             None => {
                 let item = match self.hit(font, x, y) {
                     Some(Hit::Item(i) | Hit::Track(i, _)) => Some(i),
@@ -268,6 +400,85 @@ mod tests {
             p.handle(&font, &click),
             Some(MenuInput::Key(Keycode::Escape))
         );
+    }
+
+    fn long() -> UiPage {
+        let mut p = page();
+        p.items
+            .extend((0..40).map(|i| UiItem::link(format!("Song {i}"))));
+        p
+    }
+
+    fn up() -> Event {
+        Event::MouseButtonUp {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x: 0,
+            y: 0,
+        }
+    }
+
+    #[test]
+    fn a_finger_scrolls_the_list_and_a_tap_chooses() {
+        let font = FontAtlas::load().expect("font");
+        let mut p = MenuPointer::for_touch(160.0);
+        let size = (1280, 720);
+        let draw = |p: &mut MenuPointer| {
+            let mut page = long();
+            p.scroll(&font, &mut page, size, 0.016);
+            p.set_frame(Some(&page), size, size);
+            page
+        };
+        let shown = draw(&mut p);
+        let r = layout_page(&font, 1280, 720, &shown).rows[6];
+        let (x, y) = (r.1.x + 10.0, r.1.y + r.1.h / 2.0);
+        // Touching a row does nothing until the finger leaves it.
+        assert_eq!(p.handle(&font, &down(x, y)), None);
+        assert_eq!(p.handle(&font, &moved(x as i32, y as i32 - 3, 0)), None);
+        assert_eq!(p.handle(&font, &up()), Some(MenuInput::Activate(r.0)));
+        // A drag moves the list as far as the finger and chooses nothing.
+        p.handle(&font, &down(x, y));
+        for k in 1..=12 {
+            p.handle(&font, &moved(x as i32, y as i32 - 10 * k, 0));
+            draw(&mut p);
+        }
+        assert!((100.0..=120.0).contains(&p.scroll), "{}", p.scroll);
+        assert_eq!(p.handle(&font, &up()), None);
+        // It coasts, and comes to rest.
+        let let_go = p.scroll;
+        for _ in 0..300 {
+            draw(&mut p);
+        }
+        assert!(p.scroll > let_go + 50.0);
+        let rest = p.scroll;
+        draw(&mut p);
+        assert!((p.scroll - rest).abs() < 0.1);
+        // It ends at the last item.
+        p.speed = 1.0e6;
+        let end = layout_page(&font, 1280, 720, &draw(&mut p));
+        assert_eq!(p.scroll, end.scroll[0]);
+        assert_eq!(end.rows.last().map(|r| r.0), Some(long().items.len() - 1));
+    }
+
+    #[test]
+    fn a_slider_still_slides_under_a_finger() {
+        let font = FontAtlas::load().expect("font");
+        let mut p = MenuPointer::for_touch(160.0);
+        p.set_frame(Some(&page()), (1280, 720), (1280, 720));
+        let layout = layout_page(&font, 1280, 720, &page());
+        let r = layout.rows[1].1;
+        let y = r.y + r.h / 2.0;
+        let x = (r.x as i32..r.right() as i32)
+            .find(|x| matches!(layout.hit(&page(), *x as f32, y), Some(Hit::Track(1, _))))
+            .expect("track");
+        assert_eq!(p.handle(&font, &down(x as f32 + 5.0, y)), None);
+        assert!(matches!(
+            p.handle(&font, &moved(x + 60, y as i32, 60)),
+            Some(MenuInput::Slide(1, f)) if f > 0.0
+        ));
     }
 
     #[test]

@@ -399,6 +399,12 @@ pub struct PageLayout {
     /// Help text for the focused item.
     pub help: Rect,
     pub keys: Rect,
+    /// The part of the card that a scrolled list shows through.
+    pub window: Option<Rect>,
+    /// How far the list can scroll and how far it is, pixels.
+    pub scroll: [f32; 2],
+    /// Top and bottom of the item with the cursor, from the top of the list.
+    pub focus_span: [f32; 2],
     tracks: Vec<(usize, Rect)>,
     /// How far beside a track still counts as its end.
     reach: f32,
@@ -417,6 +423,9 @@ impl PageLayout {
             && r.contains(x, y)
         {
             return Some(Hit::Pager(self.next_first));
+        }
+        if self.window.is_some_and(|w| !w.contains(x, y)) {
+            return Some(Hit::Card);
         }
         for (i, r) in &self.tracks {
             // Half a knob either side, so both ends are easy to reach.
@@ -557,7 +566,12 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
     };
 
     let space = card_h - fixed;
-    let runs = if total <= space + 0.01 {
+    let overflow = (total - space).max(0.0);
+    let scroll = page
+        .scroll
+        .filter(|_| overflow > 0.01)
+        .map(|s| s.clamp(0.0, overflow).round());
+    let runs = if total <= space + 0.01 || scroll.is_some() {
         vec![(0, page.items.len())]
     } else {
         paginate(&page.items, &heights, space - pager_h)
@@ -567,11 +581,16 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
         .position(|&(a, b)| (a..b).contains(&page.focus))
         .unwrap_or(0);
     let (start, end) = runs[current];
-    let mut y = card.y + header_h;
+    let window = scroll.map(|_| Rect::new(card.x, card.y + header_h, card.w, space));
+    let mut y = card.y + header_h - scroll.unwrap_or(0.0);
     let mut rows = Vec::with_capacity(end - start);
     let mut tracks = Vec::new();
     for (i, &height) in heights.iter().enumerate().take(end).skip(start) {
         let r = Rect::new(card.x, y, card.w, height);
+        if window.is_some_and(|w| r.bottom() <= w.y || r.y >= w.bottom()) {
+            y += height;
+            continue;
+        }
         match page.items[i] {
             UiItem::Slider { .. } => tracks.push((i, track_rect(&m, r))),
             UiItem::Compare { .. } => tracks.push((i, picture_rect(&m, r))),
@@ -580,6 +599,8 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
         rows.push((i, r));
         y += height;
     }
+    let above: f32 = heights.iter().take(page.focus).sum();
+    let focused = heights.get(page.focus).copied().unwrap_or(0.0);
     let keys = Rect::new(card.x + pad, card.bottom() - keys_h, inner_w, keys_h);
     let help = Rect::new(card.x + pad, keys.y - help_h, inner_w, help_h);
     PageLayout {
@@ -597,6 +618,9 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
         next_first: runs[(current + 1) % runs.len()].0,
         help,
         keys,
+        window,
+        scroll: [overflow, scroll.unwrap_or(0.0)],
+        focus_span: [above, above + focused],
         tracks,
         reach: m.row * 0.5,
     }
@@ -699,13 +723,31 @@ pub fn draw_page(p: &mut Painter<'_>, width: u32, height: u32, page: &UiPage) {
         );
         p.label_right(r, Face::Ui, m.small, t.dim, &page.tag);
     }
-    let first_y = l.rows.first().map_or(l.title.bottom() + 2.5 * u, |r| r.1.y);
+    let first_y = match (l.window, l.rows.first()) {
+        (Some(w), _) => w.y,
+        (None, Some(r)) => r.1.y,
+        (None, None) => l.title.bottom() + 2.5 * u,
+    };
     p.ink_rule(l.card.x, first_y - m.line, l.card.w);
 
     let any_selectable = page.items.iter().any(UiItem::selectable);
+    p.overlay.set_clip(l.window.map(|w| [w.y, w.bottom()]));
     for (i, r) in &l.rows {
         let focused = any_selectable && *i == page.focus;
         draw_item(p, *r, &page.items[*i], focused);
+    }
+    p.overlay.set_clip(None);
+    if let Some(w) = l.window {
+        // How much of the list is in sight, and which part.
+        let [most, at] = l.scroll;
+        let bar = (w.h * w.h / (w.h + most)).max(6.0 * u).round();
+        let y = w.y + (w.h - bar) * at / most.max(1.0);
+        let wide = (0.9 * u).round();
+        let x = w.right() - wide - 0.7 * u;
+        p.overlay.rect(x.round(), y.round(), wide, bar, t.dim);
+        if page.help.is_empty() {
+            p.ink_rule(w.x, w.bottom(), w.w);
+        }
     }
 
     if let Some((r, current, count)) = l.pager {
@@ -1437,6 +1479,34 @@ mod tests {
         assert_eq!(UiMetrics::new(1280, 720).body, 15.0);
         assert_eq!(UiMetrics::new(1280, 800).body, 15.0);
         assert_eq!(UiMetrics::new(3840, 2160).body, 45.0);
+    }
+
+    #[test]
+    fn a_scrolled_list_reaches_every_item_and_stays_in_its_window() {
+        let f = font();
+        let mut p = page(Place::Left, 30, 0);
+        let mut seen = std::collections::BTreeSet::new();
+        for at in (0..2000).step_by(40) {
+            p.scroll = Some(at as f32);
+            let l = layout_page(&f, 1280, 720, &p);
+            let w = l.window.expect("too long to fit");
+            assert!(l.pager.is_none() && l.card.encloses(&w));
+            assert_eq!(l.scroll[1], (at as f32).min(l.scroll[0]).round());
+            for (i, r) in &l.rows {
+                if w.encloses(r) {
+                    seen.insert(*i);
+                    let hit = l.hit(&p, r.x + 9.0, r.y + r.h * 0.5);
+                    assert_eq!(hit, Some(Hit::Item(*i)));
+                }
+            }
+            // A row under the help cannot be hit through it.
+            assert_eq!(l.hit(&p, w.x + 9.0, w.bottom() + 1.0), Some(Hit::Card));
+        }
+        assert_eq!(seen.len(), 30);
+        // A short list has nothing to scroll.
+        let mut short = page(Place::Left, 3, 0);
+        short.scroll = Some(500.0);
+        assert!(layout_page(&f, 1280, 720, &short).window.is_none());
     }
 
     #[test]

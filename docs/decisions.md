@@ -2002,3 +2002,5 @@ The whole of it is in `docs/radar-plan.md`.
   when it is used, and the next touch takes back. `--touch 420` shows all this on a PC, for a screen of 420 dots per inch.
 - **D-946: On a touch screen, menus and HUD go by the inch,** not by the number of pixels, as far as a page still fits. Texts that name keys are reworded
   from one table; a test fails when a mission names a key that is not in it.
+- **D-947: On a touch screen a long menu list scrolls** under the finger and coasts after a flick, instead of being split into pages. A row is chosen
+  when the finger leaves it without having moved, never when it lands. The overlay cuts the rows off at the edges of the list.

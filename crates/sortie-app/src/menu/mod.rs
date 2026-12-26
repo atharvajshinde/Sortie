@@ -606,6 +606,7 @@ impl Menu {
         };
         let keys = self.keys(&page.rows, focus, level.page);
         Some(UiPage {
+            scroll: None,
             path,
             title: page.title,
             tag: page.tag,
