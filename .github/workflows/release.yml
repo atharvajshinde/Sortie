@@ -1,5 +1,6 @@
 # Builds the release files for Linux, on both processor types, and Windows, and
-# starts them on clean systems. A tag such as v0.1.0 also puts them in a draft release.
+# starts them on clean systems. A tag such as v0.1.0 also puts them in a draft release,
+# or in the release that made the tag. Publish that one as a pre-release until its files are there.
 name: Release
 
 on:
@@ -224,7 +225,7 @@ jobs:
           path: shots/*.png
 
   draft:
-    name: Draft release
+    name: Fill the release
     if: github.ref_type == 'tag'
     needs: [build, windows, start, bundles]
     runs-on: ubuntu-24.04
@@ -236,10 +237,14 @@ jobs:
           pattern: sortie-*
           path: dist
           merge-multiple: true
-      - name: Create it
+      - name: Add the files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum -- * > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --draft --title "Sortie $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --draft --title "Sortie $GITHUB_REF_NAME" --generate-notes
+          fi
