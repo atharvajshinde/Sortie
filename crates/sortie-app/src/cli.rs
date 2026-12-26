@@ -21,6 +21,8 @@ pub struct Options {
     pub gl: GlRequest,
     pub width: u32,
     pub height: u32,
+    /// Controls for the fingers, on a screen with this many dots per inch.
+    pub touch: Option<f32>,
     pub fullscreen: bool,
     pub vsync: bool,
     /// Exit after this many frames.
@@ -125,6 +127,7 @@ impl Default for Options {
             gl: GlRequest::Auto,
             width: 1280,
             height: 720,
+            touch: None,
             fullscreen: false,
             vsync: true,
             frames: None,
@@ -354,6 +357,12 @@ where
                     "es" => GlRequest::Es,
                     other => return Err(format!("unknown --gl value `{other}`")),
                 }
+            }
+            "--touch" => {
+                let v = value("--touch")?;
+                let dpi = v.parse().ok().filter(|d| (60.0..=1000.0).contains(d));
+                opts.touch =
+                    Some(dpi.ok_or_else(|| format!("--touch expects dots per inch, got `{v}`"))?);
             }
             "--size" => {
                 let v = value("--size")?;

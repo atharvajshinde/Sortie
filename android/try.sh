@@ -40,4 +40,17 @@ start() {
 
 adb install -r "$1"
 start menu "loaded aircraft" 20
-start flight "bombing range at" 30 "--mission 07_pair"
+start flight "bombing range at" 30 "--mission 07_pair --camera chase"
+
+# Fingers: the stick to the right for some seconds, then the row of rarer
+# buttons, then the back key, which opens the pause page.
+size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+h=${size%x*} w=${size#*x}
+adb shell input swipe $((w / 6)) $((h * 3 / 4)) $((w / 4)) $((h * 3 / 4)) 6000 &
+sleep 4
+adb exec-out screencap -p > shots/stick.png
+wait $!
+adb shell input keyevent BACK
+sleep 6
+adb exec-out screencap -p > shots/pause.png
+adb shell pidof "$app" > /dev/null

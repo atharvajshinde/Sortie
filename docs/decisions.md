@@ -1986,3 +1986,18 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-940: A bush that is still wholly in the ground is left out in its vertex shader,** before its shadow is looked up.
 - **D-941: The game can be played without its song** (changes D-305). The page that asks for it has "Play without the song", which is remembered. The
   airshow still opens the game once the song is there. New players stopped at that page, and a phone has no window to drop a file on.
+
+## Android (trial, 2026-12-26)
+
+- **D-942: The game is a library** (`sortie-app/src/lib.rs`) that the program and the Android app both start. `sortie-android` holds only `SDL_main`, which
+  SDL calls by its name, and is the second place besides `sortie-gl` where unsafe code is allowed.
+- **D-943: The app is built without Gradle** by `android/build.sh`, and `.github/workflows/android.yml` starts it on an emulated phone. SDL's Java files
+  come from the `sdl2-sys` crate, so they always fit the library. The app needs Android 8 and OpenGL ES 3.0, and always runs on Low: only
+  the files of Low are in it. They are unpacked once after installing.
+- **D-944: `android/test.keystore` is public on purpose.** It lets one test build replace another. A release needs a key of its own, kept out of the
+  repository.
+- **D-945: Fingers fly with a stick that starts where the left thumb lands,** a throttle at the right edge and buttons beside it (`touch.rs`). Dragging
+  elsewhere looks round, a tap works a switch of the cockpit. They change the frame of actions, not the bindings. A gamepad takes over
+  when it is used, and the next touch takes back. `--touch 420` shows all this on a PC, for a screen of 420 dots per inch.
+- **D-946: On a touch screen, menus and HUD go by the inch,** not by the number of pixels, as far as a page still fits. Texts that name keys are reworded
+  from one table; a test fails when a mission names a key that is not in it.

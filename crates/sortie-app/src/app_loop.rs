@@ -30,6 +30,7 @@ use crate::opening_card::{self, Ending, OpeningCard};
 use crate::pacer::Pacer;
 use crate::session::FlightSession;
 use crate::settings::{MotionBlur, Settings};
+use crate::touch::{FINGER_MOUSE, Touch};
 
 /// A renderer check without the game around it.
 struct TestRun {
@@ -124,6 +125,69 @@ fn start_camera(opts: &Options) -> FreeCamera {
 }
 
 /// Hands the free pointer to the switches of the cockpit.
+/// Dots per inch of a screen that is worked with the fingers.
+fn touch_dpi(opts: &Options, video: &sdl2::VideoSubsystem, window: &GlWindow) -> Option<f32> {
+    if !cfg!(target_os = "android") {
+        return opts.touch;
+    }
+    let screen = window.window().display_index().unwrap_or(0);
+    let known = video.display_dpi(screen).ok().map(|d| d.0);
+    let known = known.filter(|d| (100.0..=900.0).contains(d));
+    Some(opts.touch.or(known).unwrap_or(320.0))
+}
+
+/// The back key of a phone is Escape.
+fn from_phone(event: Event) -> Event {
+    match event {
+        Event::KeyDown {
+            timestamp,
+            window_id,
+            keycode: Some(Keycode::AcBack),
+            keymod,
+            repeat,
+            ..
+        } => Event::KeyDown {
+            timestamp,
+            window_id,
+            keycode: Some(Keycode::Escape),
+            scancode: Some(Scancode::Escape),
+            keymod,
+            repeat,
+        },
+        other => other,
+    }
+}
+
+/// SDL made this mouse event up from a finger.
+fn is_finger_mouse(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::MouseMotion {
+            which: FINGER_MOUSE,
+            ..
+        } | Event::MouseButtonDown {
+            which: FINGER_MOUSE,
+            ..
+        } | Event::MouseButtonUp {
+            which: FINGER_MOUSE,
+            ..
+        }
+    )
+}
+
+/// The player leaves the flight: another app comes up, or the back key.
+fn leaves(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::AppWillEnterBackground { .. }
+            | Event::KeyDown {
+                keycode: Some(Keycode::Escape),
+                repeat: false,
+                ..
+            }
+    )
+}
+
 fn work_panel(flight: &mut FlightSession, event: &Event, window: (u32, u32)) {
     let share = |x: i32, y: i32| {
         [
@@ -223,6 +287,10 @@ const FIXED_STEP_S: f64 = 1.0 / 60.0;
 
 /// Runs the application until exit or `--frames` limit.
 pub fn run(opts: &Options) -> Result<(), AppError> {
+    if cfg!(target_os = "android") {
+        // The back key comes to the game instead of closing it.
+        sdl2::hint::set("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+    }
     let sdl = sdl2::init().map_err(AppError::Sdl)?;
     let video = sdl.video().map_err(AppError::Sdl)?;
     let mut input_hub = SdlInputHub::new(&sdl);
@@ -269,6 +337,11 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             hidden: false,
         },
     )?;
+    let mut touch = touch_dpi(opts, &video, &window).map(|dpi| {
+        sortie_render::ui::set_touch_screen(dpi);
+        tracing::info!("touch screen with {dpi:.0} dots per inch");
+        Touch::new(dpi)
+    });
     let caps = window.gl().caps();
     let tier = opts
         .tier
@@ -387,6 +460,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     let mut frame: u64 = 0;
     let mut previous_start: Option<Instant> = None;
     let run_started = Instant::now();
+    let mut keyboard_out = false;
     'main: loop {
         let waited = pacer.wait(fps_limit(&applied));
         let start = Instant::now();
@@ -416,8 +490,25 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             window_id: 0,
             filename: file.to_string_lossy().into_owned(),
         });
+        if touch.is_some() && typing != keyboard_out {
+            // The phone's own keyboard comes up for the line being written.
+            keyboard_out = typing;
+            if typing {
+                video.text_input().start();
+            } else {
+                video.text_input().stop();
+            }
+        }
         for event in event_pump.poll_iter().chain(dropped) {
-            input_hub.handle_event(&event);
+            let event = if touch.is_some() {
+                from_phone(event)
+            } else {
+                event
+            };
+            let made_up = touch.is_some() && is_finger_mouse(&event);
+            if !made_up {
+                input_hub.handle_event(&event);
+            }
             let skips = match &event {
                 Event::KeyDown {
                     keycode, repeat, ..
@@ -432,6 +523,15 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 && g.skip_show()
             {
                 continue;
+            }
+            if let Some(t) = touch.as_mut().filter(|_| !menu_open) {
+                t.handle(&event);
+                if leaves(&event) {
+                    t.ask_pause();
+                }
+                if made_up {
+                    continue;
+                }
             }
             if let Mode::Game(g) = &mut mode
                 && let Some(flight) = g.panel()
@@ -495,6 +595,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
             }
         }
         let mut snap = input_hub.poll_snapshot(&event_pump);
+        if touch.is_some() {
+            // SDL counts a finger as the left button too.
+            snap.mouse_buttons.clear();
+        }
         if let Some(key) = scripted_keys.next().flatten() {
             if menu_open {
                 inputs.push(MenuInput::Key(key));
@@ -529,8 +633,24 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     snap.give_up_pointer(flight.cockpit.is_hovered());
                 }
                 let devices = input_hub.connected_device_names();
-                let actions =
+                let mut actions =
                     (!g.menu.is_open()).then(|| mapper.evaluate(&snap, dt_s, g.throttle()));
+                if let Some(t) = &mut touch {
+                    g.touched = t.is_active();
+                    match (&mut actions, g.touch_state()) {
+                        (Some(actions), Some(state)) => t.apply(actions, &state),
+                        _ => t.release(),
+                    }
+                    if let Some((at, push)) = t.take_tap()
+                        && let Some(flight) = g.panel()
+                    {
+                        flight.move_pointer(at);
+                        if push {
+                            flight.push_control(Push::Next);
+                            flight.cockpit.let_go();
+                        }
+                    }
+                }
                 let mut io = Io {
                     config: &mut mapper.config,
                     music: &mut music,
@@ -584,7 +704,14 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     snap: &snap,
                     devices: &devices,
                 };
-                g.frame(&mut io, width, height, dt_s, fps.shown)
+                let mut scene = g.frame(&mut io, width, height, dt_s, fps.shown);
+                if let Some(t) = &mut touch
+                    && let Some(state) = g.touch_state()
+                    && let Some(ui) = &mut scene.ui_overlay
+                {
+                    ui.touch = t.panel((width, height), &state);
+                }
+                scene
             }
         };
         if let Some(t) = opts.time_s {
@@ -597,7 +724,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
 
         let hold_pointer = match &mut mode {
-            Mode::Game(g) => g.holds_pointer(),
+            Mode::Game(g) => touch.is_none() && g.holds_pointer(),
             Mode::Test(_) => false,
         };
         if sdl.mouse().relative_mouse_mode() != hold_pointer {

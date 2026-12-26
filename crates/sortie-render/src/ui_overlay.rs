@@ -3,6 +3,7 @@
 //! [`Overlay`] batch.
 
 use crate::overlay::Overlay;
+use crate::ui::Rect;
 
 /// One line of a menu page.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +177,27 @@ pub struct Letterbox {
     pub hint: Option<String>,
 }
 
+/// Controls for the fingers, in pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TouchPanel {
+    /// Pixels per dp, 160 of which make an inch.
+    pub dp: f32,
+    /// Middle of the stick, and where it is pushed: right and down, up to 1.
+    pub stick: Option<([f32; 2], [f32; 2])>,
+    pub stick_radius: f32,
+    /// The throttle's slot, and how far it is open, 0 to 1.
+    pub throttle: Option<(Rect, f32)>,
+    pub buttons: Vec<TouchButton>,
+}
+
+/// One button for a finger.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TouchButton {
+    pub rect: Rect,
+    pub label: String,
+    pub held: bool,
+}
+
 /// Everything drawn over the scene for one frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiOverlay {
@@ -192,6 +214,8 @@ pub struct UiOverlay {
     /// Frame rate, when the player asked to see it.
     pub fps: Option<u32>,
     pub letterbox: Option<Letterbox>,
+    /// Controls on a touch screen.
+    pub touch: Option<TouchPanel>,
 }
 
 /// Queues `ui` into the shared overlay batch. The top right corner is taken
@@ -203,6 +227,9 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, corner_end: f32, ui:
     }
     if let Some(sheet) = &ui.sheet {
         crate::ui::draw_sheet(&mut p, width, height, sheet);
+    }
+    if let Some(touch) = &ui.touch {
+        crate::ui::draw_touch(&mut p, touch);
     }
     for tag in &ui.controls {
         crate::ui::draw_control(&mut p, width, height, tag);

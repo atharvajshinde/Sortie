@@ -52,6 +52,7 @@ mod steering;
 mod store;
 mod tap_hold;
 mod thunder;
+mod touch;
 mod tremor;
 mod updater;
 mod wardrobe;

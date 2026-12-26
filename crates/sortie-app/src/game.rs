@@ -16,6 +16,7 @@ use sortie_core::sky_state::{DEFAULT_SKY, SkyState, Weather};
 use sortie_input::{ActionFrame, ButtonAction, InputConfig, InputSnapshot};
 use sortie_net::fleet::{Fleet, ONLINE_JETS};
 use sortie_render::clouds::CloudWeather;
+use sortie_render::hud::HudMode;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
@@ -53,6 +54,8 @@ use crate::session::{CrashDemo, DueTask, EngineDemo, FlightSession, page_opacity
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
 use crate::start_place::StartPlace;
+use crate::steering::MouseSteering;
+use crate::touch::{self, TouchState};
 use crate::updater::Updater;
 use crate::wardrobe::{Dress, Squad, Wardrobe};
 
@@ -217,6 +220,8 @@ pub struct Game {
     aside: Option<Aside>,
     pending: Option<Pending>,
     airshow: Option<Airshow>,
+    /// The fingers fly: texts name buttons to touch, and the mouse is free.
+    pub touched: bool,
     /// The jet that the mission in progress brings, instead of the chosen one.
     lent: Option<String>,
     song_cue: SongCue,
@@ -334,6 +339,7 @@ impl Game {
             aside: None,
             pending: None,
             airshow: None,
+            touched: false,
             lent: None,
             song_cue: SongCue::Unset,
             lobby: Lobby::default(),
@@ -974,6 +980,24 @@ impl Game {
             }
             let s = &f.session;
             !open && (s.camera.uses_mouse() || s.steering.uses_mouse())
+        })
+    }
+
+    /// What the controls for the fingers need to know; `None` while no
+    /// flight or film takes them.
+    pub fn touch_state(&self) -> Option<TouchState> {
+        if self.menu.is_open() || self.airshow.is_some() {
+            return None;
+        }
+        let s = &self.flight.as_ref()?.session;
+        Some(TouchState {
+            throttle: self.throttle() as f32,
+            on_ground: s.world.player().state.gear.weight_on_wheels,
+            online: self.flies_online(),
+            film: self.aside.is_some(),
+            armed: s.armed(),
+            bombs: s.hud_mode == HudMode::Bomb,
+            inverted: self.settings.pilot.mouse_steer_inverted,
         })
     }
 
@@ -1705,7 +1729,11 @@ impl Game {
         } else {
             fl.apply_action_frame(actions, terrain);
         }
-        fl.steering.mode = self.settings.pilot.mouse_steering;
+        fl.steering.mode = if self.touched {
+            MouseSteering::Off
+        } else {
+            self.settings.pilot.mouse_steering
+        };
         fl.steering.speed = self.settings.pilot.steer_speed();
         if !online {
             // Online the server says how the air moves.
@@ -2171,7 +2199,10 @@ impl Game {
                 }
                 hud.night_cards = night;
                 hud.show_panel = !quiet;
-                hud.show_hints = self.settings.flight_hints && !quiet;
+                hud.show_hints = self.settings.flight_hints && !quiet && !self.touched;
+                if self.touched {
+                    hud.note = touch::reword_note(hud.note);
+                }
                 if film {
                     // The keys on the hint do other things here.
                     (hud.show_hints, hud.steering) = (false, None);
@@ -2195,7 +2226,7 @@ impl Game {
             if cinema.is_some() || (hush > 0.3 && !menu_open) {
                 // The song and the picture have this moment to themselves.
             } else if (!menu_open || writing) && !(ends && !f.session.ending.is_over()) {
-                let objective = if let Some(b) = eject_card(&f.session, io.config) {
+                let objective = if let Some(b) = eject_card(&f.session, io.config, self.touched) {
                     Some(b)
                 } else if online {
                     let mut b = self.lobby.banner(alive, f.session.world.player().safe);
@@ -2209,7 +2240,10 @@ impl Game {
                     Some(film_card(a, p))
                 } else {
                     ui.controls = f.session.control_tags();
-                    let start = f.session.due_task().map(|d| start_card(&d, io.config));
+                    let start = f
+                        .session
+                        .due_task()
+                        .map(|d| start_card(&d, io.config, self.touched));
                     start.or_else(|| {
                         let update = f.session.mission_update()?;
                         Some(objective_card(update, self.settings.flight_hints))
@@ -2270,10 +2304,17 @@ impl Game {
         } else if let Some((text, _)) = &self.notice {
             ui.toast = Some(text.clone());
         }
+        if let Some(card) = ui.banner.as_mut().filter(|_| self.touched) {
+            touch::reword_card(card);
+        }
         ui.page = self.with_menu(io, |menu, d| {
             let page = if writing { None } else { menu.build(d) };
             page.or_else(|| board.then(|| menu.score_board(d)))
         });
+        if let Some(page) = ui.page.as_mut().filter(|_| self.touched) {
+            // Rows and the way back are touched; keys would only take room.
+            page.keys.clear();
+        }
         scene.ui_overlay = Some(ui);
         scene
     }
@@ -2351,9 +2392,15 @@ fn film_card(a: &Aside, p: &Projector) -> UiBanner {
     }
 }
 
+/// What the player presses for `b`.
+fn key_name(b: ButtonAction, config: &InputConfig, touched: bool) -> Option<String> {
+    let bound = || BindTarget::Button(b).current(config);
+    touched.then(|| touch::name_of(b)).flatten().or_else(bound)
+}
+
 /// The line of the checklist that is due, and how to do it.
-fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
-    let key = |b| BindTarget::Button(b).current(config);
+fn start_card(due: &DueTask, config: &InputConfig, touched: bool) -> UiBanner {
+    let key = |b| key_name(b, config, touched);
     let mut lines = vec![due.hint.clone()];
     if let Some(way) = due.look {
         let look = key(ButtonAction::FreeLook).unwrap_or_default();
@@ -2379,12 +2426,12 @@ fn start_card(due: &DueTask, config: &InputConfig) -> UiBanner {
 }
 
 /// How to get out: while the key is held too shortly, or the jet sinks.
-fn eject_card(s: &FlightSession, config: &InputConfig) -> Option<UiBanner> {
+fn eject_card(s: &FlightSession, config: &InputConfig, touched: bool) -> Option<UiBanner> {
     let holds = s.ending.is_holding() && s.world.player().is_manned();
     if s.projector.is_some() || !(holds || s.is_sinking()) {
         return None;
     }
-    let key = BindTarget::Button(ButtonAction::Eject).current(config);
+    let key = key_name(ButtonAction::Eject, config, touched);
     let key = key.unwrap_or_else(|| "the eject key".to_owned());
     Some(UiBanner {
         header: if holds { "Ejecting" } else { "Sinking" }.to_owned(),

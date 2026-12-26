@@ -10,6 +10,7 @@
 use crate::color::Rgba8;
 use crate::font::Face;
 use crate::overlay::Overlay;
+use crate::ui::{hud_scale, touch_dpi};
 
 /// Active F-16C HUD master/weapon mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -539,7 +540,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let cy = ht * 0.5;
     let px_per_rad = (ht * 0.5) / (h.vertical_fov_rad * 0.5).tan().max(0.1);
     // Continuous scale from 720p, so 1080p and 4K keep the same proportions.
-    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let s = hud_scale(ht, touch_dpi());
     let big = (19.0 * s).round();
     let body = (14.0 * s).round();
     let small = (12.0 * s).round();
@@ -835,7 +836,7 @@ fn draw_launch_zone(
     // the right-aligned altitude readout.
     let full_hud = (bx1 - bx0) > 600.0;
     let dlz_x = if full_hud {
-        let s = ((by1 - by0 + 32.0) / 720.0).clamp(0.75, 4.0);
+        let s = hud_scale(by1 - by0 + 32.0, touch_dpi());
         (cx + 356.0 * s).min(bx1 - 18.0)
     } else {
         (bx1 - 38.0).min(cx + (bx1 - bx0) * 0.21)
@@ -942,10 +943,22 @@ pub(crate) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
     }
 
     if h.mode == HudMode::Nav {
-        return (h.target.is_none() && h.radar_hostiles > 0).then_some(("TAB TO LOCK", HUD_DIM));
+        return (h.target.is_none() && h.radar_hostiles > 0).then_some((
+            if touch_dpi().is_some() {
+                "TARGET TO LOCK"
+            } else {
+                "TAB TO LOCK"
+            },
+            HUD_DIM,
+        ));
     }
     if !h.master_arm {
-        return Some(("SAFE — PRESS N", HUD_AB));
+        let how = if touch_dpi().is_some() {
+            "SAFE — MORE, ARM"
+        } else {
+            "SAFE — PRESS N"
+        };
+        return Some((how, HUD_AB));
     }
     match h.mode {
         HudMode::Nav => None,
@@ -1041,7 +1054,11 @@ fn draw_crash_notice(overlay: &mut Overlay, w: f32, ht: f32, night: bool) {
         ht,
         night,
         "Crashed",
-        "Press R to restart airborne or T for the runway.",
+        if touch_dpi().is_some() {
+            "Menu starts again."
+        } else {
+            "Press R to restart airborne or T for the runway."
+        },
     );
 }
 
@@ -1138,7 +1155,7 @@ pub fn draw_flight_panel(overlay: &mut Overlay, width: u32, height: u32, h: &Hud
     }
     let (w, ht) = (width as f32, height as f32);
     // By width too, to stay clear of the heading tape on narrow screens.
-    let s = (ht / 720.0).min(w / 960.0).clamp(0.75, 4.0);
+    let s = hud_scale(ht, touch_dpi()).min((w / 960.0).max(0.75));
     let (big, body, small) = ((25.0 * s).round(), (16.0 * s).round(), (13.0 * s).round());
     let (pad, col, line) = (9.0 * s, 98.0 * s, 20.0 * s);
     let pw = (3.0 * col + pad).round();
@@ -1497,7 +1514,7 @@ pub fn draw_gaze(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 /// Draws the aim circle and the nose, or the virtual stick, over any view.
 pub fn draw_steering(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let (w, ht) = (width as f32, height as f32);
-    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let s = hud_scale(ht, touch_dpi());
     let line = (1.8 * s).max(1.5);
     // Dark under light, to be seen on snow and at night.
     let ring = |o: &mut Overlay, x: f32, y: f32, r: f32| {
@@ -1602,7 +1619,7 @@ pub fn draw_guide(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) 
         return;
     };
     let (w, ht) = (width as f32, height as f32);
-    let s = (ht / 720.0).clamp(0.75, 4.0);
+    let s = hud_scale(ht, touch_dpi());
     let ([x, y], arrow) = place_guide(&g, w, ht);
     let line = (2.2 * s).max(1.5);
     overlay.set_opacity(h.brightness);

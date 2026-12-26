@@ -9,11 +9,14 @@
 //! mouse hit-testing, so the mouse hits exactly what is on screen.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas};
 use crate::overlay::Overlay;
-use crate::ui_overlay::{ControlTag, Letterbox, Place, Sheet, SheetMark, UiBanner, UiItem, UiPage};
+use crate::ui_overlay::{
+    ControlTag, Letterbox, Place, Sheet, SheetMark, TouchPanel, UiBanner, UiItem, UiPage,
+};
 
 /// Colours of one card style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,12 +147,45 @@ pub struct UiMetrics {
     pub line: f32,
 }
 
+/// Pixels per inch of a screen worked with the fingers, 0 for any other.
+static TOUCH_DPI: AtomicU32 = AtomicU32::new(0);
+
+/// Makes everything drawn over the picture large enough for the fingers and
+/// for a small screen with `dpi` pixels to the inch.
+pub fn set_touch_screen(dpi: f32) {
+    TOUCH_DPI.store(dpi.round() as u32, Ordering::Relaxed);
+}
+
+/// The dots per inch given to [`set_touch_screen`].
+pub(crate) fn touch_dpi() -> Option<f32> {
+    let dpi = TOUCH_DPI.load(Ordering::Relaxed);
+    (dpi > 0).then_some(dpi as f32)
+}
+
+/// Scale of the flight symbology on a screen `height` pixels high.
+pub(crate) fn hud_scale(height: f32, touch_dpi: Option<f32>) -> f32 {
+    let scale = (height / 720.0).clamp(0.75, 4.0);
+    touch_dpi.map_or(scale, |dpi| {
+        scale.max((dpi / 160.0 * 0.75).min(height / 560.0))
+    })
+}
+
 impl UiMetrics {
     /// Metrics for a `width` x `height` viewport.
     pub fn new(width: u32, height: u32) -> Self {
-        let scale = (width as f32 / 1280.0)
-            .min(height as f32 / 720.0)
-            .clamp(0.75, 4.0);
+        Self::sized(width, height, touch_dpi())
+    }
+
+    fn sized(width: u32, height: u32, touch_dpi: Option<f32>) -> Self {
+        let (w, h) = (width as f32, height as f32);
+        let mut scale = (w / 1280.0).min(h / 720.0).clamp(0.75, 4.0);
+        let mut row = 37.0;
+        if let Some(dpi) = touch_dpi {
+            // A phone is small and near: its text goes by the inch, as far as
+            // a page still fits.
+            scale = scale.max((dpi / 160.0 * 0.85).min(h / 470.0).min(w / 840.0));
+            row = 45.0;
+        }
         let px = |v: f32| (v * scale).round();
         Self {
             scale,
@@ -158,7 +194,7 @@ impl UiMetrics {
             small: px(13.0),
             heading: px(17.0),
             title: px(24.0),
-            row: px(37.0),
+            row: px(row),
             fact: px(29.0),
             line: scale.round().max(1.0),
         }
@@ -402,6 +438,12 @@ impl PageLayout {
         Some(((x - r.x) / r.w).clamp(0.0, 1.0))
     }
 }
+
+/// Colours of the controls for the fingers, over any picture.
+const TOUCH_INK: Rgba8 = Rgba8([240, 243, 238, 235]);
+const TOUCH_LINE: Rgba8 = Rgba8([240, 243, 238, 130]);
+const TOUCH_FILL: Rgba8 = Rgba8([240, 243, 238, 60]);
+const TOUCH_GLASS: Rgba8 = Rgba8([8, 14, 18, 105]);
 
 /// Face of read-only values, which are measured before they are drawn.
 const FACT_FACE: Face = Face::Ui;
@@ -1135,6 +1177,48 @@ pub fn draw_control(p: &mut Painter<'_>, width: u32, height: u32, tag: &ControlT
     p.label(row(1.0), Face::Ui, m.small, dim, &tag.state);
 }
 
+/// Draws the controls for the fingers: see-through, so the sky stays in sight.
+pub fn draw_touch(p: &mut Painter<'_>, t: &TouchPanel) {
+    let line = (1.4 * t.dp).max(1.5);
+    let ring = |p: &mut Painter<'_>, [x, y]: [f32; 2], r: f32, color| {
+        p.overlay.circle(x, y, r, line + 1.6 * t.dp, TOUCH_GLASS);
+        p.overlay.circle(x, y, r, line, color);
+    };
+    if let Some((at, [right, down])) = t.stick {
+        let r = t.stick_radius;
+        ring(p, at, r, TOUCH_LINE);
+        let knob = [at[0] + right * r, at[1] + down * r];
+        ring(p, knob, r * 0.36, TOUCH_INK);
+    }
+    if let Some((r, open)) = t.throttle {
+        p.overlay.rect(r.x, r.y, r.w, r.h, TOUCH_GLASS);
+        let full = (r.h * open.clamp(0.0, 1.0)).round();
+        p.overlay
+            .rect(r.x, r.bottom() - full, r.w, full, TOUCH_FILL);
+        p.overlay.rect_outline(r.x, r.y, r.w, r.h, line, TOUCH_LINE);
+        let grip = (3.0 * t.dp).round();
+        let y = (r.bottom() - full - grip * 0.5).clamp(r.y, r.bottom() - grip);
+        p.overlay.rect(r.x, y, r.w, grip, TOUCH_INK);
+    }
+    let size = (12.0 * t.dp).round();
+    for b in &t.buttons {
+        let r = b.rect;
+        let (glass, ink) = if b.held {
+            (TOUCH_INK, p.t.ink)
+        } else {
+            (TOUCH_GLASS, TOUCH_INK)
+        };
+        p.overlay.rect(r.x, r.y, r.w, r.h, glass);
+        p.overlay.rect_outline(r.x, r.y, r.w, r.h, line, TOUCH_LINE);
+        let w = p.overlay.text_width(Face::UiMedium, size, &b.label);
+        // The longest names get smaller letters instead of an ellipsis.
+        let fits = size * ((r.w - 4.0 * t.dp) / w.max(1.0)).min(1.0);
+        let w = w * fits / size;
+        let text = Rect::new((r.x + (r.w - w) * 0.5).round(), r.y, w + 2.0, r.h);
+        p.label(text, Face::UiMedium, fits, ink, &b.label);
+    }
+}
+
 /// Draws cinema bars, and the fade over everything.
 pub fn draw_letterbox(p: &mut Painter<'_>, width: u32, height: u32, l: &Letterbox) {
     let (w, h) = (width as f32, height as f32);
@@ -1165,12 +1249,13 @@ pub fn draw_fps(p: &mut Painter<'_>, width: u32, height: u32, fps: u32) {
     let text = format!("{fps} fps");
     let tw = p.overlay.text_width(Face::Mono, m.small, &text).ceil();
     let h = (m.small * 1.6).round();
-    let r = Rect::new(
-        ((width as f32 - tw) * 0.5 - 2.0 * u).round(),
-        (height as f32 - h - 5.0 * u).round(),
-        tw + 4.0 * u,
-        h,
-    );
+    // On a touch screen the middle holds buttons.
+    let x = if touch_dpi().is_some() {
+        5.0 * u
+    } else {
+        ((width as f32 - tw) * 0.5 - 2.0 * u).round()
+    };
+    let r = Rect::new(x, (height as f32 - h - 5.0 * u).round(), tw + 4.0 * u, h);
     p.card(r);
     let ink = p.t.ink;
     p.label(
@@ -1352,6 +1437,21 @@ mod tests {
         assert_eq!(UiMetrics::new(1280, 720).body, 15.0);
         assert_eq!(UiMetrics::new(1280, 800).body, 15.0);
         assert_eq!(UiMetrics::new(3840, 2160).body, 45.0);
+    }
+
+    #[test]
+    fn touch_screens_get_text_by_the_inch() {
+        // In dp, 160 to the inch: about the size phones use themselves.
+        for (w, h, dpi) in [(2400, 1080, 420.0), (1600, 720, 320.0), (2560, 1600, 320.0)] {
+            let m = UiMetrics::sized(w, h, Some(dpi));
+            let dp = dpi / 160.0;
+            assert!(m.body / dp >= 11.0, "{w}x{h}: {}", m.body / dp);
+            assert!(m.row / dp >= 33.0, "{w}x{h}: {}", m.row / dp);
+            let plain = UiMetrics::sized(w, h, None);
+            assert!(m.scale >= plain.scale);
+        }
+        assert_eq!(hud_scale(1080.0, None), 1.5);
+        assert!(hud_scale(1080.0, Some(420.0)) > 1.8);
     }
 
     #[test]
