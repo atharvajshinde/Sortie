@@ -1351,3 +1351,23 @@ closer; structural likeness, 1 is the same):
 
 On Medium the two are equally close; FSR's gain there is smoother edges. Cost on Potato at 40 %, two runs of 300 frames: 25.9 and 27.5 ms a frame
 before, 27.9 and 28.3 ms with FSR. With the sharpening pass it was about 3.3 ms more than before. **Not measured on a real GPU.**
+
+Later on the same day the old upscaler took 28.5 ms too, so most of that difference is the machine's own.
+
+## Fewer vertices, no stutter from the cockpit (2026-12-26)
+
+Same machine, shader cache off, 07_pair with `--dogfight-demo` at Mach 0.7 and 60 m, 1280x720. Two runs each, FSR 1 in both, before and after
+D-938 to D-940:
+
+| Tier, 3D resolution, frames | Frame before | Frame after | Worst before | Worst after |
+|---|---|---|---|---|
+| Potato, 40 %, 300 | 29.3, 28.3 ms | 27.3, 28.5 ms | 56, 59 ms | 55, 56 ms |
+| Medium, 60 %, 160 | 101.6, 100.5 ms | 90.5, 92.4 ms | 131, 129 ms | 96, 99 ms |
+| High, 60 %, 130 | 137.9, 139.5 ms | 125.1, 127.4 ms | 176, 176 ms | 135, 136 ms |
+
+- With the window at 320x240 and 40 %, where little but vertices is left, plants, buildings and trees fell from 39.5 to 19.0 ms on High and from
+  14.6 to 7.0 ms on Medium.
+- Potato's worst frame was the sun's glare being prepared by the driver when it first came into view. The glare, the G veil, smoke and tracers are now drawn
+  once unseen in the first frames (D-931). After that the worst of 600 frames was 36 ms.
+- Six pictures of all tiers before and after: at most 3 of 921,600 pixels differ by more than 8 of 255.
+- llvmpipe works out vertices on the CPU, so **a real GPU gains less from fewer vertices**. Not measured on one.

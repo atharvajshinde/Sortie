@@ -591,6 +591,34 @@ fn convex_hull(points: &[DVec2]) -> Vec<DVec2> {
     lower
 }
 
+/// Layout of a vertex of [`STRIDE`] bytes.
+const ATTRIBUTES: [VertexAttribute; 4] = [
+    VertexAttribute {
+        location: ATTR_POSITION,
+        components: 3,
+        kind: AttribKind::F32,
+        offset: 0,
+    },
+    VertexAttribute {
+        location: ATTR_NORMAL,
+        components: 4,
+        kind: AttribKind::I8Norm,
+        offset: 12,
+    },
+    VertexAttribute {
+        location: ATTR_COLOR,
+        components: 4,
+        kind: AttribKind::U8Norm,
+        offset: 16,
+    },
+    VertexAttribute {
+        location: ATTR_UV,
+        components: 2,
+        kind: AttribKind::F32,
+        offset: 20,
+    },
+];
+
 /// One vertex buffer with its draw count and batch origin.
 #[derive(Debug)]
 struct Batch {
@@ -603,37 +631,7 @@ struct Batch {
 impl Batch {
     fn new(gl: &Gl) -> Result<Self, GlError> {
         let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
-        let vao = gl.create_vertex_array(
-            &vbo,
-            None,
-            STRIDE,
-            &[
-                VertexAttribute {
-                    location: ATTR_POSITION,
-                    components: 3,
-                    kind: AttribKind::F32,
-                    offset: 0,
-                },
-                VertexAttribute {
-                    location: ATTR_NORMAL,
-                    components: 4,
-                    kind: AttribKind::I8Norm,
-                    offset: 12,
-                },
-                VertexAttribute {
-                    location: ATTR_COLOR,
-                    components: 4,
-                    kind: AttribKind::U8Norm,
-                    offset: 16,
-                },
-                VertexAttribute {
-                    location: ATTR_UV,
-                    components: 2,
-                    kind: AttribKind::F32,
-                    offset: 20,
-                },
-            ],
-        )?;
+        let vao = gl.create_vertex_array(&vbo, None, STRIDE, &ATTRIBUTES)?;
         Ok(Self {
             vbo,
             vao,

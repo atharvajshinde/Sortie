@@ -15,6 +15,7 @@ use sortie_gl::{
 use crate::atmosphere::QualityTier;
 use crate::camera::CameraBasis;
 use crate::color::Rgba8;
+use crate::renderer::NOWHERE;
 use crate::sky::SkyPalette;
 use crate::vapor::{VaporLight, VaporMesh};
 
@@ -206,6 +207,16 @@ impl TurbulentPass {
         })
     }
 
+    /// Draws a triangle outside the picture; see [`NOWHERE`].
+    fn warm_up(&mut self, gl: &Gl) -> Result<(), GlError> {
+        self.program
+            .set_mat4(&self.u_view_proj, &NOWHERE.to_cols_array());
+        self.program.bind();
+        self.vbo.upload(&[0; 3 * VAPOR_STRIDE])?;
+        gl.set_blend(BlendMode::Alpha);
+        gl.draw_triangles(&self.vao, 0, 3)
+    }
+
     /// Draws `mesh`, with depth and culling set by the caller.
     fn draw(
         &mut self,
@@ -272,6 +283,8 @@ pub struct EffectsPass {
     /// Distance ahead, and which particle or, after those, ribbon it is.
     sorted_alpha: Vec<(f32, usize)>,
     turbulent: TurbulentPass,
+    /// Whether the driver has finished the programs; see [`NOWHERE`].
+    warm: bool,
 }
 
 impl EffectsPass {
@@ -291,6 +304,7 @@ impl EffectsPass {
         let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
         let vao = gl.create_vertex_array(&vbo, None, STRIDE, &COMMON_ATTRIBUTES)?;
         Ok(Self {
+            warm: false,
             u_view_proj: program.uniform("u_view_proj"),
             program,
             vbo,
@@ -300,6 +314,23 @@ impl EffectsPass {
             sorted_alpha: Vec::with_capacity(512),
             turbulent: TurbulentPass::new(gl)?,
         })
+    }
+
+    /// Draws a triangle outside the picture with everything a fight will
+    /// need, so that the first shot does not wait for the driver.
+    fn warm_up(&mut self, gl: &Gl) -> Result<(), GlError> {
+        gl.set_depth(DepthMode::TestOnly);
+        gl.set_cull(CullMode::None);
+        self.turbulent.warm_up(gl)?;
+        self.program
+            .set_mat4(&self.u_view_proj, &NOWHERE.to_cols_array());
+        self.program.bind();
+        self.vbo.upload(&[0; 3 * STRIDE])?;
+        for blend in [BlendMode::Alpha, BlendMode::Additive] {
+            gl.set_blend(blend);
+            gl.draw_triangles(&self.vao, 0, 3)?;
+        }
+        Ok(())
     }
 
     /// Batches and renders `effects` using `camera` and `view_proj`. `seen` is
@@ -318,6 +349,10 @@ impl EffectsPass {
         light: &EffectLight<'_>,
     ) -> Result<(), GlError> {
         let seen = light.seen;
+        if !self.warm {
+            self.warm = true;
+            self.warm_up(gl)?;
+        }
         if effects.is_empty() {
             return Ok(());
         }

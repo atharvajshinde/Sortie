@@ -26,8 +26,9 @@ const PROBE_NEAR_M: f32 = 0.08;
 const PROBE_FAR_M: f32 = 2.0;
 /// Frames after which the picture is redrawn for the displays and controls.
 const PROBE_MAX_AGE: u32 = 12;
-/// Frames between redraws while the light moves over the panels.
-const PROBE_MIN_AGE: u32 = 3;
+/// Frames over which a new picture is drawn: the whole cockpit at once made
+/// one frame in twelve, or in three while turning, twice as long (D-938).
+const PROBE_PARTS: u32 = 6;
 
 /// Light the reflected picture was drawn in.
 #[derive(Debug, Clone, Copy)]
@@ -40,44 +41,102 @@ struct ProbeLight {
 /// The cockpit as the canopy reflects it.
 #[derive(Debug)]
 pub(crate) struct CockpitProbe {
-    pub(crate) target: RenderTarget,
+    /// The picture that the canopy shows, and the one being drawn.
+    targets: [RenderTarget; 2],
     drawn: Option<ProbeLight>,
     age: u32,
+    /// Next part of the picture being drawn.
+    part: Option<u32>,
+}
+
+/// What to draw of the picture in a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ProbeWork {
+    /// Begin a new picture.
+    pub(crate) first: bool,
+    /// Then call [`CockpitProbe::show`].
+    pub(crate) last: bool,
+    /// Which part of how many.
+    pub(crate) share: (u32, u32),
 }
 
 impl CockpitProbe {
     pub(crate) fn new(gl: &Gl) -> Result<Self, GlError> {
+        let target = || gl.create_render_target(PROBE_PIXELS[0], PROBE_PIXELS[1]);
         Ok(Self {
-            target: gl.create_render_target(PROBE_PIXELS[0], PROBE_PIXELS[1])?,
+            targets: [target()?, target()?],
             drawn: None,
             age: 0,
+            part: None,
         })
     }
 
-    /// Makes the next [`Self::due`] say yes.
+    /// The picture for the canopy.
+    pub(crate) fn picture(&self) -> &RenderTarget {
+        &self.targets[0]
+    }
+
+    /// Where the next picture is drawn.
+    pub(crate) fn drawing(&self) -> &RenderTarget {
+        &self.targets[1]
+    }
+
+    /// The picture being drawn is finished.
+    pub(crate) fn show(&mut self) {
+        self.targets.swap(0, 1);
+    }
+
+    /// Makes the next [`Self::next`] ask for the whole picture at once.
     pub(crate) fn invalidate(&mut self) {
         self.drawn = None;
     }
 
-    /// Counts a frame and says whether the picture must be drawn again in it.
-    pub(crate) fn due(&mut self, rotation: Quat, sun_dir: Vec3, palette: &SkyPalette) -> bool {
+    /// Counts a frame and says what must be drawn in it.
+    pub(crate) fn next(
+        &mut self,
+        rotation: Quat,
+        sun_dir: Vec3,
+        palette: &SkyPalette,
+    ) -> Option<ProbeWork> {
         let sum = |c: [f32; 3]| c.iter().sum::<f32>();
         let now = ProbeLight {
             sun: rotation.inverse() * sun_dir,
             level: sum(palette.light.sun) + sum(palette.light.sky_ambient),
         };
-        self.age += 1;
-        let due = self.drawn.is_none_or(|was| {
-            let moved = (was.sun - now.sun).length() > 0.02
-                || (now.level - was.level).abs() > 0.03 * was.level;
-            self.age >= PROBE_MAX_AGE || (moved && self.age >= PROBE_MIN_AGE)
-        });
-        if due {
-            self.drawn = Some(now);
-            self.age = 0;
-        }
-        due
+        next_work(&mut self.drawn, &mut self.age, &mut self.part, now)
     }
+}
+
+fn next_work(
+    drawn: &mut Option<ProbeLight>,
+    age: &mut u32,
+    part: &mut Option<u32>,
+    now: ProbeLight,
+) -> Option<ProbeWork> {
+    *age += 1;
+    let Some(was) = *drawn else {
+        (*drawn, *age, *part) = (Some(now), 0, None);
+        return Some(ProbeWork {
+            first: true,
+            last: true,
+            share: (0, 1),
+        });
+    };
+    let k = part.take().or_else(|| {
+        let moved =
+            (was.sun - now.sun).length() > 0.02 || (now.level - was.level).abs() > 0.03 * was.level;
+        (moved || *age >= PROBE_MAX_AGE).then(|| {
+            (*drawn, *age) = (Some(now), 0);
+            0
+        })
+    })?;
+    let last = k + 1 == PROBE_PARTS;
+    *part = (!last).then_some(k + 1);
+    Some(ProbeWork {
+        first: k == 0,
+        last,
+        share: (k, PROBE_PARTS),
+    })
 }
 
 /// View-projection of the reflected picture, for positions relative to the
@@ -206,6 +265,30 @@ fn stamp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_picture_is_spread_over_frames() {
+        let light = |x: f32| ProbeLight {
+            sun: Vec3::new(x, 1.0, 0.0),
+            level: 1.0,
+        };
+        let (mut drawn, mut age, mut part) = (None, 0, None);
+        let mut next = |x: f32| next_work(&mut drawn, &mut age, &mut part, light(x));
+        let whole = next(0.0).expect("nothing drawn yet");
+        assert!(whole.first && whole.last && whole.share == (0, 1));
+        // Still light: a new picture only for the displays, one part a frame.
+        for _ in 1..PROBE_MAX_AGE {
+            assert_eq!(next(0.0), None);
+        }
+        for k in 0..PROBE_PARTS {
+            let w = next(0.0).expect("under way");
+            assert_eq!(w.share, (k, PROBE_PARTS));
+            assert_eq!((w.first, w.last), (k == 0, k + 1 == PROBE_PARTS));
+        }
+        assert_eq!(next(0.0), None);
+        // Moving light: the next picture begins at once.
+        assert!(next(0.5).expect("moved").first);
+    }
 
     #[test]
     fn probe_sees_the_cockpit_the_right_way_round() {

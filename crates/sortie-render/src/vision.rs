@@ -1,5 +1,7 @@
 //! Grey-out, blackout and red-out over the finished picture.
 
+use std::cell::Cell;
+
 use sortie_gl::{
     BlendMode, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, Uniform, VertexArray,
     Viewport,
@@ -17,6 +19,8 @@ pub struct VisionPass {
     u_effect: Uniform,
     u_aspect: Uniform,
     vao: VertexArray,
+    /// Whether the driver has finished the program.
+    warm: Cell<bool>,
 }
 
 impl VisionPass {
@@ -33,16 +37,19 @@ impl VisionPass {
             u_aspect: program.uniform("u_aspect"),
             program,
             vao: gl.create_empty_vertex_array()?,
+            warm: Cell::new(false),
         })
     }
 
-    /// Whether `effect` changes the picture.
-    pub fn shows(effect: f32) -> bool {
-        effect.abs() > LEAST
+    /// Whether to draw `effect`: if it changes the picture, and once unseen,
+    /// so that the first hard turn does not wait for the driver.
+    pub fn due(&self, effect: f32) -> bool {
+        effect.abs() > LEAST || !self.warm.get()
     }
 
     /// Draws the veil for `effect`, `1` blackout to `-1` red-out.
     pub fn draw(&self, gl: &Gl, width: u32, height: u32, effect: f32) -> Result<(), GlError> {
+        self.warm.set(true);
         gl.set_viewport(Viewport::full(width, height))?;
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::Disabled);

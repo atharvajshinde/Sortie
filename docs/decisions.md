@@ -1979,3 +1979,8 @@ The whole of it is in `docs/radar-plan.md`.
   one. Its lowest automatic resolution stays 60 %.
 - **D-937: Real FSR 3 waits for a Vulkan renderer,** because AMD's code runs only on Direct3D 12 and Vulkan. Vulkan would come beside OpenGL, which
   stays for old PCs; the game would choose at launch. Begin with a trial of ground, sky and one jet, and go on only if it is faster on a real PC.
+- **D-938: The reflection of the cockpit in the canopy is drawn over six frames,** a sixth of the triangles in each, into a second picture that is shown
+  when it is finished. It was drawn at once, every 12th frame and every 3rd while turning, and that frame took up to 60 % longer.
+- **D-939: Equal vertices are joined when they are loaded or built** (`weld.rs`). The pilot had three for every triangle, and bushes six for a card of
+  four corners. Shadow maps of the cockpit have shapes of their own with places only, a third of the vertices. No triangle changes.
+- **D-940: A bush that is still wholly in the ground is left out in its vertex shader,** before its shadow is looked up.

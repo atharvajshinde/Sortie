@@ -21,6 +21,15 @@ void main() {
     // scenery/clutter.rs). Each rises out of the ground instead of popping.
     float t = clamp(1.0 - length(v_rel_pos) / u_range_m, 0.0, 1.0);
     float grown = clamp((1.6 * t * t - max(a_normal.w, 0.0)) / 0.08, 0.0, 1.0);
+    if (grown <= 0.0) {
+        // Nothing of it is out of the ground yet.
+        v_sun = 0.0;
+        v_normal = vec3(0.0);
+        v_color = vec4(0.0);
+        v_uv = vec2(0.0);
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
     v_rel_pos.y -= (1.0 - grown) * min(3.0, 0.012 * u_range_m);
     v_sun = sun_reaching(v_rel_pos);
     v_normal = a_normal.xyz;

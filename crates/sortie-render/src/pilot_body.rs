@@ -17,6 +17,7 @@ use sortie_gl::{
 
 use crate::aircraft::upload_model_images;
 use crate::atmosphere::QualityTier;
+use crate::weld::{ShadowShape, weld};
 
 /// Prefixes of the parts and of the joint markers in the model.
 const PART: &str = "pilot_";
@@ -343,6 +344,8 @@ pub(crate) struct PilotBody {
     _vbo: Buffer,
     _ibo: Buffer,
     pub(crate) index_count: usize,
+    /// For the shadow map, which Potato has not.
+    pub(crate) shadow: Option<ShadowShape>,
     pub(crate) images: Vec<Texture2d>,
     pub(crate) material: Option<MaterialData>,
 }
@@ -359,6 +362,7 @@ impl PilotBody {
         };
         let mut material = None;
         let (mut vbytes, mut count) = (Vec::new(), 0_u32);
+        let mut places: Vec<u8> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         for (i, node) in model.nodes.iter().enumerate() {
             let place = model.rest_world_matrix(i);
@@ -370,14 +374,22 @@ impl PilotBody {
                     let n = place.transform_vector3(n).normalize_or_zero();
                     MeshVertex::new(p.to_array(), n.to_array(), v.uv).write_le(&mut vbytes);
                     let (a, b, w) = skeleton.joints(&node.name, p);
-                    for c in [f32::from(a as u8), f32::from(b as u8), w] {
-                        vbytes.extend_from_slice(&c.to_le_bytes());
-                    }
+                    let joints = [f32::from(a as u8), f32::from(b as u8), w];
+                    vbytes.extend(joints.iter().flat_map(|c| c.to_le_bytes()));
+                    let floats = p.to_array().into_iter().chain(joints);
+                    places.extend(floats.flat_map(f32::to_le_bytes));
                 }
                 indices.extend(prim.indices.iter().map(|k| k + count));
                 count += prim.vertices.len() as u32;
             }
         }
+        let shadow = if tier == QualityTier::Potato {
+            None
+        } else {
+            Some(ShadowShape::upload(gl, &places, true, indices.clone())?)
+        };
+        // The model file has three vertices of its own for every triangle.
+        let vbytes = weld(&vbytes, MeshVertex::STRIDE + 12, &mut indices);
         let ibytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
         let mut vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
         vbo.upload(&vbytes)?;
@@ -411,6 +423,7 @@ impl PilotBody {
             _vbo: vbo,
             _ibo: ibo,
             index_count: indices.len(),
+            shadow,
             images: upload_model_images(gl, model, anisotropy)?,
             material: material.and_then(|m| model.materials.get(m).cloned()),
         }))

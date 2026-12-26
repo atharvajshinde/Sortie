@@ -3,6 +3,8 @@
 //!
 //! ESTIMATED: every strength here and in the shaders is set by eye.
 
+use std::cell::Cell;
+
 use glam::{Mat3, Vec2, Vec3};
 use sortie_gl::{
     BlendMode, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, Uniform, VertexArray,
@@ -266,6 +268,8 @@ pub(crate) struct DazzlePass {
     u_sun: Uniform,
     u_glare: Uniform,
     vao: VertexArray,
+    /// Whether the driver has finished the program.
+    warm: Cell<bool>,
 }
 
 impl DazzlePass {
@@ -283,6 +287,7 @@ impl DazzlePass {
             u_glare: program.uniform("u_glare"),
             program,
             vao: gl.create_empty_vertex_array()?,
+            warm: Cell::new(false),
         })
     }
 
@@ -300,9 +305,13 @@ impl DazzlePass {
         let at = v.sun_cam.truncate() / (v.sun_cam.z.max(0.05) * v.tan_half_fov);
         let in_view = 1.0 - smoothstep(1.0, 1.3, at.abs().max_element());
         let glare = v.glare * above_sill * in_view;
-        if glare.max_element() < 0.02 || v.sun_cam.z <= 0.05 {
+        let shows = glare.max_element() >= 0.02 && v.sun_cam.z > 0.05;
+        // Drawn once unseen, so that no frame in flight waits for the driver.
+        if !shows && self.warm.get() {
             return Ok(());
         }
+        self.warm.set(true);
+        let glare = if shows { glare } else { Vec3::ZERO };
         gl.set_viewport(Viewport::full(width, height))?;
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::Disabled);

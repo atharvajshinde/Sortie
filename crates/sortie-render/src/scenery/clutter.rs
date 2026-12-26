@@ -2,7 +2,7 @@
 //! rush past. What grows depends on the land cover and the map.
 //!
 //! The ground around the camera is divided into tiles, each with its own
-//! vertex buffer, built on a worker thread as they come into range. Objects
+//! buffers, built on a worker thread as they come into range. Objects
 //! in a tile are stored in the order they appear with approach, so a distant
 //! tile draws only the first part of its buffer. Bushes and boulders reach
 //! far in large tiles; grass is a second, denser and nearer layer.
@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat4, Vec2, Vec3, Vec4Swizzles};
 use sortie_gl::{
-    BlendMode, CullMode, DepthMode, Filter, Gl, GlError, Program, ProgramDesc, Texture2d,
-    TextureDesc, TextureFormat, Uniform, Wrap,
+    BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Filter, Gl, GlError,
+    IndexType, Program, ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray,
+    Wrap,
 };
 use sortie_terrain::{SkyPreset, Terrain};
 
@@ -21,14 +22,15 @@ use crate::airbase::Frame;
 
 use super::plants::{FROM_ABOVE, PLANTS, Plant, plant_atlas};
 use super::{
-    ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, Batch, Growth, PlantShade, Rng, STRIDE,
-    TreeGround,
+    ATTR_COLOR, ATTR_NORMAL, ATTR_POSITION, ATTR_UV, ATTRIBUTES, Batch, Growth, PlantShade, Rng,
+    STRIDE, TreeGround,
 };
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::clouds::GroundShade;
 use crate::near_ground::{JUMP_M, drawn_cell_m};
 use crate::renderer::NOWHERE;
 use crate::scene::Scene;
+use crate::weld::weld;
 use crate::worker::Pool;
 
 const CLUTTER_VERT: &str = concat!(
@@ -154,7 +156,9 @@ impl ClearArea {
 #[derive(Debug, Default)]
 struct TileMesh {
     bytes: Vec<u8>,
-    /// Vertex count up to and including each object.
+    /// Corners of the triangles, in the order of the objects.
+    indices: Vec<u32>,
+    /// Index count up to and including each object.
     ends: Vec<u32>,
     origin: DVec3,
     min_y_m: f64,
@@ -542,6 +546,9 @@ fn build_tile(
         }
         tile.ends.push((tile.bytes.len() / STRIDE) as u32);
     }
+    // The two triangles of a card share two corners.
+    tile.indices = (0..(tile.bytes.len() / STRIDE) as u32).collect();
+    tile.bytes = weld(&tile.bytes, STRIDE, &mut tile.indices);
     tile
 }
 
@@ -555,9 +562,9 @@ struct TileInfo {
 }
 
 impl TileInfo {
-    /// Vertices to draw from `cam` with camera-relative side planes
+    /// Indices to draw from `cam` with camera-relative side planes
     /// `planes`; zero when out of range or out of view.
-    fn visible_vertices(&self, cam: DVec3, planes: &[glam::Vec4; 4], of: &ClutterBudget) -> usize {
+    fn visible_indices(&self, cam: DVec3, planes: &[glam::Vec4; 4], of: &ClutterBudget) -> usize {
         if self.ends.is_empty() {
             return 0;
         }
@@ -596,9 +603,36 @@ fn side_planes(view_proj: Mat4) -> [glam::Vec4; 4] {
     [w + x, w - x, w + y, w - y]
 }
 
+/// The buffers of a tile.
+#[derive(Debug)]
+struct Plot {
+    vao: VertexArray,
+    vbo: Buffer,
+    ibo: Buffer,
+}
+
+impl Plot {
+    fn new(gl: &Gl) -> Result<Self, GlError> {
+        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Static)?;
+        let ibo = gl.create_buffer(BufferKind::Index, BufferUsage::Static)?;
+        let index = Some((&ibo, IndexType::U32));
+        let vao = gl.create_vertex_array(&vbo, index, STRIDE, &ATTRIBUTES)?;
+        Ok(Self { vao, vbo, ibo })
+    }
+
+    fn set(&mut self, mesh: &TileMesh) -> Result<(), GlError> {
+        if mesh.indices.is_empty() {
+            return Ok(());
+        }
+        self.vbo.upload(&mesh.bytes)?;
+        let indices: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
+        self.ibo.upload(&indices)
+    }
+}
+
 #[derive(Debug)]
 struct Slot {
-    batch: Batch,
+    plot: Plot,
     tile: Option<(i64, i64)>,
     info: TileInfo,
 }
@@ -625,7 +659,7 @@ impl Field {
         let slots = (0..side * side)
             .map(|_| {
                 Ok(Slot {
-                    batch: Batch::new(gl)?,
+                    plot: Plot::new(gl)?,
                     tile: None,
                     info: TileInfo::default(),
                 })
@@ -690,7 +724,7 @@ impl Field {
                 continue;
             }
             let slot = &mut self.slots[slot_of(tile)];
-            slot.batch.set(&mesh.bytes, mesh.origin)?;
+            slot.plot.set(&mesh)?;
             slot.tile = Some(tile);
             slot.info = TileInfo {
                 ends: mesh.ends,
@@ -821,7 +855,7 @@ impl ClutterLayer {
         for field in &self.fields {
             let mut ranged = false;
             for slot in &field.slots {
-                let count = slot.info.visible_vertices(cam, &planes, &field.budget);
+                let count = slot.info.visible_indices(cam, &planes, &field.budget);
                 if count == 0 {
                     continue;
                 }
@@ -836,7 +870,7 @@ impl ClutterLayer {
                 }
                 let origin = (slot.info.origin - cam).as_vec3().to_array();
                 p.set_vec3(&self.u_origin_rel_m, origin);
-                gl.draw_triangles(&slot.batch.vao, 0, count)?;
+                gl.draw_indexed_triangles(&slot.plot.vao, 0, count)?;
             }
         }
         if bound {
@@ -916,7 +950,7 @@ mod tests {
                 let planes = side_planes(view_projection(&view));
                 let counts: Vec<usize> = tiles
                     .iter()
-                    .map(|t| t.visible_vertices(cam, &planes, &budget))
+                    .map(|t| t.visible_indices(cam, &planes, &budget))
                     .filter(|&n| n > 0)
                     .collect();
                 let tris = counts.iter().sum::<usize>() / 3;
@@ -965,10 +999,10 @@ mod tests {
         let b = build_tile(&ground, Some(&clear), &budget, 2.5, 73, 66);
         assert!(!a.ends.is_empty());
         assert_eq!(a.bytes, b.bytes);
-        assert_eq!(
-            *a.ends.last().expect("objects") as usize * STRIDE,
-            a.bytes.len()
-        );
+        assert_eq!(*a.ends.last().expect("objects") as usize, a.indices.len());
+        // A card of two triangles has four vertices, not six.
+        assert_eq!(a.indices, b.indices);
+        assert!(a.bytes.len() / STRIDE < a.indices.len() * 4 / 5);
     }
 
     #[test]

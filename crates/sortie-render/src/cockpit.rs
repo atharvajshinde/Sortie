@@ -31,6 +31,7 @@ use crate::fasteners;
 use crate::pilot_body::{Controls, PilotBody, PilotPose, rows};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
+use crate::weld::ShadowShape;
 
 /// Nearest cockpit surface drawn.
 const NEAR_M: f32 = 0.06;
@@ -98,6 +99,8 @@ pub struct CockpitGpu {
     images: Vec<Texture2d>,
     materials: Vec<MaterialData>,
     opaque: Vec<GpuPrimitive>,
+    /// The shape of each of `opaque` for the shadow map; empty on Potato.
+    shadow_shapes: Vec<ShadowShape>,
     switches: Switches,
     displays_prims: Vec<GpuPrimitive>,
     glass: Vec<GpuPrimitive>,
@@ -131,6 +134,7 @@ impl CockpitGpu {
         let images = upload_model_images(gl, model, aniso)?;
         let materials = model.materials.clone();
         let (mut opaque, mut displays_prims, mut glass) = (Vec::new(), Vec::new(), Vec::new());
+        let mut shadow_shapes = Vec::new();
         let frame_front = canopy_frame_front(model);
 
         for (idx, node) in model.nodes.iter().enumerate() {
@@ -185,6 +189,12 @@ impl CockpitGpu {
                     glass.push(gpu);
                 } else {
                     opaque.push(gpu);
+                    if tier != QualityTier::Potato {
+                        let floats = prim.vertices.iter().flat_map(|v| v.position);
+                        let places: Vec<u8> = floats.flat_map(f32::to_le_bytes).collect();
+                        let shape = ShadowShape::upload(gl, &places, false, prim.indices.clone())?;
+                        shadow_shapes.push(shape);
+                    }
                 }
             }
         }
@@ -210,6 +220,7 @@ impl CockpitGpu {
             images,
             materials,
             opaque,
+            shadow_shapes,
             switches: Switches::default(),
             displays_prims,
             glass,
@@ -245,6 +256,19 @@ impl CockpitGpu {
         Ok(())
     }
 
+    /// Indices of all that [`CockpitPass::draw_solid`] draws.
+    fn solid_indices(&self, inst: &CockpitInstance) -> usize {
+        let prims = self.opaque.iter().chain(&self.displays_prims);
+        self.seated(inst).map_or(0, |(pilot, _)| pilot.index_count)
+            + prims.map(|p| p.index_count).sum::<usize>()
+            + self
+                .switches
+                .batches
+                .iter()
+                .map(|b| b.index_count)
+                .sum::<usize>()
+    }
+
     /// The body with this frame's pose, if it is to be drawn.
     fn seated(&self, inst: &CockpitInstance) -> Option<(&PilotBody, PilotPose)> {
         self.pilot.as_ref().zip(inst.pilot)
@@ -277,7 +301,7 @@ impl CockpitGpu {
             .sum::<usize>()
             + self.displays.size_bytes()
             + self.canopy.as_ref().map_or(0, |(probe, wear)| {
-                probe.target.color().size_bytes() + wear.size_bytes()
+                2 * probe.picture().color().size_bytes() + wear.size_bytes()
             })
     }
 
@@ -480,6 +504,43 @@ struct Item<'a> {
     model: Mat4,
     mode: Mode,
     canopy: bool,
+}
+
+/// A stretch of the indices of a list of things drawn one after the other.
+#[derive(Debug, Clone, Copy)]
+struct Share {
+    from: usize,
+    to: usize,
+    /// Indices of the things asked about so far.
+    seen: usize,
+}
+
+impl Share {
+    const ALL: Self = Self {
+        from: 0,
+        to: usize::MAX,
+        seen: 0,
+    };
+
+    /// Part `k` of `n` of `total` indices, in whole triangles.
+    fn part((k, n): (u32, u32), total: usize) -> Self {
+        let cut = |k: u32| total / 3 * k as usize / n.max(1) as usize * 3;
+        Self {
+            from: cut(k),
+            to: cut(k + 1),
+            seen: 0,
+        }
+    }
+
+    /// First index and number of indices to draw of the next thing, which has
+    /// `count`.
+    fn of(&mut self, count: usize) -> Option<(usize, usize)> {
+        let start = self.seen;
+        self.seen += count;
+        let from = self.from.clamp(start, self.seen) - start;
+        let to = self.to.clamp(start, self.seen) - start;
+        (to > from).then_some((from, to - from))
+    }
 }
 
 /// Four corners of the `hud_combiner` pane in cockpit root space.
@@ -774,19 +835,27 @@ impl CockpitPass {
     ) -> Result<(), GlError> {
         self.draw_shadow(gl, cockpit, inst, light.view.sun_dir)?;
         let sun = Vec3::from_array(light.view.sun_dir);
-        let due = cockpit
+        let work = cockpit
             .canopy
             .as_mut()
-            .is_some_and(|(probe, _)| probe.due(inst.rotation, sun, light.palette));
-        if due && let Some((probe, _)) = &cockpit.canopy {
-            let target = &probe.target;
+            .and_then(|(probe, _)| probe.next(inst.rotation, sun, light.palette));
+        if let (Some(work), Some((probe, _))) = (work, &cockpit.canopy) {
+            let target = probe.drawing();
             gl.bind_render_target(Some(target));
             gl.set_viewport(Viewport::full(target.width(), target.height()))?;
-            // Alpha 0 marks where there is no cockpit to reflect.
-            gl.clear_frame([0.0; 4]);
+            if work.first {
+                // Alpha 0 marks where there is no cockpit to reflect.
+                gl.clear_frame([0.0; 4]);
+            }
             let view_proj = probe_projection(inst.rotation, inst.head_offset_m);
-            self.draw_solid(gl, cockpit, inst, false, light, view_proj)?;
+            let mut share = Share::part(work.share, cockpit.solid_indices(inst));
+            self.draw_solid(gl, cockpit, inst, false, light, view_proj, &mut share)?;
             gl.bind_render_target(None);
+            if work.last
+                && let Some((probe, _)) = &mut cockpit.canopy
+            {
+                probe.show();
+            }
         }
         Ok(())
     }
@@ -815,23 +884,25 @@ impl CockpitPass {
         let p = &self.parts;
         p.shadow.bind();
         p.shadow.set_mat4(&p.shadow_u_light, &light);
-        for prim in &cockpit.opaque {
+        for (prim, shape) in cockpit.opaque.iter().zip(&cockpit.shadow_shapes) {
             let model = root * cockpit.node_matrix(prim, inst);
             p.shadow.set_mat4(&p.shadow_u_model, &model.to_cols_array());
-            gl.draw_indexed_triangles(&prim.vao, 0, prim.index_count)?;
+            gl.draw_indexed_triangles(&shape.vao, 0, shape.index_count)?;
         }
         p.shadow.set_mat4(&p.shadow_u_model, &root.to_cols_array());
         for batch in &cockpit.switches.batches {
             gl.draw_indexed_triangles(&batch.vao, 0, batch.index_count)?;
         }
-        if let Some((pilot, pose)) = cockpit.seated(inst) {
+        if let Some((pilot, pose)) = cockpit.seated(inst)
+            && let Some(shape) = &pilot.shadow
+        {
             let bones = pilot.skeleton.pose(&pose, &cockpit.controls(inst));
             let p = &self.body;
             p.shadow.bind();
             p.shadow.set_mat4(&p.shadow_u_light, &light);
             p.shadow.set_mat4(&p.shadow_u_model, &root.to_cols_array());
             p.shadow.set_vec4_array(&p.u_bones[2], &rows(&bones));
-            gl.draw_indexed_triangles(&pilot.vao, 0, pilot.index_count)?;
+            gl.draw_indexed_triangles(&shape.vao, 0, shape.index_count)?;
         }
         gl.bind_render_target(None);
         Ok(())
@@ -852,13 +923,15 @@ impl CockpitPass {
         // Only the glass reads these, but all parts share its program, which a
         // driver may build anew when other textures are in their place.
         if let Some((probe, wear)) = cockpit.canopy.as_ref().filter(|_| !potato) {
-            probe.target.color().bind(UNIT_PROBE)?;
+            probe.picture().color().bind(UNIT_PROBE)?;
             wear.bind(UNIT_WEAR)?;
         }
-        self.draw_solid(gl, cockpit, inst, potato, light, view_proj)
+        let mut all = Share::ALL;
+        self.draw_solid(gl, cockpit, inst, potato, light, view_proj, &mut all)
     }
 
-    /// Pilot, solid parts and displays.
+    /// `share` of the pilot, solid parts and displays.
+    #[allow(clippy::too_many_arguments)]
     fn draw_solid(
         &self,
         gl: &Gl,
@@ -867,12 +940,15 @@ impl CockpitPass {
         potato: bool,
         light: &CockpitLight<'_>,
         view_proj: Mat4,
+        share: &mut Share,
     ) -> Result<(), GlError> {
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::TestAndWrite);
         let root = cockpit.root(inst);
         // The body covers much of the consoles, so it goes first.
-        if let Some((pilot, pose)) = cockpit.seated(inst) {
+        if let Some((pilot, pose)) = cockpit.seated(inst)
+            && let Some(range) = share.of(pilot.index_count)
+        {
             let p = &self.body;
             p.begin(gl, cockpit, inst, potato, light, view_proj)?;
             let bones = rows(&pilot.skeleton.pose(&pose, &cockpit.controls(inst)));
@@ -891,24 +967,32 @@ impl CockpitPass {
                 mode: Mode::Lit,
                 canopy: false,
             };
-            p.draw(gl, &item, potato)?;
+            p.draw(gl, &item, range, potato)?;
         }
         let p = &self.parts;
         p.begin(gl, cockpit, inst, potato, light, view_proj)?;
         for prim in &cockpit.opaque {
+            let Some(range) = share.of(prim.index_count) else {
+                continue;
+            };
             let model = root * cockpit.node_matrix(prim, inst);
-            p.draw(gl, &cockpit.item(prim, model, Mode::Lit), potato)?;
+            p.draw(gl, &cockpit.item(prim, model, Mode::Lit), range, potato)?;
         }
         for batch in &cockpit.switches.batches {
-            p.draw(gl, &cockpit.switch_item(batch, root), potato)?;
+            if let Some(range) = share.of(batch.index_count) {
+                p.draw(gl, &cockpit.switch_item(batch, root), range, potato)?;
+            }
         }
         for prim in &cockpit.displays_prims {
+            let Some(range) = share.of(prim.index_count) else {
+                continue;
+            };
             let model = root * prim.rest_model;
             let item = Item {
                 live: cockpit.displays.texture_for_node(&prim.node_name),
                 ..cockpit.item(prim, model, Mode::Display)
             };
-            p.draw(gl, &item, potato)?;
+            p.draw(gl, &item, range, potato)?;
         }
         Ok(())
     }
@@ -930,7 +1014,7 @@ impl CockpitPass {
         let parts = &self.parts;
         parts.begin(gl, cockpit, inst, potato, light, view_proj)?;
         if let Some((probe, wear)) = &cockpit.canopy {
-            probe.target.color().bind(UNIT_PROBE)?;
+            probe.picture().color().bind(UNIT_PROBE)?;
             wear.bind(UNIT_WEAR)?;
             let p = &parts.pbr;
             let to_cockpit = Mat3::from_quat(inst.rotation.inverse());
@@ -943,7 +1027,8 @@ impl CockpitPass {
         let root = cockpit.root(inst);
         for prim in &cockpit.glass {
             let model = root * cockpit.node_matrix(prim, inst);
-            parts.draw(gl, &cockpit.item(prim, model, Mode::Glass), potato)?;
+            let item = cockpit.item(prim, model, Mode::Glass);
+            parts.draw(gl, &item, (0, item.index_count), potato)?;
         }
         Ok(())
     }
@@ -1015,7 +1100,14 @@ impl Programs {
         Ok(())
     }
 
-    fn draw(&self, gl: &Gl, item: &Item<'_>, potato: bool) -> Result<(), GlError> {
+    /// Draws `count` indices of `item` from the `first` on.
+    fn draw(
+        &self,
+        gl: &Gl,
+        item: &Item<'_>,
+        (first, count): (usize, usize),
+        potato: bool,
+    ) -> Result<(), GlError> {
         let (mat, mode, model) = (item.material, item.mode, item.model);
         let image = |index: Option<usize>| index.and_then(|i| item.images.get(i));
         let double_sided = mode != Mode::Lit || mat.is_none_or(|m| m.double_sided);
@@ -1090,7 +1182,7 @@ impl Programs {
                 },
             );
         }
-        gl.draw_indexed_triangles(item.vao, 0, item.index_count)
+        gl.draw_indexed_triangles(item.vao, first, count)
     }
 }
 
@@ -1099,6 +1191,23 @@ mod tests {
     use super::*;
     use crate::lit::view_projection;
     use crate::scene::TestScene;
+
+    #[test]
+    fn shares_cover_everything_once() {
+        let things = [300, 9, 0, 1200, 33];
+        let mut drawn = things.map(|n| vec![0; n]);
+        for k in 0..6 {
+            let mut share = Share::part((k, 6), things.iter().sum());
+            for (n, d) in things.iter().zip(&mut drawn) {
+                if let Some((first, count)) = share.of(*n) {
+                    assert_eq!((first % 3, count % 3), (0, 0));
+                    d[first..first + count].iter_mut().for_each(|c| *c += 1);
+                }
+            }
+        }
+        assert!(drawn.iter().flatten().all(|c| *c == 1));
+        assert_eq!(Share::ALL.clone().of(42), Some((0, 42)));
+    }
 
     #[test]
     fn the_canopy_opens_upwards_and_leaves_the_windscreen() {
