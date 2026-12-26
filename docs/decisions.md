@@ -1973,3 +1973,9 @@ The whole of it is in `docs/radar-plan.md`.
   out of view are left out too, and whole chunks have no skirts inside.
 - **D-935: Potato morphs its ground over the last 23 % of each range** instead of 28 %, so that the ranges can be 6 % shorter. With D-934 this
   ends D-866: the eight low fights measured stay under 150,000 triangles.
+- **D-936: A reduced 3D resolution is stretched with AMD's FSR 1** (`fsr1_easu.frag`, `fsr1_rcas.frag`, MIT, in NOTICE) in place of the sharpening of
+  D-159. The picture is anti-aliased, graded and blurred before it, and the film's grain comes after it. Sharpening is at 0.5: AMD's 0.87 gave the
+  picture more fine contrast than it has at full resolution. Potato has no sharpening, which costs a pass and brought the picture no closer to the full
+  one. Its lowest automatic resolution stays 60 %.
+- **D-937: Real FSR 3 waits for a Vulkan renderer,** because AMD's code runs only on Direct3D 12 and Vulkan. Vulkan would come beside OpenGL, which
+  stays for old PCs; the game would choose at launch. Begin with a trial of ground, sky and one jet, and go on only if it is faster on a real PC.

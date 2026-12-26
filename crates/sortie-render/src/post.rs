@@ -1,18 +1,19 @@
-//! Final image pass: FXAA on Medium and High, reduced 3D resolution with a
-//! sharpened upscale, motion blur, and the canopy's bending and glare.
+//! Final image pass: FXAA on Medium and High, reduced 3D resolution with
+//! AMD's FSR 1 upscaling, motion blur, and the canopy's bending and glare.
 //!
-//! When a pass is active the 3D scene is drawn into an offscreen target
-//! (at a reduced size when the resolution scale is below 1), then one
-//! full-screen triangle writes it to whatever framebuffer the caller had
-//! bound; the HUD and menus are drawn afterwards at full resolution. On
+//! When a pass is active the 3D scene is drawn into an offscreen target,
+//! then one full-screen triangle writes it to whatever framebuffer the caller
+//! had bound; the HUD and menus are drawn afterwards at full resolution. When
+//! the resolution scale is below 1, the scene and this pass are drawn at the
+//! reduced size, and two more triangles stretch and sharpen the picture. On
 //! Potato at scale 1 the scene is drawn straight to the output, so the
 //! pass costs nothing until the frame time demands it.
 
 use std::time::Duration;
 
 use sortie_gl::{
-    BlendMode, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, RenderTarget, TargetBinding,
-    Uniform, VertexArray, Viewport,
+    BlendMode, ColorTarget, CullMode, DepthMode, Gl, GlError, Program, ProgramDesc, RenderTarget,
+    TargetBinding, Texture2d, Uniform, VertexArray, Viewport,
 };
 
 use crate::atmosphere::QualityTier;
@@ -23,6 +24,11 @@ use crate::shaders;
 
 const FULLSCREEN_VERT: &str = include_str!("../../../data/shaders/fullscreen.vert");
 const POST_FRAG: &str = include_str!("../../../data/shaders/post.frag");
+const EASU_FRAG: &str = include_str!("../../../data/shaders/fsr1_easu.frag");
+const RCAS_FRAG: &str = include_str!("../../../data/shaders/fsr1_rcas.frag");
+/// Sharpening after the upscale, 1 being the most. AMD's default of 0.87 gives
+/// our pictures more fine contrast than they have at full resolution (D-936).
+const SHARPNESS: f32 = 0.5;
 
 /// Frame time the resolution controller aims for (60 Hz), in milliseconds.
 pub const TARGET_FRAME_MS: f32 = 1000.0 / 60.0;
@@ -53,6 +59,15 @@ impl PostMode {
             QualityTier::Potato => Self::Direct,
             QualityTier::Medium => Self::Fxaa,
             QualityTier::High => Self::Graded,
+        }
+    }
+
+    /// `u_mode` in post.frag.
+    fn number(self) -> f32 {
+        match self {
+            Self::Direct => 0.0,
+            Self::Fxaa => 1.0,
+            Self::Graded => 3.0,
         }
     }
 }
@@ -124,8 +139,11 @@ pub struct PostPass {
     programs: [Option<PostProgram>; 4],
     vao: VertexArray,
     target: Option<RenderTarget>,
+    upscale: Upscale,
     controller: ScaleController,
     fixed_scale: Option<f32>,
+    /// Whether the driver has prepared the upscaling.
+    warm: bool,
     /// Set by `begin` when the scene goes offscreen this frame.
     active: Option<Active>,
 }
@@ -138,7 +156,6 @@ struct PostProgram {
     u_texel: Uniform,
     u_uv_scale: Uniform,
     u_mode: Uniform,
-    u_sharpen: Uniform,
     u_film: Uniform,
     blur: Option<BlurUniforms>,
     canopy: Option<CanopyUniforms>,
@@ -177,7 +194,6 @@ impl PostProgram {
             u_texel: program.uniform("u_texel"),
             u_uv_scale: program.uniform("u_uv_scale"),
             u_mode: program.uniform("u_mode"),
-            u_sharpen: program.uniform("u_sharpen"),
             u_film: program.uniform("u_film"),
             blur: blurred.then(|| BlurUniforms::new(&program)),
             canopy: canopy.then(|| CanopyUniforms::new(&program)),
@@ -237,8 +253,115 @@ struct Active {
     output: TargetBinding,
     width: u32,
     height: u32,
-    mode: f32,
-    sharpen: f32,
+    mode: PostMode,
+}
+
+/// FSR 1: stretches a picture of reduced size to the full one and sharpens it.
+#[derive(Debug)]
+struct Upscale {
+    easu: Program,
+    easu_scene: Uniform,
+    u_input: Uniform,
+    u_step: Uniform,
+    rcas: Program,
+    rcas_scene: Uniform,
+    u_sharpen: Uniform,
+    u_film: Uniform,
+    /// The scene after anti-aliasing and the rest, still at the reduced size
+    /// in the corner. Made only when something needs it.
+    finished: Option<ColorTarget>,
+    /// The stretched picture, when it is still to be sharpened.
+    stretched: Option<ColorTarget>,
+}
+
+impl Upscale {
+    fn new(gl: &Gl) -> Result<Self, GlError> {
+        let easu = gl.create_program(&ProgramDesc {
+            label: "fsr1-easu",
+            vertex: FULLSCREEN_VERT,
+            fragment: EASU_FRAG,
+            attributes: &[],
+            fragment_output: "frag_color",
+        })?;
+        let rcas = gl.create_program(&ProgramDesc {
+            label: "fsr1-rcas",
+            vertex: FULLSCREEN_VERT,
+            fragment: &format!("#define UPSCALED 1\n{RCAS_FRAG}{POST_FRAG}"),
+            attributes: &[],
+            fragment_output: "frag_color",
+        })?;
+        Ok(Self {
+            easu_scene: easu.uniform("u_scene"),
+            u_input: easu.uniform("u_input"),
+            u_step: easu.uniform("u_step"),
+            easu,
+            rcas_scene: rcas.uniform("u_scene"),
+            u_sharpen: rcas.uniform("u_sharpen"),
+            u_film: rcas.uniform("u_film"),
+            rcas,
+            finished: None,
+            stretched: None,
+        })
+    }
+
+    /// Makes the pictures in between for an output of `width` x `height`.
+    fn fit(
+        &mut self,
+        gl: &Gl,
+        (width, height): (u32, u32),
+        finished: bool,
+        stretched: bool,
+    ) -> Result<(), GlError> {
+        for (slot, needed) in [
+            (&mut self.finished, finished),
+            (&mut self.stretched, stretched),
+        ] {
+            let fits = slot
+                .as_ref()
+                .is_some_and(|t| t.width() == width && t.height() == height);
+            if needed && !fits {
+                *slot = Some(gl.create_color_target(width, height)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws the picture in the corner of `source`, `input` texels large, to
+    /// all of `output`, `size` pixels large. With `last` it goes through
+    /// `stretched` and gets that sharpening and film look.
+    fn draw(
+        &self,
+        gl: &Gl,
+        vao: &VertexArray,
+        (source, input): (&Texture2d, (u32, u32)),
+        (output, size): (TargetBinding, (u32, u32)),
+        last: Option<(f32, [f32; 2])>,
+    ) -> Result<(), GlError> {
+        let last = last.zip(self.stretched.as_ref());
+        match last {
+            Some((_, stretched)) => gl.bind_color_target(stretched),
+            None => gl.restore_target(output),
+        }
+        gl.set_viewport(Viewport::full(size.0, size.1))?;
+        let (w, h) = (input.0 as f32, input.1 as f32);
+        self.easu.bind();
+        source.bind(0)?;
+        self.easu.set_i32(&self.easu_scene, 0);
+        self.easu.set_vec2(&self.u_input, [w, h]);
+        self.easu
+            .set_vec2(&self.u_step, [w / size.0 as f32, h / size.1 as f32]);
+        gl.draw_triangles(vao, 0, 3)?;
+        let Some(((sharpness, film), stretched)) = last else {
+            return Ok(());
+        };
+        gl.restore_target(output);
+        self.rcas.bind();
+        stretched.color().bind(0)?;
+        self.rcas.set_i32(&self.rcas_scene, 0);
+        self.rcas.set_f32(&self.u_sharpen, sharpness);
+        self.rcas.set_vec2(&self.u_film, film);
+        gl.draw_triangles(vao, 0, 3)
+    }
 }
 
 impl PostPass {
@@ -248,8 +371,10 @@ impl PostPass {
             programs: [Some(PostProgram::new(gl, false, false)?), None, None, None],
             vao: gl.create_empty_vertex_array()?,
             target: None,
+            upscale: Upscale::new(gl)?,
             controller: ScaleController::default(),
             fixed_scale: None,
+            warm: false,
             active: None,
         })
     }
@@ -299,11 +424,12 @@ impl PostPass {
         self.active = None;
         let mode = PostMode::for_tier(tier);
         let scale = self.scale(tier);
-        if mode == PostMode::Direct && scale >= 1.0 && !film {
+        let whole = mode == PostMode::Direct && scale >= 1.0 && !film;
+        // The resolution may drop at any time in flight: be ready for it.
+        let warm_up = !self.warm && mode == PostMode::Direct && self.fixed_scale.is_none();
+        if whole && !warm_up {
             return Ok((width, height));
         }
-        let w = ((width as f32 * scale).round() as u32).max(1);
-        let h = ((height as f32 * scale).round() as u32).max(1);
         let output = gl.current_target();
         // The target is sized for the full output and reused at any scale.
         let fits = self
@@ -313,25 +439,47 @@ impl PostPass {
         if !fits {
             self.target = Some(gl.create_render_target(width, height)?);
         }
+        if warm_up {
+            self.warm_up(gl, width, height, output)?;
+            if whole {
+                return Ok((width, height));
+            }
+        }
+        let w = ((width as f32 * scale).round() as u32).max(1);
+        let h = ((height as f32 * scale).round() as u32).max(1);
         gl.bind_render_target(self.target.as_ref());
         self.active = Some(Active {
             output,
             width: w,
             height: h,
-            mode: match mode {
-                PostMode::Fxaa => 1.0,
-                PostMode::Direct => 2.0,
-                PostMode::Graded => 3.0,
-            },
-            // More sharpening the further the image is stretched, but
-            // little enough that slanted edges do not turn into steps.
-            sharpen: if scale < 1.0 {
-                ((1.0 - scale) / (1.0 - MIN_SCALE)).clamp(0.0, 1.0) * 0.3 + 0.15
-            } else {
-                0.0
-            },
+            mode,
         });
         Ok((w, h))
+    }
+
+    /// Draws the upscaling once, so that the driver has it ready before the
+    /// first frame that needs it. What it draws is drawn over.
+    fn warm_up(
+        &mut self,
+        gl: &Gl,
+        width: u32,
+        height: u32,
+        output: TargetBinding,
+    ) -> Result<(), GlError> {
+        self.warm = true;
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::Disabled);
+        gl.set_cull(CullMode::None);
+        self.upscale.draw(
+            gl,
+            &self.vao,
+            (target.color(), (1, 1)),
+            (output, (width, height)),
+            None,
+        )
     }
 
     /// The offscreen target of the frame begun last, if it has one.
@@ -357,39 +505,72 @@ impl PostPass {
         let (Some(a), Some(target)) = (self.active.take(), self.target.as_ref()) else {
             return Ok(());
         };
-        gl.restore_target(a.output);
-        gl.set_viewport(Viewport::full(width, height))?;
         gl.set_blend(BlendMode::Opaque);
         gl.set_depth(DepthMode::Disabled);
         gl.set_cull(CullMode::None);
-        let wanted = usize::from(blur.is_some()) + 2 * usize::from(canopy.is_some());
-        let Some(post) = self.programs[wanted].as_ref().or(self.programs[0].as_ref()) else {
-            return Ok(());
+        let reduced = (a.width, a.height) != (width, height);
+        // On Potato nothing comes between the scene and the upscale.
+        let finish = !reduced || a.mode != PostMode::Direct || blur.is_some() || canopy.is_some();
+        // Potato goes without sharpening: it costs a pass over every pixel and
+        // brought the picture no closer to one at full resolution (D-936).
+        let sharpness = if a.mode == PostMode::Direct {
+            0.0
+        } else {
+            SHARPNESS
         };
-        let p = &post.program;
-        p.bind();
-        if post.blur.is_some() || post.canopy.is_some() {
-            target.bind_depth(1)?;
-            p.set_i32(&post.u_depth, 1);
+        let last = (sharpness > 0.0 || film[0] > 0.0).then_some((sharpness, film));
+        if reduced {
+            self.upscale
+                .fit(gl, (width, height), finish, last.is_some())?;
         }
-        if let (Some((motion, shutter)), Some(u)) = (blur, &post.blur) {
-            u.apply(p, motion, shutter);
+        let finished = self.upscale.finished.as_ref().filter(|_| reduced && finish);
+        if finish {
+            match finished {
+                Some(t) => gl.bind_color_target(t),
+                None => gl.restore_target(a.output),
+            }
+            gl.set_viewport(Viewport::full(a.width, a.height))?;
         }
-        if let (Some(view), Some(u)) = (canopy, &post.canopy) {
-            u.apply(p, view);
+        if finish {
+            let wanted = usize::from(blur.is_some()) + 2 * usize::from(canopy.is_some());
+            let Some(post) = self.programs[wanted].as_ref().or(self.programs[0].as_ref()) else {
+                return Ok(());
+            };
+            let p = &post.program;
+            p.bind();
+            if post.blur.is_some() || post.canopy.is_some() {
+                target.bind_depth(1)?;
+                p.set_i32(&post.u_depth, 1);
+            }
+            if let (Some((motion, shutter)), Some(u)) = (blur, &post.blur) {
+                u.apply(p, motion, shutter);
+            }
+            if let (Some(view), Some(u)) = (canopy, &post.canopy) {
+                u.apply(p, view);
+            }
+            target.color().bind(0)?;
+            p.set_i32(&post.u_scene, 0);
+            let (tw, th) = (target.width() as f32, target.height() as f32);
+            p.set_vec2(&post.u_texel, [1.0 / tw, 1.0 / th]);
+            p.set_vec2(
+                &post.u_uv_scale,
+                [a.width as f32 / tw, a.height as f32 / th],
+            );
+            p.set_f32(&post.u_mode, a.mode.number());
+            p.set_vec2(&post.u_film, if reduced { [0.0; 2] } else { film });
+            gl.draw_triangles(&self.vao, 0, 3)?;
         }
-        target.color().bind(0)?;
-        p.set_i32(&post.u_scene, 0);
-        let (tw, th) = (target.width() as f32, target.height() as f32);
-        p.set_vec2(&post.u_texel, [1.0 / tw, 1.0 / th]);
-        p.set_vec2(
-            &post.u_uv_scale,
-            [a.width as f32 / tw, a.height as f32 / th],
-        );
-        p.set_f32(&post.u_mode, a.mode);
-        p.set_f32(&post.u_sharpen, a.sharpen);
-        p.set_vec2(&post.u_film, film);
-        gl.draw_triangles(&self.vao, 0, 3)
+        if !reduced {
+            return Ok(());
+        }
+        let source = finished.map_or(target.color(), ColorTarget::color);
+        self.upscale.draw(
+            gl,
+            &self.vao,
+            (source, (a.width, a.height)),
+            (a.output, (width, height)),
+            last,
+        )
     }
 }
 

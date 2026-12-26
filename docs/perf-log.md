@@ -1336,3 +1336,18 @@ at Mach 0.7 and 60 m, no packs. Old is the merge of 0.6.0's radio calls and ship
 - Most triangles in a frame in the other low fights: 11_outnumbered 208,448 → 147,174, 20_lofoten_wall 180,881 → 136,969, 10_ace 143,536,
   01_training 139,455, 22_before_the_fjord 139,230, 12_vestfjord_sweep 135,529.
 - On High, hiding ground behind ridges takes 07_pair from 808,096 to 766,582 triangles (peak, 300 frames).
+
+## FSR 1 (2026-12-26)
+
+Same machine. Likeness to the picture at full resolution, 1280x720, mission 07_pair from the cockpit at 300 m, one picture each (PSNR in dB, higher is
+closer; structural likeness, 1 is the same):
+
+| Tier, 3D resolution | Old upscale | FSR 1 as used |
+|---|---|---|
+| Potato, 60 % | 33.31, 0.943 | 33.63, 0.946 |
+| Potato, 80 % | 35.29, 0.962 | 35.72, 0.965 |
+| Medium, 60 % | 36.29, 0.961 | 36.39, 0.959 |
+| Medium, 80 % | 38.85, 0.976 | 38.59, 0.973 |
+
+On Medium the two are equally close; FSR's gain there is smoother edges. Cost on Potato at 40 %, two runs of 300 frames: 25.9 and 27.5 ms a frame
+before, 27.9 and 28.3 ms with FSR. With the sharpening pass it was about 3.3 ms more than before. **Not measured on a real GPU.**

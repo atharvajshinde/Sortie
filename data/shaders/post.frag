@@ -1,11 +1,11 @@
 // Final full-screen pass from the offscreen scene image (display-encoded
 // colour) to the output. Mode 0: plain copy. Mode 1: fast approximate
 // anti-aliasing (blend along the local edge direction where luma contrast
-// is high). Mode 2: upscale from a reduced render resolution with a
-// contrast-limited sharpen, so dynamic resolution stays crisp. Mode 3:
-// anti-aliasing plus the High-tier grade. Modes 1 and 3 sharpen too when
-// the 3D resolution is reduced. MOTION_BLUR adds blur along the path each
-// pixel took since the last frame. CANOPY looks through canopy.frag.
+// is high). Mode 3: anti-aliasing plus the High-tier grade. MOTION_BLUR adds
+// blur along the path each pixel took since the last frame. CANOPY looks
+// through canopy.frag. At a reduced 3D resolution this runs at that size, then
+// fsr1_easu.frag stretches the picture, and UPSCALED sharpens it at full size
+// and adds the film look, whose grain must not be stretched.
 
 in vec2 v_ndc;
 out vec4 frag_color;
@@ -14,7 +14,9 @@ uniform sampler2D u_scene;
 uniform vec2 u_texel;     // 1 / scene size in pixels
 uniform vec2 u_uv_scale;  // part of the scene texture that holds the image
 uniform float u_mode;
-uniform float u_sharpen;  // 0..1, 0 at full resolution
+#ifdef UPSCALED
+uniform float u_sharpen;  // 1 is the most
+#endif
 uniform highp vec2 u_film; // strength of the film look, time in seconds
 #if defined(MOTION_BLUR) || defined(CANOPY)
 uniform highp sampler2D u_depth;
@@ -73,18 +75,6 @@ vec3 fxaa(vec2 uv) {
     float lw = luma(wide);
     // The wide blend can cross into another edge; fall back to the near one.
     return (lw < lo || lw > hi) ? near : wide;
-}
-
-vec3 sharpened(vec3 c, vec2 uv) {
-    vec3 n = scene_at(uv + vec2(0.0, u_texel.y));
-    vec3 s = scene_at(uv - vec2(0.0, u_texel.y));
-    vec3 e = scene_at(uv + vec2(u_texel.x, 0.0));
-    vec3 w = scene_at(uv - vec2(u_texel.x, 0.0));
-    vec3 lo = min(c, min(min(n, s), min(e, w)));
-    vec3 hi = max(c, max(max(n, s), max(e, w)));
-    vec3 sharp = c + u_sharpen * (4.0 * c - n - s - e - w) * 0.25;
-    // Never overshoot the neighbourhood: no halos on the horizon or HUD.
-    return clamp(sharp, lo, hi);
 }
 
 #if defined(MOTION_BLUR) || defined(CANOPY)
@@ -180,6 +170,15 @@ vec3 film_look(vec3 c) {
     return mix(c, clamp(hard, 0.0, 1.0), u_film.x);
 }
 
+#ifdef UPSCALED
+void main() {
+    vec3 c = rcas(u_scene, u_sharpen);
+    if (u_film.x > 0.0) {
+        c = film_look(c);
+    }
+    frag_color = vec4(c, 1.0);
+}
+#else
 void main() {
     vec2 uv = (v_ndc * 0.5 + 0.5) * u_uv_scale;
 #ifdef CANOPY
@@ -201,15 +200,10 @@ void main() {
     vec3 c;
     if (u_mode > 2.5) {
         c = fxaa(uv);
-    } else if (u_mode > 1.5) {
-        c = scene_at(uv);
     } else if (u_mode > 0.5) {
         c = fxaa(uv);
     } else {
         c = scene_at(uv);
-    }
-    if (u_sharpen > 0.0) {
-        c = sharpened(c, uv);
     }
 #ifdef MOTION_BLUR
     c = motion_blur(c, uv);
@@ -226,3 +220,4 @@ void main() {
     }
     frag_color = vec4(c, 1.0);
 }
+#endif

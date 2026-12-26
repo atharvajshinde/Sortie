@@ -323,7 +323,7 @@ files. It is not signed, so Windows may warn about it: choose **More info**, the
 [latest release](https://github.com/atharvajshinde/Sortie/releases/latest). The setup binary and `.tar.zst` archive
 self-update in place inside Sortie; managed packages notify and open the release page.
 
-Version 0.5.0 has everything described here. The rest of this section is for building the game yourself.
+Version 0.6.0 has everything described here. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 

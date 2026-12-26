@@ -1594,7 +1594,7 @@ fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "3D resolution",
             resolution,
             Act::Set(Field::Resolution),
-            "Lower is faster and softer; text stays sharp. Automatic is full, but adapts on Low quality.",
+            "Lower is faster and softer; FSR 1 keeps edges clean. Automatic is full, but adapts on Low quality.",
         ),
         choice(
             "Motion blur",

@@ -36,6 +36,7 @@
 
 mod buffer;
 mod caps;
+mod color_target;
 mod compressed;
 mod context;
 mod depth_target;
@@ -55,6 +56,7 @@ mod window;
 
 pub use buffer::{Buffer, BufferKind, BufferUsage};
 pub use caps::{Api, Capabilities, TimerQuerySupport};
+pub use color_target::ColorTarget;
 pub use compressed::{CompressedFormat, CompressedTextureDesc};
 pub use context::Gl;
 pub use depth_target::DepthTarget;
