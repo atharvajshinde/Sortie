@@ -219,6 +219,10 @@ pub struct AircraftAnim {
     pub flex: AirframeFlex,
     /// The pilot has left, and the canopy went first.
     pub ejected: bool,
+    /// Shift and turn, in the axes of the jet, that take a point of the shut
+    /// canopy to where it flies now. Without them it is not drawn once the
+    /// pilot has left.
+    pub canopy_off: Option<(Vec3, Quat)>,
     /// How black a fire has made it, `0..=1`.
     pub burnt: f32,
     /// What has broken off it.
@@ -1016,7 +1020,10 @@ fn animated_external_matrix(prim: &GpuPrimitive, anim: &AircraftAnim) -> Option<
         }
         "airbrake_L" => dr = Quat::from_rotation_y(anim.airbrake_l_rad),
         "airbrake_R" => dr = Quat::from_rotation_y(-anim.airbrake_r_rad),
-        "canopy" if anim.ejected => return None,
+        "canopy" if anim.ejected => {
+            let (shift, turn) = anim.canopy_off?;
+            return Some(Mat4::from_rotation_translation(turn, shift) * prim.rest_model);
+        }
         "canopy" => dr = Quat::from_rotation_x(-anim.canopy_open * 0.68),
         "tailhook" => dr = Quat::from_rotation_x(anim.tailhook_deploy * 0.55),
         "nozzle" | "nozzle_L" | "nozzle_R" => {

@@ -47,5 +47,10 @@ the seat fires:
 Above 15,000 ft the seat waits under its drogue. The parachute, 8.5 m wide when flat, sinks at 6.4 m/s: no source for either was found, so both are
 estimates, as are all masses and drags.
 
+Also estimates, because no source gave figures: how fast the seat tips off its rails and is steered upright, how quickly the drogue pulls it
+round, how the pilot swings under the parachute, and that the survival kit drops on its line a few seconds after the parachute is full. The
+shape of the parachute is that of a flat round one with 28 gores, like the C-9: a streamer first, then a bulb that fills from the top, a little
+too wide for a moment, then breathing. How long each step takes follows from the table above.
+
 The formula of the height is within 10% of each row (`ejection.rs`). The F/A-18C and F-35A have Martin-Baker seats of the same class; that they need the same height
 is an estimate.

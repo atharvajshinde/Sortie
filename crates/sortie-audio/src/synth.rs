@@ -177,6 +177,66 @@ pub fn synth_bomb_release() -> SoundBuffer {
     })
 }
 
+/// An ejection as the pilot hears it (2.2 s): the canopy is blown off, the
+/// catapult fires 0.16 s later, the rocket burns for 0.32 s, and the wind is
+/// left. ESTIMATED: made by ear.
+pub fn synth_seat_fires() -> SoundBuffer {
+    const SEAT_S: f32 = 0.16;
+    const ENDS_S: f32 = 0.48;
+    let (mut low, mut mid) = (0.0_f32, 0.0_f32);
+    struck(0x5EA7_0F12, 2.2, move |t, white| {
+        low += (white - low) * 0.05;
+        mid += (white - mid) * 0.30;
+        let bang = |since: f32, hz: f32| {
+            if since < 0.0 {
+                return 0.0;
+            }
+            let crack = (-since * 70.0).exp() * white;
+            0.6 * crack + (-since * 15.0).exp() * (TAU * hz * since).sin()
+        };
+        let burns =
+            ((t - SEAT_S) / 0.02).clamp(0.0, 1.0) * (1.0 - (t - ENDS_S) / 0.10).clamp(0.0, 1.0);
+        let gusts = 0.75 + 0.25 * (TAU * 5.3 * t).sin() * (TAU * 2.1 * t).cos();
+        let wind = (t / 0.10).min(1.0) * (-t * 1.3).exp() * gusts;
+        0.55 * bang(t, 95.0)
+            + 0.80 * bang(t - SEAT_S, 58.0)
+            + burns * (0.55 * mid + 1.5 * low)
+            + 0.55 * wind * (mid - low)
+    })
+}
+
+/// The parachute from the mortar to the moment it is full (2.6 s): a shot,
+/// lines and cloth rattling out, the blow as it fills, and flapping that dies
+/// down. ESTIMATED: made by ear.
+pub fn synth_chute_opens() -> SoundBuffer {
+    const FULL_S: f32 = 1.35;
+    let (mut low, mut mid) = (0.0_f32, 0.0_f32);
+    struck(0xC9C9_0028, 2.6, move |t, white| {
+        low += (white - low) * 0.07;
+        mid += (white - mid) * 0.35;
+        let shot = (-t * 55.0).exp() * (0.5 * white + (TAU * 130.0 * t).sin());
+        // Cloth beats faster and louder until it is taut.
+        let grows = (t / FULL_S).min(1.0);
+        let beat = (TAU * (11.0 * t + 6.0 * t * t)).sin().max(0.0).powi(3);
+        let rattle = grows
+            * beat
+            * if t < FULL_S {
+                1.0
+            } else {
+                (-(t - FULL_S) * 4.0).exp()
+            };
+        let since = t - FULL_S;
+        let blow = if since < 0.0 {
+            0.0
+        } else {
+            (since / 0.012).min(1.0)
+                * (-since * 9.0).exp()
+                * ((TAU * 47.0 * since).sin() + 1.6 * low + 0.35 * white)
+        };
+        0.45 * shot + 0.50 * rattle * mid + 0.85 * blow + 0.10 * (mid - low) * (-t * 0.5).exp()
+    })
+}
+
 /// Short crack of a cannon round striking metal (0.12 s).
 pub fn synth_gun_hit() -> SoundBuffer {
     struck(0x2020_0102, 0.12, |t, white| {
@@ -397,6 +457,8 @@ mod tests {
             ("gun in the airframe", synth_gun_in_airframe_loop()),
             ("muffled launch", muffled(&synth_missile_launch(), 700.0)),
             ("gun hit", synth_gun_hit()),
+            ("seat", synth_seat_fires()),
+            ("parachute", synth_chute_opens()),
             ("warning", synth_warning_beep()),
             ("near thunder", synth_thunder_near()),
             ("far thunder", synth_thunder_far()),

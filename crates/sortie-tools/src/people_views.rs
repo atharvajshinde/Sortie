@@ -87,13 +87,13 @@ fn stature_m(look: Look) -> f32 {
     }
 }
 
-struct Studio {
-    base: Scene,
-    ground: DVec3,
+pub(crate) struct Studio {
+    pub(crate) base: Scene,
+    pub(crate) ground: DVec3,
 }
 
 impl Studio {
-    fn new(width: u32, height: u32) -> Result<Self, HarnessError> {
+    pub(crate) fn new(width: u32, height: u32) -> Result<Self, HarnessError> {
         let data = find_data_dir().ok_or(HarnessError::MissingDataDir)?;
         let map = Terrain::load(&data.join("terrain/sierra"))?;
         let field = map.desc.airfields.first();
@@ -230,7 +230,7 @@ fn motion(act: Act, t: f32) -> Motion {
 const WALK_MPS: f32 = 1.25;
 
 /// Puts equal pictures into rows of `columns`.
-fn sheet(cells: &[RgbaImage], columns: usize) -> Option<RgbaImage> {
+pub(crate) fn sheet(cells: &[RgbaImage], columns: usize) -> Option<RgbaImage> {
     let (w, h) = (
         cells.first()?.width as usize,
         cells.first()?.height as usize,

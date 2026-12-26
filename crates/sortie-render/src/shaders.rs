@@ -139,6 +139,14 @@ pub const PEOPLE_SHADOW_FRAG: &str = include_str!("../../../data/shaders/people_
 pub const PEOPLE_SHADE_VERT: &str = include_str!("../../../data/shaders/people_shade.vert");
 /// Soft edge of those shadows.
 pub const PEOPLE_SHADE_FRAG: &str = include_str!("../../../data/shaders/people_shade.frag");
+/// Parachutes and their lines, in place already.
+pub const CHUTE_VERT: &str = include_str!("../../../data/shaders/chute.vert");
+/// Light through nylon, seams, soft-edged lines and shade.
+pub const CHUTE_FRAG: &str = concat!(
+    include_str!("../../../data/shaders/common.frag"),
+    include_str!("../../../data/shaders/atmosphere.frag"),
+    include_str!("../../../data/shaders/chute.frag"),
+);
 /// 3D cockpit (Medium/High): normal map, sun shadow, displays and glass.
 pub const COCKPIT_FRAG: &str = concat!(
     include_str!("../../../data/shaders/common.frag"),

@@ -41,6 +41,16 @@ pub struct PeopleViewsArgs {
     pub motions: bool,
 }
 
+/// `escape-views` options.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EscapeViewsArgs {
+    pub render: RenderArgs,
+    /// Only this tier; otherwise Potato and High.
+    pub tier: Option<QualityTier>,
+    /// Only these moments; otherwise all.
+    pub shots: Vec<String>,
+}
+
 /// `cockpit-views` options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CockpitViewsArgs {
@@ -192,6 +202,7 @@ pub enum Command {
     Golden(GoldenArgs),
     CockpitViews(CockpitViewsArgs),
     PeopleViews(PeopleViewsArgs),
+    EscapeViews(EscapeViewsArgs),
     JetViews(JetViewsArgs),
     SkyViews(SkyViewsArgs),
     SkyLapse(SkyViewsArgs),
@@ -228,6 +239,9 @@ Usage:
                                                    Contact sheets of the people of the airbase:
                                                    every look at every level, every pose, and
                                                    all together with their cost in the log
+  sortie-tools escape-views [RENDER OPTIONS] [--tier potato|medium|high] [--shot <NAME>]...
+                                                   Moments of an ejection side by side: seat,
+                                                   drogue, streams, fills, hangs, risers, lies ...
   sortie-tools jet-views [RENDER OPTIONS] [--tier potato|medium|high] [--aircraft <id>]
                              [--lod 0-3] [--loadout <id>] [--gone <n>]
                              [--livery <id>]... [--formation] <POSE:VIEW>...
@@ -399,6 +413,28 @@ where
                 }
             }
             Ok(Command::PeopleViews(out))
+        }
+        "escape-views" => {
+            let (render, extra) = parse_render(&rest, "target/escape")?;
+            let mut out = EscapeViewsArgs {
+                render,
+                tier: None,
+                shots: Vec::new(),
+            };
+            let mut it = extra.into_iter();
+            while let Some(a) = it.next() {
+                let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
+                match a.as_str() {
+                    "--tier" => {
+                        let v = value()?;
+                        let tier = QualityTier::from_name(&v);
+                        out.tier = Some(tier.ok_or_else(|| format!("unknown tier `{v}`"))?);
+                    }
+                    "--shot" => out.shots.push(value()?),
+                    _ => return Err(format!("unknown argument `{a}`")),
+                }
+            }
+            Ok(Command::EscapeViews(out))
         }
         "jet-views" => {
             let (render, extra) = parse_render(&rest, "target/jet")?;

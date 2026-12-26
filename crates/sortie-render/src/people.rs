@@ -18,9 +18,10 @@ use std::path::Path;
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use sortie_assets::{AircraftAssetTier, PeopleModel, Person, PersonMesh, SkinnedVertex};
 use sortie_gl::{
-    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CompressedTextureDesc, CullMode,
-    DepthMode, Filter, Gl, GlError, IndexType, Program, ProgramDesc, Texture2d, TextureDesc,
-    TextureFormat, Uniform, VertexArray, VertexAttribute, Wrap,
+    AttribKind, BlendMode, Buffer, BufferKind, BufferUsage, CompressedFormat,
+    CompressedTextureDesc, CullMode, DepthMode, Filter, Gl, GlError, IndexType, Program,
+    ProgramDesc, Texture2d, TextureDesc, TextureFormat, Uniform, VertexArray, VertexAttribute,
+    Wrap,
 };
 
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
@@ -28,6 +29,7 @@ use crate::livery::block_format;
 use crate::near_lamps::NearLamps;
 use crate::scene::Scene;
 use crate::shaders;
+use crate::sky::{SkyPalette, SkyView};
 use crate::texcomp::compress_srgba_mips;
 
 pub mod motion;
@@ -347,7 +349,7 @@ impl Stance {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Left,
     Right,
 }
@@ -388,10 +390,10 @@ const SHIN_DIR: Vec3 = Vec3::new(0.163, -0.983, -0.086);
 
 /// Builds a pose from directions of limbs and turns of the trunk.
 #[derive(Debug, Default)]
-struct Mannequin {
-    root: Vec3,
+pub(crate) struct Mannequin {
+    pub(crate) root: Vec3,
     /// Turn of a joint in person space, where one is set.
-    turns: [Option<Quat>; Joint::COUNT],
+    pub(crate) turns: [Option<Quat>; Joint::COUNT],
 }
 
 impl Mannequin {
@@ -408,7 +410,7 @@ impl Mannequin {
     }
 
     /// Turns a joint of the trunk, degrees: bow forward, turn left, lean right.
-    fn turn(&mut self, joint: Joint, bow: f32, left: f32, lean: f32) {
+    pub(crate) fn turn(&mut self, joint: Joint, bow: f32, left: f32, lean: f32) {
         let q = Quat::from_rotation_y(left.to_radians())
             * Quat::from_rotation_x(bow.to_radians())
             * Quat::from_rotation_z(lean.to_radians());
@@ -420,14 +422,14 @@ impl Mannequin {
         self.set(joint, parent * q);
     }
 
-    fn shoulder(&mut self, side: Side, up_deg: f32) {
+    pub(crate) fn shoulder(&mut self, side: Side, up_deg: f32) {
         let j = side.pick(Joint::ShoulderL, Joint::ShoulderR);
         let q = Quat::from_rotation_z(side.sign() * up_deg.to_radians());
         self.set(j, self.world(Joint::Chest) * q);
     }
 
     /// Points an arm along two directions given for the left side.
-    fn arm(&mut self, side: Side, upper: Vec3, fore: Vec3) {
+    pub(crate) fn arm(&mut self, side: Side, upper: Vec3, fore: Vec3) {
         let up = Quat::from_rotation_arc(
             side.mirror(UPPER_ARM_DIR).normalize(),
             side.mirror(upper).normalize(),
@@ -440,7 +442,7 @@ impl Mannequin {
 
     /// Points a hand along `dir` with its thumb side towards `thumb`, after
     /// [`Mannequin::arm`].
-    fn hand(&mut self, side: Side, dir: Vec3, thumb: Vec3) {
+    pub(crate) fn hand(&mut self, side: Side, dir: Vec3, thumb: Vec3) {
         let frame = |along: Vec3, thumb: Vec3| {
             let y = side.mirror(along).normalize();
             let x = y.cross(side.mirror(thumb)).normalize();
@@ -461,7 +463,7 @@ impl Mannequin {
     }
 
     /// Closes the fingers further, degrees.
-    fn fingers(&mut self, side: Side, close: f32) {
+    pub(crate) fn fingers(&mut self, side: Side, close: f32) {
         let hand = self.world(side.pick(Joint::HandL, Joint::HandR));
         let axis = side.mirror(KNUCKLES).normalize();
         let q = Quat::from_axis_angle(axis, side.sign() * close.to_radians());
@@ -470,7 +472,7 @@ impl Mannequin {
 
     /// Points a leg along two directions given for the left side, with the
     /// sole flat on the ground and the toes `out` degrees outwards.
-    fn leg(&mut self, side: Side, thigh: Vec3, shin: Vec3, out: f32) {
+    pub(crate) fn leg(&mut self, side: Side, thigh: Vec3, shin: Vec3, out: f32) {
         let yaw = Quat::from_rotation_y(side.sign() * (out - TOES_OUT_DEG).to_radians());
         let up = yaw * side.mirror(THIGH_DIR).normalize();
         let up = Quat::from_rotation_arc(up, side.mirror(thigh).normalize()) * yaw;
@@ -482,14 +484,14 @@ impl Mannequin {
     }
 
     /// Tips the toes of a foot down, degrees; over 90 they point back.
-    fn foot(&mut self, side: Side, tip: f32) {
+    pub(crate) fn foot(&mut self, side: Side, tip: f32) {
         self.set(
             side.pick(Joint::FootL, Joint::FootR),
             Quat::from_rotation_x(tip.to_radians()),
         );
     }
 
-    fn pose(&self) -> PersonPose {
+    pub(crate) fn pose(&self) -> PersonPose {
         let mut out = PersonPose {
             root_offset_m: self.root,
             ..PersonPose::default()
@@ -532,13 +534,13 @@ impl PersonInstance {
 
 /// A turn and a move as a dual quaternion.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Rigid {
+pub(crate) struct Rigid {
     turn: Vec4,
     shift: Vec4,
 }
 
 impl Rigid {
-    fn new(turn: Quat, shift: Vec3) -> Self {
+    pub(crate) fn new(turn: Quat, shift: Vec3) -> Self {
         let half = Quat::from_xyzw(shift.x, shift.y, shift.z, 0.0) * turn;
         Self {
             turn: turn.into(),
@@ -567,7 +569,7 @@ impl Rigid {
         v + 2.0 * q.cross(q.cross(v) + v * self.turn.w)
     }
 
-    fn moved(self, p: Vec3) -> Vec3 {
+    pub(crate) fn moved(self, p: Vec3) -> Vec3 {
         let (q, d) = (self.turn.truncate(), self.shift.truncate());
         let shift = 2.0 * (d * self.turn.w - q * self.shift.w + q.cross(d));
         self.turned(p) + shift
@@ -575,13 +577,13 @@ impl Rigid {
 }
 
 /// Joints of one person in the model's own pose.
-#[derive(Debug, Clone, PartialEq)]
-struct Skeleton {
-    at: [Vec3; Joint::COUNT],
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Skeleton {
+    pub(crate) at: [Vec3; Joint::COUNT],
 }
 
 impl Skeleton {
-    fn of(person: &Person) -> Option<Self> {
+    pub(crate) fn of(person: &Person) -> Option<Self> {
         let mut at = [Vec3::ZERO; Joint::COUNT];
         if person.joints.len() != Joint::COUNT {
             return None;
@@ -596,7 +598,7 @@ impl Skeleton {
     }
 
     /// Where `pose` puts every joint, and how each one moves what hangs on it.
-    fn solve(&self, pose: &PersonPose) -> ([Vec3; Joint::COUNT], [Rigid; Joint::COUNT]) {
+    pub(crate) fn solve(&self, pose: &PersonPose) -> ([Vec3; Joint::COUNT], [Rigid; Joint::COUNT]) {
         let hips = self.at[Joint::Hips as usize];
         let mut at = [Vec3::ZERO; Joint::COUNT];
         let mut turn = [Quat::IDENTITY; Joint::COUNT];
@@ -618,7 +620,7 @@ impl Skeleton {
 
 /// Bytes of a streamed vertex: position, packed normal and Potato's lamplight,
 /// texture place.
-const STRIDE: usize = 20;
+pub(crate) const STRIDE: usize = 20;
 
 /// How `bones` move `v`.
 fn moved(v: &SkinnedVertex, bones: &[Rigid; Joint::COUNT]) -> Rigid {
@@ -632,7 +634,7 @@ fn moved(v: &SkinnedVertex, bones: &[Rigid; Joint::COUNT]) -> Rigid {
 
 /// Adds the vertices of `mesh` in the pose of `bones` to `out`, moved into
 /// camera-relative space by `place`. `lamps` light them here on Potato.
-fn skin(
+pub(crate) fn skin(
     mesh: &PersonMesh,
     bones: &[Rigid; Joint::COUNT],
     place: Rigid,
@@ -713,9 +715,9 @@ fn choose_levels(tier: QualityTier, distances_m: &[f32], sizes: [usize; 3]) -> V
 }
 
 #[derive(Debug)]
-struct PeopleProgram {
-    program: Program,
-    atmo: AtmosphereUniforms,
+pub(crate) struct PeopleProgram {
+    pub(crate) program: Program,
+    pub(crate) atmo: AtmosphereUniforms,
     u_view_proj: Uniform,
     u_color_tex: Uniform,
     u_detail_tex: Uniform,
@@ -723,7 +725,7 @@ struct PeopleProgram {
 }
 
 impl PeopleProgram {
-    fn new(gl: &Gl, potato: bool) -> Result<Self, GlError> {
+    pub(crate) fn new(gl: &Gl, potato: bool) -> Result<Self, GlError> {
         let define = if potato { "#define POTATO 1\n" } else { "" };
         let program = gl.create_program(&ProgramDesc {
             label: "people",
@@ -741,30 +743,180 @@ impl PeopleProgram {
             program,
         })
     }
+
+    /// Everything that is the same for all that is drawn next.
+    pub(crate) fn begin(
+        &self,
+        view: &SkyView,
+        palette: &SkyPalette,
+        view_proj: Mat4,
+        end_m: f32,
+        pictures: &Pictures,
+    ) -> Result<(), GlError> {
+        self.program.bind();
+        self.program
+            .set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        self.atmo.apply(&self.program, view, palette, [0.0; 3]);
+        self.program.set_f32(&self.u_fade_end_m, end_m);
+        pictures.color.bind(0)?;
+        self.program.set_i32(&self.u_color_tex, 0);
+        if let Some(detail) = &pictures.detail {
+            detail.bind(1)?;
+            self.program.set_i32(&self.u_detail_tex, 1);
+        }
+        Ok(())
+    }
+}
+
+/// The colour picture of a model file, ready for the GPU.
+#[derive(Debug)]
+pub(crate) enum ColorData {
+    /// Compressed, with every smaller size.
+    Blocks(CompressedFormat, Vec<Vec<u8>>),
+    /// As it was read.
+    Plain,
+}
+
+impl ColorData {
+    /// Compresses the picture if the GPU knows a `format`. Takes a while, and
+    /// needs no GL.
+    pub(crate) fn of(model: &PeopleModel, format: Option<CompressedFormat>) -> Self {
+        let c = &model.color;
+        format.map_or(Self::Plain, |f| {
+            Self::Blocks(f, compress_srgba_mips(&c.rgba, c.width, c.height, f))
+        })
+    }
+}
+
+/// The two pictures that everybody in a model file shares.
+#[derive(Debug)]
+pub(crate) struct Pictures {
+    color: Texture2d,
+    /// Potato has none.
+    detail: Option<Texture2d>,
+}
+
+impl Pictures {
+    pub(crate) fn upload(
+        gl: &Gl,
+        model: &PeopleModel,
+        color: &ColorData,
+        tier: QualityTier,
+    ) -> Result<Self, GlError> {
+        let anisotropy = if tier == QualityTier::Potato {
+            1.0
+        } else {
+            4.0
+        };
+        let plain = |image: &sortie_assets::DecodedImage, format| {
+            gl.create_texture_2d(&TextureDesc {
+                width: image.width,
+                height: image.height,
+                format,
+                filter: Filter::Trilinear,
+                wrap: Wrap::Clamp,
+                anisotropy,
+                data: Some(&image.rgba),
+            })
+        };
+        let color = match color {
+            ColorData::Blocks(format, levels) => {
+                gl.create_compressed_texture_2d(&CompressedTextureDesc {
+                    width: model.color.width,
+                    height: model.color.height,
+                    format: *format,
+                    levels,
+                    wrap: Wrap::Clamp,
+                    anisotropy,
+                })?
+            }
+            ColorData::Plain => plain(&model.color, TextureFormat::Srgba8)?,
+        };
+        let detail = match &model.detail {
+            Some(image) => Some(plain(image, TextureFormat::Rgba8)?),
+            None => None,
+        };
+        Ok(Self { color, detail })
+    }
+
+    /// One grey dot, until the real ones are there.
+    pub(crate) fn blank(gl: &Gl, tier: QualityTier) -> Result<Self, GlError> {
+        let dot = |format| {
+            gl.create_texture_2d(&TextureDesc {
+                width: 1,
+                height: 1,
+                format,
+                filter: Filter::Trilinear,
+                wrap: Wrap::Clamp,
+                anisotropy: 1.0,
+                data: Some(&[128, 128, 128, 255]),
+            })
+        };
+        Ok(Self {
+            color: dot(TextureFormat::Srgba8)?,
+            detail: match tier {
+                QualityTier::Potato => None,
+                QualityTier::Medium | QualityTier::High => Some(dot(TextureFormat::Rgba8)?),
+            },
+        })
+    }
+}
+
+/// Which pictures a tier gets.
+pub(crate) fn asset_tier(tier: QualityTier) -> AircraftAssetTier {
+    match tier {
+        QualityTier::Potato => AircraftAssetTier::Potato,
+        QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
+    }
+}
+
+/// Where the parts of a streamed vertex of a person are.
+pub(crate) const BODY_ATTRIBUTES: [VertexAttribute; 3] = [
+    attr(0, 3, AttribKind::F32, 0),
+    attr(1, 4, AttribKind::I8Norm, 12),
+    attr(2, 2, AttribKind::U16, 16),
+];
+
+pub(crate) const fn attr(
+    location: u32,
+    components: u8,
+    kind: AttribKind,
+    offset: usize,
+) -> VertexAttribute {
+    VertexAttribute {
+        location,
+        components,
+        kind,
+        offset,
+    }
 }
 
 /// A streamed mesh.
 #[derive(Debug)]
-struct Stream {
-    vao: VertexArray,
+pub(crate) struct Stream {
+    pub(crate) vao: VertexArray,
     vbo: Buffer,
     ibo: Buffer,
 }
 
 impl Stream {
-    fn new(gl: &Gl, stride: usize, attributes: &[VertexAttribute]) -> Result<Self, GlError> {
+    pub(crate) fn new(
+        gl: &Gl,
+        stride: usize,
+        attributes: &[VertexAttribute],
+    ) -> Result<Self, GlError> {
         let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
         let ibo = gl.create_buffer(BufferKind::Index, BufferUsage::Stream)?;
         let vao = gl.create_vertex_array(&vbo, Some((&ibo, IndexType::U32)), stride, attributes)?;
         Ok(Self { vao, vbo, ibo })
     }
 
-    fn draw(&mut self, gl: &Gl, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
+    pub(crate) fn draw(&mut self, gl: &Gl, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
         self.upload(vertices, indices)?;
         gl.draw_indexed_triangles(&self.vao, 0, indices.len() / 4)
     }
 
-    fn upload(&mut self, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
+    pub(crate) fn upload(&mut self, vertices: &[u8], indices: &[u8]) -> Result<(), GlError> {
         self.vbo.upload(vertices)?;
         self.ibo.upload(indices)
     }
@@ -776,8 +928,7 @@ pub(crate) struct PeoplePass {
     tier: QualityTier,
     people: Vec<(Skeleton, [PersonMesh; 3])>,
     sizes: [usize; 3],
-    color: Texture2d,
-    detail: Option<Texture2d>,
+    pictures: Pictures,
     program: PeopleProgram,
     shade: Program,
     shade_u_view_proj: Uniform,
@@ -792,11 +943,7 @@ pub(crate) struct PeoplePass {
 impl PeoplePass {
     /// Reads `<data>/people` and uploads it.
     pub(crate) fn load(gl: &Gl, data: &Path, tier: QualityTier) -> Result<Self, PeopleError> {
-        let asset_tier = match tier {
-            QualityTier::Potato => AircraftAssetTier::Potato,
-            QualityTier::Medium | QualityTier::High => AircraftAssetTier::High,
-        };
-        let model = PeopleModel::load(&data.join("people"), asset_tier)?;
+        let model = PeopleModel::load(&data.join("people"), asset_tier(tier))?;
         let people = Look::ALL
             .iter()
             .map(|look| {
@@ -812,45 +959,8 @@ impl PeoplePass {
                 *most = m.triangles().max(*most);
             }
         }
-        let anisotropy = if tier == QualityTier::Potato {
-            1.0
-        } else {
-            4.0
-        };
-        let color = &model.color;
-        let (width, height) = (color.width, color.height);
-        let plain = |image: &sortie_assets::DecodedImage, format| {
-            gl.create_texture_2d(&TextureDesc {
-                width: image.width,
-                height: image.height,
-                format,
-                filter: Filter::Trilinear,
-                wrap: Wrap::Clamp,
-                anisotropy,
-                data: Some(&image.rgba),
-            })
-        };
-        let color = match block_format(gl, tier) {
-            Some(format) => gl.create_compressed_texture_2d(&CompressedTextureDesc {
-                width,
-                height,
-                format,
-                levels: &compress_srgba_mips(&color.rgba, width, height, format),
-                wrap: Wrap::Clamp,
-                anisotropy,
-            })?,
-            None => plain(color, TextureFormat::Srgba8)?,
-        };
-        let detail = match &model.detail {
-            Some(image) => Some(plain(image, TextureFormat::Rgba8)?),
-            None => None,
-        };
-        let attr = |location, components, kind, offset| VertexAttribute {
-            location,
-            components,
-            kind,
-            offset,
-        };
+        let color = ColorData::of(&model, block_format(gl, tier));
+        let pictures = Pictures::upload(gl, &model, &color, tier)?;
         let shade = gl.create_program(&ProgramDesc {
             label: "people-shade",
             vertex: shaders::PEOPLE_SHADE_VERT,
@@ -862,21 +972,12 @@ impl PeoplePass {
             tier,
             people,
             sizes,
-            color,
-            detail,
+            pictures,
             program: PeopleProgram::new(gl, tier == QualityTier::Potato)?,
             shade_u_view_proj: shade.uniform("u_view_proj"),
             shade_u_fade_end_m: shade.uniform("u_fade_end_m"),
             shade,
-            bodies: Stream::new(
-                gl,
-                STRIDE,
-                &[
-                    attr(0, 3, AttribKind::F32, 0),
-                    attr(1, 4, AttribKind::I8Norm, 12),
-                    attr(2, 2, AttribKind::U16, 16),
-                ],
-            )?,
+            bodies: Stream::new(gl, STRIDE, &BODY_ATTRIBUTES)?,
             blobs: Stream::new(
                 gl,
                 24,
@@ -958,18 +1059,8 @@ impl PeoplePass {
         // Collars and hems are open below, so both sides show.
         gl.set_cull(CullMode::None);
         let p = &self.program;
-        p.program.bind();
-        p.program
-            .set_mat4(&p.u_view_proj, &view_proj.to_cols_array());
-        p.atmo
-            .apply(&p.program, &scene.view, &scene.palette, [0.0; 3]);
-        p.program.set_f32(&p.u_fade_end_m, end_m);
-        self.color.bind(0)?;
-        p.program.set_i32(&p.u_color_tex, 0);
-        if let Some(detail) = &self.detail {
-            detail.bind(1)?;
-            p.program.set_i32(&p.u_detail_tex, 1);
-        }
+        let (view, palette) = (&scene.view, &scene.palette);
+        p.begin(view, palette, view_proj, end_m, &self.pictures)?;
         if potato || lit.iter().all(|(_, near)| near.dark()) {
             p.atmo
                 .light_object(&p.program, &scene.palette, &NearLamps::default(), true);

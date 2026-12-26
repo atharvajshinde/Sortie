@@ -26,6 +26,12 @@ and validating sourced **CC0 / CC-BY** aircraft and cockpit models
 
 `preprocess_aircraft.py` is the older way, for finished models from elsewhere. No shipped jet uses it now.
 
+## The ejection
+
+`escape.py` builds the pilot, the seat, the survival kit, the raft and the life preserver into `data/escape/`, with `escape_gear.py` for the
+shapes and `escape_paint.py` for the pictures. It uses the pipeline of `people.py` and the same CC0 body. The parachute is not a model: the
+game works out its cloth (`crates/sortie-render/src/jumper/cloth.rs`). `sortie-tools escape-views` shows the result in every phase.
+
 ## Scripts
 
 ```bash

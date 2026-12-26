@@ -7,9 +7,12 @@
 //! data"): below 250 knots the parachute is fired after 0.20 s, the seat lets
 //! go after 0.45 s and the parachute is full after 1.8 s; faster, a drogue
 //! brakes the seat first and it is 1.17, 1.42 and 2.8 s; above 15,000 ft the
-//! seat waits under its drogue. Sizes, masses and drag are estimates.
+//! seat waits under its drogue. Sizes, masses and drag are estimates, and so
+//! is how seat and pilot turn: the seat keeps the attitude of the jet on its
+//! rails, tips back as it leaves them, and is swung round by its drogue or
+//! held by its pitch rocket; the pilot is swung under the parachute.
 
-use glam::{DQuat, DVec3};
+use glam::{DMat3, DQuat, DVec3};
 use sortie_core::breakup::{Breaks, Shape};
 
 use crate::GRAVITY_MPS2;
@@ -34,8 +37,23 @@ const FULL_S: f64 = 1.6;
 /// The rocket burns this long, seconds (estimated: it carries a seat fired on
 /// the ground to about 32 m, with the parachute opening on the way up).
 const BURNS_S: f64 = 0.32;
-/// The seat turns itself upright this quickly, 1/s (estimated).
-const UPRIGHT_PER_S: f64 = 4.0;
+/// Length of the rails on which the seat leaves the jet, metres.
+const RAILS_M: f64 = 1.1;
+/// How quickly the seat tips back when it leaves them, rad/s.
+const TIPS_RAD_S: f64 = 2.2;
+/// How the seat is turned by its pitch rocket, and by its drogue: rad/s, and
+/// the share of critical damping.
+const STEERS: (f64, f64) = (6.0, 0.55);
+const TOWED: (f64, f64) = (7.5, 0.30);
+/// The same for the pilot below the parachute, streaming and open.
+const HANGS: ((f64, f64), (f64, f64)) = ((9.0, 0.35), (4.2, 0.16));
+/// The pilot turns slowly under the lines, rad and rad/s.
+const TWISTS: (f64, f64) = (0.45, 0.55);
+/// The survival kit drops on its line this long after seat and pilot part,
+/// seconds.
+const KIT_S: f64 = 4.0;
+/// Places kept of the trail of the rocket.
+pub const TRAIL: usize = 12;
 
 /// Drag areas over mass, m²/kg: pilot in the seat, with the drogue, alone, and
 /// under a parachute 8.5 m wide, which sinks at 6.4 m/s.
@@ -117,6 +135,16 @@ pub struct Escape {
     pub wet: bool,
     /// How it ends.
     pub verdict: Verdict,
+    /// Turn of the pilot's body, body to NED: ahead, right, down.
+    pub body: DQuat,
+    /// Where the rocket has burned, first to last, and when. Smoke stays there.
+    pub trail: [(DVec3, f64); TRAIL],
+    /// How many of these are filled.
+    pub trail_len: usize,
+    /// How the body and, before that, the seat turns, NED rad/s.
+    pub turn_rate: DVec3,
+    /// How far the seat has moved along its rails, metres.
+    risen_m: f64,
     up_rate: DVec3,
     fast: bool,
     /// Age at which the parachute is fired, once that is known.
@@ -129,7 +157,7 @@ impl Escape {
         let eye = DVec3::from(breaks.eye_m);
         let at = |body: DVec3| jet.pos_ned_m + jet.att * body;
         let spin = jet.omega_body_rad_s;
-        let canopy = eye + DVec3::new(-0.4, 0.0, -0.1);
+        let canopy = Self::canopy_middle_m(breaks);
         let seat = eye + DVec3::new(-0.1, 0.0, 0.62);
         let nose = jet.att * DVec3::X;
         let high = jet.altitude_m() >= HIGH_M;
@@ -154,10 +182,20 @@ impl Escape {
             down_s: None,
             wet: false,
             verdict,
+            body: jet.att,
+            trail: [(DVec3::ZERO, 0.0); TRAIL],
+            trail_len: 0,
+            turn_rate: jet.att * spin,
+            risen_m: 0.0,
             up_rate: DVec3::ZERO,
             fast,
             fired_s: (!high).then_some(SEAT_FIRES_S + chute_s),
         }
+    }
+
+    /// Middle of the canopy while it is shut, body metres.
+    pub fn canopy_middle_m(breaks: &Breaks) -> DVec3 {
+        DVec3::from(breaks.eye_m) + DVec3::new(-0.4, 0.0, -0.1)
     }
 
     /// Whether the seat has left the jet.
@@ -190,6 +228,34 @@ impl Escape {
         self.fired_ago_s() > PART_S
     }
 
+    /// Seconds since seat and pilot parted, if they have.
+    pub fn parted_ago_s(&self) -> Option<f64> {
+        Some(self.fired_ago_s() - PART_S).filter(|s| *s > 0.0)
+    }
+
+    /// Seconds since the parachute was fired, if it was.
+    pub fn chute_age_s(&self) -> Option<f64> {
+        Some(self.fired_ago_s()).filter(|s| *s > 0.0)
+    }
+
+    /// Seconds since the drogue was fired.
+    pub fn drogue_age_s(&self) -> f64 {
+        self.age_s - SEAT_FIRES_S - DROGUE_S
+    }
+
+    /// Seconds since the survival kit dropped on its line. It stays on a
+    /// pilot who never got a parachute, or who is down before.
+    pub fn kit_age_s(&self) -> Option<f64> {
+        let flew_s = self.parted_ago_s()? - self.down_s.unwrap_or(0.0);
+        let hangs = self.verdict != Verdict::TooLow && flew_s > KIT_S;
+        hangs.then(|| self.parted_ago_s().unwrap_or(0.0) - KIT_S)
+    }
+
+    /// The seat is still on its rails.
+    pub fn on_rails(&self) -> bool {
+        self.risen_m < RAILS_M
+    }
+
     /// Moves everything on by one tick.
     pub fn step<G, W>(&mut self, around: &Surroundings<'_, G, W>, dt_s: f64)
     where
@@ -202,6 +268,10 @@ impl Escape {
             self.fired_s = Some(self.age_s + LOWER_S);
         }
         if self.has_parted() {
+            if self.fired_ago_s() - PART_S <= dt_s {
+                // Empty, it is thrown back and tumbles.
+                self.seat.omega_body_rad_s += DVec3::new(0.8, 2.6, 0.5);
+            }
             self.seat.step(&SEAT, SEAT_KG_M2, around, dt_s);
         }
         if let Some(s) = &mut self.down_s {
@@ -210,8 +280,10 @@ impl Escape {
         }
         self.fall(around, dt_s);
         self.swing(around, dt_s);
-        if !self.has_parted() {
-            self.ride(dt_s);
+        if self.has_parted() {
+            self.hang(dt_s);
+        } else {
+            self.ride(self.flow(around), dt_s);
         }
         self.come_down(around);
     }
@@ -271,19 +343,73 @@ impl Escape {
         self.up = (self.up + self.up_rate * dt_s).normalize_or(DVec3::NEG_Z);
     }
 
-    /// The seat stays under the pilot, and steers itself upright.
-    fn ride(&mut self, dt_s: f64) {
+    /// Turns the body towards `to` like a spring of `w` rad/s with this share
+    /// of critical damping.
+    fn turn_to(&mut self, to: DQuat, (w, damping): (f64, f64), dt_s: f64) {
+        let mut off = to * self.body.inverse();
+        if off.w < 0.0 {
+            off = -off;
+        }
+        self.turn_rate +=
+            (off.to_scaled_axis() * w * w - self.turn_rate * 2.0 * damping * w) * dt_s;
+        self.spin(dt_s);
+    }
+
+    fn spin(&mut self, dt_s: f64) {
+        self.body = (DQuat::from_scaled_axis(self.turn_rate * dt_s) * self.body).normalize();
+    }
+
+    /// Pilot and seat are one body: on the rails it turns with the jet, then
+    /// its pitch rocket holds it upright, or the drogue pulls its back round.
+    fn ride(&mut self, flow: DVec3, dt_s: f64) {
+        if self.on_rails() {
+            if self.has_left() {
+                let burned_s = self.age_s - SEAT_FIRES_S;
+                self.risen_m = 0.5 * SEAT_MPS2 * burned_s * burned_s;
+            }
+            self.spin(dt_s);
+            if !self.on_rails() {
+                self.turn_rate += self.body * DVec3::Y * TIPS_RAD_S;
+            }
+        } else if self.has_drogue() {
+            let ahead = -flow.normalize_or(DVec3::X);
+            self.turn_to(facing(ahead, DVec3::Z, self.heading_rad), TOWED, dt_s);
+        } else {
+            self.turn_to(DQuat::from_rotation_z(self.heading_rad), STEERS, dt_s);
+        }
         self.seat.pos_ned_m = self.pilot_ned_m;
         self.seat.vel_ned_mps = self.vel_ned_mps;
-        if self.has_left() {
-            let upright = DQuat::from_rotation_z(self.heading_rad);
-            self.seat.att = self
-                .seat
-                .att
-                .slerp(upright, (UPRIGHT_PER_S * dt_s).min(1.0));
-            // It is thrown back and tumbles once it is empty.
-            self.seat.omega_body_rad_s = DVec3::new(0.8, 2.6, 0.5);
+        self.seat.att = self.body;
+        self.seat.omega_body_rad_s = self.body.inverse() * self.turn_rate;
+        self.leave_smoke();
+    }
+
+    fn leave_smoke(&mut self) {
+        let share = (self.age_s - SEAT_FIRES_S) / BURNS_S;
+        let due = self.trail_len as f64 / (TRAIL - 1) as f64;
+        if self.trail_len < TRAIL && share >= due {
+            let under = self.pilot_ned_m + self.body * DVec3::new(-0.2, 0.0, 0.7);
+            self.trail[self.trail_len] = (under, self.age_s);
+            self.trail_len += 1;
         }
+    }
+
+    /// The pilot swings below the lines, later than they do.
+    fn hang(&mut self, dt_s: f64) {
+        let (streams, open) = HANGS;
+        let k = self.open * self.open;
+        let how = (
+            streams.0 + (open.0 - streams.0) * k,
+            streams.1 + (open.1 - streams.1) * k,
+        );
+        let hung_s = self.parted_ago_s().unwrap_or(0.0);
+        let twist = TWISTS.0 * (hung_s * TWISTS.1).sin();
+        let (sin, cos) = (self.heading_rad + twist).sin_cos();
+        // Upright below the lines; ahead is what is left of the heading.
+        let down = -self.up;
+        let ahead = DVec3::new(cos, sin, 0.0);
+        let ahead = (ahead - down * ahead.dot(down)).normalize_or(self.body * DVec3::X);
+        self.turn_to(facing(ahead, down, self.heading_rad), how, dt_s);
     }
 
     fn come_down<G, W>(&mut self, around: &Surroundings<'_, G, W>)
@@ -307,6 +433,15 @@ impl Escape {
         self.wet = wet;
         self.down_s = Some(0.0);
     }
+}
+
+/// The turn that looks along `ahead` with its feet as near to `down` as they
+/// can be; `heading_rad` helps out if both are the same.
+fn facing(ahead: DVec3, down: DVec3, heading_rad: f64) -> DQuat {
+    let level = DVec3::new(-heading_rad.sin(), heading_rad.cos(), 0.0);
+    let right = down.cross(ahead).try_normalize().unwrap_or(level);
+    let down = ahead.cross(right).normalize_or(DVec3::Z);
+    DQuat::from_mat3(&DMat3::from_cols(right.cross(down), right, down)).normalize()
 }
 
 #[cfg(test)]

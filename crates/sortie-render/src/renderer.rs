@@ -953,13 +953,13 @@ impl Renderer {
         if scene.show_terrain {
             self.jumpers.draw(
                 &self.gl,
-                &self.lit,
                 &scene.ordnance.jumpers,
+                !scene.aircraft.is_empty() || scene.cockpit.is_some(),
                 self.tier,
                 &scene.view,
                 &here,
-                plain_albedo,
                 view_proj,
+                (rw, rh),
             )?;
         }
 
@@ -1064,6 +1064,10 @@ impl Renderer {
                 scene.time_s,
                 |rel| air(rel) * sight(rel),
             )?;
+        }
+        if scene.show_terrain {
+            self.jumpers
+                .draw_lines(&self.gl, &scene.view, &here, view_proj)?;
         }
         self.effects.draw(
             &self.gl,

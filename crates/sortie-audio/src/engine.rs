@@ -59,6 +59,8 @@ pub struct AudioFrameInput {
     pub trigger_release: bool,
     /// The canopy goes and the ejection seat fires.
     pub trigger_eject: bool,
+    /// The parachute of the player's seat is fired.
+    pub trigger_chute: bool,
     /// The ground is near and nothing helps: the alarm hurries.
     pub alarm_hurries: bool,
     /// How far the jet and the wind have gone dull, `0.0..=1.0`.
@@ -230,6 +232,8 @@ pub struct FighterMixer {
     flare_sfx: SoundBuffer,
     explosion_sfx: SoundBuffer,
     release_sfx: SoundBuffer,
+    seat_sfx: SoundBuffer,
+    chute_sfx: SoundBuffer,
     thunder_near_sfx: SoundBuffer,
     thunder_far_sfx: SoundBuffer,
     hit_sfx: SoundBuffer,
@@ -293,6 +297,8 @@ impl FighterMixer {
             flare_sfx: synth::synth_flare_pop(),
             explosion_sfx: synth::synth_explosion(),
             release_sfx: synth::synth_bomb_release(),
+            seat_sfx: synth::synth_seat_fires(),
+            chute_sfx: synth::synth_chute_opens(),
             thunder_near_sfx: synth::synth_thunder_near(),
             thunder_far_sfx: synth::synth_thunder_far(),
             hit_sfx: synth::synth_gun_hit(),
@@ -434,8 +440,10 @@ impl FighterMixer {
         }
 
         if input.trigger_eject {
-            self.spawn_one_shot(self.explosion_sfx.clone(), 0.9 * self.levels.weapons);
-            self.spawn_one_shot(self.missile_aboard_sfx.clone(), 1.2 * self.levels.weapons);
+            self.spawn_one_shot(self.seat_sfx.clone(), 1.1 * self.levels.weapons);
+        }
+        if input.trigger_chute {
+            self.spawn_one_shot(self.chute_sfx.clone(), 0.8 * self.levels.weapons);
         }
         if input.trigger_release {
             self.spawn_one_shot(self.release_sfx.clone(), 0.75 * self.levels.weapons);

@@ -62,3 +62,49 @@ fn above_15_000_feet_the_parachute_waits() {
     assert!(-first.pilot_ned_m.z < HIGH_M && first.age_s > 4.0);
     assert!(end.open >= 1.0);
 }
+
+#[test]
+fn the_seat_keeps_the_attitude_of_the_jet_on_its_rails_and_then_steers() {
+    for mps in [100.0, 190.0] {
+        let (_, seen) = out(500.0, mps, DVec3::ZERO, 4.0);
+        let start = seen[0].body;
+        for e in seen.iter().filter(|e| e.on_rails()) {
+            assert!(e.body.angle_between(start) < 0.05, "{}", e.age_s);
+        }
+        let left = seen.iter().find(|e| !e.on_rails()).expect("leaves");
+        assert!((0.12..0.16).contains(&(left.age_s - SEAT_FIRES_S)));
+        // It tips, but never turns over.
+        let most = (seen.iter().filter(|e| !e.has_parted()))
+            .map(|e| (e.body * DVec3::Z).z)
+            .fold(1.0, f64::min);
+        assert!((0.3..0.999).contains(&most), "{mps}: {most}");
+    }
+}
+
+#[test]
+fn the_body_swings_and_then_hangs_below_the_parachute() {
+    let (end, seen) = out(500.0, 190.0, DVec3::ZERO, 25.0);
+    let off = |e: &Escape| (e.body * DVec3::NEG_Z).angle_between(e.up);
+    let most = (seen.iter().filter(|e| e.has_parted()))
+        .map(off)
+        .fold(0.0, f64::max);
+    assert!((0.3..2.6).contains(&most), "{most}");
+    assert!(off(&end) < 0.12, "{}", off(&end));
+    assert!(seen.iter().all(|e| e.body.is_normalized()));
+}
+
+#[test]
+fn the_kit_drops_and_the_rocket_leaves_its_smoke() {
+    let (end, seen) = out(500.0, 100.0, DVec3::ZERO, 12.0);
+    let kit = seen.iter().find(|e| e.kit_age_s().is_some()).expect("kit");
+    let hung_s = kit.parted_ago_s().expect("parted");
+    assert!((hung_s - KIT_S).abs() < 0.02);
+    assert_eq!(end.trail_len, TRAIL);
+    let trail = &end.trail;
+    assert!(trail.windows(2).all(|w| w[1].1 > w[0].1));
+    assert!(trail[TRAIL - 1].0.z < trail[0].0.z - 4.0, "it rises");
+    // Nothing drops from a pilot who is already down.
+    let (low, _) = out(1.5, 0.5, DVec3::ZERO, 30.0);
+    let flew_s = low.parted_ago_s().expect("parted") - low.down_s.expect("down");
+    assert_eq!(low.kit_age_s().is_some(), flew_s > KIT_S);
+}

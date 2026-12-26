@@ -47,7 +47,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Cold start and taxi**: battery to generator by hand or by one key, one engine of a twin after the other, and a line to the runway | |
 | **An airbase at work**: a ground crew pulls the chocks and guides you out and back in with real marshalling signals. Up to 20 people look after jets, carry tools and stand guard. Jets, vehicles and buildings are solid, and hitting them does damage by speed | Lamps shine through things at night: jets cast no shadow under them |
 | **Crashes with a cause**: legs fold, bellies scrape, wings, tails and noses break off and stay where they fall, wrecks tumble and burn. A gentle landing without wheels can be survived. When nothing helps any more, you see the last seconds from the cockpit, then all goes dark | The middle of a jet never breaks in two |
-| **Ejection seat** with the published limits of the real one. You watch your parachute from outside, and computer pilots eject too. The debrief says whether you lived | You cannot steer the parachute |
+| **Ejection seat** with the published limits of the real one. You see it from outside: the canopy flies off, the seat rides up its rails on its rocket, the drogue steadies it, and the parachute streams out and fills. The pilot lands and rolls, or floats beside a raft. Computer pilots eject too. The debrief says whether you lived | You cannot steer the parachute |
 | **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
 | **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | |

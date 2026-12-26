@@ -6,6 +6,7 @@
 //!   golden image in `tests/golden/` (or replaces them with `--update`).
 //! * `cockpit-views` renders a 3D cockpit looking in seven directions.
 //! * `people-views` renders contact sheets of the people of the airbase.
+//! * `escape-views` renders moments of an ejection side by side.
 //! * `jet-views` renders an aircraft in named poses from named sides.
 //! * `sky-views` renders a contact sheet of the sky at set sun heights.
 //! * `sky-lapse` plays an evening in one view and looks for jumps.
@@ -22,6 +23,7 @@
 mod args;
 mod bake;
 mod cockpit_views;
+mod escape_views;
 mod font_bake;
 mod harness;
 mod jet_views;
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
         Command::SkyLapse(a) => sky_lapse::run(&a),
         Command::CockpitViews(a) => cockpit_views::run(&a).map(|()| true),
         Command::PeopleViews(a) => people_views::run(&a).map(|()| true),
+        Command::EscapeViews(a) => escape_views::run(&a).map(|()| true),
         Command::OnlineTrip(a) => match online_trip::run(&a) {
             Ok(good) => Ok(good),
             Err(e) => {

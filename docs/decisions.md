@@ -1984,3 +1984,21 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-939: Equal vertices are joined when they are loaded or built** (`weld.rs`). The pilot had three for every triangle, and bushes six for a card of
   four corners. Shadow maps of the cockpit have shapes of their own with places only, a third of the vertices. No triangle changes.
 - **D-940: A bush that is still wholly in the ground is left out in its vertex shader,** before its shadow is looked up.
+
+## A closer look at the ejection (2026-12-26)
+
+- **D-941: The pilot, seat, kit, raft and life preserver are models** (`data/escape/`, 13 MB), built by `tools/blender/escape.py` on the CC0 body that
+  the people of the airbase have. No fighter pilot or ejection seat under CC0 or CC-BY was found to download. This replaces the simple shapes of
+  D-805. They are read on another thread while jets fly, so the first ejection waits for nothing.
+- **D-942: The parachute is worked out, not modelled** (`jumper/cloth.rs`): 28 gores whose cloth and lines keep their length while it streams, fills,
+  overshoots and breathes, and falls over after the landing. Light shines through the cloth. Lines are 10 mm thick, more than real ones, because real
+  ones cannot be seen from the camera. The drogue and the pilot parachute are made the same way.
+- **D-943: The seat turns as forces turn it.** It keeps the attitude of the jet on its rails, tips as it leaves them, then its rocket steers it or the
+  drogue pulls it round. The pilot swings under the parachute. None of this changes who lives (D-739) or the times of D-805. The rates are estimates
+  ([notes](reference-notes/crashes-and-ejection.md)).
+- **D-944: The jet's own canopy flies off,** up to 600 m from the camera, instead of a stand-in.
+- **D-945: The camera of D-807 is nearer**, 6.5 m at first and 17.5 m under the full parachute, and closes in to 8 m after the landing, so that the pilot can be
+  seen. Nobody steers (D-808).
+- **D-946: The seat and the parachute have their own sounds,** made by ear: canopy, catapult, rocket and wind; then the shot, the rattle of the cloth and
+  the blow when it fills. The parachute is only heard by who sees it.
+- **D-947: `sortie-tools escape-views`** draws 28 moments of an ejection on one sheet, like `people-views`.

@@ -66,6 +66,11 @@ impl Blend {
         (self.moved(l.pos_ned_m, l.vel_ned_mps), att)
     }
 
+    /// Something that turned at `rate` (NED rad/s) in the latest tick.
+    pub fn turned(self, att: DQuat, rate: DVec3) -> DQuat {
+        DQuat::from_scaled_axis(rate * ((self.0 - 1.0) * SIM_DT_S)) * att
+    }
+
     /// Falling bomb's position, NED metres. Like flares, it barely turns
     /// within a tick.
     pub fn bomb(self, b: &Bomb) -> DVec3 {

@@ -1,623 +1,425 @@
 //! An ejection: the canopy on its way, the seat, the pilot, the parachute.
 //!
-//! Everything of one frame is built on the CPU into one mesh and drawn with
-//! the lit program, so all of it costs one draw. Sizes are those of a C-9
-//! parachute, 28 gores of 8.5 m when flat, and of a seat like the ACES II;
-//! colours and shapes are by eye.
-
-use std::f32::consts::{PI, TAU};
+//! Solid bodies are models ([`figures`]), drawn like the people of the
+//! airbase; cloth and lines are built for every frame ([`cloth`]). An
+//! ejection costs four draws: bodies, cloth, and once the sky is there the
+//! lines and shade that are blended over it.
 
 use glam::{Mat4, Quat, Vec2, Vec3};
-use sortie_gl::{Buffer, BufferKind, BufferUsage, CullMode, Gl, GlError, VertexArray};
+use sortie_gl::{
+    BlendMode, Buffer, BufferKind, BufferUsage, CullMode, DepthMode, Gl, GlError, Program,
+    ProgramDesc, Uniform, VertexArray,
+};
 
-use crate::atmosphere::QualityTier;
-use crate::lit::LitPass;
-use crate::mesh::Vertex;
+use crate::atmosphere::{AtmosphereUniforms, QualityTier};
+use crate::livery::block_format;
+use crate::near_lamps::NearLamps;
+use crate::people::{BODY_ATTRIBUTES, PeopleError, PeopleProgram, Pictures, STRIDE, Stream};
 use crate::renderer::NOWHERE;
+use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
+use crate::worker::{Job, Progress};
 
-/// Nothing is drawn farther away than this, metres.
+mod cloth;
+mod figures;
+
+pub use cloth::Parachute;
+pub use figures::JumperPose;
+
+use cloth::{Cloth, Detail, Hold};
+use figures::{Bodies, Figures, Piece, Prepared, level, pose};
+
+/// Nothing is drawn farther away than this, and no body farther than that,
+/// metres.
 const SEEN_M: f32 = 9_000.0;
-/// Radius and height of the open parachute, metres.
-const RADIUS_M: f32 = 3.05;
-const HEIGHT_M: f32 = 2.5;
-/// From the pilot's shoulders to the skirt, metres.
-const LINES_M: f32 = 7.0;
-const GORES: usize = 28;
-/// How long the fallen parachute takes to settle, seconds.
-const SETTLES_S: f32 = 4.0;
-/// Hips above the soles, metres.
+const BODY_SEEN_M: f32 = 1_500.0;
+/// Farther away the parachute is drawn coarsely, metres.
+const FAR_M: f32 = 400.0;
+/// Hips above the soles in the simulation, metres.
 const HIPS_M: f32 = 1.0;
-
-type Rgb = [f32; 3];
-const ORANGE: Rgb = [0.72, 0.15, 0.02];
-const WHITE: Rgb = [0.72, 0.70, 0.64];
-const SAND: Rgb = [0.42, 0.31, 0.17];
-const GREEN: Rgb = [0.09, 0.13, 0.05];
-const LINE: Rgb = [0.55, 0.54, 0.48];
-const SUIT: Rgb = [0.085, 0.10, 0.052];
-const HARNESS: Rgb = [0.05, 0.055, 0.04];
-const BOOT: Rgb = [0.014, 0.013, 0.012];
-const GLOVE: Rgb = [0.11, 0.12, 0.08];
-const HELMET: Rgb = [0.50, 0.50, 0.48];
-const VISOR: Rgb = [0.012, 0.013, 0.016];
-const VEST: Rgb = [0.75, 0.33, 0.02];
-const METAL: Rgb = [0.07, 0.075, 0.08];
-const CUSHION: Rgb = [0.035, 0.04, 0.03];
-const YELLOW: Rgb = [0.70, 0.45, 0.02];
-const GLASS: Rgb = [0.022, 0.030, 0.036];
-const FRAME: Rgb = [0.19, 0.20, 0.21];
-
-/// What the pilot does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JumperPose {
-    /// In the seat.
-    Seated,
-    /// Under the parachute, hands on the risers.
-    Hanging,
-    /// Under the parachute, unconscious.
-    Limp,
-    /// On the ground.
-    Standing,
-    /// In the water up to the chest.
-    Floating,
-    /// On the ground, not getting up.
-    Lying,
-}
-
-/// The big parachute.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Parachute {
-    /// How far it is open, `0..=1`.
-    pub open: f32,
-    /// From the pilot to its middle.
-    pub up: Vec3,
-    /// The way the wind blows it once the pilot is down.
-    pub lee: Vec3,
-    /// Seconds since then.
-    pub down_s: Option<f32>,
-    /// Rise of the ground per metre to the east and to the south there.
-    pub slope: Vec2,
-}
+/// Length of the line of the survival kit, metres, and how long it takes to
+/// run out, seconds.
+const KIT_LINE_M: f32 = 4.3;
+const KIT_RUNS_S: f32 = 1.1;
+/// The raft is blown up this long after the pilot is in the water, seconds.
+const RAFT_S: (f32, f32) = (1.8, 3.4);
+/// The bridle of the drogue comes out behind the head: port, up, ahead.
+const BRIDLE_M: [Vec3; 2] = [Vec3::new(0.17, 0.62, -0.30), Vec3::new(-0.17, 0.62, -0.30)];
 
 /// One ejection in camera-relative render space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Jumper {
-    /// The canopy of the jet: place, and turn from `+Z` ahead, `+Y` up.
-    pub canopy: (Vec3, Quat),
-    /// The seat, placed the same way.
+    /// The canopy of the jet, if the jet does not draw it itself: place, and
+    /// turn from `+Z` ahead, `+Y` up.
+    pub canopy: Option<(Vec3, Quat)>,
+    /// The seat, placed the same way about the hips of who sits in it.
     pub seat: (Vec3, Quat),
-    /// The small parachute behind the seat trails this way.
-    pub drogue: Option<Vec3>,
-    /// The pilot's hips.
-    pub pilot: Vec3,
-    /// Where the pilot faces.
-    pub facing: Vec3,
-    /// What the pilot does.
-    pub pose: JumperPose,
+    /// The drogue behind the seat: which way it trails, and seconds since it
+    /// was fired.
+    pub drogue: Option<(Vec3, f32)>,
+    /// The pilot's hips, and the turn of the body.
+    pub pilot: (Vec3, Quat),
+    /// What the pilot does, and for how many seconds.
+    pub pose: (JumperPose, f32),
     /// The parachute, once it has been fired.
     pub chute: Option<Parachute>,
+    /// Seconds since the survival kit dropped on its line.
+    pub kit_s: Option<f32>,
 }
 
-/// Triangles being built.
-#[derive(Debug, Default)]
-struct Build {
-    vertices: Vec<Vertex>,
-    fine: bool,
+/// Everything of one frame.
+struct Build<'a> {
+    cloth: Cloth,
+    bodies: &'a mut Bodies,
+    figures: Option<&'a Figures>,
+    detail: Detail,
 }
 
-/// Three axes at right angles and a place.
-#[derive(Debug, Clone, Copy)]
-struct Axes {
-    at: Vec3,
-    right: Vec3,
-    up: Vec3,
-    ahead: Vec3,
-}
-
-impl Axes {
-    /// From a turn that maps `+X` to port, `+Y` up and `+Z` ahead.
-    fn turned(at: Vec3, q: Quat) -> Self {
-        Self {
-            at,
-            right: q * Vec3::NEG_X,
-            up: q * Vec3::Y,
-            ahead: q * Vec3::Z,
-        }
-    }
-
-    /// Upright along `up`, looking as nearly along `ahead` as it can.
-    fn along(at: Vec3, up: Vec3, ahead: Vec3) -> Self {
-        let up = up.normalize_or(Vec3::Y);
-        let right = ahead.cross(up).normalize_or(up.any_orthonormal_vector());
-        Self {
-            at,
-            right,
-            up,
-            ahead: up.cross(right),
-        }
-    }
-
-    fn p(&self, right: f32, up: f32, ahead: f32) -> Vec3 {
-        self.at + self.right * right + self.up * up + self.ahead * ahead
-    }
-}
-
-impl Build {
-    fn tri(&mut self, p: [Vec3; 3], n: [Vec3; 3], color: Rgb, ao: f32) {
-        for (p, n) in p.into_iter().zip(n) {
-            let v = Vertex::new(p.to_array(), n.to_array(), color, ao);
-            self.vertices.push(v);
-        }
-    }
-
-    fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], color: Rgb, ao: f32) {
-        self.tri([p[0], p[1], p[2]], [n[0], n[1], n[2]], color, ao);
-        self.tri([p[0], p[2], p[3]], [n[0], n[2], n[3]], color, ao);
-    }
-
-    fn flat(&mut self, p: [Vec3; 4], color: Rgb) {
-        let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
-        self.quad(p, [n; 4], color, 1.0);
-    }
-
-    /// Box about `c` (right, up, ahead) with half sizes `h`.
-    fn block(&mut self, a: &Axes, c: Vec3, h: Vec3, color: Rgb) {
-        let p = |x: f32, y: f32, z: f32| a.p(c.x + x * h.x, c.y + y * h.y, c.z + z * h.z);
-        for s in [-1.0, 1.0] {
-            let sides = [
-                [p(s, -1., -1.), p(s, 1., -1.), p(s, 1., 1.), p(s, -1., 1.)],
-                [p(-1., s, -1.), p(1., s, -1.), p(1., s, 1.), p(-1., s, 1.)],
-                [p(-1., -1., s), p(1., -1., s), p(1., 1., s), p(-1., 1., s)],
-            ];
-            for side in sides {
-                self.flat(side, color);
-            }
-        }
-    }
-
-    /// Tapered round bar.
-    fn bar(&mut self, a: Vec3, b: Vec3, (ra, rb): (f32, f32), color: Rgb) {
-        let sides = if self.fine { 9 } else { 5 };
-        let along = (b - a).normalize_or(Vec3::Y);
-        let (u, v) = along.any_orthonormal_pair();
-        let ring = |k: usize| {
-            let (s, c) = (TAU * k as f32 / sides as f32).sin_cos();
-            u * c + v * s
-        };
-        for k in 0..sides {
-            let (n, m) = (ring(k), ring(k + 1));
-            let p = [a + n * ra, a + m * ra, b + m * rb, b + n * rb];
-            self.quad(p, [n, m, m, n], color, 1.0);
-        }
-    }
-
-    /// Ball stretched to the radii `r` (right, up, ahead).
-    fn ball(&mut self, a: &Axes, c: Vec3, r: Vec3, color: Rgb) {
-        let (rows, cols) = if self.fine { (7, 12) } else { (4, 6) };
-        let at = |i: usize, k: usize| {
-            let (st, ct) = (PI * i as f32 / rows as f32).sin_cos();
-            let (sp, cp) = (TAU * k as f32 / cols as f32).sin_cos();
-            Vec3::new(st * cp, ct, st * sp)
-        };
-        let place = |d: Vec3| {
-            let q = c + d * r;
-            a.p(q.x, q.y, q.z)
-        };
-        let normal = |d: Vec3| {
-            let d = d / r;
-            (a.right * d.x + a.up * d.y + a.ahead * d.z).normalize_or(a.up)
-        };
-        for i in 0..rows {
-            for k in 0..cols {
-                let d = [at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)];
-                self.quad(d.map(place), d.map(normal), color, 1.0);
-            }
-        }
-    }
-
-    /// Thin line that never gets narrower than most of a pixel.
-    fn line(&mut self, a: Vec3, b: Vec3, wide_m: f32, color: Rgb) {
-        let middle = a.midpoint(b);
-        let half = 0.5 * wide_m.max(middle.length() * 0.001_4);
-        let side = (b - a).cross(middle).normalize_or(Vec3::X) * half;
-        let n = -middle.normalize_or(Vec3::Y);
-        self.quad([a - side, a + side, b + side, b - side], [n; 4], color, 1.0);
-    }
-
-    fn jet_canopy(&mut self, (at, turn): (Vec3, Quat)) {
-        let a = Axes::turned(at, turn);
-        let (rows, cols) = if self.fine { (10, 10) } else { (5, 6) };
-        // Along the length, then over the arch.
-        let point = |i: usize, k: usize| {
-            let t = i as f32 / rows as f32;
-            let (s, c) = (PI * k as f32 / cols as f32).sin_cos();
-            let full = (1.0 - (2.0 * t - 0.85).abs().powf(2.6)).max(0.06).sqrt();
-            let p = Vec3::new(0.42 * c * full, 0.56 * s * full - 0.28, 1.25 - 2.5 * t);
-            (p, Vec3::new(c / 0.42, s / 0.56, 0.4 * (1.0 - 2.0 * t)))
-        };
-        for i in 0..rows {
-            for k in 0..cols {
-                let q = [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(i, k)| point(i, k));
-                let rim = k == 0 || k + 1 == cols || i == 0 || i + 1 == rows;
-                self.quad(
-                    q.map(|(p, _)| a.p(p.x, p.y, p.z)),
-                    q.map(|(_, n)| (a.right * n.x + a.up * n.y + a.ahead * n.z).normalize()),
-                    if rim { FRAME } else { GLASS },
-                    1.0,
-                );
-            }
-        }
-    }
-
-    /// The seat about its middle; the pilot's hips are at its origin.
-    fn seat(&mut self, (at, turn): (Vec3, Quat)) {
-        let a = Axes::turned(at, turn);
-        let v = Vec3::new;
-        self.block(&a, v(0.0, 0.18, -0.30), v(0.23, 0.55, 0.07), METAL);
-        self.block(&a, v(0.0, 0.20, -0.215), v(0.17, 0.36, 0.025), CUSHION);
-        self.block(&a, v(0.0, 0.79, -0.25), v(0.16, 0.13, 0.09), METAL);
-        self.block(&a, v(0.0, -0.32, 0.03), v(0.23, 0.17, 0.27), METAL);
-        self.block(&a, v(0.0, -0.13, 0.05), v(0.18, 0.03, 0.24), CUSHION);
-        for s in [-1.0, 1.0] {
-            self.block(&a, v(s * 0.25, -0.12, 0.04), v(0.022, 0.12, 0.27), METAL);
-            self.block(&a, v(s * 0.21, 0.02, 0.27), v(0.02, 0.05, 0.05), YELLOW);
-            // Rails that ran in the jet.
-            self.bar(
-                a.p(s * 0.17, -0.5, -0.4),
-                a.p(s * 0.17, 0.85, -0.4),
-                (0.025, 0.025),
-                FRAME,
-            );
-        }
-    }
-
-    /// The pilot. `a` stands at the hips.
-    fn pilot(&mut self, a: &Axes, pose: JumperPose) {
-        let v = Vec3::new;
-        // Knee, foot, elbow and hand of the right side: right, up, ahead.
-        let (knee, foot, elbow, hand) = match pose {
-            JumperPose::Seated => (
-                v(0.13, 0.06, 0.44),
-                v(0.12, -0.38, 0.52),
-                v(0.25, 0.22, 0.10),
-                v(0.16, 0.06, 0.32),
-            ),
-            JumperPose::Hanging => (
-                v(0.13, -0.42, 0.14),
-                v(0.12, -0.86, 0.0),
-                v(0.31, 0.56, 0.12),
-                v(0.20, 0.86, 0.05),
-            ),
-            JumperPose::Limp | JumperPose::Lying => (
-                v(0.10, -0.44, 0.06),
-                v(0.13, -0.89, 0.03),
-                v(0.27, 0.20, 0.0),
-                v(0.29, -0.08, 0.05),
-            ),
-            JumperPose::Standing => (
-                v(0.13, -0.46, 0.04),
-                v(0.15, -0.92, -0.02),
-                v(0.28, 0.21, -0.03),
-                v(0.25, -0.03, 0.10),
-            ),
-            JumperPose::Floating => (
-                v(0.16, -0.36, 0.24),
-                v(0.18, -0.78, 0.1),
-                v(0.42, 0.30, 0.16),
-                v(0.50, 0.34, 0.42),
-            ),
-        };
-        let at = |q: Vec3| a.p(q.x, q.y, q.z);
-        self.bar(
-            at(v(0.0, -0.05, 0.0)),
-            at(v(0.0, 0.26, 0.0)),
-            (0.155, 0.15),
-            SUIT,
-        );
-        self.bar(
-            at(v(0.0, 0.22, 0.0)),
-            at(v(0.0, 0.50, -0.01)),
-            (0.17, 0.155),
-            HARNESS,
-        );
-        self.bar(
-            at(v(0.0, 0.50, -0.01)),
-            at(v(0.0, 0.57, 0.0)),
-            (0.155, 0.06),
-            HARNESS,
-        );
-        self.block(a, v(0.0, 0.33, -0.17), v(0.15, 0.2, 0.05), HARNESS);
-        for s in [-1.0, 1.0] {
-            let side = |q: Vec3| at(q * Vec3::new(s, 1.0, 1.0));
-            let (hip, shoulder) = (side(v(0.09, -0.03, 0.0)), side(v(0.17, 0.47, 0.0)));
-            self.bar(hip, side(knee), (0.092, 0.066), SUIT);
-            let ankle = knee.lerp(foot, 0.72);
-            self.bar(side(knee), side(ankle), (0.066, 0.05), SUIT);
-            self.bar(side(ankle), side(foot), (0.056, 0.056), BOOT);
-            self.bar(
-                side(foot - v(0.0, 0.0, 0.05)),
-                side(foot + v(0.0, -0.02, 0.18)),
-                (0.05, 0.04),
-                BOOT,
-            );
-            self.bar(shoulder, side(elbow), (0.065, 0.05), SUIT);
-            self.bar(side(elbow), side(hand), (0.05, 0.036), SUIT);
-            self.ball(a, hand * Vec3::new(s, 1.0, 1.0), Vec3::splat(0.05), GLOVE);
-        }
-        let head = match pose {
-            JumperPose::Limp => v(0.02, 0.66, 0.10),
-            JumperPose::Hanging => v(0.0, 0.70, 0.02),
-            _ => v(0.0, 0.71, 0.01),
-        };
-        self.ball(a, head, v(0.135, 0.15, 0.155), HELMET);
-        self.ball(a, head + v(0.0, 0.015, 0.045), v(0.122, 0.085, 0.13), VISOR);
-        self.ball(
-            a,
-            head + v(0.0, -0.085, 0.10),
-            v(0.055, 0.06, 0.075),
-            HARNESS,
-        );
-        if pose == JumperPose::Floating {
-            for s in [-1.0, 1.0] {
-                self.ball(a, v(s * 0.17, 0.46, 0.08), v(0.12, 0.11, 0.17), VEST);
-            }
-        }
-    }
-
-    fn drogue(&mut self, seat: Vec3, trails: Vec3) {
-        let a = Axes::along(seat + trails * 5.2, trails, Vec3::Y);
-        let n = if self.fine { 14 } else { 8 };
-        let ring = |k: usize, r: f32, h: f32| {
-            let (s, c) = (TAU * k as f32 / n as f32).sin_cos();
-            (
-                a.p(r * c, h, r * s),
-                (a.right * c + a.ahead * s).normalize(),
-            )
-        };
-        for k in 0..n {
-            let (low, low2) = (ring(k, 0.72, 0.0), ring(k + 1, 0.72, 0.0));
-            let (top, top2) = (ring(k, 0.30, 0.42), ring(k + 1, 0.30, 0.42));
-            let up = |n: Vec3| (n + a.up * 0.7).normalize();
-            let normals = [low.1, low2.1, up(top2.1), up(top.1)];
-            self.quad([low.0, low2.0, top2.0, top.0], normals, WHITE, 1.0);
-            if k % 2 == 0 {
-                self.line(seat, low.0, 0.012, LINE);
-            }
-        }
-    }
-
-    fn parachute(&mut self, pilot: Vec3, c: &Parachute, far: bool) {
-        let shut = 1.0 - c.open;
-        // It is drawn out of its pack before it fills.
-        let drawn = (c.open * 5.0).clamp(0.05, 1.0);
-        let a = Axes::along(pilot, c.up, Vec3::X);
-        let shoulders = pilot + a.up * 0.55;
-        let wide = RADIUS_M * (0.07 + 0.93 * c.open.powf(1.4)) * drawn;
-        let high = (HEIGHT_M + 2.6 * shut) * drawn;
-        let skirt = LINES_M * drawn;
-        // Fallen, it lies downwind of the pilot, a little crumpled.
-        let settled = c.down_s.map_or(0.0, |s| {
-            let t = (s / SETTLES_S).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        });
-        let ground = pilot - Vec3::Y * HIPS_M;
-        let lee = c.lee.with_y(0.0).normalize_or(Vec3::X);
-        let across = lee.cross(Vec3::Y);
-        let fallen = |angle: f32, out: f32| {
-            let r = RADIUS_M * (0.15 + 1.05 * out);
-            let (s, co) = angle.sin_cos();
-            let p = lee * (LINES_M + 1.5 + r * co * 1.1) + across * (r * s * 0.9);
-            let folds = (angle * 5.0 + 1.0).sin() * (out * 7.0 + 0.6).sin();
-            let rise = 0.06 + (0.30 * (1.0 - out) + 0.16) * folds.abs();
-            ground + p + Vec3::Y * (rise + p.x * c.slope.x + p.z * c.slope.y)
-        };
-        let place = |angle: f32, s: f32, bulge: f32| {
-            // `s` runs from the vent at the top to the skirt.
-            let bend = 0.12 + s * (1.72 - 0.12);
-            let r = wide * bend.sin() * (1.0 + bulge * bend.sin());
-            let h = skirt + high * bend.cos().max(-0.15);
-            let flying = shoulders + a.up * h + (a.right * angle.cos() + a.ahead * angle.sin()) * r;
-            if settled <= 0.0 {
-                return flying;
-            }
-            // The top goes over with the wind, and the rest follows.
-            let slump = (settled * 1.35 - 0.35 * s).clamp(0.0, 1.0);
-            let mut p = flying.lerp(fallen(angle, s), slump);
-            p.y += (slump * (1.0 - slump)) * 1.5 * (angle * 3.0).sin().abs();
-            p
-        };
-        let (rows, half) = match (far, self.fine) {
-            (true, _) => (3, 1),
-            (_, false) => (4, 1),
-            (_, true) => (8, 2),
-        };
-        let gores = if self.fine && !far { GORES } else { GORES / 2 };
-        let cols = gores * half;
-        let point = |k: usize, i: usize| {
-            let bulge = if half == 2 && k % 2 == 1 { 0.075 } else { 0.0 };
-            place(TAU * k as f32 / cols as f32, i as f32 / rows as f32, bulge)
-        };
-        let mut skirt_at = Vec::with_capacity(gores);
-        for k in 0..cols {
-            let gore = k / half;
-            // Quarters of the C-9 in its four colours.
-            let color = [ORANGE, WHITE, SAND, GREEN][(gore * 4 / gores) % 4];
-            for i in 0..rows {
-                let p = [
-                    point(k, i),
-                    point(k + 1, i),
-                    point(k + 1, i + 1),
-                    point(k, i + 1),
-                ];
-                // The inside of the seams lies deeper.
-                let ao = if i == 0 { 0.8 } else { 1.0 };
-                let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(a.up);
-                self.quad(p, [n; 4], color, ao);
-            }
-            if k % half == 0 {
-                skirt_at.push(point(k, rows));
-            }
-        }
-        for (k, to) in skirt_at.iter().enumerate() {
-            let side = if k * 2 < gores { 0.16 } else { -0.16 };
-            let riser = shoulders + a.ahead * side + a.up * 0.55;
-            let riser = riser.lerp(ground + lee * 1.2 + Vec3::Y * 0.1, settled);
-            self.line(riser, *to, 0.006, LINE);
-        }
-        if settled < 0.5 {
-            for side in [-0.16, 0.16] {
-                let from = shoulders + a.right * 0.8 * side;
-                let to = shoulders + a.ahead * side + a.up * 0.55;
-                self.line(from, to, 0.03, HARNESS);
-            }
-        }
-    }
-
+impl Build<'_> {
     fn add(&mut self, j: &Jumper) {
-        let near = |p: Vec3| p.length() < SEEN_M;
-        if near(j.canopy.0) {
-            self.jet_canopy(j.canopy);
+        let near = |p: Vec3, most: f32| p.length() < most;
+        self.cloth.detail = self.detail;
+        if let Some(c) = j.canopy.filter(|c| near(c.0, SEEN_M)) {
+            self.cloth.jet_canopy(c);
         }
-        if near(j.seat.0) {
-            self.seat(j.seat);
-            if let Some(trails) = j.drogue {
-                // Its lines come out behind the head.
-                self.drogue(Axes::turned(j.seat.0, j.seat.1).p(0.0, 0.7, -0.36), trails);
-            }
+        let (at, turn) = j.seat;
+        if near(at, BODY_SEEN_M)
+            && let Some(f) = self.figures
+        {
+            let level = level(self.detail, at.length());
+            f.add(self.bodies, Piece::Seat, level, j.seat, Vec3::ONE);
         }
-        if !near(j.pilot) {
-            return;
+        if let Some((trails, age_s)) = j.drogue.filter(|_| near(at, SEEN_M)) {
+            let corners = BRIDLE_M.map(|c| at + turn * c);
+            self.cloth.drogue(corners, trails, age_s);
         }
-        let up = match (j.pose, &j.chute) {
-            (JumperPose::Hanging | JumperPose::Limp, Some(c)) => c.up,
-            _ => Vec3::Y,
+        if near(j.pilot.0, SEEN_M) {
+            self.pilot(j);
+        }
+    }
+
+    fn pilot(&mut self, j: &Jumper) {
+        let (hips, turn) = j.pilot;
+        let (what, t) = j.pose;
+        let distance = hips.length();
+        let ground = hips - Vec3::Y * HIPS_M;
+        let (wet, down) = match what {
+            JumperPose::Floating => (true, false),
+            JumperPose::Landed | JumperPose::Lying => (false, true),
+            JumperPose::Seated | JumperPose::Hanging | JumperPose::Limp => (false, false),
         };
-        let axes = match j.pose {
-            JumperPose::Seated => Axes::turned(j.pilot, j.seat.1),
-            // On the back, on the ground.
-            JumperPose::Lying => {
-                Axes::along(j.pilot - Vec3::Y * (HIPS_M - 0.16), j.facing, Vec3::Y)
-            }
-            _ => Axes::along(j.pilot, up, j.facing),
+        let mut hold = Hold {
+            fittings: [0.14, -0.14].map(|x| hips + turn * Vec3::new(x, 0.50, 0.05)),
+            left: turn * Vec3::X,
+            ground: if wet { hips + Vec3::Y * 0.38 } else { ground },
         };
-        if j.pilot.length() < 1_500.0 {
-            self.pilot(&axes, j.pose);
+        if let Some(f) = self.figures.filter(|_| distance < BODY_SEEN_M) {
+            let level = level(self.detail, distance);
+            let pose = pose(what, t);
+            let at = if down {
+                ground + Vec3::Y * f.hips_m(&pose)
+            } else if wet {
+                hips + Vec3::Y * (0.05 * (t * 1.9).sin())
+            } else {
+                hips
+            };
+            let body = f.add_pilot(self.bodies, level, (at, turn), &pose, wet);
+            hold.fittings = body.fittings();
+            if let Some(s) = j.kit_s {
+                self.kit(j, f, (level, body.hook()), s, &hold);
+            }
+            if wet {
+                self.raft(f, level, (body.hook(), turn), t, hold.ground);
+            }
+            if down {
+                let slope = j.chute.map_or(Vec2::ZERO, |c| c.slope);
+                let long = if what == JumperPose::Lying { 1.1 } else { 0.75 };
+                let dark = 0.65 * (t * 3.0).min(1.0);
+                self.cloth.shade(ground, Vec2::splat(long), dark, slope);
+            }
         }
         if let Some(c) = &j.chute {
-            self.parachute(j.pilot, c, j.pilot.length() > 500.0);
+            if distance > FAR_M {
+                self.cloth.detail = Detail::Coarse;
+            }
+            self.cloth.parachute(&hold, c);
         }
+    }
+
+    /// The survival kit hangs below the pilot, so that it lands first.
+    fn kit(&mut self, j: &Jumper, f: &Figures, (level, hook): (usize, Vec3), s: f32, hold: &Hold) {
+        let up = j.chute.map_or(Vec3::Y, |c| c.up);
+        // It swings on its own, and jerks when the line is out.
+        let run = (s / KIT_RUNS_S).min(1.0);
+        let jerk = 0.10 * ((s - KIT_RUNS_S).max(0.0) * 11.0).sin() * (-2.5 * s).exp();
+        let long = KIT_LINE_M * (run * run + jerk);
+        let swing = Vec3::new((s * 1.5).sin(), 0.0, (s * 1.27 + 1.0).cos());
+        let down = (-up * 0.45 - Vec3::Y * 0.55 + swing * 0.07 * run).normalize_or(Vec3::NEG_Y);
+        let mut at = hook + down * long.max(0.12);
+        let mut turn = Quat::from_rotation_y(0.9 * (s * 0.8).sin())
+            * Quat::from_rotation_arc(Vec3::NEG_Y, down);
+        let mut sag = 0.0;
+        if j.chute.is_some_and(|c| c.down_s.is_some()) {
+            // It lies where it touched down, a step away from the pilot.
+            at = hold.ground + hold.left * 1.3 + Vec3::Y * 0.19;
+            turn = Quat::from_rotation_y(0.7);
+            sag = 0.35;
+            if j.pose.0 == JumperPose::Floating {
+                return;
+            }
+        }
+        f.add(self.bodies, Piece::Kit, level, (at, turn), Vec3::ONE);
+        self.cloth.lanyard(hook, at, sag);
+    }
+
+    /// The raft blows itself up beside a pilot in the water.
+    fn raft(&mut self, f: &Figures, level: usize, (hook, turn): (Vec3, Quat), t: f32, sea: Vec3) {
+        let full = ((t - RAFT_S.0) / (RAFT_S.1 - RAFT_S.0)).clamp(0.0, 1.0);
+        if full <= 0.0 {
+            return;
+        }
+        // It unrolls first, then its tube gets thick.
+        let long = 0.35 + 0.65 * (full * 1.6).min(1.0);
+        let thick = 0.25 + 0.75 * full * full;
+        let ahead = (turn * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+        let left = Vec3::Y.cross(ahead);
+        let rocks = Quat::from_rotation_z(0.05 * (t * 1.4).sin())
+            * Quat::from_rotation_x(0.05 * (t * 1.1 + 1.0).cos());
+        let at = sea + ahead * 1.15 + left * 0.25 + Vec3::Y * (0.04 * (t * 1.7).sin() - 0.02);
+        let lies = Quat::from_rotation_arc(Vec3::Z, left) * rocks;
+        let size = Vec3::new(0.5 + 0.5 * full, thick, long);
+        f.add(self.bodies, Piece::Raft, level, (at, lies), size);
+        self.cloth.lanyard(hook, at - ahead * 0.4, 0.1);
     }
 }
 
-/// Draws every ejection of a frame in one call.
+/// What is loaded of the models.
+#[derive(Debug)]
+enum Models {
+    /// Nobody has flown yet.
+    None,
+    Coming(Job<Result<Prepared, PeopleError>>),
+    Here(Figures),
+    /// It failed and is not tried again.
+    Missing,
+}
+
+/// Draws every ejection of a frame.
 #[derive(Debug)]
 pub(crate) struct JumperPass {
+    tier: Option<QualityTier>,
+    models: Models,
+    /// Those of [`Models::Here`], or a grey dot.
+    pictures: Option<Pictures>,
+    people: Option<PeopleProgram>,
+    program: Program,
+    atmo: AtmosphereUniforms,
+    u_view_proj: Uniform,
+    figures: Stream,
+    solid: Streamed,
+    blended: Streamed,
+    bodies: Bodies,
+    /// Whether the driver has finished the programs; see [`NOWHERE`].
+    warm: (bool, bool),
+}
+
+/// Cloth on the GPU.
+#[derive(Debug)]
+struct Streamed {
     vbo: Buffer,
     vao: VertexArray,
-    bytes: Vec<u8>,
-    /// Whether the driver has finished the program; see [`NOWHERE`].
-    warm: bool,
+    count: usize,
+}
+
+impl Streamed {
+    fn new(gl: &Gl) -> Result<Self, GlError> {
+        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
+        let vao = gl.create_vertex_array(&vbo, None, Cloth::STRIDE, &Cloth::ATTRIBUTES)?;
+        Ok(Self { vbo, vao, count: 0 })
+    }
+
+    fn upload(&mut self, bytes: &[u8]) -> Result<(), GlError> {
+        self.count = bytes.len() / Cloth::STRIDE;
+        if self.count > 0 {
+            self.vbo.upload(bytes)?;
+        }
+        Ok(())
+    }
 }
 
 impl JumperPass {
     pub(crate) fn new(gl: &Gl) -> Result<Self, GlError> {
-        let vbo = gl.create_buffer(BufferKind::Vertex, BufferUsage::Stream)?;
-        let vao = gl.create_vertex_array(&vbo, None, Vertex::STRIDE, &Vertex::attributes())?;
+        let program = gl.create_program(&ProgramDesc {
+            label: "chute",
+            vertex: shaders::CHUTE_VERT,
+            fragment: shaders::CHUTE_FRAG,
+            attributes: &[
+                (0, "a_position"),
+                (1, "a_normal"),
+                (2, "a_color"),
+                (3, "a_uv"),
+            ],
+            fragment_output: "frag_color",
+        })?;
         Ok(Self {
-            vbo,
-            vao,
-            bytes: Vec::new(),
-            warm: false,
+            tier: None,
+            models: Models::None,
+            pictures: None,
+            people: None,
+            atmo: AtmosphereUniforms::new(&program),
+            u_view_proj: program.uniform("u_view_proj"),
+            program,
+            figures: Stream::new(gl, STRIDE, &BODY_ATTRIBUTES)?,
+            solid: Streamed::new(gl)?,
+            blended: Streamed::new(gl)?,
+            bodies: Bodies::default(),
+            warm: (false, false),
         })
     }
 
+    /// Gets the models ready. They are read while the first jets fly, so that
+    /// nothing stops when somebody ejects; `now` waits for them.
+    fn load(&mut self, gl: &Gl, tier: QualityTier, now: bool) -> Result<(), GlError> {
+        if self.tier != Some(tier) {
+            self.tier = Some(tier);
+            self.models = Models::None;
+            self.pictures = Some(Pictures::blank(gl, tier)?);
+            self.people = Some(PeopleProgram::new(gl, tier == QualityTier::Potato)?);
+            self.warm.0 = false;
+        }
+        if matches!(self.models, Models::None) {
+            let format = block_format(gl, tier);
+            self.models = Models::Coming(Job::start(move || {
+                let data = sortie_core::paths::find_data_dir();
+                let data = data.ok_or(PeopleError::Missing("data directory"))?;
+                Prepared::read(&data, tier, format)
+            }));
+        }
+        let Models::Coming(job) = &self.models else {
+            return Ok(());
+        };
+        let read = match job.poll(now) {
+            Progress::Running => return Ok(()),
+            Progress::Done(read) => read,
+            Progress::Failed => Err(PeopleError::Missing("thread")),
+        };
+        match read {
+            Ok(prepared) => {
+                let (figures, pictures) = prepared.upload(gl, tier)?;
+                self.pictures = Some(pictures);
+                self.models = Models::Here(figures);
+            }
+            Err(e) => {
+                tracing::warn!("ejections show no pilot: {e}");
+                self.models = Models::Missing;
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws all that is solid. `flying` tells that there are jets, whose
+    /// pilots may eject; `size` is that of the picture in pixels.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         gl: &Gl,
-        lit: &LitPass,
         jumpers: &[Jumper],
+        flying: bool,
         tier: QualityTier,
         view: &SkyView,
         palette: &SkyPalette,
-        ground_linear: [f32; 3],
         view_proj: Mat4,
+        size: (u32, u32),
     ) -> Result<(), GlError> {
+        if flying || !jumpers.is_empty() {
+            self.load(gl, tier, !jumpers.is_empty())?;
+        }
+        self.bodies.clear();
+        let detail = match tier {
+            QualityTier::Potato => Detail::Coarse,
+            QualityTier::Medium => Detail::Middle,
+            QualityTier::High => Detail::Fine,
+        };
+        let pixel = 2.0 * (0.5 * view.vertical_fov_rad).tan() / size.1.max(1) as f32;
         let mut b = Build {
-            fine: tier != QualityTier::Potato,
-            ..Build::default()
+            cloth: Cloth::new(detail, pixel),
+            bodies: &mut self.bodies,
+            figures: match &self.models {
+                Models::Here(f) => Some(f),
+                Models::None | Models::Coming(_) | Models::Missing => None,
+            },
+            detail,
         };
         for j in jumpers {
             b.add(j);
         }
-        let mut view_proj = view_proj;
-        if b.vertices.is_empty() {
-            if self.warm {
-                return Ok(());
+        let mut cloth = b.cloth;
+        if let (Some(people), Some(pictures)) = (&self.people, &self.pictures) {
+            let mut view_proj = view_proj;
+            if !self.warm.0 && self.bodies.indices.is_empty() {
+                view_proj = NOWHERE;
+                self.bodies.vertices = vec![0; 3 * STRIDE];
+                self.bodies.indices = [0_u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()).collect();
             }
+            if !self.bodies.indices.is_empty() {
+                self.warm.0 = true;
+                gl.set_depth(DepthMode::TestAndWrite);
+                gl.set_blend(BlendMode::Opaque);
+                gl.set_cull(CullMode::None);
+                // Nothing dissolves: a parachute draws the eye to it.
+                people.begin(view, palette, view_proj, 1.0e6, pictures)?;
+                people
+                    .atmo
+                    .light_object(&people.program, palette, &NearLamps::default(), true);
+                let Bodies { vertices, indices } = &self.bodies;
+                self.figures.draw(gl, vertices, indices)?;
+            }
+        }
+        let mut view_proj = view_proj;
+        if !self.warm.1 && cloth.solid.is_empty() {
             view_proj = NOWHERE;
-            b.vertices = vec![Vertex::new([0.0; 3], [0.0; 3], [0.0; 3], 0.0); 3];
+            cloth.solid = vec![0; 3 * Cloth::STRIDE];
         }
-        self.warm = true;
-        self.bytes.clear();
-        for v in &b.vertices {
-            v.write(&mut self.bytes);
+        self.solid.upload(&cloth.solid)?;
+        self.blended.upload(&cloth.blended)?;
+        if self.solid.count > 0 {
+            self.warm.1 = true;
+            self.begin(gl, view, palette, view_proj);
+            gl.set_depth(DepthMode::TestAndWrite);
+            gl.set_blend(BlendMode::Opaque);
+            gl.draw_triangles(&self.solid.vao, 0, self.solid.count)?;
         }
-        self.vbo.upload(&self.bytes)?;
-        lit.begin(gl, view, palette, ground_linear, view_proj);
-        lit.place(Vec3::ZERO, Quat::IDENTITY);
+        gl.set_cull(CullMode::Back);
+        Ok(())
+    }
+
+    fn begin(&self, gl: &Gl, view: &SkyView, palette: &SkyPalette, view_proj: Mat4) {
+        self.program.bind();
+        self.program
+            .set_mat4(&self.u_view_proj, &view_proj.to_cols_array());
+        self.atmo.apply(&self.program, view, palette, [0.0; 3]);
         gl.set_cull(CullMode::None);
-        gl.draw_triangles(&self.vao, 0, b.vertices.len())
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn jumper(open: f32, down_s: Option<f32>, pose: JumperPose) -> Jumper {
-        Jumper {
-            canopy: (Vec3::new(9.0, 2.0, 30.0), Quat::IDENTITY),
-            seat: (Vec3::new(0.0, -5.0, 25.0), Quat::IDENTITY),
-            drogue: Some(Vec3::Z),
-            pilot: Vec3::new(0.0, 0.0, 22.0),
-            facing: Vec3::X,
-            pose,
-            chute: Some(Parachute {
-                open,
-                up: Vec3::Y,
-                lee: Vec3::X,
-                down_s,
-                slope: Vec2::ZERO,
-            }),
+    /// Blends lines and shade over the finished sky and clouds. Call after
+    /// [`JumperPass::draw`].
+    pub(crate) fn draw_lines(
+        &self,
+        gl: &Gl,
+        view: &SkyView,
+        palette: &SkyPalette,
+        view_proj: Mat4,
+    ) -> Result<(), GlError> {
+        if self.blended.count == 0 {
+            return Ok(());
         }
-    }
-
-    #[test]
-    fn an_ejection_is_cheap() {
-        for (fine, most) in [(false, 1_700), (true, 4_500)] {
-            let mut b = Build {
-                fine,
-                ..Build::default()
-            };
-            b.add(&jumper(1.0, None, JumperPose::Hanging));
-            let n = b.vertices.len() / 3;
-            assert!(n < most, "{n} triangles");
-        }
-    }
-
-    #[test]
-    fn a_parachute_hangs_over_the_pilot_and_falls_downwind() {
-        let middle = |j: &Jumper| {
-            let mut b = Build::default();
-            b.parachute(j.pilot, &j.chute.expect("parachute"), false);
-            let sum: Vec3 = b.vertices.iter().map(|v| Vec3::from(v.position)).sum();
-            sum / b.vertices.len() as f32 - j.pilot
-        };
-        let flies = middle(&jumper(1.0, None, JumperPose::Hanging));
-        assert!(flies.y > 5.0 && flies.x.abs() < 0.5, "{flies}");
-        let fell = middle(&jumper(1.0, Some(20.0), JumperPose::Standing));
-        assert!(fell.y < 0.0 && fell.x > 5.0, "{fell}");
+        self.begin(gl, view, palette, view_proj);
+        gl.set_depth(DepthMode::TestOnly);
+        gl.set_blend(BlendMode::Alpha);
+        gl.draw_triangles(&self.blended.vao, 0, self.blended.count)?;
+        gl.set_blend(BlendMode::Opaque);
+        gl.set_depth(DepthMode::TestAndWrite);
+        gl.set_cull(CullMode::Back);
+        Ok(())
     }
 }

@@ -456,7 +456,12 @@ impl Rig {
             if let Some(b) = node.bone
                 && !hidden(node.motion, anim)
             {
-                bones[usize::from(b)] = *m;
+                bones[usize::from(b)] = match (node.motion, anim.canopy_off) {
+                    (Motion::Canopy, Some((shift, turn))) if anim.ejected => {
+                        Mat4::from_rotation_translation(turn, shift) * *m
+                    }
+                    _ => *m,
+                };
             }
         }
         if let Some(h) = self.head.filter(|_| !anim.ejected) {
@@ -549,7 +554,7 @@ fn aim_z(m: Mat4, to: Vec3) -> Mat4 {
 fn hidden(motion: Motion, a: &AircraftAnim) -> bool {
     match motion {
         Motion::Missile(n) => a.missiles_fired >= n,
-        Motion::Canopy => a.ejected,
+        Motion::Canopy => a.ejected && a.canopy_off.is_none(),
         Motion::Swing(leg)
         | Motion::Oleo { leg, .. }
         | Motion::Wheel { leg, .. }

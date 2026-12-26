@@ -115,6 +115,13 @@ The panel labels are drawn with the font Liberation Sans Bold (SIL Open Font Lic
 | **Six people** (clothes, equipment, textures, poses) | `data/people/` | Made for Sortie by `tools/blender/people.py` | `MIT OR Apache-2.0`, as Sortie |
 | **Bodies** they are built from | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton, weights and body shapes | CC0 1.0 |
 
+## Ejection
+
+| Asset | Local Path | Origin | Licence |
+|-------|------------|--------|---------|
+| **Pilot, ejection seat, survival kit, raft and life preserver** (clothes, equipment, textures) | `data/escape/` | Made for Sortie by `tools/blender/escape.py` | `MIT OR Apache-2.0`, as Sortie |
+| **Body** the pilot is built from | in the same files | [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, skeleton, weights and body shapes | CC0 1.0 |
+
 ## Fonts (M5)
 
 | Font | Local Path | Author | Licence |

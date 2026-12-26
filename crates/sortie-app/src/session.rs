@@ -59,7 +59,7 @@ use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::{SkyPreset, Terrain};
 
-use crate::aftermath::{jumpers, loose_parts, pilot_at, rocket_fire, slots_torn};
+use crate::aftermath::{canopy_off, jumpers, loose_parts, pilot_at, rocket_fire, slots_torn};
 use crate::airflow::{Airflow, Viewer};
 use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
@@ -257,6 +257,8 @@ pub struct FlightSession {
     chute_cam: ChuteCam,
     /// The ejection seat fired in this frame.
     seat_fired: bool,
+    /// The parachute after it was.
+    chute_fired: bool,
     /// Heading of the outside view since the jet was lost.
     level_since: Option<f64>,
     /// What the crash demo does: its place, and seconds flown.
@@ -413,6 +415,7 @@ impl FlightSession {
             ending: Ending::new(),
             chute_cam: ChuteCam::default(),
             seat_fired: false,
+            chute_fired: false,
             level_since: None,
             crash_demo: None,
             engine_demo: None,
@@ -1203,6 +1206,11 @@ impl FlightSession {
         }
     }
 
+    /// The parachute of the player's seat has been fired.
+    fn chute_is_out(&self) -> bool {
+        (self.world.player().escape).is_some_and(|e| e.chute_age_s().is_some())
+    }
+
     /// The eject key, which has to be held.
     pub fn hold_eject(&mut self, held: bool, dt_s: f64) {
         if self.projector.is_some() {
@@ -1292,6 +1300,8 @@ impl FlightSession {
             trigger_explosion: !self.frame_events.explosions.is_empty(),
             trigger_release: self.frame_events.player_bomb_dropped,
             trigger_eject: self.seat_fired,
+            // Heard by who sees it.
+            trigger_chute: self.chute_fired && self.ending.on,
             alarm_hurries: self.ending.is_falling(),
             dull: self.film_hush(),
             silent: self.ending.is_dark() && !paused,
@@ -1694,6 +1704,7 @@ impl FlightSession {
     ) {
         (self.new_jet, self.server_hit) = (false, false);
         self.seat_fired = false;
+        self.chute_fired = false;
         let clamped_dt = frame_dt_s.min(0.1);
         let pace = server.as_ref().map_or(1.0, |c| c.time_scale());
         self.time_s += clamped_dt as f32;
@@ -1740,6 +1751,7 @@ impl FlightSession {
                 Some((tick, wind)) => self.repeat(&tick, wind),
                 None => self.fly_tick(),
             };
+            let chute_was = self.chute_is_out();
             let ev = if let Some(c) = &mut server {
                 let mut inputs = self.inputs;
                 self.feet_on_brakes &= inputs.throttle < OFF_THE_BRAKES;
@@ -1775,6 +1787,7 @@ impl FlightSession {
             }
             if self.projector.is_none() {
                 let was = self.ending.is_leaving();
+                self.chute_fired |= self.chute_is_out() && !chute_was;
                 self.ending.tick(&self.world, &ground);
                 self.seat_fired |= self.ending.is_leaving() && !was;
             }
@@ -2803,6 +2816,7 @@ impl FlightSession {
                 anim.lights_off =
                     !ac.is_manned() || (ac.is_player && (!lit || self.eclipse_film.is_some()));
                 anim.ejected = ac.state.ejection.is_some();
+                anim.canopy_off = canopy_off(ac, blend, pos, turn);
                 anim.burnt = burnt(ac);
                 anim.flex = self.flex_of(ac.id, Flexing::shape);
                 anim.loose = loose_parts(ac, blend, pos, turn);
@@ -2877,6 +2891,9 @@ impl FlightSession {
         };
         let people = |cam_pos: DVec3| self.ramp.people(terrain, cam_pos);
 
+        let me = self.world.player().state.pos_ned_m;
+        let smoke_wind = frames::ned_to_render_vec(self.world.known_wind(me, &ground));
+
         if self.camera.mode == CameraMode::FreeFly {
             let mut sc = free_cam.scene(width, height);
             sc.view.sun_dir = sun_dir;
@@ -2885,7 +2902,7 @@ impl FlightSession {
             sc.effects = self
                 .effects
                 .build_effect_scene(&self.world, blend, sc.camera_pos_m);
-            let fire = rocket_fire(&self.world, blend, sc.camera_pos_m);
+            let fire = rocket_fire(&self.world, blend, sc.camera_pos_m, smoke_wind);
             sc.effects.particles.extend(fire);
             let eye = Viewer {
                 pos_m: sc.camera_pos_m,
@@ -2909,7 +2926,7 @@ impl FlightSession {
         let mut effects = self
             .effects
             .build_effect_scene(&self.world, blend, pose.pos_m);
-        (effects.particles).extend(rocket_fire(&self.world, blend, pose.pos_m));
+        (effects.particles).extend(rocket_fire(&self.world, blend, pose.pos_m, smoke_wind));
         let eye = Viewer {
             pos_m: pose.pos_m,
             forward: Vec3::from(pose.basis.forward),
