@@ -269,6 +269,9 @@ Terrain collision (fast heightfield queries with a per-tile spatial cache), airf
 *Accept:* installs and launches from the artefacts on a clean machine of each reference type.
 *Status (2026-12-25):* `packaging/` builds `sortie-setup` (replacing Inno Setup on Windows), per-platform delta `.manifest` + `.files`, offline archives (`.zip` / `.tar.zst`), `.deb`, AppImage, Flatpak and Arch `PKGBUILD`; `.github/workflows/release.yml` builds and tests them on clean Linux and Windows runners. **Left:** a run on real reference machines, a Flathub build from source.
 
+**0.7.0 — Simulated cockpits.** Every control, gauge and screen of all six jets gets a working system behind it. Stages, rules, progress and the list of
+controls: `docs/cockpit-simulation-plan.md`.
+
 ---
 
 ## 9. Testing and verification strategy
