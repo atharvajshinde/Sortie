@@ -416,6 +416,8 @@ pub struct Settings {
     pub pack_hint: bool,
     /// Ask once at startup whether a newer version of Sortie is out.
     pub check_updates: bool,
+    /// Start without the song of the opening if it is missing.
+    pub skip_song: bool,
     pub air_effects: AirEffects,
     pub canopy_glass: CanopyGlass,
     pub sky_effects: SkyEffects,
@@ -469,6 +471,7 @@ impl Default for Settings {
             packs_off: Vec::new(),
             pack_hint: true,
             check_updates: true,
+            skip_song: false,
             air_effects: AirEffects::default(),
             canopy_glass: CanopyGlass::default(),
             sky_effects: SkyEffects::default(),

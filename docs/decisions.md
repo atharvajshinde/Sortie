@@ -1984,3 +1984,5 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-939: Equal vertices are joined when they are loaded or built** (`weld.rs`). The pilot had three for every triangle, and bushes six for a card of
   four corners. Shadow maps of the cockpit have shapes of their own with places only, a third of the vertices. No triangle changes.
 - **D-940: A bush that is still wholly in the ground is left out in its vertex shader,** before its shadow is looked up.
+- **D-941: The game can be played without its song** (changes D-305). The page that asks for it has "Play without the song", which is remembered. The
+  airshow still opens the game once the song is there. New players stopped at that page, and a phone has no window to drop a file on.

@@ -799,7 +799,8 @@ impl Game {
         true
     }
 
-    /// The game does not run without its song: asks for it if it is missing.
+    /// Asks for the song of the opening if it is missing, until the player
+    /// chooses to go without it.
     /// Otherwise starts the opening, if `opening` and no flight is on.
     /// Returns true if the opening will play now or once the song is there.
     pub fn require_song(&mut self, music: &mut MusicPlayer, opening: bool) -> bool {
@@ -807,6 +808,7 @@ impl Game {
         match music.find(DANCE_TRACK) {
             Some(track) if opening => self.open_with_show(track),
             Some(_) => {}
+            None if self.settings.skip_song => return false,
             None => {
                 tracing::info!("the opening song is missing");
                 music.create_dir();
@@ -842,6 +844,16 @@ impl Game {
             self.menu.close();
         } else {
             self.open_with_show(track);
+        }
+    }
+
+    fn skip_song(&mut self) {
+        self.settings.skip_song = true;
+        self.song_wait_s = None;
+        if self.flight.is_some() {
+            self.menu.close();
+        } else {
+            self.menu.show(Page::Main);
         }
     }
 
@@ -1448,6 +1460,7 @@ impl Game {
                 Ok(()) => return Ok(true),
                 Err(why) => self.say(format!("Could not start the update: {why}")),
             },
+            Command::SkipSong => self.skip_song(),
             Command::OpenLink(url) => self.open_outside(url),
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
@@ -2488,6 +2501,22 @@ mod tests {
                 ..
             })
         ));
+
+        // Once skipped it is not asked for again, but still opens the game
+        // when it is there.
+        let _ = std::fs::remove_file(dir.join("music").join("My Macarena.mp3"));
+        music.rescan();
+        let mut g = game();
+        assert!(g.require_song(&mut music, true));
+        g.skip_song();
+        assert_eq!(g.menu.page(), Some(Page::Main));
+        g.look_for_song(&mut music, 5.0);
+        assert_eq!(g.menu.page(), Some(Page::Main));
+        assert!(!g.require_song(&mut music, true));
+        std::fs::write(dir.join("music").join("My Macarena.mp3"), b"").expect("file");
+        music.rescan();
+        assert!(g.require_song(&mut music, true));
+        assert_eq!(g.menu.page(), Some(Page::Loading));
 
         let mut g = game();
         assert!(!g.require_song(&mut music, false), "asked for another page");

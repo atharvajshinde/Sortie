@@ -4,7 +4,7 @@ https://github.com/atharvajshinde/Sortie
 Start the game with ./sortie. Keep the data folder beside it.
 
 The game opens with a song that it cannot include. The first start says which
-one it is and which folder your own copy goes in.
+one it is and which folder your own copy goes in, or lets you play without it.
 
 ./sortie --help lists the options and the keys.
 ./sortie-server hosts an online game without a window; --help lists its options.

@@ -328,8 +328,8 @@ Version 0.6.0 has everything described here. The rest of this section is for bui
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
-Sortie opens with a song that it cannot include, and does not start without it. The first start says which one it is and
-which folder your own copy goes in.
+Sortie opens with an airshow to a song that it cannot include. The first start says which one it is and which folder your
+own copy goes in, or lets you play without it.
 
 <details open>
 <summary><b>Arch and derivatives</b></summary>

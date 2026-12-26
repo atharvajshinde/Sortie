@@ -1254,7 +1254,7 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
 
 fn need_song(d: &MenuData<'_>) -> Vec<Row> {
     vec![
-        text("Sortie opens with \"Macarena\" and does not start without it."),
+        text("Sortie opens with an airshow flown to \"Macarena\"."),
         text(
             "The song is not included, because the recording is not ours to give away. Put your \
              own copy, MP3 or WAV, in the folder below. Its file name must contain the title. \
@@ -1262,6 +1262,11 @@ fn need_song(d: &MenuData<'_>) -> Vec<Row> {
         ),
         text(d.music.dir().display().to_string()),
         text("The game goes on by itself once the file is there."),
+        primary(
+            "Play without the song",
+            Act::Do(Command::SkipSong),
+            "Leaves out the opening airshow. Add the song at any time to see it.",
+        ),
         action("Look again", Act::Music(MusicRow::Rescan), ""),
         action(
             "Hear the song on YouTube",

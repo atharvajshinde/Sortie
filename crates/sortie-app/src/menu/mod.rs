@@ -161,6 +161,8 @@ pub enum Command {
     CancelUpdate,
     /// Write the swap journal, start the swap helper, and quit Sortie.
     ApplyUpdate,
+    /// Go on without the song of the opening, now and in future.
+    SkipSong,
     /// Open this address in the browser.
     OpenLink(&'static str),
     Resume,
