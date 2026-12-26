@@ -280,6 +280,13 @@ pub struct SystemsReadout {
     pub engine_stalls: bool,
     /// The fire warning is being tried.
     pub fire_test: bool,
+    /// What the flight computer or the autopilot does out of the ordinary, and
+    /// whether that is a warning.
+    pub controls: Option<(&'static str, bool)>,
+    /// The radar altimeter is switched off.
+    pub radar_altimeter_off: bool,
+    /// The limits for heavy stores are set, and there are none.
+    pub wrong_category: bool,
     /// Parking brake set.
     pub parking_brake: bool,
     /// Canopy opening, `0.0..=1.0`.

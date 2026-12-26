@@ -361,7 +361,7 @@ fn response(v: f32) -> f32 {
 }
 
 /// Buttons behind "More".
-const RARE: [(ButtonAction, &str); 11] = [
+const RARE: [(ButtonAction, &str); 12] = [
     (ButtonAction::AutoStart, "Start"),
     (ButtonAction::ParkingBrake, "Park"),
     (ButtonAction::ToggleCanopy, "Canopy"),
@@ -370,6 +370,7 @@ const RARE: [(ButtonAction, &str); 11] = [
     (ButtonAction::ToggleMasterArm, "Arm"),
     (ButtonAction::Pointer, "Switch"),
     (ButtonAction::ToggleFbw, "Law"),
+    (ButtonAction::Autopilot, "Autopilot"),
     (ButtonAction::ShowScores, "Scores"),
     (ButtonAction::Chat, "Chat"),
     (ButtonAction::Eject, "Eject"),

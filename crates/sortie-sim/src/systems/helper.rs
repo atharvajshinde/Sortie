@@ -98,6 +98,8 @@ pub fn wanted(s: Switch, panel: &Panel, systems: &SystemsState, spec: &SystemsSp
             u8::from(systems.air.supplied || !thin)
         }
         Switch::AfterburnerReset => u8::from(systems.care.burner_locked.contains(&true)),
+        // The F-15 has no other reset.
+        Switch::ControlReset | Switch::CasPitch => u8::from(systems.flight.fault),
         Switch::GearRelease => u8::from(systems.hydraulics.needs_release),
         // The first channel, unless only the second has power.
         Switch::BrakeChannel => u8::from(

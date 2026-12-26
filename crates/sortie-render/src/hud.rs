@@ -314,6 +314,8 @@ pub struct HudState {
     pub airbrake: f32,
     /// True if FLCS Normal Law is active (`false` = Direct Law).
     pub fbw_normal: bool,
+    /// What the autopilot does, or nothing.
+    pub autopilot: &'static str,
     /// True if aircraft has impacted ground.
     pub crashed: bool,
     /// Vertical field of view of the camera in radians (for pitch-ladder scaling).
@@ -454,6 +456,7 @@ impl Default for HudState {
             gear_deploy: 0.0,
             airbrake: 0.0,
             fbw_normal: true,
+            autopilot: "",
             crashed: false,
             vertical_fov_rad: 60f32.to_radians(),
             camera_label: "CHASE",
@@ -1212,6 +1215,8 @@ pub fn draw_flight_panel(overlay: &mut Overlay, width: u32, height: u32, h: &Hud
     // Last cell: what is out of the ordinary, or the flares.
     let last = if !h.fbw_normal {
         ("FLCS DIR".to_owned(), HUD_AB)
+    } else if !h.autopilot.is_empty() {
+        (h.autopilot.to_owned(), HUD_GREEN)
     } else if h.airbrake > 0.02 {
         (format!("BRK {:.0}%", h.airbrake * 100.0), HUD_AB)
     } else if h.armed {

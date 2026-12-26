@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::aero::{AeroSpec, SurfaceDeflections};
-use crate::systems::SurfacePower;
+use crate::systems::{Aids, SurfacePower};
 
 /// Flight control law operating mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +128,8 @@ pub struct FbwCommand {
     pub power: SurfacePower,
     /// How fast damage lets them all move, `0.0..=1.0`.
     pub health: f64,
+    /// What the switches of the control panel change.
+    pub aids: Aids,
 }
 
 /// Flight state measurements fed into the FLCS sensors.
@@ -192,13 +194,17 @@ impl FbwState {
         let pitch_in = cmd.pitch.clamp(-1.0, 1.0);
         let roll_in = cmd.roll.clamp(-1.0, 1.0);
         let yaw_in = cmd.yaw.clamp(-1.0, 1.0);
+        let aids = &cmd.aids;
+        let max_aoa_deg = fbw.max_aoa_deg + aids.alpha_more_deg;
 
         // Automatic NASA TP-1538 leading-edge flap schedule:
         // lef_deg = 1.38 * alpha_deg - 9.05 * (qbar / p_s) + 1.45, clamped 0..max_lef
         let q_over_ps = s.qbar_pa / s.static_pressure_pa.max(1000.0);
         let lef_deg = (1.38 * s.alpha_rad.to_degrees() - 9.05 * q_over_ps + 1.45)
             .clamp(0.0, aero.max_lef_rad.to_degrees());
-        let target_lef = if cmd.gear_frac > 0.5 {
+        let target_lef = if aids.leading_locked {
+            self.surfaces.lef_rad
+        } else if cmd.gear_frac > 0.5 {
             aero.max_lef_rad * 0.65
         } else {
             lef_deg.to_radians()
@@ -209,6 +215,13 @@ impl FbwState {
             ((120.0 - s.tas_mps) / 40.0).clamp(0.0, 1.0) * cmd.gear_frac
         } else {
             0.0
+        };
+        let target_flap = if aids.flaps_out {
+            ((150.0 - s.tas_mps) / 20.0)
+                .clamp(0.0, 1.0)
+                .max(target_flap)
+        } else {
+            target_flap
         };
 
         // Gain scheduling by dynamic pressure so servos don't oscillate at Mach 2.0
@@ -242,6 +255,7 @@ impl FbwState {
                     // full aft stick commands +max_g_pos, full forward commands max_g_neg.
                     let g_base = fbw.hands_off_g(s.gravity_body_z_g);
                     let (most_g, least_g) = fbw.stick_g(s.qbar_pa);
+                    let most_g = most_g * aids.g_share;
                     let g_cmd = if pitch_in >= 0.0 {
                         g_base + pitch_in * (most_g - g_base)
                     } else {
@@ -250,8 +264,8 @@ impl FbwState {
 
                     let alpha_deg = s.alpha_rad.to_degrees();
                     let neg_aoa_excess = (-alpha_deg - 10.0).max(0.0);
-                    let g_eff_cmd =
-                        (g_cmd + neg_aoa_excess * 0.5).clamp(fbw.max_g_neg, fbw.max_g_pos);
+                    let g_eff_cmd = (g_cmd + neg_aoa_excess * 0.5)
+                        .clamp(fbw.max_g_neg, fbw.max_g_pos * aids.g_share);
                     let g_err = g_eff_cmd - s.nz_g;
                     // Positive stabilator = trailing edge down = nose down -> negative sign on g_err.
                     let for_g = self.pitch_integrator_rad - fbw.kp_g * g_err * g_gain
@@ -264,7 +278,7 @@ impl FbwState {
                     let path_rate =
                         (s.nz_g - s.gravity_body_z_g) * crate::GRAVITY_MPS2 / s.tas_mps.max(30.0);
                     let alpha_rate = s.q_rad_s - path_rate;
-                    let over = s.alpha_rad - fbw.max_aoa_deg.to_radians();
+                    let over = s.alpha_rad - max_aoa_deg.to_radians();
                     let for_alpha = fbw.tail_at_limit_deg.to_radians()
                         + (fbw.k_alpha_limit * over + fbw.k_alpha_rate * alpha_rate) * q_gain;
 
@@ -290,7 +304,10 @@ impl FbwState {
                     - (s.alpha_rad.to_degrees().abs() - fade_from).max(0.0)
                         / (fade_to - fade_from))
                     .clamp(0.25, 1.0);
-                let p_cmd = roll_in * fbw.max_roll_rate_deg_s.to_radians() * aoa_roll_scale;
+                let p_cmd = roll_in
+                    * fbw.max_roll_rate_deg_s.to_radians()
+                    * aoa_roll_scale
+                    * aids.roll_share;
                 // On the wheels it holds the wings level: a side wind tips a jet
                 // with narrow gear over, and only a real stick lets one feel it.
                 let p_cmd = if cmd.weight_on_wheels {
@@ -322,7 +339,7 @@ impl FbwState {
                 // Past 40 deg full nose down is too weak to break a deep stall, so
                 // the tail rocks the nose with its own swing until it falls
                 // through. In the real jet the pilot does this by hand.
-                let stab = if s.alpha_rad.to_degrees() > fbw.max_aoa_deg + 15.0
+                let stab = if s.alpha_rad.to_degrees() > max_aoa_deg + 15.0
                     && !cmd.weight_on_wheels
                     && s.q_rad_s > 0.0
                 {
@@ -330,7 +347,7 @@ impl FbwState {
                 } else {
                     stab
                 };
-                if s.alpha_rad.to_degrees() > fbw.max_aoa_deg + 4.0 {
+                if s.alpha_rad.to_degrees() > max_aoa_deg + 4.0 {
                     (
                         stab,
                         (-s.r_rad_s * 1.0).clamp(-aero.max_flaperon_rad, aero.max_flaperon_rad),
@@ -341,6 +358,31 @@ impl FbwState {
                 }
             }
         };
+
+        // An axis without help obeys the stick alone, and the self-test moves
+        // one after the other.
+        let direct = (
+            -pitch_in * aero.max_stabilator_rad,
+            roll_in * aero.max_flaperon_rad,
+            -yaw_in * aero.max_rudder_rad,
+        );
+        let [pitch_off, roll_off, yaw_off] = aids.unaided;
+        let mut target_stab = if pitch_off { direct.0 } else { target_stab };
+        let mut target_ail = if roll_off { direct.1 } else { target_ail };
+        let mut target_rud = if yaw_off { direct.2 } else { target_rud };
+        if let Some(done) = aids.sweep {
+            let part = |i: f64| {
+                let x = done * 3.0 - i;
+                if (0.0..1.0).contains(&x) {
+                    0.8 * (std::f64::consts::TAU * x).sin()
+                } else {
+                    0.0
+                }
+            };
+            target_stab = part(0.0) * aero.max_stabilator_rad;
+            target_ail = part(1.0) * aero.max_flaperon_rad;
+            target_rud = part(2.0) * aero.max_rudder_rad;
+        }
 
         // First-order hydraulic actuator lag for every control surface.
         let a_fast = 1.0 - (-dt_s / fbw.actuator_tau_s.max(0.01)).exp();

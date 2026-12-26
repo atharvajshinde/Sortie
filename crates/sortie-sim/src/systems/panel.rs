@@ -209,6 +209,60 @@ switches! {
     FireTest: "fire_test", BUTTON, 0, 0, PilotSpring;
     /// How hard the throttle moves.
     ThrottleFriction: "throttle_friction", Motion::Knob, 0, 0, Pilot;
+    /// Autopilot up and down: off, height, or the nose where it is.
+    AutopilotPitch: "autopilot_pitch", Motion::Stops(&[&["middle"], &["alt hold"], &["att hold"]]), 0, 0, Pilot;
+    /// Autopilot to the sides: as it is, a heading, or a steerpoint.
+    AutopilotRoll: "autopilot_roll", Motion::Stops(&[&["middle"], &["hdg sel"], &["strg sel"]]), 0, 0, Pilot;
+    /// Holds height and heading, and the speed with the wheels down.
+    Autopilot: "ufc_autopilot", BUTTON, 0, 0, PilotSpring;
+    /// Warns low over the ground.
+    TerrainFollow: "terrain_follow", Motion::Stops(&[&["norm"], &["tf"]]), 0, 0, Pilot;
+    /// The same while it is held.
+    TerrainAdvanced: "terrain_advanced", BUTTON, 0, 0, PilotSpring;
+    /// Height over the ground by radar.
+    RadarAltimeter: "radar_altimeter", CUT, 0, 0, Helped;
+    /// Pulls up before the autopilot flies into the ground.
+    FlyUp: "fly_up", Motion::Stops(&[&["enbl", "on"], &["dsbl", "off"]]), 0, 0, Helped;
+    /// Brings the jet upright and away from the ground.
+    AutoRecover: "auto_recover", BUTTON, 0, 0, PilotSpring;
+    /// Trim of the nose.
+    TrimPitch: "trim_pitch", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// Trim of the wings.
+    TrimRoll: "trim_roll", TRIM, 0, 0, Pilot;
+    /// Trim of the rudders.
+    TrimYaw: "trim_yaw", TRIM, 0, 0, Pilot;
+    /// Sets the trim for a take-off.
+    TrimTakeoff: "trim_takeoff", BUTTON, 0, 0, PilotSpring;
+    /// Cuts trim and autopilot off.
+    TrimDisconnect: "trim_disconnect", Motion::Stops(&[&["norm"], &["disc"]]), 0, 0, Helped;
+    /// Limits for a clean jet, or for one with heavy stores.
+    StoresCategory: "stores_category", Motion::Stops(&[&["i"], &["iii"]]), 0, 0, Helped;
+    /// Opens the limits of the flight computer while it is held.
+    LimiterOverride: "limiter_override", BUTTON, 0, 0, PilotSpring;
+    /// Landing flaps by themselves, or out.
+    Flaps: "flaps", Motion::Stops(&[&["norm", "auto"], &["ext", "full"]]), 0, 0, Helped;
+    /// Leading edge by itself, or locked.
+    FlapsLeadingEdge: "flaps_leading_edge", Motion::Stops(&[&["auto"], &["lock"]]), 0, 0, Helped;
+    /// Help of the computer in pitch, roll and yaw.
+    CasPitch: "cas_pitch", CAS, 0, 0, Helped;
+    /// See [`Switch::CasPitch`].
+    CasRoll: "cas_roll", CAS, 0, 0, Helped;
+    /// See [`Switch::CasPitch`].
+    CasYaw: "cas_yaw", CAS, 0, 0, Helped;
+    /// Ratio of stick to tail by itself, or fixed.
+    RatioPitch: "ratio_pitch", RATIO, 0, 0, Helped;
+    /// Ratio of stick to ailerons.
+    RatioRoll: "ratio_roll", RATIO, 0, 0, Helped;
+    /// Takes the flight computer back after a fault.
+    ControlReset: "fcs_reset", Motion::Stops(&[&["out", "middle"], &["in", "reset"], &["off"]]), 0, 0, Spring;
+    /// Self-test of the flight controls, on the ground.
+    ControlTest: "fcs_test", BUTTON, 0, 0, PilotSpring;
+    /// Tries the power of the flight computer.
+    ControlPowerTest: "fcs_power_test", Motion::Stops(&[&["norm"], &["test"]]), 0, 0, Helped;
+    /// How hard the stick is.
+    StickForce: "stick_force", Motion::Knob, 0, 0, Pilot;
+    /// Nozzles that turn the jet, or stand still.
+    ThrustVectoring: "thrust_vectoring", Motion::Stops(&[&["auto"], &["off"]]), 0, 0, Helped;
     /// Parking brake.
     ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
@@ -264,6 +318,9 @@ switches! {
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
 /// First stop on, second off.
 const CUT: Motion = Motion::Stops(&[&["on"], &["off"]]);
+const TRIM: Motion = Motion::Stops(&[&["centre"], &["left"], &["right"]]);
+const CAS: Motion = Motion::Stops(&[&["on"], &["reset"]]);
+const RATIO: Motion = Motion::Stops(&[&["auto"], &["emer"]]);
 const ANTI_ICE: Motion = Motion::Stops(&[&["middle"], &["on"], &["off"]]);
 const TANK_VALVE: Motion = Motion::Stops(&[&["norm"], &["stop", "inhib"]]);
 /// Under a cover, up when all is well.

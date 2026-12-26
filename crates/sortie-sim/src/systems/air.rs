@@ -39,8 +39,8 @@ const PURE: f64 = 2.5;
 /// Cabin height up to which a mask with oxygen is enough, m (estimated).
 const MASK_CEILING_M: f64 = 12_000.0;
 /// Seconds that a pilot keeps their wits without oxygen at a height in metres.
-/// Usual tables of useful consciousness, the middle of each range; the first
-/// line is an estimate.
+/// The lines for 18,000, 25,000, 30,000 and 40,000 ft are from source 21 of
+/// docs/reference-notes/cockpit-systems.md; the others are estimates.
 const CONSCIOUS_S: [(f64, f64); 7] = [
     (3_700.0, 14_400.0),
     (5_486.0, 1_500.0),

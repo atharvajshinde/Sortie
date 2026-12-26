@@ -1755,6 +1755,9 @@ impl FlightSession {
                 Some((tick, wind)) => self.repeat(&tick, wind),
                 None => self.fly_tick(),
             };
+            // The film has no need of it: its mission runs again.
+            let to = self.steer_to(terrain);
+            self.world.player_mut().state.systems.flight.steer_to = to;
             let ev = if let Some(c) = &mut server {
                 let mut inputs = self.inputs;
                 self.feet_on_brakes &= inputs.throttle < OFF_THE_BRAKES;
@@ -1986,6 +1989,25 @@ impl FlightSession {
     }
 
     /// Does what the pilot did in this tick of a film.
+    /// Where the autopilot steers to, metres north and east: what the HUD
+    /// shows as the steerpoint.
+    fn steer_to(&self, terrain: &Terrain) -> Option<(f64, f64)> {
+        let range = (self.hud_mode == HudMode::Bomb)
+            .then_some(self.range.center_m)
+            .flatten()
+            .map(|at| (-at.z, at.x));
+        let mission = || {
+            let rt = self.mission.as_ref()?;
+            let wp = rt.desc.waypoints.get(rt.latest.active_waypoint?)?;
+            Some((-wp.render_z_m, wp.render_x_m))
+        };
+        let home = || {
+            let af = terrain.desc.airfields.first()?;
+            Some((-af.center_z_m, af.center_x_m))
+        };
+        range.or_else(mission).or_else(home)
+    }
+
     fn repeat(&mut self, tick: &Tick, wind: Wind) -> PlayerCombatCommands {
         self.inputs = tick.inputs;
         self.world.wind = wind;
@@ -2671,6 +2693,7 @@ impl FlightSession {
             gear_deploy: p_state.gear.deploy as f32,
             airbrake: p_state.fbw.surfaces.airbrake_frac as f32,
             fbw_normal: self.inputs.fbw_mode == FbwMode::Normal,
+            autopilot: self.autopilot_text(),
             crashed: p_state.gear.crashed || player.damage.destroyed,
             vertical_fov_rad: pose.vertical_fov_rad,
             camera_label: pose.label,

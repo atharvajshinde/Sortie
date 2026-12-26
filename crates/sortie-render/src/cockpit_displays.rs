@@ -616,7 +616,9 @@ fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
         _ => ("GEAR --", AMBER),
     };
     c.text(20.0, 218.0, 11.0, gear.1, gear.0);
-    let law = if h.fbw_normal {
+    let law = if let Some((text, warns)) = a.systems.controls {
+        (text, if warns { AMBER } else { CYAN })
+    } else if h.fbw_normal {
         ("FLCS NORM", GREEN)
     } else {
         ("FLCS DIRECT", AMBER)
@@ -866,13 +868,13 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         ("NWS\nFAIL", false),
         ("PROBE\nHEAT", a.systems.probes_cold),
         ("FUEL/OIL\nHOT", false),
-        ("RADAR\nALT", false),
+        ("RADAR\nALT", a.systems.radar_altimeter_off),
         ("ANTI\nSKID", a.systems.anti_skid_off),
         ("CADC", false),
         ("INLET\nICING", a.systems.engine_ice),
         ("IFF", false),
         ("HOOK", a.systems.hook_down),
-        ("STORES\nCONFIG", false),
+        ("STORES\nCONFIG", a.systems.wrong_category),
         ("OVER\nHEAT", l.engine_fire),
         (
             "OBOGS",

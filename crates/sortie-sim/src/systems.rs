@@ -7,6 +7,7 @@
 mod air;
 mod electrics;
 mod engine_care;
+mod flight_control;
 mod fuel;
 mod helper;
 mod hydraulics;
@@ -18,6 +19,8 @@ pub use air::AirState;
 pub use electrics::{Electrics, Place, Power};
 pub use engine_care::EngineCare;
 pub(crate) use engine_care::Fire;
+pub use flight_control::{Aids, FlightControl, Lateral, Vertical};
+pub(crate) use flight_control::{Attitude, Stick};
 pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
 pub use helper::{Handling, Helper, wanted};
 pub use hydraulics::{Hydraulics, MAX_HYDRAULICS, SurfacePower, Wheel};
@@ -106,6 +109,8 @@ pub struct SystemsState {
     pub air: AirState,
     /// Engine control and fire.
     pub care: EngineCare,
+    /// Trim, self-test and autopilot.
+    pub flight: FlightControl,
     /// The parking brake is set or the chocks are in.
     pub wheels_held: bool,
 }
@@ -122,6 +127,7 @@ impl Default for SystemsState {
             pressure: 1.0,
             air: AirState::default(),
             care: EngineCare::default(),
+            flight: FlightControl::default(),
             wheels_held: false,
         }
     }
@@ -1138,5 +1144,182 @@ mod tests {
             care.step_care(&panel, 0.4, slow, SIM_DT_S);
             assert!(!care.care.burner_locked[0]);
         }
+    }
+    #[test]
+    fn the_autopilot_holds_height_and_heading_for_ten_minutes() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = high(spec, 5_000.0);
+            jet.inputs.throttle = 0.6;
+            jet.run(10.0);
+            let (h, _, _) = jet.state.euler_rad();
+            let height_m = jet.state.altitude_m();
+            jet.inputs.panel.turn(Switch::Autopilot, true);
+            for minute in 0..10 {
+                jet.run(60.0);
+                let off_m = jet.state.altitude_m() - height_m;
+                assert!(off_m.abs() < 30.0, "{id}: {off_m} m after {minute} min");
+                assert!(jet.state.systems.flight.holds.is_some(), "{id} let go");
+            }
+            let off = (jet.state.euler_rad().0 - h).sin();
+            assert!(off.abs() < 0.03, "{id}: {off} rad");
+            // The stick takes the jet back.
+            jet.inputs.pitch = 0.5;
+            jet.run(0.1);
+            assert!(jet.state.systems.flight.holds.is_none(), "{id}");
+        }
+    }
+
+    #[test]
+    fn its_switches_hold_what_they_say_and_fall_back() {
+        let mut jet = high(test_jets().remove(0), 5_000.0);
+        jet.inputs.throttle = 0.7;
+        jet.inputs.roll = 0.3;
+        jet.run(0.8);
+        jet.inputs.roll = 0.0;
+        jet.run(0.5);
+        let bank = jet.state.euler_rad().2;
+        assert!(bank > 0.2);
+        jet.inputs.panel.set(Switch::AutopilotPitch, 2);
+        jet.run(30.0);
+        assert!((jet.state.euler_rad().2 - bank).abs() < 0.1);
+        jet.inputs.panel.set(Switch::AutopilotRoll, 1);
+        jet.run(30.0);
+        assert!(
+            jet.state.euler_rad().2.abs() < 0.1,
+            "a heading needs level wings"
+        );
+        jet.inputs.roll = 0.6;
+        jet.run(0.1);
+        assert!(jet.state.systems.flight.dropped);
+        jet.inputs.roll = 0.0;
+        jet.run(0.5);
+        assert!(
+            jet.state.systems.flight.holds.is_none(),
+            "it came back by itself"
+        );
+        jet.inputs.panel.set(Switch::AutopilotPitch, 0);
+        jet.inputs.panel.set(Switch::AutopilotRoll, 0);
+        jet.run(0.1);
+        assert!(!jet.state.systems.flight.dropped);
+    }
+
+    #[test]
+    fn the_button_recovers_a_jet_that_dives_on_its_back() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = high(spec, 3_000.0);
+            jet.inputs.throttle = 0.3;
+            jet.inputs.pitch = -0.2;
+            jet.inputs.roll = 1.0;
+            jet.run(1.5);
+            (jet.inputs.pitch, jet.inputs.roll) = (0.0, 0.0);
+            jet.inputs.panel.turn(Switch::AutoRecover, true);
+            jet.run(12.0);
+            let (_, pitch, bank) = jet.state.euler_rad();
+            assert!(bank.abs() < 0.3 && pitch > -0.1, "{id}: {pitch} {bank}");
+            assert!(
+                jet.state.altitude_m() > 1_500.0 && !jet.state.gear.crashed,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn trim_limits_and_the_control_panel_change_the_flight() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let after = |roll: f64, set: &dyn Fn(&mut Panel)| {
+                let mut jet = high(spec.clone(), 5_000.0);
+                set(&mut jet.inputs.panel);
+                jet.inputs.roll = roll;
+                jet.run(1.0);
+                jet.state
+            };
+            let free = after(0.0, &|_| {}).euler_rad().2;
+            let right = after(0.0, &|p| p.set(Switch::TrimRoll, 2)).euler_rad().2;
+            let cut = after(0.0, &|p| {
+                p.set(Switch::TrimRoll, 2);
+                p.turn(Switch::TrimDisconnect, true);
+            });
+            assert!(right > free + 0.01, "{id}: {right} {free}");
+            assert!((cut.euler_rad().2 - free).abs() < 1e-9, "{id}");
+            let rate = |set: &dyn Fn(&mut Panel)| after(1.0, set).omega_body_rad_s.x;
+            let full = rate(&|_| {});
+            assert!(
+                rate(&|p| p.turn(Switch::StoresCategory, true)) < 0.8 * full,
+                "{id}"
+            );
+            assert!(
+                rate(&|p| p.set(Switch::StickForce, KNOB_FULL)) < 0.8 * full,
+                "{id}"
+            );
+            assert!(
+                (rate(&|p| p.turn(Switch::CasRoll, true)) - full).abs() > 0.01,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_self_test_moves_each_surface_on_the_ground_only() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = rolling(spec, 0.0);
+            jet.inputs.panel.turn(Switch::ParkingBrake, true);
+            jet.inputs.panel.turn(Switch::ControlTest, true);
+            let mut most = [0.0f64; 3];
+            for _ in 0..90 {
+                jet.run(0.1);
+                let s = jet.state.fbw.surfaces;
+                for (m, now) in most
+                    .iter_mut()
+                    .zip([s.stabilator_rad, s.aileron_rad, s.rudder_rad])
+                {
+                    *m = m.max(now.abs());
+                }
+            }
+            assert!(most.iter().all(|m| *m > 0.1), "{id}: {most:?}");
+            assert!(jet.state.systems.flight.tested, "{id}");
+            let mut up = high(jet.spec.clone(), 3_000.0);
+            up.inputs.panel.turn(Switch::ControlTest, true);
+            up.run(9.0);
+            assert!(!up.state.systems.flight.tested, "{id}");
+        }
+    }
+    #[test]
+    fn it_steers_to_the_point_and_a_held_button_works_once() {
+        let mut jet = high(test_jets().remove(0), 5_000.0);
+        jet.inputs.throttle = 0.7;
+        jet.state.systems.flight.steer_to = Some((0.0, 60_000.0));
+        jet.inputs.panel.set(Switch::AutopilotPitch, 1);
+        jet.inputs.panel.set(Switch::AutopilotRoll, 2);
+        // A quarter of a turn takes 70 s.
+        jet.run(120.0);
+        let to = (60_000.0 - jet.state.pos_ned_m.y).atan2(-jet.state.pos_ned_m.x);
+        let h = jet.state.euler_rad().0;
+        assert!(
+            (h - to).abs() < 0.05,
+            "{h} {to} {:?}",
+            jet.state.systems.flight
+        );
+
+        let mut jet = high(test_jets().remove(0), 5_000.0);
+        // The panel drops a held button after every step, and every frame
+        // presses it again.
+        for _ in 0..60 {
+            jet.inputs.panel.turn(Switch::Autopilot, true);
+            jet.run(SIM_DT_S);
+            jet.inputs.panel.release();
+            jet.run(SIM_DT_S);
+            assert!(jet.state.systems.flight.holds.is_some());
+        }
+        jet.run(0.5);
+        jet.inputs.panel.turn(Switch::Autopilot, true);
+        jet.run(0.1);
+        assert!(
+            jet.state.systems.flight.holds.is_none(),
+            "a second press ends it"
+        );
     }
 }

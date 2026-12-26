@@ -513,6 +513,7 @@ impl InputConfig {
             (ButtonAction::AutoStart, "I"),
             (ButtonAction::ParkingBrake, "Z"),
             (ButtonAction::LandingLight, "0"),
+            (ButtonAction::Autopilot, "9"),
             (ButtonAction::Eject, "Backspace"),
         ] {
             bind(action, vec![BindingSource::Key(key.to_owned())]);

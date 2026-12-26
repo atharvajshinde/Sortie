@@ -16,7 +16,7 @@ use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
 use crate::systems::spec::{Consumer, SystemsSpec};
-use crate::systems::{Panel, Place, Power, SystemsState};
+use crate::systems::{Attitude, Panel, Place, Power, Stick, Switch, SystemsState};
 use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
@@ -607,16 +607,46 @@ pub fn step_aircraft<F>(
     } else {
         0.0
     };
+    let (heading_rad, pitch_rad, bank_rad) = state.euler_rad();
+    let (stick, aids) = state.systems.step_controls(
+        &spec.systems,
+        &spec.fbw,
+        &inputs.panel,
+        Stick {
+            pitch: inputs.pitch * awake,
+            roll: inputs.roll * awake,
+            yaw: inputs.yaw * awake,
+            throttle: inputs.throttle,
+        },
+        &Attitude {
+            north_m: state.pos_ned_m.x,
+            east_m: state.pos_ned_m.y,
+            heading_rad,
+            pitch_rad,
+            bank_rad,
+            alpha_rad: alpha,
+            altitude_m: alt_m,
+            agl_m: state.agl_m,
+            climb_mps: state.climb_rate_mps(),
+            tas_mps: tas,
+            qbar_pa: qbar,
+            on_wheels: state.gear.weight_on_wheels,
+            gear_down: state.gear.deploy > 0.5,
+            mode: inputs.fbw_mode,
+        },
+        dt_s,
+    );
     let fbw_cmd = FbwCommand {
-        pitch: inputs.pitch * awake,
-        roll: inputs.roll * awake,
-        yaw: inputs.yaw * awake,
+        pitch: stick.pitch,
+        roll: stick.roll,
+        yaw: stick.yaw,
         airbrake: inputs.airbrake,
         gear_frac: state.gear.deploy,
         weight_on_wheels: state.gear.weight_on_wheels,
         mode: inputs.fbw_mode,
         power: state.systems.surface_power(&spec.systems),
         health: control_speed,
+        aids,
     };
     let fbw_sensors = FbwSensors {
         tas_mps: tas,
@@ -635,14 +665,14 @@ pub fn step_aircraft<F>(
         .fbw
         .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
 
-    (state.systems).step_care(&inputs.panel, inputs.throttle, (alpha, tas), dt_s);
+    (state.systems).step_care(&inputs.panel, stick.throttle, (alpha, tas), dt_s);
 
     // 2. Update turbofan engine & burn internal fuel.
     twin::step(
         &spec.engine,
         (&mut state.engine, &mut state.twin),
         (&state.systems, &inputs.panel, &spec.systems.fuel),
-        inputs.throttle,
+        stick.throttle,
         state.nz_g,
         (&atmo, mach),
         dt_s,
@@ -659,6 +689,7 @@ pub fn step_aircraft<F>(
         surfaces.shares(&spec.aero),
         qbar,
         state.gear.weight_on_wheels
+            || inputs.panel.on(Switch::ThrustVectoring)
             || !state.systems.moves(&spec.systems, Consumer::TurningNozzles),
         dt_s,
     );

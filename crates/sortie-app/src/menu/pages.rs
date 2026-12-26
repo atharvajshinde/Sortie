@@ -1937,12 +1937,13 @@ const FLIGHT_AXES: [AxisAction; 5] = [
     AxisAction::WheelBrake,
 ];
 const VIEW_AXES: [AxisAction; 3] = [AxisAction::LookYaw, AxisAction::LookPitch, AxisAction::Zoom];
-const FLIGHT_BUTTONS: [ButtonAction; 11] = [
+const FLIGHT_BUTTONS: [ButtonAction; 12] = [
     ButtonAction::ToggleGear,
     ButtonAction::ToggleAirbrake,
     ButtonAction::ToggleCanopy,
     ButtonAction::ToggleHook,
     ButtonAction::ToggleFbw,
+    ButtonAction::Autopilot,
     ButtonAction::ParkingBrake,
     ButtonAction::LandingLight,
     ButtonAction::AutoStart,
@@ -2023,6 +2024,7 @@ fn button_name(b: ButtonAction) -> &'static str {
         ButtonAction::CameraPadlock => "Watch the target",
         ButtonAction::Pointer => "Free the pointer for the cockpit",
         ButtonAction::AutoStart => "Start a cold jet by itself",
+        ButtonAction::Autopilot => "Autopilot: hold height and heading",
         ButtonAction::LandingLight => "Taxi and landing light",
         ButtonAction::Eject => "Eject, held for half a second",
         ButtonAction::FreeLook => "Look around with the mouse",

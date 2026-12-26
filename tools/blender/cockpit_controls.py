@@ -67,6 +67,12 @@ SIMULATED = {
     "engine_control", "engine_control_2", "afterburner_reset", "engine_max_power", "engine_fuel",
     "anti_ice_engine", "anti_ice_engine_2", "probe_heat", "windshield_heat", "fire_extinguisher",
     "fire_test", "throttle_friction",
+    # Flight controls and autopilot.
+    "autopilot_pitch", "autopilot_roll", "ufc_autopilot", "terrain_follow", "terrain_advanced",
+    "radar_altimeter", "fly_up", "auto_recover", "trim_pitch", "trim_roll", "trim_yaw",
+    "trim_takeoff", "trim_disconnect", "stores_category", "limiter_override", "flaps",
+    "flaps_leading_edge", "cas_pitch", "cas_roll", "cas_yaw", "ratio_pitch", "ratio_roll",
+    "fcs_reset", "fcs_test", "fcs_power_test", "stick_force", "thrust_vectoring",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

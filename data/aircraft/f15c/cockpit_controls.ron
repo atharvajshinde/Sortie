@@ -37,12 +37,19 @@
     (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The holding brake switch.
     (id: "parking_brake", label: "HOLD BRK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "trim_takeoff", label: "T/O TRIM", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "ratio_roll", label: "RATIO", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "ratio_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
     (id: "throttle_friction", label: "Throttle FRICTION", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: true),
     // In the real jet the throttles themselves go past a stop to OFF. Here each engine has a latch behind
     // the levers.
     (id: "fuel_cutoff", label: "Left throttle CUTOFF latch", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("cut off", 0.0), ("idle", -0.6981)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
     (id: "fuel_cutoff_2", label: "Right throttle CUTOFF latch", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("cut off", 0.0), ("idle", -0.6981)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "cas_yaw", label: "YAW", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "cas_roll", label: "ROLL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "cas_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fcs_test", label: "BIT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "fcs_mode_guard", label: "CAS guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
     // The real jet has three CAS switches, for yaw, roll and pitch, and flies on its mechanical linkage
     // with them off. This guarded switch stands for all three; the cover is estimated.
@@ -51,6 +58,7 @@
     (id: "fuel_centre_tank", label: "CTR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "fuel_dump", label: "DUMP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("dump", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "air_refuel", label: "SLIPWAY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fly_up", label: "FLY-UP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "lights_nose", label: "NOSE LT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("on", -0.4189), ("off", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "lamp_test", label: "LAMP", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     // The real knob also sets the brightness.
@@ -179,15 +187,7 @@
     (id: "heading_set", label: "HDG", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "course_set", label: "CRS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "nav_source", label: "STEER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("nav", 0.0), ("tcn", 2.3562), ("ils", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "trim_takeoff", label: "T/O TRIM", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
-    (id: "ratio_roll", label: "RATIO", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "ratio_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "cas_yaw", label: "YAW", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "cas_roll", label: "ROLL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "cas_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fcs_test", label: "BIT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fly_up", label: "FLY-UP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "radar_power", label: "POWER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),
     (id: "radar_range", label: "RANGE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),
     (id: "radar_elevation", label: "ELEV", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),

@@ -2081,8 +2081,8 @@ The whole of it is in `docs/radar-plan.md`.
 
 - **D-976: The cabin holds 2,438 m (8,000 ft) until the shell bears no more,** then 34 kPa over the air outside. Without bleed air it seeps away in about a minute; DUMP and RAM empty it in seconds, and a
   sudden loss fogs the canopy.
-- **D-977: Lack of oxygen uses the usual times of useful consciousness,** from memory of the published tables and not checked against them for this work. It darkens the view as G does; an unconscious pilot lets go of
-  the stick, and oxygen brings them back in 15 s.
+- **D-977: Lack of oxygen uses the times of useful consciousness** of source 21 in `reference-notes/cockpit-systems.md` at four heights, and estimates between them. It darkens the view as G does; an unconscious
+  pilot lets go of the stick, and oxygen brings them back in 15 s (estimated).
 - **D-978: In Assisted the helper opens the emergency oxygen** when the usual supply fails above 3,000 m of cabin height, and presses AB RESET after a stall.
 - **D-979: Avionics without cooling shut down after five minutes in the air** (screens and radar), and come back below half of that heat.
 - **D-980: Ice forms only for the player's own jet offline,** in cloud between 0 and -25 °C, and only where the heat is switched off. The heat is on in every jet at the start, also where a real switch
@@ -2094,3 +2094,15 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-983: SOURCE of the F-15C and XF-15 is a knob without named stops:** one end is normal, the other off. The F-16C's has all four.
 - **D-984: ENG FUEL of the F/A-18C cuts the fuel to both engines.** Its meaning in the real jet was not found; a guess.
 - **D-985: Throttle FRICTION slows the lever for keys only,** from as fast as before to 30 % of that. A throttle on the desk has its own.
+
+### Cockpit simulation, stage 6
+
+- **D-986: The autopilot sits between the stick and the flight computer,** so it can do nothing that a pilot could not. It lets go at a quarter of the stick, 60 degrees of bank, 46 of pitch or 20 of angle of attack
+  (all estimated), and its switches fall back.
+- **D-987: The key `9` holds height and heading in every jet.** Only the F-16C and the F/A-18C have a switch, and a key that does nothing in four jets would be worse than an autopilot without a switch.
+- **D-988: STRG SEL steers to what the HUD shows as the steerpoint:** the mission's, the bombing range with bombs selected, or the airfield. HDG SEL holds the heading of the moment until stage 7 gives the knob a function.
+- **D-989: The jet pulls up by itself only while the autopilot flies,** five seconds before the ground. A pilot who flies low by hand is left alone.
+- **D-990: CAT stays at I also with bombs.** The helper does not set III, because that would change how every jet with bombs has flown so far.
+- **D-991: Controls of the F-15's control panel (CAS, RATIO) are simplified:** an axis at RESET passes the stick straight on, and EMER halves the stick.
+- **D-992: TF and ADV MODE give a warning below 150 m,** because the F-16C of this game has no terrain following.
+- **D-993: The HAND knob and the trim of the attitude indicator wait** for the stage that has something for them to do.

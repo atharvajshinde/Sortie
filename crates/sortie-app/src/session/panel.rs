@@ -10,7 +10,7 @@ use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine};
-use sortie_sim::systems::{BATTERY_S, Handling, Power, Switch, wanted};
+use sortie_sim::systems::{BATTERY_S, Handling, Lateral, Power, Switch, Vertical, wanted};
 
 use super::FlightSession;
 use crate::cockpit::{Astray, Places, Push, Role, Task};
@@ -136,6 +136,14 @@ impl FlightSession {
         if pressed(ButtonAction::LandingLight) {
             p.panel.set_landing_light(p.panel.landing_light().next());
             self.cockpit.key_moved(Role::Panel(Switch::LandingLight));
+        }
+        if pressed(ButtonAction::Autopilot) {
+            if p.online {
+                self.set_note("NOT AVAILABLE ONLINE", NOTE_S, false);
+            } else {
+                p.panel.turn(Switch::Autopilot, true);
+                self.cockpit.key_moved(Role::Panel(Switch::Autopilot));
+            }
         }
         if pressed(ButtonAction::CycleWeapon) && p.armed {
             p.step_weapon(true);
@@ -337,6 +345,11 @@ impl FlightSession {
     /// The starter's switch springs back after one tick.
     pub(super) fn release_starter(&mut self) {
         self.inputs.panel.release();
+        // Magnets hold the switches of the autopilot while it flies.
+        if self.world.player().state.systems.flight.dropped && self.projector.is_none() {
+            self.inputs.panel.set(Switch::AutopilotPitch, 0);
+            self.inputs.panel.set(Switch::AutopilotRoll, 0);
+        }
     }
 
     /// Whether a device of the player's jet has power. A server keeps all of
@@ -421,6 +434,62 @@ impl FlightSession {
     }
 
     /// State of the jet's systems for their page and lamps.
+    /// What the autopilot holds, in the words of the HUD.
+    pub(super) fn autopilot_text(&self) -> &'static str {
+        let f = &self.world.player().state.systems.flight;
+        if f.recovers {
+            return "FLY UP";
+        }
+        match f.holds {
+            None => "",
+            Some((Vertical::Altitude(_), Lateral::Heading(_))) => "AP ALT HDG",
+            Some((Vertical::Altitude(_), Lateral::Steer(_))) => "AP ALT STR",
+            Some((Vertical::Altitude(_), Lateral::Bank(_))) => "AP ALT",
+            Some((Vertical::Pitch(_), Lateral::Heading(_))) => "AP ATT HDG",
+            Some((Vertical::Pitch(_), Lateral::Steer(_))) => "AP ATT STR",
+            Some((Vertical::Pitch(_), Lateral::Bank(_))) => "AP ATT",
+        }
+    }
+
+    /// What the flight controls do out of the ordinary, and whether that is a
+    /// warning.
+    fn controls_line(&self) -> Option<(&'static str, bool)> {
+        let s = &self.world.player().state.systems;
+        let (f, panel) = (&s.flight, &self.inputs.panel);
+        let on = |s: Switch| panel.on(s);
+        let unaided = [Switch::CasPitch, Switch::CasRoll, Switch::CasYaw];
+        let autopilot = self.autopilot_text();
+        if f.low {
+            Some(("ALTITUDE", true))
+        } else if f.recovers {
+            Some((autopilot, true))
+        } else if f.fault {
+            Some(("FCS FAULT", true))
+        } else if f.testing() {
+            Some(("SELF TEST", false))
+        } else if on(Switch::ControlPowerTest) {
+            Some(if s.electrics.powers(Device::FlightControls) {
+                ("FLCS PWR OK", false)
+            } else {
+                ("FLCS PWR FAIL", true)
+            })
+        } else if !autopilot.is_empty() {
+            Some((autopilot, false))
+        } else if unaided.into_iter().any(on) {
+            Some(("CAS OFF", true))
+        } else if on(Switch::TrimDisconnect) {
+            Some(("TRIM OFF", true))
+        } else if on(Switch::FlapsLeadingEdge) {
+            Some(("LEF LOCKED", true))
+        } else if f.takeoff_trim {
+            Some(("T/O TRIM", false))
+        } else if f.tested && self.world.player().state.gear.weight_on_wheels {
+            Some(("TEST GOOD", false))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn systems_readout(&self) -> SystemsReadout {
         let jet = &self.world.player().state;
         let s = &jet.systems;
@@ -465,6 +534,11 @@ impl FlightSession {
             indexer_dark: self.inputs.panel.on(Switch::HookBypass)
                 && !self.inputs.tailhook_down
                 && (self.world.sim_time_s * 2.0).fract() > 0.5,
+            controls: self.controls_line(),
+            radar_altimeter_off: self.inputs.panel.on(Switch::RadarAltimeter),
+            wrong_category: self.inputs.panel.on(Switch::StoresCategory)
+                && !s.fuel.has_external()
+                && self.stores.count(StoreKind::Mk82) == 0,
             parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,
@@ -557,6 +631,51 @@ mod tests {
             assert!(seconds < most_s, "due: {:?}", s.due());
         }
         seconds
+    }
+
+    #[test]
+    fn the_autopilot_key_works_in_every_jet_and_in_the_film() {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+            let (terrain, mut s) = mission_in(jet, "00_handling");
+            let step = |s: &mut FlightSession, seconds: f64| {
+                for _ in 0..(seconds / FRAME_S) as usize {
+                    s.step_sim(&terrain, FRAME_S, None);
+                }
+            };
+            s.inputs.throttle = 0.6;
+            step(&mut s, 1.0);
+            press(&mut s, ButtonAction::Autopilot);
+            step(&mut s, 5.0);
+            assert_eq!(s.autopilot_text(), "AP ALT HDG", "{jet}");
+            if jet == "f16c" {
+                s.inputs.panel.set(Switch::AutopilotRoll, 2);
+                press(&mut s, ButtonAction::Autopilot);
+                step(&mut s, 0.5);
+                // The key took it away from the button; the switches follow.
+                s.inputs.panel.set(Switch::AutopilotRoll, 2);
+                step(&mut s, 5.0);
+                assert_eq!(s.autopilot_text(), "AP ATT STR");
+                s.inputs.roll = 0.8;
+                step(&mut s, 0.2);
+                s.inputs.roll = 0.0;
+                assert_eq!(s.inputs.panel.at(Switch::AutopilotRoll), 0, "it fell back");
+            } else {
+                press(&mut s, ButtonAction::Autopilot);
+                step(&mut s, 0.5);
+            }
+            assert_eq!(s.autopilot_text(), "", "{jet}");
+
+            let end = s.world.player().state;
+            let film = s.take_film().expect("filmed");
+            let (_, mut again) = mission_in(jet, "00_handling");
+            again.show_film(film);
+            while !again.projector.as_ref().is_some_and(|p| p.is_over()) {
+                again.step_sim(&terrain, 0.1, None);
+            }
+            let shown = &again.world.player().state;
+            assert_eq!(shown.pos_ned_m, end.pos_ned_m, "{jet}: the film");
+            assert_eq!(shown.systems, end.systems, "{jet}: the film");
+        }
     }
 
     /// From a cold jet on its stand to the end of the mission, with the

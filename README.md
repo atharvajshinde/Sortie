@@ -479,7 +479,7 @@ cargo run --release -p sortie-net --bin sortie-server -- --start runway
 | Mouse | Fly to the white circle | Left / right click | Fire cannon / launch missile or drop bomb |
 | `L` | Auto look on, off | `Esc` | Pause |
 | `U` | Online: scores, while held | `Y` | Online: write to the others |
-| `Backspace` | Eject, held for half a second | | |
+| `Backspace` | Eject, held for half a second | `9` | Autopilot: hold height and heading |
 
 **Every switch in the cockpit can be clicked.** Left click moves it on, right click back, and the wheel turns knobs. Click a
 red cover first to open it. A label names the switch and says so if it does nothing. The buttons under each screen
