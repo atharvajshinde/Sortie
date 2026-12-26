@@ -128,6 +128,19 @@ switches! {
     Fuel: "fuel_cutoff", FUEL, 1, 0, Pilot;
     /// Fuel to the right engine.
     Fuel2: "fuel_cutoff_2", FUEL, 1, 0, Pilot;
+    /// Tanks in or under the wings: empty as planned, or keep what they hold.
+    FuelWingTanks: "fuel_wing_tanks", TANK_VALVE, 0, 0, Helped;
+    /// The same for the tank in the middle.
+    FuelCentreTank: "fuel_centre_tank", TANK_VALVE, 0, 0, Helped;
+    /// Order in which all tanks empty: as planned, those under the wings
+    /// first, or none.
+    FuelTransfer: "fuel_transfer", Motion::Stops(&[&["norm", "auto"], &["wing"], &["stop"]]), 0, 0, Helped;
+    /// Lets fuel out of the jet.
+    FuelDump: "fuel_dump", Motion::Stops(&[&["norm", "off"], &["dump", "on"]]), 0, 0, Helped;
+    /// Which tanks the fuel gauge shows.
+    FuelGauge: "fuel_gauge", Motion::Stops(&[&["norm", "int"], &["test"], &["feed"], &["ext"]]), 0, 0, Pilot;
+    /// Door or probe for refuelling in flight.
+    AirRefuel: "air_refuel", Motion::Stops(&[&["close", "ret"], &["open", "ext"]]), 0, 0, Helped;
     /// Parking brake.
     ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
@@ -181,6 +194,7 @@ switches! {
 }
 
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
+const TANK_VALVE: Motion = Motion::Stops(&[&["norm"], &["stop", "inhib"]]);
 /// Under a cover, up when all is well.
 const GUARDED: Motion = Motion::Stops(&[&["up"], &["down"]]);
 /// Up feeds a device, down cuts it off.
@@ -265,6 +279,7 @@ impl Switch {
                     | Self::LightIdentification
                     | Self::LightNose
                     | Self::LampTest
+                    | Self::FuelGauge
             )
     }
 

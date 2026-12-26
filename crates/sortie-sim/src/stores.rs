@@ -14,6 +14,8 @@ use crate::SimError;
 use crate::aircraft::{AircraftSpec, AircraftState};
 use crate::bays::BaySpec;
 use crate::echo::EchoSpec;
+use crate::systems::MAX_EXTERNAL;
+use crate::systems::spec::FuelSpec;
 
 /// A weapon that can hang on a station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -25,16 +27,27 @@ pub enum StoreKind {
     Aim120c,
     /// Mk 82 500 lb free-fall bomb.
     Mk82,
+    /// Fuel tank under a wing, with its pylon.
+    WingTank,
+    /// Fuel tank under the body, with its pylon.
+    CentreTank,
 }
 
 impl StoreKind {
     /// Name of its model in `data/stores`.
+    /// Tanks differ from jet to jet: [`StoreSpec::part`] names theirs.
     pub fn part(self) -> &'static str {
         match self {
             Self::Aim9m => "aim9m",
             Self::Aim120c => "aim120c",
             Self::Mk82 => "mk82",
+            Self::WingTank | Self::CentreTank => "tank_370",
         }
+    }
+
+    /// Whether it holds fuel for the jet.
+    pub const fn is_tank(self) -> bool {
+        matches!(self, Self::WingTank | Self::CentreTank)
     }
 }
 
@@ -43,7 +56,10 @@ impl StoreKind {
 pub struct StoreSpec {
     /// Which store.
     pub kind: StoreKind,
-    /// Mass in kg.
+    /// Model in `data/stores` where it is not the usual one of the kind.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// Mass in kg, of a tank without its fuel.
     pub mass_kg: f64,
     /// Drag area (coefficient times area) while carried, subsonic, in m^2.
     pub drag_area_m2: f64,
@@ -116,6 +132,9 @@ pub struct StoresSpec {
     /// How it echoes a radar; an ordinary jet names nothing.
     #[serde(default)]
     pub radar_echo: Option<EchoSpec>,
+    /// Hinge of a probe that swings out for refuelling, model axes.
+    #[serde(default)]
+    pub probe_m: Option<(f64, f64, f64)>,
     /// Stations.
     pub hardpoints: Vec<Hardpoint>,
     /// Store data.
@@ -176,11 +195,12 @@ impl StoresSpec {
         if self.radar_echo.as_ref().is_some_and(|e| !e.is_sane()) {
             return Err("radar echoes must be positive".to_owned());
         }
-        let sane = |m: f64, d: f64| m > 0.0 && m.is_finite() && d >= 0.0 && d.is_finite();
+        // Empty tanks that the airframe's own mass has in it weigh nothing.
+        let sane = |m: f64, d: f64| m >= 0.0 && m.is_finite() && d >= 0.0 && d.is_finite();
         if !self.stores.iter().all(|s| sane(s.mass_kg, s.drag_area_m2))
             || !self.racks.iter().all(|r| sane(r.mass_kg, r.drag_area_m2))
         {
-            return Err("store masses must be positive and drag areas not negative".to_owned());
+            return Err("store masses and drag areas must not be negative".to_owned());
         }
         Ok(())
     }
@@ -220,9 +240,15 @@ impl StoresSpec {
             .mounts
             .iter()
             .zip(WINGTIP_SLOTS..)
+            // The F-16C's model has its wing tanks already: no part.
+            .filter(|(m, _)| {
+                self.store(m.kind)
+                    .is_none_or(|s| s.part.as_deref() != Some(""))
+            })
             .filter_map(|(m, slot)| {
                 let p = self.hardpoint(m.hardpoint)? + DVec3::from_array(m.offset_m);
-                Some((m.kind.part().to_owned(), p, Some(slot)))
+                let part = self.store(m.kind).and_then(|s| s.part.as_deref());
+                Some((part.unwrap_or(m.kind.part()).to_owned(), p, Some(slot)))
             });
         // The first slot is the starboard one, on the model's -X side.
         let (x, y, z) = self.pair_pos_m;
@@ -233,9 +259,14 @@ impl StoresSpec {
                 let part = StoreKind::Aim9m.part().to_owned();
                 (part, DVec3::new(x, y, z), Some(slot))
             });
-        pair.chain(racks).chain(mounts).collect()
+        let probe = (self.probe_m.iter())
+            .map(|&(x, y, z)| ("probe".to_owned(), DVec3::new(x, y, z), Some(PROBE_SLOT)));
+        pair.chain(racks).chain(mounts).chain(probe).collect()
     }
 }
+
+/// Stands for the refuelling probe among the slots of [`StoresSpec::parts`].
+pub const PROBE_SLOT: u8 = 31;
 
 /// Wingtip AIM-9Ms, which are part of the aircraft model: slots 0 and 1.
 const WINGTIP_SLOTS: u8 = 2;
@@ -372,8 +403,37 @@ impl StoresState {
         }
     }
 
-    /// Gives `state` the mass and drag of what is on now.
+    /// Which of the external tanks of `spec` hang on the jet.
+    fn tanks(&self, spec: &FuelSpec) -> [bool; MAX_EXTERNAL] {
+        let mut on = [false; MAX_EXTERNAL];
+        for (on, t) in on.iter_mut().zip(&spec.external) {
+            *on = (self.slots.iter()).any(|s| {
+                s.loaded
+                    && match s.kind {
+                        StoreKind::CentreTank => t.at_m.1 == 0.0,
+                        StoreKind::WingTank => t.at_m.1 * s.pos_body_m.y > 0.0,
+                        _ => false,
+                    }
+            });
+        }
+        on
+    }
+
+    /// What the tanks that hang on the jet hold when full, kg.
+    pub fn tank_fuel_kg(&self, spec: &FuelSpec) -> f64 {
+        (spec.external.iter().zip(self.tanks(spec)))
+            .filter_map(|(t, on)| on.then_some(t.capacity_kg))
+            .sum()
+    }
+
+    /// Gives `state` the mass and drag of what is on now. A tank that has left
+    /// took its fuel along; a new one is empty.
     pub fn apply(&self, spec: &AircraftSpec, state: &mut AircraftState) {
+        let fuel = &spec.systems.fuel;
+        let lost_kg = state.systems.fuel.fit(fuel, self.tanks(fuel));
+        if lost_kg > 0.0 {
+            state.fuel_kg = (state.fuel_kg - lost_kg).max(0.0);
+        }
         state.stores_mass_kg = spec.mass.default_stores_mass_kg + self.extra_mass_kg();
         state.stores_drag_area_m2 = self.drag_area_m2();
     }
@@ -542,6 +602,38 @@ pub(crate) mod tests {
         for (left, gone) in [(3, 0b0001), (2, 0b0011), (1, 0b0111), (0, 0b1111)] {
             s.limit(StoreKind::Aim9m, left);
             assert_eq!(s.gone_mask(), gone);
+        }
+    }
+
+    #[test]
+    fn tanks_come_full_and_leave_with_their_fuel() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        for (jet, count) in [("f16c", 3), ("f15c", 3), ("fa18c", 3), ("f22a", 2)] {
+            let spec = AircraftSpec::load(&data.join(jet).join("aircraft.ron")).expect("spec");
+            let stores = StoresSpec::load(&data.join(jet).join("stores.ron")).expect("stores");
+            let mut s = StoresState::new(&stores, stores.find("long_range").expect("loadout"));
+            let mut st = AircraftState::airborne(&spec, DVec3::NEG_Z * 3e3, 0.0, 200.0, 0.65, 0.8);
+            s.apply(&spec, &mut st);
+            st.fill_external(&spec);
+            let inside = spec.mass.max_internal_fuel_kg;
+            assert_eq!(st.fuel_kg, inside + s.tank_fuel_kg(&spec.systems.fuel));
+            step_aircraft(
+                &spec,
+                &mut st,
+                &ControlInputs::default(),
+                DVec3::ZERO,
+                &|_, _| 0.0,
+                SIM_DT_S,
+            );
+            for kind in [StoreKind::WingTank, StoreKind::CentreTank] {
+                while s.release(kind).is_some() {
+                    let before = st.fuel_kg;
+                    s.apply(&spec, &mut st);
+                    assert!(st.fuel_kg < before - 500.0, "{jet} {kind:?}");
+                }
+            }
+            assert_eq!(s.gone_mask().count_ones(), count, "{jet}");
+            assert!((st.fuel_kg - inside).abs() < 1.0, "{jet}: {}", st.fuel_kg);
         }
     }
 

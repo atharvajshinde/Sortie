@@ -28,6 +28,8 @@
     (id: "hud_brightness", label: "HUD SYM brightness", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.0105, simulated: true),
     // The real switch has SIMULATE below its middle; that stop is left out.
     (id: "master_arm", label: "MASTER ARM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("safe", 0.0), ("arm", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_gauge", label: "FUEL QTY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("test", 0.0), ("norm", 2.3562), ("ext", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_transfer", label: "FUEL XFR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("wing", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The real switch has the same three stops, LANDING / OFF / TAXI.
     (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
@@ -163,9 +165,7 @@
     (id: "heading_set", label: "HDG", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "course_set", label: "CRS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: false),
     (id: "nav_source", label: "INSTR", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("ils", 0.0), ("nav", 2.3562), ("tcn", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fuel_gauge", label: "FUEL QTY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("test", 0.0), ("norm", 2.3562), ("ext", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "nav_beacon", label: "ILS / TCN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ils", 0.0), ("tcn", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fuel_transfer", label: "FUEL XFR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("wing", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "jettison_emergency", label: "EMER JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0105, simulated: false),
     (id: "jettison_ground_guard", label: "GND JETT guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: false),
     (id: "jettison_ground", label: "GND JETT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: Some("jettison_ground_guard"), radius_m: 0.011, simulated: false),

@@ -70,7 +70,14 @@ fn systems_us(spec: &AircraftSpec) -> f64 {
                     let engines = std::slice::from_ref(&jet.engine);
                     let start = &spec.engine.start;
                     let panel = std::hint::black_box(&panel);
-                    (jet.systems).step((&spec.systems, start), panel, engines, &place, SIM_DT_S);
+                    (jet.systems).step(
+                        (&spec.systems, start),
+                        panel,
+                        engines,
+                        &place,
+                        &mut jet.fuel_kg,
+                        SIM_DT_S,
+                    );
                 }
             }
             std::hint::black_box(&jets);

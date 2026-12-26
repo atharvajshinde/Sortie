@@ -217,7 +217,7 @@ pub struct AircraftState {
     pub att: DQuat,
     /// Angular velocity in body FRD rad/s `(p, q, r)`.
     pub omega_body_rad_s: DVec3,
-    /// Remaining internal fuel in kg.
+    /// Fuel in all tanks, those outside included, in kg.
     pub fuel_kg: f64,
     /// Carried stores + ammo mass in kg.
     pub stores_mass_kg: f64,
@@ -417,6 +417,31 @@ impl AircraftState {
         spec.mass.empty_mass_kg + self.fuel_kg + self.stores_mass_kg
     }
 
+    /// The tanks that feed the engines run low: warned of at 15 % of what the
+    /// jet holds inside, wherever the rest may be.
+    pub fn is_fuel_low(&self, spec: &AircraftSpec) -> bool {
+        let feed_kg = self.systems.fuel.feed_kg(&spec.systems.fuel);
+        self.fuel_kg.min(feed_kg) < spec.mass.max_internal_fuel_kg * 0.15
+    }
+
+    /// What the ground crew fills in: `fraction` of the tanks inside, or
+    /// everything if the jet carries tanks outside.
+    pub fn service_fuel_kg(&self, spec: &AircraftSpec, fraction: f64) -> f64 {
+        let fuel = &self.systems.fuel;
+        if fuel.has_external() {
+            fuel.capacity_kg(&spec.systems.fuel)
+        } else {
+            spec.mass.max_internal_fuel_kg * fraction.clamp(0.0, 1.0)
+        }
+    }
+
+    /// Fills up a jet that has just been given tanks outside.
+    pub fn fill_external(&mut self, spec: &AircraftSpec) {
+        if self.systems.fuel.has_external() {
+            self.fuel_kg = self.service_fuel_kg(spec, 1.0);
+        }
+    }
+
     /// Current altitude MSL in metres.
     #[inline]
     pub fn altitude_m(&self) -> f64 {
@@ -491,6 +516,7 @@ impl AircraftState {
             bay_side_open: self.bays.open[0] as f32,
             bay_main_open: self.bays.open[1] as f32,
             tailhook_deploy: self.tailhook_deploy as f32,
+            probe: self.systems.fuel.door as f32,
         }
     }
 }
@@ -567,6 +593,7 @@ pub fn step_aircraft<F>(
             airborne: !state.gear.weight_on_wheels && tas > FLYING_MPS,
             standing: state.gear.weight_on_wheels && ground_speed_mps < FLYING_MPS,
         },
+        &mut state.fuel_kg,
         dt_s,
     );
     let control_power = state.systems.control_power() * state.health.control_speed();
@@ -604,13 +631,18 @@ pub fn step_aircraft<F>(
     twin::step(
         &spec.engine,
         (&mut state.engine, &mut state.twin),
-        (&state.systems, &inputs.panel),
+        (&state.systems, &inputs.panel, &spec.systems.fuel),
         inputs.throttle,
-        state.fuel_kg,
         state.nz_g,
         (&atmo, mach),
         dt_s,
     );
+    let flows_kg_s = match &state.twin {
+        Some(pair) => [pair[0].fuel_flow_kg_s, pair[1].fuel_flow_kg_s],
+        None if spec.engine.count == 1 => [state.engine.fuel_flow_kg_s, 0.0],
+        None => [0.5 * state.engine.fuel_flow_kg_s; 2],
+    };
+    (state.systems.fuel).burn(&spec.systems.fuel, flows_kg_s.map(|f| f * dt_s));
     state.fuel_kg = (state.fuel_kg - state.engine.fuel_flow_kg_s * dt_s).max(0.0);
     state.engine.step_vectoring(
         &spec.engine,
@@ -661,7 +693,7 @@ pub fn step_aircraft<F>(
     let stores_drag_n_per_mps = 0.5
         * atmo.density_kg_m3
         * vel_air_body.length()
-        * state.stores_drag_area_m2
+        * (state.stores_drag_area_m2 + state.systems.fuel.door_drag_area_m2(&spec.systems.fuel))
         * crate::stores::mach_drag_factor(mach);
     let stores_drag_body = -vel_air_body * stores_drag_n_per_mps;
     let force_nongrav_body =
@@ -679,7 +711,11 @@ pub fn step_aircraft<F>(
     //    I * omega_dot = M - omega x (I * omega)
     let mass_scale = mass / spec.mass.inertia_ref_mass_kg;
     let i_diag = DVec3::from_array(spec.mass.inertia_kg_m2) * mass_scale;
-    let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm + thrust_moment;
+    // Fuel in the wrong tanks moves the balance away from where the figures
+    // hold.
+    let (ahead_m, right_m) = state.systems.fuel.shift_m(&spec.systems.fuel, mass);
+    let balance = DVec3::new(ahead_m, right_m, 0.0).cross(force_nongrav_body);
+    let total_moment = aero_out.moment_body_nm + gear_out.moment_body_nm + thrust_moment - balance;
     let w = state.omega_body_rad_s;
     let ixz = spec.mass.inertia_xz_kg_m2 * mass_scale;
     // The turning engine is a gyroscope along the nose.

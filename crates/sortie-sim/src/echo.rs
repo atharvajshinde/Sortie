@@ -55,7 +55,7 @@ pub struct Echo {
     side_m2: f64,
     tail_m2: f64,
     /// Added from every side by what is open.
-    extra_m2: f64,
+    pub(crate) extra_m2: f64,
     att: DQuat,
 }
 

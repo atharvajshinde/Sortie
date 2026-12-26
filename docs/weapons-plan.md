@@ -78,4 +78,4 @@ All of them keep the two wingtip AIM-9Ms and the cannon.
 ## Left out
 
 AI jets keep their two AIM-9Ms, so mission balance does not change. Ground targets, jettison, roll trim for uneven loads,
-rockets, guided bombs, droppable tanks, and stores for the F-15C and F/A-18C are later work.
+rockets, guided bombs, dropping tanks (stage 10 of `cockpit-simulation-plan.md`; since 0.7.0 `long_range` carries them), and stores for the F-15C and F/A-18C are later work.

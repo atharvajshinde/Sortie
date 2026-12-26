@@ -4,6 +4,7 @@
 StoresSpec(
     pair_pos_m: (5.86, -0.085, -0.98),
     pair_in_model: true,
+    probe_m: Some((-0.42, 0.50, 6.0)),
     hardpoints: [
         (id: 1, pos_m: (5.86, -0.085, -0.98)),
         (id: 2, pos_m: (3.42, -0.36, -1.06)),
@@ -33,6 +34,22 @@ StoresSpec(
             mass_kg: 231.0,
             drag_area_m2: 0.022,
             source: "Mass: 510 lb with conical fins, published Mk 82 LDGP figure. Drag: estimate",
+            estimated: true,
+        ),
+        (
+            kind: WingTank,
+            part: Some("tank_330"),
+            mass_kg: 140.0,
+            drag_area_m2: 0.060,
+            source: "Mass, drag: estimates. Fuel: systems.ron",
+            estimated: true,
+        ),
+        (
+            kind: CentreTank,
+            part: Some("tank_330_body"),
+            mass_kg: 135.0,
+            drag_area_m2: 0.050,
+            source: "Mass, drag: estimates. Fuel: systems.ron",
             estimated: true,
         ),
     ],
@@ -71,6 +88,18 @@ StoresSpec(
                 (kind: Mk82, hardpoint: 5, offset_m: (0.150, -0.307, -0.10)),
             ],
             racks: ["rack_twin"],
+        ),
+        (
+            id: "long_range",
+            name: "2 × AIM-9M, 2 × AIM-120C, 3 tanks",
+            mounts: [
+                (kind: Aim120c, hardpoint: 8, offset_m: (0.0, -0.155, 0.30)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.155, 0.30)),
+                (kind: WingTank, hardpoint: 8, offset_m: (1.02, -0.345, 0.56)),
+                (kind: WingTank, hardpoint: 2, offset_m: (-1.02, -0.345, 0.56)),
+                (kind: CentreTank, hardpoint: 5, offset_m: (0.0, -0.425, 0.20)),
+            ],
+            racks: [],
         ),
     ],
 )

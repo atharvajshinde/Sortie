@@ -71,4 +71,6 @@ pub struct AircraftAnimationState {
     pub bay_main_open: f32,
     /// Carrier arrestor tailhook deployment (`tailhook`), `0.0` stowed .. `1.0` lowered.
     pub tailhook_deploy: f32,
+    /// Refuelling probe or door, `0.0` stowed .. `1.0` out.
+    pub probe: f32,
 }

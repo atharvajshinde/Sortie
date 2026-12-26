@@ -47,6 +47,10 @@
     (id: "fcs_mode_guard", label: "GAIN guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
     // The guarded GAIN switch, NORM and ORIDE in the real jet, which fixes the gains of the control laws.
     (id: "fcs_mode", label: "GAIN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("normal", 0.0), ("direct", 0.8378)], spring_back: false, guard: Some("fcs_mode_guard"), radius_m: 0.011, simulated: true),
+    (id: "air_refuel", label: "PROBE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ret", 0.0), ("ext", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_wing_tanks", label: "WINGS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("inhib", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_centre_tank", label: "CTR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_dump", label: "DUMP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "apu", label: "APU", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // The real jet has one ENG CRANK switch with the stops L, OFF and R; here it is two.
     (id: "starter", label: "CRANK L", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("start", -0.8378)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
@@ -192,10 +196,6 @@
     (id: "trim_yaw", label: "RUD TRIM", kind: Toggle, axis: (0.0, -1.0, 0.0), stops: [("centre", 0.0), ("left", -2.3562), ("right", 2.3562)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),
     (id: "fcs_reset", label: "RESET", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "trim_takeoff", label: "T/O TRIM", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
-    (id: "air_refuel", label: "PROBE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("ret", 0.0), ("ext", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fuel_wing_tanks", label: "WINGS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("inhib", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fuel_centre_tank", label: "CTR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "fuel_dump", label: "DUMP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "engine_fuel", label: "ENG FUEL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
     (id: "fire_test", label: "TEST", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
     (id: "intercom_volume", label: "ICS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: false),

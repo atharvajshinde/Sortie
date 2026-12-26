@@ -1219,10 +1219,17 @@ fn sentence_case(s: &str) -> String {
 fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let u = d.settings.units;
     let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
-    let fuel = d.spec.mass.max_internal_fuel_kg * START_FUEL_FRACTION;
+    let inside = d.spec.mass.max_internal_fuel_kg;
+    let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
+    let outside = hung.tank_fuel_kg(&d.spec.systems.fuel);
     let fuel = fact(
         "Fuel",
-        format!("{}, {:.0}%", u.mass(fuel), START_FUEL_FRACTION * 100.0),
+        if outside > 0.0 {
+            format!("{}, all tanks full", u.mass(inside + outside))
+        } else {
+            let share = START_FUEL_FRACTION;
+            format!("{}, {:.0}%", u.mass(inside * share), share * 100.0)
+        },
     );
     if d.stores.unarmed {
         return vec![
@@ -1230,7 +1237,6 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
             fuel,
         ];
     }
-    let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
     let mut rows = vec![
         fact("Gun", format!("20 mm, {} rounds", gun.capacity_rounds)),
         fact(

@@ -1,4 +1,5 @@
-"""External stores for the F-16C: AIM-9M, AIM-120C, Mk 82 and a twin bomb rack.
+"""External stores: AIM-9M, AIM-120C, Mk 82, a twin bomb rack, fuel tanks and
+the F/A-18C's refuelling probe.
 
     python tools/blender/stores.py --out-dir data/stores
 
@@ -42,6 +43,7 @@ RECTS = {
     "tail9": (1212, 446, 330, 142),
     "fin82": (1550, 446, 230, 90),
     "rack": (1212, 600, 820, 170),
+    "tank": (1566, 862, 470, 154),
     "steel": (1570, 790, 60, 60),
     "black": (1640, 790, 60, 60),
 }
@@ -296,6 +298,55 @@ def rack(tier, lod):
     return m
 
 
+# Fuel tanks: length, radius and the gap to the wing that the pylon bridges,
+# metres. Sizes follow from the volume and are estimates.
+TANKS = {
+    "tank_300": (5.10, 0.300, 0.05),  # F-16C, under the body
+    "tank_330": (4.70, 0.365, 0.33),  # F/A-18C, under a wing
+    "tank_330_body": (4.70, 0.365, 0.06),
+    "tank_610": (6.10, 0.420, 0.10),  # F-15C, on the pylon of its model
+    "tank_600": (6.10, 0.420, 0.30),  # F-22A
+}
+
+
+def tank(size):
+    ln, r, gap = size
+
+    def make(tier, lod):
+        m = Mesh()
+        segs, steps = DETAIL[tier][lod]
+        nose = ogive(0.30 * ln, r, 0.0, steps, 0.02)
+        tail = [(ln - s, q) for s, q in reversed(ogive(0.36 * ln, r, 0.0, max(steps - 2, 1), 0.03))]
+        lathe(m, ln, [(0.0, 0.0)] + nose + tail + [(ln, 0.0)], segs, "tank")
+
+        def blade(y, front, back, w):
+            f = 0.22 * (front - back)
+            q = [(0, front), (w / 2, front - f), (w / 2, back + f), (0, back), (-w / 2, back + f), (-w / 2, front - f)]
+            return [(x, y, z) for x, z in q]
+
+        # From inside the tank to just inside the wing.
+        prism(m, [blade(r + gap + 0.05, 0.75, -1.15, 0.12), blade(r - 0.05, 0.95, -1.05, 0.12)], "rack", caps=False)
+        return m
+
+    return make
+
+
+def probe(tier, lod):
+    """Refuelling probe swung out. The origin is its hinge in the right side of the nose."""
+    m = Mesh()
+    n = (10, 6, 4)[lod]
+
+    def ring(c, r):
+        t = [2 * math.pi * k / n for k in range(n)]
+        return [(c[0] + r * math.cos(a), c[1] + r * math.sin(a), c[2]) for a in t]
+
+    arm = [((0.10, -0.06, -0.10), 0.055), ((-0.36, 0.20, 0.28), 0.050), ((-0.46, 0.26, 0.55), 0.045), ((-0.46, 0.26, 1.10), 0.040)]
+    prism(m, [ring(c, r) for c, r in reversed(arm)], "rack")
+    tip = [((-0.46, 0.26, 1.10), 0.055), ((-0.46, 0.26, 1.18), 0.055), ((-0.46, 0.26, 1.30), 0.022)]
+    prism(m, [ring(c, r) for c, r in reversed(tip)], "steel")
+    return m
+
+
 # --------------------------------------------------------------------------
 # Paint
 # --------------------------------------------------------------------------
@@ -403,6 +454,9 @@ def paint():
         p.d[3].line((a, y, a, y + h), fill=70, width=3)
         for b in np.arange(y + 12, y + h, 24):
             p.d[0].ellipse((a + 9, b, a + 12, b + 3), fill=(84, 88, 92))
+    p.ring("tank", 1.0, 0.0, 1.0, (150, 156, 160), 0.55)
+    for s in (0.30, 0.47, 0.64):
+        p.groove("tank", 1.0, s)
     for name, rgb, rough, metal in (("steel", (112, 113, 114), 0.42, 0.75), ("black", (24, 25, 27), 0.7, 0.0)):
         x, y, w, h = RECTS[name]
         p.fill((x - PAD, y - PAD, x + w + PAD, y + h + PAD), rgb, rough, metal)
@@ -494,7 +548,8 @@ def write_glb(path, meshes, images):
     path.write_bytes(out + struct.pack("<I4s", len(blob), b"BIN\0") + bytes(blob))
 
 
-BUILD = {"aim9m": aim9, "aim120c": aim120, "mk82": mk82, "rack_twin": rack}
+BUILD = {"aim9m": aim9, "aim120c": aim120, "mk82": mk82, "rack_twin": rack, "probe": probe}
+BUILD |= {name: tank(size) for name, size in TANKS.items()}
 
 
 def main():

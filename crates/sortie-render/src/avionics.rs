@@ -258,6 +258,12 @@ pub struct SystemsReadout {
     pub canopy_open: f32,
     /// The tailhook is down.
     pub hook_down: bool,
+    /// Fuel in tanks outside, kg; `None` if there are none.
+    pub external_fuel_kg: Option<f32>,
+    /// Fuel leaves through the dump pipe.
+    pub dumping: bool,
+    /// Refuelling door or probe, `0.0` shut to `1.0` open.
+    pub refuel_door: f32,
 }
 
 /// Everything the cockpit shows beyond [`crate::hud::HudState`].

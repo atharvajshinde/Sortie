@@ -208,6 +208,8 @@ pub struct AircraftAnim {
     pub loadout: u8,
     /// Bit per store slot, set once that store has left.
     pub stores_gone: u32,
+    /// How far the refuelling probe is out, 0 to 1; most jets have none.
+    pub probe: f32,
     /// No power for any lamp outside, or nobody aboard.
     pub lights_off: bool,
     /// Switches of the lamps outside, but for the one on the nose gear.

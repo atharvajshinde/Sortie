@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use super::fuel::{MAX_EXTERNAL, MAX_TANKS};
 use serde::{Deserialize, Serialize};
 
 use super::electrics::Wiring;
@@ -187,6 +188,27 @@ pub struct TankSpec {
     pub at_m: (f64, f64),
     /// Engines it feeds directly; none for one that empties into the others.
     pub feeds: Vec<u8>,
+    /// Which of the pilot's switches keeps the fuel in it.
+    #[serde(default)]
+    pub valve: Option<FuelValve>,
+}
+
+/// A switch that stops a tank from emptying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FuelValve {
+    /// That of the wing tanks.
+    Wing,
+    /// That of the tank in the middle.
+    Centre,
+}
+
+/// How a jet takes fuel in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refuelling {
+    /// A door opens over a receptacle for the tanker's boom.
+    Slipway,
+    /// A probe swings out.
+    Probe,
 }
 
 /// Fuel system.
@@ -197,6 +219,8 @@ pub struct FuelSpec {
     pub tanks: Vec<TankSpec>,
     /// Tanks that can hang outside, emptied before the others.
     pub external: Vec<TankSpec>,
+    /// How it is refuelled in flight.
+    pub refuelling: Option<Refuelling>,
     /// What the dump pipe lets out, kg/s; zero for a jet without one.
     pub dump_kg_s: f64,
     /// Origin of the figures.
@@ -355,6 +379,7 @@ impl Default for SystemsSpec {
             fuel: FuelSpec {
                 tanks: Vec::new(),
                 external: Vec::new(),
+                refuelling: None,
                 dump_kg_s: 0.0,
                 origin: origin(),
             },
@@ -479,6 +504,9 @@ impl SystemsSpec {
     fn validate_fuel(&self) -> Result<(), String> {
         let f = &self.fuel;
         let all = || f.tanks.iter().chain(&f.external);
+        if f.external.len() > MAX_EXTERNAL || all().count() > MAX_TANKS {
+            return Err("too many fuel tanks".to_owned());
+        }
         for (i, t) in all().enumerate() {
             if !positive(t.capacity_kg) {
                 return Err(format!("tank `{}` holds nothing", t.id));

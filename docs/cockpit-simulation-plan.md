@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 2 are built (D-948 to D-960); stage 3 is next. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 to 3 are built (D-948 to D-967); stage 4 is next. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -313,7 +313,8 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 | 0 | Done | see `git log` | Ids, notes in `docs/reference-notes/cockpit-systems.md`, `systems.ron` for each jet with `systems/spec.rs`. The flight does not read `systems.ron` yet |
 | 1 | Done | see `git log` | `systems/panel.rs`, film format 6. Every state of a cold start and of a fight is the same to the last bit as before, in all six jets. Setting and helper moved to stage 2 (D-954) |
 | 2 | Done | see `git log` | `systems/{electrics,start,helper}.rs`; the flight reads `systems.ron`. 581 controls are still without a function. Of the lists in section 13, electrics leave FLCS PWR, MAX PWR and TEST of the F-16C (stages 4, 5 and 11), GPS and DL (stages 7 and 9) |
-| 3 to 13 | Not started | | |
+| 3 | Done | see `git log` | `systems/fuel.rs`; loadout `long_range` with full tanks for the F-16C, F-15C, F/A-18C and F-22A. 559 controls are still without a function. Left for later: a bingo setting has no control of its own, so it comes with the up-front panels (stage 7); dropping tanks, those in the F-16C's body mesh too, with the stores panel (stage 10); no slipway door is modelled, only the F/A-18C's probe moves outside |
+| 4 to 13 | Not started | | |
 
 Before the release, each item for all six jets:
 

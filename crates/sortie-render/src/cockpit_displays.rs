@@ -560,6 +560,24 @@ fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     c.text(20.0, 172.0, 11.0, low, &format!("FUEL {lb:5.0} LB"));
     let pph = flow_pph(a);
     c.text(20.0, 192.0, 11.0, GREEN, &format!("FLOW {pph:5.0} PPH"));
+    // Only what is out of the ordinary.
+    let s = &a.systems;
+    let line = if s.dumping {
+        Some(("FUEL DUMP".to_owned(), AMBER))
+    } else if s.refuel_door > 0.0 {
+        let text = if s.refuel_door >= 1.0 {
+            "AR READY"
+        } else {
+            "AR DOOR"
+        };
+        Some((text.to_owned(), CYAN))
+    } else {
+        s.external_fuel_kg
+            .map(|kg| (format!("EXT {:5.0} LB", kg * LB_PER_KG), GREEN))
+    };
+    if let Some((text, col)) = line {
+        c.text(20.0, 204.0, 9.0, col, &text);
+    }
     let g_col = if h.nz_g > 7.5 { RED } else { GREEN };
     c.text(178.0, 172.0, 11.0, g_col, &format!("G {:+.1}", h.nz_g));
     c.text(
@@ -799,7 +817,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     lamp(c, 4, l.flcs_fault, RED, "FLCS");
     lamp(c, 6, d.landing_config, RED, "TO/LDG\nCONFIG");
     lamp(c, 8, false, RED, "FLOW");
-    lamp(c, 12, false, CYAN, "RDY");
+    lamp(c, 12, a.systems.refuel_door >= 1.0, CYAN, "RDY");
     lamp(c, 13, down && h.agl_m < 4.0, GREEN, "AR\nNWS");
     lamp(c, 14, false, AMBER, "DISC");
     for cell in 16..19 {

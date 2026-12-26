@@ -5,12 +5,14 @@
 //! here changes how the jet flies.
 
 mod electrics;
+mod fuel;
 mod helper;
 mod panel;
 pub mod spec;
 mod start;
 
 pub use electrics::{Electrics, Place, Power};
+pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
 pub use helper::{Handling, Helper, wanted};
 pub use panel::{KNOB_FULL, Panel, Switch};
 pub use start::{Crank, Starter};
@@ -92,6 +94,8 @@ pub struct SystemsState {
     pub electrics: Electrics,
     /// The machine that turns the engines for a start.
     pub starter: Starter,
+    /// Tanks, pumps and valves.
+    pub fuel: FuelState,
     /// Every engine turns faster than the starter could turn it.
     pub engines_run: bool,
     /// Hydraulic pressure, `0.0..=1.0` of normal.
@@ -106,6 +110,7 @@ impl Default for SystemsState {
         Self {
             electrics: Electrics::default(),
             starter: Starter::ready(None),
+            fuel: FuelState::default(),
             engines_run: true,
             pressure: 1.0,
             wheels_held: false,
@@ -136,13 +141,14 @@ impl SystemsState {
     }
 
     /// Follows the switches and the engines for one step. One engine that runs
-    /// is enough for full pressure.
+    /// is enough for full pressure. `fuel_kg` is what the jet has on board.
     pub fn step(
         &mut self,
         (spec, start): (&SystemsSpec, &StartSpec),
         panel: &Panel,
         engines: &[EngineState],
         at: &Place,
+        fuel_kg: &mut f64,
         dt_s: f64,
     ) {
         self.wheels_held = panel.on(Switch::ParkingBrake) || panel.on(Switch::Chocks);
@@ -165,12 +171,18 @@ impl SystemsState {
             dt_s / PRESSURE_DOWN_S
         };
         self.pressure += (target - self.pressure).clamp(-most, most);
+
+        let pumps = self.electrics.powers(Device::FuelPumps);
+        let feeds = (pumps, self.pressure, at.altitude_m);
+        self.fuel.step(&spec.fuel, panel, feeds, fuel_kg, dt_s);
     }
 
     /// What the engine on this side gets in this step.
-    pub fn feed(&self, panel: &Panel, side: usize, fuel_kg: f64) -> EngineFeed {
+    pub fn feed(&self, panel: &Panel, side: usize, supply: Supply) -> EngineFeed {
         EngineFeed {
-            fuel: panel.fuel(side) && panel.on(Switch::engine_master(side)) && fuel_kg > 0.0,
+            fuel: panel.fuel(side)
+                && panel.on(Switch::engine_master(side))
+                && supply.reaches[side.min(1)],
             spark: self.power() != Power::None,
             cranked: self.starter.turns(side),
         }

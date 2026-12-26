@@ -306,6 +306,8 @@ pub struct HudState {
     pub afterburner: f32,
     /// Remaining fuel in kg.
     pub fuel_kg: f32,
+    /// What the needle of the fuel gauge shows, if not all of it.
+    pub fuel_gauge_kg: Option<f32>,
     /// Landing gear deployed fraction `0.0..=1.0`.
     pub gear_deploy: f32,
     /// Airbrake deployed fraction `0.0..=1.0`.
@@ -448,6 +450,7 @@ impl Default for HudState {
             throttle: 0.0,
             afterburner: 0.0,
             fuel_kg: 0.0,
+            fuel_gauge_kg: None,
             gear_deploy: 0.0,
             airbrake: 0.0,
             fbw_normal: true,

@@ -2046,3 +2046,18 @@ The whole of it is in `docs/radar-plan.md`.
   need EXT PWR at RESET to let it in.
 - **D-960: New outside lamps get their places from the shape of the jet,** by rays against its model, not from new nodes: the models stay as baked. All
   of them, and the floodlights in the cockpit, are off in ordinary flight, so the picture stays that of 0.6.0. A dead jet's instrument lights are now dark.
+
+### Cockpit simulation, stage 3
+
+- **D-961: `fuel_kg` stays the sum of all tanks,** and `systems/fuel.rs` knows which tank it is in. Whoever changes the sum from outside (the server, the
+  ground crew, a mission) need not know the tanks: they follow in the planned order.
+- **D-962: The balance moves only by what differs from the planned order.** The figures of the flight model hold for a jet whose tanks empty as they should, so such a
+  jet flies to the last bit as before. A shut valve, a hole in one wing or a stopped transfer makes it nose- or wing-heavy.
+- **D-963: A leak empties the tank that was hit.** A holed wing stops leaking when it is dry; a hole in the body goes on to the next tank. This is the one change
+  to fights: until the first leak opens, they are the same to the last bit.
+- **D-964: Without pumps fuel still runs down to the engines** below 6,000 m, too little for the afterburner. With pumps an engine whose feed tank is dry drinks from the other's,
+  without a switch.
+- **D-965: The dump pipe hangs on the transfer line,** so the feed tanks are what is left. No jet here has a separate switch for a stop level.
+- **D-966: Jets with tanks outside start with all tanks full.** Without them nothing changes. The F-16C's model has had wing tanks from the start, and its drag
+  table counts them; the new loadout fills them. The F-35A and the XF-15 carry none.
+- **D-967: The refuelling probe is a part of the stores model** that grows out of its hinge. The jets' own models stay as baked.

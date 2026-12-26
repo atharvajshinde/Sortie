@@ -254,7 +254,8 @@ Options:
   --join <ADDRESS>             Join the online game at this address
   --aircraft <ID>              Jet to fly: f16c (default), f15c, fa18c, f22a, f35a, and xf15,
                                a fictional jet for free flight only
-  --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike
+  --loadout <ID>               What the jet carries: light, dogfight (default), intercept, strike,
+                               long_range (with fuel tanks)
   --livery <ID>                Paint of the jet: standard, aggressor, display, leader, black; the xf15 has
                                standard, metal, test, black
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification

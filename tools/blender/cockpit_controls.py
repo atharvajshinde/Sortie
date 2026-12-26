@@ -55,6 +55,8 @@ SIMULATED = {
     "lights_refuel", "lights_nose", "lights_console", "lights_instruments", "lights_data", "lights_displays",
     "lights_keys", "lights_warning", "lights_indexer", "lights_flood", "lights_flood_instruments", "lights_chart",
     "lamp_test",
+    # Fuel.
+    "fuel_wing_tanks", "fuel_centre_tank", "fuel_transfer", "fuel_dump", "fuel_gauge", "air_refuel",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

@@ -50,7 +50,7 @@ is the goal, and those machines have [not been measured yet](#frame-cost).
 | **Ejection seat** with the published limits of the real one. You watch your parachute from outside, and computer pilots eject too. The debrief says whether you lived | You cannot steer the parachute |
 | **Campaign**: ten fights over the Sierra and Nordland in a row with five aircraft to lose | |
 | **Online**: free for all, teams or duel, on a local network or by address, with computer pilots | A list of servers on the internet |
-| **Hangar** with four loadouts, five liveries for each jet (four for the XF-15), and moving parts | |
+| **Hangar** with up to five loadouts, five liveries for each jet (four for the XF-15), and moving parts | |
 | **Input** from keyboard, mouse, gamepad or joystick, all rebindable | |
 | **Weather and night**: five kinds of weather up to a thunderstorm with rain and lightning, clouds that hide jets, true stars and moonlight. At night the lamps of the base, landing lights and afterburners light jets and people, and people cast shadows | |
 | **Air you can see and hear**: vapour cones and sonic booms at Mach 1, wing vapour in hard turns, contrails, dust and spray under low passes, vivid or realistic (Settings > Graphics) | |

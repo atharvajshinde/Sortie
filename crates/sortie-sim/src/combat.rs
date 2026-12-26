@@ -123,6 +123,10 @@ pub struct CombatAircraft {
     pub safe: bool,
 }
 
+/// What a fuel tank outside adds to the echo of a jet built to have none, m^2
+/// (estimated).
+const TANK_ECHO_M2: f64 = 0.5;
+
 impl CombatAircraft {
     /// True while intact and flying.
     #[inline]
@@ -153,6 +157,7 @@ impl CombatAircraft {
         self.aim120_count = stores.count(StoreKind::Aim120c);
         self.aim120_carried = self.aim120_count;
         stores.apply(&self.airframe.spec, &mut self.state);
+        self.state.fill_external(&self.airframe.spec);
         self.stores = stores;
         true
     }
@@ -170,7 +175,7 @@ impl CombatAircraft {
         let shot = self.stores.gone_mask() != 0
             || (self.airframe.armed()
                 && (self.gun.rounds_left < gun.capacity_rounds || self.flares_left < START_FLARES));
-        let full_kg = spec.mass.max_internal_fuel_kg * fuel_fraction;
+        let full_kg = self.state.service_fuel_kg(spec, fuel_fraction);
         // What has broken off, like a folded leg, needs a new jet.
         self.state.torn.is_empty() && (hurt || shot || self.state.fuel_kg < 0.9 * full_kg)
     }
@@ -179,8 +184,8 @@ impl CombatAircraft {
     /// Folded legs stay folded: that needs a new jet.
     pub fn refit(&mut self, gun: &GunSpec, loadout: usize, fuel_fraction: f64) {
         let spec = &self.airframe.spec;
-        let full_kg = spec.mass.max_internal_fuel_kg * fuel_fraction;
         let state = &mut self.state;
+        let full_kg = state.service_fuel_kg(spec, fuel_fraction);
         state.fuel_kg = state.fuel_kg.max(full_kg);
         state.health = SurfaceHealth::default();
         if state.all_engines_run() {
@@ -240,7 +245,12 @@ impl CombatAircraft {
     /// How strongly it echoes a radar now.
     fn echo(&self) -> Echo {
         let doors = self.state.bays.open.iter().sum::<f64>() / 2.0;
-        Echo::of(self.airframe.radar_echo.as_ref(), self.state.att, doors)
+        let mut echo = Echo::of(self.airframe.radar_echo.as_ref(), self.state.att, doors);
+        if self.airframe.radar_echo.is_some() {
+            let tanks = self.stores.slots().iter().filter(|s| s.kind.is_tank());
+            echo.extra_m2 += TANK_ECHO_M2 * tanks.filter(|s| s.loaded).count() as f64;
+        }
+        echo
     }
 
     /// What a radar sees of it.

@@ -36,6 +36,7 @@ What is not in the table is an estimate, and `systems.ron` says so.
 
 - The power of the generators of the F-16C, F-15C, F/A-18C and F-35A. All are estimates.
 - How the fuel is shared between the tanks inside any of the jets, and how fast it is dumped.
+- Length, width, weight and drag of the external tanks. Their shapes follow from the volume.
 - Which hydraulic system moves gear, brakes, steering, gun and hook.
 - Ranges of the radars. The game's own scale is used: 35 km for the F-16C against 1 m².
 - How fast an inertial platform drifts. Stage 7 needs it.

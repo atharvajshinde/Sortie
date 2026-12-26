@@ -57,7 +57,7 @@ pub(crate) const VIEWS: [View; 20] = [
 ];
 
 /// Every named pose of the moving parts.
-const POSES: [&str; 20] = [
+const POSES: [&str; 21] = [
     "clean",
     "gear-down",
     "gear-doors",
@@ -75,6 +75,7 @@ const POSES: [&str; 20] = [
     "push",
     "roll-right",
     "bays-open",
+    "probe-out",
     "vector-up",
     "vector-right",
     "vector-apart",
@@ -149,6 +150,10 @@ fn pose(name: &str) -> Option<AircraftAnim> {
         "bays-open" => AircraftAnim {
             bay_side_open: 1.0,
             bay_main_open: 1.0,
+            ..clean
+        },
+        "probe-out" => AircraftAnim {
+            probe: 1.0,
             ..clean
         },
         "vector-up" => AircraftAnim {

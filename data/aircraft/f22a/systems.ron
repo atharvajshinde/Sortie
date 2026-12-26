@@ -47,9 +47,10 @@ SystemsSpec(
             (id: "wing_right", capacity_kg: 2000.0, at_m: (-1.0, 2.6), feeds: []),
         ],
         external: [
-            (id: "external_left", capacity_kg: 1817.0, at_m: (0.0, -3.6), feeds: []),
-            (id: "external_right", capacity_kg: 1817.0, at_m: (0.0, 3.6), feeds: []),
+            (id: "external_left", capacity_kg: 1817.0, at_m: (0.0, -3.6), feeds: [], valve: Some(Wing)),
+            (id: "external_right", capacity_kg: 1817.0, at_m: (0.0, 3.6), feeds: [], valve: Some(Wing)),
         ],
+        refuelling: Some(Slipway),
         dump_kg_s: 7.0,
         origin: (source: "Sum: aircraft.ron. External: 600 US gallons, GlobalSecurity, at 0.8 kg per litre. Tanks inside, their places and the dump rate: estimates", estimated: true),
     ),

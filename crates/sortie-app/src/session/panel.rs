@@ -411,6 +411,10 @@ impl FlightSession {
             parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,
+            external_fuel_kg: (s.fuel.has_external())
+                .then(|| s.fuel.external_kg(&self.world.airframe.spec.systems.fuel) as f32),
+            dumping: s.fuel.dumping,
+            refuel_door: s.fuel.door as f32,
         }
     }
 

@@ -39,14 +39,15 @@ SystemsSpec(
         // Metres ahead of the centre of gravity and to the right.
         tanks: [
             (id: "forward", capacity_kg: 1000.0, at_m: (2.82, 0.0), feeds: []),
-            (id: "centre", capacity_kg: 500.0, at_m: (0.4, 0.0), feeds: []),
+            (id: "centre", capacity_kg: 500.0, at_m: (0.4, 0.0), feeds: [], valve: Some(Centre)),
             (id: "feed_left", capacity_kg: 1000.0, at_m: (-0.6, -0.5), feeds: [0]),
             (id: "feed_right", capacity_kg: 1000.0, at_m: (-0.6, 0.5), feeds: [1]),
-            (id: "wing_left", capacity_kg: 1300.0, at_m: (-0.7, -2.6), feeds: []),
-            (id: "wing_right", capacity_kg: 1300.0, at_m: (-0.7, 2.6), feeds: []),
+            (id: "wing_left", capacity_kg: 1300.0, at_m: (-0.7, -2.6), feeds: [], valve: Some(Wing)),
+            (id: "wing_right", capacity_kg: 1300.0, at_m: (-0.7, 2.6), feeds: [], valve: Some(Wing)),
         ],
         external: [
         ],
+        refuelling: Some(Slipway),
         dump_kg_s: 7.0,
         origin: (source: "Fictional. Sum: aircraft.ron. As the F-15C, with a centre tank for the CTR switch", estimated: true),
     ),

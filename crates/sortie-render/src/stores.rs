@@ -16,6 +16,10 @@ use crate::rig::{MAX_BONES, Skinned};
 /// Detail levels in the stores model; farther jets show no stores.
 const LODS: usize = 3;
 
+/// Slot of the refuelling probe, which [`AircraftAnim::probe`] moves
+/// (`sortie_sim::stores::PROBE_SLOT`).
+pub const PROBE_SLOT: u8 = 31;
+
 /// One part of a loadout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StorePart {
@@ -29,7 +33,7 @@ pub struct StorePart {
 
 #[derive(Debug)]
 struct Loadout {
-    slots: Vec<Option<u8>>,
+    slots: Vec<(Option<u8>, Vec3)>,
     lods: Vec<Option<RigMesh>>,
 }
 
@@ -60,7 +64,7 @@ impl StoresGpu {
                 lods.push(upload_rig_mesh(gl, &assemble(model, parts, lod))?);
             }
             out.push(Loadout {
-                slots: parts.iter().map(|p| p.slot).collect(),
+                slots: parts.iter().map(|p| (p.slot, p.position_m)).collect(),
                 lods,
             });
         }
@@ -90,7 +94,7 @@ impl StoresGpu {
         };
         let mesh = self.bomb[lod].as_ref()?;
         let mat = mesh.material.and_then(|m| self.materials.get(m));
-        Some((mesh, bone_rows(&[None], 0), mat))
+        Some((mesh, bone_rows(&[(None, Vec3::ZERO)], 0, 0.0), mat))
     }
 
     /// What `anim` carries at detail level `lod`, if anything.
@@ -98,20 +102,32 @@ impl StoresGpu {
         let l = self
             .loadouts
             .get(usize::from(anim.loadout).checked_sub(1)?)?;
+        if anim.probe <= 0.0 && l.slots.iter().all(|s| s.0 == Some(PROBE_SLOT)) {
+            return None;
+        }
         let mesh = l.lods.get(lod)?.as_ref()?;
-        let rows = bone_rows(&l.slots, anim.stores_gone);
+        let rows = bone_rows(&l.slots, anim.stores_gone, anim.probe);
         let mat = mesh.material.and_then(|m| self.materials.get(m));
         Some((mesh, rows, mat))
     }
 }
 
-/// Rows of one bone per part: identity, or all zero once it has left.
-fn bone_rows(slots: &[Option<u8>], gone: u32) -> Vec<[f32; 4]> {
+/// Rows of one bone per part: identity, or all zero once it has left. The
+/// refuelling probe grows out of its hinge, `probe` of its length.
+fn bone_rows(slots: &[(Option<u8>, Vec3)], gone: u32, probe: f32) -> Vec<[f32; 4]> {
     let mut rows = Vec::with_capacity(slots.len() * 3);
-    for slot in slots {
-        let left = slot.is_some_and(|s| gone & (1u32 << (s & 31)) != 0);
-        let k = if left { 0.0 } else { 1.0 };
-        rows.extend([[k, 0.0, 0.0, 0.0], [0.0, k, 0.0, 0.0], [0.0, 0.0, k, 0.0]]);
+    for &(slot, hinge) in slots {
+        let (k, at) = if slot == Some(PROBE_SLOT) {
+            (probe, hinge * (1.0 - probe))
+        } else {
+            let left = slot.is_some_and(|s| gone & (1u32 << (s & 31)) != 0);
+            (if left { 0.0 } else { 1.0 }, Vec3::ZERO)
+        };
+        rows.extend([
+            [k, 0.0, 0.0, at.x],
+            [0.0, k, 0.0, at.y],
+            [0.0, 0.0, k, at.z],
+        ]);
     }
     rows
 }
@@ -200,7 +216,7 @@ mod tests {
 
     #[test]
     fn only_the_part_that_left_disappears() {
-        let rows = bone_rows(&[None, Some(2), Some(3)], 0b0100);
+        let rows = bone_rows(&[None, Some(2), Some(3)].map(|s| (s, Vec3::X)), 0b0100, 0.0);
         let shown: Vec<bool> = rows.chunks(3).map(|r| r[0][0] > 0.5).collect();
         assert_eq!(shown, [true, false, true]);
     }

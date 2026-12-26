@@ -35,6 +35,22 @@ StoresSpec(
             source: "Mass: 510 lb with conical fins, published Mk 82 LDGP figure. Drag: estimate",
             estimated: true,
         ),
+        (
+            kind: WingTank,
+            part: Some("tank_610"),
+            mass_kg: 190.0,
+            drag_area_m2: 0.075,
+            source: "Mass, drag: estimates. Fuel: systems.ron",
+            estimated: true,
+        ),
+        (
+            kind: CentreTank,
+            part: Some("tank_610"),
+            mass_kg: 190.0,
+            drag_area_m2: 0.065,
+            source: "Mass, drag: estimates. Fuel: systems.ron",
+            estimated: true,
+        ),
     ],
     racks: [
         // Mass and drag are estimates for a pylon with a twin carriage.
@@ -71,6 +87,18 @@ StoresSpec(
                 (kind: Mk82, hardpoint: 3, offset_m: (0.150, -0.307, -0.10)),
             ],
             racks: ["rack_twin"],
+        ),
+        (
+            id: "long_range",
+            name: "2 × AIM-9M, 2 × AIM-120C, 3 tanks. Only the AIM-9Ms can be fired yet.",
+            mounts: [
+                (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),
+                (kind: WingTank, hardpoint: 4, offset_m: (-0.25, -0.64, 0.28)),
+                (kind: WingTank, hardpoint: 2, offset_m: (0.25, -0.64, 0.28)),
+                (kind: CentreTank, hardpoint: 3, offset_m: (0.0, -0.695, 0.40)),
+            ],
+            racks: [],
         ),
     ],
 )

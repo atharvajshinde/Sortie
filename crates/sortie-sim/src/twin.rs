@@ -11,6 +11,7 @@ use glam::DVec3;
 use crate::aircraft::AircraftState;
 use crate::atmosphere::AtmosphereSample;
 use crate::propulsion::{EngineFeed, EngineSpec, EngineState};
+use crate::systems::spec::FuelSpec;
 use crate::systems::{Panel, SystemsState};
 
 /// Index of the left and of the right engine.
@@ -161,16 +162,22 @@ impl AircraftState {
 pub(crate) fn step(
     spec: &EngineSpec,
     (whole, twin): (&mut EngineState, &mut Option<Pair>),
-    (systems, panel): (&SystemsState, &Panel),
+    (systems, panel, fuel): (&SystemsState, &Panel, &FuelSpec),
     throttle: f64,
-    fuel_kg: f64,
     nz_g: f64,
     (atmo, mach): (&AtmosphereSample, f64),
     dt_s: f64,
 ) {
+    let supply = systems.fuel.supply(fuel);
+    // Without pumps too little flows for the afterburner.
+    let throttle = if supply.pumped {
+        throttle
+    } else {
+        throttle.min(spec.mil_detent)
+    };
     let feed = |side: usize, e: &mut EngineState| {
         let fed = e.fed(spec, nz_g, dt_s);
-        let mut feed: EngineFeed = systems.feed(panel, side, fuel_kg);
+        let mut feed: EngineFeed = systems.feed(panel, side, supply);
         feed.fuel &= fed;
         feed
     };

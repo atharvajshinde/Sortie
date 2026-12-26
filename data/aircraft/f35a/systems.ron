@@ -49,6 +49,7 @@ SystemsSpec(
         ],
         external: [
         ],
+        refuelling: Some(Slipway),
         dump_kg_s: 7.0,
         origin: (source: "Sum: aircraft.ron. Tanks, their places and the dump rate: estimates", estimated: true),
     ),

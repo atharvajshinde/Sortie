@@ -90,6 +90,7 @@ pub fn apply_gun_hit(
             }
             if rng.next_f64() < 0.25 {
                 damage.fuel_leak_kg_s += 1.2;
+                state.systems.fuel.hole(hit.part, 1.2);
             }
         }
         HitPart::WingRight => {
@@ -100,6 +101,7 @@ pub fn apply_gun_hit(
             }
             if rng.next_f64() < 0.25 {
                 damage.fuel_leak_kg_s += 1.2;
+                state.systems.fuel.hole(hit.part, 1.2);
             }
         }
         HitPart::Stabilator => {
@@ -134,6 +136,7 @@ pub fn apply_gun_hit(
             damage.airframe_hp = (damage.airframe_hp - base * 1.25).max(0.0);
             if rng.next_f64() < 0.35 {
                 damage.fuel_leak_kg_s += 1.8;
+                state.systems.fuel.hole(hit.part, 1.8);
             }
             if damage.airframe_hp < 0.65 {
                 damage.smoking = true;
@@ -213,9 +216,8 @@ pub fn step_over_g(limits: &LimitsSpec, state: &mut AircraftState, dt_s: f64) {
 /// What old damage does to the aircraft's own state in one tick. A client works
 /// this out too; new damage comes from the server.
 pub fn leak_and_burn(state: &mut AircraftState, damage: &DamageState, dt_s: f64) {
-    if damage.fuel_leak_kg_s > 0.0 {
-        state.fuel_kg = (state.fuel_kg - damage.fuel_leak_kg_s * dt_s).max(0.0);
-    }
+    // The fuel system lets it out of the tank that was hit.
+    state.systems.fuel.set_leak(damage.fuel_leak_kg_s);
     if damage.on_fire && !damage.destroyed {
         state.burn_engine(0.06 * dt_s);
     }

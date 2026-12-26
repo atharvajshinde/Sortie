@@ -475,6 +475,7 @@ impl FlightSession {
         player.aim120_count = aim120s;
         player.aim120_carried = aim120s;
         self.stores.apply(&spec, &mut player.state);
+        player.state.fill_external(&spec);
         // A mission's own targets stay first in the list.
         self.world.ground_targets.extend(self.range.targets());
         self.gun_trace.clear();
@@ -1264,7 +1265,7 @@ impl FlightSession {
                 || (!st.all_engines_run() && !st.gear.weight_on_wheels)
                 || st.worst_engine_health() < 0.35
                 || (st.alpha_rad.to_degrees() > 21.0 && !st.gear.weight_on_wheels)
-                || st.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15);
+                || st.is_fuel_low(&self.world.airframe.spec));
         let seeker_mode = match self.seeker_tone {
             SeekerTone::Silent => SeekerAudioMode::Silent,
             SeekerTone::Growl => SeekerAudioMode::Growl,
@@ -2653,6 +2654,13 @@ impl FlightSession {
             throttle: self.inputs.throttle as f32,
             afterburner: p_state.engine.afterburner as f32,
             fuel_kg: p_state.fuel_kg as f32,
+            fuel_gauge_kg: Some(
+                p_state
+                    .systems
+                    .fuel
+                    .gauge_kg(&self.world.airframe.spec.systems.fuel, &self.inputs.panel)
+                    as f32,
+            ),
             gear_deploy: p_state.gear.deploy as f32,
             airbrake: p_state.fbw.surfaces.airbrake_frac as f32,
             fbw_normal: self.inputs.fbw_mode == FbwMode::Normal,
@@ -2717,7 +2725,7 @@ impl FlightSession {
         let engine_fire = player.damage.on_fire;
         let [engine, right_engine] = self.engine_readouts();
         let engine_fail = [engine, right_engine].iter().flatten().any(|e| e.failed);
-        let fuel_low = p_state.fuel_kg < self.world.airframe.spec.mass.max_internal_fuel_kg * 0.15;
+        let fuel_low = p_state.is_fuel_low(&self.world.airframe.spec);
         let flcs_fault = self.inputs.fbw_mode == FbwMode::Direct || player.damage.flcs_degraded;
         let stall = p_state.alpha_rad.to_degrees() > 21.0 && !p_state.gear.weight_on_wheels;
         let launch = rwr_sim.iter().any(|t| t.level >= 2);
@@ -2835,8 +2843,16 @@ impl FlightSession {
                     anim.stores_gone = (1 << tips_empty) - 1;
                 }
                 if ac.airframe.bays.is_some() && anim.bay_side_open + anim.bay_main_open <= 0.0 {
-                    // Nothing to see behind shut doors.
-                    anim.loadout = 0;
+                    // Nothing to see behind shut doors but the tanks outside.
+                    let tanks = tank_bits(if ac.is_player {
+                        self.stores.slots()
+                    } else {
+                        ac.stores.slots()
+                    });
+                    if tanks == 0 {
+                        anim.loadout = 0;
+                    }
+                    anim.stores_gone |= !tanks;
                 }
                 let slots = if ac.is_player {
                     self.stores.slots()
@@ -3187,9 +3203,17 @@ pub fn to_render_anim(
         canard_r_rad: a.canard_r_rad,
         bay_side_open: a.bay_side_open,
         bay_main_open: a.bay_main_open,
+        probe: a.probe,
         landing_light: LandingLight::Landing,
         ..AircraftAnim::default()
     }
+}
+
+/// Bit of each slot that holds a fuel tank.
+fn tank_bits(slots: &[sortie_sim::stores::Slot]) -> u32 {
+    (slots.iter().enumerate())
+        .filter(|(_, s)| s.kind.is_tank())
+        .fold(0, |bits, (i, _)| bits | 1 << i)
 }
 
 /// Projects a render-world point into normalized screen `(u, v, in_front)`.
