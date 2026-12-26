@@ -40,7 +40,6 @@ use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs, START_FUE
 use sortie_sim::airframe::Airframe;
 use sortie_sim::animation::AircraftAnimationState;
 use sortie_sim::atmosphere::AtmosphereSample;
-use sortie_sim::bays::Bay;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
 use sortie_sim::combat::{CombatAircraft, CombatTickEvents, CombatWorld, PlayerCombatCommands};
@@ -52,7 +51,7 @@ use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
-use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
+use sortie_sim::stores::{StoreKind, StoresSpec};
 use sortie_sim::systems::spec::Device;
 use sortie_sim::systems::{Handling, Helper, Source, Station, Steerpoint, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
@@ -90,12 +89,15 @@ mod engine_demo;
 mod panel;
 mod screens;
 mod sensors;
+mod test_kit;
+mod weapons;
 
 use chute_cam::ChuteCam;
 pub use ending::page_opacity;
 use ending::{Ending, seen_from_seat};
 pub use engine_demo::EngineDemo;
 pub use panel::DueTask;
+use test_kit::TestKit;
 
 /// Throttle at which the pilot of an online jet lets go of the brakes.
 const OFF_THE_BRAKES: f64 = 0.1;
@@ -221,7 +223,6 @@ pub struct FlightSession {
     /// Index of the chosen loadout.
     loadout: usize,
     /// What hangs on the player's jet.
-    stores: StoresState,
     /// Jets standing on the airbase apron, for drawing only.
     parked: Vec<ParkedJet>,
     /// Parked jets nearer than this are drawn in detail, metres.
@@ -290,6 +291,12 @@ pub struct FlightSession {
     threat_before: u8,
     threat_rose: bool,
     pending_drop_bomb: bool,
+    /// Where the computer is to drop the next, NED metres.
+    bomb_target: Option<DVec3>,
+    /// Recorder, link and seat.
+    kit: TestKit,
+    /// The second release button was down in the last frame.
+    second_was_down: bool,
     /// Rounds the gunsight imagines, for its funnel.
     gun_trace: GunTrace,
     range: Range,
@@ -365,7 +372,6 @@ impl FlightSession {
             parked_range_m: 4_000.0,
             stores_spec,
             loadout,
-            stores: StoresState::default(),
             world,
             inputs,
             camera: CameraRig::new(initial_camera, render_pos, fwd_d),
@@ -438,6 +444,9 @@ impl FlightSession {
             threat_before: 0,
             threat_rose: false,
             pending_drop_bomb: false,
+            bomb_target: None,
+            kit: TestKit::default(),
+            second_was_down: false,
             gun_trace: GunTrace::default(),
             range: Range::new(terrain),
             bomb_result: None,
@@ -479,22 +488,16 @@ impl FlightSession {
             self.equip_online();
             return;
         }
-        self.stores = StoresState::new(&self.stores_spec, self.loadout);
-        let aim9s = self.stores.count(StoreKind::Aim9m);
-        let aim120s = self.stores.count(StoreKind::Aim120c);
         let spec = self.world.airframe.spec.clone();
         let player = self.world.player_mut();
-        player.aim9_count = aim9s;
-        player.aim9_carried = aim9s;
-        player.aim120_count = aim120s;
-        player.aim120_carried = aim120s;
-        self.stores.apply(&spec, &mut player.state);
+        player.equip_loadout(self.loadout);
         player.state.fill_external(&spec);
         // A mission's own targets stay first in the list.
         self.world.ground_targets.extend(self.range.targets());
         self.gun_trace.clear();
         self.bomb_result = None;
         self.pending_drop_bomb = false;
+        self.bomb_target = None;
         self.bomb_demo = None;
         self.ramp.reset();
         self.drop_missing_mode();
@@ -503,11 +506,11 @@ impl FlightSession {
     /// Equips the chosen Hangar loadout; the server validates it and owns
     /// ammo, bay doors and store release from here on.
     fn equip_online(&mut self) {
-        self.stores = StoresState::new(&self.stores_spec, self.loadout);
         self.world.player_mut().equip_loadout(self.loadout);
         self.gun_trace.clear();
         self.bomb_result = None;
         self.pending_drop_bomb = false;
+        self.bomb_target = None;
         self.bomb_demo = None;
         self.demo_pilot = None;
         self.ramp.reset();
@@ -554,7 +557,7 @@ impl FlightSession {
 
     /// Whether the jet took off with this store.
     fn carries(&self, kind: StoreKind) -> bool {
-        self.stores.count(kind) + self.stores.used(kind) > 0
+        self.stores().count(kind) + self.stores().used(kind) > 0
     }
 
     /// Where the next AIM-120 hangs, if one was asked for. It stays there if
@@ -564,58 +567,11 @@ impl FlightSession {
             return None;
         }
         let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Aim120c;
-        self.stores.slots().iter().find(hung).map(|s| s.pos_body_m)
-    }
-
-    /// Lets the next bomb go, if one was asked for and can be: returns where
-    /// it hung. Its weight and drag go with it.
-    fn release_bomb(&mut self) -> Option<DVec3> {
-        let wanted = std::mem::take(&mut self.pending_drop_bomb);
-        let player = self.world.player();
-        let powered = self.powers(Device::Stores);
-        if !wanted
-            || !powered
-            || !self.master_arm
-            || !player.is_alive()
-            || player.state.gear.weight_on_wheels
-        {
-            return None;
-        }
-        if self.online {
-            let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Mk82;
-            return self.stores.slots().iter().find(hung).map(|s| s.pos_body_m);
-        }
-        if self.stores_spec.bays.is_some()
-            && self.stores.count(StoreKind::Mk82) > 0
-            && !self.world.player_mut().state.bays.ready(Bay::Main)
-        {
-            // It leaves as soon as the doors are open.
-            self.pending_drop_bomb = true;
-            return None;
-        }
-        let slot = self.stores.release(StoreKind::Mk82)?;
-        let spec = self.world.airframe.spec.clone();
-        self.stores.apply(&spec, &mut self.world.player_mut().state);
-        Some(slot.pos_body_m)
-    }
-
-    /// Takes fired missiles off their stations, with their weight and drag.
-    fn sync_stores(&mut self) {
-        let left = self.world.player().aim9_count;
-        if self.online {
-            self.stores
-                .set_gone_mask(self.world.player().stores.gone_mask());
-            return;
-        }
-        let radar_left = self.world.player().aim120_count;
-        if self.stores.count(StoreKind::Aim9m) > left
-            || self.stores.count(StoreKind::Aim120c) > radar_left
-        {
-            self.stores.limit(StoreKind::Aim9m, left);
-            self.stores.limit(StoreKind::Aim120c, radar_left);
-            let spec = self.world.airframe.spec.clone();
-            self.stores.apply(&spec, &mut self.world.player_mut().state);
-        }
+        self.stores()
+            .slots()
+            .iter()
+            .find(hung)
+            .map(|s| s.pos_body_m)
     }
 
     /// Chooses a loadout; the next start or reset hangs it on the jet.
@@ -983,7 +939,7 @@ impl FlightSession {
         ground: &impl Fn(f64, f64) -> f64,
     ) -> Option<sortie_sim::bombs::ImpactPoint> {
         let hung = |s: &&sortie_sim::stores::Slot| s.loaded && s.kind == StoreKind::Mk82;
-        let slot = self.stores.slots().iter().find(hung)?;
+        let slot = self.stores().slots().iter().find(hung)?;
         predict_impact(
             &self.world.bomb_spec,
             slot.pos_body_m,
@@ -1112,7 +1068,7 @@ impl FlightSession {
         let player = self.world.player();
         let aim9s = player.aim9_count;
         let aim120s = player.aim120_count;
-        let bombs = self.stores.count(StoreKind::Mk82);
+        let bombs = self.stores().count(StoreKind::Mk82);
 
         self.hud_mode = if !has_hostile_air && has_ground_targets && bombs > 0 {
             HudMode::Bomb
@@ -1181,6 +1137,7 @@ impl FlightSession {
         self.pending_fire_aim120 = false;
         self.pending_deploy_flare = false;
         self.pending_drop_bomb = false;
+        self.bomb_target = None;
     }
 
     /// The server gave the player another jet, somewhere else.
@@ -1539,6 +1496,10 @@ impl FlightSession {
             self.set_note("NO AIM-9 LEFT", panel::NOTE_S, true);
             return;
         }
+        if let Some(why) = self.missile_waits(StoreKind::Aim9m) {
+            self.set_note(why, panel::NOTE_S, true);
+            return;
+        }
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
         let seeker = self
             .world
@@ -1561,6 +1522,10 @@ impl FlightSession {
         }
         if player.state.gear.weight_on_wheels {
             self.set_note("CANNOT LAUNCH ON GROUND", panel::NOTE_S, true);
+            return;
+        }
+        if let Some(why) = self.missile_waits(StoreKind::Aim120c) {
+            self.set_note(why, panel::NOTE_S, true);
             return;
         }
         let ground = |x: f64, z: f64| terrain.height_at(x, z);
@@ -1586,20 +1551,6 @@ impl FlightSession {
         }
         self.pending_fire_aim120 = true;
         self.set_note("AIM-120 LAUNCHED", panel::NOTE_S, false);
-    }
-
-    /// Attempts to drop a Mk 82 bomb with clear feedback when blocked.
-    fn try_drop_bomb(&mut self) {
-        if self.stores.count(StoreKind::Mk82) == 0 {
-            self.set_note("NO BOMBS LEFT", panel::NOTE_S, true);
-            return;
-        }
-        if self.world.player().state.gear.weight_on_wheels {
-            self.set_note("CANNOT DROP ON GROUND", panel::NOTE_S, true);
-            return;
-        }
-        self.pending_drop_bomb = true;
-        self.set_note("BOMB AWAY", panel::NOTE_S, false);
     }
 
     fn snap_camera(&mut self) {
@@ -1655,70 +1606,8 @@ impl FlightSession {
             self.pending_fire_gun = false;
         }
 
-        if frame.just_pressed(ButtonAction::FireMissile) && self.armed() {
-            if !self.powers(Device::Stores) {
-                self.set_note("NO WEAPON POWER", panel::NOTE_S, true);
-            } else if !self.master_arm {
-                self.set_note("MASTER ARM SAFE — PRESS N", panel::NOTE_S, true);
-            } else {
-                let player = self.world.player();
-                let aim9s = player.aim9_count;
-                let aim120s = player.aim120_count;
-                let bombs = self.stores.count(StoreKind::Mk82);
-                match self.hud_mode {
-                    HudMode::Nav => {
-                        let locked_far = self
-                            .locked_target_id
-                            .and_then(|id| self.world.aircraft_by_id(id))
-                            .filter(|a| a.is_alive())
-                            .is_some_and(|t| {
-                                (t.state.pos_ned_m - player.state.pos_ned_m).length() > 10_000.0
-                            });
-                        if aim120s > 0 && (locked_far || aim9s == 0) {
-                            self.hud_mode = HudMode::Aim120;
-                            self.try_launch_aim120(terrain);
-                        } else if aim9s > 0 {
-                            self.hud_mode = HudMode::Aim9;
-                            self.try_launch_aim9(terrain);
-                        } else if aim120s > 0 {
-                            self.hud_mode = HudMode::Aim120;
-                            self.try_launch_aim120(terrain);
-                        } else if bombs > 0 {
-                            self.hud_mode = HudMode::Bomb;
-                            self.try_drop_bomb();
-                        } else {
-                            self.set_note("NO ORDNANCE LEFT", panel::NOTE_S, true);
-                        }
-                    }
-                    HudMode::Gun => {
-                        let ground = |x: f64, z: f64| terrain.height_at(x, z);
-                        let seeker = self
-                            .world
-                            .player_seeker(self.locked_target_id, true, &ground);
-                        if aim9s > 0
-                            && (seeker.locked_target_id.is_some() || !self.require_missile_lock)
-                        {
-                            self.pending_fire_missile = true;
-                            self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
-                        } else if aim9s > 0 {
-                            self.hud_mode = HudMode::Aim9;
-                            let reason = self.aim9_no_lock_reason();
-                            self.set_note(reason, panel::NOTE_S, true);
-                        } else if aim120s > 0 {
-                            self.hud_mode = HudMode::Aim120;
-                            self.try_launch_aim120(terrain);
-                        } else if bombs > 0 {
-                            self.hud_mode = HudMode::Bomb;
-                            self.set_note("NO MISSILES — SWITCHED TO BOMB", panel::NOTE_S, false);
-                        } else {
-                            self.set_note("NO MISSILES LEFT", panel::NOTE_S, true);
-                        }
-                    }
-                    HudMode::Aim9 => self.try_launch_aim9(terrain),
-                    HudMode::Aim120 => self.try_launch_aim120(terrain),
-                    HudMode::Bomb => self.try_drop_bomb(),
-                }
-            }
+        if frame.just_pressed(ButtonAction::FireMissile) {
+            self.fire_selected(terrain);
         }
         if frame.just_pressed(ButtonAction::DeployFlare) {
             self.ask_flares();
@@ -1726,6 +1615,85 @@ impl FlightSession {
         if frame.just_pressed(ButtonAction::CycleTarget) {
             self.cycle_target(terrain);
         }
+    }
+
+    /// Fires or drops the selected weapon, or says why not.
+    fn fire_selected(&mut self, terrain: &Terrain) {
+        if !self.armed() {
+            return;
+        }
+        if !self.powers(Device::Stores) {
+            self.set_note("NO WEAPON POWER", panel::NOTE_S, true);
+        } else if !self.master_arm {
+            self.set_note("MASTER ARM SAFE — PRESS N", panel::NOTE_S, true);
+        } else {
+            let player = self.world.player();
+            let aim9s = player.aim9_count;
+            let aim120s = player.aim120_count;
+            let bombs = self.stores().count(StoreKind::Mk82);
+            match self.hud_mode {
+                HudMode::Nav => {
+                    let locked_far = self
+                        .locked_target_id
+                        .and_then(|id| self.world.aircraft_by_id(id))
+                        .filter(|a| a.is_alive())
+                        .is_some_and(|t| {
+                            (t.state.pos_ned_m - player.state.pos_ned_m).length() > 10_000.0
+                        });
+                    if aim120s > 0 && (locked_far || aim9s == 0) {
+                        self.hud_mode = HudMode::Aim120;
+                        self.try_launch_aim120(terrain);
+                    } else if aim9s > 0 {
+                        self.hud_mode = HudMode::Aim9;
+                        self.try_launch_aim9(terrain);
+                    } else if aim120s > 0 {
+                        self.hud_mode = HudMode::Aim120;
+                        self.try_launch_aim120(terrain);
+                    } else if bombs > 0 {
+                        self.hud_mode = HudMode::Bomb;
+                        self.try_drop_bomb(terrain);
+                    } else {
+                        self.set_note("NO ORDNANCE LEFT", panel::NOTE_S, true);
+                    }
+                }
+                HudMode::Gun => {
+                    let ground = |x: f64, z: f64| terrain.height_at(x, z);
+                    let seeker = self
+                        .world
+                        .player_seeker(self.locked_target_id, true, &ground);
+                    if aim9s > 0
+                        && (seeker.locked_target_id.is_some() || !self.require_missile_lock)
+                    {
+                        self.pending_fire_missile = true;
+                        self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
+                    } else if aim9s > 0 {
+                        self.hud_mode = HudMode::Aim9;
+                        let reason = self.aim9_no_lock_reason();
+                        self.set_note(reason, panel::NOTE_S, true);
+                    } else if aim120s > 0 {
+                        self.hud_mode = HudMode::Aim120;
+                        self.try_launch_aim120(terrain);
+                    } else if bombs > 0 {
+                        self.hud_mode = HudMode::Bomb;
+                        self.set_note("NO MISSILES — SWITCHED TO BOMB", panel::NOTE_S, false);
+                    } else {
+                        self.set_note("NO MISSILES LEFT", panel::NOTE_S, true);
+                    }
+                }
+                HudMode::Aim9 => self.try_launch_aim9(terrain),
+                HudMode::Aim120 => self.try_launch_aim120(terrain),
+                HudMode::Bomb => self.try_drop_bomb(terrain),
+            }
+        }
+    }
+
+    /// The second button on the panel releases as the first one does.
+    fn step_second_button(&mut self, terrain: &Terrain) {
+        let second = self.inputs.panel.on(Switch::AlternateRelease);
+        if second && !std::mem::replace(&mut self.second_was_down, second) {
+            self.fire_selected(terrain);
+        }
+        self.second_was_down = second;
     }
 
     /// Gives the mouse to steering, unless free look or the view has it.
@@ -1780,6 +1748,8 @@ impl FlightSession {
         self.bomb_result = self.bomb_result.filter(|r| r.1 > 0.0);
         self.hit_marker_s = (self.hit_marker_s - clamped_dt).max(0.0);
         self.step_panel(clamped_dt);
+        self.step_kit(terrain, clamped_dt);
+        self.step_second_button(terrain);
         self.step_eclipse_film(clamped_dt);
 
         // The lock goes with its target, or with the radar's power.
@@ -1803,7 +1773,7 @@ impl FlightSession {
             };
             let cmds = match shown {
                 Some((tick, wind)) => self.repeat(&tick, wind),
-                None => self.fly_tick(),
+                None => self.fly_tick(&ground),
             };
             // The film has no need of it: its mission runs again.
             self.lead_navigation(terrain);
@@ -1823,10 +1793,6 @@ impl FlightSession {
                 self.world.step_tick(&self.inputs, &cmds, &ground, SIM_DT_S)
             };
             if let Some((tick, _)) = shown {
-                // At the same moment as in the flight itself.
-                if tick.frame_end {
-                    self.sync_stores();
-                }
                 if tick.script {
                     self.run_script();
                 }
@@ -1846,6 +1812,7 @@ impl FlightSession {
                 self.seat_fired |= self.ending.is_leaving() && !was;
             }
             self.release_starter();
+            self.tell_stores(&ev);
             merged.player_gun_fired |= ev.player_gun_fired;
             merged.player_missile_launched |= ev.player_missile_launched;
             merged.player_flare_deployed |= ev.player_flare_deployed;
@@ -1891,9 +1858,6 @@ impl FlightSession {
                 exploded: r.impact.armed,
             };
             self.bomb_result = Some((shown, BOMB_RESULT_S));
-        }
-        if self.projector.is_none() {
-            self.sync_stores();
         }
         let surface = |p: DVec3| {
             if self.pavements.iter().any(|a| a.covers(p.x, p.z)) {
@@ -2001,14 +1965,14 @@ impl FlightSession {
     }
 
     /// What the player asks for in this tick.
-    fn fly_tick(&mut self) -> PlayerCombatCommands {
+    fn fly_tick(&mut self, ground: &impl Fn(f64, f64) -> f64) -> PlayerCombatCommands {
         let mut cmds = PlayerCombatCommands {
             master_arm: self.master_arm,
             fire_gun: self.pending_fire_gun,
             fire_missile: std::mem::take(&mut self.pending_fire_missile),
             fire_aim120: self.next_aim120(),
             deploy_flare: std::mem::take(&mut self.pending_deploy_flare),
-            drop_bomb: self.release_bomb(),
+            drop_bomb: self.next_bomb(ground),
             locked_target_id: self.locked_target_id,
         };
         cmds.deploy_flare &= self.powers(Device::Defence);
@@ -2125,10 +2089,6 @@ impl FlightSession {
         self.master_arm = tick.cmds.master_arm;
         self.locked_target_id = tick.cmds.locked_target_id;
         self.hud_mode = tick.hud_mode;
-        if tick.cmds.drop_bomb.is_some() {
-            self.pending_drop_bomb = true;
-            self.release_bomb();
-        }
         tick.cmds
     }
 
@@ -2396,6 +2356,11 @@ impl FlightSession {
         let risen = Vec3::Y * self.ending.risen_m() as f32;
         pose.pos_m += (jet_rot * risen).as_dvec3();
         pose.head_offset_m += risen;
+        if pose.draw_cockpit {
+            let seat = Vec3::Y * self.kit.seat_m as f32;
+            pose.pos_m += (jet_rot * seat).as_dvec3();
+            pose.head_offset_m += seat;
+        }
         let outside = self
             .crash_demo
             .is_some_and(|d| matches!(d.0, CrashDemo::Chute | CrashDemo::Splash))
@@ -2686,7 +2651,7 @@ impl FlightSession {
         let bomb_fall = (self.hud_mode == HudMode::Bomb)
             .then(|| self.predict_bomb(&p_state, &ground))
             .flatten();
-        let bombs_left = self.stores.count(StoreKind::Mk82);
+        let bombs_left = self.stores().count(StoreKind::Mk82);
 
         // Locked target HUD TD box + ballistic gun lead pipper.
         let hud_target = self
@@ -2885,34 +2850,37 @@ impl FlightSession {
             .zip(cautions)
             .fold(0, |bits, (k, on)| bits | u8::from(on) << k);
         let master_caution = self.cockpit.caution(bits);
+        let mut stores = StoresReadout {
+            master_arm: self.master_arm,
+            selected: match self.hud_mode {
+                HudMode::Nav => SelectedWeapon::None,
+                HudMode::Gun => SelectedWeapon::Gun,
+                HudMode::Aim9 => SelectedWeapon::Aim9,
+                HudMode::Aim120 => SelectedWeapon::Aim120,
+                HudMode::Bomb => SelectedWeapon::Bomb,
+            },
+            gun_rounds: player.gun.rounds_left,
+            aim9_count: player.aim9_count,
+            aim9_carried: player.aim9_carried,
+            aim120_count: player.aim120_count,
+            aim120_carried: player.aim120_carried,
+            bombs: bombs_left,
+            seeker_lock: if radar_mode {
+                self.locked_target_id.is_some()
+            } else {
+                seeker.locked_target_id.is_some()
+            },
+            flares: player.flares_left,
+            chaff: player.flares_left,
+            ..StoresReadout::default()
+        };
+        self.fill_stores(&mut stores);
         let mut avionics = AvionicsState {
             engine: engine.unwrap_or_default(),
             right_engine,
             contacts,
             threats,
-            stores: StoresReadout {
-                master_arm: self.master_arm,
-                selected: match self.hud_mode {
-                    HudMode::Nav => SelectedWeapon::None,
-                    HudMode::Gun => SelectedWeapon::Gun,
-                    HudMode::Aim9 => SelectedWeapon::Aim9,
-                    HudMode::Aim120 => SelectedWeapon::Aim120,
-                    HudMode::Bomb => SelectedWeapon::Bomb,
-                },
-                gun_rounds: player.gun.rounds_left,
-                aim9_count: player.aim9_count,
-                aim9_carried: player.aim9_carried,
-                aim120_count: player.aim120_count,
-                aim120_carried: player.aim120_carried,
-                bombs: bombs_left,
-                seeker_lock: if radar_mode {
-                    self.locked_target_id.is_some()
-                } else {
-                    seeker.locked_target_id.is_some()
-                },
-                flares: player.flares_left,
-                chaff: player.flares_left,
-            },
+            stores,
             lamps: WarningLamps {
                 master_caution,
                 engine_fire,
@@ -2929,6 +2897,7 @@ impl FlightSession {
             lamp_test: self.cockpit.lamp_test(),
             systems: self.systems_readout(),
             test: self.test_readout(&p_state),
+            recorder: self.recorder_readout(terrain),
             page,
             altimeter_off_m: self.world.nav.altimeter_off_m() as f32,
             ball_off_rad: 0.35 * (self.inputs.panel.knob(Switch::AttitudeTrim) - 0.5),
@@ -2936,7 +2905,7 @@ impl FlightSession {
         };
 
         self.fill_pages(&mut avionics);
-        self.fill_sensors(&mut avionics, pose.pos_m, terrain);
+        let films = self.fill_sensors(&mut avionics, pose.pos_m, terrain);
 
         let lit = self.powers(Device::ExteriorLights);
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
@@ -2959,7 +2928,7 @@ impl FlightSession {
                     continue;
                 }
                 let tips_empty = if ac.is_player {
-                    self.stores.wingtips_empty()
+                    self.stores().wingtips_empty()
                 } else if !ac.stores.slots().is_empty() {
                     ac.stores.wingtips_empty()
                 } else {
@@ -2982,7 +2951,7 @@ impl FlightSession {
                     let head = &self.camera.head;
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());
                     anim.loadout = self.loadout as u8 + 1;
-                    anim.stores_gone = self.stores.gone_mask();
+                    anim.stores_gone = self.stores().gone_mask();
                     anim.landing_light = self.lamp();
                     anim.lamps = self.jet_lamps();
                 } else if let Some(loadout) = ac.stores.loadout {
@@ -2996,7 +2965,7 @@ impl FlightSession {
                 if ac.airframe.bays.is_some() && anim.bay_side_open + anim.bay_main_open <= 0.0 {
                     // Nothing to see behind shut doors but the tanks outside.
                     let tanks = tank_bits(if ac.is_player {
-                        self.stores.slots()
+                        self.stores().slots()
                     } else {
                         ac.stores.slots()
                     });
@@ -3006,10 +2975,11 @@ impl FlightSession {
                     anim.stores_gone |= !tanks;
                 }
                 let slots = if ac.is_player {
-                    self.stores.slots()
+                    self.stores().slots()
                 } else {
                     ac.stores.slots()
                 };
+                anim.tanks_gone = built_in_tanks_gone(ac);
                 let kind = &ac.airframe.spec.id;
                 anim.stores_gone |= slots_torn(ac, slots, anim.loose.gone);
                 list.push(AircraftInstance {
@@ -3034,6 +3004,7 @@ impl FlightSession {
                 .map(|b| FallingStore {
                     position_rel_m: (frames::ned_to_render_pos(blend.bomb(b)) - cam_pos).as_vec3(),
                     rotation: frames::sim_quat_to_render_gltf(b.att),
+                    part: b.kind,
                 })
                 .collect(),
             range: self.range.props(&self.world.ground_targets),
@@ -3101,6 +3072,12 @@ impl FlightSession {
                 .build(&self.world, blend, &p_state, &eye, &mut effects.vapor);
         }
         if pose.draw_cockpit {
+            let own = |from: DVec3| {
+                let all = collect_aircraft(jet_pos + from, true);
+                let near = |a: &AircraftInstance| a.position_rel_m.length();
+                all.into_iter().min_by(|a, b| near(a).total_cmp(&near(b)))
+            };
+            let filmed = films.and_then(own);
             Scene {
                 view: SkyView {
                     camera: pose.basis,
@@ -3144,6 +3121,7 @@ impl FlightSession {
                     pilot: self
                         .shows_body()
                         .then(|| self.body.pose(0.4 + 0.6 * self.camera.head.feel.shake)),
+                    filmed,
                     working: self.flex_of(player.id, |f| f.cockpit(self.shaking.wheels)),
                 }),
                 hud: None,
@@ -3361,6 +3339,21 @@ pub fn to_render_anim(
         landing_light: LandingLight::Landing,
         ..AircraftAnim::default()
     }
+}
+
+/// Which wing tanks have left that are part of the jet's model, port and
+/// starboard.
+fn built_in_tanks_gone(ac: &CombatAircraft) -> [bool; 2] {
+    let mut gone = [false; 2];
+    if let Some(spec) = &ac.airframe.stores {
+        let built_in = |k| spec.store(k).is_some_and(|s| s.part.as_deref() == Some(""));
+        for s in ac.stores.slots().iter().filter(|s| !s.loaded) {
+            if built_in(s.kind) {
+                gone[usize::from(s.pos_body_m.y > 0.0)] = true;
+            }
+        }
+    }
+    gone
 }
 
 /// Bit of each slot that holds a fuel tank.
@@ -3743,11 +3736,11 @@ mod tests {
                 })
                 .collect();
             let hits = (w.player_hits, w.player_kills, w.projectiles.len());
-            (jets, hits, w.sim_time_s, s.stores.count(StoreKind::Mk82))
+            (jets, hits, w.sim_time_s, s.stores().count(StoreKind::Mk82))
         };
         assert!(s.world.player().is_alive(), "the test pilot crashed");
         assert!(s.world.player().aim9_count < s.world.player().aim9_carried);
-        assert_eq!(s.stores.used(StoreKind::Mk82), 2);
+        assert_eq!(s.stores().used(StoreKind::Mk82), 2);
         assert_eq!(format!("{:?}", end(&again)), format!("{:?}", end(&s)));
     }
 

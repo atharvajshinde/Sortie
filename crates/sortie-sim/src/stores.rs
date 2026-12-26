@@ -10,46 +10,14 @@ use std::path::Path;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+pub use sortie_core::stores::StoreKind;
+
 use crate::SimError;
 use crate::aircraft::{AircraftSpec, AircraftState};
 use crate::bays::BaySpec;
 use crate::echo::EchoSpec;
 use crate::systems::MAX_EXTERNAL;
 use crate::systems::spec::FuelSpec;
-
-/// A weapon that can hang on a station.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum StoreKind {
-    /// AIM-9M infrared missile.
-    #[default]
-    Aim9m,
-    /// AIM-120C active-radar missile.
-    Aim120c,
-    /// Mk 82 500 lb free-fall bomb.
-    Mk82,
-    /// Fuel tank under a wing, with its pylon.
-    WingTank,
-    /// Fuel tank under the body, with its pylon.
-    CentreTank,
-}
-
-impl StoreKind {
-    /// Name of its model in `data/stores`.
-    /// Tanks differ from jet to jet: [`StoreSpec::part`] names theirs.
-    pub fn part(self) -> &'static str {
-        match self {
-            Self::Aim9m => "aim9m",
-            Self::Aim120c => "aim120c",
-            Self::Mk82 => "mk82",
-            Self::WingTank | Self::CentreTank => "tank_370",
-        }
-    }
-
-    /// Whether it holds fuel for the jet.
-    pub const fn is_tank(self) -> bool {
-        matches!(self, Self::WingTank | Self::CentreTank)
-    }
-}
 
 /// Mass and carried drag of one kind of store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,10 +31,36 @@ pub struct StoreSpec {
     pub mass_kg: f64,
     /// Drag area (coefficient times area) while carried, subsonic, in m^2.
     pub drag_area_m2: f64,
+    /// The airframe's own mass and drag have it in them already, so that the
+    /// jet changes only when it leaves.
+    #[serde(default)]
+    pub counted: bool,
     /// Citation.
     pub source: String,
     /// True if any value is an estimate.
     pub estimated: bool,
+}
+
+/// The cannon of a jet, where it is not the F-16C's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GunFit {
+    /// What it is called.
+    pub name: String,
+    /// Rounds in a full drum.
+    pub rounds: u16,
+    /// Its rate beside 6,000 rounds a minute.
+    pub rate: f64,
+    /// Energy of one hit beside a 20 mm round.
+    #[serde(default = "one")]
+    pub punch: f64,
+    /// Citation.
+    pub source: String,
+    /// True if any value is an estimate.
+    pub estimated: bool,
+}
+
+const fn one() -> f64 {
+    1.0
 }
 
 /// Station on the airframe, in model axes.
@@ -132,6 +126,9 @@ pub struct StoresSpec {
     /// How it echoes a radar; an ordinary jet names nothing.
     #[serde(default)]
     pub radar_echo: Option<EchoSpec>,
+    /// Its cannon; the F-16C names none.
+    #[serde(default)]
+    pub gun: Option<GunFit>,
     /// Hinge of a probe that swings out for refuelling, model axes.
     #[serde(default)]
     pub probe_m: Option<(f64, f64, f64)>,
@@ -195,7 +192,11 @@ impl StoresSpec {
         if self.radar_echo.as_ref().is_some_and(|e| !e.is_sane()) {
             return Err("radar echoes must be positive".to_owned());
         }
-        // Empty tanks that the airframe's own mass has in it weigh nothing.
+        if (self.gun.as_ref()).is_some_and(|g| {
+            g.rounds == 0 || !(0.1..=2.0).contains(&g.rate) || !(0.1..=5.0).contains(&g.punch)
+        }) {
+            return Err("the gun's rounds, rate or punch make no sense".to_owned());
+        }
         let sane = |m: f64, d: f64| m >= 0.0 && m.is_finite() && d >= 0.0 && d.is_finite();
         if !self.stores.iter().all(|s| sane(s.mass_kg, s.drag_area_m2))
             || !self.racks.iter().all(|r| sane(r.mass_kg, r.drag_area_m2))
@@ -212,7 +213,7 @@ impl StoresSpec {
             .map(|h| DVec3::from_array(h.pos_m))
     }
 
-    fn store(&self, kind: StoreKind) -> Option<&StoreSpec> {
+    pub fn store(&self, kind: StoreKind) -> Option<&StoreSpec> {
         self.stores.iter().find(|s| s.kind == kind)
     }
 
@@ -284,6 +285,8 @@ pub struct Slot {
     pub pos_body_m: DVec3,
     /// False once it has left.
     pub loaded: bool,
+    /// Its hook does not open: only the second way gets it off.
+    pub hung: bool,
     mass_kg: f64,
     drag_area_m2: f64,
 }
@@ -299,6 +302,8 @@ pub struct StoresState {
     counted_mass_kg: f64,
     rack_mass_kg: f64,
     rack_drag_area_m2: f64,
+    /// What the airframe's own drag table has of these.
+    counted_drag_area_m2: f64,
 }
 
 impl Default for StoresState {
@@ -308,6 +313,7 @@ impl Default for StoresState {
             kind: StoreKind::Aim9m,
             pos_body_m: WINGTIP_BODY_M * DVec3::new(1.0, side, 1.0),
             loaded: true,
+            hung: false,
             mass_kg: AIM9M_MASS_KG,
             drag_area_m2: 0.0,
         };
@@ -317,6 +323,7 @@ impl Default for StoresState {
             counted_mass_kg: f64::from(WINGTIP_SLOTS) * AIM9M_MASS_KG,
             rack_mass_kg: 0.0,
             rack_drag_area_m2: 0.0,
+            counted_drag_area_m2: 0.0,
         }
     }
 }
@@ -330,6 +337,7 @@ impl StoresState {
             counted_mass_kg: 0.0,
             rack_mass_kg: 0.0,
             rack_drag_area_m2: 0.0,
+            counted_drag_area_m2: 0.0,
         }
     }
 
@@ -354,9 +362,14 @@ impl StoresState {
                     kind: m.kind,
                     pos_body_m: DVec3::new(p.z, -p.x, -p.y),
                     loaded: true,
+                    hung: false,
                     mass_kg: store.mass_kg,
                     drag_area_m2: store.drag_area_m2,
                 });
+                if store.counted {
+                    s.counted_mass_kg += store.mass_kg;
+                    s.counted_drag_area_m2 += store.drag_area_m2;
+                }
             }
         }
         for r in l.racks.iter().filter_map(|r| spec.rack(r)) {
@@ -438,18 +451,45 @@ impl StoresState {
         state.stores_drag_area_m2 = self.drag_area_m2();
     }
 
-    /// Takes the next `kind` off its station and returns where it hung.
+    /// Takes the next `kind` whose hook opens off its station and returns
+    /// where it hung.
     pub fn release(&mut self, kind: StoreKind) -> Option<Slot> {
-        let slot = self.slots.iter_mut().find(|s| s.loaded && s.kind == kind)?;
-        slot.loaded = false;
+        let i = self.next(kind, false)?;
+        self.take(i)
+    }
+
+    /// Slot of the next `kind` to leave. The `second` way opens those that
+    /// hang, and begins with them.
+    pub fn next(&self, kind: StoreKind, second: bool) -> Option<usize> {
+        let find = |hung: bool| {
+            let mut all = self.slots.iter();
+            all.position(|s| s.loaded && s.kind == kind && s.hung == hung)
+        };
+        let stuck = if second { find(true) } else { None };
+        stuck.or_else(|| find(false))
+    }
+
+    /// Takes what is in slot `i` off, whatever holds it.
+    pub fn take(&mut self, i: usize) -> Option<Slot> {
+        let slot = self.slots.get_mut(i).filter(|s| s.loaded)?;
+        (slot.loaded, slot.hung) = (false, false);
         Some(*slot)
+    }
+
+    /// The hook of slot `i` will not open.
+    pub fn hang(&mut self, i: usize) {
+        if let Some(s) = self.slots.get_mut(i) {
+            s.hung = s.loaded;
+        }
     }
 
     /// Empties stations until at most `most` of `kind` are left, for
     /// missions that hand out fewer.
     pub fn limit(&mut self, kind: StoreKind, most: u8) {
         while self.count(kind) > most {
-            self.release(kind);
+            if self.next(kind, true).and_then(|i| self.take(i)).is_none() {
+                return;
+            }
         }
     }
 
@@ -466,10 +506,11 @@ impl StoresState {
         on + self.rack_mass_kg - self.counted_mass_kg
     }
 
-    /// Subsonic drag area beyond the airframe's own, m^2.
+    /// Subsonic drag area beyond the airframe's own, m^2; below zero once
+    /// something has left that the airframe's own has in it.
     pub fn drag_area_m2(&self) -> f64 {
         let on = self.slots.iter().filter(|s| s.loaded);
-        on.map(|s| s.drag_area_m2).sum::<f64>() + self.rack_drag_area_m2
+        on.map(|s| s.drag_area_m2).sum::<f64>() + self.rack_drag_area_m2 - self.counted_drag_area_m2
     }
 }
 

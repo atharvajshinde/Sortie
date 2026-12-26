@@ -16,7 +16,7 @@ use crate::aero::SurfaceHealth;
 use crate::ai::{AiPilot, AiSituation, keep_clear};
 use crate::aircraft::{AircraftSpec, AircraftState, ControlInputs, step_aircraft};
 use crate::airframe::Airframe;
-use crate::bays::Waiting;
+use crate::bays::{Bay, Waiting};
 use crate::bombs::{Bomb, BombImpact, BombSpec, step_bombs};
 use crate::breakup::Pieces;
 use crate::clouds::Clouds;
@@ -48,11 +48,11 @@ use crate::sensors::{
 };
 use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, ship_of};
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
-use crate::stores::{StoreKind, StoresState};
+use crate::stores::{Slot, StoreKind, StoresState};
 use crate::systems::spec::Consumer;
 use crate::systems::{
-    Danger, Defence, FLAME_SEEN_M, Motion, Navigation, Panel, Radar, RadarHealth, RadarMode,
-    Radios, Release, Switch, Track,
+    Armament, Danger, Defence, FLAME_SEEN_M, Moment, Motion, Navigation, Panel, Radar, RadarHealth,
+    RadarMode, Radios, Refusal, Release, Switch, Track, bay_of, fuse_s, kept_shut,
 };
 use crate::twin;
 use crate::wind::Wind;
@@ -130,6 +130,8 @@ pub struct CombatAircraft {
     pub radar: Radar,
     /// What protects it, likewise.
     pub defence: Defence,
+    /// Power, cooling and release of its stores, likewise.
+    pub armament: Armament,
     /// Its pilot is told by a jammer of the mission to hide it in noise.
     pub jams: bool,
 }
@@ -175,7 +177,7 @@ impl CombatAircraft {
 
     /// Whether a ground crew would find something to do on it. Fuel counts
     /// once a tenth of `fuel_fraction` of the tanks is gone.
-    pub fn wants_service(&self, gun: &GunSpec, fuel_fraction: f64) -> bool {
+    pub fn wants_service(&self, fuel_fraction: f64) -> bool {
         let spec = &self.airframe.spec;
         let h = &self.state.health;
         let parts = [h.wing_l, h.wing_r, h.tail_l, h.tail_r, h.fin, h.hydraulics];
@@ -185,7 +187,8 @@ impl CombatAircraft {
             || !self.state.all_engines_run();
         let shot = self.stores.gone_mask() != 0
             || (self.airframe.armed()
-                && (self.gun.rounds_left < gun.capacity_rounds || self.flares_left < START_FLARES));
+                && (self.gun.rounds_left < self.gun.capacity_rounds
+                    || self.flares_left < START_FLARES));
         let full_kg = self.state.service_fuel_kg(spec, fuel_fraction);
         // What has broken off, like a folded leg, needs a new jet.
         self.state.torn.is_empty() && (hurt || shot || self.state.fuel_kg < 0.9 * full_kg)
@@ -193,7 +196,7 @@ impl CombatAircraft {
 
     /// Fills, arms and repairs it where it stands, with the engine running.
     /// Folded legs stay folded: that needs a new jet.
-    pub fn refit(&mut self, gun: &GunSpec, loadout: usize, fuel_fraction: f64) {
+    pub fn refit(&mut self, loadout: usize, fuel_fraction: f64) {
         let spec = &self.airframe.spec;
         let state = &mut self.state;
         let full_kg = state.service_fuel_kg(spec, fuel_fraction);
@@ -213,11 +216,24 @@ impl CombatAircraft {
         }
         self.damage = DamageState::default();
         if self.airframe.armed() {
-            self.gun.rounds_left = gun.capacity_rounds;
+            self.gun.rounds_left = self.gun.capacity_rounds;
             self.flares_left = START_FLARES;
         }
         self.next_rail_side = 1.0;
         self.equip_loadout(loadout);
+    }
+
+    /// Whether each store is known by its station. The jets of the computer
+    /// and those of tests only count theirs.
+    fn hangs_stores(&self) -> bool {
+        matches!(self.remote, Remote::Pilot(_)) || (self.is_player && self.stores.loadout.is_some())
+    }
+
+    /// Takes the store out of slot `i`, with its weight and drag.
+    fn drop_slot(&mut self, i: usize) -> Option<Slot> {
+        let slot = self.stores.take(i)?;
+        self.stores.apply(&self.airframe.spec, &mut self.state);
+        Some(slot)
     }
 
     /// Takes everything off a jet that is not built to carry it.
@@ -326,7 +342,8 @@ pub struct PlayerCombatCommands {
     pub fire_aim120: Option<DVec3>,
     /// Release one flare and one bundle of chaff this tick.
     pub deploy_flare: bool,
-    /// Drop one bomb this tick from this place on the jet, body FRD metres.
+    /// Drop bombs from this tick on, the first from this place on the jet,
+    /// body FRD metres. How many and how far apart says the panel.
     pub drop_bomb: Option<DVec3>,
     /// Currently radar-designated target id.
     pub locked_target_id: Option<u32>,
@@ -369,6 +386,12 @@ struct FireOrder {
     aim120_target: Option<u32>,
     /// Bomb drop position on the jet, body FRD metres.
     bomb: Option<DVec3>,
+    /// The stores have power.
+    unpowered: bool,
+    /// The AIM-120s have not warmed up.
+    unready: bool,
+    /// Seconds until the fuse of a bomb is live, if not the usual.
+    fuse_s: Option<f64>,
     flare: bool,
     chaff: bool,
 }
@@ -459,6 +482,10 @@ pub struct CombatTickEvents {
     pub ship_launches: Vec<usize>,
     /// Aircraft that ran into something on an airbase, by id.
     pub impacts: Vec<(u32, Impact)>,
+    /// Stores that the player's jet threw off.
+    pub player_jettisoned: u8,
+    /// Why something the player wanted off stays on.
+    pub player_refused: Option<Refusal>,
 }
 
 /// Complete deterministic headless combat simulation world.
@@ -582,7 +609,7 @@ impl CombatWorld {
             airframe: Arc::clone(&airframe),
             state: player_state,
             prev_pose: player_pose,
-            gun: GunState::new(&gun_spec, seed ^ 0xA11CE),
+            gun: GunState::new(&gun_spec, seed ^ 0xA11CE).fitted(airframe.gun()),
             aim9_count: START_AIM9,
             aim9_carried: START_AIM9,
             aim120_count: 0,
@@ -602,6 +629,7 @@ impl CombatWorld {
             safe: false,
             radar: Radar::default(),
             defence: Defence::default(),
+            armament: Armament::default(),
             jams: false,
         };
         Self {
@@ -680,10 +708,10 @@ impl CombatWorld {
             callsign: callsign.into(),
             friendly,
             is_player: false,
+            gun: GunState::new(&self.gun_spec, seed).fitted(airframe.gun()),
             airframe,
             state,
             prev_pose: pose,
-            gun: GunState::new(&self.gun_spec, seed),
             aim9_count: START_AIM9,
             aim9_carried: START_AIM9,
             aim120_count: 0,
@@ -703,6 +731,7 @@ impl CombatWorld {
             safe: false,
             radar: Radar::default(),
             defence: Defence::default(),
+            armament: Armament::default(),
             jams: false,
         };
         self.aircraft.push(ac.built());
@@ -926,7 +955,7 @@ impl CombatWorld {
             p.state.att,
             locked_id,
             &sources,
-            master_arm,
+            master_arm && p.armament.powered && p.armament.seeker_is_cold(),
             p.aim9_count,
             &self.clouds,
             ground_height_m,
@@ -1000,6 +1029,60 @@ impl CombatWorld {
             (press, danger, ac.state.gear.weight_on_wheels),
             dt_s,
         )
+    }
+
+    /// Works the stores of a jet that a person flies. Says whether a bomb is
+    /// to leave now.
+    fn arm(
+        &mut self,
+        idx: usize,
+        panel: &Panel,
+        cmds: &PlayerCombatCommands,
+        events: &mut CombatTickEvents,
+        dt_s: f64,
+    ) -> bool {
+        let ac = &mut self.aircraft[idx];
+        if !ac.airframe.armed() {
+            return false;
+        }
+        let shut = |b: Bay| kept_shut(panel, b);
+        ac.state.bays.shut = [shut(Bay::Side), shut(Bay::Main)];
+        let moment = Moment {
+            master_arm: cmds.master_arm,
+            on_wheels: ac.state.gear.weight_on_wheels,
+            ground_speed_mps: ac.state.vel_ned_mps.truncate().length(),
+            drop: cmds.drop_bomb.is_some(),
+            bays: ac.airframe.bays,
+            doors_open: ac.airframe.bays.is_none() || ac.state.bays.open[Bay::Main as usize] >= 1.0,
+        };
+        let electrics = &ac.state.systems.electrics;
+        let (drop, refused) = (ac.armament).step(panel, electrics, &ac.stores, &moment, dt_s);
+        if ac.is_player && refused.is_some() {
+            events.player_refused = refused;
+        }
+        drop
+    }
+
+    /// Lets go of what is being thrown off a jet, once the doors are open.
+    fn throw_off(&mut self, idx: usize, events: &mut CombatTickEvents, dt_s: f64) {
+        let ac = &mut self.aircraft[idx];
+        let Some(i) = ac.armament.leaving(dt_s) else {
+            return;
+        };
+        let bay = (ac.stores.slots().get(i)).and_then(|s| bay_of(ac.airframe.bays, i, s));
+        if bay.is_some_and(|b| !ac.state.bays.ready(b)) {
+            return;
+        }
+        ac.armament.has_left(i);
+        let Some(slot) = ac.drop_slot(i) else { return };
+        ac.aim9_count = ac.aim9_count.min(ac.stores.count(StoreKind::Aim9m));
+        ac.aim120_count = ac.aim120_count.min(ac.stores.count(StoreKind::Aim120c));
+        let st = &ac.state;
+        let from = (st.pos_ned_m, st.vel_ned_mps, st.att);
+        let thing = Bomb::jettison(&self.bomb_spec, (ac.id, slot.kind), slot.pos_body_m, from);
+        self.bombs.push(thing.with_id(self.next_bomb_id));
+        self.next_bomb_id += 1;
+        events.player_jettisoned += u8::from(ac.is_player);
     }
 
     /// The person whose radar follows this aircraft alone, which it hears.
@@ -1412,6 +1495,7 @@ impl CombatWorld {
                 }
                 self.aircraft[idx].last_inputs = inputs;
                 let release = self.protect(idx, &inputs.panel, cmds.deploy_flare, dt_s);
+                let drop = self.arm(idx, &inputs.panel, &cmds, &mut events, dt_s);
                 self.aircraft[idx].radar.follows = cmds.locked_target_id;
                 self.sense(idx, &inputs.panel, ground_height_m, dt_s);
                 let ac = &mut self.aircraft[idx];
@@ -1440,7 +1524,7 @@ impl CombatWorld {
                     self.aircraft[idx].state.att,
                     cmds.locked_target_id,
                     &ir_pre,
-                    cmds.master_arm,
+                    cmds.master_arm && self.aircraft[idx].armament.seeker_is_cold(),
                     self.aircraft[idx].aim9_count,
                     &self.clouds,
                     ground_height_m,
@@ -1453,7 +1537,14 @@ impl CombatWorld {
                     aim9_target: seeker.locked_target_id,
                     aim120: cmds.fire_aim120.filter(|_| cmds.master_arm),
                     aim120_target: cmds.locked_target_id,
-                    bomb: cmds.drop_bomb.filter(|_| cmds.master_arm),
+                    // Those after the first leave from where they hang.
+                    bomb: drop.then(|| cmds.drop_bomb.unwrap_or_default()),
+                    unpowered: !self.aircraft[idx].armament.powered,
+                    unready: self.aircraft[idx].armament.warmed < 1.0,
+                    fuse_s: inputs
+                        .panel
+                        .on(Switch::BombFuse)
+                        .then(|| fuse_s(&inputs.panel)),
                     flare: release.flare,
                     chaff: release.chaff,
                 });
@@ -1622,6 +1713,9 @@ impl CombatWorld {
                             .then_some(pylon * DVec3::new(1.0, -left, 1.0)),
                         aim120_target: nearest_enemy.map(|(id, _, _)| id),
                         bomb: None,
+                        unpowered: false,
+                        unready: false,
+                        fuse_s: None,
                         flare: d.weapons.deploy_flare,
                         chaff: d.weapons.deploy_flare,
                     });
@@ -1668,6 +1762,14 @@ impl CombatWorld {
         for order in fire_orders {
             let idx = order.idx;
             let ac = &mut self.aircraft[idx];
+            let order = FireOrder {
+                gun: order.gun && !order.unpowered,
+                aim9: order.aim9
+                    && !order.unpowered
+                    && (!ac.hangs_stores() || ac.stores.next(StoreKind::Aim9m, false).is_some()),
+                aim120: order.aim120.filter(|_| !order.unpowered && !order.unready),
+                ..order
+            };
             let (aim9, aim120) = ac.waiting.pass(
                 ac.airframe.bays.as_ref(),
                 &mut ac.state.bays,
@@ -1676,13 +1778,12 @@ impl CombatWorld {
                     .aim120
                     .filter(|_| ac.aim120_count > 0 && order.aim120_target.is_some()),
             );
+            let may_drop = !ac.hangs_stores()
+                || (!ac.state.gear.weight_on_wheels && ac.stores.count(StoreKind::Mk82) > 0);
             let bomb = ac.waiting.pass_bomb(
                 ac.airframe.bays.as_ref(),
                 &mut ac.state.bays,
-                order.bomb.filter(|_| {
-                    !matches!(ac.remote, Remote::Pilot(_))
-                        || (!ac.state.gear.weight_on_wheels && ac.stores.count(StoreKind::Mk82) > 0)
-                }),
+                order.bomb.filter(|_| may_drop),
             );
             let order = FireOrder {
                 aim9,
@@ -1694,6 +1795,9 @@ impl CombatWorld {
             if ac.state.systems.moves(systems, Consumer::WeaponBays) {
                 ac.state.bays.step(dt_s);
             }
+            if !self.follower {
+                self.throw_off(idx, &mut events, dt_s);
+            }
             if !self.follower
                 && let Some(from) = order.aim120
             {
@@ -1703,6 +1807,8 @@ impl CombatWorld {
             let ac = &mut self.aircraft[idx];
             let pose_start = ac.prev_pose;
             let pose_end = ac.pose();
+            let systems = &ac.state.systems.hydraulics;
+            ac.gun.drive = systems.power(&ac.airframe.spec.systems.hydraulics, Consumer::Gun);
             let (emitted, recoil_n) = step_gun_fire(
                 &self.gun_spec,
                 &mut ac.gun,
@@ -1726,9 +1832,10 @@ impl CombatWorld {
             }
             if order.aim9 && !self.follower && ac.aim9_count > 0 {
                 ac.aim9_count -= 1;
-                if matches!(ac.remote, Remote::Pilot(_)) {
-                    ac.stores.release(StoreKind::Aim9m);
-                    ac.stores.apply(&ac.airframe.spec, &mut ac.state);
+                if ac.hangs_stores()
+                    && let Some(i) = ac.stores.next(StoreKind::Aim9m, false)
+                {
+                    ac.drop_slot(i);
                 }
                 let rail_side = ac.next_rail_side;
                 ac.next_rail_side = -ac.next_rail_side;
@@ -1751,18 +1858,25 @@ impl CombatWorld {
             if let Some(at) = order.bomb
                 && !self.follower
             {
-                let allowed = if matches!(ac.remote, Remote::Pilot(_)) {
-                    !ac.state.gear.weight_on_wheels && ac.stores.release(StoreKind::Mk82).is_some()
-                } else {
-                    true
-                };
-                if allowed {
-                    if matches!(ac.remote, Remote::Pilot(_)) {
-                        ac.stores.apply(&ac.airframe.spec, &mut ac.state);
-                    }
+                let second = ac.armament.second_way();
+                let hangs = ac.hangs_stores();
+                let slot = (ac.stores.next(StoreKind::Mk82, second))
+                    .filter(|_| hangs && !ac.state.gear.weight_on_wheels)
+                    .and_then(|i| ac.drop_slot(i));
+                let at = slot.map_or(at, |s| s.pos_body_m);
+                if hangs && slot.is_none() && ac.is_player && ac.stores.count(StoreKind::Mk82) > 0 {
+                    events.player_refused = Some(Refusal::Hung);
+                }
+                if !hangs || slot.is_some() {
                     let (pos, vel, att) = (ac.state.pos_ned_m, ac.state.vel_ned_mps, ac.state.att);
-                    let bomb = Bomb::release(&self.bomb_spec, ac.id, at, pos, vel, att)
+                    let mut bomb = Bomb::release(&self.bomb_spec, ac.id, at, pos, vel, att)
                         .with_id(self.next_bomb_id);
+                    if let Some(s) = order.fuse_s {
+                        bomb = bomb.fused(s);
+                    }
+                    if ac.last_inputs.panel.on(Switch::AuxiliaryRelease) {
+                        bomb = bomb.unpushed(&self.bomb_spec);
+                    }
                     self.next_bomb_id += 1;
                     self.bombs.push(bomb);
                     if ac.is_player {
@@ -2042,6 +2156,7 @@ impl CombatWorld {
         let target = target_id.and_then(|id| self.aircraft_by_id(id));
         let Some(target) = target.filter(|t| {
             own.aim120_count > 0
+                && (!own.hangs_stores() || own.stores.next(StoreKind::Aim120c, false).is_some())
                 && !own.state.gear.weight_on_wheels
                 && t.id != own.id
                 && Self::radar_sees(own, t, ground_height_m)
@@ -2059,9 +2174,10 @@ impl CombatWorld {
         self.next_missile_id += 1;
         let ac = &mut self.aircraft[idx];
         ac.aim120_count -= 1;
-        if matches!(ac.remote, Remote::Pilot(_)) {
-            ac.stores.release(StoreKind::Aim120c);
-            ac.stores.apply(&ac.airframe.spec, &mut ac.state);
+        if ac.hangs_stores()
+            && let Some(i) = ac.stores.next(StoreKind::Aim120c, false)
+        {
+            ac.drop_slot(i);
         }
         true
     }
@@ -2279,6 +2395,9 @@ impl CombatWorld {
                         self.record_explosion(exp, events);
                     }
                 }
+            }
+            if !impact.aimed {
+                continue;
             }
             events.bomb_results.push(BombResult {
                 impact,
@@ -2611,7 +2730,7 @@ mod tests {
         let start = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.6);
         let mut world = CombatWorld::new(spec, start, 4);
         let gun = world.gun_spec.clone();
-        assert!(!world.player().wants_service(&gun, 0.6));
+        assert!(!world.player().wants_service(0.6));
         let ac = world.player_mut();
         ac.state.fuel_kg *= 0.2;
         ac.state.health.wing_l = 0.5;
@@ -2623,9 +2742,9 @@ mod tests {
         ac.flares_left = 0;
         ac.stores.release(StoreKind::Aim9m);
         ac.aim9_count = 1;
-        assert!(ac.wants_service(&gun, 0.6));
-        ac.refit(&gun, 0, 0.6);
-        assert!(!ac.wants_service(&gun, 0.6));
+        assert!(ac.wants_service(0.6));
+        ac.refit(0, 0.6);
+        assert!(!ac.wants_service(0.6));
         assert_eq!(ac.aim9_count, START_AIM9);
         assert_eq!(ac.gun.rounds_left, gun.capacity_rounds);
         assert!(ac.state.engine.running && ac.state.engine.health == 1.0);
@@ -2633,7 +2752,7 @@ mod tests {
         // Nobody puts a wing back on.
         ac.flares_left = 0;
         ac.state.torn.add(sortie_core::breakup::Section::WingL);
-        assert!(!ac.wants_service(&gun, 0.6));
+        assert!(!ac.wants_service(0.6));
     }
 
     #[test]
@@ -2645,15 +2764,14 @@ mod tests {
         let spec = AircraftSpec::load(std::path::Path::new(dir)).expect("F-15C");
         let start = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.6);
         let mut world = CombatWorld::new(spec, start, 4);
-        let gun = world.gun_spec.clone();
         let ac = world.player_mut();
-        assert!(!ac.wants_service(&gun, 0.6));
+        assert!(!ac.wants_service(0.6));
         ac.state.hurt_engine(Some(twin::LEFT), 1.0);
         ac.state.twin.as_mut().expect("a twin")[twin::LEFT].running = false;
-        assert!(ac.wants_service(&gun, 0.6));
-        ac.refit(&gun, 0, 0.6);
+        assert!(ac.wants_service(0.6));
+        ac.refit(0, 0.6);
         assert!(ac.state.all_engines_run() && ac.state.worst_engine_health() == 1.0);
-        assert!(!ac.wants_service(&gun, 0.6));
+        assert!(!ac.wants_service(0.6));
     }
 
     #[test]

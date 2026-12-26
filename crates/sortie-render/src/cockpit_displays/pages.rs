@@ -5,7 +5,11 @@ use std::f32::consts::PI;
 
 use super::canvas::Canvas;
 use super::{AMBER, CYAN, DIM, GREEN, KT_PER_MPS, M_PER_NM, RED, Rgb, SCREEN, THIN_CABIN_M, WHITE};
-use crate::avionics::{AvionicsState, OxygenReadout, SelectedWeapon, TestReadout, ThreatLevel};
+use sortie_core::stores::StoreKind;
+
+use crate::avionics::{
+    AvionicsState, OxygenReadout, SelectedWeapon, StoresReadout, TestReadout, ThreatLevel,
+};
 use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
 
@@ -266,7 +270,7 @@ pub(super) fn radar_page(c: &mut Canvas, h: &HudState, a: &AvionicsState, range_
 pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
     let s = &a.stores;
     let bomb = s.selected == SelectedWeapon::Bomb;
-    c.text_mid(128.0, 18.0, 9.0, GREEN, if bomb { "A-G" } else { "A-A" });
+    c.text(30.0, 45.0, 9.0, GREEN, if bomb { "A-G" } else { "A-A" });
     // Planform with the nine stations.
     let wing = [
         (128.0, 44.0),
@@ -283,34 +287,9 @@ pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
             c.line(p.0, p.1, q.0, q.1, 1.4, DIM);
         }
     }
-    // In the order they are fired: wingtips first, right before left. An
-    // AIM-120 hangs where the third and fourth AIM-9 would.
-    let xs = [204.0, 52.0, 184.0, 72.0, 164.0, 92.0];
     let aim9 = s.selected == SelectedWeapon::Aim9;
     let aim120 = s.selected == SelectedWeapon::Aim120;
-    let missiles = |c: &mut Canvas, xs: &[f32], carried: u8, count: u8, selected: bool| {
-        let carried = carried.max(count);
-        let on = usize::from(carried - count)..usize::from(carried);
-        for (i, x) in xs.iter().enumerate() {
-            let loaded = on.contains(&i);
-            let col = match (loaded, selected) {
-                (true, true) => WHITE,
-                (true, false) => GREEN,
-                _ => DIM,
-            };
-            c.line(*x, 104.0, *x, 134.0, if loaded { 3.0 } else { 1.2 }, col);
-            if loaded {
-                c.line(x - 4.0, 134.0, x + 4.0, 134.0, 2.0, col);
-                c.line(x - 3.0, 110.0, x + 3.0, 110.0, 2.0, col);
-            }
-        }
-    };
-    if s.aim120_carried > 0 {
-        missiles(c, &xs[..2], s.aim9_carried, s.aim9_count, aim9);
-        missiles(c, &xs[2..4], s.aim120_carried, s.aim120_count, aim120);
-    } else {
-        missiles(c, &xs, s.aim9_carried, s.aim9_count, aim9);
-    }
+    stations(c, s, (aim9, aim120, bomb));
     let row = |c: &mut Canvas, y: f32, on: bool, text: &str| {
         c.text(24.0, y, 12.0, if on { WHITE } else { GREEN }, text);
         if on {
@@ -326,10 +305,6 @@ pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
     );
     if bomb || s.bombs > 0 {
         row(c, 228.0, bomb, &format!("{} MK82", s.bombs));
-        for i in 0..s.bombs.min(2) {
-            let x = 124.0 + 8.0 * f32::from(i);
-            c.line(x, 132.0, x, 146.0, 3.0, if bomb { WHITE } else { GREEN });
-        }
     }
     if s.aim120_carried > 0 {
         let text = format!("{} AIM-120", s.aim120_count);
@@ -346,12 +321,84 @@ pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
     }
     c.text(148.0, 176.0, 11.0, GREEN, &format!("FLR {:3}", s.flares));
     c.text(148.0, 202.0, 11.0, GREEN, &format!("CHF {:3}", s.chaff));
+    if bomb {
+        for (i, line) in s.bomb_lines.iter().enumerate() {
+            c.text(30.0, 58.0 + 13.0 * i as f32, 9.0, GREEN, line.as_str());
+        }
+    }
+    let mut y = 58.0;
+    let mut say = |c: &mut Canvas, text: &str| {
+        c.text(158.0, y, 9.0, AMBER, text);
+        y += 13.0;
+    };
+    let percent = |share: f32| format!("{:.0}", (100.0 * share).floor());
+    if s.cooled < 1.0 && s.aim9_count > 0 {
+        say(c, &format!("COOL {}", percent(s.cooled)));
+    }
+    if s.warmed < 1.0 && s.aim120_count > 0 {
+        say(c, &format!("WARM {}", percent(s.warmed)));
+    }
+    if s.doors_shut {
+        say(c, "DOORS");
+    }
+    if s.stations.iter().flatten().any(|m| m.loaded && m.hung) {
+        say(c, "HUNG");
+    }
+    if !s.jettison.as_str().is_empty() {
+        say(c, &format!("J {}", s.jettison.as_str().to_uppercase()));
+    }
+    let ready = s.powered;
     let (text, col) = match (s.master_arm, (aim9 || aim120) && s.seeker_lock) {
+        _ if !ready => ("NO POWER", AMBER),
         (true, true) => ("LOCK", RED),
         (true, false) => ("ARM", AMBER),
         (false, _) => ("SAFE", GREEN),
     };
     c.text_mid(128.0, 34.0, 13.0, col, text);
+}
+
+/// Marks every store under its place on the wing: thick while it is there, a
+/// thin line once it has left, white if it is selected, amber if its hook hangs
+/// and in a box if a jettison takes it.
+fn stations(c: &mut Canvas, s: &StoresReadout, (aim9, aim120, bomb): (bool, bool, bool)) {
+    let marks = || s.stations.iter().flatten();
+    let wide = marks().fold(1.0f32, |w, m| w.max(m.lateral_m.abs()));
+    let mut taken: Vec<f32> = Vec::new();
+    for m in marks() {
+        let mut x = 128.0 + 76.0 * m.lateral_m / wide;
+        // Two on one pylon stand side by side.
+        while taken.iter().any(|t| (t - x).abs() < 7.0) {
+            x += if x < 128.0 { -8.0 } else { 8.0 };
+        }
+        taken.push(x);
+        let selected = match m.kind {
+            StoreKind::Aim9m => aim9,
+            StoreKind::Aim120c => aim120,
+            StoreKind::Mk82 => bomb,
+            _ => false,
+        };
+        let col = match (m.loaded, m.hung, selected) {
+            (false, ..) => DIM,
+            (_, true, _) => AMBER,
+            (_, _, true) => WHITE,
+            _ => GREEN,
+        };
+        let (top, end) = (106.0, 132.0);
+        if !m.loaded {
+            c.line(x, top, x, end, 1.2, col);
+        } else if m.kind.is_tank() {
+            c.line(x, top, x, end, 7.0, col);
+        } else if m.kind == StoreKind::Mk82 {
+            c.line(x, top + 6.0, x, end, 5.0, col);
+        } else {
+            c.line(x, top, x, end, 2.6, col);
+            c.line(x - 3.0, end, x + 3.0, end, 2.0, col);
+            c.line(x - 2.5, top + 6.0, x + 2.5, top + 6.0, 2.0, col);
+        }
+        if m.loaded && m.chosen {
+            c.rect(x - 5.0, top - 4.0, 10.0, end - top + 8.0, AMBER);
+        }
+    }
 }
 
 /// Engine and aircraft state, shown while no weapon is selected.

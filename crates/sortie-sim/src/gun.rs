@@ -29,6 +29,7 @@ use sortie_core::rng::SplitMix64;
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
 use crate::bombs::ground_crossing;
+use crate::stores::GunFit;
 use crate::table::Table1D;
 
 /// Aircraft subsystem / structural region struck by a projectile or blast.
@@ -225,6 +226,14 @@ impl GunSpec {
 pub struct GunState {
     /// Rounds remaining in the drum.
     pub rounds_left: u16,
+    /// Rounds in a full drum.
+    pub capacity_rounds: u16,
+    /// Rate beside that of the [`GunSpec`].
+    rate: f64,
+    /// Energy of a hit beside that of the [`GunSpec`].
+    punch: f64,
+    /// How well its drive turns the barrels, `0.0..=1.0`.
+    pub drive: f64,
     /// Total rounds fired so far (drives belt tracer pattern).
     pub rounds_fired: u32,
     /// Rotary barrel spin fraction `0.0..=1.0`.
@@ -242,12 +251,25 @@ impl GunState {
     pub fn new(spec: &GunSpec, seed: u64) -> Self {
         Self {
             rounds_left: spec.capacity_rounds,
+            capacity_rounds: spec.capacity_rounds,
+            rate: 1.0,
+            punch: 1.0,
+            drive: 1.0,
             rounds_fired: 0,
             spin_frac: 0.0,
             phase: 0.0,
             rng: SplitMix64::new(seed),
             firing_now: false,
         }
+    }
+
+    /// Makes it the cannon of this jet, with a full drum.
+    pub fn fitted(mut self, fit: Option<&GunFit>) -> Self {
+        if let Some(fit) = fit {
+            (self.capacity_rounds, self.rounds_left) = (fit.rounds, fit.rounds);
+            (self.rate, self.punch) = (fit.rate, fit.punch);
+        }
+        self
     }
 
     /// Approximate normal deviate using Box-Muller from 2 uniform draws.
@@ -380,7 +402,7 @@ pub fn step_gun_fire(
     if gun.spin_frac < 0.4 {
         return (0, 0.0);
     }
-    let eff_rate = spec.cyclic_rate_rps * gun.spin_frac;
+    let eff_rate = spec.cyclic_rate_rps * gun.rate * gun.drive * gun.spin_frac;
     let prev_phase = gun.phase;
     gun.phase += eff_rate * dt_s;
     let to_fire = gun.phase.floor() as u32;
@@ -431,8 +453,9 @@ pub fn step_gun_fire(
             vel_ned_mps: v0,
             age_s: 0.0,
             tracer_remaining_s: if is_tracer { spec.tracer_burn_s } else { 0.0 },
-            mass_kg: spec.projectile_mass_kg,
-            area_m2: area,
+            // Heavier and wider alike, so it flies the same way.
+            mass_kg: spec.projectile_mass_kg * gun.punch,
+            area_m2: area * gun.punch,
             freshly_emitted: true,
         };
         *next_proj_id += 1;
@@ -452,6 +475,7 @@ pub fn step_gun_fire(
     gun.firing_now = emitted > 0;
     let recoil_n = -spec.recoil_factor
         * spec.projectile_mass_kg
+        * gun.punch
         * spec.muzzle_velocity_mps
         * f64::from(emitted)
         / dt_s.max(1e-5);

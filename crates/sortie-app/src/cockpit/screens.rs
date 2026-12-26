@@ -100,6 +100,12 @@ fn switch_of(key: DisplayKey) -> Option<Switch> {
         DisplayKey::AntennaUp | DisplayKey::AntennaDown => Switch::RadarElevation,
         DisplayKey::DispenserMode => Switch::DispenserMode,
         DisplayKey::DispenserProgram => Switch::DispenserProgram,
+        DisplayKey::BombCount => Switch::BombCount,
+        DisplayKey::BombSpacing => Switch::BombSpacing,
+        DisplayKey::BombFuse => Switch::BombFuse,
+        DisplayKey::BombRelease => Switch::BombRelease,
+        DisplayKey::JettisonLoad => Switch::JettisonLoad,
+        DisplayKey::Jettison => Switch::JettisonSelect,
         _ => return None,
     })
 }
@@ -278,7 +284,13 @@ impl Screens {
             DisplayKey::RadarMode
             | DisplayKey::RadarWidth
             | DisplayKey::DispenserMode
-            | DisplayKey::DispenserProgram => return switch_of(key).map(Ask::Next),
+            | DisplayKey::DispenserProgram
+            | DisplayKey::BombCount
+            | DisplayKey::BombSpacing
+            | DisplayKey::BombFuse
+            | DisplayKey::BombRelease
+            | DisplayKey::JettisonLoad
+            | DisplayKey::Jettison => return switch_of(key).map(Ask::Next),
             DisplayKey::SensorTarget => {
                 self.camera.target = (self.camera.target + 1) % (self.camera.count + 1);
             }
@@ -376,6 +388,12 @@ impl Screens {
                 DisplayKey::AntennaUp => ("ANT+", false),
                 DisplayKey::AntennaDown => ("ANT-", false),
                 DisplayKey::DispenserProgram => ("PROG", false),
+                DisplayKey::BombCount => ("QTY", false),
+                DisplayKey::BombSpacing => ("SPC", false),
+                DisplayKey::BombFuse => ("FUSE", false),
+                DisplayKey::BombRelease => ("REL", false),
+                DisplayKey::JettisonLoad => ("JLD", false),
+                DisplayKey::Jettison => ("JETT", false),
                 DisplayKey::SensorTarget => ("TGT", self.camera.target > 0),
                 DisplayKey::SensorInvert => ("POL", self.camera.inverted),
             };
@@ -409,6 +427,12 @@ pub fn in_words(key: DisplayKey, screens: &Screens, side: usize) -> String {
         DisplayKey::AntennaDown => "The radar looks lower".to_owned(),
         DisplayKey::DispenserMode => "Next mode of the dispenser".to_owned(),
         DisplayKey::DispenserProgram => "Bundles for one press: 1, 2 or 4".to_owned(),
+        DisplayKey::BombCount => "Bombs for one press: 1 or 2".to_owned(),
+        DisplayKey::BombSpacing => "Bombs fall 10, 25 or 50 m apart".to_owned(),
+        DisplayKey::BombFuse => "Fuse is live after 2 s, 5 s or never".to_owned(),
+        DisplayKey::BombRelease => "Drops by hand, or by computer at the target".to_owned(),
+        DisplayKey::JettisonLoad => "Next kind of store to jettison".to_owned(),
+        DisplayKey::Jettison => "Jettisons what is selected".to_owned(),
         DisplayKey::SensorTarget => "Next target on the ground".to_owned(),
         DisplayKey::SensorInvert => "Shows bright things dark".to_owned(),
     }

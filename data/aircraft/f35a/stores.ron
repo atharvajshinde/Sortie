@@ -18,6 +18,14 @@ StoresSpec(
         source: "Nose: \"a metal golf ball\", US Air Force as reported by StrategyPage, 25 November 2005; 0.001 m^2 is the usual, unofficial figure for it. The rest: guesses",
         estimated: true,
     )),
+    gun: Some((
+        name: "GAU-22/A",
+        rounds: 180,
+        rate: 0.55,
+        punch: 2.0,
+        source: "180 rounds, 3,300 a minute: The War Zone. Energy of a 25 mm hit beside 20 mm: estimate",
+        estimated: true,
+    )),
     hardpoints: [
         (id: 1, pos_m: (0.27, -0.75, 0.15)),
         (id: 2, pos_m: (0.5, -0.63, 0.25)),

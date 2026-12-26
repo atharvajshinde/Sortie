@@ -293,6 +293,7 @@ fn show_page(
         DisplayPage::Map => more_pages::map_page(c, h, a, v),
         DisplayPage::Faults => more_pages::list_page(c, "FAULTS", &a.faults, v),
         DisplayPage::Checklist => more_pages::list_page(c, "CHECKLIST", &a.checklist, v),
+        DisplayPage::Recorder => sensor_pages::recorder_page(c, a),
         DisplayPage::SelfTest => more_pages::list_page(c, "SELF TEST", &a.self_test, v),
         DisplayPage::Threats => {
             // It is drawn for a screen half as wide.
@@ -329,12 +330,14 @@ fn boot_page(c: &mut Canvas, surface: usize, done: f32) {
 pub(crate) mod tests {
     use std::f32::consts::FRAC_PI_2;
 
+    use sortie_core::stores::StoreKind;
+
     use super::lamps::{cell_origin, derive};
     use super::pages::radar_scale_nm;
     use super::*;
     use crate::avionics::{
-        PanelPower, RadarContact, RwrThreat, SelectedWeapon, StoresReadout, TestReadout, TextLine,
-        ThreatLevel,
+        PanelPower, RadarContact, RwrThreat, SelectedWeapon, StationMark, StoresReadout,
+        TestReadout, TextLine, ThreatLevel,
     };
 
     /// Level, clean and cold: a base for tests to change.
@@ -446,12 +449,22 @@ pub(crate) mod tests {
             selected: SelectedWeapon::Aim9,
             aim9_count: 2,
             aim9_carried: 2,
+            powered: true,
             ..StoresReadout::default()
         };
+        let mark = |lateral_m: f32, kind, loaded| StationMark {
+            lateral_m,
+            kind,
+            loaded,
+            hung: false,
+            chosen: false,
+        };
+        a.stores.stations[0] = Some(mark(-4.0, StoreKind::Aim9m, true));
+        a.stores.stations[1] = Some(mark(-3.0, StoreKind::Aim9m, false));
         let stores = painted(1, &h, &a);
         assert_ne!(empty.buf, stores.buf);
         assert_eq!(px(&stores, 52, 120), WHITE, "left wingtip missile");
-        assert_ne!(px(&stores, 72, 120), WHITE, "empty station");
+        assert_ne!(px(&stores, 71, 120), WHITE, "empty station");
     }
 
     #[test]

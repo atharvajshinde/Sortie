@@ -193,13 +193,8 @@ impl Recorder {
         e.kills = world.player_kills;
         e.hits = world.player_hits;
         let (rounds, missiles) = self.fired_before;
-        e.rounds_fired = rounds
-            + u32::from(
-                world
-                    .gun_spec
-                    .capacity_rounds
-                    .saturating_sub(p.gun.rounds_left),
-            );
+        e.rounds_fired =
+            rounds + u32::from(p.gun.capacity_rounds.saturating_sub(p.gun.rounds_left));
         e.missiles_fired = missiles
             + u32::from(p.aim9_carried.saturating_sub(p.aim9_count))
             + u32::from(p.aim120_carried.saturating_sub(p.aim120_count));

@@ -10,7 +10,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use glam::{Mat4, Quat, Vec3, Vec4};
-use sortie_assets::{AlphaMode, MeshVertex, ModelAsset};
+use sortie_assets::{AlphaMode, MeshVertex, ModelAsset, PrimitiveData};
 
 use crate::aircraft::AircraftAnim;
 
@@ -27,6 +27,11 @@ const HELMET_FROM_EYE_M: Vec3 = Vec3::new(0.0, 0.005, -0.045);
 const HELMET_RADIUS_M: f32 = 0.19;
 /// The neck the head turns on.
 const NECK_FROM_EYE_M: Vec3 = Vec3::new(0.0, -0.085, -0.095);
+/// The F-16C's wing tanks are part of its fuselage mesh too: closed bodies of
+/// their own round these axes, port and starboard.
+const TANK_AXES_M: [[f32; 2]; 2] = [[1.88, -0.82], [-1.88, -0.82]];
+const TANK_RADIUS_M: f32 = 0.45;
+const TANK_TOP_M: f32 = -0.40;
 /// Farthest the drawn head turns: past this the hose would cut the shoulder.
 const HEAD_YAW_RAD: f32 = 1.4;
 const HEAD_PITCH_RAD: (f32, f32) = (-0.5, 0.8);
@@ -168,6 +173,45 @@ struct PilotHead {
     neck: Vec3,
 }
 
+/// Which tank a point of the fuselage belongs to, if any.
+fn tank_at(p: Vec3) -> Option<usize> {
+    let near = |[x, y]: [f32; 2]| (p.x - x).hypot(p.y - y) < TANK_RADIUS_M;
+    (TANK_AXES_M.into_iter().position(near)).filter(|_| p.y < TANK_TOP_M)
+}
+
+/// The tank of each point of a mesh. A triangle belongs to a tank as a whole or
+/// not at all: the feet of the pylons, which reach into them, stay on the jet.
+fn tanks_of(prim: &PrimitiveData) -> Vec<Option<usize>> {
+    let points = prim.vertices.iter();
+    let mut of: Vec<_> = points.map(|v| tank_at(Vec3::from(v.position))).collect();
+    if of.iter().all(Option::is_none) {
+        return of;
+    }
+    loop {
+        let mut torn = false;
+        for t in prim.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i as usize);
+            if of[a] != of[b] || of[a] != of[c] {
+                (of[a], of[b], of[c]) = (None, None, None);
+                torn = true;
+            }
+        }
+        if !torn {
+            return of;
+        }
+    }
+}
+
+/// Whether the fuselage at `node` has both tanks in it.
+fn has_tanks(model: &ModelAsset, node: usize) -> bool {
+    let all = model.nodes[node].primitives.iter().flat_map(tanks_of);
+    let mut there = [false; 2];
+    for side in all.flatten() {
+        there[side] = true;
+    }
+    there == [true; 2]
+}
+
 /// Animation skeleton shared by every LOD of one aircraft type.
 #[derive(Debug, Clone)]
 pub struct Rig {
@@ -176,6 +220,8 @@ pub struct Rig {
     order: Vec<usize>,
     links: Vec<Links>,
     head: Option<PilotHead>,
+    /// Fuselage node and the first of two bones of the tanks in it.
+    tanks: Option<(usize, u8)>,
     bones: usize,
 }
 
@@ -382,6 +428,11 @@ impl Rig {
                 }
             });
         bones += usize::from(head.is_some());
+        let tanks = model
+            .find_node("fuselage")
+            .filter(|&n| nodes[n].bone.is_some() && bones + 2 <= MAX_BONES && has_tanks(model, n))
+            .zip(u8::try_from(bones).ok());
+        bones += if tanks.is_some() { 2 } else { 0 };
         let mut order = Vec::with_capacity(nodes.len());
         let mut stack: Vec<usize> = (0..nodes.len())
             .filter(|&i| nodes[i].parent.is_none())
@@ -417,6 +468,7 @@ impl Rig {
             order,
             links,
             head,
+            tanks,
             bones,
         })
     }
@@ -440,8 +492,14 @@ impl Rig {
                 let dst = &mut out[usize::from(blend)];
                 let base = dst.vertices.len() as u32;
                 dst.material = prim.material;
+                let first = dst.vertices.len();
                 dst.vertices
                     .extend(prim.vertices.iter().map(|v| (*v, bone_of(v))));
+                if let Some((_, tank)) = self.tanks.filter(|t| t.0 == i) {
+                    for (v, side) in dst.vertices[first..].iter_mut().zip(tanks_of(prim)) {
+                        v.1 = side.map_or(v.1, |side| tank + side as u8);
+                    }
+                }
                 dst.indices.extend(prim.indices.iter().map(|i| base + i));
             }
         }
@@ -469,6 +527,13 @@ impl Rig {
             bones[usize::from(h.bone)] = world[h.node]
                 * Mat4::from_rotation_translation(turn, h.neck)
                 * Mat4::from_translation(-h.neck);
+        }
+        if let Some((node, first)) = self.tanks {
+            for (side, gone) in anim.tanks_gone.into_iter().enumerate() {
+                if !gone {
+                    bones[usize::from(first) + side] = world[node];
+                }
+            }
         }
         Pose { bones }
     }

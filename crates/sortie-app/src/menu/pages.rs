@@ -1218,7 +1218,9 @@ fn sentence_case(s: &str) -> String {
 /// Weapons and fuel every flight starts with.
 fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
     let u = d.settings.units;
-    let gun = sortie_sim::gun::GunSpec::m61a1_f16c();
+    let usual = sortie_sim::gun::GunSpec::m61a1_f16c().capacity_rounds;
+    let gun = d.stores.gun.as_ref();
+    let (name, rounds) = gun.map_or(("M61A1", usual), |g| (g.name.as_str(), g.rounds));
     let inside = d.spec.mass.max_internal_fuel_kg;
     let hung = StoresState::new(d.stores, d.stores.find(loadout).unwrap_or(0));
     let outside = hung.tank_fuel_kg(&d.spec.systems.fuel);
@@ -1238,7 +1240,7 @@ fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
         ];
     }
     let mut rows = vec![
-        fact("Gun", format!("20 mm, {} rounds", gun.capacity_rounds)),
+        fact("Gun", format!("{name}, {rounds} rounds")),
         fact(
             "Heat-seeking",
             format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),

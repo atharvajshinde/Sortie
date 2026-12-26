@@ -11,8 +11,7 @@ use crate::avionics::CameraLook;
 
 /// Width and height of the picture.
 pub const PICTURE: usize = 128;
-/// Frames from one picture to the next, and until one is read.
-const EVERY: u8 = 6;
+/// Frames until a picture is read.
 const READ_AFTER: u8 = 3;
 
 /// Brightness of every point of a picture, top row first, as wide as the
@@ -90,7 +89,7 @@ impl SensorCamera {
         let drawn = draw(look);
         gl.restore_target(before);
         drawn?;
-        (self.age, self.wait) = (Some(0), EVERY);
+        (self.age, self.wait) = (Some(0), look.every);
         if now {
             self.read(gl)?;
         }

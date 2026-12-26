@@ -83,6 +83,8 @@ pub struct AirState {
     pub hypoxia: f64,
     /// The suit has air against G.
     pub suit: bool,
+    /// How much too warm or too cold it is, `0.0..=1.0`.
+    pub suit_uneasy: f64,
     /// The jet is in a cloud; set by the world before each step.
     pub in_cloud: bool,
     /// Ice at the inlets of the engines, `0.0..=1.0`.
@@ -106,6 +108,7 @@ impl Default for AirState {
             breathes: true,
             hypoxia: 0.0,
             suit: true,
+            suit_uneasy: 0.0,
             in_cloud: false,
             engine_ice: [0.0; 2],
             probe_ice: 0.0,
@@ -164,6 +167,8 @@ impl AirState {
         self.hot = self.heat >= 1.0 || (self.hot && self.heat > 0.5);
 
         self.suit = bleed && !panel.on(Switch::SuitSupply);
+        let off = (f64::from(panel.knob(Switch::SuitTemperature)) - 0.5).abs();
+        self.suit_uneasy = if off < 0.2 { 0.0 } else { (off - 0.2) / 0.3 };
         let generates = bleed && electrics.powers(Device::CabinAir);
         self.step_oxygen(spec, panel, generates, dt_s);
         self.step_ice((panel, electrics), engines, outside_c, dt_s);

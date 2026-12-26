@@ -5,6 +5,7 @@
 //! here changes how the jet flies.
 
 mod air;
+mod armament;
 mod defence;
 mod electrics;
 mod engine_care;
@@ -21,6 +22,8 @@ mod start;
 mod up_front;
 
 pub use air::AirState;
+pub use armament::{Armament, BOMB_COUNT, BOMB_FUSE_S, BOMB_SPACING_M, Refusal, fuse_s, station};
+pub(crate) use armament::{Moment, bay_of, kept_shut};
 pub(crate) use defence::FLAME_SEEN_M;
 pub use defence::{Danger, Defence, DispenserMode, JammerState, Release};
 pub use electrics::{Electrics, Place, Power};

@@ -208,6 +208,8 @@ pub struct AircraftAnim {
     pub loadout: u8,
     /// Bit per store slot, set once that store has left.
     pub stores_gone: u32,
+    /// The wing tanks that are part of the model have left, port and starboard.
+    pub tanks_gone: [bool; 2],
     /// How far the refuelling probe is out, 0 to 1; most jets have none.
     pub probe: f32,
     /// No power for any lamp outside, or nobody aboard.
@@ -383,6 +385,9 @@ pub struct CockpitInstance {
     pub avionics: AvionicsState,
     /// The player's own body, or `None` to leave the seat empty.
     pub pilot: Option<PilotPose>,
+    /// The jet itself from the place of a camera on it that films a part of
+    /// it; the first of [`AvionicsState::cameras`] then shows only that.
+    pub filmed: Option<AircraftInstance>,
     /// What the load does to screws and canopy frame.
     pub working: CockpitWorking,
 }
@@ -1657,7 +1662,7 @@ impl AircraftPass {
                 pbr.program.set_f32(&pbr.u_shadow_on, 0.0);
             }
             for b in falling {
-                if let Some(visible) = stores.falling_bomb(b.position_rel_m.length()) {
+                if let Some(visible) = stores.falling(b.part, b.position_rel_m.length()) {
                     let at = Mat4::from_rotation_translation(b.rotation, b.position_rel_m);
                     let near = lamps.near(b.position_rel_m, &[]);
                     if use_potato {

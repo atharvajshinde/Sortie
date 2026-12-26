@@ -633,6 +633,7 @@ pub fn step_aircraft<F>(
             on_wheels: state.gear.weight_on_wheels,
             gear_down: state.gear.deploy > 0.5,
             mode: inputs.fbw_mode,
+            nz_g: state.nz_g,
         },
         dt_s,
     );
@@ -847,6 +848,8 @@ const REST_S: f64 = 25.0;
 
 /// Time to blackout without air in the suit, of that with it (estimated).
 const NO_SUIT: f64 = 0.5;
+/// Share of that time lost to a suit that is much too warm or cold (estimated).
+const UNEASY: f64 = 0.3;
 
 /// Tires the pilot under G. NASA TP-1538, appendix C: 300 s to blackout at 5 G
 /// and 10 s at 9 G, on a straight line between the logarithms.
@@ -855,6 +858,7 @@ pub(crate) fn step_pilot(state: &mut AircraftState, dt_s: f64) {
     if nz >= EASY_G {
         let exponent = (300.0f64 / 10.0).ln() / (9.0f64 / EASY_G).ln();
         let suit = if state.systems.air.suit { 1.0 } else { NO_SUIT };
+        let suit = suit * (1.0 - UNEASY * state.systems.air.suit_uneasy);
         let lasts_s = suit * 300.0 * (nz / EASY_G).powf(-exponent);
         state.pilot_tired = (state.pilot_tired + dt_s / lasts_s).min(1.0);
     } else {

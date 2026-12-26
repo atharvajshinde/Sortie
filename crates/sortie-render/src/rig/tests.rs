@@ -670,3 +670,31 @@ fn the_altairs_canards_and_nozzles_move_the_way_the_simulation_means() {
     assert!(moved(&apart, "nozzle_R").y > 0.15);
     assert!(moved(&apart, "nozzle_L").y < -0.15);
 }
+
+#[test]
+fn the_tanks_in_the_f16s_model_leave_one_by_one() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft/f16c");
+    for tier in ["high", "potato"] {
+        let load = |lod| load_glb_without_images(&dir.join(format!("f16c_{tier}_lod{lod}.glb")));
+        let all: Vec<_> = (0..4).map(|lod| load(lod).expect("model")).collect();
+        let rig = Rig::from_model(&all[0]).expect("hinged");
+        let (_, first) = rig.tanks.expect("tanks");
+        assert!(rig.bones <= MAX_BONES);
+        for model in &all {
+            assert!(has_tanks(model, model.find_node("fuselage").expect("body")));
+            let skin = &rig.skin(model)[0];
+            for side in [0, 1] {
+                let part = skin.vertices.iter().filter(|v| v.1 == first + side);
+                let xs: Vec<f32> = part.map(|v| v.0.position[0]).collect();
+                assert!(!xs.is_empty() && xs.iter().all(|x| (*x > 0.0) == (side == 0)));
+            }
+        }
+        let gone = AircraftAnim {
+            tanks_gone: [false, true],
+            ..AircraftAnim::default()
+        };
+        let bones = rig.pose(&gone).bones;
+        let shown = [first, first + 1].map(|b| bones[usize::from(b)] != Mat4::ZERO);
+        assert_eq!(shown, [true, false]);
+    }
+}

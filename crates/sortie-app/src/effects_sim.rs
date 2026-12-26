@@ -829,6 +829,7 @@ mod tests {
             shooter_id: 1,
             pos_ned_m: DVec3::new(100.0, 50.0, -10.0),
             armed,
+            aimed: true,
         };
         CombatTickEvents {
             bomb_results: vec![BombResult {

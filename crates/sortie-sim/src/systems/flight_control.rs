@@ -49,6 +49,10 @@ const OVERRIDE_G: f64 = 1.2;
 const RATIO_EMERGENCY: f64 = 0.5;
 /// Stick lost to the hardest setting of its force (estimated).
 const HARD_STICK: f64 = 0.4;
+/// Load that a hand without its rest bears easily, and the share of the pull
+/// that it loses 5 g above that (estimated).
+const HAND_BEARS_G: f64 = 4.0;
+const HEAVY_HAND: f64 = 0.25;
 
 /// What the pilot asks of the controls.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,6 +80,7 @@ pub(crate) struct Attitude {
     pub on_wheels: bool,
     pub gear_down: bool,
     pub mode: FbwMode,
+    pub nz_g: f64,
 }
 
 /// What the switches change in the flight computer. The default changes
@@ -405,6 +410,12 @@ impl SystemsState {
                 || !at.gear_down && f.low_set_m.is_some_and(|m| at.agl_m < m));
         f.engage(panel, &stick, at, whole && joined, button);
 
+        // Without its rest the hand grows heavy in a turn.
+        let loose = 1.0 - f64::from(panel.knob(Switch::HandRest));
+        if loose > 0.0 {
+            let heavy = ((at.nz_g - HAND_BEARS_G) / 5.0).clamp(0.0, 1.0);
+            stick.pitch *= 1.0 - HEAVY_HAND * loose * heavy;
+        }
         let softer = 1.0 - HARD_STICK * f64::from(panel.knob(Switch::StickForce));
         if softer < 1.0 {
             stick.pitch *= softer;

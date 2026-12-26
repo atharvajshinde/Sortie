@@ -58,7 +58,7 @@ macro_rules! switches {
     ($($(#[$doc:meta])* $name:ident: $id:literal, $motion:expr, $flight:expr, $parked:expr, $care:expr;)+) => {
         /// A control of the cockpit that does something in the simulation.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Switch {
             $($(#[$doc])* $name,)+
         }
@@ -543,11 +543,76 @@ switches! {
     MasterVolume: "master_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
     /// Page with wind and clouds.
     PageWeather: "ufc_weather", Motion::Stops(&[&["middle"], &["up"], &["down"]]), 0, 0, PilotSpring;
+    /// Doors of the main bay: by themselves, or kept shut.
+    BayMain: "bay_main", DOORS, 0, 0, Helped;
+    /// Doors of the side bays.
+    BaySide: "bay_side", DOORS, 0, 0, Helped;
+    /// Throws everything off but the first pair of AIM-9s.
+    JettisonEmergency: "jettison_emergency", BUTTON, 0, 0, PilotSpring;
+    /// Lets a jettison work on the wheels too.
+    JettisonGround: "jettison_ground", Motion::Stops(&[&["up"], &["down"]]), 0, 0, Helped;
+    /// Throws off what is chosen. The F/A-18C has a knob for it.
+    JettisonSelect: "jettison_select", Motion::Stops(&[&["out", "min"], &["in", "max"]]), 0, 0, PilotSpring;
+    /// What that is, besides the stations. No control but a key of a page.
+    JettisonLoad: "jettison_load", Motion::Stops(&[&["off"], &["tanks"], &["bombs"], &["AIM-120"], &["AIM-9"]]), 0, 0, Pilot;
+    /// Station under the body, chosen or not.
+    StationCentre: "station_centre", BUTTON, 0, 0, PilotSpring;
+    /// Inner station of the left wing.
+    StationLeftInner: "station_left_inner", BUTTON, 0, 0, PilotSpring;
+    /// Outer station of the left wing.
+    StationLeftOuter: "station_left_outer", BUTTON, 0, 0, PilotSpring;
+    /// Inner station of the right wing.
+    StationRightInner: "station_right_inner", BUTTON, 0, 0, PilotSpring;
+    /// Outer station of the right wing.
+    StationRightOuter: "station_right_outer", BUTTON, 0, 0, PilotSpring;
+    /// Second release button, which also opens a hook that hangs.
+    AlternateRelease: "weapon_alt_release", BUTTON, 0, 0, PilotSpring;
+    /// Lets stores fall that hang, by their own weight.
+    AuxiliaryRelease: "weapon_aux_release", Motion::Stops(&[&["up"], &["down"]]), 0, 0, Helped;
+    /// Bombs for one press, as [`super::BOMB_COUNT`]. A key of a page.
+    BombCount: "bomb_count", Motion::Stops(&[&["1"], &["2"]]), 0, 0, Pilot;
+    /// How far apart they fall, as [`super::BOMB_SPACING_M`]. A key of a page.
+    BombSpacing: "bomb_spacing", Motion::Stops(&[&["10 m"], &["25 m"], &["50 m"]]), 0, 0, Pilot;
+    /// When the fuse is live, as [`super::BOMB_FUSE_S`]. A key of a page.
+    BombFuse: "bomb_fuse", Motion::Stops(&[&["2 s"], &["5 s"], &["safe"]]), 0, 0, Pilot;
+    /// By hand, or by the computer as the mark meets the target. A key.
+    BombRelease: "bomb_release", Motion::Stops(&[&["hand"], &["computer"]]), 0, 0, Pilot;
+    /// Motor of the seat.
+    SeatHeight: "seat_height", Motion::Stops(&[&["middle"], &["up"], &["dn"]]), 0, 0, Pilot;
+    /// Warmth of the pilot's suit.
+    SuitTemperature: "suit_temperature", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// How well the rest holds the hand on the stick.
+    HandRest: "hand_rest", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Camera that films the canards.
+    CameraCanard: "camera_canard", CUT, 0, 0, Pilot;
+    /// Camera that films the nozzles.
+    CameraNozzle: "camera_nozzle", CUT, 1, 1, Pilot;
+    /// Camera that films the tail.
+    CameraTail: "camera_tail", CUT, 1, 1, Pilot;
+    /// Pictures a second.
+    CameraRate: "camera_rate", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Recorder of the test flight.
+    RecorderRun: "recorder_run", STOPS_OFF_ON, 0, 0, Pilot;
+    /// Sets a mark in the recording.
+    RecorderEvent: "recorder_event", BUTTON, 0, 0, PilotSpring;
+    /// What the recorder shows.
+    RecorderChannel: "recorder_channel", Motion::Knob, 0, 0, Pilot;
+    /// How often it writes.
+    RecorderRate: "recorder_rate", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Sends the measurements to the ground.
+    TelemetryPower: "telemetry_power", CUT, 0, 0, Pilot;
+    /// How strongly.
+    TelemetryLevel: "telemetry_level", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// The ground listens on one channel.
+    TelemetryChannel: "telemetry_channel", Motion::Knob, 0, 0, Pilot;
+    /// Strain gauges in wings and canards.
+    TelemetryStrain: "telemetry_strain", CUT, 0, 0, Pilot;
 }
 
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
 /// First stop on, second off.
 const CUT: Motion = Motion::Stops(&[&["on"], &["off"]]);
+const DOORS: Motion = Motion::Stops(&[&["auto"], &["shut"]]);
 const TWO: Motion = Motion::Stops(&[&["min"], &["max"]]);
 const DATALINK: Motion = Motion::Stops(&[&["on", "up"], &["off", "down"]]);
 const TRIM: Motion = Motion::Stops(&[&["centre"], &["left"], &["right"]]);
@@ -678,6 +743,14 @@ impl Switch {
                     | Self::IdentAntenna
                     | Self::HotMic
                     | Self::PageWeather
+                    | Self::SeatHeight
+                    | Self::CameraCanard
+                    | Self::CameraNozzle
+                    | Self::CameraTail
+                    | Self::RecorderRun
+                    | Self::RecorderEvent
+                    | Self::TelemetryPower
+                    | Self::TelemetryStrain
             )
     }
 

@@ -6,6 +6,8 @@
 
 pub use sortie_assets::displays::{BUTTONS, DisplayPage, SCREENS};
 
+use sortie_core::stores::StoreKind;
+
 use crate::camera::CameraBasis;
 
 /// Most radar contacts shown at once.
@@ -128,6 +130,26 @@ pub struct CameraLook {
     pub basis: CameraBasis,
     /// Angle from the top to the bottom of its picture, radians.
     pub fov_rad: f32,
+    /// Frames from one picture to the next.
+    pub every: u8,
+}
+
+/// Samples of the recorder that its page shows.
+pub const RECORDED: usize = 80;
+
+/// The recorder of a test flight and its link to the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecorderReadout {
+    pub state: TextLine<10>,
+    /// What is measured, and the ends of its scale.
+    pub name: TextLine<10>,
+    pub scale: [f32; 2],
+    /// Oldest first; `None` where nothing was measured.
+    pub trace: [Option<f32>; RECORDED],
+    /// Marks that the pilot has set.
+    pub marks: [bool; RECORDED],
+    pub link: TextLine<16>,
+    pub link_channel: u8,
 }
 
 /// Most marks on the picture of the camera for targets.
@@ -155,6 +177,8 @@ pub struct SensorReadout {
     pub inverted: bool,
     /// Ships, vehicles and jets in the picture, `0.0..1.0` across and down.
     pub marks: [Option<[f32; 2]>; MOST_MARKS],
+    /// It looks at the jet itself, without a laser.
+    pub onboard: bool,
 }
 
 /// Weapon selected on the stick.
@@ -198,6 +222,36 @@ pub struct StoresReadout {
     pub flares: u16,
     /// Chaff bundles left.
     pub chaff: u16,
+    /// What hangs where, in the order of the slots.
+    pub stations: [Option<StationMark>; MOST_STATIONS],
+    /// Stores and gun have power.
+    pub powered: bool,
+    /// How cold the seekers of the AIM-9s are and how ready the AIM-120s,
+    /// `0.0..=1.0`.
+    pub cooled: f32,
+    pub warmed: f32,
+    /// Which stores a jettison takes, besides chosen stations.
+    pub jettison: TextLine<8>,
+    /// Number, spacing, fuse and release of the bombs.
+    pub bomb_lines: [TextLine<12>; 4],
+    /// Doors of the bays are kept shut.
+    pub doors_shut: bool,
+}
+
+/// Most stores on one jet that the page shows.
+pub const MOST_STATIONS: usize = 12;
+
+/// One store on the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StationMark {
+    /// Place to the right of the middle, m.
+    pub lateral_m: f32,
+    pub kind: StoreKind,
+    pub loaded: bool,
+    /// Its hook has not opened.
+    pub hung: bool,
+    /// A jettison takes it.
+    pub chosen: bool,
 }
 
 /// Warning and caution lamps.
@@ -660,6 +714,8 @@ pub struct AvionicsState {
     /// Set on a jet without radar and weapons: canards and nozzles take the
     /// page of the weapons.
     pub test: Option<TestReadout>,
+    /// Its recorder.
+    pub recorder: Option<RecorderReadout>,
 }
 
 /// Share of the start-up test after which the HUD comes on.

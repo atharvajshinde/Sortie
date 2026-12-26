@@ -4,6 +4,13 @@
 StoresSpec(
     pair_pos_m: (3.23, -0.10, -0.88),
     pair_in_model: false,
+    gun: Some((
+        name: "M61A1",
+        rounds: 940,
+        rate: 1.0,
+        source: "940 rounds: the figure commonly published (Wikipedia, M61 Vulcan); no official page was read",
+        estimated: true,
+    )),
     hardpoints: [
         (id: 1, pos_m: (3.23, -0.1, -0.88)),
         (id: 2, pos_m: (2.73, -0.1, -0.88)),
@@ -79,7 +86,7 @@ StoresSpec(
         ),
         (
             id: "strike",
-            name: "2 × AIM-9M, 2 × AIM-120C, 2 × Mk 82. Only the AIM-9Ms can be fired yet.",
+            name: "2 × AIM-9M, 2 × AIM-120C, 2 × Mk 82",
             mounts: [
                 (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
                 (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),
@@ -90,7 +97,7 @@ StoresSpec(
         ),
         (
             id: "long_range",
-            name: "2 × AIM-9M, 2 × AIM-120C, 3 tanks. Only the AIM-9Ms can be fired yet.",
+            name: "2 × AIM-9M, 2 × AIM-120C, 3 tanks",
             mounts: [
                 (kind: Aim120c, hardpoint: 4, offset_m: (0.026, 0.0, 0.10)),
                 (kind: Aim120c, hardpoint: 2, offset_m: (-0.026, 0.0, 0.10)),

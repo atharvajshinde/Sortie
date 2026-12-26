@@ -986,16 +986,14 @@ impl<T: Transport> Server<T> {
             else {
                 continue;
             };
-            let (gun, fields) = (&self.world.gun_spec, &self.world.pavements);
-            let work = p
-                .service
-                .step(ac, fields, gun, START_FUEL_FRACTION, self.now_s);
+            let fields = &self.world.pavements;
+            let work = p.service.step(ac, fields, START_FUEL_FRACTION, self.now_s);
             p.serviced = match work {
                 Work::UnderWay(part) => part,
                 Work::None | Work::Done => 0,
             };
             if work == Work::Done {
-                ac.refit(gun, usize::from(p.loadout), START_FUEL_FRACTION);
+                ac.refit(usize::from(p.loadout), START_FUEL_FRACTION);
                 // Old hits no longer explain a later loss.
                 self.blame.remove(&ac.id);
                 done.push(p.player);

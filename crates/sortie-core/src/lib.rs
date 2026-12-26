@@ -19,6 +19,7 @@ pub mod ships;
 pub mod sky_effects;
 pub mod sky_state;
 pub mod solids;
+pub mod stores;
 pub mod storms;
 pub mod sun;
 

@@ -4,6 +4,7 @@ use glam::{DQuat, DVec3};
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
+use crate::stores::StoreKind;
 use crate::table::Table1D;
 
 /// Specification of a free-fall bomb.
@@ -48,12 +49,23 @@ impl BombSpec {
     }
 
     fn accel(&self, pos_ned_m: DVec3, vel_ned_mps: DVec3, wind_ned_mps: DVec3) -> DVec3 {
+        self.accel_of(1.0, pos_ned_m, vel_ned_mps, wind_ned_mps)
+    }
+
+    /// The same for something that the air slows `more` times as much.
+    fn accel_of(
+        &self,
+        more: f64,
+        pos_ned_m: DVec3,
+        vel_ned_mps: DVec3,
+        wind_ned_mps: DVec3,
+    ) -> DVec3 {
         let through_air = vel_ned_mps - wind_ned_mps;
         let atmo = AtmosphereSample::at_altitude(-pos_ned_m.z);
         let speed = through_air.length();
         let area = 0.25 * std::f64::consts::PI * self.diameter_m * self.diameter_m;
         let cd = self.cd_mach.eval(atmo.mach(speed));
-        let drag = 0.5 * atmo.density_kg_m3 * speed * cd * area / self.mass_kg;
+        let drag = 0.5 * atmo.density_kg_m3 * speed * cd * area / self.mass_kg * more;
         DVec3::new(0.0, 0.0, GRAVITY_MPS2) - through_air * drag
     }
 
@@ -78,6 +90,12 @@ pub struct Bomb {
     pub att: DQuat,
     /// Time since release, seconds.
     pub age_s: f64,
+    /// What falls: whatever is thrown off a jet falls like a bomb.
+    pub kind: StoreKind,
+    /// Its fuse is live after so many seconds; never if infinite.
+    pub arm_s: f64,
+    /// It was meant to hit something.
+    pub aimed: bool,
 }
 
 impl Bomb {
@@ -97,7 +115,37 @@ impl Bomb {
             vel_ned_mps: spec.release_velocity(vel_ned_mps, att),
             att,
             age_s: 0.0,
+            kind: StoreKind::Mk82,
+            arm_s: spec.arm_delay_s,
+            aimed: true,
         }
+    }
+
+    /// Something of this kind that is only thrown off, and never explodes.
+    pub fn jettison(
+        spec: &BombSpec,
+        (shooter_id, kind): (u32, StoreKind),
+        store_body_m: DVec3,
+        (pos_ned_m, vel_ned_mps, att): (DVec3, DVec3, DQuat),
+    ) -> Self {
+        Self {
+            kind,
+            arm_s: f64::INFINITY,
+            aimed: false,
+            ..Self::release(spec, shooter_id, store_body_m, pos_ned_m, vel_ned_mps, att)
+        }
+    }
+
+    /// Its fuse is live after `arm_s` seconds.
+    pub fn fused(mut self, arm_s: f64) -> Self {
+        self.arm_s = arm_s;
+        self
+    }
+
+    /// It fell by its own weight: nothing pushed it off the rack.
+    pub fn unpushed(mut self, spec: &BombSpec) -> Self {
+        self.vel_ned_mps -= self.att * DVec3::new(0.0, 0.0, spec.eject_mps);
+        self
     }
 
     /// Attaches a world id to a released bomb.
@@ -116,6 +164,8 @@ pub struct BombImpact {
     pub pos_ned_m: DVec3,
     /// False if the fuze had not armed yet, so it did not explode.
     pub armed: bool,
+    /// It was meant to hit something.
+    pub aimed: bool,
 }
 
 /// Fraction of the segment `a -> b` at which it meets the ground, if `b` is
@@ -152,7 +202,7 @@ where
     bombs.retain_mut(|b| {
         let from = b.pos_ned_m;
         let wind = wind_ned_mps(from);
-        b.vel_ned_mps += spec.accel(from, b.vel_ned_mps, wind) * dt_s;
+        b.vel_ned_mps += spec.accel_of(b.kind.drag_beside_mk82(), from, b.vel_ned_mps, wind) * dt_s;
         b.pos_ned_m += b.vel_ned_mps * dt_s;
         b.age_s += dt_s;
         // Weathercock with a 0.6 s time constant.
@@ -164,7 +214,8 @@ where
                 impacts.push(BombImpact {
                     shooter_id: b.shooter_id,
                     pos_ned_m: from.lerp(b.pos_ned_m, t),
-                    armed: b.age_s >= spec.arm_delay_s,
+                    armed: b.age_s >= b.arm_s,
+                    aimed: b.aimed,
                 });
                 false
             }

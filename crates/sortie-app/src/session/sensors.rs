@@ -18,6 +18,8 @@ use crate::cockpit::Look;
 
 /// Farthest that the camera makes anything out, m (estimated).
 const CAMERA_M: f64 = 40_000.0;
+/// Frames between two of its pictures.
+const CAMERA_EVERY: u8 = 6;
 /// It looks up no farther than this, radians (estimated).
 const CAMERA_UP_RAD: f64 = 0.6;
 /// Farthest that the laser measures, m (estimated).
@@ -99,7 +101,7 @@ impl FlightSession {
     }
 
     /// Ships and vehicles that still stand, always in the same order.
-    fn ground_objects(&self) -> Vec<(String, DVec3)> {
+    pub(super) fn ground_objects(&self) -> Vec<(String, DVec3)> {
         let time_s = self.world.sim_time_s + self.world.wind_ahead_s;
         let ships = self.world.ships.iter().filter(|s| !s.is_sinking());
         let ships = ships.map(|s| {
@@ -126,7 +128,9 @@ impl FlightSession {
     /// Counts what the camera can choose from, while a screen shows it.
     pub(super) fn count_targets(&mut self, eye: DVec3, terrain: &Terrain) {
         let (weapon, armed) = (self.hud_mode, self.armed());
-        if self.cockpit.shows(DisplayPage::Sensor, weapon, armed) {
+        if !armed {
+            self.count_cameras();
+        } else if self.cockpit.shows(DisplayPage::Sensor, weapon, armed) {
             let count = self.camera_targets(eye, terrain).count();
             self.cockpit.note_targets(count);
         }
@@ -207,13 +211,20 @@ impl FlightSession {
     }
 
     /// Radar, defence and cameras, seen from `eye`.
-    pub(super) fn fill_sensors(&self, a: &mut AvionicsState, eye: DVec3, terrain: &Terrain) {
+    /// Returns where a camera is that films the jet itself, from its middle.
+    pub(super) fn fill_sensors(
+        &self,
+        a: &mut AvionicsState,
+        eye: DVec3,
+        terrain: &Terrain,
+    ) -> Option<DVec3> {
         a.radar = self.radar_readout(eye, terrain);
         a.defence = self.defence_readout();
-        if self
-            .cockpit
-            .shows(DisplayPage::Sensor, self.hud_mode, self.armed())
-        {
+        let mut films = None;
+        let shown = (self.cockpit).shows(DisplayPage::Sensor, self.hud_mode, self.armed());
+        if shown && !self.armed() {
+            films = self.fill_onboard(a);
+        } else if shown {
             self.fill_camera(a, eye, terrain);
         }
         let share = |look| self.cockpit.look(look).map_or(0.0, |l| l.1);
@@ -224,6 +235,7 @@ impl FlightSession {
             a.cameras[1] = Some(CameraLook {
                 basis: CameraBasis { right, up, forward },
                 fov_rad: AHEAD_RAD,
+                every: CAMERA_EVERY,
             });
             a.hud_picture = [bright, share(Look::PictureContrast)];
         }
@@ -231,6 +243,7 @@ impl FlightSession {
         if night.is_some_and(|l| l.0 == "on") && self.powers(Device::Hud) {
             a.night_camera = share(Look::NightCameraBrightness);
         }
+        films
     }
 
     fn fill_camera(&self, a: &mut AvionicsState, eye: DVec3, terrain: &Terrain) {
@@ -245,6 +258,7 @@ impl FlightSession {
         let look = CameraLook {
             basis,
             fov_rad: fov_deg.to_radians(),
+            every: CAMERA_EVERY,
         };
         let (right, up, ahead) = sim_quat_to_render_basis(self.world.player().state.att);
         let to = (aim.at_m - eye).normalize_or(DVec3::Y);
@@ -276,6 +290,7 @@ impl FlightSession {
             level: set.level,
             inverted: set.inverted,
             marks: std::array::from_fn::<_, MOST_MARKS, _>(|_| marks.next()),
+            onboard: false,
         };
         a.cameras[0] = (!hidden).then_some(look);
     }
@@ -426,7 +441,7 @@ impl FlightSession {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use sortie_sim::ground::{GroundTarget, GroundTargetKind};
 
     use super::super::tests::mission_in;
@@ -438,7 +453,7 @@ mod tests {
     const FRAME_S: f64 = 1.0 / 60.0;
 
     /// A jet in the air with its own cockpit.
-    fn flying(jet: &str) -> (Terrain, FlightSession) {
+    pub(in crate::session) fn flying(jet: &str) -> (Terrain, FlightSession) {
         let (terrain, mut s) = mission_in(jet, "02_cold_start");
         s.start_free_flight(StartPlace::Air, &terrain);
         s.cockpit = real_cockpit(jet, &s.places());
@@ -447,13 +462,13 @@ mod tests {
         (terrain, s)
     }
 
-    fn step(s: &mut FlightSession, terrain: &Terrain, frames: usize) {
+    pub(in crate::session) fn step(s: &mut FlightSession, terrain: &Terrain, frames: usize) {
         for _ in 0..frames {
             s.step_sim(terrain, FRAME_S, None);
         }
     }
 
-    fn click(s: &mut FlightSession, role: Role) {
+    pub(in crate::session) fn click(s: &mut FlightSession, role: Role) {
         let mut places = s.places();
         click_role(&mut s.cockpit, role, &mut places);
         s.put(&places);
@@ -461,7 +476,7 @@ mod tests {
     }
 
     /// Pushes the button of the left screen that has this label.
-    fn push_key(s: &mut FlightSession, label: &str) {
+    pub(in crate::session) fn push_key(s: &mut FlightSession, label: &str) {
         let views = s.cockpit.views(s.hud_mode, true);
         let at = views[0].labels.iter().position(|l| l.as_str() == label);
         let number = at.unwrap_or_else(|| panic!("no key {label}")) + 1;

@@ -32,6 +32,11 @@ What is not in the table is an estimate, and `systems.ron` says so.
 | ILS | Glide path normally 3 degrees, usable to 10 nautical miles; localizer to 18. Morse identity with an I in front | [22] |
 | TACAN | Needs line of sight, so the range grows with height | [22] |
 
+**Guns and jettison (stage 10)**
+
+- Rounds: F-16C 511 [23], F/A-18C 578 [24], F-22A 480 [25], F-35A 180 of 25 mm [26]. For the F-15C 940 is commonly named, without an official page found.
+- A Navy training text describes selective and emergency jettison and that the emergency one empties the pylons [27].
+
 ## Looked for and not found
 
 - The power of the generators of the F-16C, F-15C, F/A-18C and F-35A. All are estimates.
@@ -88,3 +93,8 @@ label stands for, except for the panel itself:
 20. [ADA426909](https://apps.dtic.mil/sti/pdfs/ADA426909.pdf), on cabin pressure in fighters
 21. [FAA: hypoxia](https://www.faa.gov/sites/faa.gov/files/about/office_org/headquarters_offices/avs/II.1.2_Hypoxia.doc)
 22. [FAA Aeronautical Information Manual, chapter 1](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap1_section_1.html)
+23. [General Dynamics OTS: F-16 gun system](https://www.gd-ots.com/wp-content/uploads/2017/11/F-16.pdf)
+24. [General Dynamics OTS: F/A-18 C/D gun system](https://www.gd-ots.com/wp-content/uploads/2017/11/F-A-18-C-D.pdf)
+25. [USAF fact sheet F-22](https://www.jble.af.mil/Portals/46/F-22%20Fact%20Sheet.pdf)
+26. [TWZ: the F-35A's 25 mm gun](https://www.twz.com/air/f-35as-25mm-gun-still-needs-tests-to-verify-it-works)
+27. [Navy aviation ordnance training text, page 153](https://tpub.com/aviord321/153.htm)

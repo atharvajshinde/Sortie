@@ -322,6 +322,7 @@ fn test_picture(real: AvionicsState) -> AvionicsState {
         seeker_lock: true,
         flares: 30,
         chaff: 60,
+        ..StoresReadout::default()
     };
     a.lamps = WarningLamps {
         master_caution: true,

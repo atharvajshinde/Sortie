@@ -29,11 +29,13 @@
     (id: "page_threats", label: "Touch key EW", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0135, simulated: true),
     // The real jet has a master arm switch; place estimated.
     (id: "master_arm", label: "MASTER ARM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("safe", 0.0), ("arm", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "jettison_emergency", label: "JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
     // On the stick and the touch screen in the real jet. The button is beside the master arm here.
     (id: "weapon_mode", label: "Weapon select", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
     (id: "fire_extinguisher", label: "FIRE EXTINGUISHER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("disch", -0.4189), ("test", 0.4189)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
     // On the touch screen in the real jet. The button is on the FIRE panel here.
     (id: "caution_reset", label: "CAUT RST", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "bay_main", label: "WPN BAY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("shut", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // On the throttle in the real jet. The button is on the WPN BAY panel here.
     (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
     // This jet has no HUD: it is the brightness of the helmet's symbols.
@@ -45,6 +47,7 @@
     (id: "hook_guard", label: "HOOK guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
     // Guarded here. The real jet has a hook for emergencies; its switch is estimated.
     (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: Some("hook_guard"), radius_m: 0.011, simulated: true),
+    (id: "jettison_select", label: "SEL JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "air_refuel", label: "AIR REFUEL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
     (id: "engine_master", label: "MASTER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
@@ -64,6 +67,7 @@
     (id: "fcs_reset", label: "RESET", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
     (id: "fuel_transfer", label: "TANKS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "fuel_dump", label: "DUMP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     (id: "suit_supply", label: "SUIT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
     // On the touch screen in the real jet. The knob is on the left console here.
     (id: "lights_exterior", label: "POSITION", kind: Toggle, axis: (0.0, -1.0, 0.0), stops: [("off", 0.0), ("on", 1.5708)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
@@ -78,6 +82,7 @@
     (id: "emission_level", label: "LEVEL", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
     (id: "suit_test", label: "ANTI-G TEST", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
     (id: "stick_force", label: "STICK", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
+    (id: "hand_rest", label: "HAND", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
     (id: "limiter_override", label: "OVRD", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.01, simulated: true),
     (id: "auto_recover", label: "RECOVER", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.01, simulated: true),
     // On the touch screen in the real jet. The knob is on the right console here.
@@ -108,9 +113,4 @@
     (id: "osb_R_3", label: "Right display, touch key 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
     (id: "osb_R_4", label: "Right display, touch key 4", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
     (id: "osb_R_5", label: "Right display, touch key 5", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0003)], spring_back: true, guard: None, radius_m: 0.0165, simulated: true),
-    (id: "jettison_emergency", label: "JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: false),
-    (id: "bay_main", label: "WPN BAY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("shut", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "jettison_select", label: "SEL JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: false),
-    (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: false),
-    (id: "hand_rest", label: "HAND", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: false),
 ])

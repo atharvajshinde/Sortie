@@ -665,7 +665,7 @@ impl FlightSession {
             radar_altimeter_off: self.inputs.panel.on(Switch::RadarAltimeter),
             wrong_category: self.inputs.panel.on(Switch::StoresCategory)
                 && !s.fuel.has_external()
-                && self.stores.count(StoreKind::Mk82) == 0,
+                && self.stores().count(StoreKind::Mk82) == 0,
             parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,

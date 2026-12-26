@@ -375,6 +375,7 @@ mod tests {
     use super::*;
     use crate::fbw::HandsOff;
     use crate::frames::quat_from_euler_ned;
+    use crate::systems::{KNOB_FULL, Panel, Switch};
     use crate::wind::{Wind, WindLevel};
     use std::path::Path;
 
@@ -865,6 +866,53 @@ mod tests {
             st.pilot_g_effect < 0.01 && st.pilot_tired > 0.8,
             "sees, but is spent"
         );
+    }
+
+    /// Mean load in the last two seconds of a four second pull, when the first
+    /// overshoot is over, and how uneasy the suit is then.
+    fn pull_with(jet: &str, set: impl Fn(&mut Panel)) -> (f64, f64) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
+        let spec = AircraftSpec::load(&dir.join(jet).join("aircraft.ron")).expect("jet");
+        let at = DVec3::new(0.0, 0.0, -3000.0);
+        let mut st = AircraftState::airborne(&spec, at, 0.0, 260.0, 0.5, 1.0);
+        let mut inputs = ControlInputs {
+            pitch: 1.0,
+            throttle: 1.0,
+            ..ControlInputs::default()
+        };
+        set(&mut inputs.panel);
+        let mut sum = 0.0f64;
+        for i in 0..480 {
+            step_aircraft(&spec, &mut st, &inputs, DVec3::ZERO, &|_, _| 0.0, SIM_DT_S);
+            if i >= 240 {
+                sum += st.nz_g / 240.0;
+            }
+        }
+        (sum, st.systems.air.suit_uneasy)
+    }
+
+    #[test]
+    fn a_hand_without_its_rest_grows_heavy_and_a_hot_suit_tires() {
+        for jet in ["f22a", "f35a"] {
+            let (held, _) = pull_with(jet, |_| {});
+            let (loose, _) = pull_with(jet, |p| p.set(Switch::HandRest, 0));
+            assert!(held > 7.0 && loose < held - 0.5, "{jet}: {held} {loose}");
+        }
+        assert_eq!(pull_with("fa18c", |_| {}).1, 0.0);
+        for at in [0, KNOB_FULL] {
+            let hot = pull_with("fa18c", |p| p.set(Switch::SuitTemperature, at)).1;
+            assert!(hot > 0.9);
+        }
+        let lasts = |uneasy: f64| {
+            let mut st = AircraftState::airborne(&load_f16c(), DVec3::ZERO, 0.0, 200.0, 0.5, 0.5);
+            st.systems.air.suit_uneasy = uneasy;
+            (st.nz_g, st.pilot_tired) = (8.0, 0.0);
+            for _ in 0..240 {
+                crate::aircraft::step_pilot(&mut st, SIM_DT_S);
+            }
+            1.0 / st.pilot_tired
+        };
+        assert!((lasts(1.0) / lasts(0.0) - 0.7).abs() < 0.01);
     }
 
     #[test]

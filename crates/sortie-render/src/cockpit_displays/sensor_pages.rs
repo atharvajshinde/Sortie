@@ -63,6 +63,10 @@ pub(super) fn sensor_page(
             c.line(x + p.0, y + p.1, x + q.0, y + q.1, 1.4, CYAN);
         }
     }
+    if s.onboard {
+        c.text(40.0, 46.0, 9.0, GREEN, s.name.as_str());
+        return;
+    }
     for side in [-1.0, 1.0] {
         c.line(
             mid + side * 10.0,
@@ -92,6 +96,44 @@ pub(super) fn sensor_page(
         Some(m) => c.text(140.0, 212.0, 9.0, AMBER, &format!("L {:.1}", m / M_PER_NM)),
         None => c.text(140.0, 212.0, 9.0, DIM, "NO LASER"),
     }
+}
+
+/// What the recorder has written, the newest at the right edge.
+pub(super) fn recorder_page(c: &mut Canvas, a: &AvionicsState) {
+    let Some(r) = &a.recorder else {
+        c.text_mid(128.0, 120.0, 11.0, DIM, "NO RECORDER");
+        return;
+    };
+    let live = r.state.as_str() == "RECORDING";
+    let col = if live { GREEN } else { AMBER };
+    c.text(40.0, 46.0, 10.0, col, r.state.as_str());
+    c.text(150.0, 46.0, 10.0, WHITE, r.name.as_str());
+    let (x0, y0, w, h) = (56.0, 62.0, 160.0, 100.0);
+    c.rect(x0, y0, w, h, DIM);
+    let [low, high] = r.scale;
+    let y_of = |v: f32| y0 + h * (1.0 - ((v - low) / (high - low)).clamp(0.0, 1.0));
+    c.text(36.0, y0 + 8.0, 7.0, DIM, &format!("{high:.0}"));
+    c.text(36.0, y0 + h, 7.0, DIM, &format!("{low:.0}"));
+    if low < 0.0 {
+        c.line(x0, y_of(0.0), x0 + w, y_of(0.0), 1.0, DIM);
+    }
+    let x_of = |k: usize| x0 + w * k as f32 / (r.trace.len() - 1) as f32;
+    for (k, pair) in r.trace.windows(2).enumerate() {
+        if let [Some(p), Some(q)] = pair {
+            c.line(x_of(k), y_of(*p), x_of(k + 1), y_of(*q), 1.6, GREEN);
+        }
+    }
+    for k in (0..r.marks.len()).filter(|&k| r.marks[k]) {
+        c.line(x_of(k), y0, x_of(k), y0 + h, 1.2, WHITE);
+    }
+    match r.trace.iter().flatten().last() {
+        Some(now) => c.text(56.0, 182.0, 12.0, WHITE, &format!("{now:.1}")),
+        None => c.text(56.0, 182.0, 12.0, DIM, "NO DATA"),
+    }
+    let linked = r.link.as_str() == "GROUND LISTENS";
+    let col = if linked { GREEN } else { AMBER };
+    c.text(40.0, 206.0, 10.0, GREEN, &format!("CH {}", r.link_channel));
+    c.text(92.0, 206.0, 10.0, col, r.link.as_str());
 }
 
 /// The ground as the radar paints it: bright where a slope faces the jet, dark

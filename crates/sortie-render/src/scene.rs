@@ -25,24 +25,28 @@ use crate::lit::MeshInstance;
 use crate::people::PersonInstance;
 use crate::pilot_body::PilotPose;
 use crate::ramp::RampScene;
+use sortie_core::stores::StoreKind;
+
 use crate::range::RangeProp;
 use crate::ships::ShipScene;
 use crate::sky::{SkyPalette, SkyView};
 use crate::ui_overlay::UiOverlay;
 
-/// A bomb on its way down.
+/// A bomb, or whatever else was dropped, on its way down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FallingStore {
     /// Centre relative to the camera, metres.
     pub position_rel_m: Vec3,
     /// Orientation, `+Z` nose and `+Y` up.
     pub rotation: Quat,
+    /// What it is.
+    pub part: StoreKind,
 }
 
 /// Bombs in the air, the range below, and pilots under parachutes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ordnance {
-    /// Falling Mk 82s.
+    /// Falling stores.
     pub bombs: Vec<FallingStore>,
     /// Everything on the bombing range.
     pub range: Vec<RangeProp>,
@@ -563,6 +567,7 @@ impl TestScene {
                             ..AvionicsState::default()
                         },
                         pilot: Some(PilotPose::default()),
+                        filmed: None,
                         working: CockpitWorking::default(),
                     }),
                     hud: None,

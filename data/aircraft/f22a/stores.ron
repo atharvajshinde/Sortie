@@ -17,6 +17,13 @@ StoresSpec(
         source: "Nose: \"a metal marble\", US Air Force as reported by StrategyPage, 25 November 2005; 0.0001 m^2 is the usual, unofficial figure for it. The rest: guesses",
         estimated: true,
     )),
+    gun: Some((
+        name: "M61A2",
+        rounds: 480,
+        rate: 1.0,
+        source: "480 rounds: US Air Force fact sheet. 6,000 a minute: General Dynamics OTS data sheet",
+        estimated: false,
+    )),
     hardpoints: [
         (id: 1, pos_m: (1.56, -0.31, 2.49)),
         (id: 2, pos_m: (0.29, -0.76, 1.91)),

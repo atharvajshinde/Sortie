@@ -14,5 +14,7 @@
         [(14, Open(Sensor)), (13, SensorTarget), (12, SensorInvert)],
         [(14, RadarMode), (13, RadarWidth), (12, AntennaUp), (11, AntennaDown)],
         [(14, DispenserMode), (13, DispenserProgram)],
+        [(14, BombCount), (13, BombSpacing), (12, BombFuse), (11, BombRelease)],
+        [(14, JettisonLoad)],
     ],
 )

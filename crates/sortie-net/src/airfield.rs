@@ -6,7 +6,6 @@ use sortie_sim::airfield::RunwayEnd;
 use sortie_sim::combat::CombatAircraft;
 use sortie_sim::frames;
 use sortie_sim::gear::Pavement;
-use sortie_sim::gun::GunSpec;
 
 use crate::protocol::Side;
 
@@ -188,12 +187,11 @@ impl Service {
         &mut self,
         ac: &CombatAircraft,
         fields: &[Pavement],
-        gun: &GunSpec,
         fuel_fraction: f64,
         now_s: f64,
     ) -> Work {
-        let can = stands_at_home(ac, fields)
-            && (self.begun.is_some() || ac.wants_service(gun, fuel_fraction));
+        let can =
+            stands_at_home(ac, fields) && (self.begun.is_some() || ac.wants_service(fuel_fraction));
         if !can {
             self.begun = None;
             return Work::None;
@@ -335,9 +333,8 @@ mod tests {
     fn the_crew_works_only_on_a_jet_that_stands_at_home() {
         let home = [field(0.0)];
         let mut w = world(DVec3::new(0.0, 0.0, 7_680.0));
-        let gun = w.gun_spec.clone();
         let mut s = Service::default();
-        let mut step = |w: &CombatWorld, t: f64| s.step(w.player(), &home, &gun, 0.6, t);
+        let mut step = |w: &CombatWorld, t: f64| s.step(w.player(), &home, 0.6, t);
         assert_eq!(step(&w, 0.0), Work::None, "nothing to do");
         w.player_mut().gun.rounds_left = 1;
         assert_eq!(step(&w, 1.0), Work::UnderWay(1));

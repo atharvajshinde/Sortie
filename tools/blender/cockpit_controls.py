@@ -38,7 +38,7 @@ STOPS = {
     "lights_exterior": OFF_ON,
     "lights_landing": (("off", 0), ("taxi", -1), ("landing", 1)),
 }
-SPRING_BACK = {"starter", "starter_2"}
+SPRING_BACK = {"starter", "starter_2", "jettison_select"}
 
 # What the game has a function for. All others move, and nothing else happens;
 # each goes in here when its system is built (`docs/cockpit-simulation-plan.md`).
@@ -101,6 +101,14 @@ SIMULATED = {
     "sensor_level", "laser_arm", "page_cameras", "hud_raster_brightness", "hud_raster_contrast",
     "helmet_camera", "helmet_camera_brightness", "iff_antenna", "intercom_hot_mic",
     "terrain_volume", "master_volume",
+    # Stores.
+    "bay_main", "bay_side", "jettison_emergency", "jettison_ground", "jettison_select",
+    "station_centre", "station_left_inner", "station_left_outer", "station_right_inner",
+    "station_right_outer", "weapon_alt_release", "weapon_aux_release",
+    # Seat, suit and the test equipment of the XF-15.
+    "seat_height", "suit_temperature", "hand_rest", "camera_canard", "camera_nozzle", "camera_tail",
+    "camera_rate", "recorder_run", "recorder_event", "recorder_channel", "recorder_rate",
+    "telemetry_power", "telemetry_level", "telemetry_channel", "telemetry_strain",
 }
 SIMULATED_SCREENS = ("osb_", "screen_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

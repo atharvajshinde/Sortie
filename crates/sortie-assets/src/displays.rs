@@ -48,11 +48,13 @@ pub enum DisplayPage {
     SelfTest,
     /// Camera for targets.
     Sensor,
+    /// Recorder of a test flight and its link to the ground.
+    Recorder,
 }
 
 impl DisplayPage {
     /// All of them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Radar,
         Self::Stores,
         Self::Engine,
@@ -66,6 +68,7 @@ impl DisplayPage {
         Self::Threats,
         Self::SelfTest,
         Self::Sensor,
+        Self::Recorder,
     ];
 
     /// Its name in plain words.
@@ -84,6 +87,7 @@ impl DisplayPage {
             Self::Threats => "Threats",
             Self::SelfTest => "Self-test",
             Self::Sensor => "Camera",
+            Self::Recorder => "Recorder",
         }
     }
 }
@@ -128,6 +132,15 @@ pub enum DisplayKey {
     SensorTarget,
     /// Shows bright things dark.
     SensorInvert,
+    /// Bombs for one press, how far apart they fall, when their fuse is live,
+    /// and whether the computer lets them go.
+    BombCount,
+    BombSpacing,
+    BombFuse,
+    BombRelease,
+    /// What a jettison takes, and the jettison itself.
+    JettisonLoad,
+    Jettison,
 }
 
 impl DisplayKey {
@@ -144,6 +157,12 @@ impl DisplayKey {
             }
             Self::DispenserMode | Self::DispenserProgram => page == Threats,
             Self::SensorTarget | Self::SensorInvert => page == Sensor,
+            Self::BombCount
+            | Self::BombSpacing
+            | Self::BombFuse
+            | Self::BombRelease
+            | Self::JettisonLoad
+            | Self::Jettison => page == Stores,
             _ => true,
         }
     }

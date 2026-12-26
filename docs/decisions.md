@@ -2148,3 +2148,27 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-1023: The picture on the HUD is drawn in 48 patches across,** which is enough for hills and a runway and needs no new pass.
 - **D-1024: The camera of the F-35A's helmet turns the light of a dark night into green daylight** for the world outside. By day it changes nothing.
 - **D-1025: The warning receiver has a sound of its own,** three chirps when it hears something worse than before. Its knob set the loudness of nothing until now.
+- **D-1026: The simulation owns what hangs on the player's jet, offline too.** Until now the app kept a second list. Films drop the same bombs because they repeat
+  the same commands and switches. Jets of the computer and of tests that never chose a loadout only count their missiles, as before.
+- **D-1027: Without power for the stores nothing fires, and afterwards the AIM-9 needs 20 s to cool and the AIM-120 10 s to warm up** (estimated). A seeker without
+  power stays cold for a minute. A flight begins with all of them ready.
+- **D-1028: The emergency jettison leaves only the first pair of AIM-9s,** needs no master arm and works on the battery alone. That it empties the pylons follows a
+  published Navy training text; that every jet does it in the same way is estimated. On the wheels it does nothing, except in the F-16C with GND JETT on.
+- **D-1029: A selective jettison takes a kind of store, chosen on the page of the weapons, and in the F/A-18C also single stations.** The kind has a key on the screen
+  since only the F/A-18C has buttons for stations. The F-16C and F-15C have no button for it and get one on the page.
+- **D-1030: What is thrown off falls like a bomb and never explodes.** A tank is slowed 20 times as much as a Mk 82 and a missile 1.5 times (estimated). Fuel goes with its tank.
+- **D-1031: The F-16C's wing tanks can leave, although they are part of its body.** The renderer finds them in the mesh by their place, so no model was baked again. Their
+  mass and drag were in the airframe's figures, so dropping them makes the jet lighter and cleaner than before (240 kg and 0.05 m2 each, estimated).
+- **D-1032: Number, spacing, fuse and release of bombs are keys on the page of the weapons.** No jet has more than two bombs, so the number is 1 or 2. The usual places
+  drop one bomb by hand with the fuse of before.
+- **D-1033: The computer drops a bomb when the predicted impact meets the target,** which is what the laser marks, else what is nearest on the ground within 4 km of
+  the mark. The button only gives leave; a second press takes it back. The bomb itself stays unguided (D-1022).
+- **D-1034: A hook can hang.** The bomb then needs the second button (F-16C ALT REL, F/A-18C AUX REL by its own weight), or an emergency jettison. Nothing makes one hang yet
+  but tests; failures come with stage 11.
+- **D-1035: Each jet has its own gun drum:** F-16C 511, F-15C 940, F/A-18C 578, F-22A 480 rounds, F-35A 180 of 25 mm at 3,300 a minute. Until now all had the F-16C's. The
+  gun needs hydraulic pressure. That a 25 mm hit counts twice is estimated, and 940 is the figure that is commonly named, not an official one.
+- **D-1036: Doors that are kept shut forget an order,** so nothing leaves by surprise when they open again.
+- **D-1037: The XF-15's cameras show canards, nozzles and fins from outside, against an empty sky,** with the small picture of the camera for targets. Its recorder keeps the last 80
+  samples of six values, and the ground warns by radio when the strain gauges come near the limit. The jet is fictional, and so is all of this.
+- **D-1038: Seat, suit and hand rest act on the pilot.** The seat moves the eyes by up to 5 cm, a suit far too warm or cold costs 30% of the time a pilot bears G, and a hand
+  without its rest pulls up to 25% less in a hard turn (all estimated). In their usual places they change nothing.

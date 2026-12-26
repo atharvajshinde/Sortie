@@ -705,6 +705,11 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         let size = crate::sensor::PICTURE as u32;
         let mut scene = scene.clone();
+        // A camera on the jet that looks at the jet sees nothing else.
+        let filmed = scene.cockpit.as_ref().and_then(|c| c.filmed);
+        if let Some(own) = filmed {
+            scene.aircraft = vec![own];
+        }
         scene.view.camera = look.basis;
         scene.view.vertical_fov_rad = look.fov_rad;
         scene.view.aspect = 1.0;
@@ -717,7 +722,7 @@ impl Renderer {
             .horizon
             .map(|v| v.clamp(0.0, 1.0).sqrt());
         self.gl.clear_frame([sky[0], sky[1], sky[2], 1.0]);
-        if let Some(terrain) = &mut self.terrain_gpu {
+        if let Some(terrain) = self.terrain_gpu.as_mut().filter(|_| filmed.is_none()) {
             self.terrain_pass.draw_with_shadows(
                 &self.gl,
                 terrain,
@@ -728,12 +733,12 @@ impl Renderer {
                 None,
             )?;
         }
-        if let Some(scenery) = &mut self.scenery {
+        if let Some(scenery) = self.scenery.as_mut().filter(|_| filmed.is_none()) {
             scenery.prepare(scene, self.patient)?;
             scenery.draw(&self.gl, scene, view_proj, None)?;
         }
         let sea = self.terrain_gpu.as_ref().and_then(TerrainGpu::sea);
-        if let (Some(ships), Some(sea)) = (&mut self.ships, sea) {
+        if let (Some(ships), Some(sea), None) = (&mut self.ships, sea, filmed) {
             ships.draw(&self.gl, scene, view_proj, sea)?;
         }
         let lamps = Lamps::default();

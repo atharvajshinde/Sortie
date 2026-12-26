@@ -5,13 +5,13 @@
 // of the weapons. Fictional.
 (
     names: [(Stores, "TVC"), (Engine, "ENG"), (Systems, "SYS"), (Fuel, "FUEL"), (Controls, "FCS"),
-        (Situation, "HSI"), (Map, "TSD"), (Faults, "FAULT"), (Checklist, "CHKL"), (SelfTest, "BIT")],
+        (Situation, "HSI"), (Map, "TSD"), (Faults, "FAULT"), (Checklist, "CHKL"), (SelfTest, "BIT"), (Sensor, "CAM"), (Recorder, "REC")],
     menu: "M",
     frame: [(13, Menu(0)), (11, Swap)],
-    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (15, Declutter)],
+    tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (15, Declutter), (1, SensorTarget), (2, SensorInvert)],
     menus: [[
         (20, Open(Stores)), (19, Open(Controls)), (18, Open(Situation)), (17, Open(Map)),
         (6, Open(Engine)), (7, Open(Fuel)), (8, Open(Systems)), (9, Open(SelfTest)),
-        (2, Open(Faults)), (4, Open(Checklist)),
+        (2, Open(Faults)), (4, Open(Checklist)), (16, Open(Recorder)), (10, Open(Sensor)),
     ]],
 )

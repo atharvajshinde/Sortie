@@ -19,6 +19,7 @@ use sortie_sim::missile::{ActiveMissile, Flare};
 use sortie_sim::radar_missile::RadarGuide;
 use sortie_sim::remote::{Puppet, Remote};
 use sortie_sim::ship_defence::ship_of;
+use sortie_sim::stores::StoreKind;
 use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::{Channel, LinkStats};
@@ -1173,6 +1174,9 @@ impl<T: Transport> Client<T> {
                 vel_ned_mps: b.vel_ned_mps,
                 att: b.att,
                 age_s: old.map_or(0.0, |o| o.age_s + SIM_DT_S),
+                kind: StoreKind::Mk82,
+                arm_s: world.bomb_spec.arm_delay_s,
+                aimed: true,
             });
         }
         world.bombs = shown;

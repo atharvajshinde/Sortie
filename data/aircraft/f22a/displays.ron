@@ -8,7 +8,8 @@
     menu: "MENU",
     frame: [(15, Open(Radar)), (14, Open(Stores)), (13, Menu(0)), (12, Open(Situation)), (11, Swap)],
     tools: [(20, Wider), (19, Nearer), (20, Back), (19, Next), (1, Weapon), (5, Declutter),
-        (1, RadarMode), (2, RadarWidth), (6, AntennaUp), (7, AntennaDown), (1, DispenserMode), (2, DispenserProgram)],
+        (1, RadarMode), (2, RadarWidth), (6, AntennaUp), (7, AntennaDown), (1, DispenserMode), (2, DispenserProgram),
+        (2, BombCount), (3, BombSpacing), (4, BombFuse), (5, BombRelease), (6, JettisonLoad)],
     menus: [[
         (20, Open(Map)), (19, Open(Threats)), (18, Open(Engine)), (17, Open(Fuel)),
         (6, Open(Systems)), (7, Open(Controls)), (8, Open(Faults)), (9, Open(Checklist)), (10, Open(SelfTest)),

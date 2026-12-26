@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use glam::{Mat3, Mat4, Vec3};
 use sortie_assets::{MaterialData, MeshVertex, ModelAsset};
+use sortie_core::stores::StoreKind;
 use sortie_gl::{Gl, GlError, Texture2d};
 
 use crate::aircraft::{AircraftAnim, RigMesh, upload_model_images, upload_rig_mesh};
@@ -46,8 +47,8 @@ pub(crate) struct StoresGpu {
     pub(crate) images: Vec<Texture2d>,
     materials: Vec<MaterialData>,
     loadouts: Vec<Loadout>,
-    /// One bomb on its own, for those that fall.
-    bomb: [Option<RigMesh>; LODS],
+    /// One of each kind on its own, for those that fall.
+    single: [[Option<RigMesh>; LODS]; StoreKind::ALL.len()],
 }
 
 impl StoresGpu {
@@ -68,31 +69,33 @@ impl StoresGpu {
                 lods,
             });
         }
-        let one = [StorePart {
-            model: "mk82".to_owned(),
-            position_m: Vec3::ZERO,
-            slot: None,
-        }];
-        let mut bomb = [const { None }; LODS];
-        for (lod, mesh) in bomb.iter_mut().enumerate() {
-            *mesh = upload_rig_mesh(gl, &assemble(model, &one, lod))?;
+        let mut single = [const { [const { None }; LODS] }; StoreKind::ALL.len()];
+        for (kind, lods) in StoreKind::ALL.into_iter().zip(&mut single) {
+            let one = [StorePart {
+                model: kind.part().to_owned(),
+                position_m: Vec3::ZERO,
+                slot: None,
+            }];
+            for (lod, mesh) in lods.iter_mut().enumerate() {
+                *mesh = upload_rig_mesh(gl, &assemble(model, &one, lod))?;
+            }
         }
         Ok(Self {
-            bomb,
+            single,
             images: upload_model_images(gl, model, anisotropy)?,
             materials: model.materials.clone(),
             loadouts: out,
         })
     }
 
-    /// A falling bomb `distance_m` from the camera.
-    pub(crate) fn falling_bomb(&self, distance_m: f32) -> Option<Visible<'_>> {
+    /// Something that falls, `distance_m` from the camera.
+    pub(crate) fn falling(&self, kind: StoreKind, distance_m: f32) -> Option<Visible<'_>> {
         let lod = match distance_m {
             d if d < 25.0 => 0,
             d if d < 90.0 => 1,
             _ => 2,
         };
-        let mesh = self.bomb[lod].as_ref()?;
+        let mesh = self.single[kind as usize][lod].as_ref()?;
         let mat = mesh.material.and_then(|m| self.materials.get(m));
         Some((mesh, bone_rows(&[(None, Vec3::ZERO)], 0, 0.0), mat))
     }

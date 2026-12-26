@@ -8,7 +8,7 @@ use crate::aircraft::AircraftSpec;
 use crate::bays::BaySpec;
 use crate::echo::EchoSpec;
 use crate::gun::{HitVolume, hit_volumes};
-use crate::stores::StoresSpec;
+use crate::stores::{GunFit, StoresSpec};
 
 /// Where the first two AIM-9Ms hang if nothing else is known: the wingtips of
 /// the F-16C, metres from the middle.
@@ -55,6 +55,11 @@ impl Airframe {
     /// False for a jet that has nothing to fire or drop, and no flares.
     pub fn armed(&self) -> bool {
         self.stores.as_ref().is_none_or(|s| !s.unarmed)
+    }
+
+    /// Its cannon, if that is not the F-16C's.
+    pub fn gun(&self) -> Option<&GunFit> {
+        self.stores.as_ref()?.gun.as_ref()
     }
 
     /// Number of valid loadouts for this jet (at least 1: the bare pair).

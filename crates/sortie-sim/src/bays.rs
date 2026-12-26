@@ -32,13 +32,16 @@ pub struct BayDoors {
     pub open: [f64; 2],
     /// How long each still wants to be open, seconds.
     wanted_s: [f64; 2],
+    /// The pilot keeps the side and the main doors shut.
+    pub shut: [bool; 2],
 }
 
 impl BayDoors {
     /// Moves the doors for one tick.
     pub fn step(&mut self, dt_s: f64) {
-        for (open, wanted) in self.open.iter_mut().zip(&mut self.wanted_s) {
-            let way = if *wanted > 0.0 { dt_s } else { -dt_s };
+        for ((open, wanted), shut) in (self.open.iter_mut().zip(&mut self.wanted_s)).zip(self.shut)
+        {
+            let way = if *wanted > 0.0 && !shut { dt_s } else { -dt_s };
             *open = (*open + way / TRAVEL_S).clamp(0.0, 1.0);
             *wanted = (*wanted - dt_s).max(0.0);
         }
@@ -46,8 +49,9 @@ impl BayDoors {
 
     /// Asks for a bay to open and says whether it is.
     pub fn ready(&mut self, bay: Bay) -> bool {
-        self.wanted_s[bay as usize] = LINGER_S;
-        self.open[bay as usize] >= 1.0
+        let i = bay as usize;
+        self.wanted_s[i] = LINGER_S;
+        self.open[i] >= 1.0 && !self.shut[i]
     }
 }
 
@@ -72,8 +76,10 @@ impl Waiting {
         let Some(spec) = spec else {
             return (aim9, aim120);
         };
-        self.aim9 |= aim9;
+        // Doors that are kept shut forget what was asked of them.
+        self.aim9 = (self.aim9 || aim9) && !doors.shut[spec.pair as usize];
         self.aim120 = aim120.or(self.aim120);
+        self.aim120 = self.aim120.filter(|_| !doors.shut[Bay::Main as usize]);
         let go9 = self.aim9 && doors.ready(spec.pair);
         self.aim9 &= !go9;
         let go120 = self.aim120.filter(|_| doors.ready(Bay::Main));
@@ -94,7 +100,7 @@ impl Waiting {
         if spec.is_none() {
             return bomb;
         }
-        self.bomb = bomb.or(self.bomb);
+        self.bomb = (bomb.or(self.bomb)).filter(|_| !doors.shut[Bay::Main as usize]);
         let go = self.bomb.filter(|_| doors.ready(Bay::Main));
         if go.is_some() {
             self.bomb = None;
