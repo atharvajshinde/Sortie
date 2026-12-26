@@ -28,9 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { abi: arm64-v8a, target: aarch64-linux-android }
+          - { abi: arm64-v8a, target: aarch64-linux-android, files: full }
           # For the emulator.
-          - { abi: x86_64, target: x86_64-linux-android }
+          - { abi: x86_64, target: x86_64-linux-android, files: low }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,7 +48,7 @@ jobs:
         with:
           tool: cargo-ndk
       - name: Build and pack
-        run: android/build.sh ${{ matrix.abi }}
+        run: android/build.sh ${{ matrix.abi }} ${{ matrix.files }}
       - uses: actions/upload-artifact@v7
         with:
           name: sortie-android-${{ matrix.abi }}

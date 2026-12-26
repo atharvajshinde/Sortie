@@ -43,6 +43,7 @@ mod pilot;
 mod radio;
 mod ramp;
 mod range;
+mod safe_start;
 mod session;
 mod settings;
 mod show;

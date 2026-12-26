@@ -61,13 +61,17 @@ public class SortieActivity extends SDLActivity {
     /** SDL asks for this on the game's own thread just before the game starts. */
     @Override
     protected String[] getArguments() {
+        boolean allLevels = true;
         try {
-            unpack();
+            allLevels = unpack();
         } catch (IOException e) {
             Log.e(TAG, "cannot unpack the data", e);
             runOnUiThread(() -> Toast.makeText(this, R.string.no_space, Toast.LENGTH_LONG).show());
         }
-        List<String> args = new ArrayList<>(List.of("--fullscreen", "--gl", "es", "--tier", "potato"));
+        List<String> args = new ArrayList<>(List.of("--fullscreen", "--gl", "es"));
+        if (!allLevels) {
+            args.addAll(List.of("--tier", "potato"));
+        }
         // For tests: adb shell am start -n ... --es args "--mission 07_pair"
         String more = getIntent().getStringExtra("args");
         if (more != null && !more.trim().isEmpty()) {
@@ -80,7 +84,8 @@ public class SortieActivity extends SDLActivity {
         return new File(getFilesDir(), "data");
     }
 
-    private void unpack() throws IOException {
+    /** Returns whether the app has the files of every quality level, not only Low. */
+    private boolean unpack() throws IOException {
         List<String> files = new ArrayList<>();
         String version;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open(LIST)))) {
@@ -89,11 +94,12 @@ public class SortieActivity extends SDLActivity {
                 files.add(line);
             }
         }
+        boolean allLevels = files.stream().anyMatch(f -> f.contains("_high"));
         File done = new File(getFilesDir(), "data.version");
         if (done.exists()) {
             try (BufferedReader r = new BufferedReader(new FileReader(done))) {
                 if (version.equals(r.readLine())) {
-                    return;
+                    return allLevels;
                 }
             }
         }
@@ -131,6 +137,7 @@ public class SortieActivity extends SDLActivity {
             w.write(version);
         }
         runOnUiThread(() -> mLayout.removeView(note[0]));
+        return allLevels;
     }
 
     private TextView showNote() {

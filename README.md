@@ -324,6 +324,11 @@ files. It is not signed, so Windows may warn about it: choose **More info**, the
 [latest release](https://github.com/atharvajshinde/Sortie/releases/latest). The setup binary and `.tar.zst` archive
 self-update in place inside Sortie; managed packages notify and open the release page.
 
+**Android, on trial:** phones and tablets with Android 8 or newer. There is no release yet: the
+[Android builds](https://github.com/atharvajshinde/Sortie/actions/workflows/android.yml) hold the app, for those signed in to GitHub. The left thumb
+flies, the right one has the throttle and the weapons, a drag looks round, and a gamepad works too. Quality starts at Low;
+Medium and High are under **Settings > Graphics**, and packs work with them.
+
 Version 0.6.0 has everything described here. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.

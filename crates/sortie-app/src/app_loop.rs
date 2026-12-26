@@ -28,6 +28,7 @@ use crate::jets::{DEFAULT_JET, JETS, load_jet};
 use crate::menu_pointer::{MenuInput, MenuPointer};
 use crate::opening_card::{self, Ending, OpeningCard};
 use crate::pacer::Pacer;
+use crate::safe_start::SafeStart;
 use crate::session::FlightSession;
 use crate::settings::{MotionBlur, Settings};
 use crate::touch::{FINGER_MOUSE, Touch};
@@ -290,6 +291,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     if cfg!(target_os = "android") {
         // The back key comes to the game instead of closing it.
         sdl2::hint::set("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+        // The phone's motion sensor is no stick.
+        sdl2::hint::set("SDL_ACCELEROMETER_AS_JOYSTICK", "0");
     }
     let sdl = sdl2::init().map_err(AppError::Sdl)?;
     let video = sdl.video().map_err(AppError::Sdl)?;
@@ -305,6 +308,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
     // graphics settings must not change them.
     let interactive = opts.frames.is_none();
     let mut settings = Settings::load(&user_config_dir());
+    let mut safe_start = (cfg!(target_os = "android") && opts.tier.is_none())
+        .then(|| SafeStart::begin(&user_config_dir(), &mut settings));
     if !interactive {
         settings.reset_graphics();
         settings.loadout = Settings::default().loadout;
@@ -764,6 +769,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
         renderer.profiler.sections.enter(Section::Swap);
         window.swap();
+        if let Some(s) = &mut safe_start {
+            s.drawn(frame);
+        }
         renderer.profiler.sections.end_frame();
         if let Some(interval) = interval {
             renderer.record_frame(cpu, interval, waited);
@@ -773,6 +781,9 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         }
     }
 
+    if let Some(s) = &mut safe_start {
+        s.end();
+    }
     renderer.gl().finish();
     let elapsed = run_started.elapsed();
     if let Some(summary) = renderer.profiler.summary() {

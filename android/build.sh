@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds the Android app into target/android/.
-# Usage: android/build.sh [arm64-v8a|x86_64]    (default: arm64-v8a, what phones have)
+# Usage: android/build.sh [arm64-v8a|x86_64] [full|low]
+# arm64-v8a is what phones have, x86_64 is for the emulator. "low" leaves out the
+# files of the quality levels Medium and High, which are more than half of the app.
 #
 # Needs ANDROID_HOME (platform and build-tools), ANDROID_NDK_HOME, a JDK, zip,
-# cargo-ndk, and Rust's target for the processor. Only the files of the quality
-# level Low go in, which keeps the app small.
+# cargo-ndk, and Rust's target for the processor.
 set -euo pipefail
 cd "$(dirname "$(dirname "$(readlink -f "$0")")")"
 
@@ -14,13 +15,14 @@ case $abi in
     x86_64) target=x86_64-linux-android libs=x86_64-linux-android ;;
     *) echo "unknown processor type $abi" >&2; exit 2 ;;
 esac
+files=${2:-full}
 min_sdk=26
 tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
 platform=$(find "$ANDROID_HOME/platforms" -maxdepth 1 -name 'android-[0-9][0-9]' | sort -V | tail -1)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 code=$(git rev-list --count HEAD)
 work=$PWD/target/android/$abi
-out=$PWD/target/android/sortie-$version-android-$abi.apk
+out=$PWD/target/android/sortie-$version-android-$abi-$files.apk
 rm -rf "$work" && mkdir -p "$work"/{lib/"$abi",classes,dex,java}
 
 # Pages of 16 KB, which new phones have.
@@ -41,8 +43,9 @@ cp -r "$sdl_src/SDL/android-project/app/src/main/java/." android/java/. "$work/j
 
 mkdir -p "$work/assets"
 cp -r data "$work/assets/data"
-find "$work/assets/data" -name '*_high*' -type f -delete
-rm -r "$work/assets/data/pictures"
+if [ "$files" = low ]; then
+    find "$work/assets/data" -name '*_high*' -type f -delete
+fi
 (cd "$work/assets" && find data -type f -printf '%s\t%p\n' | sort -k2 > "$work/files")
 { (cd "$work/assets" && find data -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -c1-32; cat "$work/files"; } > "$work/assets/data.list"
 

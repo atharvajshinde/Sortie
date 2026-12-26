@@ -5,6 +5,8 @@ set -euo pipefail
 app=io.github.atharvajshinde.sortie
 own=/sdcard/Android/data/$app/files
 mkdir -p shots
+# An emulator that has stopped would keep adb waiting for ever.
+adb() { command timeout 90 adb "$@"; }
 
 # What a person needs who can read the job's log but not fetch its files.
 finish() {
@@ -20,7 +22,9 @@ trap finish EXIT
 # start <name> <text the log must have> <seconds after it> [options of the game]
 start() {
     local name=$1 text=$2 rest=$3 options=${4:-}
+    echo "--- starting: $name $(date +%T)"
     adb shell am force-stop "$app"
+    sleep 3
     adb shell rm -f "$own/log.txt"
     adb shell "am start -W -n $app/.SortieActivity --es args '$options'"
     for _ in $(seq 60); do

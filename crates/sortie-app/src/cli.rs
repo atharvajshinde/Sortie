@@ -231,6 +231,7 @@ Options:
   --tier <potato|medium|high>  Quality tier (default: chosen for the GPU)
   --gl <auto|desktop|es>       GL API to request (default: auto = desktop GL 3.3, then GLES 3.0)
   --size <WxH>                 Window size in pixels (default: 1280x720)
+  --touch <dpi>                Controls for the fingers, on a screen with this many dots per inch
   --fullscreen                 Borderless fullscreen at desktop resolution
   --no-vsync                   Do not wait for vertical sync
   --frames <N>                 Exit after N frames

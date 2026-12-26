@@ -392,7 +392,8 @@ impl PostPass {
     }
 
     /// Pins the 3D resolution scale (clamped to `MIN_FIXED_SCALE..=1`). With
-    /// `None` the controller sets it on Potato, and it is 1 elsewhere.
+    /// `None` the controller sets it on Potato and on phones, and it is 1
+    /// elsewhere.
     pub fn set_fixed_scale(&mut self, scale: Option<f32>) {
         self.fixed_scale = scale.map(|s| s.clamp(MIN_FIXED_SCALE, 1.0));
     }
@@ -401,6 +402,8 @@ impl PostPass {
     pub fn scale(&self, tier: QualityTier) -> f32 {
         self.fixed_scale.unwrap_or(match tier {
             QualityTier::Potato => self.controller.scale(),
+            // The screen of a phone has more pixels than its GPU can keep up with.
+            _ if cfg!(target_os = "android") => self.controller.scale(),
             QualityTier::Medium | QualityTier::High => 1.0,
         })
     }

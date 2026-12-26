@@ -1992,8 +1992,9 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-942: The game is a library** (`sortie-app/src/lib.rs`) that the program and the Android app both start. `sortie-android` holds only `SDL_main`, which
   SDL calls by its name, and is the second place besides `sortie-gl` where unsafe code is allowed.
 - **D-943: The app is built without Gradle** by `android/build.sh`, and `.github/workflows/android.yml` starts it on an emulated phone. SDL's Java files
-  come from the `sdl2-sys` crate, so they always fit the library. The app needs Android 8 and OpenGL ES 3.0, and always runs on Low: only
-  the files of Low are in it. They are unpacked once after installing.
+  come from the `sdl2-sys` crate, so they always fit the library. The app needs Android 8 and OpenGL ES 3.0, and Automatic means Low on
+  it. Its files are unpacked once after installing. If it stops while it starts on Medium or High, the next start goes back to
+  Automatic. The automatic 3D resolution adapts on every level there, not only on Low.
 - **D-944: `android/test.keystore` is public on purpose.** It lets one test build replace another. A release needs a key of its own, kept out of the
   repository.
 - **D-945: Fingers fly with a stick that starts where the left thumb lands,** a throttle at the right edge and buttons beside it (`touch.rs`). Dragging

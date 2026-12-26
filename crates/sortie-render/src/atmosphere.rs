@@ -23,9 +23,9 @@ pub enum QualityTier {
 impl QualityTier {
     /// The tier to start with on the GPU a context reports: Potato for CPU
     /// rasterisers, High for discrete cards known to have power to spare,
-    /// Medium for everything else.
+    /// Medium for everything else, but Potato on a phone.
     pub fn for_gpu(renderer: &str, software_renderer: bool) -> Self {
-        if software_renderer {
+        if software_renderer || cfg!(target_os = "android") {
             return Self::Potato;
         }
         let r = renderer.to_ascii_lowercase();
