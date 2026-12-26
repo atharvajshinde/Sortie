@@ -485,10 +485,10 @@ fn every_jets_list_is_understood() {
                 }
             }
             let Some(on) = role.is_on(&p) else { continue };
-            let was = role.stop(c, rests(c), &p);
+            let was = role.stop(c, rests(c, role), &p);
             role.switch(&mut p, !on);
             p.cranking = (0..2).find(|&s| p.panel.starter(s) == StarterOrder::Start);
-            assert_ne!(role.stop(c, rests(c), &p), was, "{jet}: {}", c.id);
+            assert_ne!(role.stop(c, rests(c, role), &p), was, "{jet}: {}", c.id);
         }
     }
 }
@@ -542,4 +542,25 @@ fn only_a_jet_with_a_knob_for_them_lights_its_keys_apart() {
     assert_eq!(pad("f16c"), [0.0; 4]);
     let [x, y, w, h] = pad("f22a");
     assert!(x.abs() < 0.1 && y < 0.0 && w > 0.03 && w < 0.2 && h > 0.02 && h < 0.2);
+}
+
+#[test]
+fn every_control_can_be_turned_all_the_way_round() {
+    for jet in crate::jets::JETS {
+        let (fittings, _) = real(jet, "potato");
+        let mut places = Places::parked();
+        let mut cockpit = Cockpit::new(Arc::clone(&fittings), &places);
+        for i in 0..fittings.controls.len() {
+            cockpit.own[i] = usize::from(fittings.controls[i].kind == ControlKind::Guard);
+        }
+        for (i, c) in fittings.controls.iter().enumerate() {
+            for push in [Push::Next, Push::Back, Push::Up, Push::Down] {
+                for _ in 0..13 {
+                    cockpit.work(i, push, &mut places);
+                    let label = cockpit.state(i, &places);
+                    assert!(!label.is_empty(), "{jet}: {}", c.id);
+                }
+            }
+        }
+    }
 }

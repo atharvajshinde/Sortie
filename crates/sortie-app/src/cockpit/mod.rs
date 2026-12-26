@@ -81,8 +81,10 @@ impl Fittings {
 
 /// Places at which a control rests: its stops, or steps of a tenth for a knob
 /// that turns freely.
-fn rests(c: &Control) -> usize {
-    if c.kind == ControlKind::Knob && c.stops.len() == 2 {
+fn rests(c: &Control, role: Role) -> usize {
+    // In some jets a knob does the work of a switch, and has its two places.
+    let switch = matches!(role, Role::Panel(s) if !s.is_knob());
+    if c.kind == ControlKind::Knob && c.stops.len() == 2 && !switch {
         11
     } else {
         c.stops.len()
@@ -90,11 +92,12 @@ fn rests(c: &Control) -> usize {
 }
 
 /// How far a control is from its pose in the model at one of its rests.
-fn place(c: &Control, rest: usize) -> f32 {
-    if rests(c) == c.stops.len() {
+fn place(c: &Control, role: Role, rest: usize) -> f32 {
+    let rests = rests(c, role);
+    if rests == c.stops.len() {
         return c.stops[rest].1;
     }
-    let share = rest as f32 / (rests(c) - 1) as f32;
+    let share = rest as f32 / (rests - 1) as f32;
     c.stops[0].1 + share * (c.stops[1].1 - c.stops[0].1)
 }
 
@@ -210,14 +213,14 @@ impl Cockpit {
     fn stop(&self, i: usize, places: &Places) -> usize {
         let c = self.control(i);
         self.roles[i]
-            .stop(c, rests(c), places)
+            .stop(c, rests(c, self.roles[i]), places)
             .unwrap_or(self.own[i])
     }
 
     fn target(&self, i: usize, places: &Places) -> f32 {
         let c = self.control(i);
         if !c.spring_back || self.roles[i].starts().is_some() {
-            return place(c, self.stop(i, places));
+            return place(c, self.roles[i], self.stop(i, places));
         }
         let (stop, left_s) = self.pressed[i];
         let down = left_s > 0.0 || self.held.is_some_and(|h| h.0 == i);
@@ -315,7 +318,7 @@ impl Cockpit {
             return;
         }
         let before = (self.stop(i, places), *places);
-        let rests = rests(self.control(i));
+        let rests = rests(self.control(i), role);
         let to = push.step(before.0, rests);
         match role {
             Role::Weapon => places.step_weapon(push.forward()),
@@ -532,7 +535,7 @@ impl Cockpit {
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
             Role::Flare => "Press to release one of each".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
-            _ if rests(c) != c.stops.len() => format!("{}%", 10 * self.stop(i, places)),
+            role if rests(c, role) != c.stops.len() => format!("{}%", 10 * self.stop(i, places)),
             _ => sentence(&c.stops[self.stop(i, places)].0),
         }
     }
