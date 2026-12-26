@@ -408,7 +408,6 @@ fn layout(dpi: f32, size: (u32, u32), s: &TouchState, more: bool) -> Layout {
     }
     if more && !s.film {
         let there = |b: ButtonAction| match b {
-            ButtonAction::AutoStart => !s.online,
             ButtonAction::ShowScores | ButtonAction::Chat => s.online,
             ButtonAction::ToggleMasterArm => s.armed,
             _ => true,

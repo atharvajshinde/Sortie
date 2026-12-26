@@ -245,14 +245,14 @@ pub(crate) fn blasted(
 /// What is broken in one jet.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Faults {
-    broken: u64,
+    pub(super) broken: u64,
     /// Seconds that each engine has run without oil, or hung in a start.
-    dry_s: [f64; 2],
-    hung_s: f64,
+    pub(super) dry_s: [f64; 2],
+    pub(super) hung_s: f64,
     /// Seconds that the wheels have been out too fast.
-    fast_s: f64,
+    pub(super) fast_s: f64,
     /// Heat of the starter; at 1 it burns.
-    starter_heat: f64,
+    pub(super) starter_heat: f64,
     /// Wrong handling breaks parts.
     pub strict: bool,
 }

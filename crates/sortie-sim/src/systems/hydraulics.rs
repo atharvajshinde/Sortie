@@ -84,17 +84,17 @@ pub struct SurfacePower {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hydraulics {
     /// Pressure of each system, `0.0..=1.0` of normal.
-    pressure: [f64; MAX_HYDRAULICS],
+    pub(super) pressure: [f64; MAX_HYDRAULICS],
     /// Systems whose fluid has run out.
-    empty: [bool; MAX_HYDRAULICS],
+    pub(super) empty: [bool; MAX_HYDRAULICS],
     /// Uses of the brakes taken out of the accumulator.
-    brakes_used: u8,
+    pub(super) brakes_used: u8,
     /// The pedals hold the brakes on out of the accumulator.
-    braking: bool,
+    pub(super) braking: bool,
     /// Wear of the main tyres; 1 is a burst one.
-    tyres: [f64; 2],
+    pub(super) tyres: [f64; 2],
     /// The wheels were let fall by the emergency release.
-    released: bool,
+    pub(super) released: bool,
     /// The lever is down, but the wheels need the emergency release.
     pub needs_release: bool,
     /// Launch bar on the nose gear, 0 up to 1 down.

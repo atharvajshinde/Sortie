@@ -22,11 +22,14 @@ use sortie_sim::aircraft::{AircraftState, ControlInputs};
 use sortie_sim::airframe::Airframe;
 use sortie_sim::bombs::predict_impact;
 use sortie_sim::clouds::Clouds;
-use sortie_sim::combat::{CombatWorld, ExplosionKind, PlayerCombatCommands};
+use sortie_sim::combat::{CombatAircraft, CombatWorld, ExplosionKind, PlayerCombatCommands};
+use sortie_sim::damage::break_part;
 use sortie_sim::ejection::Verdict;
 use sortie_sim::gear::Pavement;
 use sortie_sim::ship_defence::ship_id;
 use sortie_sim::stores::StoreKind;
+use sortie_sim::systems::spec::Device;
+use sortie_sim::systems::{Panel, Part, Switch};
 use sortie_sim::wind::WindLevel;
 
 const GROUND_M: f64 = 1_000.0;
@@ -1193,4 +1196,170 @@ fn commands_find_their_time_on_a_hostile_link() {
         on_time > 2 * missing,
         "{on_time} on time, {missing} missing"
     );
+}
+
+/// What the pilot of seat `i` has set `t` seconds into the game.
+fn set_by(i: usize, t: f64) -> Panel {
+    let mut p = Panel::default();
+    let one: &[(f64, Switch, u8)] = &[
+        (6.0, Switch::Generator, 0),
+        (7.0, Switch::ProbeHeat, 1),
+        (8.0, Switch::LightStrobe, 1),
+        (8.0, Switch::LandingLight, 1),
+        (9.0, Switch::IdentMaster, 1),
+        (10.0, Switch::AirSource, 0),
+        (12.0, Switch::JammerMode, 2),
+        (13.0, Switch::Generator, 1),
+        (14.0, Switch::AutopilotPitch, 1),
+    ];
+    let two: &[(f64, Switch, u8)] = &[
+        (6.0, Switch::ExteriorLights, 0),
+        (7.0, Switch::OxygenSupply, 1),
+        (9.0, Switch::EngineControl, 1),
+        (11.0, Switch::FuelTransfer, 2),
+        (12.0, Switch::LightFormation, 200),
+    ];
+    for (at_s, s, to) in [one, two][i % 2] {
+        if t >= *at_s {
+            p.set(*s, *to);
+        }
+    }
+    // A knob that is turned all the time, and a button pressed for one tick.
+    p.set(Switch::PanelLight, (t * 20.0) as u8 % 200);
+    let tick = (t / SIM_DT_S).round() as u64;
+    p.turn(Switch::ElectricReset, tick.is_multiple_of(240));
+    p
+}
+
+fn own(game: &Game, i: usize) -> &CombatAircraft {
+    let id = u32::from(game.seats[i].client.own_id().expect("flies"));
+    game.server.world().aircraft_by_id(id).expect("there")
+}
+
+/// Client and server have the same cockpit and the same systems.
+fn same_jet(game: &Game, i: usize, link: &str) {
+    let (server, client) = (own(game, i), game.seats[i].world.player());
+    let differs: Vec<_> = (client.last_inputs.panel)
+        .moved_since(&server.last_inputs.panel)
+        .filter(|(s, _)| !s.springs() && !s.is_knob())
+        .collect();
+    assert!(differs.is_empty(), "{link}, seat {i}: {differs:?}");
+    let (a, b) = (server.state.systems, client.state.systems);
+    assert_eq!(a.faults.bits(), b.faults.bits(), "{link}, seat {i}");
+    assert_eq!(a.electrics.tripped, b.electrics.tripped, "{link}, seat {i}");
+    assert_eq!(a.power(), b.power(), "{link}, seat {i}");
+    assert_eq!(a.care.backup, b.care.backup, "{link}, seat {i}");
+    assert_eq!(a.air.supplied, b.air.supplied, "{link}, seat {i}");
+    for (x, y) in a.fuel.tanks().iter().zip(b.fuel.tanks()) {
+        assert!((x - y).abs() < 5.0, "{link}, seat {i}: {x} {y}");
+    }
+    let height = a.air.cabin_altitude_m() - b.air.cabin_altitude_m();
+    assert!(height.abs() < 150.0, "{link}, seat {i}: {height}");
+}
+
+#[test]
+fn two_jets_with_different_switches_agree_on_both_sides() {
+    for (link, name) in [
+        (LinkProfile::LAN, "good"),
+        (LinkProfile::BAD_WIFI, "bad"),
+        (LinkProfile::HOSTILE, "hostile"),
+    ] {
+        let mut game = Game::new(config(Mode::Teams, 0), &[link, link]);
+        let play = |i: usize, w: &CombatWorld, t: f64| {
+            let mut inputs = weave(&w.player().state, t, i);
+            inputs.panel = set_by(i, t);
+            (inputs, PlayerCombatCommands::default())
+        };
+        game.run(20.0, play);
+        for i in 0..2 {
+            same_jet(&game, i, name);
+            let mine = &own(&game, i).last_inputs.panel;
+            assert_eq!(mine.at(Switch::Generator), 1);
+            // The other pilot sees the lamps and hears the answer.
+            let other = &game.seats[1 - i].world;
+            let id = own(&game, i).callsign.clone();
+            let seen = (other.aircraft.iter()).find(|a| !a.is_player && a.callsign == id);
+            let seen = seen.unwrap_or_else(|| panic!("{name}: {id} is not seen"));
+            assert_eq!(seen.answers, i == 1, "{name}, seat {i}");
+            for s in [
+                Switch::ExteriorLights,
+                Switch::LightStrobe,
+                Switch::LandingLight,
+            ] {
+                assert_eq!(seen.last_inputs.panel.at(s), mine.at(s), "{name} {s:?}");
+            }
+        }
+        // A hit is known to the pilot in the blink of an eye.
+        let id = own(&game, 0).id;
+        let hit = game.server.world_mut().aircraft.iter_mut();
+        let hit = hit.into_iter().find(|a| a.id == id).expect("there");
+        for part in [
+            Part::Generator(0),
+            Part::Pump(0),
+            Part::Device(Device::Radar),
+        ] {
+            break_part(part, &mut hit.state, &mut hit.damage);
+        }
+        game.run(1.5, play);
+        let known = game.seats[0].world.player().state.systems;
+        assert!(known.faults.has(Part::Generator(0)), "{name}");
+        assert!(!known.electrics.powers(Device::Radar), "{name}");
+        same_jet(&game, 0, name);
+        let healthy = game.seats[1].world.player().state.systems;
+        assert!(!healthy.faults.any(), "{name}: only the one that was hit");
+    }
+}
+
+/// A new jet begins with a cockpit that is ready to fly, whatever the pilot
+/// had switched off in the last one.
+#[test]
+fn a_new_jet_has_a_new_cockpit() {
+    let mut game = Game::new(config(Mode::Teams, 0), &[LinkProfile::BAD_WIFI]);
+    game.run(6.0, |i, w, t| {
+        let mut inputs = weave(&w.player().state, t, i);
+        inputs.panel.set_fuel(t < 4.0);
+        (inputs, PlayerCombatCommands::default())
+    });
+    assert!(!own(&game, 0).state.engines().iter().any(|e| e.running));
+    game.seats[0].client.respawn();
+    game.run(9.0, |i, w, t| {
+        (
+            weave(&w.player().state, t, i),
+            PlayerCombatCommands::default(),
+        )
+    });
+    assert!(own(&game, 0).is_alive());
+    assert!(own(&game, 0).state.all_engines_run());
+    same_jet(&game, 0, "new");
+}
+
+/// The emergency jettison and the jammer work on the server, and both sides
+/// know what came of them.
+#[test]
+fn stores_are_thrown_off_and_a_jammer_is_seen_online() {
+    let links = [LinkProfile::BAD_WIFI; 2];
+    let mut game = Game::new(config(Mode::Teams, 0), &links);
+    // The strike loadout.
+    game.seats[0].client.carry(3);
+    let play = |i: usize, w: &CombatWorld, t: f64| {
+        let mut inputs = weave(&w.player().state, t, i);
+        let tick = (t / SIM_DT_S).round() as u64;
+        let p = &mut inputs.panel;
+        p.turn(Switch::JettisonEmergency, i == 0 && tick == 960);
+        p.set(Switch::JammerMode, if i == 0 { 3 } else { 0 });
+        (inputs, PlayerCombatCommands::default())
+    };
+    let gone = |ac: &CombatAircraft| ac.stores.slots().iter().filter(|s| !s.loaded).count();
+    game.run(7.0, play);
+    assert_eq!(gone(own(&game, 0)), 0);
+    game.run(8.0, play);
+    let left = gone(own(&game, 0));
+    assert!(left >= 2, "{left} are gone");
+    assert_eq!(gone(game.seats[0].world.player()), left);
+    // Its noise takes its time to warm up.
+    game.run(100.0, play);
+    let jams = own(&game, 0).defence.noise > 0.5;
+    let other = game.seats[1].world.aircraft.iter().find(|a| !a.is_player);
+    assert_eq!(other.map(|a| a.jams), Some(jams));
+    assert!(jams);
 }

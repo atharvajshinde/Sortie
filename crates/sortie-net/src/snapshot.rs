@@ -10,7 +10,10 @@ use sortie_sim::ejection::{Ejection, Verdict};
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::missile::{ActiveMissile, MissileTrack};
 use sortie_sim::stores::StoreKind;
+use sortie_sim::systems::spec::Device;
+use sortie_sim::systems::{KNOB_FULL, Panel, Switch};
 
+use crate::cockpit::SystemsRecord;
 use crate::protocol::POS;
 use crate::wire::WireError;
 use crate::wire::bits::{BitReader, BitWriter};
@@ -87,11 +90,50 @@ pub struct RemoteRecord {
     pub stores_gone: u16,
     /// Just put on the runway: nothing harms it yet.
     pub safe: bool,
+    /// It answers when it is asked who it is.
+    pub answers: bool,
+    /// It hides in the noise of its jammer.
+    pub jams: bool,
+    /// How its lamps are switched, in the order of [`LAMPS`].
+    pub lamps: [u8; LAMPS.len()],
+}
+
+/// Switches of the lamps that others see, and the bits for each. A knob is
+/// sent in eighths.
+pub const LAMPS: [(Switch, u32); 10] = [
+    (Switch::ExteriorLights, 1),
+    (Switch::LightFlash, 1),
+    (Switch::LightStrobe, 2),
+    (Switch::LightTail, 1),
+    (Switch::LightIdentification, 1),
+    (Switch::LightNose, 2),
+    (Switch::LandingLight, 2),
+    (Switch::LightMaster, 3),
+    (Switch::LightFormation, 3),
+    (Switch::LightRefuel, 3),
+];
+/// Bits of all of them.
+const LAMP_BITS: usize = 19;
+
+/// How the lamps of a jet are switched; all off without power.
+fn lamps_of(ac: &CombatAircraft) -> [u8; LAMPS.len()] {
+    let lit = ac.state.systems.electrics.powers(Device::ExteriorLights);
+    LAMPS.map(|(s, bits)| {
+        let at = ac.last_inputs.panel.at(s);
+        let knob = s.is_knob();
+        match (lit, knob) {
+            (false, _) if s == Switch::LightNose => 2,
+            (false, _) => 0,
+            (_, true) => (f32::from(at) / f32::from(KNOB_FULL) * 7.0).ceil() as u8,
+            _ => at.min((1 << bits) - 1),
+        }
+    })
 }
 
 impl RemoteRecord {
     /// Bits of one record.
-    pub const BITS: usize = 16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 7 + 16 + 6 + 1;
+    pub const BITS: usize =
+        16 + 72 + 48 + 41 + 39 + 18 + 28 + 7 + 5 + 5 + 5 + 4 + 7 + 16 + 6 + 1 + 2 + LAMP_BITS;
 
     /// Describes an aircraft of the server's world.
     pub fn of(ac: &CombatAircraft, firing: bool) -> Self {
@@ -127,6 +169,9 @@ impl RemoteRecord {
             torn: s.torn,
             stores_gone: ac.stores.gone_mask() as u16,
             safe: ac.safe,
+            answers: ac.answers,
+            jams: ac.jams || ac.defence.noise > 0.5,
+            lamps: lamps_of(ac),
         }
     }
 
@@ -160,6 +205,11 @@ impl RemoteRecord {
         w.uint(u64::from(self.torn.bits()), 7);
         w.uint(u64::from(self.stores_gone), 16);
         w.flag(self.safe);
+        w.flag(self.answers);
+        w.flag(self.jams);
+        for (at, (_, bits)) in self.lamps.iter().zip(LAMPS) {
+            w.uint(u64::from(*at), bits);
+        }
     }
 
     fn read(r: &mut BitReader<'_>) -> Result<Self, WireError> {
@@ -195,7 +245,24 @@ impl RemoteRecord {
             torn: Sections::from_bits(r.u8(7)?),
             stores_gone: r.u16(16)?,
             safe: r.flag()?,
+            answers: r.flag()?,
+            jams: r.flag()?,
+            lamps: {
+                let mut lamps = [0; LAMPS.len()];
+                for (at, (_, bits)) in lamps.iter_mut().zip(LAMPS) {
+                    *at = r.u8(bits)?;
+                }
+                lamps
+            },
         })
+    }
+
+    /// Puts the switches of its lamps where they stand.
+    pub fn put_lamps(&self, panel: &mut Panel) {
+        for (at, (s, _)) in self.lamps.iter().zip(LAMPS) {
+            let knob = f32::from(*at) / 7.0 * f32::from(KNOB_FULL);
+            panel.set(s, if s.is_knob() { knob.round() as u8 } else { *at });
+        }
     }
 
     /// Puts this record into an aircraft's state, for drawing and sensors.
@@ -725,6 +792,8 @@ pub struct Snapshot {
     pub lead: i16,
     /// The receiver's own aircraft.
     pub own: Option<OwnerRecord>,
+    /// How its systems are, if that is due.
+    pub systems: Option<SystemsRecord>,
     /// Other aircraft: those that were due and fitted.
     pub others: Vec<RemoteRecord>,
     /// Missiles in the air.
@@ -735,7 +804,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Bits before the lists.
-    pub const FIXED_BITS: usize = 32 + 16 + 1 + 6 + 5 + 5;
+    pub const FIXED_BITS: usize = 32 + 16 + 2 + 6 + 5 + 5;
     /// Most other aircraft in one snapshot.
     pub const MAX_OTHERS: usize = 63;
     /// Most missiles in one snapshot.
@@ -750,6 +819,10 @@ impl Snapshot {
         w.flag(self.own.is_some());
         if let Some(o) = &self.own {
             o.write(w);
+        }
+        w.flag(self.systems.is_some());
+        if let Some(s) = &self.systems {
+            s.write(w);
         }
         let others = &self.others[..self.others.len().min(Self::MAX_OTHERS)];
         w.uint(others.len() as u64, 6);
@@ -777,6 +850,11 @@ impl Snapshot {
         } else {
             None
         };
+        let systems = if r.flag()? {
+            Some(SystemsRecord::read(r)?)
+        } else {
+            None
+        };
         let n = r.u8(6)?;
         let others = (0..n)
             .map(|_| RemoteRecord::read(r))
@@ -793,6 +871,7 @@ impl Snapshot {
             tick,
             lead,
             own,
+            systems,
             others,
             missiles,
             bombs,

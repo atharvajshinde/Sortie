@@ -337,15 +337,15 @@ mod tests {
     }
 
     #[test]
-    fn online_a_pair_is_one_for_the_server_and_for_its_clients() {
+    fn online_the_own_pair_is_two_and_that_of_others_one() {
         for spec in twins() {
             let st = airborne(&spec);
             let (hands, cmds) = (ControlInputs::default(), PlayerCombatCommands::default());
             let mut client = CombatWorld::new(spec.clone(), st, 5);
             client.follower = true;
             client.step_tick(&hands, &cmds, &|_, _| 0.0, SIM_DT_S);
-            assert!(client.player().state.twin.is_none(), "{}", spec.id);
-            // Nor do the engines of a jet that is only shown here outlive the
+            assert!(client.player().state.twin.is_some(), "{}", spec.id);
+            // But the engines of a jet that is only shown here do not outlive the
             // message that says how it runs.
             client.player_mut().remote = crate::remote::Remote::Puppet(crate::remote::Puppet {
                 next: st,
@@ -353,9 +353,6 @@ mod tests {
             });
             client.step_tick(&hands, &cmds, &|_, _| 0.0, SIM_DT_S);
             assert!(client.player().state.twin.is_none(), "{}", spec.id);
-            let mut alone = CombatWorld::new(spec.clone(), st, 5);
-            alone.step_tick(&hands, &cmds, &|_, _| 0.0, SIM_DT_S);
-            assert!(alone.player().state.twin.is_some(), "{}", spec.id);
         }
     }
 }

@@ -256,7 +256,7 @@ impl EngineFeed {
 }
 
 /// Live dynamic state of the turbofan powerplant.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct EngineState {
     /// Core rotor speed fraction `n2_idle..=1.0` (0 when flamed out).
     pub n2: f64,

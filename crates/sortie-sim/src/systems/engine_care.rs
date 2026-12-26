@@ -40,20 +40,20 @@ pub struct EngineCare {
     /// Runs on the backup of its digital control.
     pub backup: [bool; 2],
     /// Seconds that a compressor stall still lasts.
-    stall_s: [f64; 2],
+    pub(super) stall_s: [f64; 2],
     /// The afterburner stays off after a stall until it is reset.
     pub burner_locked: [bool; 2],
     /// Throttle of the step before.
     throttle: Option<f64>,
     /// The pilot has cut the fuel to this engine.
-    fuel_cut: [bool; 2],
+    pub(super) fuel_cut: [bool; 2],
     /// The extinguisher has been used.
     pub bottle_used: bool,
     /// Seconds that it still blows.
-    bottle_s: f64,
+    pub(super) bottle_s: f64,
     /// Seconds that the fire burns, and burns without fuel.
-    fire_s: f64,
-    starved_s: f64,
+    pub(super) fire_s: f64,
+    pub(super) starved_s: f64,
 }
 
 /// What a fire does in one step.

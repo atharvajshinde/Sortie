@@ -131,7 +131,7 @@ impl FlightSession {
     /// The list that matters most now.
     pub(super) fn procedure(&self) -> Option<Procedure> {
         let me = self.world.player();
-        if self.online || !me.is_manned() {
+        if !me.is_manned() {
             return None;
         }
         let jet = &me.state;
@@ -190,8 +190,7 @@ impl FlightSession {
             let e = jet.engine_on(i);
             !e.running && e.health > WRECKED && !s.faults.is_dry(i)
         };
-        !self.online
-            && !jet.gear.weight_on_wheels
+        !jet.gear.weight_on_wheels
             && !me.damage.on_fire
             && !s.care.bottle_used
             && (0..jet.engines().len()).any(out)
@@ -742,5 +741,94 @@ mod tests {
             let bombs = left.contains(&StoreKind::Mk82);
             assert!(!bombs, "{jet}: {left:?}");
         }
+    }
+    /// The whole cockpit works in an online game: the server hears of the
+    /// switches, and what breaks there calls the pilot here.
+    #[test]
+    fn a_server_runs_the_same_cockpit() {
+        use std::net::{Ipv4Addr, SocketAddr};
+        use std::path::Path;
+
+        use sortie_net::client::{Client, Phase};
+        use sortie_net::fleet::Fleet;
+        use sortie_net::protocol::{MapInfo, Mode, Start};
+        use sortie_net::server::{Server, ServerConfig};
+        use sortie_net::transport::Udp;
+
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let fleet = || Fleet::load(&data).expect("jets");
+        let socket = || Udp::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).expect("socket");
+        let net = socket();
+        let at = net.local_addr().expect("address");
+        let config = ServerConfig {
+            name: "Test".to_owned(),
+            map: MapInfo {
+                theatre: "sierra".to_owned(),
+                sky: "noon".to_owned(),
+                weather: Default::default(),
+                mode: Mode::Teams,
+                score_limit: 0,
+                seed: 9,
+                wind: Default::default(),
+                start: Start::Air,
+            },
+            places: 2,
+            bots: 0,
+            content: 7,
+            arena: (0.0, 0.0),
+            bytes_per_s: 40_000.0,
+            pavements: Vec::new(),
+            cover: None,
+            clouds: Default::default(),
+            ships: Vec::new(),
+        };
+        let (terrain, mut s) = flying("f15c");
+        let ground = Terrain::load(&data.join("terrain/sierra")).expect("map");
+        let ground = Box::new(move |x: f64, z: f64| ground.height_at(x, z));
+        let mut server = Server::new(config, fleet(), ground, net);
+        let mut client = Client::join(socket(), at, "P", 7, 0.0);
+        s.start_online(&terrain);
+        s.handling = Handling::Full;
+        let mut now_s = 0.0;
+        let mut run = |s: &mut FlightSession, server: &mut Server<Udp>, seconds: f64| {
+            for _ in 0..(seconds * 60.0) as usize {
+                for _ in 0..2 {
+                    now_s += 1.0 / 120.0;
+                    server.step(now_s);
+                }
+                client.poll(now_s);
+                if matches!(client.phase(), Phase::Loading(_)) {
+                    client.loaded(&mut s.world, fleet(), now_s);
+                }
+                if *client.phase() == Phase::Playing {
+                    s.step_sim(&terrain, 1.0 / 60.0, Some(&mut client));
+                }
+            }
+            assert_eq!(*client.phase(), Phase::Playing);
+        };
+        run(&mut s, &mut server, 4.0);
+        for role in [Switch::Generator, Switch::Generator2].map(Role::Panel) {
+            click(&mut s, role);
+        }
+        run(&mut s, &mut server, 1.0);
+        let theirs = server.world().aircraft.iter().find(|a| a.callsign == "P");
+        let theirs = theirs.expect("the player's jet");
+        assert!(!theirs.last_inputs.panel.on(Switch::Generator));
+        assert!(!theirs.state.systems.electrics.powers(Device::Radar));
+        assert!(!s.powers(Device::Radar));
+        assert_eq!(s.trouble.map(|t| t.0), Some(Procedure::Electrics));
+        // The key works through the list, and the server follows.
+        for _ in 0..6 {
+            s.do_step();
+            run(&mut s, &mut server, 0.5);
+        }
+        assert!(s.powers(Device::Radar));
+
+        let hit = server.world_mut().aircraft.iter_mut();
+        let hit = hit.into_iter().find(|a| a.callsign == "P").expect("there");
+        break_part(Part::Oil(1), &mut hit.state, &mut hit.damage);
+        run(&mut s, &mut server, 0.5);
+        assert!(s.faults().contains(&"R OIL PRESS".to_owned()));
+        assert_eq!(s.trouble.map(|t| t.0), Some(Procedure::OilGone(1)));
     }
 }

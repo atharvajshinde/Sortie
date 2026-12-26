@@ -77,13 +77,16 @@ impl Radios {
         if panel.on(Switch::IdentFlash) || panel.on(Switch::IdentPosition) {
             self.ident_s = IDENT_S;
         }
-        self.answers = powered
-            && !panel.on(Switch::IdentMaster)
+        self.answers = powered && Self::is_set_to_answer(panel) && (self.codes || self.mode_3 != 0);
+    }
+
+    /// Whether the switches let the set answer.
+    pub fn is_set_to_answer(panel: &Panel) -> bool {
+        !panel.on(Switch::IdentMaster)
             && !panel.on(Switch::IdentReply)
             && (!panel.on(Switch::IdentMode1)
                 || !panel.on(Switch::IdentMode3)
                 || panel.at(Switch::IdentMode4) != 2)
-            && (self.codes || self.mode_3 != 0);
     }
 
     /// Whether the antenna of the set that answers reaches somebody, whose

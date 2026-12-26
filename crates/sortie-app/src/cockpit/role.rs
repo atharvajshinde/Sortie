@@ -28,8 +28,6 @@ pub struct Places {
     pub flare: bool,
     /// The jet can carry weapons.
     pub armed: bool,
-    /// The server runs the jet's systems, always switched on.
-    pub online: bool,
     /// Switches of the systems that stand wrong and that the pilot must see
     /// to, with the place where each belongs.
     pub astray: Astray,
@@ -59,7 +57,6 @@ impl Places {
             carries: [false; 2],
             flare: false,
             armed: true,
-            online: false,
             astray: Astray::default(),
         }
     }
@@ -274,12 +271,6 @@ impl Role {
             "page_cameras" => Self::Page(0, DisplayPage::Sensor),
             _ => return None,
         })
-    }
-
-    /// Part of the jet's systems, which only a flight without a server can
-    /// switch off.
-    pub fn is_system(self) -> bool {
-        matches!(self, Self::Panel(s) if !s.is_own_affair())
     }
 
     /// The engine whose starter it works.

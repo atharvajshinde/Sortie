@@ -14,8 +14,8 @@ use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine, SystemsSpec};
 use sortie_sim::systems::{
-    BATTERY_S, Handling, LINES, Lateral, Page, Part, Power, Radios, Rules, Source, Speaker, Switch,
-    Vertical, wanted,
+    BATTERY_S, Handling, LINES, Lateral, Page, Panel, Part, Power, Radios, Rules, Source, Speaker,
+    Switch, Vertical, wanted,
 };
 
 use super::FlightSession;
@@ -58,6 +58,31 @@ pub struct DueTask {
     pub look: Option<&'static str>,
     /// The control can be clicked from here.
     pub in_reach: bool,
+}
+
+/// How the lamp on the nose gear of a jet with these switches burns.
+pub(super) fn nose_lamp(panel: &Panel) -> LandingLight {
+    match panel.at(Switch::LightNose) {
+        0 => panel.landing_light(),
+        1 => LandingLight::Landing,
+        _ => LandingLight::Off,
+    }
+}
+
+/// How the other lamps of a jet with these switches burn.
+pub(super) fn lamps_of(panel: &Panel) -> JetLamps {
+    let all = panel.knob(Switch::LightMaster);
+    let on = |s| if panel.on(s) { all } else { 0.0 };
+    JetLamps {
+        position: on(Switch::ExteriorLights),
+        flashing: panel.on(Switch::LightFlash),
+        strobe: panel.at(Switch::LightStrobe),
+        strobe_level: all,
+        formation: all * panel.knob(Switch::LightFormation),
+        tail: on(Switch::LightTail),
+        refuel: all * panel.knob(Switch::LightRefuel),
+        identification: on(Switch::LightIdentification),
+    }
 }
 
 /// What the pages call a broken part.
@@ -145,7 +170,6 @@ impl FlightSession {
             ],
             flare: false,
             armed: self.armed(),
-            online: self.online,
             astray: self.astray(),
         }
     }
@@ -153,9 +177,6 @@ impl FlightSession {
     /// Switches that the pilot must see to. With the helper at work that is
     /// only one that the pilot has moved and that stops a start.
     fn astray(&self) -> Astray {
-        if self.online {
-            return Astray::default();
-        }
         let (panel, systems) = (&self.inputs.panel, &self.world.player().state.systems);
         let spec = &self.world.airframe.spec.systems;
         let wrong = |start: bool| {
@@ -198,9 +219,7 @@ impl FlightSession {
             if !pressed(key) {
                 continue;
             }
-            if p.online && role.is_system() {
-                self.set_note("NOT AVAILABLE ONLINE", NOTE_S, false);
-            } else if !p.armed && role.is_weapon() {
+            if !p.armed && role.is_weapon() {
                 self.set_note(UNARMED, NOTE_S, false);
             } else if let Some(on) = role.is_on(&p) {
                 role.switch(&mut p, !on);
@@ -212,12 +231,8 @@ impl FlightSession {
             self.cockpit.key_moved(Role::Panel(Switch::LandingLight));
         }
         if pressed(ButtonAction::Autopilot) {
-            if p.online {
-                self.set_note("NOT AVAILABLE ONLINE", NOTE_S, false);
-            } else {
-                p.panel.turn(Switch::Autopilot, true);
-                self.cockpit.key_moved(Role::Panel(Switch::Autopilot));
-            }
+            p.panel.turn(Switch::Autopilot, true);
+            self.cockpit.key_moved(Role::Panel(Switch::Autopilot));
         }
         if pressed(ButtonAction::CycleWeapon) && p.armed {
             p.step_weapon(true);
@@ -242,7 +257,7 @@ impl FlightSession {
         if pressed(ButtonAction::ToggleHelp) {
             self.show_help = !self.show_help;
         }
-        if pressed(ButtonAction::AutoStart) && !self.online && !self.do_step() {
+        if pressed(ButtonAction::AutoStart) && !self.do_step() {
             self.auto_start_s = match self.auto_start_s {
                 Some(_) => None,
                 None => Some(0.0),
@@ -345,7 +360,7 @@ impl FlightSession {
     /// Runs the checklist, the crew and the automatic start, and moves the
     /// panel. Call before the simulation steps.
     pub(super) fn step_panel(&mut self, dt_s: f64) {
-        if self.projector.is_none() && !self.online {
+        if self.projector.is_none() {
             self.step_helper();
             self.inputs.rules = Rules {
                 strict: self.handling == Handling::Full,
@@ -435,39 +450,23 @@ impl FlightSession {
         }
     }
 
-    /// Whether a device of the player's jet has power. A server keeps all of
-    /// them running.
+    /// Whether a device of the player's jet has power.
     pub(super) fn powers(&self, device: Device) -> bool {
-        self.online || self.world.player().state.systems.electrics.powers(device)
+        self.world.player().state.systems.electrics.powers(device)
     }
 
     /// How the lamp on the nose gear burns: as switched, with power.
     pub fn lamp(&self) -> LandingLight {
-        if !self.powers(Device::ExteriorLights) {
-            return LandingLight::Off;
-        }
-        match self.inputs.panel.at(Switch::LightNose) {
-            0 => self.inputs.panel.landing_light(),
-            1 => LandingLight::Landing,
-            _ => LandingLight::Off,
+        if self.powers(Device::ExteriorLights) {
+            nose_lamp(&self.inputs.panel)
+        } else {
+            LandingLight::Off
         }
     }
 
     /// How the other lamps outside are switched.
     pub(super) fn jet_lamps(&self) -> JetLamps {
-        let panel = &self.inputs.panel;
-        let all = panel.knob(Switch::LightMaster);
-        let on = |s| if panel.on(s) { all } else { 0.0 };
-        JetLamps {
-            position: on(Switch::ExteriorLights),
-            flashing: panel.on(Switch::LightFlash),
-            strobe: panel.at(Switch::LightStrobe),
-            strobe_level: all,
-            formation: all * panel.knob(Switch::LightFormation),
-            tail: on(Switch::LightTail),
-            refuel: all * panel.knob(Switch::LightRefuel),
-            identification: on(Switch::LightIdentification),
-        }
+        lamps_of(&self.inputs.panel)
     }
 
     /// The lights in the cockpit.
@@ -489,7 +488,7 @@ impl FlightSession {
             screens: on(Device::Displays),
             hud: on(Device::Hud) && on(Device::MissionComputer),
             threats: on(Device::Defence),
-            all: self.online || self.world.player().state.systems.power() == Power::Full,
+            all: self.world.player().state.systems.power() == Power::Full,
         }
     }
 
@@ -681,7 +680,7 @@ impl FlightSession {
             && !panel.on(Switch::DatalinkPower)
             && !panel.on(Switch::DatalinkMode);
         let mut others = (self.world.aircraft.iter())
-            .filter(|a| linked && a.id != me.id && a.friendly && a.is_alive())
+            .filter(|a| linked && a.id != me.id && a.friendly && a.answers && a.is_alive())
             .filter(|a| {
                 let to = a.state.pos_ned_m - me.state.pos_ned_m;
                 Radios::antenna_reaches(panel, me.state.att.conjugate() * to)

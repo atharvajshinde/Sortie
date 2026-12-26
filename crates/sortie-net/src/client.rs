@@ -20,10 +20,12 @@ use sortie_sim::radar_missile::RadarGuide;
 use sortie_sim::remote::{Puppet, Remote};
 use sortie_sim::ship_defence::ship_of;
 use sortie_sim::stores::StoreKind;
+use sortie_sim::systems::Panel;
 use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::{Channel, LinkStats};
-use crate::command::{Command, MAX_VIEW_LAG_TICKS, TICKS_PER_PACKET, write_commands};
+use crate::cockpit::{Aims, SystemsRecord, Told, with_panel};
+use crate::command::{Command, MAX_VIEW_LAG_TICKS, TICKS_PER_PACKET, life_of, write_commands};
 use crate::fleet::Fleet;
 use crate::interp::Track;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
@@ -102,6 +104,8 @@ pub struct ClientStats {
     pub snapshots: u64,
     /// Snapshots that corrected the own flight.
     pub corrections: u64,
+    /// Times the server's word about the own systems was another one.
+    pub system_corrections: u32,
     /// Aircraft shown within 10 km, summed over ticks. Those farther away
     /// are sent less often, and a guess there cannot be seen.
     pub shown: u64,
@@ -124,6 +128,9 @@ struct Past {
     /// State before the command.
     state: Option<AircraftState>,
     command: Command,
+    /// The cockpit in that tick, and what the autopilot flew to.
+    panel: Panel,
+    aims: Aims,
     /// Speed the cannon's recoil added in this tick, NED m/s.
     kick: DVec3,
 }
@@ -228,6 +235,9 @@ pub struct Client<T> {
     service: u8,
     pending_spawn: Option<(u16, u32, SpawnPlace)>,
     newest_own: Option<(u32, OwnerRecord)>,
+    newest_systems: Option<(u32, SystemsRecord)>,
+    /// What the server knows of the cockpit.
+    told: Told,
     applied_own: u32,
     tracks: HashMap<u16, Track>,
     missiles: Vec<(u32, MissileRecord)>,
@@ -290,6 +300,8 @@ impl<T: Transport> Client<T> {
             service: 0,
             pending_spawn: None,
             newest_own: None,
+            newest_systems: None,
+            told: Told::default(),
             applied_own: 0,
             tracks: HashMap::new(),
             missiles: Vec::new(),
@@ -695,6 +707,14 @@ impl<T: Transport> Client<T> {
         {
             self.newest_own = Some((s.tick, own));
         }
+        if let Some(systems) = s.systems
+            && self
+                .newest_systems
+                .as_ref()
+                .is_none_or(|(t, _)| s.tick > *t)
+        {
+            self.newest_systems = Some((s.tick, systems));
+        }
         for r in s.others {
             self.tracks.entry(r.id).or_default().push(s.tick, r);
         }
@@ -768,6 +788,16 @@ impl<T: Transport> Client<T> {
 
         // The own aircraft flies with exactly what the server will use.
         let flown = self.flown(command);
+        if let Some(own) = self.own {
+            let life = life_of(u32::from(own));
+            let aims = Aims::of(&world.player().state);
+            for m in self.told.news(self.tick, life, &inputs.panel, &aims) {
+                self.channel.send(ClientMessage::Moves(m).encode());
+            }
+        }
+        let aims = self.told.aims();
+        aims.put(&mut world.player_mut().state);
+        let hands = with_panel(flown.inputs(), &inputs.panel);
         let before = self.own.map(|_| world.player().state);
         let local = PlayerCombatCommands {
             master_arm: flown.master_arm(),
@@ -778,19 +808,21 @@ impl<T: Transport> Client<T> {
             drop_bomb: None,
             ..*cmds
         };
-        let mut events = world.step_tick(&flown.inputs(), &local, &ground, SIM_DT_S);
+        let mut events = world.step_tick(&hands, &local, &ground, SIM_DT_S);
         let mut kick = DVec3::ZERO;
         if let Some(mut plain) = before
             && world.player().is_alive()
         {
             let time_s = f64::from(self.tick) * SIM_DT_S;
-            world.fly_alone(&mut plain, &flown.inputs(), time_s, &ground, SIM_DT_S);
+            world.fly_alone(&mut plain, &hands, time_s, &ground, SIM_DT_S);
             kick = world.player().state.vel_ned_mps - plain.vel_ned_mps;
         }
         self.past.push_back(Past {
             tick: self.tick,
             state: before,
             command,
+            panel: inputs.panel,
+            aims,
             kick,
         });
         if self.past.len() > PAST_TICKS {
@@ -849,14 +881,19 @@ impl<T: Transport> Client<T> {
             player.equip_loadout(usize::from(self.loadout));
             player.safe = self.from_runway;
             let equipped = player.state;
+            // The new jet has a cockpit of its own, ready to fly.
+            self.told = Told::default();
+            self.newest_systems = None;
             for p in &mut self.past {
                 p.state = None;
+                (p.panel, p.aims) = (Panel::default(), Aims::default());
             }
             if let Some(now) = self.replay(world, tick, equipped, ground) {
                 world.player_mut().state = now;
             }
             self.fade = (DVec3::ZERO, DQuat::IDENTITY);
         }
+        self.settle_systems(world, ground);
         let Some((tick, record)) = self.newest_own else {
             return;
         };
@@ -879,6 +916,27 @@ impl<T: Transport> Client<T> {
         self.stats.corrections += 1;
         if let Some(now) = self.replay(world, tick, truth, ground) {
             self.stats.last_shift_m = (world.player().state.pos_ned_m - now.pos_ned_m).length();
+            self.move_own(world, now);
+        }
+    }
+
+    /// Compares the own systems with the newest word from the server.
+    fn settle_systems(&mut self, world: &mut CombatWorld, ground: &dyn Fn(f64, f64) -> f64) {
+        let Some((tick, record)) = self.newest_systems.take() else {
+            return;
+        };
+        let Some(Some(mut then)) = self.past.iter().find(|p| p.tick == tick).map(|p| p.state)
+        else {
+            // Too long ago to fly again: this is still nearer to the truth.
+            record.apply(&mut world.player_mut().state);
+            return;
+        };
+        if record.agrees_with(&then) {
+            return;
+        }
+        record.apply(&mut then);
+        self.stats.system_corrections += 1;
+        if let Some(now) = self.replay(world, tick, then, ground) {
             self.move_own(world, now);
         }
     }
@@ -912,6 +970,8 @@ impl<T: Transport> Client<T> {
                     tick,
                     state: None,
                     command: last.command,
+                    panel: last.panel,
+                    aims: last.aims,
                     kick: DVec3::ZERO,
                 }));
                 while self.past.len() > PAST_TICKS {
@@ -963,7 +1023,9 @@ impl<T: Transport> Client<T> {
                     Some(id) if from_runway => p.command.on_runway(id),
                     _ => p.command,
                 };
-                world.fly_alone(&mut s, &command.inputs(), time_s, &ground, SIM_DT_S);
+                p.aims.put(&mut s);
+                let hands = with_panel(command.inputs(), &p.panel);
+                world.fly_alone(&mut s, &hands, time_s, &ground, SIM_DT_S);
             }
             world.wear(&mut s, &world.player().damage, SIM_DT_S);
             s.vel_ned_mps += p.kick;
@@ -1259,6 +1321,8 @@ fn show_as(
         next.gear.compression_m = [0.0; 3];
     }
     ac.safe = r.safe;
+    (ac.answers, ac.jams) = (r.answers, r.jams);
+    r.put_lamps(&mut ac.last_inputs.panel);
     // Without it no other jet near the ground would cast a shadow.
     let at = next.render_pos_m();
     next.agl_m = at.y - ground(at.x, at.z);

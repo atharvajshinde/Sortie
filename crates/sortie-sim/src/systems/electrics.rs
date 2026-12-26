@@ -101,11 +101,11 @@ pub struct Electrics {
     pub source: Option<PowerSource>,
     /// The power cart of the ground crew is plugged in.
     pub cart: bool,
-    cart_s: f64,
-    cart_accepted: bool,
+    pub(super) cart_s: f64,
+    pub(super) cart_accepted: bool,
     buses: u8,
     devices: u32,
-    health: [f64; 2],
+    pub(super) health: [f64; 2],
 }
 
 impl Default for Electrics {

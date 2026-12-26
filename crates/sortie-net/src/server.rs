@@ -10,7 +10,7 @@ use sortie_core::rng::SplitMix64;
 use sortie_core::ships::{Harm, Ship};
 use sortie_sim::aircraft::{AircraftState, ControlInputs, START_FUEL_FRACTION};
 use sortie_sim::clouds::Clouds;
-use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::combat::{CombatAircraft, CombatWorld, PlayerCombatCommands};
 use sortie_sim::gear::Pavement;
 use sortie_sim::remote::{Remote, RemotePilot};
 use sortie_sim::solids::GroundCover;
@@ -19,7 +19,8 @@ use sortie_sim::{SIM_DT_S, frames};
 
 use crate::airfield::{FirstMoments, Places, Service, Work};
 use crate::channel::Channel;
-use crate::command::{Command, hold_still, read_commands};
+use crate::cockpit::{Seat, SystemsRecord, with_panel};
+use crate::command::{Command, hold_still, life_of, read_commands};
 use crate::fleet::Fleet;
 use crate::packet::{HEADER_BYTES, MAX_DATAGRAM, Packet, Refusal};
 use crate::protocol::{
@@ -194,6 +195,12 @@ struct Client {
     /// mod 16); unknown for a new aircraft until its first command, because
     /// old commands may still arrive.
     done: Option<[u8; 4]>,
+    /// The cockpit of the pilot.
+    seat: Seat,
+    /// Snapshots until its systems are sent again, and the damage that the
+    /// client was told of last.
+    systems_in: u32,
+    told_of: Option<[u64; 3]>,
     /// How long each aircraft has waited to be sent.
     urgency: HashMap<u32, f64>,
     hits: HashMap<u32, (u8, DVec3)>,
@@ -579,6 +586,9 @@ impl<T: Transport> Server<T> {
                 joined_s: self.now_s,
                 heard_s: self.now_s,
                 commands: BTreeMap::new(),
+                seat: Seat::default(),
+                systems_in: 0,
+                told_of: None,
                 last: Command::default(),
                 starved: 0,
                 newest: 0,
@@ -746,6 +756,13 @@ impl<T: Transport> Server<T> {
                     ac.damage.destroyed = true;
                 }
             }
+            ClientMessage::Moves(m) => {
+                let c = self.clients.get_mut(&player);
+                if c.is_some_and(|c| !c.seat.hear(m)) {
+                    tracing::warn!("player {player} moves far too many switches");
+                    self.remove(player, Refusal::Removed);
+                }
+            }
             ClientMessage::Chat(text) => {
                 let now = self.now_s;
                 let allowed = self
@@ -901,6 +918,8 @@ impl<T: Transport> Server<T> {
         if let Some(c) = self.clients.get_mut(&player) {
             // Commands for the coming ticks stay: the client flies them too.
             c.done = None;
+            c.seat = Seat::default();
+            (c.systems_in, c.told_of) = (0, None);
             c.last = Command::default();
             c.starved = 0;
         }
@@ -1075,11 +1094,13 @@ impl<T: Transport> Server<T> {
             } else {
                 c.last
             };
-            let mut inputs = cmd.inputs();
+            c.seat.step(self.tick, life_of(id));
+            c.seat.aims.put(&mut ac.state);
+            let mut inputs = with_panel(cmd.inputs(), &c.seat.panel);
             let mut gun = cmd.gun();
             if c.starved > REPEAT_TICKS {
                 if ac.state.gear.weight_on_wheels {
-                    inputs = hold_still();
+                    inputs = with_panel(hold_still(), &c.seat.panel);
                 } else {
                     level_out(&ac.state, &mut inputs);
                 }
@@ -1360,10 +1381,22 @@ impl<T: Transport> Server<T> {
             let own_record = own
                 .filter(|_| c.ready)
                 .map(|a| OwnerRecord::of(a).with_service(serviced));
+            // Its systems now and then, and at once when something breaks.
+            let harm = own.map(harm_of);
+            let due = c.systems_in == 0 || harm != c.told_of;
+            let systems = own
+                .filter(|_| c.ready && due)
+                .map(|a| SystemsRecord::of(&a.state));
+            if systems.is_some() {
+                (c.systems_in, c.told_of) = (SYSTEMS_EVERY, harm);
+            }
+            c.systems_in = c.systems_in.saturating_sub(1);
             let mut w = BitWriter::new();
             let room = MAX_DATAGRAM - HEADER_BYTES;
             // Messages may take what the own aircraft does not need.
-            let fixed = (Snapshot::FIXED_BITS + own_record.map_or(0, |o| o.bits())).div_ceil(8) + 1;
+            let own_bits = own_record.map_or(0, |o| o.bits())
+                + systems.as_ref().map_or(0, SystemsRecord::bits);
+            let fixed = (Snapshot::FIXED_BITS + own_bits).div_ceil(8) + 1;
             let header = c.channel.begin(self.now_s, room - fixed, &mut w);
             let mut left = room * 8 - w.bit_len() - fixed * 8;
             // A client still loading gets only messages and the clock.
@@ -1377,7 +1410,7 @@ impl<T: Transport> Server<T> {
                 ..Snapshot::default()
             };
             if c.ready {
-                snap.own = own_record;
+                (snap.own, snap.systems) = (own_record, systems);
                 let near_first = own.map_or(DVec3::ZERO, |a| a.state.pos_ned_m);
                 let mut near = missiles.clone();
                 near.sort_by(|a, b| {
@@ -1407,6 +1440,20 @@ impl<T: Transport> Server<T> {
             }
         }
     }
+}
+
+/// Snapshots from one word about the systems to the next: twice a second.
+const SYSTEMS_EVERY: u32 = 15;
+
+/// What a pilot has to know at once: broken parts, engines and flames.
+fn harm_of(ac: &CombatAircraft) -> [u64; 3] {
+    let health = |side| (ac.state.engine_on(side).health * 200.0).round() as u64;
+    let burns = u64::from(ac.damage.on_fire);
+    [
+        ac.state.systems.faults.bits(),
+        health(0) << 16 | health(1),
+        burns,
+    ]
 }
 
 /// Picks the aircraft to describe in this snapshot. Each one waits at a rate

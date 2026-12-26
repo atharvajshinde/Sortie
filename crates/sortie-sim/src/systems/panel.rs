@@ -708,52 +708,6 @@ impl Switch {
         matches!(self.row().care, Helped | Spring)
     }
 
-    /// Whether it changes nothing but lights and brakes, so that a pilot can
-    /// work it while a server runs the systems.
-    pub const fn is_own_affair(self) -> bool {
-        self.is_knob()
-            || self.is_for_navigation()
-            || matches!(
-                self,
-                Self::ParkingBrake
-                    | Self::ExteriorLights
-                    | Self::LandingLight
-                    | Self::LightStrobe
-                    | Self::LightFlash
-                    | Self::LightTail
-                    | Self::LightIdentification
-                    | Self::LightNose
-                    | Self::LampTest
-                    | Self::FuelGauge
-                    | Self::GearHorn
-                    | Self::HookBypass
-                    | Self::RadarPower
-                    | Self::RadarTransmit
-                    | Self::RadarMode
-                    | Self::RadarWidth
-                    | Self::RwrPower
-                    | Self::RwrSeparate
-                    | Self::RwrShip
-                    | Self::MissileWarning
-                    | Self::LaunchWarning
-                    | Self::SensorPower
-                    | Self::SensorLeft
-                    | Self::SensorRight
-                    | Self::LaserArm
-                    | Self::IdentAntenna
-                    | Self::HotMic
-                    | Self::PageWeather
-                    | Self::SeatHeight
-                    | Self::CameraCanard
-                    | Self::CameraNozzle
-                    | Self::CameraTail
-                    | Self::RecorderRun
-                    | Self::RecorderEvent
-                    | Self::TelemetryPower
-                    | Self::TelemetryStrain
-            )
-    }
-
     /// Whether no engine can be started while it stands wrong.
     pub const fn stops_a_start(self) -> bool {
         matches!(
@@ -773,13 +727,6 @@ impl Switch {
                 | Self::Channel1
                 | Self::Channel2
         )
-    }
-
-    /// Whether it changes only what the pilot sees and hears of navigation and
-    /// radios. A server has no part in that.
-    const fn is_for_navigation(self) -> bool {
-        let i = self.index();
-        i >= Self::InertialMode.index() && i <= Self::DataControl.index()
     }
 
     /// Whether it goes back to its first stop when let go.

@@ -9,6 +9,7 @@ mod armament;
 mod defence;
 mod electrics;
 mod engine_care;
+pub mod exchange;
 mod faults;
 mod flight_control;
 mod fuel;

@@ -49,15 +49,15 @@ pub struct Supply {
 pub struct FuelState {
     /// Fuel in each tank, kg: those of [`FuelSpec::tanks`], then the external
     /// ones.
-    tanks: Tanks,
+    pub(super) tanks: Tanks,
     /// Which external tanks hang on the jet.
-    fitted: [bool; MAX_EXTERNAL],
+    pub(super) fitted: [bool; MAX_EXTERNAL],
     /// Refuelling door or probe, 0 shut to 1 open.
     pub door: f64,
     /// Rate of all leaks, kg/s.
     leak_kg_s: f64,
     /// How the leaks share it: left wing, right wing, body.
-    holes: [f64; MAX_TANKS],
+    pub(super) holes: [f64; MAX_TANKS],
     /// Fuel leaves through the dump pipe.
     pub dumping: bool,
     /// The pumps have power.

@@ -370,6 +370,12 @@ impl FlightSession {
         }
     }
 
+    /// Whether another jet says who it is. A friend that does not looks like
+    /// anybody.
+    pub(super) fn answers(&self, id: u32) -> bool {
+        self.world.aircraft_by_id(id).is_none_or(|a| a.answers)
+    }
+
     /// The radar's contacts and what the flight sees besides, as they are
     /// drawn.
     pub(super) fn drawn_contacts(
@@ -402,7 +408,7 @@ impl FlightSession {
                 range_m: c.range_m as f32,
                 closure_mps: c.closure_mps as f32,
                 locked: c.locked,
-                friendly: c.friendly,
+                friendly: c.friendly && self.answers(c.id),
                 jammed: c.jammed,
                 remembered: c.remembered,
                 linked: false,

@@ -39,9 +39,9 @@ pub struct Starter {
     pub speed: f64,
     /// Pressure bottles that are full.
     pub bottles: u8,
-    refill_s: f64,
+    pub(super) refill_s: f64,
     /// It has hold of the engine in `crank`.
-    pulls: bool,
+    pub(super) pulls: bool,
 }
 
 impl Starter {

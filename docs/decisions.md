@@ -2187,3 +2187,13 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-1045: The lists are our own words for what this simulation does,** not copies of a flight manual.
 - **D-1046: Missions can break and mend parts, move switches, read them and set how often things fail** (`breaks`, `repairs`, `controls`, `failures` in what `step` returns;
   `player.broken` and `player.controls` in what it gets). A name that does not exist is an error, a part that this jet lacks is passed over.
+- **D-1047: Online, every switch works, and the server runs the systems of each jet** as the client does. "Not available online" is gone. A client sends each move of a
+  switch once, reliably, with the tick from which it counts; stick and throttle go as before. `PROTOCOL_VERSION` is 14, so 0.6.0 and 0.7.0 cannot play together.
+- **D-1048: Twice a second, and at once when something breaks, a pilot gets the whole state of the own systems from the server** (about 300 bytes). One list of values
+  (`systems/exchange.rs`) serves to send, to receive and to compare. If the client was right nothing happens, else it flies the last moments again with the true state.
+- **D-1049: A switch that moved twice moves again one tick later on the server** if both moves come late together, so that no press of a button is lost.
+- **D-1050: Both engines of a twin are separate online too.** Until now a server flew them as one, so one could not be shut down.
+- **D-1051: Others see how the lamps outside are switched, and a friend that does not answer is drawn like anybody.** The identity switch, the radio's power and an electrical
+  failure all silence a jet. A jammer that is on hides its jet from other pilots' radar.
+- **D-1052: Online nothing breaks by wrong handling or by chance,** only by hits: one pilot's choice of a harder game must not decide a fight between several.
+- **D-1053: A new jet online has a new cockpit,** ready to fly, whatever was switched off in the last one.

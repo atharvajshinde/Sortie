@@ -8,6 +8,7 @@ use sortie_sim::aircraft::{AircraftSpec, AircraftState, START_FUEL_FRACTION};
 use sortie_sim::frames;
 use sortie_sim::wind::{Wind, WindLevel};
 
+use crate::cockpit::Moves;
 use crate::fleet::JET_BITS;
 use crate::packet::MAX_NAME;
 use crate::wire::WireError;
@@ -18,7 +19,7 @@ use crate::wire::quant::Signed;
 /// flies, because the client works out its own flight ahead of the server, or
 /// to the height of the ground, or to what a radar sees, because the client
 /// works out its own display.
-pub const PROTOCOL_VERSION: u16 = 13;
+pub const PROTOCOL_VERSION: u16 = 14;
 /// Bits for a loadout index in an aircraft's `stores.ron`.
 pub const LOADOUT_BITS: u32 = 4;
 /// Port used when none is given.
@@ -453,7 +454,7 @@ pub enum ServerMessage {
 }
 
 /// Reliable messages from a client.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ClientMessage {
     /// Loading is done; put me into the game.
     Ready {
@@ -468,6 +469,8 @@ pub enum ClientMessage {
     Respawn,
     /// A line of chat.
     Chat(String),
+    /// Something in the cockpit was moved.
+    Moves(Moves),
 }
 
 fn write_player(w: &mut BitWriter, p: Option<u8>) {
@@ -706,6 +709,10 @@ impl ClientMessage {
                 w.uint(2, 4);
                 w.text(text, MAX_CHAT);
             }
+            Self::Moves(m) => {
+                w.uint(3, 4);
+                m.write(&mut w);
+            }
         }
         w.finish()
     }
@@ -721,6 +728,7 @@ impl ClientMessage {
             },
             1 => Self::Respawn,
             2 => Self::Chat(clean(&r.text(MAX_CHAT)?)),
+            3 => Self::Moves(Moves::read(r)?),
             _ => return Err(WireError::Invalid("client message")),
         })
     }

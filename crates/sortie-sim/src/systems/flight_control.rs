@@ -145,7 +145,7 @@ pub struct FlightControl {
     /// Places of its switches for which `holds` was taken.
     asked: (u8, u8),
     /// Switched on by its button.
-    by_button: bool,
+    pub(super) by_button: bool,
     /// Seconds for which its button, the override and the terrain warning
     /// still count as held.
     held_s: [f64; 3],
@@ -164,7 +164,7 @@ pub struct FlightControl {
     /// The take-off trim is set.
     pub takeoff_trim: bool,
     /// Seconds of the self-test that have passed.
-    test_s: Option<f64>,
+    pub(super) test_s: Option<f64>,
     /// The self-test has gone through.
     pub tested: bool,
     /// The computer lost its power in flight and wants a reset.

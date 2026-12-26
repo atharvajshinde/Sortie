@@ -340,17 +340,6 @@ fn nothing_pretends_to_work() {
     seat.settle();
     assert!(seat.places == was && seat.drawn("fuel_transfer") > 0.5);
     assert_eq!(seat.label("fuel_transfer"), "Not simulated");
-    // A server runs the systems of an online jet.
-    seat.places.online = true;
-    seat.click("battery");
-    assert!(!seat.places.panel.on(Switch::Battery));
-    assert_eq!(seat.label("battery"), "Not available online");
-    seat.click("gear_handle");
-    assert!(!seat.places.gear_down);
-    // The brake holds the jet while the crew fills it.
-    let set = seat.places.panel.on(Switch::ParkingBrake);
-    seat.click("parking_brake");
-    assert_ne!(seat.places.panel.on(Switch::ParkingBrake), set);
 }
 
 #[test]

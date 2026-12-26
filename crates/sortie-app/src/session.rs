@@ -49,6 +49,7 @@ use sortie_sim::gear::Pavement;
 use sortie_sim::gun::{BodyPose, GunTrace};
 use sortie_sim::missile::{SeekerStatus, SeekerTone};
 use sortie_sim::moisture::Climate;
+use sortie_sim::remote::Remote;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec};
@@ -1165,6 +1166,9 @@ impl FlightSession {
             .inputs()
         };
         self.feet_on_brakes = start == Start::Runway;
+        // Its switches are new too, and nobody has touched them.
+        self.helper = Helper::default();
+        (self.trouble, self.has_flown) = (None, false);
         // The way back that was shown belongs to the jet before.
         self.ramp.reset();
         self.locked_target_id = None;
@@ -2048,7 +2052,7 @@ impl FlightSession {
         let home = points.get(ways.len()).cloned();
         let nav = &mut self.world.nav;
         nav.lead(&points, range.or(way).or(home));
-        nav.radios.assisted = self.online || self.handling == Handling::Assisted;
+        nav.radios.assisted = self.handling == Handling::Assisted;
         if nav.stations.is_empty() {
             nav.stations = (fields.iter())
                 .filter_map(|f| {
@@ -2610,7 +2614,7 @@ impl FlightSession {
                     screen_u: u,
                     screen_v: v,
                     range_m: c.range_m as f32,
-                    friendly: c.friendly,
+                    friendly: c.friendly && self.answers(c.id),
                 });
                 hc += 1;
             }
@@ -2723,7 +2727,7 @@ impl FlightSession {
                     off_boresight_deg: off_bore_deg as f32,
                     gun_pipper_uv,
                     gun_hits: lcos.is_some_and(|g| g.miss_m < GUN_HIT_M) && range_m < GUN_RANGE_M,
-                    friendly: tgt.friendly,
+                    friendly: tgt.friendly && tgt.answers,
                     jammed: radar_sim.iter().any(|c| c.locked && c.jammed),
                 }
             });
@@ -2960,6 +2964,11 @@ impl FlightSession {
                 anim.loose = loose_parts(ac, blend, pos, turn);
                 let glance = self.glances.get(&ac.id).copied().unwrap_or_default();
                 (anim.head_yaw_rad, anim.head_pitch_rad) = (glance.yaw_rad, glance.pitch_rad);
+                if matches!(ac.remote, Remote::Puppet(_)) {
+                    // The server says how its pilot has switched them.
+                    anim.landing_light = panel::nose_lamp(&ac.last_inputs.panel);
+                    anim.lamps = panel::lamps_of(&ac.last_inputs.panel);
+                }
                 if ac.is_player {
                     let head = &self.camera.head;
                     (anim.head_yaw_rad, anim.head_pitch_rad) = (head.yaw_rad(), head.pitch_rad());

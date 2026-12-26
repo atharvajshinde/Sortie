@@ -65,17 +65,17 @@ pub(super) const ANTI_ICE_OFF: u8 = 2;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AirState {
     /// Pressure in the cabin; `None` until the first step.
-    cabin_pa: Option<f64>,
+    pub(super) cabin_pa: Option<f64>,
     /// Fog on the inside of the canopy, `0.0..=1.0`.
     pub fog: f64,
     /// Heat of the avionics; at 1 they shut down.
-    heat: f64,
+    pub(super) heat: f64,
     /// They have shut down.
     pub hot: bool,
     /// Liquid oxygen used up, `0.0..=1.0`.
     pub oxygen_used: f64,
     /// Seconds taken from the emergency bottle.
-    emergency_used_s: f64,
+    pub(super) emergency_used_s: f64,
     /// The usual supply works, whatever the emergency lever does.
     pub supplied: bool,
     /// The mask gives oxygen.

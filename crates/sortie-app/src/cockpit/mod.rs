@@ -442,10 +442,7 @@ impl Cockpit {
 
     /// Why control `i` does nothing now.
     fn refusal(&self, i: usize, places: &Places) -> Option<&'static str> {
-        if !places.armed && self.roles[i].is_weapon() {
-            return Some("This jet is unarmed");
-        }
-        (places.online && self.roles[i].is_system()).then_some("Not available online")
+        (!places.armed && self.roles[i].is_weapon()).then_some("This jet is unarmed")
     }
 
     /// The control that moved since the last call, for its sound.

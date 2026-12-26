@@ -49,7 +49,7 @@ use crate::sensors::{
 use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, ship_of};
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{Slot, StoreKind, StoresState};
-use crate::systems::spec::Consumer;
+use crate::systems::spec::{Consumer, Device};
 use crate::systems::{
     Armament, Danger, Defence, FLAME_SEEN_M, Failures, Moment, Motion, Navigation, Panel, Part,
     Radar, RadarHealth, RadarMode, Radios, Refusal, Release, Rules, Switch, Track, bay_of, fuse_s,
@@ -135,6 +135,8 @@ pub struct CombatAircraft {
     pub armament: Armament,
     /// Its pilot is told by a jammer of the mission to hide it in noise.
     pub jams: bool,
+    /// It answers when a friend asks who it is.
+    pub answers: bool,
 }
 
 /// What a fuel tank outside adds to the echo of a jet built to have none, m^2
@@ -636,6 +638,7 @@ impl CombatWorld {
             defence: Defence::default(),
             armament: Armament::default(),
             jams: false,
+            answers: true,
         };
         Self {
             airframe,
@@ -739,6 +742,7 @@ impl CombatWorld {
             defence: Defence::default(),
             armament: Armament::default(),
             jams: false,
+            answers: true,
         };
         self.aircraft.push(ac.built());
         id
@@ -1100,6 +1104,11 @@ impl CombatWorld {
         let Some(i) = ac.armament.leaving(dt_s) else {
             return;
         };
+        if self.follower {
+            // The server throws it off, and says so.
+            ac.armament.has_left(i);
+            return;
+        }
         let bay = (ac.stores.slots().get(i)).and_then(|s| bay_of(ac.airframe.bays, i, s));
         if bay.is_some_and(|b| !ac.state.bays.ready(b)) {
             return;
@@ -1424,9 +1433,6 @@ impl CombatWorld {
         let p = state.pos_ned_m;
         let blowing = self.wind.at(p, -p.z - ground_height_m(p.y, -p.x), time_s);
         self.feel_ground(state);
-        if self.follower {
-            state.twin = None;
-        }
         let spec = &self.player().airframe.spec;
         let from = state.pos_ned_m;
         step_aircraft(spec, state, inputs, blowing, ground_height_m, dt_s);
@@ -1468,9 +1474,6 @@ impl CombatWorld {
         // Record pre-step poses for swept projectile collision.
         for ac in &mut self.aircraft {
             ac.prev_pose = ac.pose();
-            if self.serves || self.follower {
-                ac.state.twin = None;
-            }
         }
 
         // Collect decisions & step every aircraft through the real 6-DOF flight model.
@@ -1525,6 +1528,8 @@ impl CombatWorld {
                     cmds = PlayerCombatCommands::default();
                 }
                 self.aircraft[idx].last_inputs = inputs;
+                self.aircraft[idx].answers = Radios::is_set_to_answer(&inputs.panel)
+                    && (self.aircraft[idx].state.systems.electrics).powers(Device::Radios);
                 let release = self.protect(idx, &inputs.panel, cmds.deploy_flare, dt_s);
                 let drop = self.arm(idx, &inputs.panel, &cmds, &mut events, dt_s);
                 self.aircraft[idx].radar.follows = cmds.locked_target_id;
@@ -1826,8 +1831,8 @@ impl CombatWorld {
             if ac.state.systems.moves(systems, Consumer::WeaponBays) {
                 ac.state.bays.step(dt_s);
             }
+            self.throw_off(idx, &mut events, dt_s);
             if !self.follower {
-                self.throw_off(idx, &mut events, dt_s);
                 let rules = self.aircraft[idx].last_inputs.rules;
                 self.step_failures(idx, rules, dt_s);
             }

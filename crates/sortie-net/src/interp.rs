@@ -156,6 +156,9 @@ fn between(a: &RemoteRecord, b: &RemoteRecord, t0: f64, t1: f64, t: f64) -> Remo
         empty: late.empty,
         torn: late.torn,
         safe: late.safe,
+        answers: late.answers,
+        jams: late.jams,
+        lamps: late.lamps,
     }
 }
 
@@ -191,6 +194,9 @@ mod tests {
             empty: false,
             torn: Default::default(),
             safe: false,
+            answers: true,
+            jams: false,
+            lamps: Default::default(),
         }
     }
 

@@ -9,6 +9,7 @@ use sortie_core::rng::SplitMix64;
 use sortie_core::ships::{Harm, Sinking};
 use sortie_core::sky_state::Weather;
 use sortie_net::client::{Client, Phase};
+use sortie_net::cockpit::{Aims, Moves, SystemsRecord};
 use sortie_net::packet::{Header, MAX_DATAGRAM, PADDED, Packet, Refusal};
 use sortie_net::protocol::{
     Cause, ClientMessage, MapInfo, Mode, RosterEntry, ServerInfo, ServerMessage, Side, SpawnPlace,
@@ -21,6 +22,7 @@ use sortie_net::wire::bits::BitReader;
 use sortie_net::wire::seq::Seq;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
 use sortie_sim::combat::{CombatWorld, PlayerCombatCommands};
+use sortie_sim::systems::Switch;
 use sortie_sim::wind::WindLevel;
 
 fn map() -> MapInfo {
@@ -34,6 +36,11 @@ fn map() -> MapInfo {
         wind: WindLevel::Strong,
         start: Start::Runway,
     }
+}
+
+fn jet_spec() -> AircraftSpec {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    AircraftSpec::load(&data.join("aircraft/fa18c/aircraft.ron")).expect("jet")
 }
 
 fn packets() -> Vec<Packet> {
@@ -188,6 +195,16 @@ fn packets_and_messages_come_back_unchanged() {
         },
         ClientMessage::Respawn,
         ClientMessage::Chat("hi".to_owned()),
+        ClientMessage::Moves(Moves {
+            tick: 90,
+            life: 4,
+            switches: vec![(Switch::AntiIce, 2), (Switch::PanelLight, 77)],
+            aims: Some(Aims {
+                steer_to_m: Some((1_500.0, -80.5)),
+                heading_rad: None,
+                low_m: Some(100.0),
+            }),
+        }),
     ] {
         assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
     }
@@ -195,6 +212,14 @@ fn packets_and_messages_come_back_unchanged() {
         tick: 420,
         lead: -2,
         own: None,
+        systems: Some(SystemsRecord::of(&AircraftState::airborne(
+            &jet_spec(),
+            pos_ned_m,
+            0.0,
+            200.0,
+            0.5,
+            0.8,
+        ))),
         others: vec![RemoteRecord {
             id: 7,
             pos_ned_m,
@@ -217,6 +242,9 @@ fn packets_and_messages_come_back_unchanged() {
             empty: false,
             torn: sortie_core::breakup::Sections::from_bits(0b100_0010),
             safe: true,
+            answers: false,
+            jams: true,
+            lamps: [1, 0, 3, 1, 0, 2, 1, 7, 4, 0],
         }],
         missiles: vec![
             MissileRecord {
