@@ -1907,3 +1907,49 @@ The whole of it is in `docs/radar-plan.md`.
   onto an SDL2 software canvas so it needs no OpenGL. Uses `sortie-update` and `sortie-fetch` to install, registers Start Menu /
   desktop shortcuts and per-user Windows `HKCU\...\Uninstall\Sortie` (no admin rights), handles `--uninstall` and `--apply-update`
   swap-helper duties, and packs delta releases (`--pack-release`). A full offline `.zip` (Windows) and `.tar.zst` (Linux) remain available.
+
+## Warships that shoot back (0.6.0, 2026-12-25)
+
+- **D-900: A warship has a radar, one missile in the air at a time, and two 20 mm guns** (`sortie-sim/src/ship_defence.rs`). `guard` in `ships.ron` or
+  a mission says whom it shoots at: `Peaceful` (the default), `WhenHit` (every jet, from the first hit) or `Enemy` (the player's side).
+  The warship off Nordland is `WhenHit`, so whoever leaves it alone is left alone. Mission 22 keeps its peaceful one and its balance.
+- **D-901: The missile needs the light of the ship's radar until it hits.** Behind a hill, low over the waves, or once the ship is sinking, it
+  goes blind. Chaff and a turn across it work as against an AIM-120. The warning receiver hears the ship from 35 km and the missile from its
+  launch. Mass, size and warhead are the published ones of a RIM-7M; thrust, drag, 22 g and the reach of 11 km are estimated.
+- **D-902: Low and fast is the way in.** The radar sees 22 km, but a jet below 40 m only within 4 km. The crew needs 8 s to fire, and nearer
+  than 1.8 km the missile is of no use, so a jet at 270 m/s gets through. All four figures are chosen for the game. In the tests a pilot who
+  comes in low wins mission 23 in 8 of 8 flights, and one who dives from 1,500 m is shot down.
+- **D-903: The guns fire by the clock of the ships,** 0.9 s in every 2.6 s, so every machine of an online game shows the same bursts without a
+  message; the server alone counts hits and sends the missiles. Their aim wanders by 10 mrad (estimated). Rate and magazine are those published
+  for the Phalanx Block 1. What a ship fires never hurts a ship. A pilot lost to a ship counts as a crash, and nobody gets the kill.
+- **D-904: Network protocol 13 and film format 5,** because flights near a warship now end differently. Older films no longer play.
+
+## Spoken radio calls (0.6.0, 2026-12-25)
+
+- **D-910: The words are in `data/radio/lines.ron`, the voices are made offline.** `scripts/radio_voices.py` speaks every line and writes a small mono
+  MP3. The game only plays files, with the decoder that it has for music, so there is no new crate and no speech program in it. A file is
+  named after its words, so a changed line cannot play the old recording, and a test fails until the script has run again.
+- **D-911: Two voices, both free for any use.** The wingman is Piper's `en_US-joe-medium`: recorded for speech programs, given away as CC0, and
+  trained from a CC0 voice. The controller, who is also the instructor, is `en_US-libritts-high` (CC BY 4.0, trained from scratch), with five
+  of its speakers averaged so that it is nobody's voice. Many other Piper voices do not qualify, because they were recorded or first trained under
+  terms that forbid commercial use. Piper itself is GPL; it is a tool on the maker's computer, and nothing of it is shipped.
+- **D-912: A speech recogniser checks each line** (Whisper `base.en`), after the sound of the radio set is put on it. The script repeats a line up to
+  six times and keeps the attempt that was understood best.
+- **D-913: One voice at a time.** Missiles and "check your six" cut everything else off. The rest wait, the important ones first, and lapse after 2.5 s
+  (bandits), 5 s (kills) or 15 s (fuel, losses). The same call comes again after 3 to 120 s at the earliest, a hint after 30 s. While
+  somebody speaks, jet, weapons and warning tones drop to 60 % and music gives way.
+- **D-914: The wingman speaks while Viper 2 lives, the controller otherwise.** In training only the instructor speaks, apart from low fuel. A bandit is called
+  once within 12 km, by the clock and as high or low, and again after a minute. Fuel is called at 20 %, before the alarm at 15 %. These
+  figures are chosen for the game.
+- **D-915: Online, only what the player's own jet knows is said**: missiles with their radar on, kills and low fuel. No calls about heat seekers or enemies
+  behind, which would give other people's ambushes away.
+- **D-916: Subtitles stand on the objective card,** with the name of the speaker. The instructor has none, because the hint that is read out is there
+  already. Whoever turns **Flight hints** off hears no hints either. At 0 % volume the subtitles stay; **Radio calls: Off** removes both.
+  Films and the scene of the eclipse are without radio.
+
+## Weapons of others are heard (0.6.0, 2026-12-25)
+
+- **D-920: Launches and guns of everybody else make a sound** (`others_fire.rs`): enemies, wingmen, other players and ships. It leaves where the weapon
+  fired and arrives at 340 m/s, so it comes late, and whoever flies away faster than sound does not hear it.
+- **D-921: Launches carry 8 km and guns 4 km,** at full loudness within 200 m. These figures are chosen for the game: in a real cockpit the
+  own engine would drown nearly all of it. From the cockpit both sound dull. The volume is the one for **Weapons**.

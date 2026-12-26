@@ -8,6 +8,7 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use sdl2::keyboard::{KeyboardState, Keycode};
 use sortie_assets::liveries::{DISPLAY, STANDARD};
+use sortie_audio::radio::{Cue, Radio, RadioBook};
 use sortie_audio::{AudioEngine, AudioFrameInput, MusicPlayer, PlayState};
 use sortie_core::night::NightSky;
 use sortie_core::ships::ShipKind;
@@ -18,7 +19,7 @@ use sortie_render::clouds::CloudWeather;
 use sortie_render::scene::Scene;
 use sortie_render::ui_overlay::{Sheet, UiBanner, UiOverlay};
 use sortie_render::{QualityTier, Renderer};
-use sortie_script::desc::{EnemySpawn, MissionEntry};
+use sortie_script::desc::{EnemySpawn, MissionEntry, MissionKind};
 use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missions};
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
@@ -47,6 +48,7 @@ use crate::menu_pointer::MenuInput;
 use crate::online::{Event, Lobby};
 use crate::packs::{self, Installed};
 use crate::pilot::AutoLook;
+use crate::radio;
 use crate::session::{CrashDemo, DueTask, EngineDemo, FlightSession, page_opacity, sky_palette};
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
@@ -219,6 +221,8 @@ pub struct Game {
     lent: Option<String>,
     song_cue: SongCue,
     lobby: Lobby,
+    /// Spoken calls; nothing if their lines cannot be read.
+    radio: Option<(Radio, radio::Watch)>,
     wardrobe: Wardrobe,
     /// What the jet in the Hangar wears until the next picture is there.
     hangar_livery: String,
@@ -333,6 +337,13 @@ impl Game {
             lent: None,
             song_cue: SongCue::Unset,
             lobby: Lobby::default(),
+            radio: match RadioBook::load(&data_dir.join("radio")) {
+                Ok(book) => Some((Radio::new(Arc::new(book)), radio::Watch::default())),
+                Err(e) => {
+                    tracing::warn!("no radio calls: {e}");
+                    None
+                }
+            },
             wardrobe,
             hangar_livery: STANDARD.to_owned(),
             page_online: None,
@@ -2017,6 +2028,47 @@ impl Game {
         flight.recorder.observe(&fl.world);
     }
 
+    /// Says what there is to say about the flight, and gives the subtitle.
+    fn talk(&mut self, audio: &mut AudioEngine, dt_s: f64) -> Option<String> {
+        let (radio, watch) = self.radio.as_mut()?;
+        let mut held = false;
+        let mut training = false;
+        match &self.flight {
+            Some(f) if self.settings.radio_calls && self.aside.is_none() => {
+                let s = &f.session;
+                let online = f.launch == Launch::Online;
+                let paused = self.menu.is_open() && !online;
+                training = s
+                    .mission
+                    .as_ref()
+                    .is_some_and(|m| m.desc.kind == MissionKind::Training);
+                held = s.ending.is_dark() && !paused;
+                // The scene of the eclipse belongs to the song.
+                if !paused && s.eclipse_film.is_none() {
+                    let hints = self.settings.flight_hints;
+                    watch.look(
+                        &s.world,
+                        s.mission.as_ref(),
+                        online,
+                        s.new_jet,
+                        hints,
+                        radio,
+                    );
+                }
+            }
+            _ => {
+                watch.restart();
+                radio.restart();
+            }
+        }
+        match radio.step(dt_s, held) {
+            Some(Cue::Say(words)) => audio.speak(Some(words)),
+            Some(Cue::Stop) => audio.speak(None),
+            None => {}
+        }
+        radio::subtitle(radio, training)
+    }
+
     /// Builds the frame: the flight if there is one, else the jet preview,
     /// with the menus and cards over it.
     pub fn frame(
@@ -2052,6 +2104,7 @@ impl Game {
             }
             self.advance(dt_s);
         }
+        let subtitle = self.talk(io.audio, dt_s);
         let writing = self.menu.page() == Some(Page::Chat);
         let mut ui = UiOverlay {
             night,
@@ -2151,7 +2204,7 @@ impl Game {
                 };
                 let p = f.session.world.player().state.render_pos_m();
                 let home = leaving_area_return_heading_deg(p.x, p.z, t.extent_m());
-                ui.banner = with_leaving_area_banner(objective, home);
+                ui.banner = with_subtitle(with_leaving_area_banner(objective, home), subtitle);
                 // The music page shows the player itself; in flight a
                 // notice is enough.
                 ui.toast = io.music.notice().map(str::to_owned);
@@ -2324,6 +2377,22 @@ fn eject_card(s: &FlightSession, config: &InputConfig) -> Option<UiBanner> {
         header: if holds { "Ejecting" } else { "Sinking" }.to_owned(),
         lines: vec![format!("Hold {key} to eject.")],
         accent: true,
+    })
+}
+
+/// The card with what is being said on the radio below it.
+fn with_subtitle(card: Option<UiBanner>, said: Option<String>) -> Option<UiBanner> {
+    let Some(said) = said else { return card };
+    Some(match card {
+        Some(mut b) => {
+            b.lines.push(said);
+            b
+        }
+        None => UiBanner {
+            header: said,
+            lines: Vec::new(),
+            accent: false,
+        },
     })
 }
 

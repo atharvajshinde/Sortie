@@ -144,6 +144,16 @@ The crew member, the wheel chocks and the taxi line are shapes made in code (`cr
 `ramp.rs`). The start-up, switch and taxi sounds are synthesised (`crates/sortie-audio/src/start_voice.rs`, `switches.rs`).
 No recording, model or picture was used. All of it is under the project's licence.
 
+## Voices on the radio
+
+Computer speech, made with [Piper](https://github.com/OHF-Voice/piper1-gpl) by `scripts/radio_voices.py`. All of it is changed: filtered to sound
+like a radio. No model and no part of Piper is shipped.
+
+| Asset | Local Path | Attribution | Licence | Source URL |
+|-------|------------|-------------|---------|------------|
+| **Controller and instructor**: voice model `en_US-libritts-high`, five speakers averaged | `data/radio/control/` | LibriTTS corpus by Heiga Zen et al. (Google), from LibriVox recordings; voice model (MIT) from rhasspy/piper-voices | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (corpus) | https://www.openslr.org/60/ and https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts/high |
+| **Wingman**: voice model `en_US-joe-medium` | `data/radio/wingman/` | Nabu Casa Voice Datasets; voice model (MIT) from rhasspy/piper-voices | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (recordings) | https://github.com/OHF-Voice/voice-datasets and https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/joe/medium |
+
 ## Airbase
 
 Buildings, vehicles, flight line equipment, signs and markings are shapes made in code (`crates/sortie-render/src/airbase/`). No

@@ -36,7 +36,7 @@ pub const EXT: &str = "film";
 pub const MAGIC: &[u8; 8] = b"SRTIFILM";
 /// Current on-disk film format version. It also changes when the same flight
 /// would play out differently.
-pub const FORMAT_VERSION: u16 = 4;
+pub const FORMAT_VERSION: u16 = 5;
 /// Hard ceiling on header size so corrupted length prefixes cannot allocate
 /// unbounded memory.
 const MAX_HEADER_BYTES: usize = 64 * 1024;

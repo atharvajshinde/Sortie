@@ -18,6 +18,7 @@ use sortie_sim::damage::{DamageState, ExplosionEvent};
 use sortie_sim::missile::{ActiveMissile, Flare};
 use sortie_sim::radar_missile::RadarGuide;
 use sortie_sim::remote::{Puppet, Remote};
+use sortie_sim::ship_defence::ship_of;
 use sortie_sim::{SIM_DT_S, frames};
 
 use crate::channel::{Channel, LinkStats};
@@ -1080,6 +1081,8 @@ impl<T: Transport> Client<T> {
             let local = |id: u16| {
                 if self.own == Some(id) {
                     PLAYER_ID
+                } else if ship_of(u32::from(id)).is_some() {
+                    u32::from(id)
                 } else {
                     REMOTE_BASE + u32::from(id)
                 }
@@ -1126,6 +1129,7 @@ impl<T: Transport> Client<T> {
                     active: m.active,
                     blind_s: 0.0,
                     decoy: None,
+                    needs_light: ship_of(u32::from(m.shooter)).is_some(),
                 });
             }
             shown.push(out);

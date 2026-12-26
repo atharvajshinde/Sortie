@@ -6,6 +6,7 @@ use sortie_core::ships::{Ship, ShipPose};
 use crate::bombs::BombImpact;
 use crate::combat::CombatTickEvents;
 use crate::frames;
+use crate::ship_defence::ship_of;
 
 /// A shell or bomb this near to a ship struck it, metres.
 const TOUCH_M: f64 = 0.6;
@@ -52,7 +53,8 @@ pub(crate) fn strike_with_rounds(
             return true;
         };
         hits.push(r.pos_ned_m);
-        if decides {
+        // What a ship fires at a jet does no harm to other ships.
+        if decides && ship_of(r.shooter_id).is_none() {
             hit_by(r.shooter_id);
             if ship.hit_by_round(at, time_s) {
                 sunk.push(i);

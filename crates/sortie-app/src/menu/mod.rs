@@ -243,6 +243,8 @@ enum Field {
     Weapons,
     Warnings,
     PilotSounds,
+    RadioCalls,
+    RadioVolume,
     Units,
     HudBrightness,
     GunSight,
@@ -1047,6 +1049,7 @@ fn percent_field(s: &mut Settings, f: Field) -> Option<(&mut u8, u8)> {
         Field::Weapons => (&mut s.weapons_percent, 0),
         Field::Warnings => (&mut s.warnings_percent, 0),
         Field::PilotSounds => (&mut s.pilot_percent, 0),
+        Field::RadioVolume => (&mut s.radio_percent, 0),
         Field::HudBrightness => (&mut s.hud_brightness_percent, Settings::MIN_HUD),
         Field::CameraShake => (&mut s.camera_shake_percent, 0),
         Field::LookStrength => (&mut s.pilot.strength_percent, 0),
@@ -1194,6 +1197,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::NightCards => s.night_cards = !s.night_cards,
         Field::FlightHints => s.flight_hints = !s.flight_hints,
         Field::TaxiLine => s.taxi_line = !s.taxi_line,
+        Field::RadioCalls => s.radio_calls = !s.radio_calls,
         Field::DefaultGraphics => s.reset_graphics(),
         Field::DefaultSkyEffects => s.sky_effects = SkyEffects::default(),
         Field::DefaultSound => {
@@ -1202,6 +1206,8 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
             s.weapons_percent = d.weapons_percent;
             s.warnings_percent = d.warnings_percent;
             s.pilot_percent = d.pilot_percent;
+            s.radio_calls = d.radio_calls;
+            s.radio_percent = d.radio_percent;
         }
         Field::DefaultInterface => {
             s.units = d.units;
@@ -1223,7 +1229,8 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         | Field::CameraShake
         | Field::LookStrength
         | Field::HeadMovement
-        | Field::HorizonTilt => {}
+        | Field::HorizonTilt
+        | Field::RadioVolume => {}
     }
 }
 

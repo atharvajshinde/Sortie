@@ -212,6 +212,18 @@ impl ShipKind {
     }
 }
 
+/// Whom a ship shoots at. Only a [`ShipKind::Warship`] has weapons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Guard {
+    /// Nobody.
+    #[default]
+    Peaceful,
+    /// Every jet in reach, from the first hit it takes.
+    WhenHit,
+    /// The player's side.
+    Enemy,
+}
+
 /// One ship as a map or a mission describes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShipPlan {
@@ -228,6 +240,9 @@ pub struct ShipPlan {
     /// How far along its course it is when the clock starts, metres.
     #[serde(default)]
     pub start_m: f64,
+    /// Whom it shoots at.
+    #[serde(default)]
+    pub guard: Guard,
 }
 
 /// Why the ships of a map could not be loaded.
@@ -466,6 +481,8 @@ pub struct Ship {
     pub kind: ShipKind,
     /// What it has suffered.
     pub harm: Harm,
+    /// Whom it shoots at.
+    pub guard: Guard,
     route: Arc<Route>,
     speed_mps: f64,
     start_m: f64,
@@ -485,6 +502,7 @@ impl Ship {
         Self {
             kind: plan.kind,
             harm: Harm::default(),
+            guard: plan.guard,
             route: Arc::new(Route::new(&plan.route, plan.closed, turn_m)),
             speed_mps: plan.speed_mps.max(0.0),
             start_m: plan.start_m,
@@ -735,6 +753,7 @@ mod tests {
             closed,
             speed_mps: 10.0,
             start_m: 500.0,
+            guard: Guard::default(),
         }
     }
 

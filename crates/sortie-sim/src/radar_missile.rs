@@ -41,6 +41,9 @@ pub struct RadarGuide {
     pub blind_s: f64,
     /// The cloud of chaff that it takes for the target.
     pub decoy: Option<u64>,
+    /// Its seeker sees only what the radar that fired it lights up, as that
+    /// of a ship's missile.
+    pub needs_light: bool,
 }
 
 impl RadarGuide {
@@ -53,6 +56,17 @@ impl RadarGuide {
             active: false,
             blind_s: 0.0,
             decoy: None,
+            needs_light: false,
+        }
+    }
+
+    /// Fired by a ship at `target`: it looks for the echo of the ship's radar
+    /// from the start, and the target hears that radar change its tune.
+    pub fn from_ship(target: &IrAircraftSource) -> Self {
+        Self {
+            active: true,
+            needs_light: true,
+            ..Self::new(target)
         }
     }
 
@@ -92,7 +106,8 @@ impl RadarGuide {
         let too_faint = share < 1.0 && rel.length() > SEEKER_RANGE_M * 1.1 * share;
         let own_eyes = self.active && !too_faint;
         let sees = if own_eyes {
-            seeker_sees(pos_ned_m, believed, t, share, ground_height_m)
+            (linked || !self.needs_light)
+                && seeker_sees(pos_ned_m, believed, t, share, ground_height_m)
         } else {
             linked
         };
@@ -265,6 +280,7 @@ mod tests {
             let scene = MissileScene {
                 aim9: &aim9,
                 aim120: &aim120,
+                ship: &aim120,
                 targets: &[target],
                 flares,
                 chaff: &chaff,

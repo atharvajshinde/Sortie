@@ -943,6 +943,7 @@ mod tests {
             closed: false,
             speed_mps: 10.0,
             start_m: 4_000.0,
+            guard: Default::default(),
         };
         let ship = Ship::new(&plan, 0);
         let r = ribs(&ship, 0.0);
@@ -962,6 +963,7 @@ mod tests {
             closed: false,
             speed_mps: 8.0,
             start_m: 100.0,
+            guard: Default::default(),
         };
         let mut ship = Ship::new(&plan, 0);
         let puffs = |ship: &Ship, t: f64| {
