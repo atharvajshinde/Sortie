@@ -1888,3 +1888,22 @@ The whole of it is in `docs/radar-plan.md`.
   `SORTIE_PACKS_URL` points the game at a test server, and `--drop FILE` acts as a drop on the window.
 - **D-882: One line in the main menu and above the missions mentions a map's missing pack,** on Medium and High only, never in flight.
   `Del` on it, or a switch under Settings > Packs, removes it for good.
+
+## In-game delta updates and Sortie Setup (2026-12-25)
+
+- **D-885: `sortie-update` implements per-file delta releases without adding new third-party dependencies.** Each platform ships
+  `sortie-<platform>.files` (every shipped file compressed individually with zlib via `flate2`, already locked for `png`) and
+  `sortie-<platform>.manifest` (RON: format, version, platform, and per file: validated relative path, size, SHA-256, byte offset,
+  compressed length, executable bit). SHA-256 is pure-Rust FIPS 180-4 (`sha256.rs`). Adjacent needed byte ranges are coalesced and
+  fetched with `sortie-fetch`, decompressed with strict size and SHA-256 checks into `.sortie-update/stage/`.
+- **D-886: Updates swap through a persistent journal (`journal.ron`) with automatic rollback at every phase.** Old files are moved into
+  `.sortie-update/backup/` before staged files are moved into place; `rollback` restores every backed-up file idempotently after a power
+  cut, locked-file error, or crash before the new version reaches the main menu (`confirm_launch`). Player config and packs
+  (`~/.config/sortie`, `%APPDATA%\sortie`) are never touched.
+- **D-887: In-game updater checks once at startup on a worker thread (opt-out in Settings > Updates), never during a flight, never
+  without a click.** Online version mismatches also link to Settings > Updates. Writable installs (Windows Setup, Linux `~/.local`,
+  unpacked `.tar.zst`) update in place; AppImage, Flatpak and system `.deb` installs notify and open the GitHub release page.
+- **D-888: `sortie-setup` replaces Inno Setup on Windows and adds a Linux setup program.** Drawn with `ab_glyph` (embedded B612 font)
+  onto an SDL2 software canvas so it needs no OpenGL. Uses `sortie-update` and `sortie-fetch` to install, registers Start Menu /
+  desktop shortcuts and per-user Windows `HKCU\...\Uninstall\Sortie` (no admin rights), handles `--uninstall` and `--apply-update`
+  swap-helper duties, and packs delta releases (`--pack-release`). A full offline `.zip` (Windows) and `.tar.zst` (Linux) remain available.

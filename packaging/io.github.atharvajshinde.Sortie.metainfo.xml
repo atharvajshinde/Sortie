@@ -10,14 +10,15 @@
   </developer>
   <description>
     <p>
-      Fly an F-16C over the Sierra Nevada, built from real heights and satellite pictures. The jet has a full flight
-      model, fly-by-wire controls, a working 3D cockpit, a cannon and heat-seeking missiles.
+      Fly six modern tactical jets over the Sierra Nevada and the coast of northern Norway, built from real heights
+      and satellite data. Full 6-DOF flight models, fly-by-wire controls, working 3D cockpits, cannons, missiles,
+      bombs, and online dogfights.
     </p>
     <ul>
-      <li>Training flights and combat missions against computer pilots</li>
+      <li>Training flights, combat missions, and a ten-flight campaign against computer pilots</li>
       <li>Online play on a local network or by address</li>
       <li>Keyboard, mouse, gamepad and joystick</li>
-      <li>Three quality levels, from OpenGL 3.1 or OpenGL ES 3.0 up</li>
+      <li>Three quality levels, from OpenGL 3.3 or OpenGL ES 3.0 up</li>
     </ul>
     <p>
       The game opens with a song that it cannot include. The first start says which one it is and where to put your own

@@ -23,6 +23,7 @@ sortie-net.workspace = true
 sortie-script.workspace = true
 sortie-sim.workspace = true
 sortie-terrain.workspace = true
+sortie-update.workspace = true
 glam.workspace = true
 ron.workspace = true
 sdl2.workspace = true

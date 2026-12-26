@@ -31,6 +31,7 @@ use crate::online::{OnlineSettings, cannot_join, team_scores};
 use crate::packs::{self, Offer};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 use crate::start_place::StartPlace;
+use crate::updater::UpdateState;
 
 /// A page's content before layout.
 pub(super) struct Content {
@@ -174,6 +175,7 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::PilotLook => "Looks at",
         Page::Credits => "Credits",
         Page::Packs => "Packs",
+        Page::Updates => "Updates",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
         Page::NeedSong => "One song is missing",
@@ -208,6 +210,7 @@ pub(super) fn place(page: Page) -> Place {
         | Page::PilotLook
         | Page::Credits
         | Page::Packs
+        | Page::Updates
         | Page::Logbook
         | Page::Films => Place::Wide,
         _ => Place::Left,
@@ -264,6 +267,7 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "settings/pilot" => vec![P::Main, P::Settings, P::Pilot],
         "settings/pilot/looks" => vec![P::Main, P::Settings, P::Pilot, P::PilotLook],
         "settings/packs" => vec![P::Main, P::Settings, P::Packs],
+        "settings/updates" => vec![P::Main, P::Settings, P::Updates],
         "settings/credits" => vec![P::Main, P::Settings, P::Credits],
         "pause" => vec![P::Pause],
         "pause/objectives" => vec![P::Pause, P::Objectives],
@@ -372,6 +376,7 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
         Page::PilotLook => pilot_look(d),
         Page::Credits => credits(),
         Page::Packs => packs(d),
+        Page::Updates => updates(d),
         Page::Quit => vec![
             action("Stay", Act::Back, ""),
             action("Quit to desktop", Act::Do(Command::Quit), ""),
@@ -484,8 +489,59 @@ fn main(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
         ),
         link("Quit", Page::Quit, "Close Sortie."),
     ]);
+    rows.extend(update_hint(d));
     rows.extend(pack_hint(menu, d));
     rows
+}
+
+/// One line in the main menu when a newer version of Sortie is out.
+fn update_hint(d: &MenuData<'_>) -> Option<Row> {
+    if d.flight.is_some() {
+        return None;
+    }
+    match d.updater.state() {
+        UpdateState::Available {
+            version,
+            download_bytes,
+            ..
+        } => {
+            let detail = if d.updater.kind().install_dir().is_some() {
+                packs::size_label(download_bytes)
+            } else {
+                "New release".to_owned()
+            };
+            Some(link_with(
+                &format!("Update to Sortie {version}"),
+                detail,
+                Page::Updates,
+                "Only changed files are downloaded. Nothing happens without a click.",
+            ))
+        }
+        UpdateState::Downloading {
+            version,
+            done_bytes,
+            total_bytes,
+            ..
+        } => {
+            let pct = done_bytes
+                .saturating_mul(100)
+                .checked_div(total_bytes)
+                .map_or_else(|| "Downloading".to_owned(), |p| format!("{p}%"));
+            Some(link_with(
+                &format!("Updating to Sortie {version}"),
+                pct,
+                Page::Updates,
+                "Downloading in the background. You can open Updates to check progress or cancel.",
+            ))
+        }
+        UpdateState::ReadyToApply { version } => Some(link_with(
+            &format!("Restart to apply Sortie {version}"),
+            "Ready".to_owned(),
+            Page::Updates,
+            "All files are verified and ready to swap on restart.",
+        )),
+        _ => None,
+    }
 }
 
 /// One line about the pack of the chosen map, while it is missing and would
@@ -615,6 +671,22 @@ fn online(menu: &Menu, d: &MenuData<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     if !d.online.message.is_empty() {
         rows.push(text(d.online.message.clone()));
+        if d.online.message.contains("different version") {
+            let label = match d.updater.state() {
+                UpdateState::Available { version, .. } => {
+                    format!("Update to Sortie {version}")
+                }
+                UpdateState::ReadyToApply { version } => {
+                    format!("Restart to apply Sortie {version}")
+                }
+                _ => "Check for a Sortie update".to_owned(),
+            };
+            rows.push(link(
+                &label,
+                Page::Updates,
+                "Online games require the same version of Sortie.",
+            ));
+        }
     }
     rows.push(entry(
         menu,
@@ -1475,6 +1547,11 @@ fn settings() -> Vec<Row> {
             "Packs",
             Page::Packs,
             "Finer ground for the maps. Free, and the game is complete without.",
+        ),
+        link(
+            "Updates",
+            Page::Updates,
+            "Check for newer versions of Sortie and download only changed files.",
         ),
         link("Credits", Page::Credits, "Who made the parts of Sortie."),
     ]
@@ -2464,6 +2541,136 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
     } else {
         rows.push(download(&format!("Download, {size}")));
     }
+}
+
+/// Updates page: check version, download delta, or open the release page for
+/// managed packages (AppImage, Flatpak, deb).
+fn updates(d: &MenuData<'_>) -> Vec<Row> {
+    use sortie_update::InstallKind;
+
+    let mut rows = vec![
+        fact("Installed version", d.updater.current_version()),
+        choice(
+            "Check at startup",
+            on_off(d.settings.check_updates),
+            Act::Set(Field::CheckUpdates),
+            "Asks once when Sortie starts. Never during a flight, no personal data sent.",
+        ),
+    ];
+
+    match d.updater.state() {
+        UpdateState::Idle => {
+            rows.push(action(
+                "Check for updates",
+                Act::Do(Command::CheckUpdate),
+                "Checks GitHub Releases for a newer version.",
+            ));
+        }
+        UpdateState::Checking => {
+            rows.push(fact("Status", "Checking for updates..."));
+        }
+        UpdateState::UpToDate => {
+            rows.push(fact("Status", "Sortie is up to date."));
+            rows.push(action(
+                "Check again",
+                Act::Do(Command::CheckUpdate),
+                "Checks GitHub Releases again.",
+            ));
+        }
+        UpdateState::Available {
+            version,
+            download_bytes,
+            changed_files,
+            full_bytes,
+        } => {
+            rows.push(heading(&format!("Sortie {version} is available")));
+            match d.updater.kind() {
+                InstallKind::SelfUpdating(_) => {
+                    rows.push(fact(
+                        "Download size",
+                        format!(
+                            "{} ({changed_files} changed files; full release is {})",
+                            packs::size_label(download_bytes),
+                            packs::size_label(full_bytes),
+                        ),
+                    ));
+                    rows.push(primary(
+                        &format!(
+                            "Download update, {}",
+                            packs::size_label(download_bytes)
+                        ),
+                        Act::Do(Command::DownloadUpdate),
+                        "Fetches only changed files into a staging folder. Settings and packs are untouched.",
+                    ));
+                }
+                InstallKind::External(kind) => {
+                    rows.push(text(format!(
+                        "This copy runs from {kind}, which cannot be patched file by file. Download Sortie {version} from the release page."
+                    )));
+                    rows.push(primary(
+                        "Open the release page",
+                        Act::Do(Command::OpenReleasePage),
+                        "Opens your browser.",
+                    ));
+                }
+            }
+        }
+        UpdateState::Downloading {
+            version,
+            done_bytes,
+            total_bytes,
+            files_done,
+            files_total,
+            waiting,
+        } => {
+            rows.push(heading(&format!("Downloading Sortie {version}")));
+            let now = match done_bytes.saturating_mul(100).checked_div(total_bytes) {
+                None => "Connecting".to_owned(),
+                Some(pct) => format!(
+                    "{pct}%, {} of {} ({files_done}/{files_total} files)",
+                    packs::size_label(done_bytes),
+                    packs::size_label(total_bytes),
+                ),
+            };
+            if waiting {
+                rows.push(warning("Waiting for connection", now));
+            } else {
+                rows.push(fact("Progress", now));
+            }
+            rows.push(action(
+                "Cancel download",
+                Act::Do(Command::CancelUpdate),
+                "Stops the download. What has arrived is kept for later.",
+            ));
+        }
+        UpdateState::ReadyToApply { version } => {
+            rows.push(heading(&format!("Sortie {version} is ready")));
+            rows.push(text(
+                "Every file has been checked. Sortie will close, swap the files safely, and start the new version. If anything goes wrong, the old version is restored automatically.",
+            ));
+            rows.push(primary(
+                "Restart and apply update",
+                Act::Do(Command::ApplyUpdate),
+                "Closes Sortie, applies the update, and relaunches.",
+            ));
+        }
+        UpdateState::Failed(why) => {
+            rows.push(warning("Update", "Failed"));
+            rows.push(text(why));
+            rows.push(action(
+                "Check again",
+                Act::Do(Command::CheckUpdate),
+                "Try checking for updates again.",
+            ));
+            rows.push(action(
+                "Open the release page",
+                Act::Do(Command::OpenReleasePage),
+                "Opens GitHub Releases in your browser.",
+            ));
+        }
+    }
+
+    rows
 }
 
 /// The people whose work ships in the game. Details and links are in

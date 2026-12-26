@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Sortie, a free jet combat simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A free, open-source jet combat simulator. Six jets, 22 missions and online dogfights over the real Sierra Nevada and the coast of Norway. Download the Windows installer or build it on Linux.">
+<meta name="description" content="A free, open-source jet combat simulator. Six jets, 24 missions and online dogfights over the real Sierra Nevada and the coast of Norway. Download the Sortie setup program or build it on Linux.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Sortie, a free jet combat simulator">
 <meta property="og:image" content="https://atharvajshinde.github.io/Sortie/media/hero_light.jpg">
@@ -27,8 +27,8 @@
   <h1>A free jet combat simulator</h1>
   <p>Take off from a desert airbase, fly over the real Sierra Nevada or the fjords of northern Norway, and fight computer pilots or your friends. The code is open and the game costs nothing.</p>
   <div class="get">
-    <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.3.0/sortie-0.3.0-windows-x86_64-setup.exe">Download for Windows</a>
-    <p>Version <span data-version>0.3.0</span>, <span data-size>364 MB</span>. On Linux, <a href="#linux">build it from source</a>.</p>
+    <a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.5.0/sortie-0.5.0-windows-x86_64-setup.exe">Download for Windows</a>
+    <p>Version <span data-version>0.5.0</span>, <span data-size>small setup</span>. Updates inside the game download only changed files. On Linux, <a href="#linux">download a package or build from source</a>.</p>
   </div>
 </section>
 
@@ -82,7 +82,7 @@
 </section>
 
 <section class="wrap" id="missions">
-  <h2>22 missions</h2>
+  <h2>24 missions</h2>
   <div class="missions">
     <div>
       <h3>Training</h3>
@@ -115,14 +115,15 @@
       <div><dt>From the sea</dt><dd>Nordland. Take off and stop the raiders that come in over open water.</dd></div>
       <div><dt>The Lofoten wall</dt><dd>Nordland. You and Viper 2 meet two pairs among the peaks.</dd></div>
       <div><dt>Before the fjord</dt><dd>Nordland. Sink a warship before it reaches the skerries, and leave the fishing boats alone.</dd></div>
+      <div><dt>Race the moon</dt><dd>XF-15 over the Sierra Nevada. Chase a solar eclipse at Mach 2 and bring it home.</dd></div>
       </dl>
     </div>
   </div>
   <div class="modes">
     <p><b>Campaign.</b> Ten fights over the Sierra and Nordland in a row, with five aircraft. A lost one is not replaced.</p>
-    <p><b>Online.</b> Free for all, teams or a duel, with computer pilots to fill the sky. You host the game yourself, on your own network or by address.</p>
-    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or the Norwegian coast around Bodø.</p>
-    <p><b>Crashes and ejection.</b> A gentle landing without wheels can be survived, on land or water. If nothing else helps, hold Backspace to eject, and watch the parachute open.</p>
+    <p><b>Online.</b> Free for all, teams or a duel, with computer pilots to fill the sky and optional runway starts, landings and repairs. You host the game yourself, on your own network or by address.</p>
+    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or the Norwegian coast around Bodø. Optional free terrain packs add finer ground and buildings on Medium and High.</p>
+    <p><b>Crashes and ejection.</b> A gentle landing without wheels can be survived, on land or water. Hard impacts break wings and tails off; hold Backspace to eject and watch the parachute open.</p>
   </div>
 </section>
 
@@ -153,7 +154,7 @@
   <div>
     <h2>You need the Macarena</h2>
     <p>Yes, really. The game opens with an airshow flown to that song, and it does not start without it.</p>
-    <p>The recording is not ours to give away, so bring your own MP3 or WAV. On Windows it goes in <code>%APPDATA%\sortie\music</code>, with “Macarena” in the file name.</p>
+    <p>The recording is not ours to give away, so bring your own MP3 or WAV — drop it right onto the game window, or place it in <code>%APPDATA%\sortie\music</code> with “Macarena” in the file name.</p>
   </div>
 </section>
 
@@ -162,12 +163,12 @@
   <div class="systems">
     <div>
       <h3>Windows 10 and 11</h3>
-      <p>Run the installer. It needs no administrator rights. It is not signed, so Windows may warn you: choose <b>More info</b>, then <b>Run anyway</b>.</p>
-      <p>Add the song, start the game and choose <b>Fly</b>, then <b>First flight</b>. Keyboard, mouse, gamepad and joystick all work, and <kbd>H</kbd> shows the keys.</p>
-      <p><a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.3.0/sortie-0.3.0-windows-x86_64-setup.exe">Download for Windows</a></p>
+      <p>Run the Sortie setup program. It needs no administrator rights, downloads the game, and future updates inside Sortie download only changed files. It is not signed, so Windows may warn you: choose <b>More info</b>, then <b>Run anyway</b>.</p>
+      <p>Drop your song onto the game window, choose <b>Fly</b>, then <b>First flight</b>. Keyboard, mouse, gamepad and joystick all work, and <kbd>H</kbd> shows the keys. An offline zip archive is also on the <a href="https://github.com/atharvajshinde/Sortie/releases/latest">release page</a>.</p>
+      <p><a class="button" data-setup href="https://github.com/atharvajshinde/Sortie/releases/download/v0.5.0/sortie-0.5.0-windows-x86_64-setup.exe">Download for Windows</a></p>
       <details><summary>Check the download</summary>
         <p><code>Get-FileHash</code> in PowerShell must give this SHA-256:</p>
-        <pre class="wrapped"><code data-hash>c3aecd1f6abeaf4cb5843a7f681d830d54e08915d267ae6920f259ef54a828bc</code></pre>
+        <pre class="wrapped"><code data-hash>See SHA256SUMS on the release page</code></pre>
       </details>
     </div>
     <div id="linux">

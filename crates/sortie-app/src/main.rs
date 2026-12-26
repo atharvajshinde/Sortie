@@ -51,6 +51,7 @@ mod store;
 mod tap_hold;
 mod thunder;
 mod tremor;
+mod updater;
 mod wardrobe;
 
 use std::process::ExitCode;

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["The Sortie contributors"]
@@ -22,9 +22,11 @@ sortie-net = { path = "crates/sortie-net" }
 sortie-script = { path = "crates/sortie-script" }
 sortie-sim = { path = "crates/sortie-sim" }
 sortie-terrain = { path = "crates/sortie-terrain" }
+sortie-update = { path = "crates/sortie-update" }
 
 # External crates. Every entry is justified in docs/decisions.md.
 ab_glyph = "0.2"
+flate2 = "1.1"
 glam = "0.34"
 glow = "0.18"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }

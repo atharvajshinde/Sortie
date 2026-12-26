@@ -75,7 +75,7 @@ jobs:
             org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
 
       - name: Build and pack
-        run: packaging/package.sh archive deb appimage flatpak
+        run: packaging/package.sh setup archive deb appimage flatpak
 
       - uses: actions/upload-artifact@v7
         with:
@@ -103,14 +103,24 @@ jobs:
           $setup = (Get-Item target\dist\*-setup.exe).FullName
           $dir = "$env:RUNNER_TEMP\Sortie"
           function Invoke-Program($file, $options) {
-            $p = Start-Process $file -ArgumentList $options -Wait -PassThru
+            $p = Start-Process $file -ArgumentList $options -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -ne 0) { throw "$file ended with $($p.ExitCode)" }
           }
-          Invoke-Program $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/DIR=$dir"
-          # These machines have no OpenGL 3.1, so the game itself cannot draw here.
-          Invoke-Program "$dir\sortie.exe" "--version"
-          Invoke-Program "$dir\sortie-server.exe" "--help"
-          Invoke-Program "$dir\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES"
+          $srv = Start-Process python -ArgumentList "packaging\windows\serve_dist.py", "target\dist", "18080" -PassThru -NoNewWindow
+          try {
+            Start-Sleep -Seconds 2
+            $env:SORTIE_UPDATE_URL = "http://127.0.0.1:18080"
+            Invoke-Program $setup @("--install", "--dir", $dir)
+            # These machines have no OpenGL 3.3, so the game itself cannot draw here.
+            Invoke-Program "$dir\sortie.exe" @("--version")
+            Invoke-Program "$dir\sortie-server.exe" @("--help")
+            reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sortie" /v DisplayVersion
+            if ($LASTEXITCODE -ne 0) { throw "Uninstall registry key missing" }
+            Invoke-Program "$dir\sortie-setup.exe" @("--uninstall", "--silent", "--dir", $dir)
+            if (Test-Path "$dir\sortie.exe") { throw "sortie.exe still exists after uninstall" }
+          } finally {
+            Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+          }
 
       - uses: actions/upload-artifact@v7
         with:

@@ -51,6 +51,7 @@ use crate::session::{CrashDemo, DueTask, EngineDemo, FlightSession, page_opacity
 use crate::settings::{AirEffects, LastFlight, Settings};
 use crate::show::{Show, Song, Stage};
 use crate::start_place::StartPlace;
+use crate::updater::Updater;
 use crate::wardrobe::{Dress, Squad, Wardrobe};
 
 /// A flight to start, once its map is loaded.
@@ -192,6 +193,7 @@ pub struct Game {
     packs: Option<Vec<Installed>>,
     packs_dir: PathBuf,
     installs: Installs,
+    updater: Updater,
     /// What the last download or dropped file came to, and seconds left.
     notice: Option<(String, f64)>,
     /// The pack that the loaded map is drawn with.
@@ -272,6 +274,13 @@ impl Game {
         let packs = (!opts.no_packs).then(|| packs::list(data_dir, &config_dir));
         let packs_dir = packs::folder(&config_dir);
         let installs = Installs::new(&config_dir);
+        let auto_check = settings.check_updates
+            && (persist || std::env::var_os(sortie_update::manifest::UPDATE_URL_ENV).is_some())
+            && (!opts.starts_in_flight() || opts.open_screen.is_some());
+        let mut updater = Updater::start(&config_dir, auto_check);
+        let startup_notice = updater
+            .take_startup_notice()
+            .map(|msg| (msg, NOTICE_S * 1.5));
         let mut menu = Menu::default();
         menu.select_map(&maps, HOME_MAP);
         Ok(Self {
@@ -308,7 +317,8 @@ impl Game {
             packs,
             packs_dir,
             installs,
-            notice: None,
+            updater,
+            notice: startup_notice,
             map_pack: None,
             logbook,
             films,
@@ -1264,6 +1274,7 @@ impl Game {
             packs: self.packs.as_deref().unwrap_or_default(),
             packs_dir: &self.packs_dir,
             installs: &self.installs,
+            updater: &self.updater,
             logbook: &self.logbook,
             films: &self.films,
             film_message: self.film_message.as_deref(),
@@ -1418,6 +1429,14 @@ impl Game {
                 self.open_outside(&file_url(&self.packs_dir));
             }
             Command::OpenDownloadPage => self.open_outside(installs::RELEASE_PAGE),
+            Command::OpenReleasePage => self.open_outside(sortie_update::RELEASES_PAGE),
+            Command::CheckUpdate => self.updater.check_now(false),
+            Command::DownloadUpdate => self.updater.start_download(),
+            Command::CancelUpdate => self.updater.cancel_download(),
+            Command::ApplyUpdate => match self.updater.apply_and_restart() {
+                Ok(()) => return Ok(true),
+                Err(why) => self.say(format!("Could not start the update: {why}")),
+            },
             Command::OpenLink(url) => self.open_outside(url),
             Command::Resume => self.menu.close(),
             Command::Restart if self.flies_online() => {
@@ -1492,6 +1511,12 @@ impl Game {
                 music.rescan();
             }
             self.say(news.text);
+        }
+        if let Some(msg) = self.updater.poll() {
+            self.say(msg);
+        }
+        if self.menu.page() == Some(Page::Main) {
+            self.updater.confirm_main_menu_reached();
         }
     }
 

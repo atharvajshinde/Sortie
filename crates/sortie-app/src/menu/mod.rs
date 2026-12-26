@@ -33,6 +33,7 @@ use crate::online::{MAX_ADDRESS, MAX_NAME, OnlineSettings, OnlineView};
 use crate::packs::Installed;
 use crate::settings::Settings;
 use crate::start_place::StartPlace;
+use crate::updater::Updater;
 
 pub use capture::BindTarget;
 use capture::Capture;
@@ -91,6 +92,8 @@ pub enum Page {
     Credits,
     /// Free downloads that add to a map.
     Packs,
+    /// Checking for, downloading and applying a newer version of Sortie.
+    Updates,
     Quit,
     Loading,
     /// The song the game opens with is missing.
@@ -146,6 +149,15 @@ pub enum Command {
     DiscardDownload(&'static str),
     OpenPacksFolder,
     OpenDownloadPage,
+    /// Open the GitHub releases page in the browser.
+    OpenReleasePage,
+    /// Check for a newer version of Sortie.
+    CheckUpdate,
+    /// Download changed files for the available update.
+    DownloadUpdate,
+    CancelUpdate,
+    /// Write the swap journal, start the swap helper, and quit Sortie.
+    ApplyUpdate,
     /// Open this address in the browser.
     OpenLink(&'static str),
     Resume,
@@ -221,6 +233,8 @@ enum Field {
     /// The pack of this map.
     /// Mention packs in the menu.
     PackHint,
+    /// Check for updates once at startup.
+    CheckUpdates,
     Pack(&'static str),
     FpsLimit,
     ShowFps,
@@ -327,6 +341,7 @@ pub struct MenuData<'a> {
     /// Where the player's packs belong.
     pub packs_dir: &'a Path,
     pub installs: &'a Installs,
+    pub updater: &'a Updater,
     pub logbook: &'a Logbook,
     pub films: &'a [SavedFilm],
     pub film_message: Option<&'a str>,
@@ -1159,6 +1174,7 @@ fn step_field(s: &mut Settings, f: Field, step: i16, wrap: bool) {
         Field::Fullscreen => s.fullscreen = !s.fullscreen,
         Field::Vsync => s.vsync = !s.vsync,
         Field::PackHint => s.pack_hint = !s.pack_hint,
+        Field::CheckUpdates => s.check_updates = !s.check_updates,
         Field::Pack(map) => match s.packs_off.iter().position(|m| m == map) {
             Some(i) => {
                 s.packs_off.remove(i);

@@ -414,6 +414,8 @@ pub struct Settings {
     pub packs_off: Vec<String>,
     /// Say in the menu that a map has a pack to download.
     pub pack_hint: bool,
+    /// Ask once at startup whether a newer version of Sortie is out.
+    pub check_updates: bool,
     pub air_effects: AirEffects,
     pub canopy_glass: CanopyGlass,
     pub sky_effects: SkyEffects,
@@ -463,6 +465,7 @@ impl Default for Settings {
             motion_blur: MotionBlur::default(),
             packs_off: Vec::new(),
             pack_hint: true,
+            check_updates: true,
             air_effects: AirEffects::default(),
             canopy_glass: CanopyGlass::default(),
             sky_effects: SkyEffects::default(),

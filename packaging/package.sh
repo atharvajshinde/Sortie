@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the release files of Sortie into target/dist/, for this processor type.
-# Usage: packaging/package.sh [archive] [deb] [appimage] [flatpak]    (default: archive)
+# Usage: packaging/package.sh [archive] [setup] [deb] [appimage] [flatpak]    (default: archive)
 #
 # Files run on systems whose C library is as new as the one here, or newer. The
 # release workflow therefore builds on an old Ubuntu. The same commit and tools
@@ -16,7 +16,8 @@ id=io.github.atharvajshinde.Sortie
 flatpak_runtime=25.08
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
-name=sortie-$version-linux-$arch
+platform=linux-$arch
+name=sortie-$version-$platform
 root=$PWD dist=$PWD/target/dist work=$PWD/target/package
 stage=$work/stage
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
@@ -27,7 +28,7 @@ map="-ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$root=/sortie"
 export CFLAGS="${CFLAGS:-} $map" CXXFLAGS="${CXXFLAGS:-} $map"
 export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/sortie"
 export CARGO_PROFILE_RELEASE_STRIP=symbols
-cargo build --release --locked --target-dir "$work/build" -p sortie-app -p sortie-net
+cargo build --release --locked --target-dir "$work/build" -p sortie-app -p sortie-net -p sortie-setup
 
 rm -rf "$stage"
 mkdir -p "$dist"
@@ -41,14 +42,32 @@ pack() {
         --mode=u+rwX,go+rX,go-w -I "$with" -cf "$file" "$@"
 }
 
-make_archive() {
-    local to=$work/$name
+prepare_portable() {
+    local to=$1
     rm -rf "$to"
     mkdir -p "$to"
-    cp "$stage"/usr/bin/* "$to/"
+    cp "$stage"/usr/bin/* "$work/build/release/sortie-setup" "$to/"
     cp -r "$stage/usr/share/sortie" "$to/data"
     cp -r "$stage/usr/share/licenses/sortie" "$to/licences"
     cp packaging/README.txt "$to/"
+}
+
+make_setup() {
+    local to=$work/$name
+    prepare_portable "$to"
+    "$work/build/release/sortie-setup" --pack-release "$to" "$dist" "$version" "$platform"
+    cp "$work/build/release/sortie-setup" "$dist/$name-setup"
+    chmod +x "$dist/$name-setup"
+    rm -rf "$to"
+}
+
+make_archive() {
+    local to=$work/$name
+    prepare_portable "$to"
+    if [[ ! -f "$dist/sortie-$platform.manifest" ]]; then
+        "$work/build/release/sortie-setup" --pack-release "$to" "$dist" "$version" "$platform"
+    fi
+    cp "$dist/sortie-$platform.manifest" "$to/.sortie-manifest"
     pack "zstd -19 -T0" "$dist/$name.tar.zst" "$work" "$name"
     rm -rf "$to"
 }
@@ -77,8 +96,8 @@ Section: games
 Priority: optional
 Homepage: https://github.com/atharvajshinde/Sortie
 Description: Modern jet combat simulator for slow computers
- Fly an F-16C over the Sierra Nevada with a full flight model, a working 3D
- cockpit, a cannon and heat-seeking missiles, alone or with others.
+ Fly six modern jets over the Sierra Nevada and Nordland with a full flight
+ model, working 3D cockpits, weapons, missions and online dogfights.
 END
     echo 2.0 > "$deb/debian-binary"
     pack "gzip -9n" "$deb/control.tar.gz" "$deb" ./control
@@ -115,7 +134,7 @@ make_flatpak() {
 
 for kind in "$@"; do
     case $kind in
-        archive | deb | appimage | flatpak) "make_$kind" ;;
+        archive | setup | deb | appimage | flatpak) "make_$kind" ;;
         *) echo "unknown package: $kind" >&2; exit 2 ;;
     esac
 done

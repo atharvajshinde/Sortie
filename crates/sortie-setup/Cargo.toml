@@ -1,0 +1,27 @@
+[package]
+name = "sortie-setup"
+description = "Sortie installer, uninstaller and crash-safe update swap helper."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sortie-setup"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph.workspace = true
+png.workspace = true
+sdl2.workspace = true
+sortie-fetch.workspace = true
+sortie-update.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

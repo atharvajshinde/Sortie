@@ -1,0 +1,19 @@
+[package]
+name = "sortie-update"
+description = "Delta manifests, resumable staging, and crash-safe swap/rollback for Sortie updates and setup."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+ron.workspace = true
+serde.workspace = true
+sortie-fetch.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

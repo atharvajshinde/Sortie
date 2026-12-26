@@ -313,10 +313,15 @@ Medium sits between them. The counts are for this view at 1280 x 720, measured o
 ## Install
 
 **Windows 10 and 11:** download the `-setup.exe` file from the [latest release](https://github.com/atharvajshinde/Sortie/releases/latest)
-and run it. Nothing else has to be installed. It is not signed, so Windows may warn about it: choose **More info**, then
-**Run anyway**. There is no download for Linux yet.
+and run it (or grab the offline `.zip` archive if you have no internet connection). It needs no administrator rights and
+installs for your user account only. Future updates run inside Sortie (**Settings > Updates**) and download only changed
+files. It is not signed, so Windows may warn about it: choose **More info**, then **Run anyway**.
 
-Version 0.4.0 has everything described here. The rest of this section is for building the game yourself.
+**Linux:** download the `-setup` binary, `.tar.zst` archive, `.deb`, `.AppImage` or `.flatpak` from the
+[latest release](https://github.com/atharvajshinde/Sortie/releases/latest). The setup binary and `.tar.zst` archive
+self-update in place inside Sortie; managed packages notify and open the release page.
+
+Version 0.5.0 has everything described here. The rest of this section is for building the game yourself.
 
 You need a recent stable [Rust](https://rustup.rs), a C compiler and CMake. SDL2 is built for you.
 
@@ -366,13 +371,13 @@ To install it with a menu entry instead:
 |---|---|
 | Arch | Copy [`packaging/PKGBUILD`](packaging/PKGBUILD) into an empty folder and run `makepkg -si` there |
 | Debian, Ubuntu, Raspberry Pi OS | `packaging/package.sh deb`, then `sudo apt install ./target/dist/sortie_*.deb` |
-| Any other | `packaging/package.sh` makes an archive in `target/dist/` that runs from any folder |
-| Windows 10 and 11 | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` makes a setup program in `target\dist\`. It needs Visual Studio's C++ tools and Python 3 as well. Whoever installs the game needs none of this |
+| Any other | `packaging/package.sh setup archive` makes the setup program, delta manifest/files and `.tar.zst` archive in `target/dist/` |
+| Windows 10 and 11 | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` makes `sortie-*-setup.exe`, the delta manifest/files and an offline `.zip` in `target\dist\`. It needs Visual Studio's C++ tools and Python 3 as well. Whoever installs the game needs none of this |
 
 ## Terrain packs
 
 A pack adds detail to the ground of one map on Medium and High. It changes only the picture: missions, films and online games are the same
-with and without it, and players with and without one can fly together. The game is complete without packs. They came after version 0.4.0.
+with and without it, and players with and without one can fly together. The game is complete without packs.
 
 | Pack | Adds | Size |
 |---|---|---|
@@ -380,7 +385,7 @@ with and without it, and players with and without one can fly together. The game
 | HD Terrain: Nordland | Heights every 2.5 to 5 m, 3,678 real buildings. No aerial photographs | 101 MB |
 
 In the game, open **Settings > Packs** and press **Download**. It goes on in the background, can be cancelled, and goes on where it stopped.
-Nothing is downloaded without that click. **The two files are not online yet**, so for now the button says they were not found.
+Nothing is downloaded without that click. Packs are hosted on the [`packs-1`](https://github.com/atharvajshinde/Sortie/releases/tag/packs-1) release.
 
 If you have a file already, drop it on the game window. It is checked and copied to its place. These work too:
 
@@ -597,10 +602,13 @@ changes.
 | `crates/sortie-audio` | Synthesised sound and the music player |
 | `crates/sortie-script` | Lua missions |
 | `crates/sortie-net` | Online play and the server without a window |
+| `crates/sortie-fetch` | Resumable HTTPS downloads with byte ranges, progress and cancel |
+| `crates/sortie-update` | Delta manifests, resumable staging and crash-safe swap/rollback |
+| `crates/sortie-setup` | Sortie setup window, uninstaller, release packer and swap helper |
 | `crates/sortie-tools` | Baking, validation, screenshots and golden images |
 | `crates/sortie-app` | The game binary |
 | `data/` | Shaders, aircraft, terrain, fonts and missions |
-| `packaging/` | Archive, `.deb`, AppImage, Flatpak, Arch package and Windows installer |
+| `packaging/` | Setup program, delta release files, archives, `.deb`, AppImage, Flatpak and Arch package |
 | `docs/` | Decisions, art bible, performance log, reference notes |
 
 </details>

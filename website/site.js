@@ -57,7 +57,7 @@
       set("[data-size]", `${Math.round(setup.size / 1e6)} MB`);
       set("[data-hash]", setup.digest.slice(7));
     }
-    const linux = assets.filter((a) => /\.(AppImage|flatpak|deb|tar\.zst)$/.test(a.name));
+    const linux = assets.filter((a) => /(\.(AppImage|flatpak|deb|tar\.zst)|-linux-.*-setup)$/.test(a.name));
     if (linux.length) {
       const list = document.createElement("ul");
       list.className = "files";

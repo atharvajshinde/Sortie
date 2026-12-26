@@ -1,5 +1,6 @@
 use super::*;
 use crate::installs::Installs;
+use crate::updater::{UpdateState, Updater};
 use std::path::Path;
 
 /// Everything the pages need, over the shipped data.
@@ -15,6 +16,7 @@ struct Fixture {
     films: Vec<SavedFilm>,
     packs: Vec<Installed>,
     installs: Installs,
+    updater: Updater,
     film_message: Option<String>,
     spec: AircraftSpec,
     stores: StoresSpec,
@@ -51,6 +53,7 @@ impl Fixture {
             films: Vec::new(),
             packs: Vec::new(),
             installs: Installs::default(),
+            updater: Updater::default(),
             film_message: None,
             spec: AircraftSpec::load(&data.join("aircraft/f16c/aircraft.ron")).expect("spec"),
             stores: StoresSpec::load(&data.join("aircraft/f16c/stores.ron")).expect("stores"),
@@ -72,6 +75,7 @@ impl Fixture {
             maps: &self.maps,
             packs: &self.packs,
             installs: &self.installs,
+            updater: &self.updater,
             packs_dir: std::path::Path::new("packs"),
             logbook: &self.logbook,
             films: &self.films,
@@ -643,6 +647,7 @@ fn screenshot_paths_open_their_page() {
         "settings/controls/weapons",
         "settings/controls/calibration/pitch",
         "settings/packs",
+        "settings/updates",
         "settings/credits",
     ] {
         let mut menu = Menu::default();
@@ -884,4 +889,59 @@ fn a_missing_pack_can_be_downloaded_from_its_page() {
     let mut menu = Menu::default();
     menu.open_path("settings/packs");
     go_to(&mut menu, &mut f, "Download, 883 MB");
+}
+
+#[test]
+fn update_line_appears_in_main_menu_and_online_mismatch() {
+    use sortie_update::InstallKind;
+
+    let mut f = Fixture::new();
+    f.updater.set_test_state(
+        InstallKind::SelfUpdating(std::path::PathBuf::from("/tmp/sortie")),
+        UpdateState::Available {
+            version: "0.5.0".to_owned(),
+            download_bytes: 12_000_000,
+            changed_files: 3,
+            full_bytes: 360_000_000,
+        },
+    );
+    let mut menu = Menu::default();
+    menu.open(Page::Main);
+    go_to(&mut menu, &mut f, "Update to Sortie 0.5.0");
+    assert_eq!(press(&mut menu, &mut f, Keycode::Return), None);
+    assert_eq!(menu.page(), Some(Page::Updates));
+    go_to(&mut menu, &mut f, "Download update, 12 MB");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::DownloadUpdate)
+    );
+
+    // Online version mismatch also offers the update.
+    f.online.message = "The server runs a different version of Sortie.".to_owned();
+    let mut online_menu = Menu::default();
+    online_menu.open_path("online");
+    go_to(&mut online_menu, &mut f, "Update to Sortie 0.5.0");
+}
+
+#[test]
+fn external_package_update_opens_release_page() {
+    use sortie_update::InstallKind;
+
+    let mut f = Fixture::new();
+    f.updater.set_test_state(
+        InstallKind::External("Flatpak"),
+        UpdateState::Available {
+            version: "0.5.0".to_owned(),
+            download_bytes: 360_000_000,
+            changed_files: 100,
+            full_bytes: 360_000_000,
+        },
+    );
+    let mut menu = Menu::default();
+    menu.open_path("settings/updates");
+    go_to(&mut menu, &mut f, "Open the release page");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::OpenReleasePage)
+    );
 }
