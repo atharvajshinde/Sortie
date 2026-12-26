@@ -28,6 +28,7 @@ for the one main action, the download. Dark mode is the night card, by the visit
 | `website/media/plan/` | `tools/blender/plan_views.py`: each is 14.4 x 20.8 m of real size, so equal widths are to scale |
 | Wide pictures | `scripts/readme_media.py web` |
 | The comparison, the apron and the video's first picture | `docs/media`, copied by `scripts/build_site.sh` |
+| `pack_town_*.webp` | `scripts/pack_pictures.py` with `SIZE` doubled, then saved as WebP |
 | `airshow.mp4` | See section 5 |
 
 ## 4. New releases

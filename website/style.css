@@ -91,6 +91,7 @@ nav a:hover{text-decoration:underline}
 
 .compare{position:relative;--x:50%;margin-top:28px;border:1px solid var(--ink);overflow:hidden}
 .compare img{aspect-ratio:16/9;object-fit:cover}
+.compare.wide img{aspect-ratio:1920/806}
 .compare img+img{position:absolute;inset:0;height:100%;clip-path:inset(0 0 0 var(--x))}
 .compare::after{content:"";position:absolute;inset-block:0;left:var(--x);width:3px;margin-left:-1.5px;background:var(--paper);pointer-events:none}
 .compare b{position:absolute;top:16px;padding:6px 14px;border:1px solid var(--ink);background:var(--paper);pointer-events:none}

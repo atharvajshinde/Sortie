@@ -115,6 +115,7 @@
       <div><dt>From the sea</dt><dd>Nordland. Take off and stop the raiders that come in over open water.</dd></div>
       <div><dt>The Lofoten wall</dt><dd>Nordland. You and Viper 2 meet two pairs among the peaks.</dd></div>
       <div><dt>Before the fjord</dt><dd>Nordland. Sink a warship before it reaches the skerries, and leave the fishing boats alone.</dd></div>
+      <div><dt>Under the radar</dt><dd>Nordland. This warship shoots back. Come in low and fast under its radar and sink it within 12 minutes.</dd></div>
       <div><dt>Race the moon</dt><dd>XF-15 over the Sierra Nevada. Chase a solar eclipse at Mach 2 and bring it home.</dd></div>
       </dl>
     </div>
@@ -122,8 +123,9 @@
   <div class="modes">
     <p><b>Campaign.</b> Ten fights over the Sierra and Nordland in a row, with five aircraft. A lost one is not replaced.</p>
     <p><b>Online.</b> Free for all, teams or a duel, with computer pilots to fill the sky and optional runway starts, landings and repairs. You host the game yourself, on your own network or by address.</p>
-    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or the Norwegian coast around Bodø. Optional free terrain packs add finer ground and buildings on Medium and High.</p>
+    <p><b>Free flight.</b> Any jet, any hour, any weather, over the Sierra Nevada or the Norwegian coast around Bodø. <a href="#packs">Free terrain packs</a> add finer ground and buildings.</p>
     <p><b>Crashes and ejection.</b> A gentle landing without wheels can be survived, on land or water. Hard impacts break wings and tails off; hold Backspace to eject and watch the parachute open.</p>
+    <p><b>Radio.</b> Your wingman or a controller calls missiles, bandits, kills and low fuel, with subtitles. The voices are computer-made.</p>
   </div>
 </section>
 
@@ -137,13 +139,24 @@
 <section class="wrap" id="quality">
   <h2>Potato and High</h2>
   <p>Potato is the lowest quality level. It draws less detail and keeps the sun, haze and colours. Drag the line to compare.</p>
-  <div class="compare" id="compare">
+  <div class="compare">
     <img loading="lazy" src="media/potato_light.jpg" width="2400" height="1350" alt="An F-16C from behind on Potato, with simple round clouds">
     <img loading="lazy" src="media/high_light.jpg" width="2400" height="1350" alt="The same view on High, with detailed clouds and sharper ground">
     <b>Potato, 3.6 ms</b><b>High, 5.9 ms</b><i></i>
-    <input id="split" type="range" min="0" max="100" value="50" aria-label="Move the line between Potato and High">
+    <input type="range" min="0" max="100" value="50" aria-label="Move the line between Potato and High">
   </div>
   <p class="small">Time to draw this view at 1280 × 720 on a laptop with Intel Iris Xe graphics. 60 frames a second allow 16.7 ms. The game is meant for older Intel graphics, the Raspberry Pi 5 and the Steam Deck too, but nobody has measured it there yet.</p>
+</section>
+
+<section class="wrap" id="packs">
+  <h2>Terrain packs</h2>
+  <p>A pack adds the measured shape of the ground and the real buildings to one map, on Medium and High. Both are free: 883 MB for the Sierra Nevada, 101 MB for Nordland. Download them in the game under <b>Settings &gt; Packs</b>. The game is complete without them.</p>
+  <div class="compare wide">
+    <img loading="lazy" src="media/pack_town_without.webp" width="1920" height="806" alt="A town in the Owens Valley without the pack: streets and trees, but no houses">
+    <img loading="lazy" src="media/pack_town_with.webp" width="1920" height="806" alt="The same town with the pack: hundreds of houses and finer ground">
+    <b>Without</b><b>With</b><i></i>
+    <input type="range" min="0" max="100" value="50" aria-label="Move the line between the town without and with the pack">
+  </div>
 </section>
 
 <section class="wrap split song">

@@ -2,10 +2,12 @@
   const all = (s) => document.querySelectorAll(s);
   const set = (s, text) => all(s).forEach((e) => { e.textContent = text; });
 
-  const split = document.getElementById("split");
-  const move = () => document.getElementById("compare").style.setProperty("--x", `${split.value}%`);
-  split.addEventListener("input", move);
-  move();
+  for (const compare of all(".compare")) {
+    const split = compare.querySelector("input");
+    const move = () => compare.style.setProperty("--x", `${split.value}%`);
+    split.addEventListener("input", move);
+    move();
+  }
 
   // The sheet: a jet and its paint change the drawing, the figures and the picture below.
   const sheet = document.getElementById("jets");
