@@ -1,16 +1,15 @@
 //! What each control of a cockpit does.
 
 use sortie_assets::{Control, ControlKind};
-use sortie_core::ramp::LandingLight;
 use sortie_render::hud::HudMode;
-use sortie_sim::systems::{StarterOrder, Switches};
+use sortie_sim::systems::{KNOB_FULL, Panel, StarterOrder, Switch};
 
 /// Everything the pilot can set with a control, as the flight has it now.
 /// A click changes a copy; the flight then takes it over.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Places {
-    /// Battery, engine, brakes and lights.
-    pub switches: Switches,
+    /// The switches and knobs of the systems.
+    pub panel: Panel,
     /// The engine that the starter is turning, by its side.
     pub cranking: Option<usize>,
     pub gear_down: bool,
@@ -34,7 +33,7 @@ impl Places {
     /// A parked jet.
     pub fn parked() -> Self {
         Self {
-            switches: Switches::parked(),
+            panel: Panel::parked(),
             cranking: None,
             gear_down: true,
             hook_down: false,
@@ -64,23 +63,14 @@ impl Places {
 /// What a control is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    Battery,
-    Generator,
-    /// Of the left or only engine (0) or the right one (1).
-    Starter(usize),
-    Fuel(usize),
-    ParkingBrake,
+    /// Stands where the simulation has it.
+    Panel(Switch),
     Gear,
     Hook,
     Canopy,
     MasterArm,
     /// Flight computer: normal or direct.
     FlightLaw,
-    ExteriorLights,
-    LandingLight,
-    /// Knob of the instrument lights.
-    PanelLight,
-    HudBrightness,
     CautionReset,
     Weapon,
     Flare,
@@ -93,13 +83,9 @@ pub enum Role {
 }
 
 /// Names of the stops at which something is on.
-const ON: [&str; 10] = [
-    "on", "arm", "armed", "down", "open", "direct", "set", "start", "run", "idle",
-];
+const ON: [&str; 7] = ["arm", "armed", "down", "open", "direct", "on", "start"];
 /// And off.
-const OFF: [&str; 8] = [
-    "off", "safe", "up", "close", "closed", "normal", "norm", "cut off",
-];
+const OFF: [&str; 7] = ["off", "safe", "up", "close", "closed", "normal", "norm"];
 
 impl Role {
     /// Whether it is for weapons or flares.
@@ -115,23 +101,15 @@ impl Role {
         if !control.simulated {
             return Self::Inert;
         }
+        if let Some(switch) = Switch::by_id(&control.id) {
+            return Self::Panel(switch);
+        }
         match control.id.as_str() {
-            "battery" => Self::Battery,
-            "generator" => Self::Generator,
-            "starter" => Self::Starter(0),
-            "starter_2" => Self::Starter(1),
-            "fuel_cutoff" => Self::Fuel(0),
-            "fuel_cutoff_2" => Self::Fuel(1),
-            "parking_brake" => Self::ParkingBrake,
             "gear_handle" => Self::Gear,
             "hook" => Self::Hook,
             "canopy_switch" => Self::Canopy,
             "master_arm" => Self::MasterArm,
             "fcs_mode" => Self::FlightLaw,
-            "lights_exterior" => Self::ExteriorLights,
-            "lights_landing" => Self::LandingLight,
-            "lights_panel" => Self::PanelLight,
-            "hud_brightness" => Self::HudBrightness,
             "caution_reset" => Self::CautionReset,
             "weapon_mode" => Self::Weapon,
             "flare" => Self::Flare,
@@ -147,66 +125,78 @@ impl Role {
     /// Part of the jet's systems, which only a flight without a server can
     /// switch off.
     pub fn is_system(self) -> bool {
+        use Switch as S;
         matches!(
             self,
-            Self::Battery | Self::Generator | Self::Starter(_) | Self::Fuel(_)
+            Self::Panel(S::Battery | S::Generator | S::Starter | S::Starter2 | S::Fuel | S::Fuel2)
         )
+    }
+
+    /// The engine whose starter it works.
+    pub fn starts(self) -> Option<usize> {
+        (0..2).find(|&side| self == Self::Panel(Switch::starter(side)))
     }
 
     /// Whether it is on; `None` if it is not that kind of control.
     pub fn is_on(self, p: &Places) -> Option<bool> {
-        let s = &p.switches;
-        Some(match self {
-            Self::Battery => s.battery,
-            Self::Generator => s.generator,
+        if let Some(side) = self.starts() {
             // It is held in place until the engine runs by itself.
-            Self::Starter(side) => p.cranking == Some(side),
-            Self::Fuel(side) => s.fuel[side],
-            Self::ParkingBrake => s.parking_brake,
+            return Some(p.cranking == Some(side));
+        }
+        Some(match self {
+            Self::Panel(s) if s.is_on_off() => p.panel.on(s),
             Self::Gear => p.gear_down,
             Self::Hook => p.hook_down,
             Self::Canopy => p.canopy_open,
             Self::MasterArm => p.master_arm,
             Self::FlightLaw => p.direct_law,
-            Self::ExteriorLights => s.exterior_lights,
             _ => return None,
         })
     }
 
     /// Switches it on or off, if it is that kind of control.
     pub fn switch(self, p: &mut Places, on: bool) {
-        let s = &mut p.switches;
+        if let Some(side) = self.starts() {
+            let order = if on {
+                StarterOrder::Start
+            } else {
+                StarterOrder::Stop
+            };
+            p.panel.set_starter(side, order);
+            return;
+        }
         match self {
-            Self::Battery => s.battery = on,
-            Self::Generator => s.generator = on,
-            Self::Starter(side) if on => s.starter[side] = StarterOrder::Start,
-            Self::Starter(side) => s.starter[side] = StarterOrder::Stop,
-            Self::Fuel(side) => s.fuel[side] = on,
-            Self::ParkingBrake => s.parking_brake = on,
+            Self::Panel(s) if s.is_on_off() => p.panel.turn(s, on),
             Self::Gear => p.gear_down = on,
             Self::Hook => p.hook_down = on,
             Self::Canopy => p.canopy_open = on,
             Self::MasterArm => p.master_arm = on,
             Self::FlightLaw => p.direct_law = on,
-            Self::ExteriorLights => s.exterior_lights = on,
             _ => {}
         }
     }
 
-    /// The stop at which `control` stands. `None` if the flight does not say,
-    /// so that the cockpit itself remembers it.
-    pub fn stop(self, control: &Control, p: &Places) -> Option<usize> {
-        let last = control.stops.len() - 1;
+    /// The rest at which `control` stands, of `rests`. `None` if the flight
+    /// does not say, so that the cockpit itself remembers it.
+    pub fn stop(self, control: &Control, rests: usize, p: &Places) -> Option<usize> {
+        let last = rests - 1;
+        match self {
+            Self::Panel(s) if s.is_knob() => {
+                let share = f32::from(p.panel.at(s)) / f32::from(KNOB_FULL);
+                return Some((share * last as f32).round() as usize);
+            }
+            Self::Panel(s) if self.starts().is_none() => {
+                let at = Some(p.panel.at(s));
+                let stop = control.stops.iter().position(|(n, _)| s.at_stop(n) == at);
+                return Some(stop.unwrap_or(0));
+            }
+            _ => {}
+        }
         if let Some(on) = self.is_on(p) {
             let names: &[&str] = if on { &ON } else { &OFF };
             return Some(named(control, names).unwrap_or(if on { last } else { 0 }));
         }
         let (names, order): (&[&str], usize) = match self {
-            Self::LandingLight => match p.switches.landing_light {
-                LandingLight::Off => (&["off"], 0),
-                LandingLight::Taxi => (&["taxi"], 1),
-                LandingLight::Landing => (&["landing"], 2),
-            },
             Self::Weapon if !control.spring_back => match p.weapon {
                 HudMode::Nav => (&["nav", "off"], 0),
                 HudMode::Gun => (&["gun"], 1),
@@ -220,19 +210,20 @@ impl Role {
     }
 }
 
+/// Moves a switch of the simulation to a rest of its control, of `rests`.
+pub fn set_rest(s: Switch, control: &Control, (rest, rests): (usize, usize), panel: &mut Panel) {
+    if s.is_knob() {
+        let share = rest as f32 / (rests - 1) as f32;
+        panel.set(s, (share * f32::from(KNOB_FULL)).round() as u8);
+    } else if let Some(at) = s.at_stop(&control.stops[rest].0) {
+        panel.set(s, at);
+    }
+}
+
 /// The first stop of `control` with one of these names.
 fn named(control: &Control, names: &[&str]) -> Option<usize> {
     control
         .stops
         .iter()
         .position(|(name, _)| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
-}
-
-/// The switch of the landing light one stop on, or back.
-pub fn next_light(light: LandingLight, forward: bool) -> LandingLight {
-    if forward {
-        light.next()
-    } else {
-        light.next().next()
-    }
 }

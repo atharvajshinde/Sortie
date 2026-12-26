@@ -1371,3 +1371,15 @@ D-938 to D-940:
   once unseen in the first frames (D-931). After that the worst of 600 frames was 36 ms.
 - Six pictures of all tiers before and after: at most 3 of 921,600 pixels differ by more than 8 of 255.
 - llvmpipe works out vertices on the CPU, so **a real GPU gains less from fewer vertices**. Not measured on one.
+
+## Systems of the jets (2026-12-26)
+
+`cargo run --release -p sortie-sim --example figures`, 4 shared cores of a server, median of 101 spans. A frame is two ticks at 60 frames per
+second. The plan of 0.7.0 allows 100 us for 16 jets.
+
+| | Before stage 1 | Stage 1 |
+|---|---|---|
+| Systems of 16 jets, us per frame | not measured | 0.13 |
+| Eight jets at 3,000 m, us per tick | 299.2 | 299.7 |
+
+The displays have not been measured yet; they are unchanged so far.

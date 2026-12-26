@@ -5,7 +5,7 @@
 use sortie_sim::aircraft::ControlInputs;
 use sortie_sim::combat::PlayerCombatCommands;
 use sortie_sim::fbw::FbwMode;
-use sortie_sim::systems::Switches;
+use sortie_sim::systems::{Panel, Switch};
 
 use crate::wire::WireError;
 use crate::wire::bits::{BitReader, BitWriter};
@@ -93,7 +93,7 @@ impl Command {
             cmds.master_arm,
             cmds.master_arm && cmds.fire_gun,
             inputs.eject,
-            inputs.switches.parking_brake,
+            inputs.panel.on(Switch::ParkingBrake),
         ] {
             w.flag(b);
         }
@@ -162,9 +162,10 @@ impl Command {
                 FbwMode::Normal
             },
             // Online every jet comes with its systems running.
-            switches: Switches {
-                parking_brake: self.switch(8),
-                ..Switches::default()
+            panel: {
+                let mut panel = Panel::default();
+                panel.turn(Switch::ParkingBrake, self.switch(8));
+                panel
             },
             eject: self.switch(7),
         }
@@ -357,14 +358,14 @@ mod tests {
     #[test]
     fn the_parking_brake_reaches_the_server() {
         let mut inputs = ControlInputs::default();
-        inputs.switches.parking_brake = true;
+        inputs.panel.turn(Switch::ParkingBrake, true);
         let c = Command::new(&inputs, &PlayerCombatCommands::default(), [0; 4], 0.0);
         let mut w = BitWriter::new();
         write_commands(&mut w, 9, &[c]);
         let bytes = w.finish();
         let back = read_commands(&mut BitReader::new(&bytes)).expect("reads");
         assert_eq!(back, [(9, c)]);
-        assert!(back[0].1.inputs().switches.parking_brake);
+        assert!(back[0].1.inputs().panel.on(Switch::ParkingBrake));
     }
 
     #[test]

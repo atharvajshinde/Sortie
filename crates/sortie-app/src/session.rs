@@ -53,7 +53,7 @@ use sortie_sim::moisture::Climate;
 use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
-use sortie_sim::systems::Power;
+use sortie_sim::systems::{Power, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
@@ -63,7 +63,7 @@ use crate::aftermath::{jumpers, loose_parts, pilot_at, rocket_fire, slots_torn};
 use crate::airflow::{Airflow, Viewer};
 use crate::boom::{Ears, Noisy, arrival};
 use crate::cameras::{CameraMode, CameraPose, CameraRig, FreeCamera};
-use crate::cockpit::{Cockpit, Eye, Role};
+use crate::cockpit::{Cockpit, Eye};
 use crate::drawn::Blend;
 use crate::eclipse_film::{EclipseFilm, Subject, basis_along, hold_in_shadow, time_to_totality_s};
 use crate::effects_sim::{CombatEffects, Surface, burnt};
@@ -2157,7 +2157,7 @@ impl FlightSession {
         self.ramp.step(
             &self.world.airframe.spec,
             &p_state,
-            self.inputs.switches.chocks,
+            self.inputs.panel.on(Switch::Chocks),
             self.online,
             dt_s,
         );
@@ -2768,7 +2768,7 @@ impl FlightSession {
             test: self.test_readout(&p_state),
         };
 
-        let lit = power != PanelPower::Dark && self.inputs.switches.exterior_lights;
+        let lit = power != PanelPower::Dark && self.inputs.panel.on(Switch::ExteriorLights);
         // Helper collecting all visible external aircraft instances (skipping player in cockpit views).
         let collect_aircraft = |cam_pos: DVec3, include_player: bool| -> Vec<AircraftInstance> {
             let mut list = Vec::with_capacity(self.world.aircraft.len());
@@ -2956,7 +2956,7 @@ impl FlightSession {
                     hud,
                     avionics,
                     switches: self.cockpit.shown(),
-                    panel_light: self.cockpit.knob(Role::PanelLight),
+                    panel_light: self.inputs.panel.knob(Switch::PanelLight),
                     // A steady camera would look into the collar of a body
                     // that swings far, so it swings less with it.
                     pilot: self

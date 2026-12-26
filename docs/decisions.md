@@ -2017,3 +2017,13 @@ The whole of it is in `docs/radar-plan.md`.
   alone; something moves every surface that a jet cannot do without.
 - **D-951: Sources for the systems were read as search extracts,** and `docs/reference-notes/cockpit-systems.md` says so for each. Power of generators,
   shares of tanks and radar ranges were not found in open sources and are marked `estimated`.
+
+### Cockpit simulation, stage 1
+
+- **D-952: `Panel` holds one byte for each control that does something,** in one list (`Switch`) for all jets. A number means the same in every jet; the
+  stops of a control are matched to it by name, so jets may label and arrange them as they like. A stage that gives a control its function adds one
+  row: id, stops, position in flight and parked. Controls without a function stay with the cockpit, which nobody else needs to ask.
+- **D-953: A film keeps moves of controls, not positions** (format 6). Thirty minutes at 120 ticks a second would otherwise hold a copy of the whole panel for
+  every tick. The knobs of the instrument lights and the HUD are on the panel now, so a film shows them as they were.
+- **D-954: The setting Assisted / Full and its helper come with stage 2,** not stage 1. No switch exists yet that the helper would set, so
+  the setting would have done nothing.

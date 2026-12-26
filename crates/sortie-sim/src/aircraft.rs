@@ -14,7 +14,7 @@ use crate::ejection::Ejection;
 use crate::fbw::{FbwCommand, FbwMode, FbwSensors, FbwSpec, FbwState};
 use crate::gear::{self, GearSpec, GearState};
 use crate::propulsion::{EngineSpec, EngineState};
-use crate::systems::{Power, Switches, SystemsState};
+use crate::systems::{Panel, Power, SystemsState};
 use crate::twin::{self, Pair};
 use crate::{GRAVITY_MPS2, SimError, frames};
 
@@ -170,8 +170,8 @@ pub struct ControlInputs {
     pub tailhook_down: bool,
     /// Flight control law mode (`Normal` FLCS or `Direct` raw surfaces).
     pub fbw_mode: FbwMode,
-    /// Switches of the jet's systems.
-    pub switches: Switches,
+    /// Where the switches of the cockpit stand.
+    pub panel: Panel,
     /// The handle between the knees is pulled: the pilot leaves.
     pub eject: bool,
 }
@@ -190,7 +190,7 @@ impl Default for ControlInputs {
             canopy_open: false,
             tailhook_down: false,
             fbw_mode: FbwMode::Normal,
-            switches: Switches::default(),
+            panel: Panel::default(),
             eject: false,
         }
     }
@@ -547,7 +547,7 @@ pub fn step_aircraft<F>(
     let ground_speed_mps = state.vel_ned_mps.truncate().length();
     state.systems.step(
         &spec.engine.start,
-        &inputs.switches,
+        &inputs.panel,
         state
             .twin
             .as_ref()
@@ -591,7 +591,7 @@ pub fn step_aircraft<F>(
     twin::step(
         &spec.engine,
         (&mut state.engine, &mut state.twin),
-        (&state.systems, &inputs.switches),
+        (&state.systems, &inputs.panel),
         inputs.throttle,
         state.fuel_kg,
         state.nz_g,
@@ -622,7 +622,7 @@ pub fn step_aircraft<F>(
 
     // 4. Evaluate tricycle landing gear & ground contacts.
     let gear_down = state.systems.gear_down(inputs.gear_down, state.gear.deploy);
-    let held = inputs.switches.holds_wheels(ground_speed_mps);
+    let held = inputs.panel.holds_wheels(ground_speed_mps);
     let brake = |pedal: f64| if held { 1.0 } else { pedal };
     let gear_out = gear::step_gear(
         &spec.gear,

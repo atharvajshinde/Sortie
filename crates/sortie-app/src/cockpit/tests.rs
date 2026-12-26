@@ -1,6 +1,6 @@
 use glam::Vec3;
 use sortie_core::ramp::LandingLight;
-use sortie_sim::systems::{StarterOrder, Switches};
+use sortie_sim::systems::{Panel, StarterOrder, Switch};
 
 use super::pointing::tests::eye;
 use super::*;
@@ -215,13 +215,11 @@ fn every_switch_sets_its_system_and_turns() {
         seat.click(id);
         assert!(seat.cockpit.take_moved().is_some(), "{id} is heard");
     }
-    let ready = Switches {
-        landing_light: LandingLight::Off,
-        chocks: true,
-        fuel: [true, false],
-        ..Switches::default()
-    };
-    assert_eq!(seat.places.switches, ready);
+    let mut ready = Panel::default();
+    ready.set_landing_light(LandingLight::Off);
+    ready.turn(Switch::Chocks, true);
+    ready.turn(Switch::Fuel2, false);
+    assert_eq!(seat.places.panel, ready);
     assert!(!seat.places.gear_down && !seat.places.canopy_open && seat.places.master_arm);
 }
 
@@ -229,12 +227,12 @@ fn every_switch_sets_its_system_and_turns() {
 fn the_starter_is_held_while_it_turns_the_engine() {
     let mut seat = Seat::new();
     seat.click("starter");
-    assert_eq!(seat.places.switches.starter[0], StarterOrder::Start);
+    assert_eq!(seat.places.panel.starter(0), StarterOrder::Start);
     seat.places.cranking = Some(0);
     seat.settle();
     assert!(seat.drawn("starter") > 0.5);
     seat.click("starter");
-    assert_eq!(seat.places.switches.starter[0], StarterOrder::Stop);
+    assert_eq!(seat.places.panel.starter(0), StarterOrder::Stop);
     seat.places.cranking = None;
     seat.settle();
     assert_eq!(seat.drawn("starter"), 0.0);
@@ -267,16 +265,15 @@ fn the_wheel_stops_at_the_ends_and_a_click_goes_round() {
         (Push::Back, LandingLight::Taxi),
     ] {
         seat.push("lights_landing", push);
-        assert_eq!(seat.places.switches.landing_light, light, "{push:?}");
+        assert_eq!(seat.places.panel.landing_light(), light, "{push:?}");
     }
     assert_eq!(seat.label("lights_landing"), "Taxi");
-    assert_eq!(seat.cockpit.knob(Role::PanelLight), 1.0);
+    assert_eq!(seat.places.panel.knob(Switch::PanelLight), 1.0);
     seat.push("lights_panel", Push::Down);
-    assert_eq!(seat.cockpit.knob(Role::PanelLight), 0.9);
+    assert_eq!(seat.places.panel.knob(Switch::PanelLight), 0.9);
     assert_eq!(seat.label("lights_panel"), "90%");
     seat.settle();
     assert!((seat.drawn("lights_panel") - 3.6).abs() < 1e-5);
-    assert_eq!(seat.cockpit.knob(Role::HudBrightness), 1.0, "no such knob");
 }
 
 #[test]
@@ -342,14 +339,14 @@ fn nothing_pretends_to_work() {
     // A server runs the systems of an online jet.
     seat.places.online = true;
     seat.click("battery");
-    assert!(!seat.places.switches.battery);
+    assert!(!seat.places.panel.on(Switch::Battery));
     assert_eq!(seat.label("battery"), "Not available online");
     seat.click("gear_handle");
     assert!(!seat.places.gear_down);
     // The brake holds the jet while the crew fills it.
-    let set = seat.places.switches.parking_brake;
+    let set = seat.places.panel.on(Switch::ParkingBrake);
     seat.click("parking_brake");
-    assert_ne!(seat.places.switches.parking_brake, set);
+    assert_ne!(seat.places.panel.on(Switch::ParkingBrake), set);
 }
 
 #[test]
@@ -477,11 +474,18 @@ fn every_jets_list_is_understood() {
                 c.id
             );
             let mut p = Places::parked();
+            if let Role::Panel(s) = role
+                && !s.is_knob()
+            {
+                for (name, _) in &c.stops {
+                    assert!(s.at_stop(name).is_some(), "{jet}: {} {name}", c.id);
+                }
+            }
             let Some(on) = role.is_on(&p) else { continue };
-            let was = role.stop(c, &p);
+            let was = role.stop(c, rests(c), &p);
             role.switch(&mut p, !on);
-            p.cranking = (p.switches.starter.iter()).position(|s| *s == StarterOrder::Start);
-            assert_ne!(role.stop(c, &p), was, "{jet}: {}", c.id);
+            p.cranking = (0..2).find(|&s| p.panel.starter(s) == StarterOrder::Start);
+            assert_ne!(role.stop(c, rests(c), &p), was, "{jet}: {}", c.id);
         }
     }
 }

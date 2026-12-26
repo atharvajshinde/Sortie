@@ -14,6 +14,7 @@ use sortie_sim::circuit::{Circuit, Leg};
 use sortie_sim::frames;
 use sortie_sim::gear::Pavement;
 use sortie_sim::ground_crew::taxis_too_fast;
+use sortie_sim::systems::Switch;
 use sortie_sim::taxi_driver::drive;
 use sortie_terrain::Terrain;
 
@@ -366,12 +367,14 @@ impl Ramp {
                 self.home_s += dt_s;
             }
             // The brakes hold it until the crew has put the chocks in.
-            inputs.switches.chocks = self.home_s > HOME_S;
-            inputs.switches.landing_light = if jet.gear.weight_on_wheels {
-                LandingLight::Taxi
-            } else {
-                LandingLight::Landing
-            };
+            inputs.panel.turn(Switch::Chocks, self.home_s > HOME_S);
+            inputs
+                .panel
+                .set_landing_light(if jet.gear.weight_on_wheels {
+                    LandingLight::Taxi
+                } else {
+                    LandingLight::Landing
+                });
             return Some(inputs);
         }
         let mut inputs = if t < DEMO_S[1] {
@@ -385,8 +388,8 @@ impl Ramp {
         } else {
             drive(spec, jet, route)
         };
-        inputs.switches.chocks = t < DEMO_S[0];
-        inputs.switches.landing_light = LandingLight::Taxi;
+        inputs.panel.turn(Switch::Chocks, t < DEMO_S[0]);
+        inputs.panel.set_landing_light(LandingLight::Taxi);
         Some(inputs)
     }
 }
@@ -460,7 +463,7 @@ mod tests {
         for i in 0..230 {
             let c = ramp.demo_inputs(&spec, &jet, 0.1).expect("demo");
             assert_eq!(c.brake_l >= 1.0, i < 200 - 1, "{i}");
-            ramp.step(&spec, &jet, c.switches.chocks, false, 0.1);
+            ramp.step(&spec, &jet, c.panel.on(Switch::Chocks), false, 0.1);
             if seen.last() != Some(&ramp.crew()) {
                 seen.push(ramp.crew());
             }

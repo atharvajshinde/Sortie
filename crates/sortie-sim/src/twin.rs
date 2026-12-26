@@ -11,7 +11,7 @@ use glam::DVec3;
 use crate::aircraft::AircraftState;
 use crate::atmosphere::AtmosphereSample;
 use crate::propulsion::{EngineFeed, EngineSpec, EngineState};
-use crate::systems::{Switches, SystemsState};
+use crate::systems::{Panel, SystemsState};
 
 /// Index of the left and of the right engine.
 pub const LEFT: usize = 0;
@@ -161,7 +161,7 @@ impl AircraftState {
 pub(crate) fn step(
     spec: &EngineSpec,
     (whole, twin): (&mut EngineState, &mut Option<Pair>),
-    (systems, switches): (&SystemsState, &Switches),
+    (systems, panel): (&SystemsState, &Panel),
     throttle: f64,
     fuel_kg: f64,
     nz_g: f64,
@@ -170,7 +170,7 @@ pub(crate) fn step(
 ) {
     let feed = |side: usize, e: &mut EngineState| {
         let fed = e.fed(spec, nz_g, dt_s);
-        let mut feed: EngineFeed = systems.feed(switches, side, fuel_kg);
+        let mut feed: EngineFeed = systems.feed(panel, side, fuel_kg);
         feed.fuel &= fed;
         feed
     };
@@ -206,6 +206,7 @@ mod tests {
     use crate::SIM_DT_S;
     use crate::aircraft::{AircraftSpec, ControlInputs, step_aircraft, test_jets};
     use crate::combat::{CombatWorld, PlayerCombatCommands};
+    use crate::systems::Switch;
 
     fn twins() -> Vec<AircraftSpec> {
         let mut jets = test_jets();
@@ -261,7 +262,7 @@ mod tests {
                 };
                 fly(&spec, &mut st, &hands, 6.0);
                 let both_n = st.engine.thrust_n;
-                hands.switches.fuel[side] = false;
+                hands.panel.turn(Switch::fuel(side), false);
                 fly(&spec, &mut st, &hands, 12.0);
                 assert!(!st.engine_on(side).running, "{}", spec.id);
                 assert!(st.engine_on(1 - side).running && st.engine.running);

@@ -1,9 +1,9 @@
 //! The panel of the player's jet: its switches, what they do, and the pointer
 //! that works them.
 //!
-//! The flight itself keeps what a switch sets, so the keyboard, a film and the
-//! panel can never disagree. The cockpit only remembers what nobody else
-//! knows: covers, knobs, pages of the screens, and switches without a system.
+//! The flight itself keeps what a switch or knob sets, so the keyboard, a film
+//! and the panel can never disagree. The cockpit only remembers what nobody
+//! else knows: covers, pages of the screens, and switches without a system.
 
 mod checklist;
 mod pointing;
@@ -21,7 +21,8 @@ pub use checklist::Task;
 #[cfg(test)]
 pub use checklist::Which;
 pub use pointing::Eye;
-pub use role::{Places, Role, next_light};
+use role::set_rest;
+pub use role::{Places, Role};
 
 /// Seconds the screens need for their start-up test (estimated).
 const BOOT_S: f32 = 6.0;
@@ -162,19 +163,11 @@ impl Cockpit {
     pub fn new(fittings: Arc<Fittings>, places: &Places) -> Self {
         let controls = &fittings.controls;
         let roles: Vec<Role> = controls.iter().map(Role::of).collect();
-        let own = controls
-            .iter()
-            .zip(&roles)
-            .map(|(c, r)| match r {
-                Role::PanelLight | Role::HudBrightness => rests(c) - 1,
-                _ => 0,
-            })
-            .collect();
         let count = controls.len();
         let mut cockpit = Self {
             page_buttons: page_buttons(&fittings, &roles),
             roles,
-            own,
+            own: vec![0; count],
             shown: vec![0.0; count],
             pressed: vec![(0, 0.0); count],
             held: None,
@@ -208,14 +201,15 @@ impl Cockpit {
     }
 
     fn stop(&self, i: usize, places: &Places) -> usize {
+        let c = self.control(i);
         self.roles[i]
-            .stop(self.control(i), places)
+            .stop(c, rests(c), places)
             .unwrap_or(self.own[i])
     }
 
     fn target(&self, i: usize, places: &Places) -> f32 {
         let c = self.control(i);
-        if !c.spring_back || matches!(self.roles[i], Role::Starter(_)) {
+        if !c.spring_back || self.roles[i].starts().is_some() {
             return place(c, self.stop(i, places));
         }
         let (stop, left_s) = self.pressed[i];
@@ -321,14 +315,8 @@ impl Cockpit {
             Role::Flare => places.flare = true,
             Role::CautionReset => self.seen = u8::MAX,
             Role::Screen(side) => self.press_page(i, side, places),
-            Role::LandingLight => {
-                let light = &mut places.switches.landing_light;
-                let next = next_light(*light, push.forward());
-                // The wheel stops at the ends.
-                let round = matches!(push, Push::Next | Push::Back);
-                if round || to != before.0 {
-                    *light = next;
-                }
+            Role::Panel(s) if role.starts().is_none() => {
+                set_rest(s, self.control(i), (to, rests), &mut places.panel);
             }
             Role::Cover => {
                 self.own[i] = to;
@@ -338,7 +326,9 @@ impl Cockpit {
                     // Shutting it pushes the switch back.
                     self.own[under] = 0;
                     let role = self.roles[under];
-                    if let Some(parked) = role.is_on(&Places::parked()) {
+                    if let Role::Panel(s) = role {
+                        places.panel.set(s, s.flight());
+                    } else if let Some(parked) = role.is_on(&Places::parked()) {
                         role.switch(places, parked);
                     }
                 }
@@ -437,14 +427,6 @@ impl Cockpit {
         now & !self.seen != 0
     }
 
-    /// How far a knob is turned up, `0.0..=1.0`; full if the jet lacks it.
-    pub fn knob(&self, role: Role) -> f32 {
-        let Some(i) = self.roles.iter().position(|r| *r == role) else {
-            return 1.0;
-        };
-        self.own[i] as f32 / (rests(self.control(i)) - 1) as f32
-    }
-
     /// Labels for the control under the pointer and for the one that is
     /// `wanted` next.
     pub fn tags(&self, eye: &Eye, places: &Places, wanted: Option<Role>) -> Vec<ControlTag> {
@@ -500,7 +482,7 @@ impl Cockpit {
             Role::CautionReset => "Press to reset, hold to test the lamps".to_owned(),
             Role::Flare => "Press to release one of each".to_owned(),
             Role::Weapon if c.spring_back => places.weapon.label().to_owned(),
-            _ if rests(c) != c.stops.len() => format!("{}%", 10 * self.own[i]),
+            _ if rests(c) != c.stops.len() => format!("{}%", 10 * self.stop(i, places)),
             _ => sentence(&c.stops[self.stop(i, places)].0),
         }
     }

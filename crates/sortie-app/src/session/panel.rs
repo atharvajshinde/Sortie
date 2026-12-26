@@ -7,10 +7,10 @@ use sortie_render::avionics::{EngineReadout, PanelPower, SystemsReadout};
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
-use sortie_sim::systems::{BATTERY_S, Power, StarterOrder};
+use sortie_sim::systems::{BATTERY_S, Power, Switch};
 
 use super::FlightSession;
-use crate::cockpit::{Places, Push, Role, Task, next_light};
+use crate::cockpit::{Places, Push, Role, Task};
 
 /// Seconds between two steps of the automatic start.
 const AUTO_STEP_S: f64 = 0.8;
@@ -26,7 +26,10 @@ const TOGGLES: [(ButtonAction, Role); 6] = [
     (ButtonAction::ToggleHook, Role::Hook),
     (ButtonAction::ToggleFbw, Role::FlightLaw),
     (ButtonAction::ToggleMasterArm, Role::MasterArm),
-    (ButtonAction::ParkingBrake, Role::ParkingBrake),
+    (
+        ButtonAction::ParkingBrake,
+        Role::Panel(Switch::ParkingBrake),
+    ),
 ];
 
 /// The line of the checklist that is due, for the card on the screen.
@@ -46,7 +49,7 @@ impl FlightSession {
     /// Everything the controls of the cockpit set, as it is now.
     pub fn places(&self) -> Places {
         Places {
-            switches: self.inputs.switches,
+            panel: self.inputs.panel,
             cranking: self.world.player().state.systems.crank.map(|c| c.side),
             gear_down: self.inputs.gear_down,
             hook_down: self.inputs.tailhook_down,
@@ -65,7 +68,7 @@ impl FlightSession {
     }
 
     fn put(&mut self, p: &Places) {
-        self.inputs.switches = p.switches;
+        self.inputs.panel = p.panel;
         self.inputs.gear_down = p.gear_down;
         self.inputs.tailhook_down = p.hook_down;
         self.inputs.canopy_open = p.canopy_open;
@@ -97,8 +100,8 @@ impl FlightSession {
             }
         }
         if pressed(ButtonAction::LandingLight) {
-            p.switches.landing_light = next_light(p.switches.landing_light, true);
-            self.cockpit.key_moved(Role::LandingLight);
+            p.panel.set_landing_light(p.panel.landing_light().next());
+            self.cockpit.key_moved(Role::Panel(Switch::LandingLight));
         }
         if pressed(ButtonAction::CycleWeapon) && p.armed {
             p.step_weapon(true);
@@ -207,7 +210,7 @@ impl FlightSession {
             let due = self.due();
             if matches!(due, None | Some(Task::ParkingBrake)) && !self.ramp.demo() {
                 // The crew pulls the chocks once the jet is ready.
-                self.inputs.switches.chocks = false;
+                self.inputs.panel.turn(Switch::Chocks, false);
             }
             self.checklist &= due.is_some() && self.world.player().is_alive();
             self.step_auto_start(due, dt_s);
@@ -246,14 +249,14 @@ impl FlightSession {
 
     /// The starter's switch springs back after one tick.
     pub(super) fn release_starter(&mut self) {
-        self.inputs.switches.starter = [StarterOrder::None; 2];
+        self.inputs.panel.release();
     }
 
     /// How the lamp on the nose gear burns: as switched, with power.
     pub fn lamp(&self) -> LandingLight {
         match self.panel_power() {
             PanelPower::Dark => LandingLight::Off,
-            _ => self.inputs.switches.landing_light,
+            _ => self.inputs.panel.landing_light(),
         }
     }
 
@@ -294,12 +297,12 @@ impl FlightSession {
         let jet = &self.world.player().state;
         let s = &jet.systems;
         SystemsReadout {
-            battery: self.inputs.switches.battery,
+            battery: self.inputs.panel.on(Switch::Battery),
             charge: (s.battery_s / BATTERY_S) as f32,
             generator: s.power == Power::Full && !s.emergency,
             emergency: s.emergency,
             pressure: s.pressure as f32,
-            parking_brake: self.inputs.switches.parking_brake,
+            parking_brake: self.inputs.panel.on(Switch::ParkingBrake),
             canopy_open: jet.canopy_open as f32,
             hook_down: self.inputs.tailhook_down,
         }
@@ -337,7 +340,7 @@ mod tests {
     use sortie_input::{InputConfig, InputMapper, InputSnapshot};
     use sortie_script::MissionOutcome;
     use sortie_sim::airfield::{RunwayEnd, TAXI_LIMIT_MPS, TaxiRoute, parking_spot, taxi_route};
-    use sortie_sim::systems::Switches;
+    use sortie_sim::systems::Panel;
     use sortie_sim::taxi_driver;
     use sortie_terrain::Terrain;
 
@@ -406,7 +409,7 @@ mod tests {
             |s| s.due() == Some(Task::ParkingBrake) && s.auto_start_s.is_none(),
         );
         assert_eq!(s.panel_power(), PanelPower::Full, "{jet}");
-        assert!(!s.inputs.switches.chocks && s.checklist);
+        assert!(!s.inputs.panel.on(Switch::Chocks) && s.checklist);
         press(&mut s, ButtonAction::ParkingBrake);
 
         let route = route(&s);
@@ -574,8 +577,8 @@ mod tests {
     #[test]
     fn fuel_too_early_is_put_right_by_the_checklist() {
         let (terrain, mut s) = mission_in("f16c", "02_cold_start");
-        s.inputs.switches.battery = true;
-        s.inputs.switches.fuel = [true; 2];
+        s.inputs.panel.turn(Switch::Battery, true);
+        s.inputs.panel.set_fuel(true);
         s.step_sim(&terrain, FRAME_S, None);
         assert_eq!(s.due(), Some(Task::CutFuel(Which::Only)));
         press(&mut s, ButtonAction::AutoStart);
@@ -591,7 +594,7 @@ mod tests {
     #[test]
     fn a_dead_engine_is_started_again_in_the_air() {
         let (terrain, mut s) = mission_in("f16c", "00_handling");
-        s.inputs.switches.fuel = [false; 2];
+        s.inputs.panel.set_fuel(false);
         let hold = |s: &mut FlightSession| {
             let up = s.world.player().state.euler_rad().1;
             s.inputs.pitch = (-(up + 0.05) * 2.0).clamp(-0.3, 0.3);
@@ -617,7 +620,7 @@ mod tests {
         s.step_pointer(&keys, FRAME_S);
         assert!(!s.pointer_free(), "the key takes it back");
         s.step_pointer(&no_keys(), 1.0);
-        s.inputs.switches = Switches::default();
+        s.inputs.panel = Panel::default();
         s.checklist = false;
         s.world.player_mut().state.engine.running = true;
         s.step_pointer(&no_keys(), FRAME_S);

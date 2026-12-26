@@ -3,7 +3,7 @@
 0.7.0 is about one thing: every switch, gauge, lamp and screen in all six jets has a working system behind it. The aim is to come
 close to DCS World in what the player can do and what can go wrong.
 
-Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stage 0 is built (D-948 to D-951); stage 1 is next. Android is paused.
+Status: 2026-12-26. The user has chosen the subject and that it covers every jet. Stages 0 and 1 are built (D-948 to D-954); stage 2 is next. Android is paused.
 
 **Start here in a new session:** read sections 1 to 4, look at the table in section 12 for the first stage that is not done, and
 build that stage. Update the table and the status line in the same commit as the work. The branch is
@@ -93,8 +93,9 @@ The covers counted here lie over switches that have no function yet. Section 13 
 
 ### 4.2 Positions
 
-- `Panel` in `sortie-sim`: the stop of every control the jet has, one byte each, knobs in 256 steps. It replaces the fields of `Switches`.
-  Typed readers (`panel.master_caution()`, `panel.fuel_transfer()`) keep strings and indexes out of the systems.
+- `Panel` in `sortie-sim` (`systems/panel.rs`, built in stage 1): the position of every control that has a function, one byte each, knobs from 0 to 250. It has
+  replaced `Switches`. `panel.on(Switch::Battery)`, `panel.fuel(side)` and the like keep strings and indexes out of the systems.
+- To give a control its function, add a row to the table of `switches!` there: id, names of its stops, position in flight, position parked.
 - `Role` in `sortie-app/src/cockpit/role.rs` shrinks to what is not a plain position: weapon choice, screens, covers.
 - A keyboard or gamepad command moves the same control, so the switch in the cockpit always shows the truth.
 - Covers must be open before their switch moves, springs let go, and magnetic switches (starter, autopilot) drop when their condition ends.
@@ -274,8 +275,8 @@ flies, passes every test and could be released.
 | Stage | Content | Done when |
 |---|---|---|
 | 0 | Sources and notes for each system; lasting ids for all 657 controls; `systems.ron` draft for each jet | A test finds no `ns_` id and the same id in both models |
-| 1 | `Panel`, new film format, setting Assisted / Full, helper, timing measured | All flights of the tests end as before |
-| 2 | Electrics, start machines, lights | Every electrical device goes out with its bus, in a test for each jet |
+| 1 | `Panel`, new film format, timing measured | All flights of the tests end as before |
+| 2 | Setting Assisted / Full, helper, electrics, start machines, lights | Every electrical device goes out with its bus, in a test for each jet |
 | 3 | Fuel, external tanks | Fuel is neither made nor lost: sum of tanks, burn, leak and dump agrees |
 | 4 | Hydraulics, gear, brakes | Losing each system gives the list of losses in `systems.ron` |
 | 5 | Air, oxygen, engine, ice, fire | Cold start, relight, fire and lost pressure each flown in a test |
@@ -310,7 +311,8 @@ old films cannot be played; the online version changes, so 0.6.0 and 0.7.0 canno
 | Stage | State | Commit | Notes |
 |---|---|---|---|
 | 0 | Done | see `git log` | Ids, notes in `docs/reference-notes/cockpit-systems.md`, `systems.ron` for each jet with `systems/spec.rs`. The flight does not read `systems.ron` yet |
-| 1 to 13 | Not started | | |
+| 1 | Done | see `git log` | `systems/panel.rs`, film format 6. Every state of a cold start and of a fight is the same to the last bit as before, in all six jets. Setting and helper moved to stage 2 (D-954) |
+| 2 to 13 | Not started | | |
 
 Before the release, each item for all six jets:
 

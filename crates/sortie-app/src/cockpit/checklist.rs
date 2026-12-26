@@ -3,7 +3,7 @@
 
 use sortie_core::ramp::LandingLight;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState};
-use sortie_sim::systems::Power;
+use sortie_sim::systems::{Power, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
 
 use super::role::{Places, Role};
@@ -83,7 +83,7 @@ impl Task {
     /// The first thing that is still to do. `None` once the jet is ready. In
     /// the air only the engines and their generators matter.
     pub fn next(p: &Places, jet: &AircraftState, spec: &AircraftSpec) -> Option<Self> {
-        let s = &p.switches;
+        let s = &p.panel;
         let engines = Which::order(spec).iter();
         if let Some(task) = engines
             .filter(|w| **w == Which::Only || jet.engine_on(w.side()).health > DEAD)
@@ -93,14 +93,17 @@ impl Task {
         }
         let on_ground = jet.gear.weight_on_wheels;
         let open = [
-            (!s.generator, Self::Generator),
-            (on_ground && !s.exterior_lights, Self::ExteriorLights),
+            (!s.on(Switch::Generator), Self::Generator),
+            (
+                on_ground && !s.on(Switch::ExteriorLights),
+                Self::ExteriorLights,
+            ),
             (on_ground && p.canopy_open, Self::Canopy),
             (
-                on_ground && s.landing_light == LandingLight::Off,
+                on_ground && s.landing_light() == LandingLight::Off,
                 Self::TaxiLight,
             ),
-            (on_ground && s.parking_brake, Self::ParkingBrake),
+            (on_ground && s.on(Switch::ParkingBrake), Self::ParkingBrake),
         ];
         open.into_iter().find(|o| o.0).map(|o| o.1)
     }
@@ -112,17 +115,17 @@ impl Task {
         jet: &AircraftState,
         spec: &AircraftSpec,
     ) -> Option<Self> {
-        let (s, side) = (&p.switches, which.side());
+        let (s, side) = (&p.panel, which.side());
         let e = jet.engine_on(side);
         let lights = e.n2 >= spec.engine.start.light_off_n2;
         if e.running {
             return (e.n2 < AT_IDLE * spec.engine.n2_idle).then_some(Self::RunningUp(which));
         }
-        Some(if !s.battery {
+        Some(if !s.on(Switch::Battery) {
             Self::Battery
         } else if jet.systems.power == Power::None {
             Self::Flat
-        } else if s.fuel[side] && (e.hung || !lights) {
+        } else if s.fuel(side) && (e.hung || !lights) {
             Self::CutFuel(which)
         } else if lights {
             Self::Fuel(which)
@@ -148,14 +151,14 @@ impl Task {
     /// The control it is done with, if there is anything to do.
     pub fn role(self) -> Option<Role> {
         Some(match self {
-            Self::Battery => Role::Battery,
-            Self::Starter(w) => Role::Starter(w.side()),
-            Self::Fuel(w) | Self::CutFuel(w) => Role::Fuel(w.side()),
-            Self::Generator => Role::Generator,
-            Self::ExteriorLights => Role::ExteriorLights,
+            Self::Battery => Role::Panel(Switch::Battery),
+            Self::Starter(w) => Role::Panel(Switch::starter(w.side())),
+            Self::Fuel(w) | Self::CutFuel(w) => Role::Panel(Switch::fuel(w.side())),
+            Self::Generator => Role::Panel(Switch::Generator),
+            Self::ExteriorLights => Role::Panel(Switch::ExteriorLights),
             Self::Canopy => Role::Canopy,
-            Self::TaxiLight => Role::LandingLight,
-            Self::ParkingBrake => Role::ParkingBrake,
+            Self::TaxiLight => Role::Panel(Switch::LandingLight),
+            Self::ParkingBrake => Role::Panel(Switch::ParkingBrake),
             Self::Flat | Self::Turning(_) | Self::RunningUp(_) => return None,
         })
     }
@@ -163,7 +166,7 @@ impl Task {
     /// Does it.
     pub fn perform(self, p: &mut Places) {
         match self {
-            Self::TaxiLight => p.switches.landing_light = LandingLight::Taxi,
+            Self::TaxiLight => p.panel.set_landing_light(LandingLight::Taxi),
             Self::Battery
             | Self::Starter(_)
             | Self::Fuel(_)

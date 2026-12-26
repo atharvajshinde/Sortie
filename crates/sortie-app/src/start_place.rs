@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sortie_script::start;
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
-use sortie_sim::systems::Switches;
+use sortie_sim::systems::Panel;
 use sortie_terrain::Terrain;
 
 /// Where the player's jet begins a flight.
@@ -44,10 +44,10 @@ impl StartPlace {
             },
             gear_down: self != Self::Air,
             canopy_open: parked,
-            switches: if parked {
-                Switches::parked()
+            panel: if parked {
+                Panel::parked()
             } else {
-                Switches::default()
+                Panel::default()
             },
             ..ControlInputs::default()
         }

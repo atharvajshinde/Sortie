@@ -4,6 +4,7 @@
 
 use glam::DVec3;
 use sortie_sim::aircraft::ControlInputs;
+use sortie_sim::systems::Switch;
 use sortie_sim::twin::{LEFT, RIGHT};
 
 use super::FlightSession;
@@ -102,7 +103,7 @@ impl FlightSession {
         if let EngineDemo::Out(side) = run.demo {
             self.inputs = hands(&mut run, self, dt_s);
             if run.flown_s >= CUT_S {
-                self.inputs.switches.fuel[side] = false;
+                self.inputs.panel.turn(Switch::fuel(side), false);
             }
         }
         if run.flown_s >= run.next_line_s {

@@ -25,6 +25,7 @@ use sortie_script::{CampaignDesc, MissionOutcome, MissionUpdate, discover_missio
 use sortie_sim::aim::push_aim;
 use sortie_sim::aircraft::AircraftSpec;
 use sortie_sim::stores::StoresSpec;
+use sortie_sim::systems::Switch;
 use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
 
@@ -33,7 +34,7 @@ use crate::airflow::Airflow;
 use crate::cameras::{CameraMode, FreeCamera};
 use crate::campaign::{Progress, Standing};
 use crate::cli::Options;
-use crate::cockpit::{Cockpit, Fittings, Role, Task};
+use crate::cockpit::{Cockpit, Fittings, Task};
 use crate::film::Projector;
 use crate::films::{self, FilmMeta, SavedFilm};
 use crate::hangar::Hangar;
@@ -2188,7 +2189,7 @@ impl Game {
             let stopped = self.aside.as_ref().is_some_and(|a| a.stopped);
             // From the cockpit the HUD is part of the jet, so it has its own.
             let from_cockpit = scene.cockpit.is_some();
-            let hud_knob = f.session.cockpit.knob(Role::HudBrightness);
+            let hud_knob = f.session.inputs.panel.knob(Switch::HudBrightness);
             let glass = scene.cockpit.as_mut().map(|c| &mut c.hud);
             for hud in glass.into_iter().chain(&mut scene.hud) {
                 hud.units = self.settings.units.hud();

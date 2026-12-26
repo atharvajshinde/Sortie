@@ -2,7 +2,7 @@
 //!
 //! Each file stores a human-readable RON header (flight metadata, format
 //! version, program and data fingerprints) followed by an exact binary stream
-//! of winds and 120 Hz pilot ticks, protected by a 64-bit FNV-1a checksum over
+//! of winds, moves of the cockpit's controls and 120 Hz pilot ticks, protected by a 64-bit FNV-1a checksum over
 //! the whole file. Any format, program or data mismatch, truncation or bit
 //! flip is refused cleanly with an explanatory error.
 
@@ -11,19 +11,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
-use sortie_core::ramp::LandingLight;
 use sortie_core::sky_state::Weather;
 use sortie_net::host::game_content;
 use sortie_render::hud::HudMode;
 use sortie_script::discover_missions;
 use sortie_sim::SIM_DT_S;
-use sortie_sim::aircraft::ControlInputs;
 use sortie_sim::combat::PlayerCombatCommands;
-use sortie_sim::fbw::FbwMode;
-use sortie_sim::systems::{StarterOrder, Switches};
+use sortie_sim::systems::Switch;
 use sortie_sim::wind::{Wind, WindLevel};
 
-use crate::film::{Film, MAX_TICKS, Tick};
+use crate::film::{Film, MAX_TICKS, Move, Shot};
 use crate::logbook::Outcome;
 use crate::start_place::StartPlace;
 use crate::store;
@@ -36,7 +33,7 @@ pub const EXT: &str = "film";
 pub const MAGIC: &[u8; 8] = b"SRTIFILM";
 /// Current on-disk film format version. It also changes when the same flight
 /// would play out differently.
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 /// Hard ceiling on header size so corrupted length prefixes cannot allocate
 /// unbounded memory.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -44,28 +41,28 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MIN_FILE_BYTES: usize = 8 + 2 + 4 + 8;
 /// Bytes per encoded wind entry (`tick: u32`, `level: u8`, `toward_rad: f64`, `seed: u64`).
 const WIND_RECORD_BYTES: usize = 4 + 1 + 8 + 8;
-/// Minimum bytes per encoded tick (`flags: u16`, `switches: u16` and 7 × `f64`).
-const MIN_TICK_BYTES: usize = 2 + 2 + 7 * 8;
+/// Bytes per move of a control (`tick: u32`, `switch: u16`, `to: u8`).
+const MOVE_RECORD_BYTES: usize = 4 + 2 + 1;
+/// Minimum bytes per encoded tick (`flags: u32` and 7 × `f64`).
+const MIN_TICK_BYTES: usize = 4 + 7 * 8;
 /// Simulation replay ABI tag mixed into [`program_fingerprint`].
 const REPLAY_ABI_TAG: &[u8] = b"sortie-sim-film-v1";
 
-const FLAG_GEAR_DOWN: u16 = 1 << 0;
-const FLAG_CANOPY_OPEN: u16 = 1 << 1;
-const FLAG_TAILHOOK_DOWN: u16 = 1 << 2;
-const FLAG_FBW_DIRECT: u16 = 1 << 3;
-const FLAG_MASTER_ARM: u16 = 1 << 4;
-const FLAG_FIRE_GUN: u16 = 1 << 5;
-const FLAG_FIRE_MISSILE: u16 = 1 << 6;
-const FLAG_DEPLOY_FLARE: u16 = 1 << 7;
-const FLAG_FRAME_END: u16 = 1 << 8;
-const FLAG_SCRIPT: u16 = 1 << 9;
-const FLAG_FIRE_AIM120: u16 = 1 << 10;
-const FLAG_DROP_BOMB: u16 = 1 << 11;
-const FLAG_LOCKED_TARGET: u16 = 1 << 12;
-const HUD_MODE_SHIFT: u16 = 13;
-/// The ejection handle, between the switches that every jet has and those of
-/// a second engine.
-const EJECT_SHIFT: u16 = 10;
+const FLAG_GEAR_DOWN: u32 = 1 << 0;
+const FLAG_CANOPY_OPEN: u32 = 1 << 1;
+const FLAG_TAILHOOK_DOWN: u32 = 1 << 2;
+const FLAG_FBW_DIRECT: u32 = 1 << 3;
+const FLAG_MASTER_ARM: u32 = 1 << 4;
+const FLAG_FIRE_GUN: u32 = 1 << 5;
+const FLAG_FIRE_MISSILE: u32 = 1 << 6;
+const FLAG_DEPLOY_FLARE: u32 = 1 << 7;
+const FLAG_FRAME_END: u32 = 1 << 8;
+const FLAG_SCRIPT: u32 = 1 << 9;
+const FLAG_FIRE_AIM120: u32 = 1 << 10;
+const FLAG_DROP_BOMB: u32 = 1 << 11;
+const FLAG_LOCKED_TARGET: u32 = 1 << 12;
+const FLAG_EJECT: u32 = 1 << 13;
+const HUD_MODE_SHIFT: u32 = 16;
 
 /// Why a film could not be saved, loaded or deleted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -112,6 +109,8 @@ pub struct FilmHeader {
     pub data_fingerprint: u64,
     pub tick_count: u32,
     pub wind_count: u32,
+    /// Moves of the cockpit's controls.
+    pub move_count: u32,
 }
 
 /// Flight context captured when a recordable flight begins.
@@ -234,8 +233,9 @@ pub fn save(
         program_version: env!("CARGO_PKG_VERSION").to_owned(),
         program_fingerprint: program_fingerprint(),
         data_fingerprint: data_fingerprint(data_dir, &meta.map_id, meta.mission_id.as_deref())?,
-        tick_count: film.ticks().len() as u32,
+        tick_count: film.shots().len() as u32,
         wind_count: film.winds().len() as u32,
+        move_count: film.moves().len() as u32,
     };
     let bytes = encode_film(&header, film)?;
     let dir = films_dir(config_dir);
@@ -332,13 +332,15 @@ pub fn delete(config_dir: &Path, path: &Path) -> Result<(), FilmError> {
 
 /// Encodes a header and film into the framed, checksummed binary format.
 pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmError> {
-    let ticks = film.ticks();
+    let shots = film.shots();
+    let moves = film.moves();
     let winds = film.winds();
-    if ticks.len() > MAX_TICKS {
+    if shots.len() > MAX_TICKS {
         return Err(FilmError::Damaged("too many ticks".to_owned()));
     }
-    if usize::try_from(header.tick_count).ok() != Some(ticks.len())
+    if usize::try_from(header.tick_count).ok() != Some(shots.len())
         || usize::try_from(header.wind_count).ok() != Some(winds.len())
+        || usize::try_from(header.move_count).ok() != Some(moves.len())
     {
         return Err(FilmError::Damaged(
             "header counts do not match film".to_owned(),
@@ -352,7 +354,8 @@ pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmErro
     let approx = MIN_FILE_BYTES
         + header_bytes.len()
         + winds.len() * WIND_RECORD_BYTES
-        + ticks.len() * MIN_TICK_BYTES;
+        + moves.len() * MOVE_RECORD_BYTES
+        + shots.len() * MIN_TICK_BYTES;
     let mut out = Vec::with_capacity(approx);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -368,18 +371,26 @@ pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmErro
         out.extend_from_slice(&wind.seed.to_le_bytes());
     }
 
-    for t in ticks {
-        let mut flags: u16 = 0;
-        if t.inputs.gear_down {
+    for m in moves {
+        let idx = u32::try_from(m.tick)
+            .map_err(|_| FilmError::Damaged("move index overflow".to_owned()))?;
+        out.extend_from_slice(&idx.to_le_bytes());
+        out.extend_from_slice(&(m.switch.index() as u16).to_le_bytes());
+        out.push(m.to);
+    }
+
+    for t in shots {
+        let mut flags: u32 = 0;
+        if t.gear_down {
             flags |= FLAG_GEAR_DOWN;
         }
-        if t.inputs.canopy_open {
+        if t.canopy_open {
             flags |= FLAG_CANOPY_OPEN;
         }
-        if t.inputs.tailhook_down {
+        if t.tailhook_down {
             flags |= FLAG_TAILHOOK_DOWN;
         }
-        if t.inputs.fbw_mode == FbwMode::Direct {
+        if t.direct_law {
             flags |= FLAG_FBW_DIRECT;
         }
         if t.cmds.master_arm {
@@ -409,18 +420,14 @@ pub fn encode_film(header: &FilmHeader, film: &Film) -> Result<Vec<u8>, FilmErro
         if t.cmds.locked_target_id.is_some() {
             flags |= FLAG_LOCKED_TARGET;
         }
+        if t.eject {
+            flags |= FLAG_EJECT;
+        }
         flags |= encode_hud_mode(t.hud_mode) << HUD_MODE_SHIFT;
         out.extend_from_slice(&flags.to_le_bytes());
-        let switches =
-            encode_switches(t.inputs.switches) | u16::from(t.inputs.eject) << EJECT_SHIFT;
-        out.extend_from_slice(&switches.to_le_bytes());
-        write_f64(&mut out, t.inputs.pitch)?;
-        write_f64(&mut out, t.inputs.roll)?;
-        write_f64(&mut out, t.inputs.yaw)?;
-        write_f64(&mut out, t.inputs.throttle)?;
-        write_f64(&mut out, t.inputs.airbrake)?;
-        write_f64(&mut out, t.inputs.brake_l)?;
-        write_f64(&mut out, t.inputs.brake_r)?;
+        for axis in t.axes {
+            write_f64(&mut out, axis)?;
+        }
         if let Some(p) = t.cmds.fire_aim120 {
             write_dvec3(&mut out, p)?;
         }
@@ -504,32 +511,30 @@ pub fn decode_film(
         ));
     }
 
-    let mut ticks = Vec::with_capacity(tick_count);
+    let mut moves: Vec<Move> = Vec::with_capacity(header.move_count as usize);
+    for _ in 0..header.move_count {
+        let tick = cur.read_u32()? as usize;
+        if tick >= tick_count || moves.last().is_some_and(|m| m.tick > tick) {
+            return Err(FilmError::Damaged(
+                "moves of controls are out of order".to_owned(),
+            ));
+        }
+        let switch = Switch::ALL.get(usize::from(cur.read_u16()?)).copied();
+        let to = cur.read_u8()?;
+        let switch = switch
+            .filter(|s| s.can_be(to))
+            .ok_or_else(|| FilmError::Damaged("unknown switch position".to_owned()))?;
+        moves.push(Move { tick, switch, to });
+    }
+
+    let mut shots = Vec::with_capacity(tick_count);
     for _ in 0..tick_count {
-        let flags = cur.read_u16()?;
+        let flags = cur.read_u32()?;
         let hud_mode = decode_hud_mode(flags >> HUD_MODE_SHIFT)?;
-        let switches = cur.read_u16()?;
-        let eject = switches >> EJECT_SHIFT & 1 != 0;
-        let switches = decode_switches(switches & !(1 << EJECT_SHIFT))?;
-        let inputs = ControlInputs {
-            pitch: cur.read_f64()?,
-            roll: cur.read_f64()?,
-            yaw: cur.read_f64()?,
-            throttle: cur.read_f64()?,
-            airbrake: cur.read_f64()?,
-            brake_l: cur.read_f64()?,
-            brake_r: cur.read_f64()?,
-            gear_down: flags & FLAG_GEAR_DOWN != 0,
-            canopy_open: flags & FLAG_CANOPY_OPEN != 0,
-            tailhook_down: flags & FLAG_TAILHOOK_DOWN != 0,
-            fbw_mode: if flags & FLAG_FBW_DIRECT != 0 {
-                FbwMode::Direct
-            } else {
-                FbwMode::Normal
-            },
-            switches,
-            eject,
-        };
+        let mut axes = [0.0; 7];
+        for axis in &mut axes {
+            *axis = cur.read_f64()?;
+        }
         let fire_aim120 = if flags & FLAG_FIRE_AIM120 != 0 {
             Some(cur.read_dvec3()?)
         } else {
@@ -554,8 +559,13 @@ pub fn decode_film(
             drop_bomb,
             locked_target_id,
         };
-        ticks.push(Tick {
-            inputs,
+        shots.push(Shot {
+            axes,
+            gear_down: flags & FLAG_GEAR_DOWN != 0,
+            canopy_open: flags & FLAG_CANOPY_OPEN != 0,
+            tailhook_down: flags & FLAG_TAILHOOK_DOWN != 0,
+            direct_law: flags & FLAG_FBW_DIRECT != 0,
+            eject: flags & FLAG_EJECT != 0,
             cmds,
             hud_mode,
             frame_end: flags & FLAG_FRAME_END != 0,
@@ -569,7 +579,7 @@ pub fn decode_film(
         ));
     }
 
-    let film = Film::from_parts(header.start, ticks, winds);
+    let film = Film::from_parts(header.start, shots, moves, winds);
     Ok((header, film))
 }
 
@@ -650,6 +660,10 @@ fn validate_payload_bounds(header: &FilmHeader, payload: &[u8]) -> Result<(), Fi
     }
     let min_bytes = wind_count
         .checked_mul(WIND_RECORD_BYTES)
+        .and_then(|w| {
+            let moves = (header.move_count as usize).checked_mul(MOVE_RECORD_BYTES)?;
+            w.checked_add(moves)
+        })
         .and_then(|w| tick_count.checked_mul(MIN_TICK_BYTES)?.checked_add(w))
         .ok_or_else(|| FilmError::Damaged("payload size overflow".to_owned()))?;
     if payload.len() < min_bytes {
@@ -748,7 +762,7 @@ fn decode_wind_level(v: u8) -> Result<WindLevel, FilmError> {
     }
 }
 
-fn encode_hud_mode(mode: HudMode) -> u16 {
+fn encode_hud_mode(mode: HudMode) -> u32 {
     match mode {
         HudMode::Nav => 0,
         HudMode::Gun => 1,
@@ -758,7 +772,7 @@ fn encode_hud_mode(mode: HudMode) -> u16 {
     }
 }
 
-fn decode_hud_mode(v: u16) -> Result<HudMode, FilmError> {
+fn decode_hud_mode(v: u32) -> Result<HudMode, FilmError> {
     match v {
         0 => Ok(HudMode::Nav),
         1 => Ok(HudMode::Gun),
@@ -767,61 +781,6 @@ fn decode_hud_mode(v: u16) -> Result<HudMode, FilmError> {
         4 => Ok(HudMode::Bomb),
         _ => Err(FilmError::Damaged("unknown HUD mode".to_owned())),
     }
-}
-
-/// Six switches of one bit, then the starter and the lamp with two bits each.
-/// Above [`EJECT_SHIFT`] fuel and starter of a second engine.
-fn encode_switches(s: Switches) -> u16 {
-    let on = [
-        s.battery,
-        s.generator,
-        s.fuel[0],
-        s.parking_brake,
-        s.chocks,
-        s.exterior_lights,
-    ];
-    let bits = (on.iter().enumerate()).fold(0, |b, (i, &on)| b | u16::from(on) << i);
-    let starter = |s| match s {
-        StarterOrder::None => 0,
-        StarterOrder::Start => 1,
-        StarterOrder::Stop => 2,
-    };
-    let lamp = match s.landing_light {
-        LandingLight::Off => 0,
-        LandingLight::Taxi => 1,
-        LandingLight::Landing => 2,
-    };
-    let second = u16::from(s.fuel[1]) | starter(s.starter[1]) << 1;
-    bits | starter(s.starter[0]) << 6 | lamp << 8 | second << (EJECT_SHIFT + 1)
-}
-
-fn decode_switches(v: u16) -> Result<Switches, FilmError> {
-    let unknown = || FilmError::Damaged("unknown switch position".to_owned());
-    if v >> EJECT_SHIFT & 1 != 0 || v >> (EJECT_SHIFT + 4) != 0 {
-        return Err(unknown());
-    }
-    let on = |i: u16| v >> i & 1 != 0;
-    let starter = |i: u16| match v >> i & 3 {
-        0 => Ok(StarterOrder::None),
-        1 => Ok(StarterOrder::Start),
-        2 => Ok(StarterOrder::Stop),
-        _ => Err(unknown()),
-    };
-    Ok(Switches {
-        battery: on(0),
-        generator: on(1),
-        fuel: [on(2), on(EJECT_SHIFT + 1)],
-        parking_brake: on(3),
-        chocks: on(4),
-        exterior_lights: on(5),
-        starter: [starter(6)?, starter(EJECT_SHIFT + 2)?],
-        landing_light: match v >> 8 & 3 {
-            0 => LandingLight::Off,
-            1 => LandingLight::Taxi,
-            2 => LandingLight::Landing,
-            _ => return Err(unknown()),
-        },
-    })
 }
 
 fn is_plain_id(s: &str) -> bool {
@@ -903,11 +862,14 @@ fn fnv1a_bytes(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use crate::cameras::CameraMode;
+    use crate::film::{Projector, Tick};
     use crate::session::FlightSession;
     use glam::Vec3;
     use sortie_core::rng::SplitMix64;
-    use sortie_sim::aircraft::AircraftSpec;
+    use sortie_sim::aircraft::{AircraftSpec, ControlInputs};
+    use sortie_sim::fbw::FbwMode;
     use sortie_sim::stores::StoresSpec;
+    use sortie_sim::systems::{Panel, StarterOrder};
     use sortie_terrain::Terrain;
 
     fn data_dir() -> PathBuf {
@@ -934,6 +896,45 @@ mod tests {
             livery_id: "standard".to_owned(),
             sky: "noon".to_owned(),
             weather: Weather::Clear,
+        }
+    }
+
+    /// The header of a film over data with the fingerprint 0.
+    fn header_of(film: &Film) -> FilmHeader {
+        let meta = sample_meta();
+        FilmHeader {
+            title: meta.title,
+            map_id: meta.map_id,
+            map_name: meta.map_name,
+            mission_id: meta.mission_id,
+            start: film.start,
+            aircraft_id: meta.aircraft_id,
+            loadout_id: meta.loadout_id,
+            livery_id: meta.livery_id,
+            sky: meta.sky,
+            weather: meta.weather,
+            date_unix_s: 1_700_000_000,
+            duration_s: film.duration_s(),
+            outcome: Outcome::Ended,
+            kills: 0,
+            aircraft_lost: false,
+            program_version: env!("CARGO_PKG_VERSION").to_owned(),
+            program_fingerprint: program_fingerprint(),
+            data_fingerprint: 0,
+            tick_count: film.shots().len() as u32,
+            wind_count: film.winds().len() as u32,
+            move_count: film.moves().len() as u32,
+        }
+    }
+
+    /// A tick with the hands off.
+    fn still() -> Tick {
+        Tick {
+            inputs: ControlInputs::default(),
+            cmds: PlayerCombatCommands::default(),
+            hud_mode: HudMode::Nav,
+            frame_end: false,
+            script: false,
         }
     }
 
@@ -964,10 +965,10 @@ mod tests {
                         } else {
                             FbwMode::Normal
                         },
-                        switches: if i < 5 {
-                            Switches::parked()
+                        panel: if i < 5 {
+                            Panel::parked()
                         } else {
-                            Switches::default()
+                            Panel::default()
                         },
                     },
                     cmds: PlayerCombatCommands {
@@ -1029,13 +1030,11 @@ mod tests {
             live.inputs.roll = if frame < 45 { 0.4 } else { -0.25 };
             live.inputs.throttle = 0.95;
             if start == StartPlace::Parked {
-                live.inputs.switches.battery = frame >= 5;
-                live.inputs.switches.fuel = [frame >= 50; 2];
-                live.inputs.switches.starter = if frame == 10 {
-                    [StarterOrder::Start, StarterOrder::None]
-                } else {
-                    [StarterOrder::None; 2]
-                };
+                live.inputs.panel.turn(Switch::Battery, frame >= 5);
+                live.inputs.panel.set_fuel(frame >= 50);
+                if frame == 10 {
+                    live.inputs.panel.set_starter(0, StarterOrder::Start);
+                }
             }
             live.world.wind = if frame < 50 {
                 Wind::new(WindLevel::Light, 0x571D)
@@ -1074,7 +1073,7 @@ mod tests {
             (header.title.as_str(), header.start),
             ("Free flight", start)
         );
-        assert_eq!(loaded.ticks().len(), recorded.ticks().len());
+        assert_eq!(loaded.shots().len(), recorded.shots().len());
 
         let mut replay = FlightSession::new(
             spec,
@@ -1121,16 +1120,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cfg);
     }
 
+    /// Plays a film to its end and returns the panel of every tick.
+    fn panels(film: Film) -> Vec<Panel> {
+        let mut p = Projector::new(film);
+        std::iter::from_fn(|| p.advance().map(|(t, _)| t.inputs.panel)).collect()
+    }
+
     #[test]
-    fn every_place_of_the_switches_comes_back() {
-        let mut known = 0;
-        for v in 0..=u16::MAX {
-            if let Ok(s) = decode_switches(v) {
-                assert_eq!(encode_switches(s), v);
-                known += 1;
-            }
+    fn every_move_of_a_control_comes_back_in_its_tick() {
+        let mut film = Film::new(StartPlace::Parked);
+        let mut panel = Panel::parked();
+        let mut flown = Vec::new();
+        for i in 0..200usize {
+            let s = Switch::ALL[i * 7 % Switch::COUNT];
+            panel.set(s, (i % 5) as u8 * if s.is_knob() { 50 } else { 1 });
+            let mut tick = still();
+            tick.inputs.panel = panel;
+            film.record(tick, Wind::default());
+            flown.push(panel);
         }
-        assert_eq!(known, 64 * 3 * 3 * 2 * 3);
+        let bytes = encode_film(&header_of(&film), &film).expect("encode");
+        let (_, back) = decode_film(&bytes, program_fingerprint(), |_| Ok(0)).expect("decode");
+        assert_eq!(back.moves(), film.moves());
+        assert!(back.moves().len() < 400, "only moves are kept");
+        assert!(panels(back) == flown);
+    }
+
+    #[test]
+    fn a_move_to_nowhere_is_refused() {
+        let mut film = Film::new(StartPlace::Air);
+        film.record(still(), Wind::default());
+        for (tick, to) in [(0, 9), (1, 0)] {
+            let bad = Move {
+                tick,
+                switch: Switch::Battery,
+                to,
+            };
+            let film = Film::from_parts(
+                film.start,
+                film.shots().to_vec(),
+                vec![bad],
+                film.winds().to_vec(),
+            );
+            let bytes = encode_film(&header_of(&film), &film).expect("encode");
+            let back = decode_film(&bytes, program_fingerprint(), |_| Ok(0));
+            assert!(matches!(back, Err(FilmError::Damaged(_))), "{bad:?}");
+        }
     }
 
     #[test]
@@ -1138,26 +1173,8 @@ mod tests {
         let film = sample_film();
         let data_hash = 0xDEAD_BEEF_1234_5678u64;
         let header = FilmHeader {
-            title: "Test".to_owned(),
-            map_id: "sierra".to_owned(),
-            map_name: "Sierra Range".to_owned(),
-            mission_id: None,
-            start: StartPlace::Air,
-            aircraft_id: "f16c".to_owned(),
-            loadout_id: "light".to_owned(),
-            livery_id: "standard".to_owned(),
-            sky: "noon".to_owned(),
-            weather: Weather::Clear,
-            date_unix_s: 1_700_000_000,
-            duration_s: film.duration_s(),
-            outcome: Outcome::Completed,
-            kills: 2,
-            aircraft_lost: false,
-            program_version: "0.1.0".to_owned(),
-            program_fingerprint: program_fingerprint(),
             data_fingerprint: data_hash,
-            tick_count: film.ticks().len() as u32,
-            wind_count: film.winds().len() as u32,
+            ..header_of(&film)
         };
         let bytes = encode_film(&header, &film).expect("encode");
 
@@ -1188,26 +1205,8 @@ mod tests {
         let film = sample_film();
         let data_hash = 42u64;
         let header = FilmHeader {
-            title: "Damage test".to_owned(),
-            map_id: "sierra".to_owned(),
-            map_name: "Sierra Range".to_owned(),
-            mission_id: None,
-            start: StartPlace::Air,
-            aircraft_id: "f16c".to_owned(),
-            loadout_id: "light".to_owned(),
-            livery_id: "standard".to_owned(),
-            sky: "noon".to_owned(),
-            weather: Weather::Clear,
-            date_unix_s: 1_700_000_000,
-            duration_s: film.duration_s(),
-            outcome: Outcome::Ended,
-            kills: 0,
-            aircraft_lost: false,
-            program_version: env!("CARGO_PKG_VERSION").to_owned(),
-            program_fingerprint: program_fingerprint(),
             data_fingerprint: data_hash,
-            tick_count: film.ticks().len() as u32,
-            wind_count: film.winds().len() as u32,
+            ..header_of(&film)
         };
         let bytes = encode_film(&header, &film).expect("encode");
         assert!(decode_film(&bytes, program_fingerprint(), |_| Ok(data_hash)).is_ok());

@@ -181,6 +181,7 @@ fn every_page_is_reached_and_left_with_the_keyboard() {
             data_fingerprint: 0,
             tick_count: 1440,
             wind_count: 1,
+            move_count: 0,
         }),
         problem: None,
     });
@@ -388,6 +389,7 @@ fn saved_films_can_be_watched_or_deleted_and_damaged_ones_are_refused() {
                 data_fingerprint: 0,
                 tick_count: 5400,
                 wind_count: 1,
+                move_count: 0,
             }),
             problem: None,
         },
