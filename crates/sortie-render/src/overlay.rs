@@ -16,7 +16,9 @@ use sortie_gl::{
 use crate::color::Rgba8;
 use crate::font::{Face, FontAtlas, UvRect};
 use crate::logo::Logo;
+use crate::pictures::{Pictures, Placed};
 use crate::shaders;
+use crate::ui::Rect;
 
 const ATTR_POSITION: u32 = 0;
 const ATTR_UV: u32 = 1;
@@ -49,6 +51,9 @@ pub struct Overlay {
     vertex_count: usize,
     opacity: f32,
     logo: Option<Logo>,
+    pictures: Pictures,
+    /// Pictures of this frame, each with the vertices that lie under it.
+    placed: Vec<(usize, Placed)>,
 }
 
 /// Errors creating the overlay.
@@ -133,6 +138,8 @@ impl Overlay {
             vertex_count: 0,
             opacity: 1.0,
             logo: None,
+            pictures: Pictures::new(gl)?,
+            placed: Vec::new(),
         })
     }
 
@@ -151,6 +158,25 @@ impl Overlay {
         self.vertices.clear();
         self.vertex_count = 0;
         self.opacity = 1.0;
+        self.placed.clear();
+    }
+
+    /// Waits for the files of pictures (for screenshots) or leaves their
+    /// place empty until they are read (for play).
+    pub fn set_patient(&mut self, patient: bool) {
+        self.pictures.patient = patient;
+    }
+
+    /// Queues a part of a picture (left, top, right and bottom, as shares of
+    /// it), over what is queued already and under what comes later.
+    pub fn picture(&mut self, name: &str, rect: Rect, part: [f32; 4]) {
+        let placed = Placed {
+            name: name.to_owned(),
+            rect,
+            part,
+            opacity: self.opacity,
+        };
+        self.placed.push((self.vertex_count, placed));
     }
 
     /// Scales the opacity of everything queued from now on, until the next
@@ -314,6 +340,9 @@ impl Overlay {
         viewport_width: u32,
         viewport_height: u32,
     ) -> Result<(), GlError> {
+        if self.placed.is_empty() {
+            self.pictures.rest();
+        }
         if self.vertex_count == 0 {
             return Ok(());
         }
@@ -321,15 +350,33 @@ impl Overlay {
         gl.set_blend(BlendMode::Alpha);
         gl.set_depth(DepthMode::Disabled);
         gl.set_cull(CullMode::None);
+        let viewport_px = [viewport_width as f32, viewport_height as f32];
+        let mut first = 0;
+        for (under, placed) in &self.placed {
+            self.draw_shapes(gl, viewport_px, first, *under)?;
+            self.pictures.draw(gl, viewport_px, placed)?;
+            first = *under;
+        }
+        self.draw_shapes(gl, viewport_px, first, self.vertex_count)
+    }
+
+    /// Draws the uploaded vertices from `first` up to `end`.
+    fn draw_shapes(
+        &self,
+        gl: &Gl,
+        viewport_px: [f32; 2],
+        first: usize,
+        end: usize,
+    ) -> Result<(), GlError> {
+        if first == end {
+            return Ok(());
+        }
         self.atlas_texture.bind(0)?;
         let p = &self.program;
         p.set_i32(&self.u_atlas, 0);
-        p.set_vec2(
-            &self.u_viewport_px,
-            [viewport_width as f32, viewport_height as f32],
-        );
+        p.set_vec2(&self.u_viewport_px, viewport_px);
         p.bind();
-        gl.draw_triangles(&self.vao, 0, self.vertex_count)
+        gl.draw_triangles(&self.vao, first, end - first)
     }
 
     /// Small text gets a slightly lower threshold: thin stems lose

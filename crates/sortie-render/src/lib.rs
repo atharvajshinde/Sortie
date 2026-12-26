@@ -49,6 +49,7 @@ pub mod near_lamps;
 pub mod night;
 pub mod overlay;
 pub mod people;
+mod pictures;
 pub mod pilot_body;
 pub mod post;
 pub mod profiler;

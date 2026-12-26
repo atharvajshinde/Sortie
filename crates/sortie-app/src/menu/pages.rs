@@ -28,6 +28,8 @@ use crate::hangar::Part;
 use crate::installs::Stage;
 use crate::logbook::{Entry, Fate, Outcome, date_label, duration_label};
 use crate::online::{OnlineSettings, cannot_join, team_scores};
+use sortie_terrain::pack::Pack;
+
 use crate::packs::{self, Offer};
 use crate::settings::{LastFlight, PilotSettings, Quality, Settings, Units, tier_label};
 use crate::start_place::StartPlace;
@@ -175,6 +177,8 @@ pub(super) fn name(page: Page, d: &MenuData<'_>) -> String {
         Page::PilotLook => "Looks at",
         Page::Credits => "Credits",
         Page::Packs => "Packs",
+        Page::Pack(i) => packs::OFFERS[i].title,
+        Page::PacksByHand => "Install by hand",
         Page::Updates => "Updates",
         Page::Quit => "Quit",
         Page::Loading => "Loading",
@@ -210,6 +214,8 @@ pub(super) fn place(page: Page) -> Place {
         | Page::PilotLook
         | Page::Credits
         | Page::Packs
+        | Page::Pack(_)
+        | Page::PacksByHand
         | Page::Updates
         | Page::Logbook
         | Page::Films => Place::Wide,
@@ -267,6 +273,9 @@ pub(super) fn by_path(path: &str) -> Option<Vec<Page>> {
         "settings/pilot" => vec![P::Main, P::Settings, P::Pilot],
         "settings/pilot/looks" => vec![P::Main, P::Settings, P::Pilot, P::PilotLook],
         "settings/packs" => vec![P::Main, P::Settings, P::Packs],
+        "settings/packs/nordland" => vec![P::Main, P::Settings, P::Packs, P::Pack(0)],
+        "settings/packs/sierra" => vec![P::Main, P::Settings, P::Packs, P::Pack(1)],
+        "settings/packs/by-hand" => vec![P::Main, P::Settings, P::Packs, P::PacksByHand],
         "settings/updates" => vec![P::Main, P::Settings, P::Updates],
         "settings/credits" => vec![P::Main, P::Settings, P::Credits],
         "pause" => vec![P::Pause],
@@ -376,6 +385,11 @@ pub(super) fn build(menu: &Menu, page: Page, d: &MenuData<'_>) -> Content {
         Page::PilotLook => pilot_look(d),
         Page::Credits => credits(),
         Page::Packs => packs(d),
+        Page::Pack(i) => {
+            tag = pack_status(d, &packs::OFFERS[i]);
+            pack(menu, d, &packs::OFFERS[i])
+        }
+        Page::PacksByHand => packs_by_hand(d),
         Page::Updates => updates(d),
         Page::Quit => vec![
             action("Stay", Act::Back, ""),
@@ -2420,17 +2434,42 @@ fn pilot_look(d: &MenuData<'_>) -> Vec<Row> {
     ]
 }
 
+/// Names of the two pictures of a place.
+const PACK_TAGS: [&str; 2] = ["Without", "With the pack"];
+
 fn packs(d: &MenuData<'_>) -> Vec<Row> {
-    let mut rows = vec![text(
-        "Packs add detail to a map's ground on Medium and High quality. They change only the picture: missions, films and online games are the same with and without.",
-    )];
-    for offer in &packs::OFFERS {
-        rows.push(heading(offer.title));
-        rows.push(text(offer.about));
-        pack_rows(d, offer, &mut rows);
-    }
+    let mut rows: Vec<Row> = packs::OFFERS
+        .iter()
+        .enumerate()
+        .map(|(i, offer)| Row {
+            item: UiItem::Cover {
+                pair: offer.views[0].pair(),
+                tags: PACK_TAGS.map(str::to_owned),
+                label: offer.title.to_owned(),
+                detail: pack_status(d, offer),
+            },
+            act: Act::Open(Page::Pack(i)),
+            help: "Packs add detail to a map on Medium and High quality. Missions and online games stay the same.".to_owned(),
+        })
+        .collect();
     rows.extend([
-        heading("By hand"),
+        link(
+            "Install by hand",
+            Page::PacksByHand,
+            "For a file that you have already.",
+        ),
+        choice(
+            "Mention packs in the menu",
+            on_off(d.settings.pack_hint),
+            Act::Set(Field::PackHint),
+            "One line in the main menu and above the missions.",
+        ),
+    ]);
+    rows
+}
+
+fn packs_by_hand(d: &MenuData<'_>) -> Vec<Row> {
+    vec![
         text(format!(
             "Download a file from the download page, then drop it on this window, or put it in {}.",
             d.packs_dir.display()
@@ -2450,14 +2489,83 @@ fn packs(d: &MenuData<'_>) -> Vec<Row> {
             Act::Do(Command::FindPacks),
             "Reads the folder for packs again.",
         ),
-        choice(
-            "Mention packs in the menu",
-            on_off(d.settings.pack_hint),
-            Act::Set(Field::PackHint),
-            "One line in the main menu and above the missions.",
-        ),
-    ]);
+    ]
+}
+
+/// The usable pack of a map, if it is installed.
+fn usable_pack<'a>(d: &'a MenuData<'_>, map: &str) -> Option<&'a Pack> {
+    d.packs
+        .iter()
+        .find_map(|i| i.pack.as_deref().ok().filter(|p| p.info().map == map))
+}
+
+/// Where a pack stands, in a few words.
+fn pack_status(d: &MenuData<'_>, offer: &Offer) -> String {
+    let percent = |done: u64, total: u64| done * 100 / total.max(1);
+    match d.installs.stage(offer.map) {
+        Stage::Downloading { waiting: true, .. } => "Waiting for the connection".to_owned(),
+        Stage::Downloading {
+            done_bytes,
+            total_bytes,
+            ..
+        } => format!("Downloading, {}%", percent(done_bytes, total_bytes)),
+        Stage::Checking(share) => format!("Checking, {:.0}%", share * 100.0),
+        _ if usable_pack(d, offer.map).is_some() => {
+            if d.settings.packs_off.iter().any(|m| m == offer.map) {
+                "Installed, switched off".to_owned()
+            } else {
+                "Installed".to_owned()
+            }
+        }
+        Stage::Failed(_) => "Download failed".to_owned(),
+        Stage::Unfinished {
+            done_bytes,
+            total_bytes,
+        } => format!("Paused at {}%", percent(done_bytes, total_bytes)),
+        Stage::Idle => format!("Free, {}", packs::size_label(offer.size_bytes)),
+    }
+}
+
+/// One pack: what it changes, to look at, and what can be done with it.
+fn pack(menu: &Menu, d: &MenuData<'_>, offer: &Offer) -> Vec<Row> {
+    let at = menu.pack_view % offer.views.len();
+    let view = &offer.views[at];
+    let mut rows = vec![Row {
+        item: UiItem::Compare {
+            pair: view.pair(),
+            tags: PACK_TAGS.map(str::to_owned),
+            label: "Move the edge".to_owned(),
+            permille: menu.compare,
+        },
+        act: Act::Compare,
+        help: "Drag it, or use left and right. Both pictures are from the game on High.".to_owned(),
+    }];
+    if offer.views.len() > 1 {
+        rows.push(choice(
+            "Place",
+            view.title,
+            Act::PackView(offer.views.len()),
+            "Shows another place on the map.",
+        ));
+    }
+    pack_rows(d, offer, &mut rows);
+    rows.push(text(offer.about));
+    if let Some(p) = usable_pack(d, offer.map) {
+        rows.extend(p.info().credits.iter().map(text));
+    }
     rows
+}
+
+fn progress(label: &str, value: String, permille: u64) -> Row {
+    Row {
+        item: UiItem::Progress {
+            label: label.to_owned(),
+            value,
+            permille: permille.min(1000) as u16,
+        },
+        act: Act::None,
+        help: String::new(),
+    }
 }
 
 /// Where the pack of one map stands, and what can be done.
@@ -2473,7 +2581,7 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
         format!("{percent}%, {done} of {total}")
     };
     let download = |label: &str| {
-        action(
+        primary(
             label,
             Act::Do(Command::Download(map)),
             "Goes on in the background. You can fly meanwhile.",
@@ -2490,7 +2598,8 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
             if *waiting {
                 rows.push(warning("Waiting for the connection", now));
             } else {
-                rows.push(fact("Downloading", now));
+                let part = done_bytes * 1000 / (*total_bytes).max(1);
+                rows.push(progress("Downloading", now, part));
             }
             rows.push(action(
                 "Cancel download",
@@ -2500,20 +2609,20 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
             return;
         }
         Stage::Checking(share) => {
-            rows.push(fact("Checking", format!("{:.0}%", share * 100.0)));
+            rows.push(progress(
+                "Checking",
+                format!("{:.0}%", share * 100.0),
+                (share * 1000.0) as u64,
+            ));
             return;
         }
         _ => {}
     }
-    let usable = d
-        .packs
-        .iter()
-        .find_map(|i| i.pack.as_ref().ok().filter(|p| p.info().map == map));
     if let Stage::Failed(why) = &stage {
         rows.push(warning("Download", "Failed"));
         rows.push(text(why.clone()));
     }
-    if let Some(p) = usable {
+    if let Some(p) = usable_pack(d, map) {
         let off = d.settings.packs_off.iter().any(|m| m == map);
         let size = packs::size_label(p.size_bytes());
         rows.push(fact(
@@ -2526,7 +2635,6 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
             Act::Set(Field::Pack(map)),
             "Takes effect with the next flight.",
         ));
-        rows.extend(p.info().credits.iter().map(text));
         return;
     }
     if let Some(e) = d
@@ -2543,7 +2651,12 @@ fn pack_rows(d: &MenuData<'_>, offer: &Offer, rows: &mut Vec<Row>) {
         total_bytes,
     } = stage
     {
-        rows.push(fact("Downloaded so far", share(done_bytes, total_bytes)));
+        let part = done_bytes * 1000 / total_bytes.max(1);
+        rows.push(progress(
+            "Downloaded so far",
+            share(done_bytes, total_bytes),
+            part,
+        ));
         rows.push(download("Go on with the download"));
         rows.push(action(
             "Delete what has arrived",

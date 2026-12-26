@@ -448,6 +448,7 @@ impl Renderer {
     /// images of a moving sun repeat exactly. Slow; for tools.
     pub fn set_wait_for_sky(&mut self, wait: bool) {
         self.wait_for_sky = wait;
+        self.overlay.set_patient(wait);
     }
 
     /// Sets the active rendering quality tier.

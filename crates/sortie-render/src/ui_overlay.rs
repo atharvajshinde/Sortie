@@ -33,6 +33,29 @@ pub enum UiItem {
         value: String,
         waiting: bool,
     },
+    /// Opens a page, under two pictures of the same place cut in the middle.
+    Cover {
+        pair: [String; 2],
+        /// What the pictures show, on tags in their corners.
+        tags: [String; 2],
+        label: String,
+        detail: String,
+    },
+    /// Two pictures of the same place with an edge between them that is moved
+    /// like a slider. `permille` of the width shows the first.
+    Compare {
+        pair: [String; 2],
+        /// What the pictures show, on tags in their corners.
+        tags: [String; 2],
+        label: String,
+        permille: u16,
+    },
+    /// Something under way; not selectable.
+    Progress {
+        label: String,
+        value: String,
+        permille: u16,
+    },
     /// Does something at once. The page's main action is `primary`.
     Action { label: String, primary: bool },
 }
@@ -40,7 +63,10 @@ pub enum UiItem {
 impl UiItem {
     /// Whether the cursor can rest on this item.
     pub fn selectable(&self) -> bool {
-        !matches!(self, Self::Heading(_) | Self::Fact { .. } | Self::Text(_))
+        !matches!(
+            self,
+            Self::Heading(_) | Self::Fact { .. } | Self::Text(_) | Self::Progress { .. }
+        )
     }
 
     /// A link with no detail text.

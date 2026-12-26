@@ -364,6 +364,8 @@ pub struct PageLayout {
     pub help: Rect,
     pub keys: Rect,
     tracks: Vec<(usize, Rect)>,
+    /// How far beside a track still counts as its end.
+    reach: f32,
 }
 
 impl PageLayout {
@@ -382,7 +384,7 @@ impl PageLayout {
         }
         for (i, r) in &self.tracks {
             // Half a knob either side, so both ends are easy to reach.
-            let reach = r.h * 0.5;
+            let reach = self.reach;
             if y >= r.y && y < r.bottom() && x >= r.x - reach && x < r.right() + reach {
                 return Some(Hit::Track(*i, ((x - r.x) / r.w).clamp(0.0, 1.0)));
             }
@@ -407,6 +409,12 @@ const FACT_FACE: Face = Face::Ui;
 /// Share of a row's width that its label may use when a value follows.
 const LABEL_SHARE: f32 = 0.46;
 
+/// Height of a picture over its width, on a page with several and on its own.
+const COVER_SHAPE: f32 = 0.24;
+const COMPARE_SHAPE: f32 = 0.42;
+/// Height over width of the files in `data/pictures/`.
+pub const PICTURE_SHAPE: f32 = COMPARE_SHAPE;
+
 fn item_height(font: &FontAtlas, m: &UiMetrics, inner_w: f32, item: &UiItem) -> f32 {
     match item {
         UiItem::Heading(_) => (m.row * 0.95).round(),
@@ -416,6 +424,8 @@ fn item_height(font: &FontAtlas, m: &UiMetrics, inner_w: f32, item: &UiItem) -> 
             (lines as f32 * line_height(m) + 3.0 * m.unit).round()
         }
         UiItem::Action { primary: true, .. } => m.row + 4.0 * m.unit,
+        UiItem::Cover { .. } => (inner_w * COVER_SHAPE).round() + 2.0 * m.unit + m.row,
+        UiItem::Compare { .. } => (inner_w * COMPARE_SHAPE).round() + 2.0 * m.unit + m.row,
         _ => m.row,
     }
 }
@@ -520,8 +530,10 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
     let mut tracks = Vec::new();
     for (i, &height) in heights.iter().enumerate().take(end).skip(start) {
         let r = Rect::new(card.x, y, card.w, height);
-        if matches!(page.items[i], UiItem::Slider { .. }) {
-            tracks.push((i, track_rect(&m, r)));
+        match page.items[i] {
+            UiItem::Slider { .. } => tracks.push((i, track_rect(&m, r))),
+            UiItem::Compare { .. } => tracks.push((i, picture_rect(&m, r))),
+            _ => {}
         }
         rows.push((i, r));
         y += height;
@@ -544,7 +556,20 @@ pub fn layout_page(font: &FontAtlas, width: u32, height: u32, page: &UiPage) -> 
         help,
         keys,
         tracks,
+        reach: m.row * 0.5,
     }
+}
+
+/// The picture over the label of a row that has one.
+fn picture_rect(m: &UiMetrics, r: Rect) -> Rect {
+    let pad = (4.5 * m.unit).round();
+    let top = (2.0 * m.unit).round();
+    Rect::new(
+        r.x + pad,
+        r.y + top,
+        r.w - 2.0 * pad,
+        (r.h - m.row - top).max(0.0),
+    )
 }
 
 /// The track of a slider in row `r`, between its label and its figure.
@@ -554,6 +579,40 @@ fn track_rect(m: &UiMetrics, r: Rect) -> Rect {
     let x = r.x + pad + (r.w - 2.0 * pad) * LABEL_SHARE;
     let right = r.right() - pad - 14.0 * u;
     Rect::new(x.round(), r.y, (right - x).round(), r.h)
+}
+
+/// Two pictures of one place: the first up to `cut`, the second beyond it.
+fn draw_pair(p: &mut Painter<'_>, r: Rect, pair: &[String; 2], cut: f32) {
+    let (line, ink) = (p.m.line, p.t.ink);
+    p.overlay.rect(r.x, r.y, r.w, r.h, p.t.rule);
+    let inner = r.inset(line);
+    let edge = (inner.w * cut).round();
+    // On a lower row the files lose sky and foreground, never their sides.
+    let shown = (inner.h / inner.w.max(1.0) / PICTURE_SHAPE).min(1.0);
+    let top = (1.0 - shown) * 0.6;
+    let bottom = top + shown;
+    let left = Rect::new(inner.x, inner.y, edge, inner.h);
+    let right = Rect::new(inner.x + edge, inner.y, inner.w - edge, inner.h);
+    p.overlay.picture(&pair[0], left, [0.0, top, cut, bottom]);
+    p.overlay.picture(&pair[1], right, [cut, top, 1.0, bottom]);
+    let x = (inner.x + edge - line).clamp(inner.x, inner.right() - 2.0 * line);
+    p.overlay.rect(x - line, inner.y, 4.0 * line, inner.h, ink);
+    p.overlay.rect(x, inner.y, 2.0 * line, inner.h, p.t.paper);
+    p.overlay.rect_outline(r.x, r.y, r.w, r.h, line, ink);
+}
+
+/// Names the two pictures in the lower corners.
+fn draw_tags(p: &mut Painter<'_>, r: Rect, tags: &[String; 2]) {
+    let (m, u) = (p.m, p.m.unit);
+    let (ink, h) = (p.t.ink, (m.small * 1.6).round());
+    for (i, tag) in tags.iter().enumerate() {
+        let w = (p.overlay.text_width(Face::Ui, m.small, tag) + 4.0 * u).ceil();
+        let x = if i == 0 { r.x } else { r.right() - w };
+        let at = Rect::new(x, r.bottom() - h, w, h);
+        p.card(at);
+        let text = Rect::new(at.x + 2.0 * u, at.y, w - 3.0 * u, h);
+        p.label(text, Face::Ui, m.small, ink, tag);
+    }
 }
 
 /// Draws one menu page.
@@ -637,6 +696,27 @@ pub fn draw_page(p: &mut Painter<'_>, width: u32, height: u32, page: &UiPage) {
 fn draw_item(p: &mut Painter<'_>, r: Rect, item: &UiItem, focused: bool) {
     let (m, t, u) = (p.m, p.t, p.m.unit);
     let pad = 4.5 * u;
+    // Under a picture only the label is a row like the others.
+    let r = match item {
+        UiItem::Cover { pair, tags, .. } => {
+            let at = picture_rect(&m, r);
+            draw_pair(p, at, pair, 0.5);
+            draw_tags(p, at, tags);
+            Rect::new(r.x, r.bottom() - m.row, r.w, m.row)
+        }
+        UiItem::Compare {
+            pair,
+            tags,
+            permille,
+            ..
+        } => {
+            let at = picture_rect(&m, r);
+            draw_pair(p, at, pair, f32::from((*permille).min(1000)) / 1000.0);
+            draw_tags(p, at, tags);
+            Rect::new(r.x, r.bottom() - m.row, r.w, m.row)
+        }
+        _ => r,
+    };
     let inner = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
     let (fg, sub) = if focused {
         (t.paper, t.paper)
@@ -701,7 +781,7 @@ fn draw_item(p: &mut Painter<'_>, r: Rect, item: &UiItem, focused: bool) {
                 value,
             );
         }
-        UiItem::Link { label, detail } => {
+        UiItem::Link { label, detail } | UiItem::Cover { label, detail, .. } => {
             let s = 1.1 * u;
             let (x, cy) = (inner.right(), (r.y + r.h * 0.5).round());
             p.overlay
@@ -797,6 +877,38 @@ fn draw_item(p: &mut Painter<'_>, r: Rect, item: &UiItem, focused: bool) {
             } else {
                 p.label_right(right, Face::Ui, m.small, fg, value);
             }
+        }
+        UiItem::Compare {
+            label, permille, ..
+        } => {
+            p.label(inner, face, m.body, fg, label);
+            // Arrows show which ways the edge can still go.
+            let s = 1.1 * u;
+            let (x, cy) = (inner.right(), (r.y + r.h * 0.5).round());
+            if *permille < 1000 {
+                p.overlay
+                    .triangle([[x, cy], [x - s * 1.3, cy - s], [x - s * 1.3, cy + s]], sub);
+            }
+            if *permille > 0 {
+                let x = x - 4.0 * u;
+                p.overlay
+                    .triangle([[x - s * 1.3, cy], [x, cy - s], [x, cy + s]], sub);
+            }
+        }
+        UiItem::Progress {
+            label,
+            value,
+            permille,
+        } => {
+            p.label(left, Face::Ui, m.small, t.dim, label);
+            let bar_h = (2.0 * u).round();
+            let vw = p.overlay.text_width(Face::Ui, m.small, value).ceil() + 1.0;
+            p.label_right(right, Face::Ui, m.small, t.ink, value);
+            let w = (right.w - vw - 3.0 * u).max(0.0).round();
+            let y = (r.y + (r.h - bar_h) * 0.5).round();
+            let f = f32::from((*permille).min(1000)) / 1000.0;
+            p.overlay.rect_outline(right.x, y, w, bar_h, m.line, t.ink);
+            p.overlay.rect(right.x, y, (w * f).round(), bar_h, t.ink);
         }
         UiItem::Action {
             label,
@@ -1140,6 +1252,26 @@ mod tests {
             p.focus = l.next_first;
         }
         assert_eq!(seen.len(), 40);
+    }
+
+    #[test]
+    fn the_edge_between_two_pictures_is_dragged_on_the_picture() {
+        let f = font();
+        let mut p = page(Place::Wide, 2, 0);
+        p.items[0] = UiItem::Compare {
+            pair: Default::default(),
+            tags: Default::default(),
+            label: "Edge".to_owned(),
+            permille: 500,
+        };
+        let l = layout_page(&f, 1280, 720, &p);
+        let at = picture_rect(&UiMetrics::new(1280, 720), l.rows[0].1);
+        assert!(l.rows[0].1.encloses(&at));
+        let y = at.y + at.h * 0.5;
+        assert_eq!(l.hit(&p, at.x + at.w * 0.25, y), Some(Hit::Track(0, 0.25)));
+        assert_eq!(l.track_fraction(0, at.right() + 50.0), Some(1.0));
+        // Its label is a row like any other.
+        assert_eq!(l.hit(&p, at.x, at.bottom() + 9.0), Some(Hit::Item(0)));
     }
 
     #[test]

@@ -18,6 +18,23 @@ pub struct Offer {
     pub size_bytes: u64,
     /// What it adds.
     pub about: &'static str,
+    /// Places to compare without and with it.
+    pub views: &'static [View],
+}
+
+/// A place on a map, seen without and with its pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    pub title: &'static str,
+    /// Its files in `data/pictures/` start with this.
+    pub name: &'static str,
+}
+
+impl View {
+    /// The pictures without and with the pack.
+    pub fn pair(&self) -> [String; 2] {
+        ["without", "with"].map(|w| format!("{}_{w}", self.name))
+    }
 }
 
 pub const OFFERS: [Offer; 2] = [
@@ -27,6 +44,16 @@ pub const OFFERS: [Offer; 2] = [
         file: "hd-terrain-nordland.sortiepack",
         size_bytes: 101_036_150,
         about: "The measured shape of the coast around Bodø every 2.5 to 5 m, and its real buildings. It has no aerial photographs.",
+        views: &[
+            View {
+                title: "The harbour of Bodø",
+                name: "pack_nordland_harbour",
+            },
+            View {
+                title: "Houses east of Bodø",
+                name: "pack_nordland_houses",
+            },
+        ],
     },
     Offer {
         map: "sierra",
@@ -34,6 +61,20 @@ pub const OFFERS: [Offer; 2] = [
         file: "hd-terrain-sierra.sortiepack",
         size_bytes: 883_360_771,
         about: "The measured shape of the Owens Valley and the Sierra crest every 2.5 to 5 m, aerial photographs with 1.25 to 2.5 m to the pixel, and the real buildings.",
+        views: &[
+            View {
+                title: "Lone Pine",
+                name: "pack_sierra_town",
+            },
+            View {
+                title: "The Alabama Hills",
+                name: "pack_sierra_hills",
+            },
+            View {
+                title: "Mount Whitney",
+                name: "pack_sierra_crest",
+            },
+        ],
     },
 ];
 
@@ -243,6 +284,22 @@ mod tests {
                 .iter()
                 .all(|o| (1_000_000..1_900_000_000).contains(&o.size_bytes))
         );
+    }
+
+    #[test]
+    fn every_view_has_both_pictures_in_the_shape_of_the_card() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/pictures");
+        for name in OFFERS.iter().flat_map(|o| o.views).flat_map(View::pair) {
+            let head = std::fs::read(dir.join(format!("{name}.png"))).expect(&name);
+            assert_eq!(&head[..8], b"\x89PNG\r\n\x1a\n", "{name}");
+            let side = |at: usize| {
+                let b = head[at..at + 4].try_into().expect("four bytes");
+                u32::from_be_bytes(b) as f32
+            };
+            let shape = side(20) / side(16);
+            let off = shape - sortie_render::ui::PICTURE_SHAPE;
+            assert!(off.abs() < 0.002, "{name}: {shape}");
+        }
     }
 
     #[test]

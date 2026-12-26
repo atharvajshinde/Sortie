@@ -109,6 +109,8 @@ fn go_to(menu: &mut Menu, f: &mut Fixture, label: &str) {
             | UiItem::Action { label, .. }
             | UiItem::Choice { label, .. }
             | UiItem::Slider { label, .. }
+            | UiItem::Cover { label, .. }
+            | UiItem::Compare { label, .. }
             | UiItem::Binding { label, .. } => label.clone(),
             _ => String::new(),
         };
@@ -647,6 +649,9 @@ fn screenshot_paths_open_their_page() {
         "settings/controls/weapons",
         "settings/controls/calibration/pitch",
         "settings/packs",
+        "settings/packs/nordland",
+        "settings/packs/sierra",
+        "settings/packs/by-hand",
         "settings/updates",
         "settings/credits",
     ] {
@@ -888,7 +893,46 @@ fn a_missing_pack_can_be_downloaded_from_its_page() {
     let mut f = Fixture::new();
     let mut menu = Menu::default();
     menu.open_path("settings/packs");
+    go_to(&mut menu, &mut f, "HD Terrain: Sierra");
+    press(&mut menu, &mut f, Keycode::Return);
     go_to(&mut menu, &mut f, "Download, 883 MB");
+    assert_eq!(
+        press(&mut menu, &mut f, Keycode::Return),
+        Some(Command::Download("sierra"))
+    );
+}
+
+#[test]
+fn the_pictures_of_a_pack_are_compared_and_changed() {
+    let mut f = Fixture::new();
+    let mut menu = Menu::default();
+    menu.open_path("settings/packs/nordland");
+    let shown = |menu: &Menu, f: &mut Fixture| {
+        let page = menu.build(&f.data()).expect("page");
+        page.items.iter().find_map(|i| match i {
+            UiItem::Compare { pair, permille, .. } => Some((pair[1].clone(), *permille)),
+            _ => None,
+        })
+    };
+    let (first, half) = shown(&menu, &mut f).expect("pictures");
+    assert_eq!(half, 500);
+    go_to(&mut menu, &mut f, "Move the edge");
+    for _ in 0..30 {
+        press(&mut menu, &mut f, Keycode::Left);
+    }
+    assert_eq!(shown(&menu, &mut f), Some((first.clone(), 0)));
+    press(&mut menu, &mut f, Keycode::Return);
+    assert_eq!(shown(&menu, &mut f), Some((first.clone(), 1000)));
+    menu.slide(0, 0.3, &mut f.data());
+    assert_eq!(shown(&menu, &mut f), Some((first.clone(), 300)));
+    // Every step shows another place, and the last leads back to the first.
+    go_to(&mut menu, &mut f, "Place");
+    let places = crate::packs::OFFERS[0].views.len();
+    for step in 1..=places {
+        press(&mut menu, &mut f, Keycode::Right);
+        let (now, _) = shown(&menu, &mut f).expect("pictures");
+        assert_eq!(now == first, step == places);
+    }
 }
 
 #[test]

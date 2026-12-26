@@ -92,6 +92,9 @@ pub enum Page {
     Credits,
     /// Free downloads that add to a map.
     Packs,
+    /// One of [`crate::packs::OFFERS`].
+    Pack(usize),
+    PacksByHand,
     /// Checking for, downloading and applying a newer version of Sortie.
     Updates,
     Quit,
@@ -193,6 +196,10 @@ enum Act {
     DefaultControls,
     Part(Part),
     ResetJet,
+    /// Move the edge between the two pictures of a pack.
+    Compare,
+    /// Show another of this many places of a pack.
+    PackView(usize),
     Music(MusicRow),
 }
 
@@ -230,11 +237,11 @@ enum Field {
     SkyEffect(SkyEffect),
     Fullscreen,
     Vsync,
-    /// The pack of this map.
     /// Mention packs in the menu.
     PackHint,
     /// Check for updates once at startup.
     CheckUpdates,
+    /// The pack of this map.
     Pack(&'static str),
     FpsLimit,
     ShowFps,
@@ -369,7 +376,7 @@ struct Level {
 }
 
 /// The open pages, outermost first. Empty while flying.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Menu {
     stack: Vec<Level>,
     /// Where the cursor was on pages that have been closed.
@@ -381,6 +388,25 @@ pub struct Menu {
     typing: Option<TextField>,
     /// The chat line being written.
     chat: String,
+    /// Share of a pack's pictures that shows the map without it, permille.
+    compare: u16,
+    /// Which place of a pack is shown.
+    pack_view: usize,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            remembered: Vec::new(),
+            map: 0,
+            capture: Capture::default(),
+            typing: None,
+            chat: String::new(),
+            compare: 500,
+            pack_view: 0,
+        }
+    }
 }
 
 /// Step of the volume and similar sliders, percent.
@@ -620,7 +646,7 @@ impl Menu {
         }
         let mut keys = Vec::new();
         match rows.get(focus).map(|r| (&r.item, &r.act)) {
-            Some((UiItem::Slider { .. } | UiItem::Choice { .. }, _)) => {
+            Some((UiItem::Slider { .. } | UiItem::Choice { .. } | UiItem::Compare { .. }, _)) => {
                 keys.push(pair("Left/Right", "Change"));
             }
             Some((UiItem::Binding { .. }, Act::Type(_))) => keys.push(pair("Enter", "Type")),
@@ -629,7 +655,9 @@ impl Menu {
                 keys.push(pair("Enter", "Rebind"));
                 keys.push(pair("Del", "Clear"));
             }
-            Some((UiItem::Link { .. }, _)) => keys.push(pair("Enter", "Open")),
+            Some((UiItem::Link { .. } | UiItem::Cover { .. }, _)) => {
+                keys.push(pair("Enter", "Open"))
+            }
             Some((UiItem::Action { .. }, _)) => keys.push(pair("Enter", "Choose")),
             _ => {}
         }
@@ -747,6 +775,7 @@ impl Menu {
             ((v / f32::from(STEP as u8)).round() * f32::from(STEP as u8)) as u8
         };
         match act {
+            Act::Compare => self.compare = (fraction * 1000.0).round() as u16,
             Act::Set(field) => {
                 if let Some((value, lo)) = percent_field(d.settings, field) {
                     *value = percent(lo, 100);
@@ -898,6 +927,17 @@ impl Menu {
                     }
                 }
                 save_config(d);
+            }
+            // Enter jumps from end to end.
+            Act::Compare if wrap => self.compare = if self.compare == 0 { 1000 } else { 0 },
+            Act::Compare => {
+                self.compare = self.compare.saturating_add_signed(step * 50).min(1000);
+            }
+            Act::PackView(count) => {
+                let n = (*count).max(1);
+                // Packs have different numbers of places.
+                let now = (self.pack_view % n) as i16;
+                self.pack_view = (now + step).rem_euclid(n as i16) as usize;
             }
             Act::Part(p) => d.hangar.toggle(*p),
             Act::Music(row) => step_music(*row, step, wrap, d),

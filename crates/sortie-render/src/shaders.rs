@@ -87,6 +87,10 @@ pub const SHIP_WATER_FRAG: &str = concat!(
 pub const OVERLAY_VERT: &str = include_str!("../../../data/shaders/overlay.vert");
 /// Overlay coverage x colour.
 pub const OVERLAY_FRAG: &str = include_str!("../../../data/shaders/overlay.frag");
+/// Pictures on menu cards.
+pub const PICTURE_VERT: &str = include_str!("../../../data/shaders/picture.vert");
+/// Copies the picture.
+pub const PICTURE_FRAG: &str = include_str!("../../../data/shaders/picture.frag");
 /// Textured aircraft / 3D cockpit (Medium/High lite-PBR path).
 pub const AIRCRAFT_VERT: &str = include_str!("../../../data/shaders/aircraft.vert");
 /// Textured aircraft / 3D cockpit lite-PBR + sky-cube reflection + aerial haze.
