@@ -73,6 +73,11 @@ impl Clouds {
         DVec3::new(ned.y - self.drift_m.x, -ned.z, -ned.x - self.drift_m.y)
     }
 
+    /// Whether a place, NED metres, is inside one.
+    pub fn are_at(&self, ned: DVec3) -> bool {
+        (self.map.as_ref()).is_some_and(|m| m.density(self.at(ned)) > 0.1)
+    }
+
     /// Whether they hide two places, NED metres, from each other.
     pub fn hide(&self, a_ned: DVec3, b_ned: DVec3) -> bool {
         self.map.as_ref().is_some_and(|m| {

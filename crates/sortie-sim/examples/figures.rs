@@ -60,6 +60,7 @@ fn systems_us(spec: &AircraftSpec) -> f64 {
     let place = Place {
         altitude_m: 3_000.0,
         airborne: true,
+        airspeed_mps: 200.0,
         standing: false,
     };
     let mut spans: Vec<f64> = (0..101)

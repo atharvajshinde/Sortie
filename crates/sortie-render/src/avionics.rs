@@ -264,6 +264,22 @@ pub struct SystemsReadout {
     pub launch_bar: bool,
     /// The approach lamps flash and are dark at this moment.
     pub indexer_dark: bool,
+    /// Height that the cabin's air is like.
+    pub cabin_altitude_m: f32,
+    /// Oxygen.
+    pub oxygen: OxygenReadout,
+    /// Radar and screens shut down in the heat.
+    pub too_hot: bool,
+    /// Ice at the inlet of an engine.
+    pub engine_ice: bool,
+    /// The probes are not heated, or iced.
+    pub probes_cold: bool,
+    /// An engine runs on the backup of its control.
+    pub engine_backup: bool,
+    /// The compressor of an engine stalls.
+    pub engine_stalls: bool,
+    /// The fire warning is being tried.
+    pub fire_test: bool,
     /// Parking brake set.
     pub parking_brake: bool,
     /// Canopy opening, `0.0..=1.0`.
@@ -293,6 +309,20 @@ impl SystemsReadout {
         let each: Vec<_> = each.map(|p| format!("{:.0}", p * 100.0)).collect();
         each.join("/")
     }
+}
+
+/// The pilot's oxygen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum OxygenReadout {
+    /// All is well.
+    #[default]
+    Normal,
+    /// The pilot asks how much is left, `0.0..=1.0`.
+    Left(f32),
+    /// Only the emergency bottle gives any.
+    Emergency,
+    /// There is none.
+    Failed,
 }
 
 /// Everything the cockpit shows beyond [`crate::hud::HudState`].

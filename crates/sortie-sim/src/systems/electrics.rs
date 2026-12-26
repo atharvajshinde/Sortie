@@ -49,6 +49,8 @@ pub struct Place {
     pub airborne: bool,
     /// It stands on its wheels.
     pub standing: bool,
+    /// True airspeed.
+    pub airspeed_mps: f64,
 }
 
 /// `systems.ron` in a form that is quick to go through.
@@ -144,6 +146,13 @@ impl Electrics {
     /// one, is on.
     pub fn powers(&self, device: Device) -> bool {
         self.devices >> device as u32 & 1 != 0
+    }
+
+    /// Cuts off what has grown too hot.
+    pub(super) fn cut_hot(&mut self) {
+        for d in [Device::Displays, Device::Radar] {
+            self.devices &= !(1 << d as u32);
+        }
     }
 
     /// All of it in one word.

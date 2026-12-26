@@ -10,7 +10,9 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
-use crate::avionics::{AvionicsState, DisplayPage, SelectedWeapon, TestReadout, ThreatLevel};
+use crate::avionics::{
+    AvionicsState, DisplayPage, OxygenReadout, SelectedWeapon, TestReadout, ThreatLevel,
+};
 use crate::cockpit_dials::{FT_PER_M, LB_PER_KG};
 use crate::hud::HudState;
 use crate::stroke_font;
@@ -223,6 +225,9 @@ fn boot_page(c: &mut Canvas, surface: usize, done: f32) {
     );
 }
 
+/// Cabin height that lights the warning, m.
+const THIN_CABIN_M: f32 = 3_500.0;
+
 /// Electrical power, hydraulics, starter, brakes and doors.
 fn systems_page(c: &mut Canvas, a: &AvionicsState) {
     button_labels(c, ["", "", "", "", ""], DisplayPage::Systems);
@@ -234,6 +239,13 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
         (false, false) => ("BATT", AMBER),
     };
     let (pressure, charge) = (s.pressure_text(), format!("{:.0} PCT", s.charge * 100.0));
+    let cabin = format!("{:.1} KM", s.cabin_altitude_m / 1000.0);
+    let oxygen = match s.oxygen {
+        OxygenReadout::Normal => None,
+        OxygenReadout::Left(share) => Some((format!("{:.0} PCT", share * 100.0), GREEN)),
+        OxygenReadout::Emergency => Some(("EMERG".to_owned(), AMBER)),
+        OxygenReadout::Failed => Some(("FAIL".to_owned(), RED)),
+    };
     let uses = s.brake_uses.unwrap_or(0).to_string();
     let low = |share: f32| if share < 0.5 { AMBER } else { GREEN };
     let rows = [
@@ -252,10 +264,13 @@ fn systems_page(c: &mut Canvas, a: &AvionicsState) {
             ("PARK BRAKE", "OFF", GREEN)
         },
         match s.canopy_open {
+            _ if s.cabin_altitude_m > THIN_CABIN_M => ("CABIN ALT", cabin.as_str(), AMBER),
             o if o < 0.01 => ("CANOPY", "CLOSED", GREEN),
             _ => ("CANOPY", "OPEN", AMBER),
         },
-        if s.launch_bar {
+        if let Some((text, col)) = &oxygen {
+            ("OXYGEN", text.as_str(), *col)
+        } else if s.launch_bar {
             ("LAUNCH BAR", "DOWN", AMBER)
         } else if s.hook_down {
             ("HOOK", "DOWN", AMBER)
@@ -566,7 +581,11 @@ fn engine_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
     c.text(20.0, 192.0, 11.0, GREEN, &format!("FLOW {pph:5.0} PPH"));
     // Only what is out of the ordinary.
     let s = &a.systems;
-    let line = if s.dumping {
+    let line = if s.engine_stalls {
+        Some(("COMPRESSOR STALL".to_owned(), RED))
+    } else if s.engine_backup {
+        Some(("BACKUP CONTROL".to_owned(), AMBER))
+    } else if s.dumping {
         Some(("FUEL DUMP".to_owned(), AMBER))
     } else if s.refuel_door > 0.0 {
         let text = if s.refuel_door >= 1.0 {
@@ -815,7 +834,7 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
     let burns = a.engine_label("ENG\nFIRE", |e| e.on_fire);
     let failed = a.engine_label("ENGINE", |e| e.failed);
     let fault = a.engine_label("ENGINE\nFAULT", |e| e.failed);
-    lamp(c, 1, l.engine_fire, RED, &burns);
+    lamp(c, 1, l.engine_fire || a.systems.fire_test, RED, &burns);
     lamp(c, 2, l.engine_fail, RED, &failed);
     lamp(
         c,
@@ -839,23 +858,35 @@ fn lamp_sheet(c: &mut Canvas, sheet: &mut LampSheet, h: &HudState, a: &AvionicsS
         ("AVIONICS\nFAULT", false),
         ("SEAT NOT\nARMED", false),
         ("ELEC\nSYS", !a.power.all || a.systems.emergency),
-        ("SEC", a.engines().any(|e| e.hung)),
-        ("EQUIP\nHOT", false),
+        (
+            "SEC",
+            a.engines().any(|e| e.hung) || a.systems.engine_backup,
+        ),
+        ("EQUIP\nHOT", a.systems.too_hot),
         ("NWS\nFAIL", false),
-        ("PROBE\nHEAT", false),
+        ("PROBE\nHEAT", a.systems.probes_cold),
         ("FUEL/OIL\nHOT", false),
         ("RADAR\nALT", false),
         ("ANTI\nSKID", a.systems.anti_skid_off),
         ("CADC", false),
-        ("INLET\nICING", false),
+        ("INLET\nICING", a.systems.engine_ice),
         ("IFF", false),
         ("HOOK", a.systems.hook_down),
         ("STORES\nCONFIG", false),
         ("OVER\nHEAT", l.engine_fire),
-        ("OBOGS", false),
-        ("CABIN\nPRESS", a.systems.canopy_open > 0.01),
+        (
+            "OBOGS",
+            matches!(
+                a.systems.oxygen,
+                OxygenReadout::Emergency | OxygenReadout::Failed
+            ),
+        ),
+        (
+            "CABIN\nPRESS",
+            a.systems.canopy_open > 0.01 || a.systems.cabin_altitude_m > THIN_CABIN_M,
+        ),
         ("FWD FUEL\nLOW", l.fuel_low),
-        ("BUC", false),
+        ("BUC", a.systems.engine_backup),
         ("AFT FUEL\nLOW", l.fuel_low),
         ("STALL", l.stall),
     ];

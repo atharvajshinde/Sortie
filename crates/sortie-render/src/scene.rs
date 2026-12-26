@@ -536,6 +536,7 @@ impl TestScene {
                     people: Vec::new(),
                     cockpit: Some(CockpitInstance {
                         g_effect: 0.0,
+                        fog: 0.0,
                         rotation: jet_rot,
                         head_offset_m: Vec3::ZERO,
                         switches: [].into(),

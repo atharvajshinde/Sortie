@@ -2076,3 +2076,21 @@ The whole of it is in `docs/radar-plan.md`.
   10 m/s, grips 70 % and bursts after 2.5 s (all estimated).
 - **D-975: Only the F-16C has a horn for forgotten wheels,** because only its cockpit has the button that silences it. It sounds when the lamp TO/LDG CONFIG lights in the air. Online, where the
   server cannot see the new switches until stage 12, the lever alone lets the wheels fall and the brakes hang on the battery's bus.
+
+### Cockpit simulation, stage 5
+
+- **D-976: The cabin holds 2,438 m (8,000 ft) until the shell bears no more,** then 34 kPa over the air outside. Without bleed air it seeps away in about a minute; DUMP and RAM empty it in seconds, and a
+  sudden loss fogs the canopy.
+- **D-977: Lack of oxygen uses the usual times of useful consciousness,** from memory of the published tables and not checked against them for this work. It darkens the view as G does; an unconscious pilot lets go of
+  the stick, and oxygen brings them back in 15 s.
+- **D-978: In Assisted the helper opens the emergency oxygen** when the usual supply fails above 3,000 m of cabin height, and presses AB RESET after a stall.
+- **D-979: Avionics without cooling shut down after five minutes in the air** (screens and radar), and come back below half of that heat.
+- **D-980: Ice forms only for the player's own jet offline,** in cloud between 0 and -25 °C, and only where the heat is switched off. The heat is on in every jet at the start, also where a real switch
+  rests at automatic. Switching it off gives 1 % of thrust, so the figures of the flight model stand for heat on.
+- **D-981: The backup engine control has no afterburner, 90 % of the thrust, and can stall** when the throttle opens fast at a high angle of attack and low speed. The afterburner is then locked until AB RESET or
+  idle.
+- **D-982: A fire dies 15 s after the fuel to that engine is cut, or at once with the bottle,** which works once and only with the fuel cut. After 10 s a fire has eaten the hydraulic system on its side. This is a change to
+  fights, but only for jets that burn that long.
+- **D-983: SOURCE of the F-15C and XF-15 is a knob without named stops:** one end is normal, the other off. The F-16C's has all four.
+- **D-984: ENG FUEL of the F/A-18C cuts the fuel to both engines.** Its meaning in the real jet was not found; a guess.
+- **D-985: Throttle FRICTION slows the lever for keys only,** from as fast as before to 30 % of that. A throttle on the desk has its own.

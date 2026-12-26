@@ -592,6 +592,7 @@ pub fn step_aircraft<F>(
             altitude_m: alt_m,
             airborne: !state.gear.weight_on_wheels && tas > FLYING_MPS,
             standing: state.gear.weight_on_wheels && ground_speed_mps < FLYING_MPS,
+            airspeed_mps: tas,
         },
         &mut state.fuel_kg,
         dt_s,
@@ -600,10 +601,16 @@ pub fn step_aircraft<F>(
 
     // 1. Update FLCS / flight control laws and control-surface actuators.
     let gravity_body_z = (att_inv * DVec3::Z).z; // +1 upright level, -1 inverted
+    // Nobody holds the stick of an unconscious pilot.
+    let awake = if state.systems.air.hypoxia < 1.0 {
+        1.0
+    } else {
+        0.0
+    };
     let fbw_cmd = FbwCommand {
-        pitch: inputs.pitch,
-        roll: inputs.roll,
-        yaw: inputs.yaw,
+        pitch: inputs.pitch * awake,
+        roll: inputs.roll * awake,
+        yaw: inputs.yaw * awake,
         airbrake: inputs.airbrake,
         gear_frac: state.gear.deploy,
         weight_on_wheels: state.gear.weight_on_wheels,
@@ -627,6 +634,8 @@ pub fn step_aircraft<F>(
     let surfaces = state
         .fbw
         .step(&spec.fbw, &spec.aero, &fbw_cmd, &fbw_sensors, dt_s);
+
+    (state.systems).step_care(&inputs.panel, inputs.throttle, (alpha, tas), dt_s);
 
     // 2. Update turbofan engine & burn internal fuel.
     twin::step(
@@ -805,13 +814,17 @@ const EASY_G: f64 = 5.0;
 /// Seconds in which a spent pilot at 1 G is fresh again (estimated).
 const REST_S: f64 = 25.0;
 
+/// Time to blackout without air in the suit, of that with it (estimated).
+const NO_SUIT: f64 = 0.5;
+
 /// Tires the pilot under G. NASA TP-1538, appendix C: 300 s to blackout at 5 G
 /// and 10 s at 9 G, on a straight line between the logarithms.
 pub(crate) fn step_pilot(state: &mut AircraftState, dt_s: f64) {
     let nz = state.nz_g;
     if nz >= EASY_G {
         let exponent = (300.0f64 / 10.0).ln() / (9.0f64 / EASY_G).ln();
-        let lasts_s = 300.0 * (nz / EASY_G).powf(-exponent);
+        let suit = if state.systems.air.suit { 1.0 } else { NO_SUIT };
+        let lasts_s = suit * 300.0 * (nz / EASY_G).powf(-exponent);
         state.pilot_tired = (state.pilot_tired + dt_s / lasts_s).min(1.0);
     } else {
         let rest = ((EASY_G - nz) / (EASY_G - 1.0)).clamp(0.0, 1.0);

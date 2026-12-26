@@ -4,7 +4,7 @@
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{CabinLights, JetLamps};
-use sortie_render::avionics::{EngineReadout, PanelPower, SystemsReadout};
+use sortie_render::avionics::{EngineReadout, OxygenReadout, PanelPower, SystemsReadout};
 use sortie_render::cockpit_displays::wheels_missing;
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
@@ -288,6 +288,10 @@ impl FlightSession {
         let (panel, cockpit) = (&mut self.inputs.panel, &self.cockpit);
         panel.forget(|s| cockpit.has_switch(s));
         cockpit.hold(panel);
+        // One switch for both engines.
+        if !cockpit.has_switch(Switch::AntiIce2) {
+            panel.set(Switch::AntiIce2, panel.at(Switch::AntiIce));
+        }
         if self.handling == Handling::Assisted || self.auto_start_s.is_some() {
             self.helper
                 .step(panel, systems, spec, |s| cockpit.has_switch(s));
@@ -430,6 +434,25 @@ impl FlightSession {
             ),
             emergency: s.electrics.emergency,
             pressure: s.pressure as f32,
+            cabin_altitude_m: s.air.cabin_altitude_m() as f32,
+            oxygen: if !s.air.breathes {
+                OxygenReadout::Failed
+            } else if !s.air.supplied {
+                OxygenReadout::Emergency
+            } else if self.inputs.panel.on(Switch::OxygenTest)
+                || self.inputs.panel.on(Switch::SuitTest)
+            {
+                OxygenReadout::Left(1.0 - s.air.oxygen_used as f32)
+            } else {
+                OxygenReadout::Normal
+            },
+            too_hot: s.air.hot,
+            engine_ice: s.air.engine_ice.iter().any(|i| *i > 0.1),
+            probes_cold: self.inputs.panel.on(Switch::ProbeHeat) || s.air.probe_ice > 0.1,
+            engine_backup: (0..jet.engines().len()).any(|i| s.care.backup[i]),
+            engine_stalls: (0..jet.engines().len()).any(|i| s.care.stalled(i)),
+            fire_test: self.inputs.panel.on(Switch::FireTest)
+                || self.inputs.panel.at(Switch::FireExtinguisher) == 2,
             each_pressure: std::array::from_fn(|i| {
                 s.hydraulics.pressures(plumbing).nth(i).map(|p| p as f32)
             }),

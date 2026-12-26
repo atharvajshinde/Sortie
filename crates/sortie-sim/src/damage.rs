@@ -9,6 +9,7 @@ use sortie_core::rng::SplitMix64;
 
 use crate::aircraft::{AircraftState, LimitsSpec};
 use crate::gun::{HitPart, ProjectileHit};
+use crate::systems::Fire;
 use crate::twin;
 
 /// Battle-damage state attached to one aircraft.
@@ -214,13 +215,21 @@ pub fn step_over_g(limits: &LimitsSpec, state: &mut AircraftState, dt_s: f64) {
 }
 
 /// What old damage does to the aircraft's own state in one tick. A client works
-/// this out too; new damage comes from the server.
-pub fn leak_and_burn(state: &mut AircraftState, damage: &DamageState, dt_s: f64) {
+/// this out too; new damage comes from the server. True once the pilot has put
+/// a fire out.
+pub fn leak_and_burn(state: &mut AircraftState, damage: &DamageState, dt_s: f64) -> bool {
     // The fuel system lets it out of the tank that was hit.
     state.systems.fuel.set_leak(damage.fuel_leak_kg_s);
     if damage.on_fire && !damage.destroyed {
+        let side = usize::from(state.engine_on(1).health < state.engine_on(0).health);
+        match state.systems.care.burn(side, dt_s) {
+            Fire::Out => return true,
+            Fire::CutsLines => state.systems.hydraulics.drain(side),
+            Fire::Burns => {}
+        }
         state.burn_engine(0.06 * dt_s);
     }
+    false
 }
 
 /// Advances ongoing fires, fuel leaks and crash destruction for one tick.
@@ -230,8 +239,9 @@ pub fn step_damage(
     dt_s: f64,
 ) -> Option<ExplosionEvent> {
     let burning = damage.on_fire && !damage.destroyed;
-    leak_and_burn(state, damage, dt_s);
-    if burning {
+    if leak_and_burn(state, damage, dt_s) {
+        damage.on_fire = false;
+    } else if burning {
         damage.smoking = true;
         damage.airframe_hp = (damage.airframe_hp - 0.045 * dt_s).max(0.0);
     }

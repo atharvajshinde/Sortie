@@ -2651,7 +2651,8 @@ impl FlightSession {
                 p_state.alpha_rad as f32
             },
             beta_rad: p_state.beta_rad as f32,
-            cas_kt: (p_state.cas_mps * 1.943844) as f32,
+            // Iced probes tell too little.
+            cas_kt: (p_state.cas_mps * p_state.systems.air.probe_share() * 1.943844) as f32,
             mach: p_state.mach as f32,
             altitude_m: p_state.altitude_m() as f32,
             agl_m: p_state.agl_m as f32,
@@ -2974,10 +2975,13 @@ impl FlightSession {
                     rotation: jet_rot,
                     head_offset_m: pose.head_offset_m,
                     g_effect: if self.g_vision {
-                        p_state.pilot_g_effect as f32
+                        // Lack of oxygen darkens the view as G does.
+                        let air = &p_state.systems.air;
+                        p_state.pilot_g_effect.max(air.hypoxia) as f32
                     } else {
                         0.0
                     },
+                    fog: p_state.systems.air.blind() as f32,
                     controls: CockpitControls {
                         stick_pitch: self.body.stick().x,
                         stick_roll: self.body.stick().y,

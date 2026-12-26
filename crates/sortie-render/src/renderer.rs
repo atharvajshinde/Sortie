@@ -1162,12 +1162,12 @@ impl Renderer {
             hud::draw_note(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_steering(&mut self.overlay, width, height, &cp_inst.hud);
             hud::draw_taxi_hint(&mut self.overlay, width, height, &cp_inst.hud);
-            if self.vision.due(cp_inst.g_effect) {
+            if self.vision.due(cp_inst.g_effect, cp_inst.fog) {
                 // The veil covers the HUD but not menus and messages.
                 self.overlay.draw(&self.gl, width, height)?;
                 self.overlay.clear();
                 self.vision
-                    .draw(&self.gl, width, height, cp_inst.g_effect)?;
+                    .draw(&self.gl, width, height, cp_inst.g_effect, cp_inst.fog)?;
             }
         }
         if let Some(ui) = &scene.ui_overlay {

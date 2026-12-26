@@ -4,7 +4,9 @@
 //! With every switch in its flight position and the engine running, nothing
 //! here changes how the jet flies.
 
+mod air;
 mod electrics;
+mod engine_care;
 mod fuel;
 mod helper;
 mod hydraulics;
@@ -12,7 +14,10 @@ mod panel;
 pub mod spec;
 mod start;
 
+pub use air::AirState;
 pub use electrics::{Electrics, Place, Power};
+pub use engine_care::EngineCare;
+pub(crate) use engine_care::Fire;
 pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
 pub use helper::{Handling, Helper, wanted};
 pub use hydraulics::{Hydraulics, MAX_HYDRAULICS, SurfacePower, Wheel};
@@ -97,6 +102,10 @@ pub struct SystemsState {
     pub hydraulics: Hydraulics,
     /// The best hydraulic pressure there is, `0.0..=1.0` of normal.
     pub pressure: f64,
+    /// Cabin, oxygen, cooling and ice.
+    pub air: AirState,
+    /// Engine control and fire.
+    pub care: EngineCare,
     /// The parking brake is set or the chocks are in.
     pub wheels_held: bool,
 }
@@ -111,6 +120,8 @@ impl Default for SystemsState {
             engines_run: true,
             hydraulics: Hydraulics::default(),
             pressure: 1.0,
+            air: AirState::default(),
+            care: EngineCare::default(),
             wheels_held: false,
         }
     }
@@ -154,6 +165,11 @@ impl SystemsState {
         self.engines_run = engines.iter().all(|e| e.n2 >= STARTER_OUT_N2);
         self.electrics
             .step(&spec.electrics, panel, engines, at, dt_s);
+        self.air
+            .step(&spec.air, (panel, &self.electrics), engines, at, dt_s);
+        if self.air.hot {
+            self.electrics.cut_hot();
+        }
         let feeds = (self.power(), self.pressure);
         self.starter
             .step((&spec.start, start), panel, engines, feeds, at, dt_s);
@@ -174,6 +190,7 @@ impl SystemsState {
         EngineFeed {
             fuel: panel.fuel(side)
                 && panel.on(Switch::engine_master(side))
+                && !panel.on(Switch::EngineFuel)
                 && supply.reaches[side.min(1)],
             spark: self.power() != Power::None,
             cranked: self.starter.turns(side),
@@ -941,5 +958,185 @@ mod tests {
         up.inputs.panel.turn(Switch::LaunchBar, false);
         up.run(12.0);
         assert_eq!(up.state.gear.deploy, 0.0);
+    }
+    /// A jet that flies level at this height.
+    fn high(spec: AircraftSpec, altitude_m: f64) -> Bench {
+        let at = DVec3::new(0.0, 0.0, -altitude_m);
+        let mut jet = Bench::flying(spec);
+        jet.state = AircraftState::airborne(&jet.spec, at, 0.0, 250.0, 0.8, 0.7);
+        jet.inputs.throttle = 0.9;
+        jet
+    }
+
+    #[test]
+    fn the_cabin_keeps_its_height_until_its_air_is_lost() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = high(spec, 6_500.0);
+            jet.run(5.0);
+            let kept_m = jet.state.systems.air.cabin_altitude_m();
+            assert!((2_300.0..2_700.0).contains(&kept_m), "{id}: {kept_m}");
+            assert!(jet.state.systems.air.blind() == 0.0 && jet.state.systems.air.suit);
+            jet.inputs.panel.set(Switch::AirSource, 2);
+            jet.run(5.0);
+            let air = jet.state.systems.air;
+            assert!(air.fog > 0.5, "{id} has no fog");
+            assert!(air.cabin_altitude_m() > 5_500.0, "{id}");
+            // The mask still gives oxygen.
+            assert_eq!(air.hypoxia, 0.0, "{id}");
+            jet.inputs.panel.set(Switch::AirSource, 1);
+            jet.run(30.0);
+            let air = jet.state.systems.air;
+            assert!(air.fog == 0.0 && air.cabin_altitude_m() < 3_500.0, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_pilot_without_oxygen_faints_and_the_bottle_brings_them_back() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = high(spec, 11_000.0);
+            jet.inputs.panel.set(Switch::AirSource, 2);
+            jet.inputs.panel.turn(Switch::OxygenSupply, true);
+            jet.run(90.0);
+            assert_eq!(jet.state.systems.air.hypoxia, 1.0, "{id}");
+            let (state, spec) = (&jet.state.systems, &jet.spec.systems);
+            let bottle = wanted(Switch::OxygenEmergency, &jet.inputs.panel, state, spec);
+            assert_eq!(bottle, Some(0));
+            // Nobody flew it meanwhile.
+            jet.state.pos_ned_m.z = -9_000.0;
+            jet.state.vel_ned_mps = DVec3::X * 250.0;
+            jet.inputs.panel.set(Switch::OxygenEmergency, 0);
+            jet.run(20.0);
+            let air = jet.state.systems.air;
+            assert!(air.breathes && !air.supplied && air.hypoxia == 0.0, "{id}");
+            assert!(air.emergency_left_s(&jet.spec.systems.air) < 600.0);
+        }
+    }
+
+    #[test]
+    fn avionics_without_cooling_shut_down_and_come_back() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let mut jet = high(spec, 3_000.0);
+            jet.inputs.panel.set(Switch::AirSource, 0);
+            jet.run(200.0);
+            assert!(jet.state.systems.electrics.powers(Device::Displays), "{id}");
+            jet.run(110.0);
+            assert!(
+                !jet.state.systems.electrics.powers(Device::Displays),
+                "{id}"
+            );
+            assert!(jet.state.systems.electrics.powers(Device::FlightControls));
+            jet.inputs.panel.set(Switch::AirSource, 1);
+            jet.run(40.0);
+            assert!(jet.state.systems.electrics.powers(Device::Displays), "{id}");
+        }
+    }
+
+    #[test]
+    fn ice_forms_only_in_cold_cloud_without_heat() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let iced = |altitude_m: f64, cloud: bool, heated: bool| {
+                let mut jet = high(spec.clone(), altitude_m);
+                if !heated {
+                    for s in [Switch::AntiIce, Switch::AntiIce2] {
+                        jet.inputs.panel.set(s, 2);
+                    }
+                    jet.inputs.panel.set(Switch::ProbeHeat, 1);
+                    jet.inputs.panel.set(Switch::WindshieldHeat, 0);
+                }
+                jet.state.systems.air.in_cloud = cloud;
+                jet.run(40.0);
+                (jet.state.systems.air, jet.state.engine.thrust_n)
+            };
+            let (clear, whole_n) = iced(4_000.0, true, true);
+            assert!(
+                clear.probe_ice == 0.0 && clear.engine_ice == [0.0; 2],
+                "{id}"
+            );
+            assert_eq!(iced(4_000.0, false, false).0.blind(), 0.0, "{id}: no cloud");
+            assert_eq!(iced(1_000.0, true, false).0.blind(), 0.0, "{id}: warm");
+            let (bad, less_n) = iced(4_000.0, true, false);
+            assert!(bad.probe_share() < 0.3 && bad.blind() > 0.3, "{id}");
+            assert!(less_n < 0.85 * whole_n, "{id}: {less_n} of {whole_n}");
+        }
+    }
+
+    #[test]
+    fn a_fire_dies_without_fuel_and_at_once_with_the_bottle() {
+        use crate::damage::{DamageState, step_damage};
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            // How long it burns, or `None` if it goes on; and what it has cut.
+            let burns = |cut: bool, bottle: bool| {
+                let mut jet = Bench::flying(spec.clone());
+                let mut damage = DamageState {
+                    on_fire: true,
+                    ..DamageState::default()
+                };
+                jet.inputs.panel.set_fuel(!cut);
+                jet.inputs
+                    .panel
+                    .set(Switch::FireExtinguisher, u8::from(bottle));
+                for tick in 0..(18.0 / SIM_DT_S) as usize {
+                    jet.run(1.5 * SIM_DT_S);
+                    step_damage(&mut jet.state, &mut damage, SIM_DT_S);
+                    if !damage.on_fire {
+                        return (Some(tick as f64 * SIM_DT_S), jet);
+                    }
+                }
+                (None, jet)
+            };
+            let (alone, jet) = burns(false, true);
+            assert!(alone.is_none(), "{id}: the bottle alone is not enough");
+            let h = &jet.spec.systems.hydraulics;
+            let least = jet.state.systems.hydraulics.pressures(h);
+            assert!(least.fold(1.0, f64::min) < 0.5, "{id}: it cut no line");
+            let (starved, _) = burns(true, false);
+            assert!(starved.is_some_and(|s| (14.0..16.0).contains(&s)), "{id}");
+            assert!(burns(true, true).0.is_some_and(|s| s < 0.1), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_backup_gives_less_and_stalls_when_the_throttle_is_thrown_open() {
+        for spec in test_jets() {
+            let id = spec.id.clone();
+            let thrust = |backup: bool| {
+                let mut jet = Bench::flying(spec.clone());
+                for side in 0..2 {
+                    let s = Switch::engine_control(side);
+                    jet.inputs.panel.turn(s, backup);
+                }
+                jet.inputs.throttle = 1.0;
+                jet.run(8.0);
+                (jet.state.engine.thrust_n, jet.state.engine.afterburner)
+            };
+            let ((full_n, burner), (less_n, none)) = (thrust(false), thrust(true));
+            assert!(
+                burner > 0.9 && none == 0.0 && less_n < 0.75 * full_n,
+                "{id}"
+            );
+
+            let mut care = SystemsState::default();
+            let mut panel = Panel::default();
+            panel.turn(Switch::EngineControl, true);
+            let slow = (0.45, 100.0);
+            care.step_care(&panel, 0.2, slow, SIM_DT_S);
+            assert!(!care.care.stalled(0));
+            care.step_care(&panel, 0.4, slow, SIM_DT_S);
+            assert!(care.care.stalled(0) && !care.care.stalled(1), "{id}");
+            (0..400).for_each(|_| care.step_care(&panel, 0.4, slow, SIM_DT_S));
+            assert!(!care.care.stalled(0) && care.care.burner_locked[0]);
+            assert_eq!(
+                wanted(Switch::AfterburnerReset, &panel, &care, &spec.systems),
+                Some(1)
+            );
+            panel.turn(Switch::AfterburnerReset, true);
+            care.step_care(&panel, 0.4, slow, SIM_DT_S);
+            assert!(!care.care.burner_locked[0]);
+        }
     }
 }

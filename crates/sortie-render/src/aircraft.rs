@@ -368,6 +368,8 @@ pub struct CockpitInstance {
     /// What G does to the pilot's sight: up to `1` blackout, down to `-1`
     /// red-out.
     pub g_effect: f32,
+    /// Fog and ice on the glass, `0.0..=1.0`.
+    pub fog: f32,
     /// Live control deflection for stick/throttle/pedals/canopy.
     pub controls: CockpitControls,
     /// Place of each switch, radians or metres, in the order of the jet's

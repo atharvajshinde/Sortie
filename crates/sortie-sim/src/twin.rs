@@ -175,6 +175,12 @@ pub(crate) fn step(
     } else {
         throttle.min(spec.mil_detent)
     };
+    // What the engine's control makes of the throttle, and what comes out.
+    let demand = |side: usize| {
+        let d = systems.demand(panel, side, throttle, mach);
+        let most = if d.burner { 1.0 } else { spec.mil_detent };
+        (throttle.min(most), d.share)
+    };
     let feed = |side: usize, e: &mut EngineState| {
         let fed = e.fed(spec, nz_g, dt_s);
         let mut feed: EngineFeed = systems.feed(panel, side, supply);
@@ -183,13 +189,17 @@ pub(crate) fn step(
     };
     let Some(pair) = twin else {
         let feed = feed(LEFT, whole);
+        let (throttle, share) = demand(LEFT);
         whole.step(spec, throttle, atmo, mach, feed, dt_s);
+        whole.thrust_n *= share;
         return;
     };
     follow(pair, whole);
     for (side, e) in pair.iter_mut().enumerate() {
         let feed = feed(side, e);
+        let (throttle, share) = demand(side);
         e.step(spec, throttle, atmo, mach, feed, dt_s);
+        e.thrust_n *= share;
         // The figures of the data file are those of both engines.
         e.thrust_n *= 0.5;
         e.fuel_flow_kg_s *= 0.5;

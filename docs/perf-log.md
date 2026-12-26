@@ -1377,10 +1377,10 @@ D-938 to D-940:
 `cargo run --release -p sortie-sim --example figures`, 4 shared cores of a server, median of 101 spans. A frame is two ticks at 60 frames per
 second. The plan of 0.7.0 allows 100 us for 16 jets.
 
-| | Before stage 1 | Stage 1 | Stage 2 | Stage 3 | Stage 4 |
-|---|---|---|---|---|---|
-| Systems of 16 jets, us per frame | not measured | 0.13 | 0.62 | 1.95 | 2.42 |
-| Eight jets at 3,000 m, us per tick | 299.2 | 299.7 | 299.7 | 300.3 | 301.6 |
+| | Before stage 1 | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stage 5 |
+|---|---|---|---|---|---|---|
+| Systems of 16 jets, us per frame | not measured | 0.13 | 0.62 | 1.95 | 2.42 | 4.85 |
+| Eight jets at 3,000 m, us per tick | 299.2 | 299.7 | 299.7 | 300.3 | 301.6 | 302.8 |
 
 Cockpit of the F-16C at noon, High, 960x540, 80 frames on llvmpipe, three runs each in turn: 119.3, 121.0, 119.4 ms at stage 1 and 121.3, 119.9,
 118.2 ms at stage 2, so no difference that can be told from noise. Fourteen pictures of the six cockpits by day and night, one of them on Potato, and of

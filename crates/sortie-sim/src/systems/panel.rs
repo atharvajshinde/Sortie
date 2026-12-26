@@ -154,6 +154,61 @@ switches! {
     /// Landing on a field, or on a ship, where the angle-of-attack lamps
     /// flash while the hook is still up.
     HookBypass: "hook_bypass", Motion::Stops(&[&["field"], &["cv"]]), 0, 0, Pilot;
+    /// Air for cabin and cooling. A knob without names is normal or off.
+    AirSource: "air_source", Motion::Stops(&[&["off", "max"], &["norm", "min"], &["dump"], &["ram"]]), 1, 1, Helped;
+    /// Flow by itself, or by its knob.
+    AirMode: "air_mode", Motion::Stops(&[&["auto", "min"], &["man", "max"]]), 0, 0, Helped;
+    /// Warmth of the cabin.
+    AirTemperature: "air_temperature", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// Flow into the cabin.
+    AirFlow: "air_flow", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Lets the cabin pressure out.
+    CabinPressure: "cabin_pressure", Motion::Stops(&[&["norm"], &["dump"]]), 0, 0, Helped;
+    /// Warm air over the canopy.
+    CanopyDefog: "canopy_defog", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// Air for the suit against G.
+    SuitSupply: "suit_supply", CUT, 0, 0, Helped;
+    /// Fills the suit to try it.
+    SuitTest: "suit_test", BUTTON, 0, 0, PilotSpring;
+    /// Oxygen from the emergency bottle.
+    OxygenEmergency: "oxygen_emergency", Motion::Stops(&[&["emer", "emergency"], &["norm", "normal"]]), 1, 1, Helped;
+    /// Pure oxygen, or mixed with the cabin's air.
+    OxygenDiluter: "oxygen_diluter", Motion::Stops(&[&["100%"], &["norm", "normal"]]), 1, 1, Helped;
+    /// Oxygen to the mask.
+    OxygenSupply: "oxygen_supply", CUT, 0, 0, Helped;
+    /// The machine that makes oxygen.
+    OxygenGenerator: "oxygen_generator", CUT, 0, 0, Helped;
+    /// Everything that has to do with oxygen.
+    OxygenMaster: "oxygen_master", CUT, 0, 0, Helped;
+    /// How much of it comes.
+    OxygenFlow: "oxygen_flow", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Tries the gauge of the oxygen.
+    OxygenTest: "oxygen_test", Motion::Stops(&[&["norm"], &["test"]]), 0, 0, Helped;
+    /// Digital control of the left or only engine, or its backup.
+    EngineControl: "engine_control", Motion::Stops(&[&["on", "up"], &["off", "down"]]), 0, 0, Helped;
+    /// The same for the right engine.
+    EngineControl2: "engine_control_2", CUT, 0, 0, Helped;
+    /// Lets the afterburner light again after a stall.
+    AfterburnerReset: "afterburner_reset", Motion::Stops(&[&["norm"], &["reset"]]), 0, 0, Helped;
+    /// More thrust than the engine is meant to give.
+    EngineMaxPower: "engine_max_power", STOPS_OFF_ON, 0, 0, Helped;
+    /// Cuts the fuel to every engine.
+    EngineFuel: "engine_fuel", CUT, 0, 0, Helped;
+    /// Warm air for the inlet of the left or only engine: when there is ice,
+    /// always or never.
+    AntiIce: "anti_ice_engine", ANTI_ICE, 1, 1, Helped;
+    /// The same for the right engine.
+    AntiIce2: "anti_ice_engine_2", ANTI_ICE, 1, 1, Helped;
+    /// Keeps the probes for the airspeed warm.
+    ProbeHeat: "probe_heat", Motion::Stops(&[&["on", "heat"], &["off", "middle"], &["test"], &["auto"]]), 0, 0, Helped;
+    /// Keeps the windscreen warm.
+    WindshieldHeat: "windshield_heat", STOPS_OFF_ON, 1, 1, Helped;
+    /// Smothers a fire beside an engine, or tries the lamps for it.
+    FireExtinguisher: "fire_extinguisher", Motion::Stops(&[&["middle"], &["disch"], &["test"]]), 0, 0, PilotSpring;
+    /// Tries the fire warning.
+    FireTest: "fire_test", BUTTON, 0, 0, PilotSpring;
+    /// How hard the throttle moves.
+    ThrottleFriction: "throttle_friction", Motion::Knob, 0, 0, Pilot;
     /// Parking brake.
     ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
@@ -207,6 +262,9 @@ switches! {
 }
 
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
+/// First stop on, second off.
+const CUT: Motion = Motion::Stops(&[&["on"], &["off"]]);
+const ANTI_ICE: Motion = Motion::Stops(&[&["middle"], &["on"], &["off"]]);
 const TANK_VALVE: Motion = Motion::Stops(&[&["norm"], &["stop", "inhib"]]);
 /// Under a cover, up when all is well.
 const GUARDED: Motion = Motion::Stops(&[&["up"], &["down"]]);
@@ -309,6 +367,24 @@ impl Switch {
     /// Whether it goes back to its first stop when let go.
     pub const fn springs(self) -> bool {
         matches!(self.row().care, Spring | PilotSpring)
+    }
+
+    /// The switch for the digital control of this engine.
+    pub const fn engine_control(side: usize) -> Self {
+        if side == 0 {
+            Self::EngineControl
+        } else {
+            Self::EngineControl2
+        }
+    }
+
+    /// The anti-ice switch for this engine.
+    pub const fn anti_ice(side: usize) -> Self {
+        if side == 0 {
+            Self::AntiIce
+        } else {
+            Self::AntiIce2
+        }
     }
 
     /// The generator's switch for this engine, as in [`Panel::fuel`].

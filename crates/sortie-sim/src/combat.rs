@@ -190,6 +190,8 @@ impl CombatAircraft {
         state.fuel_kg = state.fuel_kg.max(full_kg);
         state.health = SurfaceHealth::default();
         state.systems.hydraulics.repair();
+        state.systems.care = Default::default();
+        state.systems.air.refill();
         if state.all_engines_run() {
             state.engine.health = 1.0;
             for e in state.twin.iter_mut().flatten() {
@@ -1124,6 +1126,11 @@ impl CombatWorld {
             let blowing = air(self.aircraft[idx].state.pos_ned_m);
             let mut state = self.aircraft[idx].state;
             self.feel_ground(&mut state);
+            // Only a pilot with switches against ice meets it.
+            if is_player && !self.follower {
+                let at = state.pos_ned_m;
+                state.systems.air.in_cloud = self.clouds.are_at(at);
+            }
             self.aircraft[idx].state = state;
 
             if let Remote::Puppet(p) = self.aircraft[idx].remote {

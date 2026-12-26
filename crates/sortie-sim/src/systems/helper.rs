@@ -6,6 +6,9 @@ use super::SystemsState;
 use super::panel::{Panel, Switch};
 use super::spec::{PowerSource, StartMachine, SystemsSpec};
 
+/// Cabin height above which the helper opens the emergency oxygen, m.
+const THIN_AIR_M: f64 = 3_000.0;
+
 /// Who works the switches of the systems.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Handling {
@@ -89,6 +92,12 @@ pub fn wanted(s: Switch, panel: &Panel, systems: &SystemsState, spec: &SystemsSp
             u8::from(awake && !systems.engines_run)
         }
         Switch::Apu => u8::from(awake),
+        // Oxygen that has failed while it is needed.
+        Switch::OxygenEmergency => {
+            let thin = systems.air.cabin_altitude_m() > THIN_AIR_M;
+            u8::from(systems.air.supplied || !thin)
+        }
+        Switch::AfterburnerReset => u8::from(systems.care.burner_locked.contains(&true)),
         Switch::GearRelease => u8::from(systems.hydraulics.needs_release),
         // The first channel, unless only the second has power.
         Switch::BrakeChannel => u8::from(

@@ -59,6 +59,14 @@ SIMULATED = {
     "fuel_wing_tanks", "fuel_centre_tank", "fuel_transfer", "fuel_dump", "fuel_gauge", "air_refuel",
     # Hydraulics, gear and brakes.
     "brake_channel", "anti_skid", "gear_release", "gear_horn", "launch_bar", "hook_bypass",
+    # Air and oxygen.
+    "air_source", "air_mode", "air_temperature", "air_flow", "cabin_pressure", "canopy_defog",
+    "suit_supply", "suit_test", "oxygen_emergency", "oxygen_diluter", "oxygen_supply",
+    "oxygen_generator", "oxygen_master", "oxygen_flow", "oxygen_test",
+    # Engines, ice and fire.
+    "engine_control", "engine_control_2", "afterburner_reset", "engine_max_power", "engine_fuel",
+    "anti_ice_engine", "anti_ice_engine_2", "probe_heat", "windshield_heat", "fire_extinguisher",
+    "fire_test", "throttle_friction",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")
