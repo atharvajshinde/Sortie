@@ -123,6 +123,19 @@ pub fn synth_seeker_lock_loop() -> SoundBuffer {
     make_looping(samples)
 }
 
+/// The tone in which a beacon sends its letters, 1,020 Hz.
+pub fn synth_beacon_tone() -> SoundBuffer {
+    // Half a second holds 510 whole waves, so the loop has no seam.
+    let samples = (0..SAMPLE_RATE / 2)
+        .map(|i| 0.3 * (TAU * 1020.0 * i as f32 / SAMPLE_RATE as f32).sin())
+        .collect();
+    SoundBuffer {
+        samples,
+        sample_rate: SAMPLE_RATE,
+        looping: true,
+    }
+}
+
 /// Synthesises a one-shot AIM-9 rocket launch whoosh (1.6 s).
 pub fn synth_missile_launch() -> SoundBuffer {
     let n = (SAMPLE_RATE as f32 * 1.6) as usize;

@@ -54,7 +54,7 @@ use sortie_sim::sensors::{GunTarget, gun_sight, solve_gun_lead};
 use sortie_sim::solids::GroundCover;
 use sortie_sim::stores::{StoreKind, StoresSpec, StoresState};
 use sortie_sim::systems::spec::Device;
-use sortie_sim::systems::{Handling, Helper, Switch};
+use sortie_sim::systems::{Handling, Helper, Source, Station, Steerpoint, Switch};
 use sortie_sim::twin::{LEFT, RIGHT};
 use sortie_sim::wind::Wind;
 use sortie_terrain::landuse::LandUse;
@@ -1263,7 +1263,11 @@ impl FlightSession {
         let in_cockpit = matches!(self.camera.mode, CameraMode::Cockpit | CameraMode::Padlock)
             && !self.ending.is_leaving();
         let sounds = self.powers(Device::Warnings);
+        let knob = |s| self.inputs.panel.knob(s);
+        let helmet = knob(Switch::IntercomVolume);
+        let quiet = self.inputs.panel.on(Switch::VoiceWarning) && !self.ending.is_falling();
         let warning_active = sounds
+            && !quiet
             && (self.ending.is_falling()
                 || player.damage.on_fire
                 || (!st.all_engines_run() && !st.gear.weight_on_wheels)
@@ -1298,6 +1302,13 @@ impl FlightSession {
             firing_gun: self.frame_events.player_gun_fired,
             seeker_mode,
             warning_active,
+            seeker_down: 1.0 - helmet * knob(Switch::MissileVolume),
+            warning_down: 1.0 - helmet * knob(Switch::WarningVolume),
+            beacon: if sounds && in_cockpit {
+                helmet * self.beacon_loudness()
+            } else {
+                0.0
+            },
             trigger_missile: self.frame_events.player_missile_launched,
             others_launch: self.din.launch,
             others_gun: self.din.gun,
@@ -1756,8 +1767,7 @@ impl FlightSession {
                 None => self.fly_tick(),
             };
             // The film has no need of it: its mission runs again.
-            let to = self.steer_to(terrain);
-            self.world.player_mut().state.systems.flight.steer_to = to;
+            self.lead_navigation(terrain);
             let ev = if let Some(c) = &mut server {
                 let mut inputs = self.inputs;
                 self.feet_on_brakes &= inputs.throttle < OFF_THE_BRAKES;
@@ -1989,23 +1999,84 @@ impl FlightSession {
     }
 
     /// Does what the pilot did in this tick of a film.
-    /// Where the autopilot steers to, metres north and east: what the HUD
-    /// shows as the steerpoint.
-    fn steer_to(&self, terrain: &Terrain) -> Option<(f64, f64)> {
+    /// Tells the navigation the way of the mission, the airfields and where the
+    /// jet is sent to now.
+    fn lead_navigation(&mut self, terrain: &Terrain) {
+        let fields = &terrain.desc.airfields;
+        let mission = self.mission.as_ref();
+        let ways = mission.map_or(&[][..], |rt| &rt.desc.waypoints);
+        let point = |label: &str, x_m: f64, z_m: f64, altitude_m: f64| Steerpoint {
+            label: label.to_owned(),
+            at_m: [-z_m, x_m],
+            altitude_m,
+            due_s: None,
+        };
+        let mut points: Vec<_> = (ways.iter())
+            .map(|w| point(&w.label, w.render_x_m, w.render_z_m, w.altitude_m))
+            .collect();
         let range = (self.hud_mode == HudMode::Bomb)
             .then_some(self.range.center_m)
             .flatten()
-            .map(|at| (-at.z, at.x));
-        let mission = || {
-            let rt = self.mission.as_ref()?;
-            let wp = rt.desc.waypoints.get(rt.latest.active_waypoint?)?;
-            Some((-wp.render_z_m, wp.render_x_m))
-        };
-        let home = || {
-            let af = terrain.desc.airfields.first()?;
-            Some((-af.center_z_m, af.center_x_m))
-        };
-        range.or_else(mission).or_else(home)
+            .map(|at| point("RANGE", at.x, at.z, at.y));
+        let way = mission.and_then(|rt| points.get(rt.latest.active_waypoint?).cloned());
+        points.extend(fields.iter().map(|f| {
+            let name = runway_name(f.heading_deg);
+            point(name.as_str(), f.center_x_m, f.center_z_m, f.elevation_m)
+        }));
+        let home = points.get(ways.len()).cloned();
+        let nav = &mut self.world.nav;
+        nav.lead(&points, range.or(way).or(home));
+        nav.radios.assisted = self.online || self.handling == Handling::Assisted;
+        if nav.stations.is_empty() {
+            nav.stations = (fields.iter())
+                .filter_map(|f| {
+                    let b = f.beacons.as_ref()?;
+                    Some(Station {
+                        ident: b.ident.clone(),
+                        at_m: [-f.center_z_m, f.center_x_m],
+                        elevation_m: f.elevation_m,
+                        heading_rad: f.heading_deg.to_radians(),
+                        half_length_m: 0.5 * f.length_m,
+                        tacan: b.tacan,
+                        ils: b.ils,
+                    })
+                })
+                .collect();
+        }
+    }
+
+    /// The steerpoint on the HUD: `led`, where the mission sends the jet,
+    /// unless the pilot has chosen another, follows a beacon or has a platform
+    /// that is wrong about the place of the jet.
+    fn steer_cue(
+        &self,
+        led: Option<HudSteerpoint>,
+        eye_m: DVec3,
+        project: impl Fn(DVec3) -> Option<[f32; 2]>,
+    ) -> Option<HudSteerpoint> {
+        let nav = &self.world.nav;
+        if nav.source == Source::Tacan {
+            let t = nav.heard_tacan?;
+            return Some(HudSteerpoint {
+                screen_uv: None,
+                bearing_deg: t.bearing_rad.to_degrees() as f32,
+                distance_m: t.distance_m as f32,
+                label: SteerName::new(nav.ident(Source::Tacan).unwrap_or("TCN")),
+            });
+        }
+        if nav.number().is_none() && nav.error_m == [0.0; 2] && nav.works {
+            return led;
+        }
+        let [north, east] = nav.shown_m()?;
+        let p = nav.steerpoint()?;
+        let at = DVec3::new(east, p.altitude_m, -north);
+        let rel = at - eye_m;
+        Some(HudSteerpoint {
+            screen_uv: project(at),
+            bearing_deg: rel.x.atan2(-rel.z).to_degrees().rem_euclid(360.0) as f32,
+            distance_m: rel.length() as f32,
+            label: SteerName::new(&p.label),
+        })
     }
 
     fn repeat(&mut self, tick: &Tick, wind: Wind) -> PlayerCombatCommands {
@@ -2450,7 +2521,7 @@ impl FlightSession {
                     label: SteerName::new("RANGE"),
                 }
             });
-        let steerpoint = to_range.or(mission_wp).or_else(|| {
+        let led = to_range.or(mission_wp).or_else(|| {
             terrain.desc.airfields.first().map(|af| {
                 let af_pos = DVec3::new(af.center_x_m, af.elevation_m + 5.0, af.center_z_m);
                 let rel = af_pos - pose.pos_m;
@@ -2474,6 +2545,8 @@ impl FlightSession {
                 }
             })
         });
+
+        let steerpoint = self.steer_cue(led, pose.pos_m, project);
 
         // Live radar contacts (real aircraft in forward cone with terrain LOS), RWR and AIM-9 seeker.
         let power = self.panel_power();
@@ -2694,6 +2767,9 @@ impl FlightSession {
             airbrake: p_state.fbw.surfaces.airbrake_frac as f32,
             fbw_normal: self.inputs.fbw_mode == FbwMode::Normal,
             autopilot: self.autopilot_text(),
+            landing: self.landing_needles(),
+            heading_set_deg: (self.world.nav.heading_set_rad)
+                .map(|h| h.to_degrees().rem_euclid(360.0) as f32),
             crashed: p_state.gear.crashed || player.damage.destroyed,
             vertical_fov_rad: pose.vertical_fov_rad,
             camera_label: pose.label,
@@ -2815,6 +2891,9 @@ impl FlightSession {
             lamp_test: self.cockpit.lamp_test(),
             systems: self.systems_readout(),
             test: self.test_readout(&p_state),
+            page: self.page_text(),
+            altimeter_off_m: self.world.nav.altimeter_off_m() as f32,
+            ball_off_rad: 0.35 * (self.inputs.panel.knob(Switch::AttitudeTrim) - 0.5),
         };
 
         let lit = self.powers(Device::ExteriorLights);

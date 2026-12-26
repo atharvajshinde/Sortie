@@ -146,6 +146,10 @@ pub struct FlightControl {
     held_s: [f64; 3],
     /// Steerpoint, metres north and east.
     pub steer_to: Option<(f64, f64)>,
+    /// Heading that the pilot has set, radians.
+    pub heading_set: Option<f64>,
+    /// Height above ground at which the pilot wants to be warned, m.
+    pub low_set_m: Option<f64>,
     /// It has let go, so its switches fall back.
     pub dropped: bool,
     /// Speed that it holds in an approach, m/s, and the throttle for it.
@@ -261,6 +265,11 @@ impl FlightControl {
                 let (n, e) = (north - at.north_m, east - at.east_m);
                 let near = n.hypot(e) < AT_POINT_M;
                 Lateral::Steer(if near { last } else { e.atan2(n) })
+            }
+            (Lateral::Heading(_), _) if self.asked.1 == 1 && !self.by_button => {
+                // The knob leads it on.
+                let (Lateral::Heading(now) | Lateral::Steer(now) | Lateral::Bank(now)) = lateral;
+                Lateral::Heading(self.heading_set.unwrap_or(now))
             }
             (as_it_is, _) => as_it_is,
         };
@@ -391,9 +400,9 @@ impl SystemsState {
             dt_s,
         );
         f.low = !at.on_wheels
-            && at.agl_m < LOW_M
             && !panel.on(Switch::RadarAltimeter)
-            && (panel.on(Switch::TerrainFollow) || warns);
+            && (at.agl_m < LOW_M && (panel.on(Switch::TerrainFollow) || warns)
+                || !at.gear_down && f.low_set_m.is_some_and(|m| at.agl_m < m));
         f.engage(panel, &stick, at, whole && joined, button);
 
         let softer = 1.0 - HARD_STICK * f64::from(panel.knob(Switch::StickForce));

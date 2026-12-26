@@ -2106,3 +2106,16 @@ The whole of it is in `docs/radar-plan.md`.
 - **D-991: Controls of the F-15's control panel (CAS, RATIO) are simplified:** an axis at RESET passes the stick straight on, and EMER halves the stick.
 - **D-992: TF and ADV MODE give a warning below 150 m,** because the F-16C of this game has no terrain following.
 - **D-993: The HAND knob and the trim of the attitude indicator wait** for the stage that has something for them to do.
+- **D-994: Only the player's jet has a navigation (`CombatWorld.nav`).** Other jets steer by true places, so the 16 jets cost nothing more.
+- **D-995: While the pilot chooses nothing, the steerpoint is the one the game led to before:** the mission's, the range with bombs, or the airfield. The HUD is
+  the same as before as long as the platform has no error.
+- **D-996: The drift is 0.4 m/s when aligned and up to 15 m/s more when not (estimated), in one direction.** Satellites take it away in some seconds.
+  Alignment takes 240 s, or 90 s from the stored heading (estimated).
+- **D-997: A point that the pilot has edited stays theirs,** also when the mission moves it. DATA LOAD brings the mission's points back.
+- **D-998: Letters, channels and frequencies of the beacons are made up,** like the airfields. The Morse code and reach of the stations are real.
+- **D-999: The five knobs for heading, course, steerpoint and channels turn without an end.** Only how far they were turned counts.
+- **D-1000: The tower also speaks on the emergency frequency,** so it is lost only when the guard receiver is off as well. The flight is heard on channel 2 alone.
+- **D-1001: In Assisted and online every voice is heard on any channel.** Volumes and power count there too, because the pilot asked for them.
+- **D-1002: A voice that is not heard has no subtitle and does not turn the jet down.** It is lost, and is not said again.
+- **D-1003: A jet that does not answer is left out of the data link.** The wingmen of this game never shoot at a friend, so nothing worse follows yet.
+- **D-1004: Navigation and radio switches work online,** since they change only what the pilot sees and hears.

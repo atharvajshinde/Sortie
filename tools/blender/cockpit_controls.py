@@ -73,6 +73,21 @@ SIMULATED = {
     "trim_takeoff", "trim_disconnect", "stores_category", "limiter_override", "flaps",
     "flaps_leading_edge", "cas_pitch", "cas_roll", "cas_yaw", "ratio_pitch", "ratio_roll",
     "fcs_reset", "fcs_test", "fcs_power_test", "stick_force", "thrust_vectoring",
+    # Navigation, up-front keys and radios.
+    "ins_mode", "power_gps", "nav_update", "nav_source", "nav_beacon", "ils_power", "heading_set",
+    "course_set", "nav_steerpoint", "attitude_trim", "radio_1_channel", "radio_2_channel",
+    "radio_1_volume", "radio_2_volume", "secure_volume", "tower_volume", "chase_volume",
+    "intercom_volume", "missile_volume", "rwr_volume", "voice_volume", "warning_volume",
+    "tacan_volume", "ils_volume", "voice_warning", "radio_transmit", "radio_relay",
+    "radio_antenna", "guard_receiver", "guard_transmit", "secure_mode", "secure_key",
+    "secure_fill", "iff_master", "iff_reply", "iff_mode_1", "iff_mode_3", "iff_mode_4",
+    "power_datalink", "datalink_mode", "zeroize", "iff_ident", "iff_position", "data_load",
+    "key_0", "key_1", "key_2", "key_3", "key_4", "key_5", "key_6", "key_7", "key_8", "key_9",
+    "key_clear", "key_enter", "key_menu", "key_recall", "key_shift", "nav_enter", "ufc_nav",
+    "ufc_tacan", "ufc_ils", "ufc_beacon", "ufc_datalink", "ufc_com_1", "ufc_com_2", "ufc_iff",
+    "ufc_list", "ufc_left_1", "ufc_left_2", "ufc_left_3", "ufc_right_1", "ufc_right_2",
+    "ufc_right_3", "ufc_option_1", "ufc_option_2", "ufc_option_3", "ufc_option_4", "ufc_option_5",
+    "fault_ack", "ufc_emergency", "ufc_data_control",
 }
 SIMULATED_SCREENS = ("osb_L_", "osb_R_")
 ID = re.compile(r"[a-z][a-z0-9]*(_[A-Za-z0-9]+)*")

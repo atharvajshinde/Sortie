@@ -2104,9 +2104,19 @@ impl Game {
             }
         }
         match radio.step(dt_s, held) {
-            Some(Cue::Say(words)) => audio.speak(Some(words)),
-            Some(Cue::Stop) => audio.speak(None),
+            Some(Cue::Say(words)) => {
+                let voice = radio.on_air().map(|a| a.voice);
+                watch.loud = (self.flight.as_ref().zip(voice))
+                    .map_or(1.0, |(f, voice)| f.session.radio_loudness(voice));
+                // The jet grows quieter only behind a voice that is heard.
+                let words = (watch.loud >= radio::HEARD).then_some(words);
+                audio.speak(words, watch.loud);
+            }
+            Some(Cue::Stop) => audio.speak(None, 1.0),
             None => {}
+        }
+        if watch.loud < radio::HEARD {
+            return None;
         }
         radio::subtitle(radio, training)
     }

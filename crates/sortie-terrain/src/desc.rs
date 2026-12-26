@@ -30,6 +30,21 @@ pub struct AirfieldDesc {
     pub length_m: f64,
     /// Runway width in metres.
     pub width_m: f64,
+    /// Radio beacons, if it has any.
+    #[serde(default)]
+    pub beacons: Option<BeaconsDesc>,
+}
+
+/// The beacons of an airfield.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeaconsDesc {
+    /// Three letters, which they send in Morse code.
+    pub ident: String,
+    /// TACAN channel, 1 to 126 (X).
+    pub tacan: u16,
+    /// Landing system in tens of kHz, for a landing along the heading of the
+    /// runway and for one the other way.
+    pub ils: [u16; 2],
 }
 
 /// Where free flight starts in the air.

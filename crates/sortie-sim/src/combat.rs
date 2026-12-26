@@ -50,6 +50,7 @@ use crate::ship_defence::{self, Crew, Intruder, Watch, ship_id, ship_missile, sh
 use crate::solids::{GroundCover, Impact, SUNK_M, Solids, collide, lies_firmly, ram};
 use crate::stores::{StoreKind, StoresState};
 use crate::systems::spec::Consumer;
+use crate::systems::{Motion, Navigation, Panel};
 use crate::twin;
 use crate::wind::Wind;
 
@@ -491,6 +492,8 @@ pub struct CombatWorld {
     /// each jet, so here and at a [`Self::follower`] both engines of a twin
     /// are one, and nobody has to guess which of them was hit.
     serves: bool,
+    /// Navigation, up-front keys and radios of the player.
+    pub nav: Navigation,
     /// Total enemy kills scored by the player.
     pub player_kills: u32,
     /// Total hits landed by the player.
@@ -504,6 +507,28 @@ pub struct CombatWorld {
     /// Set once another machine takes part.
     keeps_history: bool,
     rng: SplitMix64,
+}
+
+/// One step of the player's navigation, which leads the autopilot on.
+fn navigate(nav: &mut Navigation, ac: &mut CombatAircraft, panel: &Panel, time_s: f64, dt_s: f64) {
+    let s = &ac.state;
+    let (heading_rad, _, bank_rad) = s.euler_rad();
+    let now = Motion {
+        at_m: [s.pos_ned_m.x, s.pos_ned_m.y],
+        velocity_mps: [s.vel_ned_mps.x, s.vel_ned_mps.y],
+        altitude_m: s.altitude_m(),
+        agl_m: s.agl_m,
+        heading_rad,
+        bank_rad,
+        on_wheels: s.gear.weight_on_wheels,
+        time_s,
+    };
+    nav.up_front.digits_open = ac.airframe.spec.systems.digits_open_pages;
+    nav.step(panel, &s.systems.electrics, now, dt_s);
+    let f = &mut ac.state.systems.flight;
+    f.steer_to = nav.shown_m().map(|[n, e]| (n, e));
+    f.heading_set = nav.heading_set_rad;
+    f.low_set_m = nav.low_m;
 }
 
 impl CombatWorld {
@@ -573,6 +598,7 @@ impl CombatWorld {
             sim_time_s: 0.0,
             follower: false,
             serves: false,
+            nav: Navigation::default(),
             player_kills: 0,
             player_hits: 0,
             next_aircraft_id: 2,
@@ -1177,6 +1203,9 @@ impl CombatWorld {
                     ground_height_m,
                     dt_s,
                 );
+                if is_player && !self.serves {
+                    navigate(&mut self.nav, ac, &inputs.panel, time_s, dt_s);
+                }
                 let from = ac.prev_pose.pos_ned_m;
                 let hit =
                     (self.solids).stop(&ac.airframe.spec, &mut ac.state, from, ground_height_m);

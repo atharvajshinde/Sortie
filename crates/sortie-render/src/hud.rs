@@ -314,6 +314,10 @@ pub struct HudState {
     pub airbrake: f32,
     /// True if FLCS Normal Law is active (`false` = Direct Law).
     pub fbw_normal: bool,
+    /// Heading that the pilot has set, degrees.
+    pub heading_set_deg: Option<f32>,
+    /// Needles of the landing system, right and up, `-1.0..=1.0`.
+    pub landing: Option<[Option<f32>; 2]>,
     /// What the autopilot does, or nothing.
     pub autopilot: &'static str,
     /// True if aircraft has impacted ground.
@@ -457,6 +461,8 @@ impl Default for HudState {
             airbrake: 0.0,
             fbw_normal: true,
             autopilot: "",
+            heading_set_deg: None,
+            landing: None,
             crashed: false,
             vertical_fov_rad: 60f32.to_radians(),
             camera_label: "CHASE",
@@ -592,6 +598,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let fpm_y = (ny + (h.beta_rad * sj + h.alpha_rad * cj) * px_per_rad)
         .clamp(ny - ht * 0.30, ny + ht * 0.30);
     draw_fpm(overlay, fpm_x, fpm_y, 6.0 * s, 10.0 * s);
+    draw_landing(overlay, [fpm_x, fpm_y], 46.0 * s, lw, h);
 
     // 3. Horizon and pitch ladder (-30..+30 deg in 10 deg steps).
     let (sr, cr) = (-roll).sin_cos();
@@ -1112,6 +1119,14 @@ fn draw_heading_tape(overlay: &mut Overlay, cx: f32, y: f32, s: f32, h: &HudStat
         HUD_GREEN,
         &format!("{:03.0}", hdg.round() % 360.0),
     );
+    if let Some(set) = h.heading_set_deg {
+        // Two bars that stay at the end of the tape when it is further round.
+        let rel = ((set - hdg + 540.0).rem_euclid(360.0) - 180.0).clamp(-span_deg, span_deg);
+        let x = cx + rel * px_per_deg;
+        for dx in [-3.0 * s, 3.0 * s] {
+            overlay.polyline(&[[x + dx, base], [x + dx, base + 8.0 * s]], lw, HUD_GREEN);
+        }
+    }
     if let Some(sp) = &h.steerpoint {
         let rel =
             ((sp.bearing_deg - hdg + 540.0).rem_euclid(360.0) - 180.0).clamp(-span_deg, span_deg);
@@ -1334,6 +1349,7 @@ pub fn draw_cockpit_hud(
     let fpm_x = (cx + h.beta_rad * px_per_rad).clamp(lx0 + 12.0, lx1 - 12.0);
     let fpm_y = (cy + h.alpha_rad * px_per_rad).clamp(ly0 + 12.0, ly1 - 12.0);
     draw_fpm(overlay, fpm_x, fpm_y, 5.0, 7.0);
+    draw_landing(overlay, [fpm_x, fpm_y], (lx1 - lx0) * 0.16, 1.4, h);
 
     // 3. Horizon line & pitch ladder inside the combiner glass.
     let (sr, cr) = (-h.roll_rad).sin_cos();
@@ -1653,6 +1669,20 @@ pub fn draw_guide(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) 
     let size = (14.0 * s).round();
     hud_text_centre(overlay, x, y + 19.0 * s, size, GUIDE_MARK, &text);
     overlay.set_opacity(1.0);
+}
+
+fn draw_landing(overlay: &mut Overlay, [x, y]: [f32; 2], full: f32, lw: f32, h: &HudState) {
+    let Some([side, up]) = h.landing else {
+        return;
+    };
+    if let Some(d) = side {
+        let x = x + d * full;
+        overlay.polyline(&[[x, y - full], [x, y + full]], lw, HUD_GREEN);
+    }
+    if let Some(d) = up {
+        let y = y - d * full;
+        overlay.polyline(&[[x - full, y], [x + full, y]], lw, HUD_GREEN);
+    }
 }
 
 fn draw_fpm(overlay: &mut Overlay, x: f32, y: f32, r: f32, wing: f32) {

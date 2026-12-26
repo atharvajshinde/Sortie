@@ -362,9 +362,41 @@ pub struct AvionicsState {
     pub lamp_test: bool,
     /// Battery, hydraulics, starter and brakes.
     pub systems: SystemsReadout,
+    /// The page that the up-front keys have opened.
+    pub page: Option<PageText>,
+    /// What the altimeter shows on top of the true height, m.
+    pub altimeter_off_m: f32,
+    /// How far the knob has moved the ball of the attitude indicator, radians.
+    pub ball_off_rad: f32,
     /// Set on a jet without radar and weapons: canards and nozzles take the
     /// page of the weapons.
     pub test: Option<TestReadout>,
+}
+
+/// Letters in a line of the display below the HUD.
+const PAGE_WIDTH: usize = 26;
+
+/// Five lines of text, kept in place so that [`AvionicsState`] stays cheap to
+/// copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageText([[u8; PAGE_WIDTH]; 5]);
+
+impl PageText {
+    /// Takes as much of each line as there is room for.
+    pub fn new(lines: &[String; 5]) -> Self {
+        let mut text = [[b' '; PAGE_WIDTH]; 5];
+        for (to, from) in text.iter_mut().zip(lines) {
+            for (to, from) in to.iter_mut().zip(from.bytes().filter(u8::is_ascii)) {
+                *to = from;
+            }
+        }
+        Self(text)
+    }
+
+    /// The lines, without the spaces behind them.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        (self.0.iter()).map(|l| std::str::from_utf8(l).unwrap_or_default().trim_end())
+    }
 }
 
 /// Share of the start-up test after which the HUD comes on.

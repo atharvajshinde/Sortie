@@ -11,9 +11,12 @@ mod flight_control;
 mod fuel;
 mod helper;
 mod hydraulics;
+mod navigation;
 mod panel;
+mod radios;
 pub mod spec;
 mod start;
+mod up_front;
 
 pub use air::AirState;
 pub use electrics::{Electrics, Place, Power};
@@ -24,8 +27,13 @@ pub(crate) use flight_control::{Attitude, Stick};
 pub use fuel::{FuelState, GRAVITY_CEILING_M, MAX_EXTERNAL, MAX_TANKS, Supply};
 pub use helper::{Handling, Helper, wanted};
 pub use hydraulics::{Hydraulics, MAX_HYDRAULICS, SurfacePower, Wheel};
+pub use navigation::{
+    Landing, MOST_POINTS, Motion, Navigation, STANDARD_HPA, Source, Station, Steerpoint, Tacan,
+};
 pub use panel::{KNOB_FULL, Panel, Switch};
+pub use radios::{CHANNELS, Radios, Speaker};
 pub use start::{Crank, Starter};
+pub use up_front::{LINES, Page, UpFront};
 
 use serde::{Deserialize, Serialize};
 

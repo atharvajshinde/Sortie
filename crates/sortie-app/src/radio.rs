@@ -127,15 +127,32 @@ fn is_wingman(callsign: &str) -> bool {
     callsign.eq_ignore_ascii_case("VIPER 2")
 }
 
+/// A voice quieter than this is not heard, and has no subtitle.
+pub const HEARD: f32 = 0.05;
+
 /// Watches one flight after the other.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Watch {
+    /// How loud the voice on the air is, as the radios of the jet stand.
+    pub loud: f32,
     last: Option<Facts>,
     /// When each enemy was announced.
     announced_s: HashMap<u32, f64>,
     called_missiles: HashSet<u64>,
     /// The hint on the screen, since when, and whether it was dealt with.
     hint: (String, f64, bool),
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Self {
+            loud: 1.0,
+            last: None,
+            announced_s: HashMap::new(),
+            called_missiles: HashSet::new(),
+            hint: (String::new(), 0.0, false),
+        }
+    }
 }
 
 impl Watch {

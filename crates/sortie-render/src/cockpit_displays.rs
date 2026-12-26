@@ -681,6 +681,12 @@ fn rwr_page(c: &mut Canvas, a: &AvionicsState) {
 
 /// Data entry display: five short lines of flight data.
 fn ded_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {
+    if let Some(page) = &a.page {
+        for (i, l) in page.lines().enumerate() {
+            c.text(10.0, 22.0 + 20.0 * i as f32, 11.5, GREEN, l);
+        }
+        return;
+    }
     let s = &a.stores;
     let lines = [
         format!(

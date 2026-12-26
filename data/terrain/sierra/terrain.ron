@@ -42,6 +42,8 @@ TerrainDesc(
             heading_deg: 340.0,
             length_m: 3000.0,
             width_m: 45.0,
+            // Made up, like the airfield.
+            beacons: Some((ident: "SRG", tacan: 53, ils: (10990, 11130))),
         ),
     ],
     palette: LandPalette(

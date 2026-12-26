@@ -1,16 +1,19 @@
 //! The flight's side of the cockpit: what its switches read and set, the
 //! checklist, and the free pointer.
 
+use sortie_audio::radio::Voice;
 use sortie_core::ramp::LandingLight;
 use sortie_input::{ActionFrame, ButtonAction};
 use sortie_render::aircraft::{CabinLights, JetLamps};
-use sortie_render::avionics::{EngineReadout, OxygenReadout, PanelPower, SystemsReadout};
+use sortie_render::avionics::{EngineReadout, OxygenReadout, PageText, PanelPower, SystemsReadout};
 use sortie_render::cockpit_displays::wheels_missing;
 use sortie_render::ui_overlay::ControlTag;
 use sortie_sim::fbw::FbwMode;
 use sortie_sim::stores::StoreKind;
 use sortie_sim::systems::spec::{Consumer, Device, PowerSource, StartMachine};
-use sortie_sim::systems::{BATTERY_S, Handling, Lateral, Power, Switch, Vertical, wanted};
+use sortie_sim::systems::{
+    BATTERY_S, Handling, LINES, Lateral, Page, Power, Source, Speaker, Switch, Vertical, wanted,
+};
 
 use super::FlightSession;
 use crate::cockpit::{Astray, Places, Push, Role, Task};
@@ -433,7 +436,112 @@ impl FlightSession {
         })
     }
 
-    /// State of the jet's systems for their page and lamps.
+    /// How loud a voice on the radio is, as the radios of the jet stand.
+    pub fn radio_loudness(&self, voice: Voice) -> f32 {
+        let who = match voice {
+            Voice::Control => Speaker::Tower,
+            Voice::Wingman => Speaker::Flight,
+        };
+        let panel = &self.inputs.panel;
+        let bank_rad = self.world.player().state.euler_rad().2;
+        let own = panel.knob(Switch::VoiceVolume) * panel.knob(Switch::IntercomVolume);
+        own * (self.world.nav.radios).loudness(panel, who, bank_rad.cos() > 0.0)
+    }
+
+    /// Loudness of the letters that a beacon sends at this moment.
+    pub(super) fn beacon_loudness(&self) -> f32 {
+        let (nav, panel) = (&self.world.nav, &self.inputs.panel);
+        let heard = |of, s| {
+            if nav.sends(of) { panel.knob(s) } else { 0.0 }
+        };
+        // Where there is a switch for it, only one of them is heard.
+        let one = self.cockpit.has_switch(Switch::NavigationBeacon);
+        let tacan = panel.on(Switch::NavigationBeacon);
+        let landing = heard(Source::Landing, Switch::LandingVolume);
+        let station = heard(Source::Tacan, Switch::TacanVolume);
+        match (one, tacan) {
+            (true, true) => station,
+            (true, false) => landing,
+            _ => station.max(landing),
+        }
+    }
+
+    /// Needles of the landing system on the HUD, if the pilot follows them.
+    pub(super) fn landing_needles(&self) -> Option<[Option<f32>; 2]> {
+        let nav = &self.world.nav;
+        let l = nav
+            .heard_landing
+            .filter(|_| nav.source == Source::Landing)?;
+        Some([Some(l.localizer as f32), l.glide.map(|g| g as f32)])
+    }
+
+    /// The page that the up-front keys have opened.
+    pub(super) fn page_text(&self) -> Option<PageText> {
+        let nav = &self.world.nav;
+        let jet = &self.world.player().state;
+        let lines = match nav.up_front.page {
+            Page::Faults => self.faults(),
+            Page::Datalink => self.flight_members(),
+            _ => {
+                let flow = jet.engines().iter().map(|e| e.fuel_flow_kg_s).sum();
+                nav.page_lines(jet.fuel_kg, flow)?
+            }
+        };
+        Some(PageText::new(&lines))
+    }
+
+    /// What is wrong with the jet, the worst first.
+    fn faults(&self) -> [String; LINES] {
+        let me = self.world.player();
+        let (s, jet) = (&me.state.systems, &me.state);
+        let r = self.systems_readout();
+        let all = [
+            (me.damage.on_fire, "ENG FIRE"),
+            (jet.engines().iter().any(|e| !e.running), "ENG OFF"),
+            (s.flight.fault || me.damage.flcs_degraded, "FLCS FAULT"),
+            (r.lowest_pressure() < 0.5, "HYD PRESS LOW"),
+            (r.engine_backup, "ENG BACKUP"),
+            (s.electrics.tripped.contains(&true), "GEN OFF BUS"),
+            (r.emergency, "EMERGENCY POWER"),
+            (r.oxygen == OxygenReadout::Failed, "OXYGEN"),
+            (r.too_hot, "AVIONICS HOT"),
+            (r.tyre_burst, "TYRE BURST"),
+            (r.probes_cold, "PROBE HEAT"),
+            (!self.world.nav.satellites, "GPS OFF"),
+        ];
+        let mut found = all.into_iter().filter(|f| f.0).map(|f| f.1.to_owned());
+        let mut lines: [String; LINES] = std::array::from_fn(|i| match i {
+            0 => "FAULTS".to_owned(),
+            _ => found.next().unwrap_or_default(),
+        });
+        if lines[1].is_empty() {
+            "NONE".clone_into(&mut lines[1]);
+        }
+        lines
+    }
+
+    /// The other jets of the flight as the data link shows them. Whoever does
+    /// not answer who they are is not let in.
+    fn flight_members(&self) -> [String; LINES] {
+        let (panel, me) = (&self.inputs.panel, self.world.player());
+        let linked = self.world.nav.radios.answers
+            && !panel.on(Switch::DatalinkPower)
+            && !panel.on(Switch::DatalinkMode);
+        let mut others = (self.world.aircraft.iter())
+            .filter(|a| linked && a.id != me.id && a.friendly && a.is_alive())
+            .map(|a| {
+                let to = a.state.pos_ned_m - me.state.pos_ned_m;
+                let bearing = to.y.atan2(to.x).to_degrees().rem_euclid(360.0);
+                let name: String = a.callsign.chars().take(10).collect();
+                format!("{name} {bearing:03.0} {:.1} NM", to.length() / 1852.0)
+            });
+        std::array::from_fn(|i| match i {
+            0 if linked => "D/L".to_owned(),
+            0 => "D/L OFF".to_owned(),
+            _ => others.next().unwrap_or_default(),
+        })
+    }
+
     /// What the autopilot holds, in the words of the HUD.
     pub(super) fn autopilot_text(&self) -> &'static str {
         let f = &self.world.player().state.systems.flight;
@@ -676,6 +784,137 @@ mod tests {
             assert_eq!(shown.pos_ned_m, end.pos_ned_m, "{jet}: the film");
             assert_eq!(shown.systems, end.systems, "{jet}: the film");
         }
+    }
+
+    #[test]
+    fn every_page_key_opens_its_page_in_every_jet_that_has_it() {
+        const PAGES: [(Switch, &str); 16] = [
+            (Switch::PageNavigation, ">STPT"),
+            (Switch::PageTacan, ">TCN"),
+            (Switch::PageLanding, ">ILS"),
+            (Switch::PageBeacon, ">CRS"),
+            (Switch::PageDatalink, "D/L"),
+            (Switch::PageRadio1, "COM 1"),
+            (Switch::PageRadio2, "COM 2"),
+            (Switch::PageIdentity, "IFF"),
+            (Switch::PageList, ""),
+            (Switch::SideLeft1, ">STPT"),
+            (Switch::SideLeft2, ">TCN"),
+            (Switch::SideLeft3, ">ILS"),
+            (Switch::SideRight1, "COM 1"),
+            (Switch::SideRight2, "COM 2"),
+            (Switch::SideRight3, "IFF"),
+            (Switch::FaultAcknowledge, "FAULTS"),
+        ];
+        for (jet, least) in [
+            ("f16c", 5),
+            ("f15c", 7),
+            ("fa18c", 6),
+            ("f22a", 6),
+            ("xf15", 7),
+        ] {
+            let (terrain, mut s) = mission_in(jet, "00_handling");
+            s.cockpit = real_cockpit(jet, &s.places());
+            let mut found = 0;
+            for (key, start) in PAGES {
+                if !s.cockpit.has_switch(key) {
+                    continue;
+                }
+                found += 1;
+                let mut places = s.places();
+                click_role(&mut s.cockpit, Role::Panel(key), &mut places);
+                s.put(&places);
+                s.step_sim(&terrain, FRAME_S, None);
+                s.cockpit.let_go();
+                for _ in 0..15 {
+                    s.step_sim(&terrain, FRAME_S, None);
+                }
+                let page = s.page_text().expect("a page");
+                let lines: Vec<_> = page.lines().collect();
+                let there = lines.iter().any(|l| l.starts_with(start));
+                assert!(there, "{jet} {key:?}: {lines:?}");
+            }
+            assert!(found >= least, "{jet} has {found} keys");
+        }
+    }
+
+    #[test]
+    fn the_keys_below_the_hud_lead_the_jet_and_the_film_follows() {
+        let (terrain, mut s) = mission_in("f16c", "13_coast_depot");
+        s.cockpit = real_cockpit("f16c", &s.places());
+        let step = |s: &mut FlightSession, frames: usize| {
+            for _ in 0..frames {
+                s.step_sim(&terrain, FRAME_S, None);
+            }
+        };
+        let press = |s: &mut FlightSession, key: Switch| {
+            s.inputs.panel.turn(key, true);
+            step(s, 12);
+        };
+        s.inputs.throttle = 0.6;
+        step(&mut s, 5);
+        assert!(
+            s.page_text().is_none(),
+            "flight data until a key is pressed"
+        );
+        let led = s
+            .world
+            .nav
+            .steerpoint()
+            .cloned()
+            .expect("the mission leads");
+        let ways = &s.mission.as_ref().expect("a mission").desc.waypoints;
+        assert!(ways.iter().any(|w| w.label == led.label));
+        assert_eq!(
+            s.world.nav.points().len(),
+            ways.len() + 1,
+            "and the airfield"
+        );
+        assert!(!s.world.nav.stations.is_empty());
+
+        press(&mut s, Switch::Key4);
+        press(&mut s, Switch::Key2);
+        press(&mut s, Switch::KeyEnter);
+        let page = s.page_text().expect("a page");
+        assert!(
+            page.lines()
+                .next()
+                .is_some_and(|l| l.starts_with(">STPT 2"))
+        );
+        press(&mut s, Switch::PageDatalink);
+        assert_eq!(
+            s.page_text()
+                .and_then(|p| p.lines().next().map(str::to_owned)),
+            Some("D/L".to_owned())
+        );
+        press(&mut s, Switch::FaultAcknowledge);
+        assert!(
+            s.page_text()
+                .is_some_and(|p| p.lines().any(|l| l == "NONE"))
+        );
+        s.inputs.panel.set(Switch::AutopilotRoll, 2);
+        s.inputs.panel.turn(Switch::Satellites, true);
+        s.helper.touch(Switch::Satellites);
+        step(&mut s, 600);
+        assert_eq!(s.autopilot_text(), "AP ATT STR");
+        let [north, east] = s.world.nav.error_m;
+        assert!(north.hypot(east) > 1.0, "drifts: {north} {east}");
+
+        assert_eq!(s.radio_loudness(Voice::Wingman), 1.0);
+        s.inputs.panel.set(Switch::Volume1, 0);
+        s.inputs.panel.set(Switch::Volume2, 0);
+        assert_eq!(s.radio_loudness(Voice::Wingman), 0.0);
+
+        let (end, nav) = (s.world.player().state, s.world.nav.clone());
+        let film = s.take_film().expect("filmed");
+        let (_, mut again) = mission_in("f16c", "13_coast_depot");
+        again.cockpit = real_cockpit("f16c", &again.places());
+        again.show_film(film);
+        while !again.projector.as_ref().is_some_and(|p| p.is_over()) {
+            again.step_sim(&terrain, 0.1, None);
+        }
+        assert_eq!(again.world.player().state.pos_ned_m, end.pos_ned_m);
+        assert_eq!(again.world.nav, nav);
     }
 
     /// From a cold jet on its stand to the end of the mission, with the

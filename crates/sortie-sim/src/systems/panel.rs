@@ -263,6 +263,172 @@ switches! {
     StickForce: "stick_force", Motion::Knob, 0, 0, Pilot;
     /// Nozzles that turn the jet, or stand still.
     ThrustVectoring: "thrust_vectoring", Motion::Stops(&[&["auto"], &["off"]]), 0, 0, Helped;
+    /// Inertial platform.
+    InertialMode: "ins_mode", Motion::Stops(&[&["nav", "min"], &["off", "max"], &["algn"], &["cal"], &["att"]]), 0, 1, Helped;
+    /// Satellite navigation; down is off.
+    Satellites: "power_gps", GUARDED, 0, 0, Helped;
+    /// Satellites correct the platform, or it is left alone.
+    NavigationUpdate: "nav_update", TWO, 0, 0, Helped;
+    /// What the needles follow.
+    NavigationSource: "nav_source", Motion::Stops(&[&["nav"], &["tcn"], &["ils"]]), 0, 0, Pilot;
+    /// The station whose letters are heard.
+    NavigationBeacon: "nav_beacon", Motion::Stops(&[&["ils"], &["tcn"]]), 0, 0, Pilot;
+    /// Receiver of the landing system.
+    LandingPower: "ils_power", CUT, 0, 0, Helped;
+    /// Heading for the autopilot. It turns without an end.
+    HeadingSet: "heading_set", Motion::Knob, 0, 0, Pilot;
+    /// Course to a station. It turns without an end.
+    CourseSet: "course_set", Motion::Knob, 0, 0, Pilot;
+    /// Steerpoint. It turns without an end.
+    SteerpointKnob: "nav_steerpoint", Motion::Knob, 0, 0, Pilot;
+    /// Moves the ball of the attitude indicator.
+    AttitudeTrim: "attitude_trim", Motion::Knob, KNOB_FULL / 2, KNOB_FULL / 2, Pilot;
+    /// Channel of the first radio. It turns without an end.
+    Channel1: "radio_1_channel", Motion::Knob, 0, 0, Pilot;
+    /// Channel of the second radio.
+    Channel2: "radio_2_channel", Motion::Knob, 0, 0, Pilot;
+    /// Loudness of the first radio.
+    Volume1: "radio_1_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the second radio.
+    Volume2: "radio_2_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of secure speech.
+    SecureVolume: "secure_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the tower.
+    TowerVolume: "tower_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the jet that flies along.
+    ChaseVolume: "chase_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of all that is heard in the helmet.
+    IntercomVolume: "intercom_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the seeker of a missile.
+    MissileVolume: "missile_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the threat warning.
+    ThreatVolume: "rwr_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of voices.
+    VoiceVolume: "voice_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the alarm.
+    WarningVolume: "warning_volume", Motion::Knob, KNOB_FULL, KNOB_FULL, Pilot;
+    /// Loudness of the letters of a TACAN station.
+    TacanVolume: "tacan_volume", Motion::Knob, 0, 0, Pilot;
+    /// Loudness of the letters of a landing system.
+    LandingVolume: "ils_volume", Motion::Knob, 0, 0, Pilot;
+    /// Warnings by sound.
+    VoiceWarning: "voice_warning", Motion::Stops(&[&["on"], &["inhib"]]), 0, 0, Helped;
+    /// Both radios.
+    RadioPower: "radio_transmit", CUT, 0, 0, Helped;
+    /// Sends what one radio hears to the other.
+    RadioRelay: "radio_relay", STOPS_OFF_ON, 0, 0, Helped;
+    /// Antenna of the radios: by itself, above, below.
+    RadioAntenna: "radio_antenna", Motion::Stops(&[&["middle"], &["upper"], &["lower"]]), 0, 0, Helped;
+    /// Listens on the emergency frequency.
+    GuardReceiver: "guard_receiver", CUT, 0, 0, Helped;
+    /// Sets the first radio to the emergency frequency.
+    GuardTransmit: "guard_transmit", STOPS_OFF_ON, 0, 0, Helped;
+    /// Speech in the clear, or in code.
+    SecureMode: "secure_mode", Motion::Stops(&[&["norm", "off", "min"], &["crad", "on", "max"]]), 0, 0, Helped;
+    /// The code of today, or another.
+    SecureKey: "secure_key", TWO, 0, 0, Helped;
+    /// Where the code comes from; the second place is empty.
+    SecureFill: "secure_fill", TWO, 0, 0, Helped;
+    /// Answers to the question who is there, or silence.
+    IdentMaster: "iff_master", TWO, 0, 0, Helped;
+    /// Answers to radars, or not.
+    IdentReply: "iff_reply", TWO, 0, 0, Helped;
+    /// Answer in mode 1.
+    IdentMode1: "iff_mode_1", CUT, 0, 0, Helped;
+    /// Answer in mode 3.
+    IdentMode3: "iff_mode_3", CUT, 0, 0, Helped;
+    /// Answer in mode 4, which is in code.
+    IdentMode4: "iff_mode_4", Motion::Stops(&[&["middle"], &["on"], &["off"]]), 0, 0, Helped;
+    /// Data link to the flight.
+    DatalinkPower: "power_datalink", DATALINK, 0, 0, Helped;
+    /// Sends and receives, or keeps silent.
+    DatalinkMode: "datalink_mode", TWO, 0, 0, Helped;
+    /// Erases codes and steerpoints.
+    Zeroize: "zeroize", GUARDED, 0, 0, Pilot;
+    /// Marks the answer for twenty seconds.
+    IdentFlash: "iff_ident", BUTTON, 0, 0, PilotSpring;
+    /// The same.
+    IdentPosition: "iff_position", BUTTON, 0, 0, PilotSpring;
+    /// Loads the mission and its codes again.
+    DataLoad: "data_load", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key0: "key_0", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key1: "key_1", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key2: "key_2", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key3: "key_3", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key4: "key_4", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key5: "key_5", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key6: "key_6", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key7: "key_7", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key8: "key_8", BUTTON, 0, 0, PilotSpring;
+    /// Digit.
+    Key9: "key_9", BUTTON, 0, 0, PilotSpring;
+    /// Takes an entry back, or closes the page.
+    KeyClear: "key_clear", BUTTON, 0, 0, PilotSpring;
+    /// Takes over what was typed.
+    KeyEnter: "key_enter", BUTTON, 0, 0, PilotSpring;
+    /// Next page.
+    KeyMenu: "key_menu", BUTTON, 0, 0, PilotSpring;
+    /// Takes an entry back.
+    KeyRecall: "key_recall", BUTTON, 0, 0, PilotSpring;
+    /// The next digit opens a page.
+    KeyShift: "key_shift", BUTTON, 0, 0, PilotSpring;
+    /// Takes over what was typed.
+    NavigationEnter: "nav_enter", BUTTON, 0, 0, PilotSpring;
+    /// Page of the steerpoint.
+    PageNavigation: "ufc_nav", BUTTON, 0, 0, PilotSpring;
+    /// Page of TACAN.
+    PageTacan: "ufc_tacan", BUTTON, 0, 0, PilotSpring;
+    /// Page of the landing system.
+    PageLanding: "ufc_ils", BUTTON, 0, 0, PilotSpring;
+    /// Page of the course to a station.
+    PageBeacon: "ufc_beacon", BUTTON, 0, 0, PilotSpring;
+    /// Page of the flight.
+    PageDatalink: "ufc_datalink", BUTTON, 0, 0, PilotSpring;
+    /// Page of the first radio.
+    PageRadio1: "ufc_com_1", BUTTON, 0, 0, PilotSpring;
+    /// Page of the second radio.
+    PageRadio2: "ufc_com_2", BUTTON, 0, 0, PilotSpring;
+    /// Page of the identification.
+    PageIdentity: "ufc_iff", BUTTON, 0, 0, PilotSpring;
+    /// List of steerpoints.
+    PageList: "ufc_list", BUTTON, 0, 0, PilotSpring;
+    /// Steerpoint.
+    SideLeft1: "ufc_left_1", BUTTON, 0, 0, PilotSpring;
+    /// TACAN.
+    SideLeft2: "ufc_left_2", BUTTON, 0, 0, PilotSpring;
+    /// Landing system.
+    SideLeft3: "ufc_left_3", BUTTON, 0, 0, PilotSpring;
+    /// First radio.
+    SideRight1: "ufc_right_1", BUTTON, 0, 0, PilotSpring;
+    /// Second radio.
+    SideRight2: "ufc_right_2", BUTTON, 0, 0, PilotSpring;
+    /// Identification.
+    SideRight3: "ufc_right_3", BUTTON, 0, 0, PilotSpring;
+    /// Marks a field, or opens a page.
+    Option1: "ufc_option_1", BUTTON, 0, 0, PilotSpring;
+    /// Marks a field, or opens a page.
+    Option2: "ufc_option_2", BUTTON, 0, 0, PilotSpring;
+    /// Marks a field, or opens a page.
+    Option3: "ufc_option_3", BUTTON, 0, 0, PilotSpring;
+    /// Marks a field, or opens a page.
+    Option4: "ufc_option_4", BUTTON, 0, 0, PilotSpring;
+    /// Marks a field, or opens a page.
+    Option5: "ufc_option_5", BUTTON, 0, 0, PilotSpring;
+    /// List of faults.
+    FaultAcknowledge: "fault_ack", BUTTON, 0, 0, PilotSpring;
+    /// Emergency frequency and code.
+    EmergencyKey: "ufc_emergency", BUTTON, 0, 0, PilotSpring;
+    /// Next field, or back to the flight data.
+    DataControl: "ufc_data_control", Motion::Stops(&[&["middle"], &["up"], &["down"]]), 0, 0, PilotSpring;
     /// Parking brake.
     ParkingBrake: "parking_brake", Motion::Stops(&[&["off"], &["set"]]), 0, 1, Pilot;
     /// Chocks under the wheels. No control: the ground crew pulls them.
@@ -318,6 +484,8 @@ switches! {
 const STOPS_OFF_ON: Motion = Motion::Stops(OFF_ON);
 /// First stop on, second off.
 const CUT: Motion = Motion::Stops(&[&["on"], &["off"]]);
+const TWO: Motion = Motion::Stops(&[&["min"], &["max"]]);
+const DATALINK: Motion = Motion::Stops(&[&["on", "up"], &["off", "down"]]);
 const TRIM: Motion = Motion::Stops(&[&["centre"], &["left"], &["right"]]);
 const CAS: Motion = Motion::Stops(&[&["on"], &["reset"]]);
 const RATIO: Motion = Motion::Stops(&[&["auto"], &["emer"]]);
@@ -396,6 +564,7 @@ impl Switch {
     /// work it while a server runs the systems.
     pub const fn is_own_affair(self) -> bool {
         self.is_knob()
+            || self.is_for_navigation()
             || matches!(
                 self,
                 Self::ParkingBrake
@@ -419,6 +588,26 @@ impl Switch {
             self,
             Self::Apu | Self::EngineMaster | Self::EngineMaster2 | Self::ExternalPower
         )
+    }
+
+    /// Whether a knob turns on past its last place. The navigation looks only
+    /// at how far it was moved.
+    pub const fn is_endless(self) -> bool {
+        matches!(
+            self,
+            Self::HeadingSet
+                | Self::CourseSet
+                | Self::SteerpointKnob
+                | Self::Channel1
+                | Self::Channel2
+        )
+    }
+
+    /// Whether it changes only what the pilot sees and hears of navigation and
+    /// radios. A server has no part in that.
+    const fn is_for_navigation(self) -> bool {
+        let i = self.index();
+        i >= Self::InertialMode.index() && i <= Self::DataControl.index()
     }
 
     /// Whether it goes back to its first stop when let go.

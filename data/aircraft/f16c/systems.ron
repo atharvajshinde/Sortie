@@ -76,4 +76,5 @@ SystemsSpec(
     ),
     radar: Some((name: "AN/APG-68", range_m: 35000.0, half_width_rad: 1.0472, scan_rad_s: Some(1.13),
         origin: (source: "Name: public. Range is in the scale of the game, where the F-16C's stays at 35 km; the ratio to the others, the width and the speed are estimates", estimated: true))),
+    digits_open_pages: true,
 )

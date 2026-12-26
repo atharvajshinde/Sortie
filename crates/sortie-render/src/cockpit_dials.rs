@@ -42,7 +42,9 @@ pub fn needle_deg(node: &str, h: &HudState, a: &AvionicsState) -> Option<f32> {
     let gauge_lb = h.fuel_gauge_kg.unwrap_or(h.fuel_kg) * LB_PER_KG;
     Some(match node {
         "needle_airspeed" => h.cas_kt.clamp(0.0, 840.0) * 0.4,
-        "needle_altimeter" => (h.altitude_m * FT_PER_M).rem_euclid(1000.0) * 0.36,
+        "needle_altimeter" => {
+            ((h.altitude_m + a.altimeter_off_m) * FT_PER_M).rem_euclid(1000.0) * 0.36
+        }
         "needle_nozzle" => gauge_deg(powered(engine.nozzle_open * 100.0), 0.0, 100.0),
         "needle_rpm" => gauge_deg(engine.rpm_frac * 100.0, 0.0, 110.0),
         "needle_ftit" => gauge_deg(powered(engine.egt_c), 200.0, 1200.0),
@@ -62,7 +64,9 @@ pub fn instrument_rotation(node: &str, h: &HudState, a: &AvionicsState) -> Optio
     Some(match node {
         // Nose up rolls the face of the ball down, so sky fills the window;
         // a right bank tilts its horizon to the left.
-        "adi_ball" => Quat::from_rotation_y(h.roll_rad) * Quat::from_rotation_x(h.pitch_rad),
+        "adi_ball" => {
+            Quat::from_rotation_y(h.roll_rad) * Quat::from_rotation_x(h.pitch_rad + a.ball_off_rad)
+        }
         "hsi_card" => Quat::from_rotation_y(h.heading_deg.to_radians()),
         "aoa_drum" => {
             let deg = h.alpha_rad.to_degrees().clamp(-5.0, 35.0);

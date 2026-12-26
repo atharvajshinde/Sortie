@@ -43,6 +43,12 @@ pub struct AudioFrameInput {
     pub firing_gun: bool,
     /// Active AIM-9 seeker tone.
     pub seeker_mode: SeekerAudioMode,
+    /// How far the pilot has turned the seeker down, `0.0..=1.0`.
+    pub seeker_down: f32,
+    /// How far the alarm is turned down.
+    pub warning_down: f32,
+    /// Loudness of the letters of a beacon at this moment.
+    pub beacon: f32,
     /// True when any cockpit master caution / pull-up / stall alarm is active.
     pub warning_active: bool,
     /// One-shot trigger: player launched an AIM-9.
@@ -225,6 +231,7 @@ pub struct FighterMixer {
     far_gun: LoopVoice,
     growl: LoopVoice,
     lock_tone: LoopVoice,
+    beacon: LoopVoice,
     missile_sfx: SoundBuffer,
     missile_aboard_sfx: SoundBuffer,
     flare_sfx: SoundBuffer,
@@ -288,6 +295,7 @@ impl FighterMixer {
             far_gun: LoopVoice::new(synth::muffled(&synth::synth_vulcan_loop(), 900.0)),
             growl: LoopVoice::new(synth::synth_seeker_growl_loop()),
             lock_tone: LoopVoice::new(synth::synth_seeker_lock_loop()),
+            beacon: LoopVoice::new(synth::synth_beacon_tone()),
             missile_sfx: synth::synth_missile_launch(),
             missile_aboard_sfx: synth::muffled(&synth::synth_missile_launch(), 700.0),
             flare_sfx: synth::synth_flare_pop(),
@@ -366,6 +374,7 @@ impl FighterMixer {
             self.far_gun.target_gain = 0.0;
             self.growl.target_gain = 0.0;
             self.lock_tone.target_gain = 0.0;
+            self.beacon.target_gain = 0.0;
             return;
         }
 
@@ -390,15 +399,16 @@ impl FighterMixer {
 
         // 2. AIM-9 seeker growl / lock tone.
         self.growl.target_gain = if input.seeker_mode == SeekerAudioMode::Growl {
-            0.28 * self.levels.warnings
+            0.28 * self.levels.warnings * (1.0 - input.seeker_down)
         } else {
             0.0
         };
         self.lock_tone.target_gain = if input.seeker_mode == SeekerAudioMode::Lock {
-            0.38 * self.levels.warnings
+            0.38 * self.levels.warnings * (1.0 - input.seeker_down)
         } else {
             0.0
         };
+        self.beacon.target_gain = 0.3 * input.beacon * self.levels.radio;
 
         // 3. One-shot combat events.
         if input.trigger_missile {
@@ -491,18 +501,19 @@ impl FighterMixer {
         // 4. Periodic cockpit warning beep.
         self.warning_cooldown_s = (self.warning_cooldown_s - dt_s).max(0.0);
         if input.warning_active && self.warning_cooldown_s <= 0.0 {
-            self.spawn_one_shot(self.warning_sfx.clone(), 0.35 * self.levels.warnings);
+            let loud = 0.35 * self.levels.warnings * (1.0 - input.warning_down);
+            self.spawn_one_shot(self.warning_sfx.clone(), loud);
             self.warning_cooldown_s = if input.alarm_hurries { 0.30 } else { 0.75 };
         }
     }
 
     /// Says a radio call at once, or with `None` stops in the middle of one.
-    pub fn speak(&mut self, words: Option<SoundBuffer>) {
+    pub fn speak(&mut self, words: Option<SoundBuffer>, loud: f32) {
         self.cut_speech = self.speech.take();
         self.speech = words.map(|buf| OneShotVoice {
             buf,
             phase: 0.0,
-            gain: SPEECH_GAIN,
+            gain: SPEECH_GAIN * loud,
         });
     }
 
@@ -550,7 +561,8 @@ impl FighterMixer {
                 + self.vulcan_aboard.next_sample(self.out_rate, smooth_alpha)
                 + self.far_gun.next_sample(self.out_rate, smooth_alpha)
                 + self.growl.next_sample(self.out_rate, smooth_alpha)
-                + self.lock_tone.next_sample(self.out_rate, smooth_alpha);
+                + self.lock_tone.next_sample(self.out_rate, smooth_alpha)
+                + self.beacon.next_sample(self.out_rate, smooth_alpha);
 
             let mut i = 0;
             while i < self.one_shots.len() {
@@ -709,9 +721,9 @@ impl AudioEngine {
     }
 
     /// Says a radio call at once, or with `None` stops in the middle of one.
-    pub fn speak(&mut self, words: Option<SoundBuffer>) {
+    pub fn speak(&mut self, words: Option<SoundBuffer>, loud: f32) {
         if let Some(dev) = &mut self.device {
-            dev.lock().speak(words);
+            dev.lock().speak(words, loud);
         }
     }
 
@@ -988,10 +1000,10 @@ mod tests {
             let mut block = vec![0.0; 44_100];
             mixer.apply_frame(&input, 0.5);
             mixer.mix(&mut block);
-            mixer.speak(Some(word()));
+            mixer.speak(Some(word()), 1.0);
             if cut {
                 mixer.mix(&mut vec![0.0; 2_000]);
-                mixer.speak(None);
+                mixer.speak(None, 1.0);
             }
             mixer.mix(&mut block);
             let (mut re, mut im) = (0.0, 0.0);
@@ -1008,6 +1020,48 @@ mod tests {
         // The voice carries at least half of the power that is heard.
         assert!(tone * tone / 2.0 > 0.5 * all * all, "{tone} {all}");
         assert!(level(1.0, true).0 < 0.1 * tone);
+    }
+
+    #[test]
+    fn tones_follow_the_knobs_of_the_cockpit() {
+        let hear = |input: AudioFrameInput| {
+            let mut mixer = FighterMixer::new(44_100, 2);
+            let mut block = vec![0.0; 44_100];
+            mixer.apply_frame(&input, 0.5);
+            mixer.mix(&mut block);
+            rms(&block)
+        };
+        let still = AudioFrameInput {
+            in_cockpit: true,
+            engine_unheard: true,
+            ..AudioFrameInput::default()
+        };
+        let quiet = hear(still);
+        let growls = |seeker_down| {
+            hear(AudioFrameInput {
+                seeker_mode: SeekerAudioMode::Growl,
+                seeker_down,
+                ..still
+            })
+        };
+        assert!(growls(0.0) > quiet + 0.01);
+        assert!((growls(1.0) - quiet).abs() < 1e-4);
+        assert!(growls(0.5) < growls(0.0));
+        let warns = |warning_down| {
+            hear(AudioFrameInput {
+                warning_active: true,
+                warning_down,
+                ..still
+            })
+        };
+        assert!(warns(0.0) > quiet + 0.01);
+        assert!((warns(1.0) - quiet).abs() < 1e-4);
+        assert!(
+            hear(AudioFrameInput {
+                beacon: 1.0,
+                ..still
+            }) > quiet + 0.01
+        );
     }
 
     /// Level of the cockpit at idle on the ground with this much rumble.

@@ -487,6 +487,7 @@ mod tests {
             heading_deg: 0.0,
             length_m: 600.0,
             width_m: 45.0,
+            beacons: None,
         }
     }
 

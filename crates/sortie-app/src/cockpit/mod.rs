@@ -319,6 +319,12 @@ impl Cockpit {
         }
         let before = (self.stop(i, places), *places);
         let rests = rests(self.control(i), role);
+        let push = match (push, role) {
+            // Such a knob has no last place.
+            (Push::Up, Role::Panel(s)) if s.is_endless() => Push::Next,
+            (Push::Down, Role::Panel(s)) if s.is_endless() => Push::Back,
+            _ => push,
+        };
         let to = push.step(before.0, rests);
         match role {
             Role::Weapon => places.step_weapon(push.forward()),

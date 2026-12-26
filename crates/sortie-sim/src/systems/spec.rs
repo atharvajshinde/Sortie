@@ -360,6 +360,9 @@ pub struct SystemsSpec {
     pub air: AirSpec,
     /// Radar, if it has one.
     pub radar: Option<RadarSpec>,
+    /// The digits below the HUD open the pages that their labels name.
+    #[serde(default)]
+    pub digits_open_pages: bool,
 }
 
 impl Default for SystemsSpec {
@@ -370,6 +373,7 @@ impl Default for SystemsSpec {
             estimated: true,
         };
         Self {
+            digits_open_pages: false,
             electrics: ElectricsSpec {
                 sources: Vec::new(),
                 loads: Vec::new(),
