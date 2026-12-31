@@ -1,0 +1,13 @@
+MissionDesc(
+    id: "24_power",
+    title: "Power",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    briefing: "The jet stands on the runway with its engine running. Take its power away, look at what goes dark, and bring everything back.",
+    script_file: "mission.lua",
+    seed: 1024,
+    player_start: Runway,
+    enemies: [],
+    waypoints: [],
+)

@@ -1,0 +1,20 @@
+MissionDesc(
+    id: "30_meet_f16c",
+    title: "Meet the F-16C",
+    kind: Training,
+    theatre: "sierra",
+    sky: "noon",
+    aircraft: Some("f16c"),
+    briefing: "9 G, and one engine: turn as hard as you can, then shut it down and start it again in the air.",
+    script_file: "mission.lua",
+    seed: 1030,
+    player_start: Airborne(
+        render_x_m: 9000.0,
+        altitude_m: 5000.0,
+        render_z_m: 9000.0,
+        heading_deg: 340.0,
+        speed_mps: 330.0,
+    ),
+    enemies: [],
+    waypoints: [],
+)

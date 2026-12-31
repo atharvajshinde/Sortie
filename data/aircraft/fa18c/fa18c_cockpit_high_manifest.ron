@@ -1,0 +1,20 @@
+(
+    id: "fa18c",
+    tier: "high",
+    cockpit: true,
+    source_file: "fa18c_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "fa18c_cockpit_high.glb",
+            triangles: 52900,
+            vertices: 95048,
+            acmr_before: 1.921,
+            acmr_after: 1.82,
+            overdraw_after: 1.03,
+            fetch_ratio_after: 1.004,
+            file_bytes: 15755444,
+            content_hash: "4cf92165eb538b8a",
+        ),
+    ],
+)

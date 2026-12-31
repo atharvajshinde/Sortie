@@ -1,0 +1,22 @@
+MissionDesc(
+    id: "41_check_xf15",
+    title: "Check flight XF-15",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    aircraft: Some("xf15"),
+    exam: true,
+    briefing: "A whole flight alone: cold start, take-off, 35 degrees of angle, a leaking tank, and the landing. No hints, no lists, and nobody does a step for you.",
+    script_file: "mission.lua",
+    seed: 1041,
+    player_start: Parked,
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

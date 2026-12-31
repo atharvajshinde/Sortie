@@ -1,0 +1,213 @@
+// Every control in the cockpit of this jet that a hand can move. Written by
+// tools/blender/cockpit_twins.py; do not edit it, change the script instead.
+//
+// id           The node of the control is `ctl_<id>` in both cockpit models, with
+//              its origin at the real hinge or shaft. Only `gear_handle` is
+//              called just that. The same function has the same id in every jet.
+// label        The name printed on or beside it, or a plain description.
+// kind         Toggle: goes from stop to stop, also a turning one. Guard: cover over
+//              the switch that names it. Knob: with two stops it turns freely between
+//              them, with more it clicks into each. Button: goes in while pushed.
+//              Lever: like Toggle, but a handle to grip.
+// axis         Unit vector in the node's own frame. Turn about it by the right-hand
+//              rule, or push a Button along it.
+// stops        (name, value), in radians, or in metres for a Button. Values count
+//              from the pose in the model, which is the first stop (value 0): the
+//              position in a parked, cold jet.
+//              `gear_handle` alone stands midway in the model.
+// spring_back  Returns to the first stop when let go.
+// guard        Id of the cover that must be open first.
+// radius_m     Size of a comfortable click target round the middle of the node's
+//              mesh (handles stand away from their hinge).
+// simulated    False: it moves, and nothing else happens.
+(controls: [
+    // The MASTER CAUTION lamp is the button.
+    (id: "caution_reset", label: "MASTER CAUTION", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.0014)], spring_back: true, guard: None, radius_m: 0.0182, simulated: true),
+    (id: "fault_ack", label: "F-ACK", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "iff_ident", label: "IFF IDENT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "ufc_left_1", label: "Up-front left key 1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "ufc_left_2", label: "Up-front left key 2", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "ufc_left_3", label: "Up-front left key 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "ufc_right_1", label: "Up-front right key 1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "ufc_right_2", label: "Up-front right key 2", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "ufc_right_3", label: "Up-front right key 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0075, simulated: true),
+    (id: "key_1", label: "1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_2", label: "2", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_3", label: "3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_4", label: "4", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_5", label: "5", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_6", label: "6", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_7", label: "7", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_8", label: "8", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_9", label: "9", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_0", label: "0", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_clear", label: "CLR", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_shift", label: "SHF", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "key_menu", label: "MENU", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "iff_position", label: "I/P", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "radio_1_volume", label: "RADIO 1", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: true),
+    (id: "radio_2_volume", label: "RADIO 2", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: true),
+    (id: "screen_L_gain", label: "Left display, GAIN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_L_symbols", label: "Left display, SYM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_L_brightness", label: "Left display, BRT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_L_contrast", label: "Left display, CON", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_R_gain", label: "Right display, GAIN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_R_symbols", label: "Right display, SYM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_R_brightness", label: "Right display, BRT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "screen_R_contrast", label: "Right display, CON", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.1222), ("down", 0.1222)], spring_back: true, guard: None, radius_m: 0.0088, simulated: true),
+    (id: "master_arm", label: "MASTER ARM", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("safe", 0.0), ("arm", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "jettison_emergency", label: "EMER JETT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0095, simulated: true),
+    // In the real jet a switch on the throttle selects the weapon. Place estimated.
+    (id: "weapon_mode", label: "Weapon select", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
+    // The real knob is on the HUD's own panel. Place estimated.
+    (id: "hud_brightness", label: "HUD BRT", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.0095, simulated: true),
+    (id: "fire_extinguisher", label: "FIRE EXTINGUISHER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("disch", -0.4189), ("test", 0.4189)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
+    (id: "dispenser_mode", label: "MODE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
+    (id: "dispenser_select", label: "DISP", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.011, simulated: true),
+    // In the real jet a switch on the throttle releases countermeasures. Place estimated.
+    (id: "flare", label: "Flare release", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.009, simulated: true),
+    (id: "attitude_trim", label: "Attitude indicator PITCH TRIM", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: true),
+    (id: "heading_set", label: "HDG", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: true),
+    (id: "course_set", label: "CRS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.009, simulated: true),
+    (id: "nav_source", label: "STEER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("nav", 0.0), ("tcn", 2.3562), ("ils", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_gauge", label: "FUEL QTY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("feed", 0.0), ("int", 2.3562), ("ext", 4.7124)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "hook", label: "HOOK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "lights_landing", label: "LIGHTS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("taxi", 0.4189), ("landing", -0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_skid", label: "ANTI-SKID", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    // The holding brake switch.
+    (id: "parking_brake", label: "HOLD BRK", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("set", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "trim_takeoff", label: "T/O TRIM", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "ratio_roll", label: "RATIO", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "ratio_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("emer", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "gear_handle", label: "Landing gear handle", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("down", 0.3665), ("up", -0.3665)], spring_back: false, guard: None, radius_m: 0.022, simulated: true),
+    (id: "throttle_friction", label: "Throttle FRICTION", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.01, simulated: true),
+    // In the real jet the throttles themselves go past a stop to OFF. Here each engine has a latch behind
+    // the levers.
+    (id: "fuel_cutoff", label: "Left throttle CUTOFF latch", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("cut off", 0.0), ("idle", -0.6981)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "fuel_cutoff_2", label: "Right throttle CUTOFF latch", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("cut off", 0.0), ("idle", -0.6981)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "cas_yaw", label: "YAW", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "cas_roll", label: "ROLL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "cas_pitch", label: "PITCH", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fcs_test", label: "BIT", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "fcs_mode_guard", label: "CAS guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
+    // The real jet has three CAS switches, for yaw, roll and pitch, and flies on its mechanical linkage
+    // with them off. This guarded switch stands for all three; the cover is estimated.
+    (id: "fcs_mode", label: "CAS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("normal", 0.0), ("direct", 0.8378)], spring_back: false, guard: Some("fcs_mode_guard"), radius_m: 0.011, simulated: true),
+    (id: "fuel_wing_tanks", label: "WING", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_centre_tank", label: "CTR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("stop", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fuel_dump", label: "DUMP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("dump", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "air_refuel", label: "SLIPWAY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "seat_height", label: "SEAT ADJ", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("up", -0.4189), ("dn", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "fly_up", label: "FLY-UP", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "lights_nose", label: "NOSE LT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("on", -0.4189), ("off", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "lamp_test", label: "LAMP", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    // The real knob also sets the brightness.
+    (id: "lights_exterior", label: "POSITION", kind: Toggle, axis: (0.0, -1.0, 0.0), stops: [("off", 0.0), ("on", 1.5708)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_formation", label: "FORMATION", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_strobe", label: "ANTI-COLL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "lights_tail", label: "VERT TAIL", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "radar_power", label: "POWER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "radar_range", label: "RANGE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "radar_elevation", label: "ELEV", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "radar_mode", label: "MODE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "intercom_volume", label: "CREW", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "missile_volume", label: "MSL", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "rwr_volume", label: "TEWS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "ils_volume", label: "ILS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "tacan_volume", label: "TCN", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "iff_master", label: "MASTER", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "iff_mode_1", label: "MODE 1", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "iff_mode_3", label: "MODE 3", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "iff_mode_4", label: "MODE 4", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("on", -0.4189), ("off", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "iff_reply", label: "REPLY", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "suit_test", label: "ANTI-G TEST", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
+    // Stands for both generators; R GEN beside it has no function yet.
+    (id: "generator", label: "L GEN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "generator_2", label: "R GEN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "engine_master_guard", label: "L MASTER guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
+    (id: "engine_master", label: "L MASTER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: Some("engine_master_guard"), radius_m: 0.011, simulated: true),
+    (id: "engine_master_2_guard", label: "R MASTER guard", kind: Guard, axis: (1.0, 0.0, 0.0), stops: [("closed", 0.0), ("open", -1.8326)], spring_back: false, guard: None, radius_m: 0.016, simulated: true),
+    (id: "engine_master_2", label: "R MASTER", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("up", 0.0), ("down", 0.8378)], spring_back: false, guard: Some("engine_master_2_guard"), radius_m: 0.011, simulated: true),
+    (id: "engine_control", label: "L EEC", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "engine_control_2", label: "R EEC", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    // Not in the real jet, which starts from stored hydraulic pressure without a battery switch. Place
+    // estimated.
+    (id: "battery", label: "BATT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "apu", label: "JFS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    // In the real jet the engine starts when the finger lift on its throttle is raised. Switch and place
+    // estimated.
+    (id: "starter", label: "L START", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("start", -0.8378)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
+    // In the real jet the engine starts when the finger lift on its throttle is raised. Switch and place
+    // estimated.
+    (id: "starter_2", label: "R START", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("start", -0.8378)], spring_back: true, guard: None, radius_m: 0.013, simulated: true),
+    (id: "emergency_generator", label: "EMER GEN", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("man", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "external_power", label: "EXT PWR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("norm", 0.0), ("reset", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "ins_mode", label: "INS", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "nav_update", label: "UPDATE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "nav_steerpoint", label: "WAYPOINT", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "nav_enter", label: "ENTER", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0085, simulated: true),
+    (id: "air_temperature", label: "TEMP", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "air_flow", label: "FLOW", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "air_source", label: "SOURCE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "air_mode", label: "MODE", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("auto", 0.0), ("man", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "lights_panel", label: "CONSOLE", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_instruments", label: "INSTR", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_flood", label: "FLOOD", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_warning", label: "WARN", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "lights_chart", label: "CHART", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "probe_heat", label: "PITOT", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_ice_engine", label: "L ENG", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("on", -0.4189), ("off", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "anti_ice_engine_2", label: "R ENG", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("middle", 0.0), ("on", -0.4189), ("off", 0.4189)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "windshield_heat", label: "WINDSHLD", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "rwr_power", label: "RWR", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "jammer_power", label: "ICS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("off", 0.0), ("on", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "ew_warning", label: "EWWS", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    (id: "jammer_set", label: "SET", kind: Knob, axis: (0.0, -1.0, 0.0), stops: [("min", 0.0), ("max", 4.7124)], spring_back: false, guard: None, radius_m: 0.012, simulated: true),
+    (id: "oxygen_emergency", label: "OXYGEN EMER", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("emergency", 0.0), ("normal", 0.4887)], spring_back: false, guard: None, radius_m: 0.015, simulated: true),
+    (id: "oxygen_diluter", label: "OXYGEN 100%", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("100%", 0.0), ("normal", 0.4887)], spring_back: false, guard: None, radius_m: 0.015, simulated: true),
+    (id: "oxygen_supply", label: "OXYGEN SUPPLY", kind: Lever, axis: (1.0, 0.0, 0.0), stops: [("on", 0.0), ("off", 0.4887)], spring_back: false, guard: None, radius_m: 0.015, simulated: true),
+    // The real jet has a handle under the right canopy sill. Shape and exact place estimated.
+    (id: "canopy_switch", label: "CANOPY", kind: Toggle, axis: (1.0, 0.0, 0.0), stops: [("close", 0.0), ("open", -0.8378)], spring_back: false, guard: None, radius_m: 0.013, simulated: true),
+    // `osb_L_*` are round the radar scope and `osb_R_*` round the armament display below it; both are on
+    // the left of the panel. The real radar scope has no such keys.
+    (id: "osb_L_1", label: "Left display, button 1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_2", label: "Left display, button 2", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_3", label: "Left display, button 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_4", label: "Left display, button 4", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_5", label: "Left display, button 5", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_6", label: "Left display, button 6", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_7", label: "Left display, button 7", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_8", label: "Left display, button 8", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_9", label: "Left display, button 9", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_10", label: "Left display, button 10", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_11", label: "Left display, button 11", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_12", label: "Left display, button 12", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_13", label: "Left display, button 13", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_14", label: "Left display, button 14", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_15", label: "Left display, button 15", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_16", label: "Left display, button 16", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_17", label: "Left display, button 17", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_18", label: "Left display, button 18", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_19", label: "Left display, button 19", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_L_20", label: "Left display, button 20", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_1", label: "Right display, button 1", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_2", label: "Right display, button 2", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_3", label: "Right display, button 3", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_4", label: "Right display, button 4", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_5", label: "Right display, button 5", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_6", label: "Right display, button 6", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_7", label: "Right display, button 7", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_8", label: "Right display, button 8", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_9", label: "Right display, button 9", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_10", label: "Right display, button 10", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_11", label: "Right display, button 11", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_12", label: "Right display, button 12", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_13", label: "Right display, button 13", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_14", label: "Right display, button 14", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_15", label: "Right display, button 15", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_16", label: "Right display, button 16", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_17", label: "Right display, button 17", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_18", label: "Right display, button 18", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_19", label: "Right display, button 19", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+    (id: "osb_R_20", label: "Right display, button 20", kind: Button, axis: (0.0, -1.0, 0.0), stops: [("out", 0.0), ("in", 0.002)], spring_back: true, guard: None, radius_m: 0.0064, simulated: true),
+])

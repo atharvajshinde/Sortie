@@ -1,0 +1,26 @@
+MissionDesc(
+    id: "25_fuel",
+    title: "Fuel",
+    kind: Training,
+    theatre: "sierra",
+    sky: "noon",
+    briefing: "See what the afterburner costs, find a speed that saves fuel, and bring a leaking jet home.",
+    script_file: "mission.lua",
+    seed: 1025,
+    player_start: Airborne(
+        render_x_m: 9600.0,
+        altitude_m: 3600.0,
+        render_z_m: 9000.0,
+        heading_deg: 340.0,
+        speed_mps: 240.0,
+    ),
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

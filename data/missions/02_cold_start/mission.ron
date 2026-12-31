@@ -1,0 +1,21 @@
+MissionDesc(
+    id: "02_cold_start",
+    title: "Cold start",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    briefing: "The jet stands on the apron with everything off. Start it, taxi to runway 34 and take off.",
+    script_file: "mission.lua",
+    seed: 1002,
+    player_start: Parked,
+    enemies: [],
+    waypoints: [
+        // Where the taxi route from the apron meets the take-off run.
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

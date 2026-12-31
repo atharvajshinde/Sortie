@@ -1,0 +1,162 @@
+/* The Hangar's drawing sheet: the game's own card colours, B612 letters and square corners. See DESIGN.md. */
+@font-face{font-family:B612;src:url(fonts/b612-regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:B612;src:url(fonts/b612-bold.woff2) format("woff2");font-weight:700;font-display:swap}
+
+:root{
+  --paper:#dde3da;--sheet:#ced4c3;--grid:#b9c0ae;--ink:#1b2420;--dim:#4a5650;--rule:#acb6ab;--accent:#a3265e;--on-accent:#fff;
+  --gut:clamp(20px,4.4vw,72px);
+  --gap:clamp(72px,9vw,136px);
+}
+@media(prefers-color-scheme:dark){:root{
+  --paper:#1a211e;--sheet:#232c28;--grid:#323d37;--ink:#d5dcd2;--dim:#9aa69d;--rule:#3e4943;--accent:#e276a4;--on-accent:#1a211e;
+}}
+*{box-sizing:border-box;min-width:0}
+html{color-scheme:light dark;scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:clamp(17px,.55vw + 9px,21px)/1.6 B612,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3,p,dl,dd,ol,figure,fieldset,legend,pre{margin:0;padding:0;border:0}
+h1{font-size:clamp(36px,4.6vw,68px);line-height:1.06;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(27px,2.7vw,40px);line-height:1.15;letter-spacing:-.01em}
+h3{font-size:1.18em;line-height:1.3}
+p{max-width:62ch;text-wrap:pretty}
+p+p{margin-top:14px}
+img,video{display:block;width:100%;height:auto}
+a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+kbd{padding:1px 8px;border:1px solid var(--ink);font:inherit;font-weight:700}
+code{font:.92em/1.6 ui-monospace,Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+figcaption,.small{margin-top:10px;color:var(--dim);font-size:.89em}
+.wrap{padding-inline:var(--gut)}
+section.wrap{margin-top:var(--gap)}
+h2+p{margin-top:14px}
+.button{display:inline-block;padding:15px 26px;background:var(--accent);color:var(--on-accent);font-weight:700;text-decoration:none}
+.button:hover{background:var(--ink);color:var(--paper)}
+
+header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px var(--gut)}
+header svg{display:block;width:132px;height:40px}
+nav{display:flex;gap:clamp(18px,2.4vw,36px)}
+nav a{padding-block:10px;text-decoration:none}
+nav a:hover{text-decoration:underline}
+
+.intro{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px clamp(32px,6vw,104px);padding:clamp(20px,3vw,48px) var(--gut) clamp(28px,3.4vw,52px)}
+.intro h1{grid-row:span 2}
+.get{display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.get p{font-size:.89em;color:var(--dim)}
+
+.get .count{flex-basis:100%;margin:0;color:var(--ink)}
+.count b{font-size:1.5em;font-variant-numeric:tabular-nums}
+.get .count+*{margin-top:0}
+
+/* --m is one metre on the sheet. The jets and the 2 m grid both use it, so the drawing is to scale. */
+.sheet{--m:calc((100vw - 2*var(--gut))/82);border-block:1px solid var(--ink);background:var(--sheet)}
+.jets{position:relative;display:flex;justify-content:space-between;padding:46px var(--gut) 0;background:linear-gradient(var(--grid) 1px,#0000 1px) 0 0/100% calc(2*var(--m)),linear-gradient(90deg,var(--grid) 1px,#0000 1px) var(--gut) 0/calc(2*var(--m)) 100%}
+.jets legend{position:absolute;top:14px;left:var(--gut);padding-right:8px;background:var(--sheet);color:var(--dim);font-size:.89em}
+.jets label{display:flex;flex-direction:column;align-items:center;width:calc(var(--w)*var(--m));cursor:pointer}
+.jets img{width:calc(14.4*var(--m));max-width:none;height:calc(20.8*var(--m));margin-block:6px 10px}
+.jets input,.paints input{position:absolute;opacity:0;pointer-events:none}
+.jets b{align-self:stretch;padding:9px 4px;border:1px solid var(--ink);border-bottom:0;background:var(--paper);text-align:center;white-space:nowrap}
+.jets label:hover b{text-decoration:underline;text-underline-offset:3px}
+.jets :checked~b,.paints :checked+span{background:var(--ink);color:var(--paper)}
+.jets :focus-visible~b,.paints :focus-visible+span{outline:3px solid var(--accent);outline-offset:3px}
+.block{border-top:1px solid var(--ink);background:var(--paper)}
+.block dl{display:flex;flex-wrap:wrap;padding-inline:var(--gut)}
+.block dl div{flex:1 1 auto;padding:12px 26px 13px 14px;border-right:1px solid var(--ink)}
+.block dl div:first-child{border-left:1px solid var(--ink)}
+.block .wide{flex-basis:300px}
+.block dt{color:var(--dim);font-size:.89em}
+.block dd{font-size:1.1em;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.paints{display:flex;flex-wrap:wrap;gap:8px;padding:14px var(--gut);border-top:1px solid var(--ink)}
+.paints[hidden]{display:none}
+.paints legend{float:left;margin-right:14px;padding-block:6px;color:var(--dim);font-size:.89em}
+.paints span{display:block;padding:6px 14px;border:1px solid var(--ink);cursor:pointer}
+.under{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px clamp(32px,6vw,104px);padding-block:28px clamp(40px,4vw,64px)}
+.under p{margin:0}
+
+.full{position:relative}
+.full img{aspect-ratio:3840/1684;object-fit:cover}
+.full figcaption{position:absolute;left:var(--gut);bottom:18px;margin:0;padding:6px 14px;border:1px solid var(--ink);background:var(--paper);color:var(--ink)}
+.sky{margin-top:var(--gap)}
+.sky .wrap{margin-bottom:32px}
+.sky .full+.full{margin-top:8px}
+
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:36px clamp(32px,5vw,88px);align-items:start}
+.film{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.split ol{margin:22px 0;padding-left:1.5em}
+.split li{padding:5px 0 5px 6px}
+.split li::marker{font-weight:700}
+
+.missions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(32px,5vw,88px);margin-top:30px}
+.missions h3{padding-bottom:10px;border-bottom:1px solid var(--ink)}
+.missions dl div{padding:12px 0 13px;border-bottom:1px solid var(--rule)}
+.missions dt{font-weight:700}
+.missions dd{max-width:62ch;color:var(--dim);font-size:.94em;line-height:1.5}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px clamp(28px,4vw,64px);margin-top:40px}
+.modes p{margin:0}
+
+.compare{position:relative;--x:50%;margin-top:28px;border:1px solid var(--ink);overflow:hidden}
+.compare img{aspect-ratio:16/9;object-fit:cover}
+.compare.wide img{aspect-ratio:1920/806}
+.compare img+img{position:absolute;inset:0;height:100%;clip-path:inset(0 0 0 var(--x))}
+.compare::after{content:"";position:absolute;inset-block:0;left:var(--x);width:3px;margin-left:-1.5px;background:var(--paper);pointer-events:none}
+.compare b{position:absolute;top:16px;padding:6px 14px;border:1px solid var(--ink);background:var(--paper);pointer-events:none}
+.compare b:first-of-type{left:16px}
+.compare b:last-of-type{right:16px}
+.compare i{position:absolute;z-index:1;top:50%;left:var(--x);width:48px;height:48px;margin:-24px;border:1px solid var(--ink);background:var(--paper);pointer-events:none}
+.compare i::before{content:"";position:absolute;inset:15px 10px;background:var(--ink);clip-path:polygon(0 50%,36% 0,36% 100%,36% 50%,64% 50%,64% 0,100% 50%,64% 100%,64% 50%,36% 50%,36% 100%)}
+.compare input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.compare:focus-within i{outline:3px solid var(--accent);outline-offset:3px}
+
+.systems{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px clamp(32px,5vw,88px);margin-top:26px}
+.systems h3{margin-bottom:10px}
+.systems p+p{margin-top:14px}
+pre{margin-top:18px;padding:16px 18px;border:1px solid var(--ink);overflow-x:auto}
+pre code{overflow-wrap:normal}
+.wrapped{white-space:pre-wrap}
+.wrapped code{overflow-wrap:anywhere}
+details{margin-top:20px}
+summary{cursor:pointer}
+details p{margin-top:10px}
+.files{margin:0 0 14px;padding:0;list-style:none}
+.files a{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--rule)}
+
+section.report{max-width:1100px;margin-top:8px}
+.trap{position:absolute;left:-9999px}
+.kinds{padding:0;border:0}
+.kinds legend{float:none;margin:0 0 8px;padding:0}
+.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 22px;margin-top:26px}
+.fields label{color:var(--dim);font-size:.89em}
+.fields .long{grid-column:1/-1}
+.fields input,.fields select,.fields textarea{display:block;width:100%;margin-top:6px;padding:11px 12px;border:1px solid var(--ink);border-radius:0;background:var(--sheet);color:var(--ink);font:inherit;font-size:16px}
+.fields input,.fields select{height:48px}
+.fields textarea{resize:vertical}
+.fields ::placeholder{color:var(--dim);opacity:.8}
+.send{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+button:disabled{opacity:.55;cursor:default}
+button.button{border:1px solid var(--accent);border-radius:0;font:inherit;font-weight:700;cursor:pointer}
+.steps{max-width:80ch;margin:22px 0;padding-left:1.5em}
+.steps li{padding:7px 0 7px 6px}
+nav [aria-current]{text-decoration:underline}
+
+footer{margin-top:var(--gap);border-top:1px solid var(--ink)}
+footer .wrap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px clamp(32px,5vw,88px);padding-block:32px 40px;font-size:.89em}
+footer p{margin:0}
+
+@media(max-width:860px){
+  .intro,.split,.film,.under,.missions,.modes,.systems,footer .wrap{grid-template-columns:minmax(0,1fr)}
+  .intro h1{grid-row:auto}
+  .full img{aspect-ratio:4/3;object-position:24% 50%}
+  .sky .full img{object-position:50% 50%}
+  /* Two rows of three. */
+  .sheet{--m:calc((100vw - 2*var(--gut))/43)}
+  .jets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 4px}
+  .jets label{width:auto}
+  .jets b{border-bottom:1px solid var(--ink)}
+  .jets label:nth-of-type(n+4) b{border-bottom:0}
+  .block dl{display:grid;grid-template-columns:1fr 1fr;padding:0}
+  .block dl div,.block dl div:first-child{padding:10px var(--gut);border:0;border-bottom:1px solid var(--rule)}
+  .block .wide,.block dl div:nth-child(3){grid-column:1/-1;order:-1}
+  .block dd{white-space:normal}
+}
+@media(max-width:600px){.fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){header{flex-wrap:wrap;gap:4px 16px}header svg{width:106px;height:32px}nav{gap:16px;font-size:16px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

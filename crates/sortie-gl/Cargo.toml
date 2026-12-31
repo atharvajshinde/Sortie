@@ -1,0 +1,21 @@
+[package]
+name = "sortie-gl"
+description = "Sortie's thin, audited OpenGL 3.3 / GLES 3.0 layer. The only crate that contains unsafe code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+glow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sdl2.workspace = true
+
+[lints]
+workspace = true
+
+# Android's Java side loads SDL as a library of its own.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sdl2 = { workspace = true, features = ["static-link"] }

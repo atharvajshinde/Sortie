@@ -1,0 +1,20 @@
+MissionDesc(
+    id: "32_meet_fa18c",
+    title: "Meet the F/A-18C",
+    kind: Training,
+    theatre: "sierra",
+    sky: "noon",
+    aircraft: Some("fa18c"),
+    briefing: "7.5 G, two engines that help each other, and a probe for fuel.",
+    script_file: "mission.lua",
+    seed: 1032,
+    player_start: Airborne(
+        render_x_m: 9000.0,
+        altitude_m: 5000.0,
+        render_z_m: 9000.0,
+        heading_deg: 340.0,
+        speed_mps: 330.0,
+    ),
+    enemies: [],
+    waypoints: [],
+)

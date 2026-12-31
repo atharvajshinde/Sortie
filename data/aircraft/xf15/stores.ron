@@ -1,0 +1,13 @@
+// The XF-15 Altair is a fictional test aircraft with nothing to fire or drop:
+// no cannon, no stations, no flares. The game reads this file for every jet.
+StoresSpec(
+    unarmed: true,
+    pair_pos_m: (0.0, 0.0, 0.0),
+    pair_in_model: true,
+    hardpoints: [],
+    stores: [],
+    racks: [],
+    loadouts: [
+        (id: "none", name: "Unarmed: free flight only", mounts: [], racks: []),
+    ],
+)

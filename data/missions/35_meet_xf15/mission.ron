@@ -1,0 +1,20 @@
+MissionDesc(
+    id: "35_meet_xf15",
+    title: "Meet the XF-15",
+    kind: Training,
+    theatre: "sierra",
+    sky: "noon",
+    aircraft: Some("xf15"),
+    briefing: "35 degrees of angle, then very fast: what canards, turning nozzles and two thirsty engines can do.",
+    script_file: "mission.lua",
+    seed: 1035,
+    player_start: Airborne(
+        render_x_m: 20000.0,
+        altitude_m: 9000.0,
+        render_z_m: 20000.0,
+        heading_deg: 340.0,
+        speed_mps: 220.0,
+    ),
+    enemies: [],
+    waypoints: [],
+)

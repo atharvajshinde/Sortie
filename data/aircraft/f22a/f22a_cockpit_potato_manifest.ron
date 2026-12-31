@@ -1,0 +1,20 @@
+(
+    id: "f22a",
+    tier: "potato",
+    cockpit: true,
+    source_file: "f22a_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f22a_cockpit_potato.glb",
+            triangles: 17684,
+            vertices: 34228,
+            acmr_before: 1.987,
+            acmr_after: 1.94,
+            overdraw_after: 1.027,
+            fetch_ratio_after: 1.001,
+            file_bytes: 2701904,
+            content_hash: "41677d1a8e772fd6",
+        ),
+    ],
+)

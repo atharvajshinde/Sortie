@@ -1,0 +1,32 @@
+MissionDesc(
+    id: "00_handling",
+    title: "First flight",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    briefing: "Learn to turn, climb, go fast and pull G in the Owens Valley. Nobody shoots.",
+    script_file: "mission.lua",
+    seed: 1000,
+    player_start: Airborne(
+        render_x_m: 9600.0,
+        altitude_m: 2400.0,
+        render_z_m: 9000.0,
+        heading_deg: 340.0,
+        speed_mps: 220.0,
+    ),
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "EAST",
+            render_x_m: 16000.0,
+            altitude_m: 2600.0,
+            render_z_m: 9000.0,
+        ),
+        WaypointDef(
+            label: "GATE",
+            render_x_m: 8470.0,
+            altitude_m: 2600.0,
+            render_z_m: 3920.0,
+        ),
+    ],
+)

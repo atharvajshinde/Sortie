@@ -1,0 +1,20 @@
+(
+    id: "f16c",
+    tier: "potato",
+    cockpit: true,
+    source_file: "f16c_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f16c_cockpit_potato.glb",
+            triangles: 23025,
+            vertices: 45349,
+            acmr_before: 2.011,
+            acmr_after: 1.973,
+            overdraw_after: 1.028,
+            fetch_ratio_after: 1.002,
+            file_bytes: 3225528,
+            content_hash: "31fbd09a82cdb763",
+        ),
+    ],
+)

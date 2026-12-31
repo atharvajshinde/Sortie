@@ -1,0 +1,35 @@
+[package]
+name = "sortie-tools"
+description = "Sortie developer tools: headless screenshot harness, golden-image comparison and the terrain generator."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sortie-tools"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph.workspace = true
+sortie-assets.workspace = true
+sortie-core.workspace = true
+sortie-gl.workspace = true
+sortie-net.workspace = true
+sortie-render.workspace = true
+sortie-sim.workspace = true
+sortie-terrain.workspace = true
+glam.workspace = true
+gltf.workspace = true
+meshopt.workspace = true
+png.workspace = true
+ron.workspace = true
+sdl2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,120 @@
+// The film of this mission: how the night catches the jet and then stands
+// still with it, seen by four small cameras bolted to the jet. Everything
+// about it is here, and it is read when the mission starts, so a change needs
+// no build. To look at one moment:
+//   sortie --mission 21_moon_shadow --film-at 12.5
+//
+// eye: where a camera sits, metres ahead of the middle of the jet, to its
+//      right and above.
+// aim: the point it looks at, in the same three directions.
+// fov: height of its picture in degrees.
+// roar, wind, breath: what is heard there of the engines, of the air and of
+//      the pilot, 0 to 1.
+FilmScript(
+    // The last of the sun goes at this second of the film. The music
+    // (scripts/film_music.py) stops there, and its first blow comes 2 s later.
+    totality_s: 20.0,
+    music: Some("film.mp3"),
+    cameras: {
+        // On the left side of the nose, looking back at what comes.
+        "side": (mount: (eye: (7.6, -1.6, 1.1), aim: (-8.0, -3.0, 0.2), fov: 70.0), roar: 0.35, wind: 0.9, breath: 0.0),
+        // On the back, between the fins.
+        "burner": (mount: (eye: (-2.6, 0.0, 1.75), aim: (-10.0, 0.0, -0.5), fov: 72.0), roar: 1.0, wind: 0.25, breath: 0.0),
+        // In the cockpit, at the pilot's face.
+        "pilot": (mount: (eye: (6.2, 0.36, 1.12), aim: (5.55, -0.05, 1.0), fov: 66.0), roar: 0.16, wind: 0.0, breath: 1.0),
+        // Outside the canopy, over the pilot's shoulder to the sun.
+        "shoulder": (mount: (eye: (4.5, 1.2, 1.3), aim: (14.0, 0.2, 4.0), fov: 75.0), roar: 0.25, wind: 0.8, breath: 0.0),
+        // On top of the left fin, looking ahead over the whole jet.
+        "fin": (mount: (eye: (-7.4, -1.35, 3.1), aim: (8.0, 0.3, 0.9), fov: 60.0), roar: 0.7, wind: 0.8, breath: 0.0),
+        // On the tip of the right wing, looking back and in at the fins and flames.
+        "wing": (mount: (eye: (-2.6, 6.3, 0.9), aim: (-8.0, 0.0, 0.7), fov: 66.0), roar: 0.5, wind: 1.0, breath: 0.0),
+        // Under the nose, looking back along the belly to the flames.
+        "belly": (mount: (eye: (4.6, 0.0, -1.25), aim: (-8.0, 0.0, -1.0), fov: 80.0), roar: 0.8, wind: 0.8, breath: 0.0),
+        // The same camera places, closer: at the visor, and behind the helmet.
+        "visor": (mount: (eye: (6.25, 0.26, 1.26), aim: (5.70, 0.0, 1.05), fov: 27.0), roar: 0.16, wind: 0.0, breath: 1.0),
+        "ring": (mount: (eye: (6.18, 0.24, 1.24), aim: (5.74, 0.01, 1.075), fov: 19.0), roar: 0.1, wind: 0.0, breath: 1.0),
+        "sun": (mount: (eye: (3.6, 0.7, 1.25), aim: (12.0, -1.0, 2.75), fov: 34.0), roar: 0.25, wind: 0.8, breath: 0.0),
+    },
+    // Cuts are on the beat: 120 a minute, so every half second is one.
+    shots: [
+        (camera: "side", length_s: 4.0),
+        (camera: "shoulder", length_s: 2.5),
+        (camera: "fin", length_s: 2.0),
+        (camera: "burner", length_s: 2.0),
+        (camera: "pilot", length_s: 1.5),
+        (camera: "burner", length_s: 1.0),
+        (camera: "wing", length_s: 1.0),
+        (camera: "side", length_s: 1.0),
+        (camera: "burner", length_s: 1.0),
+        (camera: "pilot", length_s: 0.5),
+        (camera: "wing", length_s: 0.5),
+        (camera: "belly", length_s: 0.5),
+        (camera: "side", length_s: 0.5),
+        (camera: "burner", length_s: 0.5),
+        (camera: "wing", length_s: 0.5),
+        // The sun goes out in the visor, after one second of it. Two seconds
+        // of silence follow.
+        (camera: "visor", length_s: 3.0),
+        // Four blows of the music, and a camera for each.
+        (camera: "sun", length_s: 2.5),
+        (camera: "fin", length_s: 2.5),
+        (camera: "ring", length_s: 2.5),
+        (camera: "burner", length_s: 2.5),
+    ],
+    // Where the pilot looks, degrees to the right and up.
+    glances: [
+        (at: 0.0, turns_s: 0.1, right: 0.0, up: 5.0),
+        // Back over the left shoulder, at the wall that comes. Then he turns
+        // the jet away from it.
+        (at: 1.0, turns_s: 1.0, right: -55.0, up: 4.0),
+        (at: 2.6, turns_s: 1.1, right: 4.0, up: 4.0),
+        // Level again: is it still there?
+        (at: 10.4, turns_s: 0.9, right: -52.0, up: 5.0),
+        (at: 11.7, turns_s: 1.1, right: 2.0, up: 5.0),
+        // Up at the sun, and he stays with it.
+        (at: 17.9, turns_s: 1.1, right: 4.0, up: 8.0),
+        (at: 24.5, turns_s: 2.0, right: 2.0, up: 10.0),
+    ],
+    // A breath goes out at each of these times.
+    breath_out_s: [1.5, 4.5, 7.4, 9.8, 11.9, 14.0, 16.0, 17.9, 21.0, 24.6, 28.0],
+    // How hard the jet shakes, 0 to 1: a fine tremble that grows until the sun
+    // is out.
+    drama: [(0.0, 0.02), (6.5, 0.07), (12.0, 0.15), (16.0, 0.24), (19.9, 0.33), (20.0, 0.0), (32.0, 0.0)],
+    // The four blows of the music jolt the cameras, and how hard.
+    blows: [(22.0, 0.7), (24.5, 0.65), (27.0, 0.65), (29.5, 0.65)],
+    // How loud the jet is under the music.
+    jet_heard: [(0.0, 0.10), (8.0, 0.22), (19.96, 0.45), (20.02, 0.0), (22.0, 0.0), (24.0, 0.25), (30.5, 0.40), (32.0, 1.0)],
+    // How far the jet rolls to the right, degrees: one long turn away from the
+    // wall, eased in and out, then straight on. It pulls as hard as it must to
+    // keep its height.
+    banks: [
+        (0.0, 0.0), (2.6, 0.0), (3.05, 1.1), (3.5, 4.4), (3.95, 9.3), (4.4, 15.0),
+        (4.85, 20.7), (5.3, 25.6), (5.75, 28.9), (6.2, 30.0), (6.65, 28.9), (7.1, 25.6),
+        (7.55, 20.7), (8.0, 15.0), (8.45, 9.3), (8.9, 4.4), (9.35, 1.1), (9.8, 0.0),
+        (32.0, 0.0),
+    ],
+    // Radius of the full shadow in the picture. The one of the mission, 6 km,
+    // would lie on the land as a spot; a real one is some 125 km.
+    shadow_radius_m: 45000.0,
+    // Width of the half shadow round it.
+    half_shadow_m: 12000.0,
+    // How far the edge of the full shadow is behind the jet in the picture,
+    // metres; below 0 it has gone past. Beyond the half shadow it is full day.
+    // The jet's own light goes with the 0.4th power of what is left of the sun,
+    // so the last metres are the longest.
+    edge_m: [
+        (0.0, 28000.0),
+        (4.0, 16500.0),
+        (6.5, 12500.0),
+        (8.5, 8600.0),
+        (10.5, 4600.0),
+        (12.5, 1750.0),
+        (15.0, 680.0),
+        (17.0, 170.0),
+        (18.0, 70.0),
+        (19.0, 17.0),
+        (20.0, 0.0),
+        (22.0, -500.0),
+        (32.0, -2400.0),
+    ],
+)

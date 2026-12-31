@@ -1,0 +1,8 @@
+// Late evening under a full moon, high in winter.
+SkyState(
+    date: (year: 2026, month: 12, day: 23),
+    time: Clock(hour: 21, minute: 30),
+    haze: 0.8,
+    cirrus: 0.25,
+    middle: 0.15,
+)

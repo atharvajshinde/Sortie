@@ -1,0 +1,27 @@
+[package]
+name = "sortie-render"
+description = "Sortie renderer: passes, sky, overlays. Talks to the GPU only through sortie-gl."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+sortie-assets.workspace = true
+sortie-core.workspace = true
+sortie-gl.workspace = true
+sortie-terrain.workspace = true
+glam.workspace = true
+png.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Checks that taxi routes keep clear of what stands on the airbase.
+sortie-sim.workspace = true
+# The texture-compression GPU check example opens a hidden GL window.
+sdl2.workspace = true
+
+[lints]
+workspace = true

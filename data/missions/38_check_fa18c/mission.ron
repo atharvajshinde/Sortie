@@ -1,0 +1,22 @@
+MissionDesc(
+    id: "38_check_fa18c",
+    title: "Check flight F/A-18C",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    aircraft: Some("fa18c"),
+    exam: true,
+    briefing: "A whole flight alone: cold start, take-off, the probe, a hydraulic system that fails, and the landing. No hints, no lists, and nobody does a step for you.",
+    script_file: "mission.lua",
+    seed: 1038,
+    player_start: Parked,
+    enemies: [],
+    waypoints: [
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

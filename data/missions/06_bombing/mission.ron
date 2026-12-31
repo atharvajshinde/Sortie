@@ -1,0 +1,35 @@
+MissionDesc(
+    id: "06_bombing",
+    title: "Dive bombing",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    briefing: "Two groups of trucks stand in the open north of the base. Hit one of them with a Mk 82.",
+    script_file: "mission.lua",
+    seed: 1006,
+    player_start: Airborne(
+        render_x_m: 9300.0,
+        altitude_m: 3000.0,
+        render_z_m: 8500.0,
+        heading_deg: 340.0,
+        speed_mps: 230.0,
+    ),
+    loadout: Some("strike"),
+    enemies: [],
+    ground_targets: [
+        GroundSpawn(kind: Truck, render_x_m: 7500.0, render_z_m: -3000.0, heading_deg: 0.0),
+        GroundSpawn(kind: Truck, render_x_m: 7511.0, render_z_m: -2996.0, heading_deg: 20.0),
+        GroundSpawn(kind: Truck, render_x_m: 7497.0, render_z_m: -2986.0, heading_deg: 90.0),
+        GroundSpawn(kind: Truck, render_x_m: 7640.0, render_z_m: -2900.0, heading_deg: 0.0),
+        GroundSpawn(kind: Truck, render_x_m: 7651.0, render_z_m: -2896.0, heading_deg: 20.0),
+        GroundSpawn(kind: Truck, render_x_m: 7637.0, render_z_m: -2886.0, heading_deg: 90.0),
+    ],
+    waypoints: [
+        WaypointDef(
+            label: "TRUCKS",
+            render_x_m: 7500.0,
+            altitude_m: 1150.0,
+            render_z_m: -3000.0,
+        ),
+    ],
+)

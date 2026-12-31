@@ -1,0 +1,20 @@
+(
+    id: "fa18c",
+    tier: "potato",
+    cockpit: true,
+    source_file: "fa18c_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "fa18c_cockpit_potato.glb",
+            triangles: 21837,
+            vertices: 42404,
+            acmr_before: 1.991,
+            acmr_after: 1.946,
+            overdraw_after: 1.031,
+            fetch_ratio_after: 1.002,
+            file_bytes: 3082824,
+            content_hash: "7e1cdfc13d2355ca",
+        ),
+    ],
+)

@@ -1,0 +1,20 @@
+(
+    id: "f15c",
+    tier: "high",
+    cockpit: true,
+    source_file: "f15c_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "f15c_cockpit_high.glb",
+            triangles: 55308,
+            vertices: 99485,
+            acmr_before: 1.918,
+            acmr_after: 1.821,
+            overdraw_after: 1.031,
+            fetch_ratio_after: 1.005,
+            file_bytes: 15895332,
+            content_hash: "486b7fe97800ea29",
+        ),
+    ],
+)

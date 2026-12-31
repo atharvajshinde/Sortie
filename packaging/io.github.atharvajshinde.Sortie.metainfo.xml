@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.atharvajshinde.Sortie</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sortie</name>
+  <summary>Modern jet combat simulator for slow computers</summary>
+  <developer id="io.github.atharvajshinde">
+    <name>The Sortie contributors</name>
+  </developer>
+  <description>
+    <p>
+      Fly six modern tactical jets over the Sierra Nevada and the coast of northern Norway, built from real heights
+      and satellite data. Full 6-DOF flight models, fly-by-wire controls, working 3D cockpits, cannons, missiles,
+      bombs, and online dogfights.
+    </p>
+    <ul>
+      <li>Training flights, combat missions, and a ten-flight campaign against computer pilots</li>
+      <li>Online play on a local network or by address</li>
+      <li>Keyboard, mouse, gamepad and joystick</li>
+      <li>Three quality levels, from OpenGL 3.3 or OpenGL ES 3.0 up</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.atharvajshinde.Sortie.desktop</launchable>
+  <url type="homepage">https://github.com/atharvajshinde/Sortie</url>
+  <url type="bugtracker">https://github.com/atharvajshinde/Sortie/issues</url>
+  <provides>
+    <binary>sortie</binary>
+    <binary>sortie-server</binary>
+  </provides>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>gamepad</control>
+  </supports>
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-realistic">moderate</content_attribute>
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+</component>
