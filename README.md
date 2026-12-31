@@ -172,9 +172,9 @@ Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is desi
 <td width="50%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stand_dark.jpg">
-  <img src="docs/media/stand_light.jpg" width="400" alt="View from the F-15C on the apron, with a saluting crew chief, a marshaller behind and a blue line that leads to the runway" />
+  <img src="docs/media/stand_light.jpg" width="400" alt="View from the F-15C on the apron during engine start, with the crew chief on the left, a marshaller ahead and a blue line that leads to the runway" />
 </picture>
-<br><sub>Engine started: the crew chief salutes and the marshaller guides you out.</sub>
+<br><sub>Engine start on the apron: the crew chief waits, and a marshaller will guide you out.</sub>
 </td>
 </tr>
 <tr>
