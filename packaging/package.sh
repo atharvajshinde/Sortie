@@ -96,8 +96,8 @@ Section: games
 Priority: optional
 Homepage: https://github.com/atharvajshinde/Sortie
 Description: Modern jet combat simulator for slow computers
- Fly six modern jets over the Sierra Nevada and Nordland with a full flight
- model, working 3D cockpits, weapons, missions and online dogfights.
+ Fly six modern jets over the Sierra Nevada, Nordland and the Himalayas with a
+ full flight model, working 3D cockpits, weapons, missions and online dogfights.
 END
     echo 2.0 > "$deb/debian-binary"
     pack "gzip -9n" "$deb/control.tar.gz" "$deb" ./control

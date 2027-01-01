@@ -49,5 +49,6 @@ Only the haze and the ground colour are authored (`SkyPalette`).
 |---------|------------------------------|-------------------|------------|----------------------|
 | Temperate Europe, `temperate()` | 5.0e-5 /m | 1,500 m | about 60 km | 84, 98, 64 |
 | Sierra Nevada, `sierra()` | 2.2e-5 /m | 2,000 m | about 110 km | 136, 130, 116 |
+| Himalayas, `kashmir()` | 5.0e-5 /m | 1,800 m | about 60 km | 122, 116, 98 |
 
 The haze values are art choices within the normal range, not measurements.
