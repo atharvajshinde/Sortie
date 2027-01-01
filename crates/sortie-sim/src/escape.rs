@@ -25,6 +25,9 @@ use crate::loose::{Loose, Surroundings};
 const SLOW_MPS: f64 = 128.6;
 /// The parachute stays shut above this height, metres (15,000 ft).
 const HIGH_M: f64 = 4_572.0;
+/// But not that near to the ground, metres: over mountains higher than that
+/// it would never open. A concession of the game.
+const LEFT_TO_FALL_M: f64 = 1_200.0;
 /// The parachute is fired, seconds after the seat: slow and fast.
 const CHUTE_S: (f64, f64) = (0.20, 1.17);
 /// The drogue is out, seconds after the seat.
@@ -264,7 +267,9 @@ impl Escape {
     {
         self.age_s += dt_s;
         self.canopy.step(&CANOPY, CANOPY_KG_M2, around, dt_s);
-        if self.fired_s.is_none() && -self.pilot_ned_m.z < HIGH_M {
+        let low =
+            -self.pilot_ned_m.z < HIGH_M || around.depth_m(self.pilot_ned_m) > -LEFT_TO_FALL_M;
+        if self.fired_s.is_none() && low {
             self.fired_s = Some(self.age_s + LOWER_S);
         }
         if self.has_parted() {

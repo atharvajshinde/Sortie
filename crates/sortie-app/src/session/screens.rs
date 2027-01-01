@@ -33,7 +33,7 @@ pub struct Ground {
 
 #[derive(Debug, Clone, Copy)]
 struct Square {
-    cells: [[u8; GROUND_CELLS]; GROUND_CELLS],
+    cells: [[u16; GROUND_CELLS]; GROUND_CELLS],
     middle_m: [f64; 2],
     half_m: f64,
 }
@@ -69,7 +69,7 @@ impl Ground {
             for column in 0..GROUND_CELLS {
                 let [n, e] = [s.middle_m[0] + place(row), s.middle_m[1] + place(column)];
                 let steps = height_m(n, e) / f64::from(GROUND_STEP_M);
-                s.cells[row][column] = steps.ceil().clamp(0.0, 255.0) as u8;
+                s.cells[row][column] = steps.ceil().max(0.0) as u16;
             }
         }
         self.row += ROWS_A_FRAME;

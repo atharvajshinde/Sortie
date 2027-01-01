@@ -549,7 +549,7 @@ pub const GROUND_CELLS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundReadout {
     /// In steps of 20 m, from the south-west corner north; 0 is water.
-    pub cells: [[u8; GROUND_CELLS]; GROUND_CELLS],
+    pub cells: [[u16; GROUND_CELLS]; GROUND_CELLS],
     /// Half the width of the square, m.
     pub half_m: f32,
     /// The jet from its middle, metres north and east.

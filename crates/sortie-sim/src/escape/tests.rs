@@ -4,9 +4,24 @@ use crate::aircraft::test_jets;
 use crate::solids::Solids;
 
 fn out(agl_m: f64, mps: f64, wind: DVec3, seconds: f64) -> (Escape, Vec<Escape>) {
+    out_over(0.0, agl_m, mps, wind, seconds)
+}
+
+/// The same over ground at `ground_m`.
+fn out_over(
+    ground_m: f64,
+    agl_m: f64,
+    mps: f64,
+    wind: DVec3,
+    seconds: f64,
+) -> (Escape, Vec<Escape>) {
     let spec = &test_jets()[0];
-    let jet = AircraftState::airborne(spec, DVec3::Z * -agl_m, 0.0, mps, 0.5, 0.7);
-    let (ground, blows, solids) = (|_: f64, _: f64| 0.0, |_: DVec3| wind, Solids::default());
+    let jet = AircraftState::airborne(spec, DVec3::Z * -(ground_m + agl_m), 0.0, mps, 0.5, 0.7);
+    let (ground, blows, solids) = (
+        |_: f64, _: f64| ground_m,
+        |_: DVec3| wind,
+        Solids::default(),
+    );
     let around = Surroundings {
         ground_m: &ground,
         wind_mps: &blows,
@@ -61,6 +76,16 @@ fn above_15_000_feet_the_parachute_waits() {
     let first = seen.iter().find(|e| e.has_chute()).expect("opens");
     assert!(-first.pilot_ned_m.z < HIGH_M && first.age_s > 4.0);
     assert!(end.open >= 1.0);
+}
+
+#[test]
+fn over_very_high_ground_the_parachute_still_opens_in_time() {
+    for agl_m in [400.0, 900.0, 3_000.0] {
+        let (_, seen) = out_over(5_600.0, agl_m, 200.0, DVec3::ZERO, 240.0);
+        let lands = seen.iter().find(|e| e.down_s.is_some()).expect("lands");
+        assert!(lands.open >= 1.0, "{agl_m}");
+        assert!(lands.vel_ned_mps.z < 11.0, "{}", lands.vel_ned_mps);
+    }
 }
 
 #[test]
