@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Roads and streams of the core of a map.
 
-  python3 scripts/fetch_ways.py sierra nordland
+  python3 scripts/fetch_ways.py sierra nordland himalayas
 
 Writes data/terrain/<map>/ways.png, 2048 x 2048 texels of 20 m, RGBA:
   R, G  way to the nearest road or stream, east and south, 128 = here,
         1 step = 0.5 m, so that a line stays sharp between texels;
-  B     what it is: 0 nothing near, 60 stream, 120 track, 180 road, 240 highway;
+  B     what it is: 0 nothing near, 60 stream, 120 track, 140 railway,
+        180 road, 240 highway;
   A     its half width, 1 step = 0.1 m.
 
 Sources, all free to share:
   Sierra    roads: US Census Bureau, TIGER/Line 2023 (public domain);
             streams: USGS National Hydrography Dataset (public domain).
   Nordland  roads and streams: N50 Kartdata, (c) Kartverket, CC BY 4.0.
+  Himalayas roads, railway and streams: (c) OpenStreetMap contributors, ODbL
+            1.0. That file alone is under the ODbL as well.
 Raw files are kept in .cache/ways/. Needs numpy, Pillow and requests.
 """
 
@@ -35,12 +38,13 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache" / "ways"
 AGENT = {"User-Agent": "terrain-fetch/1.0"}
 SIZE, CELL, REACH = 2048, 20.0, 63.0
-STREAM, TRACK, ROAD, HIGHWAY = 60, 120, 180, 240
+STREAM, TRACK, RAIL, ROAD, HIGHWAY = 60, 120, 140, 180, 240
 
 MAPS = {
     # West and north edge of the core in its projection.
     "sierra": (376_000.0, 4_084_960.0),
     "nordland": (449_520.0, 7_493_480.0),
+    "himalayas": (468_669.0, 3_786_234.0),
 }
 
 
@@ -187,6 +191,37 @@ def nordland(_box):
                     yield xy, STREAM, 1.8
 
 
+def overpass(box):
+    """OpenStreetMap's lines round the Himalayan core, with their points."""
+    s, w, n, e = 33.83, 74.65, 34.215, 75.115
+    ask = (f"[out:json][timeout:170];(way[highway]({s},{w},{n},{e});way[railway=rail]({s},{w},{n},{e});"
+           f"way[waterway]({s},{w},{n},{e}););out geom;")
+    raw = fetched("osm_himalayas.json", "https://overpass-api.de/api/interpreter", params={"data": ask})
+    for el in json.loads(raw)["elements"]:
+        p = np.array([(g["lon"], g["lat"]) for g in el.get("geometry", [])], float)
+        if len(p) > 1:
+            yield np.column_stack(utm(p[:, 0], p[:, 1], 75.0)), el.get("tags", {})
+
+
+HIGHWAYS = {
+    "motorway": (HIGHWAY, 7.0), "trunk": (HIGHWAY, 6.0), "primary": (HIGHWAY, 4.6), "secondary": (ROAD, 3.8),
+    "tertiary": (ROAD, 3.2), "unclassified": (ROAD, 2.5), "residential": (ROAD, 2.2), "living_street": (ROAD, 2.2),
+    "service": (ROAD, 2.0), "construction": (TRACK, 3.0), "track": (TRACK, 1.5), "path": (TRACK, 0.6),
+    "footway": (TRACK, 0.6),
+}
+
+
+def himalayas(box):
+    for xy, tags in overpass(box):
+        road = tags.get("highway", "").removesuffix("_link")
+        if road in HIGHWAYS:
+            yield xy, *HIGHWAYS[road]
+        elif "railway" in tags:
+            yield xy, RAIL, 2.6
+        elif tags.get("waterway") in ("stream", "river", "canal", "drain", "ditch"):
+            yield xy, STREAM, {"river": 5.0, "canal": 3.5, "stream": 2.0}.get(tags["waterway"], 1.3)
+
+
 def runways(folder):
     """Middle, direction and half length of the airfields, x east, z south."""
     text = (folder / "terrain.ron").read_text()
@@ -203,7 +238,7 @@ def bake(name):
     best = np.full((SIZE, SIZE), np.inf, np.float32)
     dx, dz = np.zeros((2, SIZE, SIZE), np.float32)
     kind, wide = np.zeros((2, SIZE, SIZE), np.uint8)
-    lines = list({"sierra": sierra, "nordland": nordland}[name](box))
+    lines = list({"sierra": sierra, "nordland": nordland, "himalayas": himalayas}[name](box))
     # Roads last: they lie over streams.
     lines.sort(key=lambda l: l[1])
     metres = {}

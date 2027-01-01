@@ -5,8 +5,11 @@ airport, and the high range east of it up to Nun and Kun.
 Needs only numpy, Pillow and requests. Raw downloads are cached under
 `.cache/terrain/himalayas/` (about 500 MB), so a second run is offline. Sources:
   - Heights: Copernicus DEM GLO-30 (free licence, see assets/CREDITS.md)
-  - Colour: EOX Sentinel-2 cloudless 2016, WMS layer `s2cloudless` (CC BY 4.0).
-    Later years of that mosaic are non-commercial and must not be used.
+  - Colour: nine Sentinel-2 scenes of 19 September 2022, see himalayas_scene.py
+    (contains modified Copernicus Sentinel data 2022)
+  - Colour under the few clouds of that day and of the far land: EOX Sentinel-2
+    cloudless 2016, WMS layer `s2cloudless` (CC BY 4.0). Later years of that
+    mosaic are non-commercial and must not be used.
   - Land cover and water: ESA WorldCover 2021 v200 (CC BY 4.0)
   - Ends of the runway: OurAirports (public domain)
   - Close-up detail: `detail.png` of the Sierra map (Poly Haven, CC0)
@@ -32,10 +35,11 @@ import time
 import zlib
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 import fetch_nordland as fn
 import fetch_terrain as ft
+import himalayas_scene as scene
 
 DEM = (
     "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{tile}_DEM/"
@@ -269,6 +273,48 @@ def land_cover(extent_m: float, tag: str, fine: int) -> tuple[np.ndarray, np.nda
     return both[0], both[1]
 
 
+def photograph(extent_m: float, level: int) -> np.ndarray:
+    """Share of the light that the ground throws back, from the scenes of 2022."""
+    e, n = centre(extent_m)
+    done = CACHE / f"scene_{level}.npy"
+    if not done.is_file():
+        np.save(done, np.round(scene.colour(e - extent_m / 2, n + extent_m / 2, extent_m, level) * 1e4).astype(np.uint16))
+    return scene.crisp(np.load(done).astype(np.float32) * 1e-4, 0.55 if level == 0 else 0.35)
+
+
+def spread(mask: np.ndarray, r: int) -> np.ndarray:
+    """A mask grown by about `r` pixels, with a soft rim of as much again."""
+    small = Image.fromarray((mask * 255).astype(np.uint8)).resize((AN // 4, AN // 4), Image.BOX)
+    grown = small.filter(ImageFilter.MaxFilter(2 * max(r // 4, 1) + 1)).filter(ImageFilter.BoxBlur(r / 4))
+    return np.asarray(grown.resize((AN, AN), Image.BILINEAR)).astype(np.float32) / 255.0
+
+
+def without_clouds(new: np.ndarray, old: np.ndarray, cover: np.ndarray) -> np.ndarray:
+    """Takes the clouds of that day, their shadows and the corner that no scene
+    reaches from the older mosaic, fitted to the tones of the new one."""
+    old = fn.TO_LINEAR[old]
+    light, was = new @ fn.LUMA, old @ fn.LUMA
+    white = (light > 0.26) & (light > 2.2 * was + 0.03) & (cover != fn.ICE)
+    # East of 75.6 degrees what is white and new is snow.
+    white[:, AN * 58 // 100 :] = False
+    whole = np.asarray(Image.fromarray((white * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(5))) > 0
+    cloud = spread(whole, 10)
+    # Shadows lie up to 1.6 km to the north-north-west, away from the sun.
+    dark = np.zeros_like(whole)
+    for k in range(4, 40, 4):
+        dark |= np.roll(np.roll(whole, -k, 0), -k // 2, 1)
+    shade = spread(dark & (light < 0.6 * np.median(light)), 8)
+    bad = np.maximum(np.maximum(cloud, shade), spread(new.min(axis=2) <= 0, 12))[..., None]
+    good = (bad[..., 0] == 0) & (light < 0.3)
+    fit = []
+    for k in range(3):
+        a, b = np.polyfit(old[good][::97, k], new[good][::97, k], 1)
+        fit.append(np.clip(old[..., k] * a + b, 0.004, 1.0))
+    print(f"      clouds and their shadows: {(bad > 0.5).mean():.2%}")
+    bad = np.clip(bad * 2.0, 0.0, 1.0)
+    return (new * (1 - bad) + np.stack(fit, -1) * bad).astype(np.float32)
+
+
 def gather() -> dict[str, np.ndarray]:
     """Every source on the map's grids."""
     src = {
@@ -279,9 +325,8 @@ def gather() -> dict[str, np.ndarray]:
     dem.cache_clear()
     src["core_c"], src["core_w"] = land_cover(CORE_M, "core", 2)
     src["outer_c"], src["outer_w"] = land_cover(OUTER_M, "outer", 4)
-    src["core_rgb"], src["outer_rgb"] = fn.parallel([
-        lambda: satellite(CORE_M, "core"), lambda: satellite(OUTER_M, "outer")
-    ])  # fmt: skip
+    src["core_rgb"] = photograph(CORE_M, 0)
+    src["outer_rgb"] = without_clouds(photograph(OUTER_M, 2), satellite(OUTER_M, "outer"), src["outer_c"])
     return src
 
 
@@ -362,9 +407,12 @@ def join(core: np.ndarray, outer: np.ndarray):
 
 # ------------------------------------------------------------------- colours
 
-# Linear light, times and plus: takes the blue veil off the mosaic and brings
-# its dark valley to the tones of the other maps.
-GRADE = np.array([[1.75, 1.62, 1.55], [0.0105, 0.0060, -0.0120]], dtype=np.float32)
+# Linear light: the veil of the air over the valley taken off, then as bright as
+# the other maps, with a little more colour.
+VEIL = np.array([0.004, 0.006, 0.012], dtype=np.float32)
+GAIN, COLOUR = 1.75, 1.22
+# Material in alpha of land that is farmed: the shader draws its plots.
+FIELDS = 150
 MOWN = np.array([0.090, 0.105, 0.046], dtype=np.float32)
 # Ground under snow that the edge of the map has brought too low.
 SCREE = np.array([0.150, 0.132, 0.105], dtype=np.float32)
@@ -390,11 +438,11 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
     water = (g.lake() | g.stream) & (steep < 0.012)
     cover = np.where((g.lake() | g.stream) & ~water, fn.BARE, cover)
 
-    lin = fn.TO_LINEAR[rgb]
+    lin = rgb
     luma = lin @ fn.LUMA
     pale = lin.min(axis=2) / np.maximum(lin.max(axis=2), 1e-4)
     line = SNOW_LINE_M + 160.0 * fn.noise(AN, (150, 420, 1100), 9)
-    white = (luma > np.where(cover == fn.ICE, 0.20, 0.34)) & (pale > 0.55)
+    white = (luma > np.where(cover == fn.ICE, 0.24, 0.36)) & (pale > 0.55)
     snow = ~water & white & (t > line)
     fallen = ~water & white & (t <= line) & (t < SNOW_LINE_M + 200.0) & (ease < 0.999 if ease is not None else False)
     tree = ~water & ~snow & (cover == fn.TREE) & (t < TREES_TO_M)
@@ -405,10 +453,16 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
         | (~tree & (cover != fn.BUILT) & ((steep > 0.16) | (t > 4_100.0)))
     )  # fmt: skip
 
-    out = lin * GRADE[0] + GRADE[1]
+    out = np.maximum(lin - VEIL, 0.002) * GAIN
+    grey = (out @ fn.LUMA)[..., None]
+    out = np.maximum(grey + (out - grey) * COLOUR, 0.001)
     green = out[..., 1]
-    out[..., 0] = np.maximum(out[..., 0], 0.60 * green)
-    out[..., 2] = np.clip(out[..., 2], 0.40 * green, np.maximum(0.62 * green, out[..., 0]))
+    # What lies in shade is bluer in the scene than it is.
+    out[..., 0] = np.maximum(out[..., 0], 0.58 * green)
+    out[..., 2] = np.clip(out[..., 2], 0.34 * green, np.maximum(0.60 * green, 0.92 * out[..., 0]))
+    # Woods on shaded slopes come out as pale as grass.
+    pale_wood = tree & (green > 0.075)
+    out[pale_wood] *= (0.075 / green[pale_wood])[:, None] ** 0.7
 
     # High rock is grey. Left as warm as in the mosaic, the game takes it for
     # dry grass.
@@ -447,6 +501,7 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
     lu[water] = fn.LU_WATER
 
     alpha = np.full((AN, AN), 128, dtype=np.uint8)
+    alpha[low & (t < 1_900.0) & np.isin(cover, (fn.CROP, fn.GRASS))] = FIELDS
     alpha[rock] = 64
     alpha[snow] = 200
     alpha[tree] = 255
