@@ -49,6 +49,31 @@
 
   // A smaller number says less than none.
   const COUNT_FROM = 100;
+  const COUNT_AGAIN_MS = 5 * 60 * 1000;
+
+  // Rolls the drums of the download counter to `count`.
+  const roll = (count) => {
+    const line = document.querySelector("[data-count]");
+    const drum = line.querySelector(".drum");
+    const digits = String(count).padStart(4, "0");
+    while (drum.children.length < digits.length) {
+      const cell = document.createElement("i");
+      const strip = document.createElement("span");
+      strip.style.setProperty("--n", 0);
+      strip.append(...[..."0123456789"].flatMap((d) => [d, document.createElement("br")]));
+      cell.append(strip);
+      drum.prepend(cell);
+    }
+    drum.setAttribute("aria-label", count.toLocaleString("en"));
+    line.hidden = false;
+    // The strips move only once the browser has shown them at zero.
+    drum.getBoundingClientRect();
+    const idle = digits.length - String(count).length;
+    [...drum.children].forEach((cell, k) => {
+      cell.classList.toggle("idle", k < idle);
+      cell.firstChild.style.setProperty("--n", digits[k]);
+    });
+  };
 
   // The page names a release that works. This moves it on to the latest one.
   const update = async () => {
@@ -59,11 +84,7 @@
     const whole = /(-setup(\.exe)?|\.zip|\.AppImage|\.flatpak|\.deb|\.tar\.zst|\.apk)$/;
     const count = releases.flatMap((r) => r.assets).filter((a) => whole.test(a.name)).reduce((sum, a) => sum + a.download_count, 0);
     if (count >= COUNT_FROM) {
-      const line = document.querySelector("[data-count]");
-      const number = document.createElement("b");
-      number.textContent = count.toLocaleString("en");
-      line.replaceChildren(number, " downloads so far");
-      line.hidden = false;
+      roll(count);
     }
     const latest = releases.find((r) => !r.draft && !r.prerelease && r.tag_name.startsWith("v"));
     if (!latest) return;
@@ -95,4 +116,7 @@
     }
   };
   update().catch(() => {});
+  setInterval(() => {
+    if (!document.hidden) update().catch(() => {});
+  }, COUNT_AGAIN_MS);
 }
