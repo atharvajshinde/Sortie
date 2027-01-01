@@ -52,7 +52,7 @@ impl StageProgress {
     }
 
     pub fn total_bytes(&self) -> u64 {
-        self.inner.total_bytes.load(Ordering::Relaxed)
+        self.inner.total_bytes.load(Ordering::Acquire)
     }
 
     pub fn files_done(&self) -> u64 {
@@ -199,12 +199,12 @@ pub fn stage_update(
     let total_packed: u64 = plan.download.iter().map(|e| e.packed_size).sum();
     progress
         .inner
-        .total_bytes
-        .store(total_packed, Ordering::Relaxed);
-    progress
-        .inner
         .done_bytes
         .store(already_done_bytes, Ordering::Relaxed);
+    progress
+        .inner
+        .total_bytes
+        .store(total_packed, Ordering::Release);
     progress
         .inner
         .files_total
@@ -260,12 +260,15 @@ pub fn stage_update(
         let mon_fetch = fetch_progress.clone();
         let base_bytes = completed_packed;
         let batch_len = batch.end - batch.start;
+        // Files that are already here may lie between those of the batch; the
+        // total leaves them out.
+        let batch_packed: u64 = batch.entries.iter().map(|e| e.packed_size).sum();
         let monitor = std::thread::spawn(move || {
             while !mon_stop.load(Ordering::Relaxed) {
                 if mon_outer.is_cancelled() {
                     mon_fetch.cancel();
                 }
-                let got = mon_fetch.done_bytes().min(batch_len);
+                let got = mon_fetch.done_bytes().min(batch_packed);
                 mon_outer
                     .inner
                     .done_bytes
@@ -286,6 +289,13 @@ pub fn stage_update(
         match fetch_res {
             Ok(_) => {
                 bytes_downloaded += batch_len;
+                // All of it counts now and not file by file below: the number
+                // would fall back first.
+                completed_packed = completed_packed.saturating_add(batch_packed);
+                progress
+                    .inner
+                    .done_bytes
+                    .store(completed_packed, Ordering::Relaxed);
             }
             Err(sortie_fetch::FetchError::Cancelled) => return Err(UpdateError::Cancelled),
             Err(e) => return Err(UpdateError::Fetch(e)),
@@ -302,11 +312,6 @@ pub fn stage_update(
             }
             let rel_off = entry.offset - batch.start;
             unpack_and_verify(&mut blob, rel_off, entry, &stage_dir)?;
-            completed_packed = completed_packed.saturating_add(entry.packed_size);
-            progress
-                .inner
-                .done_bytes
-                .store(completed_packed, Ordering::Relaxed);
             progress.inner.files_done.fetch_add(1, Ordering::Relaxed);
         }
         drop(blob);

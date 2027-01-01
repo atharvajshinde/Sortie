@@ -321,6 +321,65 @@ fn cut_connection_resumes_and_completes() {
 }
 
 #[test]
+fn progress_never_goes_back() {
+    let source = TempDir::new("steady-src");
+    let out = TempDir::new("steady-out");
+    let install = TempDir::new("steady-install");
+    // Noise, so that it stays this large when packed.
+    let mut state = 1u32;
+    let noise: Vec<Vec<u8>> = (0..8)
+        .map(|_| {
+            (0..1_000_000)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (state >> 24) as u8
+                })
+                .collect()
+        })
+        .collect();
+    let names: Vec<String> = (0..noise.len()).map(|k| format!("data/{k}.bin")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(String::as_str)
+        .zip(noise.iter().map(Vec::as_slice))
+        .collect();
+    write_tree(source.path(), &files);
+    pack_directory(source.path(), out.path(), "1.0.0", "linux-x86_64").expect("pack");
+    // The pause after the cut leaves time to see most of it loaded.
+    let server = TestServer::start(out.path(), Some(6_000_000), false);
+    let manifest = fetch_manifest(
+        &format!("{}/sortie-linux-x86_64.manifest", server.base_url),
+        &install.path().join("tmp"),
+    )
+    .expect("manifest");
+
+    let progress = StageProgress::default();
+    let done = Arc::new(AtomicBool::new(false));
+    let (seen, stop) = (progress.clone(), done.clone());
+    let watcher = thread::spawn(move || {
+        let mut most = 0;
+        while !stop.load(Ordering::Relaxed) {
+            let now = seen.done_bytes();
+            assert!(now >= most, "{most} bytes, then {now}");
+            most = now;
+            thread::sleep(Duration::from_micros(200));
+        }
+    });
+    stage_update(
+        install.path(),
+        &manifest,
+        &format!("{}/sortie-linux-x86_64.files", server.base_url),
+        &progress,
+        0,
+    )
+    .expect("stage");
+    done.store(true, Ordering::Relaxed);
+    watcher.join().expect("progress went back");
+    assert_eq!(progress.done_bytes(), progress.total_bytes());
+    assert_eq!(progress.files_done(), progress.files_total());
+}
+
+#[test]
 fn damaged_file_is_refused_without_touching_install() {
     let tmp = TempDir::new("damaged");
     let src = tmp.path().join("src");
