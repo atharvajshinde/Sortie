@@ -23,7 +23,7 @@ use crate::scene::Scene;
 use crate::sea::{GroundLook, Reach};
 use crate::uploads::UploadLimit;
 
-pub use culling::{Frustum, lod_settings_for_tier};
+pub use culling::{Frustum, lod_for_tier};
 pub use gpu::TerrainGpu;
 pub use programs::PackLook;
 

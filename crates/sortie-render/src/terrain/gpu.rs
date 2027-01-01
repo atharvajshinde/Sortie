@@ -22,7 +22,7 @@ use crate::materials::GroundTextures;
 use crate::near_ground::{NearDraw, NearGround};
 use crate::sea::{Reach, Sea, ShoreMap};
 
-use super::culling::lod_settings_for_tier;
+use super::culling::lod_for_tier;
 use super::{ATTR_GRID, HEIGHT_ATTRIBUTE, HEIGHT_STRIDE_BYTES};
 
 /// Outer map textures and world mapping for a nested terrain.
@@ -94,9 +94,8 @@ impl TerrainGpu {
                     terrain.heightfield.size()
                 ),
             })?;
-        let settings = lod_settings_for_tier(tier, &tree);
-        let ranges =
-            LodRanges::new(tree.levels(), &settings).with_finer(settings.morph_start_ratio);
+        let (settings, ranges) = lod_for_tier(tier, &tree);
+        let ranges = ranges.with_finer(settings.morph_start_ratio);
         let heights = surface.pack_heights().cloned();
         let near = NearGround::new(
             surface,
