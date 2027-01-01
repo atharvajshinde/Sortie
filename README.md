@@ -597,6 +597,8 @@ The airframes are derived from CC0 models by `mgg8`. The pilot helmet is adapted
 
 Sortie was inspired by Linux Air Combat, but is an independent project sharing no code, assets, file formats, or network protocol with it. See [`NOTICE`](NOTICE).
 
+Sortie is an independent project, not affiliated with or endorsed by any aircraft manufacturer or armed force. Aircraft names and trademarks belong to their owners and are used only to identify the aircraft.
+
 ## License
 
 Dual-licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option.
