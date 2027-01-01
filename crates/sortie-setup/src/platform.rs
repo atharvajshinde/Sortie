@@ -41,6 +41,115 @@ pub fn default_install_dir() -> PathBuf {
     }
 }
 
+/// A system program, without the black console window that Windows would open
+/// for each one.
+fn quiet(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// Lets the player choose a folder in the system's own window, and waits for
+/// it. `None` when they close it.
+#[cfg(windows)]
+pub fn pick_folder(start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Choose a folder for Sortie");
+    if let Some(start) = start {
+        dialog = dialog.set_directory(start);
+    }
+    Ok(dialog.pick_folder())
+}
+
+/// Lets the player choose a folder in the desktop's own window, and waits for
+/// it. `None` when they close it.
+#[cfg(not(windows))]
+pub fn pick_folder(start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    use std::ffi::OsString;
+
+    const TITLE: &str = "Choose a folder for Sortie";
+    let start = start.unwrap_or(Path::new("/")).as_os_str().to_owned();
+    let mut zenity_start = OsString::from("--filename=");
+    zenity_start.push(&start);
+    zenity_start.push("/");
+    let zenity = ["--file-selection", "--directory", "--title", TITLE].map(OsString::from);
+    let kdialog = ["--title", TITLE, "--getexistingdirectory"].map(OsString::from);
+    for (program, args, last) in [
+        ("zenity", zenity.as_slice(), zenity_start),
+        ("kdialog", kdialog.as_slice(), start),
+    ] {
+        let Ok(out) = quiet(program).args(args).arg(last).output() else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let path = text.trim_end_matches('\n');
+        return Ok((out.status.success() && !path.is_empty()).then(|| PathBuf::from(path)));
+    }
+    Err("No folder window on this system. Type the folder instead.".to_owned())
+}
+
+/// Where Sortie goes when the player chooses `folder`: into a folder of its
+/// own, unless this already is one.
+pub fn folder_for_game(folder: &Path) -> PathBuf {
+    let named = folder
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("sortie"));
+    if named || installed_version(folder).is_some() {
+        return folder.to_owned();
+    }
+    let name = default_install_dir()
+        .file_name()
+        .map_or_else(|| "Sortie".into(), ToOwned::to_owned);
+    folder.join(name)
+}
+
+/// The folder a player typed or pasted. Explorer copies paths in quotes.
+pub fn typed_folder(text: &str) -> PathBuf {
+    PathBuf::from(text.trim().trim_matches('"').trim())
+}
+
+/// Why Sortie cannot go into `dir`, when that is plain from its name.
+pub fn refuse_folder(dir: &Path) -> Option<&'static str> {
+    if dir.as_os_str().is_empty() {
+        return Some("Choose a folder first.");
+    }
+    if !dir.is_absolute() {
+        return Some(if cfg!(windows) {
+            "Type the whole path, for example D:\\Games\\Sortie."
+        } else {
+            "Type the whole path, for example /home/you/games/sortie."
+        });
+    }
+    dir.is_file().then_some("This is a file, not a folder.")
+}
+
+/// Version of the Sortie that is installed in `dir`.
+pub fn installed_version(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join(INSTALLED_MANIFEST)).ok()?;
+    Manifest::parse(&text).ok().map(|m| m.version)
+}
+
+/// Free bytes on the disk that `dir` is or will be on.
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    let there = dir.ancestors().find(|a| a.is_dir())?;
+    sortie_fetch::free_bytes(there).ok()
+}
+
+/// Whether `dir` holds things that are not Sortie's.
+pub fn has_other_files(dir: &Path) -> bool {
+    installed_version(dir).is_none()
+        && fs::read_dir(dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name() != STATE_DIR && e.file_name() != helper_binary_name())
+        })
+}
+
 /// Copies the currently running `sortie-setup` into `install_dir` if it isn't
 /// already there, so uninstall and future in-game updates can invoke it.
 pub fn ensure_helper_installed(install_dir: &Path) -> Result<(), String> {
@@ -172,7 +281,7 @@ fn pid_alive(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
-    let Ok(out) = Command::new("tasklist")
+    let Ok(out) = quiet("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .output()
     else {
@@ -301,14 +410,9 @@ fn register_windows(
     let exe = install_dir.join("sortie.exe");
     let setup = install_dir.join("sortie-setup.exe");
 
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let lnk =
-            PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs\\Sortie.lnk");
-        create_windows_shortcut(&lnk, &exe, install_dir);
-    }
-    if desktop_icon && let Some(profile) = std::env::var_os("USERPROFILE") {
-        let lnk = PathBuf::from(profile).join("Desktop\\Sortie.lnk");
-        create_windows_shortcut(&lnk, &exe, install_dir);
+    create_windows_shortcut("Programs", &exe, install_dir);
+    if desktop_icon {
+        create_windows_shortcut("Desktop", &exe, install_dir);
     }
 
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sortie";
@@ -341,7 +445,7 @@ fn register_windows(
         ("NoRepair", "REG_DWORD", "1"),
     ];
     for (name, ty, val) in entries {
-        let _ = Command::new("reg")
+        let _ = quiet("reg")
             .args(["add", key, "/v", name, "/t", ty, "/d", val, "/f"])
             .output();
     }
@@ -350,15 +454,22 @@ fn register_windows(
 
 #[cfg(windows)]
 fn unregister_windows() {
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let _ = fs::remove_file(
-            PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs\\Sortie.lnk"),
-        );
+    // Earlier versions always used these two places.
+    for (root, path) in [
+        (
+            "APPDATA",
+            r"Microsoft\Windows\Start Menu\Programs\Sortie.lnk",
+        ),
+        ("USERPROFILE", r"Desktop\Sortie.lnk"),
+    ] {
+        if let Some(root) = std::env::var_os(root) {
+            let _ = fs::remove_file(PathBuf::from(root).join(path));
+        }
     }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        let _ = fs::remove_file(PathBuf::from(profile).join("Desktop\\Sortie.lnk"));
-    }
-    let _ = Command::new("reg")
+    powershell(
+        "foreach($f in 'Programs','Desktop'){Remove-Item -ErrorAction SilentlyContinue -LiteralPath ([IO.Path]::Combine([Environment]::GetFolderPath($f),'Sortie.lnk'))}",
+    );
+    let _ = quiet("reg")
         .args([
             "delete",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sortie",
@@ -367,27 +478,96 @@ fn unregister_windows() {
         .output();
 }
 
+/// Puts a shortcut into one of the player's special folders. Windows is asked
+/// where it is, because OneDrive moves the desktop.
 #[cfg(windows)]
-fn create_windows_shortcut(lnk: &Path, target: &Path, workdir: &Path) {
+fn create_windows_shortcut(special: &str, target: &Path, workdir: &Path) {
     let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$s=(New-Object -COM WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.IconLocation='{},0';$s.Save()",
-        esc(lnk),
+    powershell(&format!(
+        "$s=(New-Object -COM WScript.Shell).CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('{special}'),'Sortie.lnk'));$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.IconLocation='{},0';$s.Save()",
         esc(target),
         esc(workdir),
         esc(target),
-    );
-    let _ = Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output();
+    ));
 }
 
 #[cfg(windows)]
+fn powershell(script: &str) {
+    let _ = quiet("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output();
+}
+
+/// Removes this program once its window is closed: Windows keeps the file of a
+/// running program. The paths go along as variables, so any letter is safe.
+#[cfg(windows)]
 fn schedule_windows_self_delete(install_dir: &Path, helper: &Path) {
-    let cmd = format!(
-        "ping 127.0.0.1 -n 3 >NUL & del /f /q \"{}\" & rmdir \"{}\"",
-        helper.display(),
-        install_dir.display()
-    );
-    let _ = Command::new("cmd").args(["/C", &cmd]).spawn();
+    const SCRIPT: &str = "@echo off\r\n\
+        set /a tries=0\r\n\
+        :again\r\n\
+        ping 127.0.0.1 -n 2 >nul\r\n\
+        del /f /q \"%SORTIE_SETUP%\" 2>nul\r\n\
+        set /a tries+=1\r\n\
+        if exist \"%SORTIE_SETUP%\" if %tries% lss 900 goto again\r\n\
+        rmdir \"%SORTIE_FOLDER%\" 2>nul\r\n\
+        del \"%~f0\"\r\n";
+
+    let temp = std::env::temp_dir();
+    let script = temp.join("sortie-remove.cmd");
+    if fs::write(&script, SCRIPT).is_ok() {
+        let _ = quiet("cmd")
+            .args(["/D", "/C"])
+            .arg(&script)
+            .env("SORTIE_SETUP", helper)
+            .env("SORTIE_FOLDER", install_dir)
+            // A folder that a program is in cannot be removed.
+            .current_dir(temp)
+            .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sortie-setup-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("folder");
+        dir
+    }
+
+    #[test]
+    fn a_chosen_folder_gets_one_of_its_own_inside() {
+        let dir = scratch("choose");
+        let own = folder_for_game(&dir);
+        assert_eq!(own.parent(), Some(dir.as_path()));
+        assert!(own.ends_with("Sortie") || own.ends_with("sortie"));
+        assert_eq!(folder_for_game(&own), own);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn odd_folders_are_refused() {
+        assert!(refuse_folder(&typed_folder("  ")).is_some());
+        assert!(refuse_folder(&typed_folder("Games")).is_some());
+        let dir = scratch("odd");
+        let file = dir.join("a.txt");
+        fs::write(&file, "x").expect("file");
+        assert!(refuse_folder(&file).is_some());
+        let quoted = format!(" \"{}\" ", dir.join("new").display());
+        assert_eq!(refuse_folder(&typed_folder(&quoted)), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn other_files_are_noticed_but_not_an_interrupted_install() {
+        let dir = scratch("other");
+        fs::create_dir(dir.join(STATE_DIR)).expect("state");
+        assert!(!has_other_files(&dir));
+        fs::write(dir.join("holiday.jpg"), "x").expect("file");
+        assert!(has_other_files(&dir));
+        assert!(free_bytes(&dir.join("not/yet/there")).is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
 }

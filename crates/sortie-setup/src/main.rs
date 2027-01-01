@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+mod canvas;
+mod field;
 mod gui;
 mod platform;
 mod render;
@@ -13,9 +15,9 @@ use std::process::ExitCode;
 
 use sortie_update::{StageProgress, pack_directory};
 
-use crate::gui::{install_from_remote, run_gui};
+use crate::gui::{demo_view, install_from_remote, run_gui};
 use crate::platform::{default_install_dir, launch_game, uninstall_files};
-use crate::render::{Canvas, ScreenState, ViewModel};
+use crate::render::Painter;
 
 const USAGE: &str = "\
 Usage: sortie-setup [OPTIONS]
@@ -34,8 +36,9 @@ Options:
   --pack-release <SRC> <OUT> <VERSION> <PLATFORM>
                                  Build sortie-<platform>.files and .manifest from SRC into OUT
   --screenshot <PATH>            Render the setup window to a PNG and exit
-  --demo-state <ready|progress|done>
+  --demo-state <ready|update|error|progress|done|uninstall|removed>
                                  State to draw with --screenshot (default: ready)
+  --scale <NUMBER>               Size of the window against normal (default: the screen's)
   -h, --help                     Show this help
   -V, --version                  Show the version";
 
@@ -68,6 +71,7 @@ fn run<I: IntoIterator<Item = String>>(args: I) -> Result<(), String> {
     let mut wait_pid: u32 = 0;
     let mut screenshot: Option<PathBuf> = None;
     let mut demo_state = String::from("ready");
+    let mut scale: Option<f32> = None;
 
     while let Some(arg) = args.next() {
         let mut next_val = |flag: &str| {
@@ -96,6 +100,15 @@ fn run<I: IntoIterator<Item = String>>(args: I) -> Result<(), String> {
             }
             "--screenshot" => screenshot = Some(PathBuf::from(next_val("--screenshot")?)),
             "--demo-state" => demo_state = next_val("--demo-state")?,
+            "--scale" => {
+                let s = next_val("--scale")?;
+                scale = Some(
+                    s.parse()
+                        .ok()
+                        .filter(|v| (0.5..=4.0).contains(v))
+                        .ok_or_else(|| format!("invalid --scale `{s}`"))?,
+                );
+            }
             "--pack-release" => {
                 let src = PathBuf::from(next_val("--pack-release <SRC>")?);
                 let out = PathBuf::from(next_val("--pack-release <OUT>")?);
@@ -117,38 +130,11 @@ fn run<I: IntoIterator<Item = String>>(args: I) -> Result<(), String> {
     }
 
     if let Some(shot_path) = screenshot {
-        let target_dir = dir
-            .unwrap_or_else(default_install_dir)
-            .to_string_lossy()
-            .into_owned();
-        let state = match demo_state.as_str() {
-            "ready" => ScreenState::Ready {
-                version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-                size_label: Some("352 MB".to_owned()),
-            },
-            "progress" => ScreenState::Installing {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-                done_bytes: 148_000_000,
-                total_bytes: 352_000_000,
-                files_done: 64,
-                files_total: 142,
-                waiting: false,
-            },
-            "done" => ScreenState::Done {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-            },
-            other => return Err(format!("unknown --demo-state `{other}`")),
-        };
-        let vm = ViewModel {
-            install_dir: target_dir,
-            editing_dir: false,
-            desktop_icon: true,
-            state,
-            hover: (-1, -1),
-        };
-        let mut canvas = Canvas::new()?;
-        canvas.draw(&vm);
-        canvas.save_png(&shot_path)?;
+        let target = dir.unwrap_or_else(default_install_dir);
+        let view = demo_view(&demo_state, &target)?;
+        let mut painter = Painter::new(scale.unwrap_or(1.0))?;
+        painter.draw(&view);
+        painter.canvas.save_png(&shot_path)?;
         return Ok(());
     }
 
@@ -162,13 +148,13 @@ fn run<I: IntoIterator<Item = String>>(args: I) -> Result<(), String> {
         if silent {
             return uninstall_files(&target);
         }
-        return run_gui(Some(target.clone()), Some(target));
+        return run_gui(target, true, scale);
     }
 
     if install_cli {
         let target = dir.unwrap_or_else(default_install_dir);
         let progress = StageProgress::default();
-        let ver = install_from_remote(&target, desktop_icon, &progress)?;
+        let ver = install_from_remote(&target, desktop_icon, &progress, &|_| {})?;
         eprintln!("Installed Sortie {ver} into {}", target.display());
         if launch {
             launch_game(&target)?;
@@ -176,5 +162,5 @@ fn run<I: IntoIterator<Item = String>>(args: I) -> Result<(), String> {
         return Ok(());
     }
 
-    run_gui(dir, None)
+    run_gui(dir.unwrap_or_else(default_install_dir), false, scale)
 }

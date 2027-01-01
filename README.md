@@ -297,7 +297,7 @@ Medium sits between Low and High. Counts above are for this chase view at 1280 Ã
 
 Prebuilt downloads are published on the [latest release](https://github.com/atharvajshinde/Sortie/releases/latest) page and linked from the [Sortie website](https://atharvajshinde.github.io/Sortie/).
 
-- **Windows 10 and 11:** Download and run the `-setup.exe` installer (or grab the offline `.zip` archive). It installs per-user with no administrator privileges and self-updates via delta patches under **Settings > Updates**. The binary is unsigned, so Windows SmartScreen may warn you: click **More info**, then **Run anyway**.
+- **Windows 10 and 11:** Download and run the `-setup.exe` installer (or grab the offline `.zip` archive). Choose any folder with **Browse**, or paste its path. It installs per-user with no administrator privileges and self-updates via delta patches under **Settings > Updates**. The binary is unsigned, so Windows SmartScreen may warn you: click **More info**, then **Run anyway**.
 - **Linux:** Download the `-setup` installer, `.tar.zst` archive, `.deb`, `.AppImage`, or `.flatpak`. The setup binary and `.tar.zst` archive self-update in place inside Sortie; distro packages notify you and link to the release page.
 - **Android (experimental):** Requires Android 8 or newer. APKs are built in [GitHub Actions](https://github.com/atharvajshinde/Sortie/actions/workflows/android.yml) (GitHub sign-in required to download artifacts). Left thumb flies, right thumb controls throttle and weapons, dragging looks around, and gamepads are supported. Quality defaults to Low; Medium, High, and terrain packs can be enabled in **Settings > Graphics**.
 

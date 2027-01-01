@@ -15,12 +15,16 @@ path = "src/main.rs"
 ab_glyph.workspace = true
 png.workspace = true
 sdl2.workspace = true
+sortie-fetch.workspace = true
 sortie-update.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rfd.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true
