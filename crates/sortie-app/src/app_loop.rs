@@ -250,6 +250,9 @@ fn open_game(
         if let Some(path) = &opts.reel {
             game.set_reel(path);
         }
+        if let Some(path) = &opts.tour {
+            game.set_tour(path);
+        }
         if let Some(at_s) = opts.film_at {
             game.go_to_film(at_s);
         }
@@ -284,8 +287,6 @@ fn open_game(
     Ok(game)
 }
 
-/// Game time between two pictures of `--record`, however long they take.
-const RECORD_STEP_S: f64 = 1.0 / 30.0;
 /// Game time between two frames of `--fixed-step`.
 const FIXED_STEP_S: f64 = 1.0 / 60.0;
 
@@ -486,7 +487,7 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         // A server does not wait for the pictures of a slow machine.
         let online = opts.host || opts.join.is_some();
         let dt_s = if opts.record.is_some() && !online {
-            RECORD_STEP_S
+            1.0 / f64::from(opts.record_fps)
         } else if opts.fixed_step {
             FIXED_STEP_S
         } else {
@@ -777,9 +778,19 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
         );
         if opts.plain {
             scene.hud = None;
+            if let Some(c) = &mut scene.cockpit {
+                c.hud.show_panel = false;
+            }
             if let Some(ui) = &mut scene.ui_overlay {
                 *ui = UiOverlay {
                     night: ui.night,
+                    large_names: true,
+                    // Empty, unless a tour names what its hand is at.
+                    controls: if opts.tour.is_some() {
+                        std::mem::take(&mut ui.controls)
+                    } else {
+                        Vec::new()
+                    },
                     // A film still fades at both ends.
                     letterbox: ui.letterbox.take().map(|l| Letterbox {
                         bar: 0.0,

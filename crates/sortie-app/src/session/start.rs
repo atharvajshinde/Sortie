@@ -105,6 +105,7 @@ impl FlightSession {
             night_film: None,
             wants_film: true,
             reel: None,
+            tour: None,
             active_mission_idx: None,
             mission_eval_accum_s: 0.0,
             accumulator_s: 0.0,

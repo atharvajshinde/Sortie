@@ -54,6 +54,7 @@ use crate::reel::Reel;
 use crate::steering::Steering;
 use crate::tap_hold::TapHold;
 use crate::thunder::Thunder;
+use crate::tour::Tour;
 use crate::tremor::{Heard, Tremor};
 use crate::wardrobe::Squad;
 
@@ -69,6 +70,7 @@ mod reels;
 mod screens;
 mod sensors;
 mod test_kit;
+mod tours;
 #[cfg(test)]
 mod training_flights;
 mod weapons;
@@ -158,6 +160,8 @@ pub struct FlightSession {
     night_film: Option<NightFilm>,
     /// A flight for the camera (`--reel`).
     pub reel: Option<Reel>,
+    /// A tour of the cockpit (`--tour`).
+    pub tour: Option<Tour>,
     /// The player wants to see it.
     pub wants_film: bool,
     /// Index of the active mission in the discovered list (for restart).
@@ -603,6 +607,7 @@ impl FlightSession {
         self.step_second_button(terrain);
         self.step_night_film(clamped_dt);
         self.step_reel(&ground, clamped_dt);
+        self.step_tour(clamped_dt);
 
         // The lock goes with its target, or with the radar's power.
         if let Some(tid) = self.locked_target_id

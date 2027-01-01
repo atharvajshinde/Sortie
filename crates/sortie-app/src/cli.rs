@@ -107,10 +107,14 @@ pub struct Options {
     /// The first of these pictures and of the sound, in seconds; what is
     /// before is flown but not drawn.
     pub record_from_s: f64,
+    /// Pictures of `record` for each second of flight.
+    pub record_fps: u32,
     /// Pictures without black bars, fades and words.
     pub plain: bool,
     /// Cameras and flight from this file.
     pub reel: Option<PathBuf>,
+    /// Camera and hand in the cockpit from this file.
+    pub tour: Option<PathBuf>,
     /// Go straight to this second of the mission's film.
     pub film_at: Option<f64>,
     /// 3D resolution scale: `Some(None)` is dynamic, `Some(Some(s))` pinned;
@@ -182,8 +186,10 @@ impl Default for Options {
             trip_demo: false,
             record: None,
             record_from_s: 0.0,
+            record_fps: 30,
             plain: false,
             reel: None,
+            tour: None,
             film_at: None,
             render_scale: None,
             motion_blur: None,
@@ -286,11 +292,13 @@ Options:
   --taxi-demo <M>              Watch the computer taxi to the runway, from M metres along the way; 0 starts on the
                                parking spot with the ground crew
   --trip-demo                  Watch it taxi out, fly once round the field, land and come back to the stand
-  --record <DIR>               Save every frame as PNG, 30 for each second of flight, and the sound as sound.wav;
+  --record <DIR>               Save every frame as PNG, 30 for each second of flight (see --record-fps), and the sound as sound.wav;
                                online as many as the machine draws
   --record-from <SECONDS>      Fly this long before the first picture of --record, without drawing
+  --record-fps <N>             Pictures of --record for each second of flight, 10 to 120 (default: 30)
   --plain                      No panel, cards, black bars or words in the pictures
   --reel <FILE>                Cameras, flight and shots from a file, for videos (see scripts/trailer.py)
+  --tour <FILE>                Camera and hand in the cockpit from a file, for videos (see scripts/cockpit_videos.py)
   --film-at <SECONDS>          With --mission 21_moon_shadow: go straight to this second of its film; -3 is just before it
   --profiler                   Start with the profiler panel shown (F3 toggles it)
   --no-profiler                Keep the profiler hidden (the default)
@@ -623,6 +631,13 @@ where
                     .filter(|s| (0.0..=600.0).contains(s))
                     .ok_or_else(|| format!("--record-from expects 0 to 600 seconds, got `{v}`"))?;
             }
+            "--record-fps" => {
+                let v = value("--record-fps")?;
+                opts.record_fps = (v.parse().ok())
+                    .filter(|n| (10..=120).contains(n))
+                    .ok_or_else(|| format!("--record-fps expects 10 to 120, got `{v}`"))?;
+            }
+            "--tour" => opts.tour = Some(PathBuf::from(value("--tour")?)),
             "--reel" => opts.reel = Some(PathBuf::from(value("--reel")?)),
             "--plain" => opts.plain = true,
             "--film-at" => {

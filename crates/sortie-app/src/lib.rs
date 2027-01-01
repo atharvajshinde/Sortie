@@ -57,6 +57,7 @@ mod store;
 mod tap_hold;
 mod thunder;
 mod touch;
+mod tour;
 mod training;
 mod tremor;
 mod updater;

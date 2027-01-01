@@ -314,6 +314,15 @@ impl Cockpit {
             });
     }
 
+    /// Notes that the hand of a tour is at the control with this id, if the
+    /// camera sees it.
+    pub fn point_at(&mut self, eye: Option<&Eye>, id: Option<&str>) {
+        self.hovered = id.and_then(|id| self.fittings.find(id)).filter(|i| {
+            let site = self.fittings.sites[*i].as_ref();
+            (eye.zip(site)).is_some_and(|(eye, s)| eye.project(s).is_some_and(|s| s.is_visible()))
+        });
+    }
+
     /// Of an open cover and its switch, the one nearer to the pointer.
     fn nearer(
         &self,
@@ -376,6 +385,19 @@ impl Cockpit {
     #[cfg(test)]
     pub fn id(&self, i: usize) -> &str {
         &self.control(i).id
+    }
+
+    /// Works the control with this id, and keeps hold of it if it `holds`.
+    /// False if the jet has none.
+    pub fn touch(&mut self, id: &str, push: Push, holds: bool, places: &mut Places) -> bool {
+        let Some(i) = self.fittings.find(id) else {
+            return false;
+        };
+        if holds {
+            self.held = Some((i, 0.0));
+        }
+        self.work(i, push, places);
+        true
     }
 
     /// The mouse button is up again.

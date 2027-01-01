@@ -14,11 +14,20 @@ use crate::film::{Film, Projector};
 use crate::films::{self};
 use crate::menu::Page;
 use crate::reel::Reel;
+use crate::tour::Tour;
 
 impl Game {
     /// Some key or button went down: during the film of a mission that skips it.
     pub fn any_key(&mut self) {
         self.key_pressed = true;
+    }
+
+    /// Shows the cockpit as the file at `path` says.
+    pub fn set_tour(&mut self, path: &Path) {
+        let tour = Tour::load(path).map_err(|e| tracing::warn!("no tour: {e}"));
+        if let Some(f) = &mut self.flight {
+            f.session.tour = tour.ok();
+        }
     }
 
     /// Has the flight filmed as the file at `path` says.

@@ -184,6 +184,12 @@ impl FlightSession {
     /// Labels on the panel: the control that is pointed at, and the one that
     /// the checklist asks for.
     pub fn control_tags(&self) -> Vec<ControlTag> {
+        if self.tour.is_some() {
+            // A tour shows where its own hand is, not what the checklist wants.
+            return (self.eye.as_ref())
+                .map(|eye| self.cockpit.tags(eye, &self.places(), None))
+                .unwrap_or_default();
+        }
         let Some(eye) = self.eye.as_ref().filter(|_| self.pointer_free()) else {
             return Vec::new();
         };

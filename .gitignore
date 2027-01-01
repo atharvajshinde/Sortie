@@ -13,6 +13,9 @@
 /assets/prepared/
 /assets/baked/
 /.cache/
+
+# Recorded videos (scripts/trailer.py, scripts/cockpit_videos.py)
+/.scratch/
 __pycache__/
 *.pyc
 

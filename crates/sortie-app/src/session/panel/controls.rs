@@ -4,7 +4,7 @@ use sortie_input::{ActionFrame, ButtonAction};
 use sortie_sim::systems::Switch;
 
 use super::NOTE_S;
-use crate::cockpit::{Push, Role};
+use crate::cockpit::{Places, Push, Role};
 use crate::session::FlightSession;
 use crate::steering::MouseSteering;
 
@@ -184,17 +184,26 @@ impl FlightSession {
         }
         let mut p = self.places();
         self.cockpit.push(push, &mut p);
+        self.take_places(&p);
+    }
+
+    /// Takes over what the pilot has set by hand, and leaves it to them.
+    pub(in crate::session) fn take_places(&mut self, p: &Places) {
         for (s, _) in p.panel.moved_since(&self.inputs.panel) {
             if !s.springs() {
                 self.helper.touch(s);
             }
         }
-        self.put(&p);
+        self.put(p);
     }
 
     /// Looks for the control under the pointer. Call once the frame's scene
     /// is built.
     pub fn aim_pointer(&mut self) {
+        if let Some(tour) = &self.tour {
+            self.cockpit.point_at(self.eye.as_ref(), tour.at_hand());
+            return;
+        }
         // While the mouse turns the view, the middle of it is the pointer.
         let at = if self.camera.uses_mouse() {
             Some([0.5; 2])

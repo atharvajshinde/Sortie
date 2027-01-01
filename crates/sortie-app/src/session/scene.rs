@@ -368,6 +368,7 @@ impl FlightSession {
             // Heard from afar, only the engine carries.
             self.shaking = Heard::default();
         }
+        self.tour_view(&mut pose, jet_pos, jet_rot);
         let wind = frames::ned_to_render_vec(self.world.known_wind(p_state.pos_ned_m, &ground));
         let airspeed_mps = if rides {
             (jet_vel_render - wind).as_vec3()

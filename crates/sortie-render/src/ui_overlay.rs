@@ -214,6 +214,8 @@ pub struct UiOverlay {
     pub banner: Option<UiBanner>,
     /// Controls of the cockpit that are pointed at or wanted.
     pub controls: Vec<ControlTag>,
+    /// Twice the size for them, for videos that are watched on a phone.
+    pub large_names: bool,
     /// One-line notice at the top right (e.g. the music track).
     pub toast: Option<String>,
     /// Frame rate, when the player asked to see it.
@@ -236,9 +238,14 @@ pub fn draw(overlay: &mut Overlay, width: u32, height: u32, corner_end: f32, ui:
     if let Some(touch) = &ui.touch {
         crate::ui::draw_touch(&mut p, touch);
     }
+    let usual = p.m;
+    if ui.large_names {
+        p.m = crate::ui::UiMetrics::new(2 * width, 2 * height);
+    }
     for tag in &ui.controls {
         crate::ui::draw_control(&mut p, width, height, tag);
     }
+    p.m = usual;
     if let Some(banner) = &ui.banner {
         crate::ui::draw_banner(&mut p, banner);
     }
