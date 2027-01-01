@@ -541,7 +541,7 @@ impl Game {
                     with_own_switches(card, &f.session)
                 };
                 let p = f.session.world.player().state.render_pos_m();
-                let home = leaving_area_return_heading_deg(p.x, p.z, t.extent_m());
+                let home = leaving_area_return_heading_deg(p.x, p.z, t.middle_m(), t.extent_m());
                 ui.banner = with_subtitle(with_leaving_area_banner(objective, home), subtitle);
                 // The music page shows the player itself; in flight a
                 // notice is enough.

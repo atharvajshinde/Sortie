@@ -393,7 +393,11 @@ fn light_through(tau: f64) -> f32 {
 impl CloudLayer {
     /// Lays out the usual clouds over `terrain` and uploads the puff atlas.
     pub fn new(gl: &Gl, terrain: &Terrain, tier: QualityTier) -> Result<Self, GlError> {
-        let ground = (terrain.origin_m(), terrain.extent_m(), terrain.max_m());
+        let ground = (
+            terrain.origin_m(),
+            terrain.extent_m(),
+            terrain.clouds_over_m(),
+        );
         let low = LowClouds::new(gl, Weather::default(), ground, tier)?;
         let program = CloudQuads::program(gl, "clouds", CLOUD_FRAG)?;
         let atlas_bytes = puff_atlas(PUFF_TILE);

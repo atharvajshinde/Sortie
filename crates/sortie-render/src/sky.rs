@@ -60,6 +60,13 @@ impl SkyPalette {
     pub fn nordic() -> Self {
         Self::new(Srgb8::new(40, 62, 74), 3.2e-5, 1_500.0)
     }
+
+    /// Kashmir valley and the high range. ESTIMATED: about 100 km visibility
+    /// on the valley floor at 1,600 m after rain, and much more above it. The
+    /// density is that at sea level, as in the others.
+    pub fn kashmir() -> Self {
+        Self::new(Srgb8::new(122, 116, 98), 5.0e-5, 1_800.0)
+    }
 }
 
 /// Where the sky is viewed from.

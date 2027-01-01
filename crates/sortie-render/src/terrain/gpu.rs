@@ -367,8 +367,7 @@ pub(super) struct RunwaySurface {
 impl RunwaySurface {
     fn from_desc(af: &sortie_terrain::desc::AirfieldDesc) -> Self {
         let hdg = af.heading_deg.to_radians();
-        let along = runway_designator(af.heading_deg);
-        let reciprocal = runway_designator(af.heading_deg + 180.0);
+        let [along, reciprocal] = af.numbers().map(painted_digits);
         Self {
             center_xz_m: [af.center_x_m as f32, af.center_z_m as f32],
             dir_xz: [hdg.sin() as f32, -hdg.cos() as f32],
@@ -394,13 +393,9 @@ impl RunwaySurface {
 /// `AIRFIELD_FAR_M` in `terrain.frag`: from here on the airfield is faded out.
 const AIRFIELD_FAR_M: f64 = 5000.0;
 
-/// Painted designator for a runway heading in degrees, as (tens, units);
-/// tens is -1 for single-digit numbers, which carry no leading zero.
-pub(super) fn runway_designator(heading_deg: f64) -> (f32, f32) {
-    let mut n = (heading_deg.rem_euclid(360.0) / 10.0).round() as i32 % 36;
-    if n == 0 {
-        n = 36;
-    }
+/// A runway number as it is painted, (tens, units); tens is -1 for
+/// single-digit numbers, which carry no leading zero.
+pub(super) fn painted_digits(n: u32) -> (f32, f32) {
     let tens = if n >= 10 { (n / 10) as f32 } else { -1.0 };
     (tens, (n % 10) as f32)
 }

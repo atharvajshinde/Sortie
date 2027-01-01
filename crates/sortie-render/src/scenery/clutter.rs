@@ -194,7 +194,9 @@ fn push_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, rank: f32, color: [u8; 4], u
 fn rock_tone(sky: SkyPreset) -> [f32; 3] {
     match sky {
         SkyPreset::Nordic => [108.0, 108.0, 103.0],
-        SkyPreset::HighDesert | SkyPreset::Temperate => [130.0, 122.0, 110.0],
+        SkyPreset::HighDesert | SkyPreset::Temperate | SkyPreset::HighMountain => {
+            [130.0, 122.0, 110.0]
+        }
     }
 }
 
@@ -287,6 +289,18 @@ const STRAW: Species = species(
 
 /// What a place grows: share of boulders, then plants to choose from evenly.
 fn community(sky: SkyPreset, growth: Growth, grass: bool) -> (f64, &'static [Species]) {
+    if sky == SkyPreset::HighMountain {
+        return match (growth, grass) {
+            (Growth::Rock, false) => (0.45, &[JUNIPER]),
+            (Growth::Scrub, false) => (0.05, &[JUNIPER, WILLOW, BUNCH_GRASS]),
+            (Growth::Meadow, false) => (0.01, &[WILLOW, GREEN_GRASS, BUNCH_GRASS]),
+            (Growth::Wood, false) => (0.05, &[JUNIPER, FERN, WILLOW]),
+            (Growth::Meadow, true) => (0.0, &[GREEN_GRASS, GREEN_GRASS, STRAW]),
+            (Growth::Wood, true) => (0.04, &[FERN, GREEN_GRASS]),
+            (Growth::Scrub, true) => (0.10, &[BUNCH_GRASS, GREEN_GRASS, STRAW]),
+            (Growth::Rock, true) => (0.50, &[BUNCH_GRASS]),
+        };
+    }
     let north = sky == SkyPreset::Nordic;
     match (north, growth, grass) {
         (false, Growth::Rock, false) => (0.45, &[SAGE, RABBITBRUSH, JUNIPER]),

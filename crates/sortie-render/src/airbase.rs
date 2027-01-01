@@ -999,12 +999,8 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
         }
         windsock(b, -s * (half_w + 42.0), end + s * 380.0);
     }
-    // Named like the painted numbers, by the heading in tens of degrees.
-    let tens = |deg: f64| match (deg / 10.0).round().rem_euclid(36.0) as u32 {
-        0 => 36,
-        n => n,
-    };
-    let (a, c) = (tens(af.heading_deg), tens(af.heading_deg + 180.0));
+    // Named like the painted numbers.
+    let [a, c] = af.numbers();
     let runway = format!("{}-{}", a.min(c), a.max(c));
     signs::taxi_signs(b, af.length_m, &runway);
 }

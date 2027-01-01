@@ -460,7 +460,7 @@ impl FlightSession {
                     .map(|(u, v, _)| [u, v]),
                     bearing_deg: bearing,
                     distance_m: dist,
-                    label: runway_name(af.heading_deg),
+                    label: runway_name(af),
                 }
             })
         });
@@ -1152,6 +1152,7 @@ fn sky_palette(terrain: &Terrain, haze: f32) -> SkyPalette {
         SkyPreset::Temperate => SkyPalette::temperate(),
         SkyPreset::HighDesert => SkyPalette::sierra(),
         SkyPreset::Nordic => SkyPalette::nordic(),
+        SkyPreset::HighMountain => SkyPalette::kashmir(),
     };
     palette.haze_density_per_m *= haze;
     palette

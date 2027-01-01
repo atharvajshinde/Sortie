@@ -7,7 +7,7 @@ use crate::camera::{CameraBasis, direction};
 use crate::lit::view_projection;
 use crate::sky::SkyView;
 
-use super::gpu::{RunwaySurface, runway_designator};
+use super::gpu::{RunwaySurface, painted_digits};
 use super::{Frustum, PackLook, lod_settings_for_tier};
 
 #[test]
@@ -42,13 +42,9 @@ fn only_ground_near_the_runway_is_airfield() {
 }
 
 #[test]
-fn runway_designators_follow_heading() {
-    assert_eq!(runway_designator(340.0), (3.0, 4.0));
-    assert_eq!(runway_designator(160.0), (1.0, 6.0));
-    assert_eq!(runway_designator(4.0), (3.0, 6.0));
-    assert_eq!(runway_designator(184.0), (1.0, 8.0));
-    assert_eq!(runway_designator(92.0), (-1.0, 9.0));
-    assert_eq!(runway_designator(-20.0), (3.0, 4.0));
+fn single_digit_runways_have_no_leading_zero() {
+    assert_eq!(painted_digits(34), (3.0, 4.0));
+    assert_eq!(painted_digits(9), (-1.0, 9.0));
 }
 
 #[test]

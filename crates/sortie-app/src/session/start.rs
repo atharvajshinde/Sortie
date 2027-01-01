@@ -462,6 +462,7 @@ fn climate(terrain: &Terrain) -> Climate {
         SkyPreset::HighDesert => (0.32, 4_790.0),
         SkyPreset::Temperate => (0.72, 3_500.0),
         SkyPreset::Nordic => (0.76, 3_000.0),
+        SkyPreset::HighMountain => (0.55, 5_300.0),
     };
     Climate {
         surface_humidity,

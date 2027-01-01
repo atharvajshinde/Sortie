@@ -137,7 +137,7 @@ pub fn cover(terrain: &Terrain) -> Arc<dyn GroundCover> {
 /// The low clouds over a map, for everybody who flies there in this weather.
 pub fn clouds(terrain: &Terrain, weather: Weather, wind: Wind) -> Clouds {
     let (corner, side) = (terrain.origin_m(), terrain.extent_m());
-    Clouds::over(corner, side, terrain.max_m(), weather, wind)
+    Clouds::over(corner, side, terrain.clouds_over_m(), weather, wind)
 }
 
 /// The ships that sail on the sea of the map in `dir`. A list that cannot be

@@ -45,6 +45,8 @@ impl GroundLook {
                 .map(|_| tier == QualityTier::Potato),
             snow_m: match terrain.desc.sky {
                 SkyPreset::Nordic => Some([450.0, 700.0]),
+                // As low as the satellite saw it lie in shade.
+                SkyPreset::HighMountain => Some([3_300.0, 3_650.0]),
                 SkyPreset::Temperate | SkyPreset::HighDesert => None,
             },
             nordic: terrain.desc.sky == SkyPreset::Nordic,

@@ -102,7 +102,7 @@ fn play_in(
     world.clouds = Clouds::over(
         terrain.origin_m(),
         terrain.extent_m(),
-        terrain.max_m(),
+        terrain.clouds_over_m(),
         weather,
         weather.wind(),
     );
