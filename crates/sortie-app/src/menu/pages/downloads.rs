@@ -391,9 +391,15 @@ pub(super) fn credits() -> Vec<Row> {
         fact("Nordland, heights, roads", "Kartverket, CC BY 4.0"),
         fact("Nordland, colours", "EOX and Copernicus, CC BY 4.0"),
         fact("Nordland, land cover", "ESA WorldCover, CC BY 4.0"),
+        fact("Himalayas, heights", "Copernicus DEM, free licence"),
+        fact("Himalayas, colours", "EOX and Copernicus, CC BY 4.0"),
+        fact("Himalayas, land cover", "ESA WorldCover, CC BY 4.0"),
         fact("Ground close up", "Poly Haven, CC0"),
         text(
             "Nordland: heights, roads and streams (c) Kartverket. Colours: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Land cover (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. All changed.",
+        ),
+        text(
+            "Himalayas: produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Colours and land cover as for Nordland. All changed. The buildings of the airfield are the game's own.",
         ),
         heading("Lettering"),
         fact("B612", "The B612 Project Authors, OFL 1.1"),

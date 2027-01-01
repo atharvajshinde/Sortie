@@ -8,7 +8,7 @@ use crate::lit::view_projection;
 use crate::sky::SkyView;
 
 use super::gpu::{RunwaySurface, painted_digits};
-use super::{Frustum, PackLook, lod_settings_for_tier};
+use super::{Frustum, PackLook, lod_for_tier};
 
 #[test]
 fn pack_programs_carry_their_constants() {
@@ -74,7 +74,7 @@ fn tier_lod_settings_validate_without_an_outer_map() {
     // Without its outer part, which every other test here has.
     let tree = LodTree::build(&terrain.heightfield).expect("valid tree");
     for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
-        let ranges = LodRanges::new(tree.levels(), &lod_settings_for_tier(tier, &tree));
+        let (_, ranges) = lod_for_tier(tier, &tree);
         assert!(
             ranges.validate(&tree).is_ok(),
             "tier {tier:?} failed LOD validation: {:?}",
@@ -85,15 +85,25 @@ fn tier_lod_settings_validate_without_an_outer_map() {
 
 #[test]
 fn sierra_lod_selection_has_no_gaps_or_budget_overrun() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain/sierra");
-    if !dir.join("terrain.ron").is_file() {
-        return;
-    }
-    let terrain = Terrain::load(&dir).expect("loads sierra");
-    let scene = crate::scene::TestScene::Terrain.frame(2.0, 1280, 720);
+    lod_selection_has_no_gaps_or_budget_overrun(crate::scene::TestScene::Terrain);
+}
+
+/// Its outer map has another centre than the core.
+#[test]
+fn himalayas_lod_selection_has_no_gaps_or_budget_overrun() {
+    lod_selection_has_no_gaps_or_budget_overrun(crate::scene::TestScene::HimalayasPeak);
+}
+
+fn lod_selection_has_no_gaps_or_budget_overrun(scene: crate::scene::TestScene) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/terrain")
+        .join(scene.map());
+    let terrain = Terrain::load(&dir).expect("loads the map");
+    let scene = scene.frame(2.0, 1280, 720);
     let vp = view_projection(&scene.view);
     let frustum = Frustum::from_view_proj(vp);
     let full_half = terrain.extent_m() * 0.5;
+    let mid = terrain.middle_m();
     for tier in [QualityTier::Potato, QualityTier::Medium, QualityTier::High] {
         let min_level = match tier {
             QualityTier::Potato => 2,
@@ -101,8 +111,7 @@ fn sierra_lod_selection_has_no_gaps_or_budget_overrun() {
             QualityTier::High => 0,
         };
         let tree = LodTree::build_for_terrain(&terrain, min_level).expect("tree");
-        let settings = lod_settings_for_tier(tier, &tree);
-        let ranges = LodRanges::new(tree.levels(), &settings);
+        let (settings, ranges) = lod_for_tier(tier, &tree);
         let valid = ranges.validate(&tree);
         assert!(valid.is_ok(), "tier {tier:?} failed validate: {valid:?}");
 
@@ -112,10 +121,10 @@ fn sierra_lod_selection_has_no_gaps_or_budget_overrun() {
         let probe_n = 80;
         for j in 0..probe_n {
             for i in 0..probe_n {
-                let x =
-                    -full_half + (f64::from(i) + 0.37) / f64::from(probe_n) * terrain.extent_m();
-                let z =
-                    -full_half + (f64::from(j) + 0.61) / f64::from(probe_n) * terrain.extent_m();
+                let x = mid.x - full_half
+                    + (f64::from(i) + 0.37) / f64::from(probe_n) * terrain.extent_m();
+                let z = mid.y - full_half
+                    + (f64::from(j) + 0.61) / f64::from(probe_n) * terrain.extent_m();
                 let count = all_draws.iter().filter(|d| d.covers(&tree, x, z)).count();
                 assert_eq!(
                     count, 1,
@@ -140,7 +149,7 @@ fn sierra_lod_selection_has_no_gaps_or_budget_overrun() {
         let lim = (full_half - 1000.0) as i32;
         for gz in (-lim..=lim).step_by(step as usize) {
             for gx in (-lim..=lim).step_by(step as usize) {
-                let (x, z) = (f64::from(gx), f64::from(gz));
+                let (x, z) = (mid.x + f64::from(gx), mid.y + f64::from(gz));
                 let h = terrain.height_at(x, z);
                 let pt = Aabb {
                     min: DVec3::new(x - 10.0, h - 10.0, z - 10.0),
@@ -309,8 +318,7 @@ fn sierra_core_outer_agreement_and_border_watertightness() {
             QualityTier::High => 0,
         };
         let tree = LodTree::build_for_terrain(&terrain, min_level).expect("tree");
-        let settings = lod_settings_for_tier(tier, &tree);
-        let ranges = LodRanges::new(tree.levels(), &settings);
+        let (settings, ranges) = lod_for_tier(tier, &tree);
         let mut draws = Vec::new();
         for cam in cameras {
             tree.select(cam, &ranges, &mut |_| true, &mut draws);

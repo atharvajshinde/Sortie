@@ -252,6 +252,14 @@ mod tests {
                     [16_000.0, 400.0, 8_000.0],
                 ],
             ),
+            (
+                "himalayas",
+                [
+                    [3_000.0, 60.0, -2_000.0],
+                    [60_000.0, 100.0, 0.0],
+                    [100_000.0, 300.0, 9_000.0],
+                ],
+            ),
         ] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../data/terrain")
@@ -308,7 +316,7 @@ mod tests {
     /// The ground close by is finer than the data, but stays within the margins.
     #[test]
     fn the_margins_cover_the_shape_between_the_samples() {
-        for map in ["sierra", "nordland"] {
+        for map in ["sierra", "nordland", "himalayas"] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../data/terrain")
                 .join(map);
