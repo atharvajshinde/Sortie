@@ -1,6 +1,6 @@
 use glam::{DVec2, DVec3, Vec3};
 use sortie_terrain::Terrain;
-use sortie_terrain::lod::{Aabb, LodRanges, LodTree};
+use sortie_terrain::lod::{Aabb, LodTree};
 
 use crate::atmosphere::QualityTier;
 use crate::camera::{CameraBasis, direction};
@@ -318,7 +318,7 @@ fn sierra_core_outer_agreement_and_border_watertightness() {
             QualityTier::High => 0,
         };
         let tree = LodTree::build_for_terrain(&terrain, min_level).expect("tree");
-        let (settings, ranges) = lod_for_tier(tier, &tree);
+        let (_, ranges) = lod_for_tier(tier, &tree);
         let mut draws = Vec::new();
         for cam in cameras {
             tree.select(cam, &ranges, &mut |_| true, &mut draws);
