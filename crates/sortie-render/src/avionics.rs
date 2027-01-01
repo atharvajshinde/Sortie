@@ -488,6 +488,15 @@ impl<const N: usize> TextBlock<N> {
 
 /// The five lines of the display below the HUD.
 pub type PageText = TextBlock<5>;
+/// What the page with the keys on its glass shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EntryReadout {
+    /// What is being set, or all that is set while nothing is.
+    pub lines: PageText,
+    /// Keys of [`sortie_assets::displays::PAD`] that are lit, one bit each.
+    pub lit: u32,
+}
+
 /// Most lines of a list on a screen.
 pub const LIST: usize = 20;
 /// Most tanks and steerpoints that a page shows.
@@ -725,6 +734,8 @@ pub struct AvionicsState {
     pub systems: SystemsReadout,
     /// The page that the up-front keys have opened.
     pub page: Option<PageText>,
+    /// The same for a jet that has its keys on a screen.
+    pub entry: EntryReadout,
     /// What the altimeter shows on top of the true height, m.
     pub altimeter_off_m: f32,
     /// How far the knob has moved the ball of the attitude indicator, radians.

@@ -1,9 +1,11 @@
 //! Fuel, flight controls, situation, map and the pages that are lists.
 
+use sortie_assets::displays::{PAD, PAD_STEP, pad_middle};
+
 use super::canvas::Canvas;
 use super::pages::flow_pph;
-use super::{AMBER, CYAN, DIM, GREEN, M_PER_NM, RED, Rgb, WHITE};
-use crate::avionics::{AvionicsState, GROUND_STEP_M, ScreenView, TextBlock};
+use super::{AMBER, CYAN, DIM, GREEN, M_PER_NM, PAGE, RED, Rgb, WHITE};
+use crate::avionics::{AvionicsState, EntryReadout, GROUND_STEP_M, ScreenView, TextBlock};
 use crate::cockpit_dials::LB_PER_KG;
 use crate::hud::HudState;
 
@@ -13,6 +15,29 @@ const RANGE_NM: f32 = 20.0;
 const QUIET: Rgb = [52, 176, 92];
 /// Lines of a list that fit on a screen.
 const LINES_SHOWN: usize = 8;
+
+/// What is set, above the keys that set it.
+pub(super) fn entry_page(c: &mut Canvas, e: &EntryReadout) {
+    for (i, line) in e.lines.lines().enumerate() {
+        // The line that the digits go to.
+        let col = if line.starts_with('>') { WHITE } else { GREEN };
+        c.text(20.0, 28.0 + 15.0 * i as f32, 9.0, col, line);
+    }
+    let [w, h] = PAD_STEP.map(|s| s * PAGE - 4.0);
+    for (i, key) in PAD.iter().enumerate() {
+        let [x, y] = pad_middle(i).map(|s| s * PAGE);
+        let col = if e.lit >> i & 1 != 0 { WHITE } else { GREEN };
+        c.rect(
+            x - 0.5 * w,
+            y - 0.5 * h,
+            w,
+            h,
+            if col == WHITE { WHITE } else { DIM },
+        );
+        let cap = if key.label.len() == 1 { 13.0 } else { 9.0 };
+        c.text_mid(x, y, cap, col, key.label);
+    }
+}
 
 /// Every tank with what is in it.
 pub(super) fn fuel_page(c: &mut Canvas, h: &HudState, a: &AvionicsState) {

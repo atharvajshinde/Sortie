@@ -6,13 +6,15 @@
 //! else knows: covers, pages of the screens, and switches without a system.
 
 mod checklist;
+mod pad;
 mod pointing;
 mod role;
 mod screens;
 
 use std::sync::Arc;
 
-use sortie_assets::displays::{DisplayPage, Displays, SCREENS};
+use pad::Glass;
+use sortie_assets::displays::{DisplayPage, Displays, PAD, SCREENS};
 use sortie_assets::{Control, ControlKind, ControlSite, ModelAsset};
 use sortie_core::ramp::SwitchKind;
 use sortie_render::aircraft::CabinLights;
@@ -54,11 +56,14 @@ pub struct Fittings {
     pub sites: Vec<Option<ControlSite>>,
     /// What the buttons round its screens do.
     pub displays: Displays,
+    /// Screens with keys on their glass. Those follow the other controls and
+    /// have no site of their own.
+    glass: Vec<Glass>,
 }
 
 impl Fittings {
     /// Finds `controls` in the model of a cockpit.
-    pub fn new(controls: Vec<Control>, model: &ModelAsset, displays: Displays) -> Self {
+    pub fn new(mut controls: Vec<Control>, model: &ModelAsset, displays: Displays) -> Self {
         let eye = model.empties.eye_point_cockpit;
         let site = |c: &Control| {
             let site = ControlSite::find(c, model)?;
@@ -67,11 +72,27 @@ impl Fittings {
                 ..site
             })
         };
+        let mut sites: Vec<_> = controls.iter().map(site).collect();
+        let glass = if displays.name(DisplayPage::Entry).is_empty() {
+            Vec::new()
+        } else {
+            Glass::of(model, controls.len())
+        };
+        for _ in &glass {
+            controls.extend(pad::controls());
+        }
+        sites.resize(controls.len(), None);
         Self {
-            sites: controls.iter().map(site).collect(),
+            sites,
             controls,
             displays,
+            glass,
         }
+    }
+
+    /// The key on the glass that control `i` is, and its screen.
+    fn pad_key(&self, i: usize) -> Option<(&Glass, usize)> {
+        self.glass.iter().find_map(|g| Some((g, g.key(i)?)))
     }
 
     fn find(&self, id: &str) -> Option<usize> {
@@ -240,6 +261,17 @@ impl Cockpit {
         &self.fittings.controls[i]
     }
 
+    /// Where control `i` is now. `None` if the model lacks it, or if it is a
+    /// key on a screen that shows something else.
+    fn site(&self, i: usize) -> Option<ControlSite> {
+        let Some((glass, key)) = self.fittings.pad_key(i) else {
+            return self.fittings.sites[i];
+        };
+        let lit = self.power.is_none_or(|p| p.screens) && self.booting().is_none();
+        let place = self.screens.entry_place(glass.side).filter(|_| lit)?;
+        Some(glass.site(key, place))
+    }
+
     fn stop(&self, i: usize, places: &Places) -> usize {
         let c = self.control(i);
         if self.roles[i] == Role::Range {
@@ -306,7 +338,10 @@ impl Cockpit {
     pub fn point(&mut self, eye: Option<&Eye>, at: Option<[f32; 2]>) {
         self.hovered = eye
             .zip(at)
-            .and_then(|(eye, at)| eye.pick(at, &self.fittings.sites))
+            .and_then(|(eye, at)| {
+                let sites: Vec<_> = (0..self.roles.len()).map(|i| self.site(i)).collect();
+                eye.pick(at, &sites)
+            })
             .map(|i| match self.under(i) {
                 // An open cover does not hide its switch, a shut one does.
                 Some(switch) if self.own[i] != 0 => self.nearer(eye, at, i, switch),
@@ -318,8 +353,8 @@ impl Cockpit {
     /// camera sees it.
     pub fn point_at(&mut self, eye: Option<&Eye>, id: Option<&str>) {
         self.hovered = id.and_then(|id| self.fittings.find(id)).filter(|i| {
-            let site = self.fittings.sites[*i].as_ref();
-            (eye.zip(site)).is_some_and(|(eye, s)| eye.project(s).is_some_and(|s| s.is_visible()))
+            let site = self.site(*i);
+            (eye.zip(site)).is_some_and(|(eye, s)| eye.project(&s).is_some_and(|s| s.is_visible()))
         });
     }
 
@@ -629,7 +664,7 @@ impl Cockpit {
     pub fn tags(&self, eye: &Eye, places: &Places, wanted: Option<Role>) -> Vec<ControlTag> {
         let wanted = wanted.and_then(|r| self.wanted(r));
         let tag = |i: usize, named: bool| {
-            let seen = eye.project(self.fittings.sites[i].as_ref()?)?;
+            let seen = eye.project(&self.site(i)?)?;
             let text = |s: String| if named { s } else { String::new() };
             Some(ControlTag {
                 at: seen.at,
@@ -649,13 +684,13 @@ impl Cockpit {
     /// The control to touch next for `role`: its cover, while that is shut.
     fn wanted(&self, role: Role) -> Option<usize> {
         let i = self.roles.iter().position(|r| *r == role)?;
-        self.fittings.sites[i]?;
+        self.site(i)?;
         Some(self.shut_cover(i).unwrap_or(i))
     }
 
     /// Which way to look for the control of `role`, if it is out of sight.
     pub fn way_to(&self, eye: &Eye, role: Role) -> Option<&'static str> {
-        let site = self.fittings.sites[self.wanted(role)?]?;
+        let site = self.site(self.wanted(role)?)?;
         let visible = eye.project(&site).is_some_and(|s| s.is_visible());
         (!visible).then(|| eye.way_to(&site))
     }
@@ -669,6 +704,9 @@ impl Cockpit {
     fn state(&self, i: usize, places: &Places) -> String {
         if let Some(why) = self.refusal(i, places) {
             return why.to_owned();
+        }
+        if let Some((_, key)) = self.fittings.pad_key(i) {
+            return PAD[key].words.to_owned();
         }
         let c = self.control(i);
         match self.roles[i] {

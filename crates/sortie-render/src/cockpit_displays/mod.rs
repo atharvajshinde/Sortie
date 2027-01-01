@@ -12,6 +12,7 @@ mod more_pages;
 mod pages;
 mod sensor_pages;
 
+use sortie_assets::displays::part_place;
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
 use crate::avionics::{AvionicsState, DisplayPage, ScreenView};
@@ -252,9 +253,8 @@ fn paint(
         more_pages::button_labels(c, screen);
     } else if let Some((parts, chosen)) = screen.parts {
         for (i, page) in parts.into_iter().enumerate() {
-            let at = [(i % 2) as f32, (i / 2) as f32].map(|k| 0.5 * k * c.w as f32);
-            // The strip of keys keeps its room.
-            c.view = (at, 0.46 * whole);
+            let (at, size) = part_place(i);
+            c.view = (at.map(|k| k * c.w as f32), size * whole);
             show_page(c, page, screen, h, (a, picture));
             if usize::from(chosen) == i {
                 c.rect(3.0, 3.0, 250.0, 250.0, WHITE);
@@ -294,6 +294,7 @@ fn show_page(
         DisplayPage::Faults => more_pages::list_page(c, "FAULTS", &a.faults, v),
         DisplayPage::Checklist => more_pages::list_page(c, "CHECKLIST", &a.checklist, v),
         DisplayPage::Recorder => sensor_pages::recorder_page(c, a),
+        DisplayPage::Entry => more_pages::entry_page(c, &a.entry),
         DisplayPage::SelfTest => more_pages::list_page(c, "SELF TEST", &a.self_test, v),
         DisplayPage::Threats => {
             // It is drawn for a screen half as wide.

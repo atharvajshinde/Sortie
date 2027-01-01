@@ -3,7 +3,7 @@
 //! All of this is between the pilot's eyes and the glass: the simulation has no
 //! part in it, and a film shows what fits the moment.
 
-use sortie_assets::displays::{BUTTONS, DisplayKey, DisplayPage, Displays, SCREENS};
+use sortie_assets::displays::{BUTTONS, DisplayKey, DisplayPage, Displays, SCREENS, part_place};
 use sortie_render::avionics::{ScreenView, TextLine, Tune};
 use sortie_render::hud::HudMode;
 use sortie_sim::systems::Switch;
@@ -185,6 +185,24 @@ impl Screens {
             Some((pages, _)) => pages.contains(&page),
             None => self.page(side, weapon, armed) == page,
         })
+    }
+
+    /// Where a screen shows the page with the keys: its corner and its size, as
+    /// shares of the screen.
+    pub fn entry_place(&self, side: usize) -> Option<([f32; 2], f32)> {
+        let s = &self.all[side];
+        if s.menu.is_some() {
+            return None;
+        }
+        match s.parts {
+            Some((pages, chosen)) => {
+                let mut parts = std::iter::once(chosen).chain(0..pages.len());
+                parts
+                    .find(|i| pages[*i] == DisplayPage::Entry)
+                    .map(part_place)
+            }
+            None => (s.page == Some(DisplayPage::Entry)).then_some(([0.0; 2], 1.0)),
+        }
     }
 
     /// What button `number` of a screen does now.
