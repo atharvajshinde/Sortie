@@ -244,7 +244,7 @@ pub fn draw_gaze(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     }
 }
 
-/// Draws the aim circle and the nose, or the virtual stick, over any view.
+/// Draws the turn ring or the virtual stick over any view.
 pub fn draw_steering(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     let (w, ht) = (width as f32, height as f32);
     let s = hud_scale(ht, touch_dpi());
@@ -257,34 +257,34 @@ pub fn draw_steering(overlay: &mut Overlay, width: u32, height: u32, h: &HudStat
     overlay.set_opacity(h.brightness);
     match h.steering {
         None => {}
-        Some(HudSteering::Circle {
-            uv,
-            in_front,
-            nose_uv,
+        Some(HudSteering::Turn {
+            bank_rad,
+            steepest_rad,
+            pull,
         }) => {
-            let (mut x, mut y) = (uv[0] * w, uv[1] * ht);
-            let edge = 26.0 * s;
-            let outside = x < edge || y < edge || x > w - edge || y > ht - edge;
-            if outside || !in_front {
-                // At the edge, on the side where the circle is.
-                let (dx, dy) = (x - 0.5 * w, y - 0.5 * ht);
-                let far = (dx.abs() / (0.5 * w - edge)).max(dy.abs() / (0.5 * ht - edge));
-                let k = 1.0 / far.max(1.0e-3);
-                (x, y) = (0.5 * w + dx * k, 0.5 * ht + dy * k);
-                ring(overlay, x, y, 6.0 * s);
-            } else {
-                ring(overlay, x, y, 15.0 * s);
+            let r = 46.0 * s;
+            let (cx, cy) = (0.5 * w, ht * 0.70);
+            ring(overlay, cx, cy, r);
+            // On the rim, clockwise from the top.
+            let on = |rad: f32, k: f32| (cx + rad.sin() * r * k, cy - rad.cos() * r * k);
+            let mut tick = |rad: f32, from: f32, to: f32, t: f32| {
+                let ((x0, y0), (x1, y1)) = (on(rad, from), on(rad, to));
+                overlay.line(x0, y0, x1, y1, t + 2.0 * s, STEER_SHADE);
+                overlay.line(x0, y0, x1, y1, t, STEER_MARK);
+            };
+            for rad in [0.0, -steepest_rad, steepest_rad] {
+                tick(rad, 1.06, 1.20, line * 0.7);
             }
-            if let Some([u, v]) = nose_uv {
-                let (nx, ny) = (u * w, v * ht);
-                for (color, extra) in [(STEER_SHADE, 2.0 * s), (STEER_MARK, 0.0)] {
-                    let t = line + extra;
-                    for (ax, ay) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                        let (a, b) = (3.0 * s, 8.0 * s);
-                        let (x0, y0) = (nx + ax * a, ny + ay * a);
-                        overlay.line(x0, y0, nx + ax * b, ny + ay * b, t, color);
-                    }
-                }
+            tick(bank_rad, 0.80, 1.24, line * 1.6);
+            // A jet from behind, its wings at the bank asked for, moved up by
+            // a pull and down by a push.
+            let (sin, cos) = bank_rad.sin_cos();
+            let (x, y) = (cx + sin * pull * r * 0.5, cy - cos * pull * r * 0.5);
+            let (span, fin) = (r * 0.42, r * 0.18);
+            for (color, extra) in [(STEER_SHADE, 2.0 * s), (STEER_MARK, 0.0)] {
+                let (dx, dy) = (cos * span, sin * span);
+                overlay.line(x - dx, y - dy, x + dx, y + dy, line + extra, color);
+                overlay.line(x, y, x + sin * fin, y - cos * fin, line + extra, color);
             }
         }
         Some(HudSteering::Stick { right, pull }) => {

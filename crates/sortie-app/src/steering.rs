@@ -1,30 +1,36 @@
-//! Flying with the mouse: an aim circle in the sky, or a stick that stays
-//! where it is left.
+//! Flying with the mouse: the turn ring, or a stick that stays where it is
+//! left.
 //!
+//! On the ring the mouse asks for a bank and a pull, and the jet holds them.
 //! The mouse belongs to free look while that is on, and keys always win: a
-//! held key flies its own axis, and the mouse starts afresh from the nose.
+//! held key flies its own axis, and the ring goes on from the bank it leaves.
 
-use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 use sortie_input::{ActionFrame, AxisAction};
-use sortie_sim::aim::{push_aim, steer};
 use sortie_sim::aircraft::{AircraftSpec, AircraftState, ControlInputs};
+use sortie_sim::fbw::FbwSpec;
+use sortie_sim::turn::{hold, steepest_rad};
 
-/// Speed of the aim circle against that of the view in free look, at 100%.
-const CIRCLE_SPEED: f64 = 0.4;
-/// The jet and the view follow the circle this much later, s, so a shaking
-/// hand does not shake them.
-const SMOOTH_S: f64 = 0.14;
-/// With the mouse at rest for this long the circle or stick goes back, s.
+/// Bank for each pixel of the mouse at 100%, radians: 80 degrees in 400 px.
+const BANK_PER_PX: f64 = 0.2 * std::f64::consts::PI / 180.0;
+/// Mouse movement from no pull to a full one, at 100%.
+const PULL_TRAVEL_PX: f64 = 400.0;
+/// The jet follows the ring this much later, s, so a shaking hand does not
+/// shake it.
+const SMOOTH_S: f64 = 0.10;
+/// With the mouse at rest for this long the pull or stick goes back, s.
 const REST_S: f64 = 0.2;
-/// How fast the circle comes back to the nose and the stick to the centre, 1/s.
-const CIRCLE_BACK_PER_S: f64 = 1.1;
+/// How fast they go back, 1/s.
+const PULL_BACK_PER_S: f64 = 2.0;
 const STICK_BACK_PER_S: f64 = 2.5;
-/// The circle stops this near the nose: following it all the way would let
-/// the jet drift.
-const CIRCLE_BACK_TO_RAD: f64 = 1.5 * std::f64::consts::PI / 180.0;
-/// Farthest the aim circle gets from the nose.
-const REACH_RAD: f64 = 110.0 * std::f64::consts::PI / 180.0;
+/// A bank smaller than this goes back to level by itself: nobody means it.
+const NEARLY_LEVEL_RAD: f64 = 3.0 * std::f64::consts::PI / 180.0;
+/// A rolling jet cannot stop at once. The ring goes on from the bank it reaches
+/// in this time, s, so that the wings do not spring back. With a free stick the
+/// jets roll on for 0.11 to 0.43 s (measured in the simulation).
+const ROLLS_ON_S: f64 = 0.10;
+/// Steepest bank that the ring keeps from the ground into the air.
+const ON_WHEELS_RAD: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Mouse movement from the centre of the virtual stick to its stop, at 100%.
 const STICK_TRAVEL_PX: f64 = 700.0;
 /// Part of the virtual stick's travel round the centre that does nothing.
@@ -37,24 +43,35 @@ const TAKE_BACK_PX: f32 = 12.0;
 /// What the mouse does in flight, outside free look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MouseSteering {
-    /// Moves a circle in the sky and the jet flies to it.
+    /// Sideways banks the jet, forward pulls. Settings of 1.0 call the first
+    /// choice `Aim`.
     #[default]
-    Aim,
+    #[serde(alias = "Aim")]
+    Turn,
     /// Moves the stick, which stays where it is left.
     Stick,
     Off,
 }
 
 impl MouseSteering {
-    pub const ALL: [Self; 3] = [Self::Aim, Self::Stick, Self::Off];
+    pub const ALL: [Self; 3] = [Self::Turn, Self::Stick, Self::Off];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Aim => "Aim circle",
+            Self::Turn => "Turn ring",
             Self::Stick => "Virtual stick",
             Self::Off => "Off",
         }
     }
+}
+
+/// What the ring asks of the jet.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Turn {
+    /// Right is positive.
+    pub bank_rad: f64,
+    /// More or less than a level turn needs, `-1..=1`.
+    pub pull: f64,
 }
 
 /// Mouse steering of the player's jet.
@@ -63,12 +80,12 @@ pub struct Steering {
     pub mode: MouseSteering,
     /// Speed of the mouse sideways and up, 1 is normal; negative inverts.
     pub speed: [f32; 2],
-    /// The circle or stick goes back to the middle while the mouse rests.
+    /// The pull or the stick goes back to the middle while the mouse rests.
     pub self_centre: bool,
-    /// Where the circle is, a direction in NED. `None` starts at the nose.
-    aim: Option<DVec3>,
-    /// Where the jet and the view go: the circle without the hand's shake.
-    followed: Option<DVec3>,
+    /// What the hand asks for. `None` starts at the jet's own bank.
+    asked: Option<Turn>,
+    /// What the jet flies: the same without the hand's shake.
+    flown: Turn,
     /// Seconds since the mouse moved.
     rest_s: f64,
     /// Virtual stick: right and pull, together at most 1.
@@ -83,31 +100,30 @@ pub struct Steering {
 }
 
 impl Steering {
-    /// Starts afresh from the nose, for a new flight.
+    /// Starts afresh from the bank the jet has, for a new flight.
     pub fn reset(&mut self) {
-        self.aim = None;
-        self.followed = None;
+        self.asked = None;
+        self.flown = Turn::default();
         self.stick = [0.0; 2];
         self.by_hand = [false; 3];
         self.yielded = false;
         self.moved_px = 0.0;
     }
 
-    /// Puts the circle at `dir`, a direction in NED.
-    pub fn point(&mut self, dir: DVec3) {
-        self.aim = Some(dir);
-        self.followed = self.aim;
+    /// Puts the ring at this bank and pull.
+    pub fn start_turn(&mut self, bank_rad: f64, pull: f64) {
+        self.flown = Turn { bank_rad, pull };
+        self.asked = Some(self.flown);
     }
 
     /// Takes one frame of input. `may_steer` is false in free look and in
-    /// views that do not look from the jet. `rad_per_px` is how far a pixel
-    /// turns the view at the present zoom.
+    /// views that do not look from the jet.
     pub fn take(
         &mut self,
         frame: &ActionFrame,
         may_steer: bool,
-        nose: DVec3,
-        rad_per_px: f32,
+        own: &AircraftState,
+        fbw: &FbwSpec,
         dt_s: f64,
     ) {
         self.on = may_steer && self.mode != MouseSteering::Off;
@@ -115,7 +131,7 @@ impl Steering {
             self.reset();
             return;
         }
-        let was = self.by_hand;
+        let rolled = self.by_hand[1];
         self.by_hand = [AxisAction::Pitch, AxisAction::Roll, AxisAction::Yaw]
             .map(|a| frame.axis(a).abs() > IN_HAND);
         let [pitch, roll, _] = self.by_hand;
@@ -138,11 +154,6 @@ impl Steering {
         if roll {
             self.stick[0] = 0.0;
         }
-        let let_go = (was[0] || was[1]) && !(pitch || roll);
-        if let_go || self.aim.is_none() {
-            self.aim = Some(nose);
-            self.followed = self.aim;
-        }
         self.rest_s = if px == [0.0; 2] {
             self.rest_s + dt_s
         } else {
@@ -150,12 +161,7 @@ impl Steering {
         };
         let moved = [0, 1].map(|k| f64::from(px[k] * self.speed[k]));
         match self.mode {
-            MouseSteering::Aim => {
-                let [right, up] = moved.map(|m| m * f64::from(rad_per_px) * CIRCLE_SPEED);
-                if (right, up) != (0.0, 0.0) {
-                    self.aim = self.aim.map(|a| push_aim(a, right, up, nose, REACH_RAD));
-                }
-            }
+            MouseSteering::Turn => self.move_ring(moved, rolled, own, fbw, dt_s),
             MouseSteering::Stick => {
                 if !roll {
                     self.stick[0] += moved[0] / STICK_TRAVEL_PX;
@@ -166,32 +172,64 @@ impl Steering {
                 }
                 let far = self.stick[0].hypot(self.stick[1]).max(1.0);
                 self.stick = self.stick.map(|s| s / far);
+                if self.self_centre && self.rest_s > REST_S {
+                    let keep = (-STICK_BACK_PER_S * dt_s).exp();
+                    self.stick = self.stick.map(|s| s * keep);
+                }
             }
             MouseSteering::Off => {}
         }
-        if self.self_centre && self.rest_s > REST_S {
-            self.go_back(nose, dt_s);
-        }
-        let ease = 1.0 - (-dt_s / SMOOTH_S).exp();
-        self.followed = match (self.followed, self.aim) {
-            (Some(f), Some(a)) => Some(f.lerp(a, ease).normalize_or(a)),
-            (_, a) => a,
-        };
     }
 
-    fn go_back(&mut self, nose: DVec3, dt_s: f64) {
-        let keep = (-STICK_BACK_PER_S * dt_s).exp();
-        self.stick = self.stick.map(|s| s * keep);
-        self.aim = self.aim.map(|a| {
-            let off = nose.angle_between(a);
-            if off <= CIRCLE_BACK_TO_RAD {
-                return a;
+    fn move_ring(
+        &mut self,
+        [right, forward]: [f64; 2],
+        rolled: bool,
+        own: &AircraftState,
+        fbw: &FbwSpec,
+        dt_s: f64,
+    ) {
+        let [pitch, roll, _] = self.by_hand;
+        let on_wheels = own.gear.weight_on_wheels;
+        let steepest = steepest_rad(fbw);
+        let own_bank = own.euler_rad().2 + own.omega_body_rad_s.x * ROLLS_ON_S;
+        let own_bank = own_bank.clamp(-steepest, steepest);
+        let start = Turn {
+            bank_rad: if on_wheels { 0.0 } else { own_bank },
+            pull: 0.0,
+        };
+        if self.asked.is_none() {
+            self.flown = start;
+        }
+        let mut t = self.asked.unwrap_or(start);
+        t.bank_rad += right * BANK_PER_PX;
+        t.pull += forward / PULL_TRAVEL_PX;
+        if roll || rolled {
+            // The key has the wings; the ring goes on from where it leaves them.
+            t.bank_rad = start.bank_rad;
+            self.flown.bank_rad = start.bank_rad;
+        }
+        if pitch {
+            t.pull = 0.0;
+        }
+        if self.rest_s > REST_S {
+            let keep = (-PULL_BACK_PER_S * dt_s).exp();
+            if self.self_centre {
+                t.pull *= keep;
             }
-            let left = (off * (-CIRCLE_BACK_PER_S * dt_s).exp()).max(CIRCLE_BACK_TO_RAD);
-            nose.cross(a).try_normalize().map_or(a, |axis| {
-                (DQuat::from_axis_angle(axis, left) * nose).normalize()
-            })
-        });
+            if on_wheels || t.bank_rad.abs() < NEARLY_LEVEL_RAD {
+                t.bank_rad *= keep;
+            }
+        }
+        // The jet must not roll over as it leaves the ground.
+        let most = if on_wheels { ON_WHEELS_RAD } else { steepest };
+        t.bank_rad = t.bank_rad.clamp(-most, most);
+        t.pull = t.pull.clamp(-1.0, 1.0);
+        self.asked = Some(t);
+
+        let ease = 1.0 - (-dt_s / SMOOTH_S).exp();
+        self.flown.bank_rad += (t.bank_rad - self.flown.bank_rad) * ease;
+        self.flown.pull += (t.pull - self.flown.pull) * ease;
     }
 
     /// Moves the jet's controls that the player has not in hand. Call before
@@ -201,9 +239,14 @@ impl Steering {
             return;
         }
         let [pitch, roll, yaw] = self.by_hand;
-        match (self.mode, self.followed) {
-            (MouseSteering::Aim, Some(aim)) => {
-                let c = steer(own, &spec.fbw, inputs.fbw_mode, aim);
+        match self.mode {
+            MouseSteering::Turn if self.asked.is_some() => {
+                let Turn { mut bank_rad, pull } = self.flown;
+                if own.gear.weight_on_wheels {
+                    // The whole nosewheel for the small range on the ground.
+                    bank_rad *= steepest_rad(&spec.fbw) / ON_WHEELS_RAD;
+                }
+                let c = hold(own, &spec.fbw, inputs.fbw_mode, bank_rad, pull);
                 if !pitch {
                     inputs.pitch = c.pitch;
                 }
@@ -214,7 +257,7 @@ impl Steering {
                     inputs.yaw = c.yaw;
                 }
             }
-            (MouseSteering::Stick, _) => {
+            MouseSteering::Stick => {
                 let [right, pull] = self.stick.map(response);
                 if !pitch {
                     inputs.pitch = pull;
@@ -240,15 +283,10 @@ impl Steering {
         self.on && !self.yielded
     }
 
-    /// Direction of the circle in NED, while the mouse flies by it.
-    pub fn circle(&self) -> Option<DVec3> {
-        self.aim
-            .filter(|_| self.steers() && self.mode == MouseSteering::Aim)
-    }
-
-    /// Direction in NED that the view follows: the circle, smoothed.
-    pub fn view_to(&self) -> Option<DVec3> {
-        self.circle().and(self.followed)
+    /// What the ring asks for, while the mouse flies by it.
+    pub fn turn(&self) -> Option<Turn> {
+        self.asked
+            .filter(|_| self.steers() && self.mode == MouseSteering::Turn)
     }
 
     /// Position of the virtual stick, right and pull, while the mouse holds it.
@@ -266,9 +304,11 @@ fn response(s: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec3;
     use sortie_input::ButtonAction;
+    use sortie_sim::SIM_DT_S;
+    use sortie_sim::aircraft::step_aircraft;
 
-    const PER_PX: f32 = 0.002;
     const DT: f64 = 1.0 / 60.0;
 
     fn input(px: [f32; 2], pitch: f32, roll: f32) -> ActionFrame {
@@ -289,6 +329,7 @@ mod tests {
         Steering {
             mode,
             speed: [1.0; 2],
+            self_centre: true,
             ..Steering::default()
         }
     }
@@ -302,165 +343,273 @@ mod tests {
         (spec, state)
     }
 
+    /// Flies `seconds` with this mouse and these keys in every frame.
+    fn play(
+        s: &mut Steering,
+        (spec, own): (&AircraftSpec, &mut AircraftState),
+        seconds: f64,
+        frame: &ActionFrame,
+        may_steer: bool,
+    ) -> ControlInputs {
+        let mut c = ControlInputs::default();
+        for _ in 0..(seconds / DT).round() as usize {
+            s.take(frame, may_steer, own, &spec.fbw, DT);
+            for _ in 0..2 {
+                c = ControlInputs {
+                    pitch: f64::from(frame.axis(AxisAction::Pitch)),
+                    roll: f64::from(frame.axis(AxisAction::Roll)),
+                    throttle: 0.8,
+                    ..ControlInputs::default()
+                };
+                s.fly(spec, own, &mut c);
+                step_aircraft(spec, own, &c, DVec3::ZERO, &|_, _| -9000.0, SIM_DT_S);
+            }
+        }
+        c
+    }
+
+    fn bank_deg(own: &AircraftState) -> f64 {
+        own.euler_rad().2.to_degrees()
+    }
+
     #[test]
-    fn the_circle_moves_as_far_at_any_frame_rate() {
+    fn the_ring_moves_as_far_at_any_frame_rate() {
+        let (spec, own) = jet();
         let at = |frames: u32| {
-            let mut s = with(MouseSteering::Aim);
+            let mut s = with(MouseSteering::Turn);
+            let px = [200.0 / frames as f32, 80.0 / frames as f32];
             for _ in 0..frames {
-                let px = [200.0 / frames as f32, 80.0 / frames as f32];
                 s.take(
                     &input(px, 0.0, 0.0),
                     true,
-                    DVec3::X,
-                    PER_PX,
+                    &own,
+                    &spec.fbw,
                     0.5 / f64::from(frames),
                 );
             }
-            s.circle().expect("circle")
+            s.turn().expect("turn")
         };
-        assert!(at(30).angle_between(at(144)).to_degrees() < 0.3);
+        let (slow, quick) = (at(30), at(144));
+        assert!((slow.bank_rad - quick.bank_rad).abs() < 1e-3);
+        assert!((slow.pull - quick.pull).abs() < 1e-3 && slow.pull > 0.15);
+    }
+
+    #[test]
+    fn the_jet_keeps_the_bank_and_ends_the_pull_when_the_mouse_rests() {
+        let (spec, mut own) = jet();
+        let mut s = with(MouseSteering::Turn);
+        play(
+            &mut s,
+            (&spec, &mut own),
+            0.5,
+            &input([6.0, 8.0], 0.0, 0.0),
+            true,
+        );
+        assert!(s.turn().expect("turn").pull > 0.5);
+        play(
+            &mut s,
+            (&spec, &mut own),
+            5.0,
+            &input([0.0; 2], 0.0, 0.0),
+            true,
+        );
+        let t = s.turn().expect("turn");
+        assert!(t.pull < 0.01, "{t:?}");
+        assert!((t.bank_rad.to_degrees() - 36.0).abs() < 0.1, "{t:?}");
+        assert!((bank_deg(&own) - 36.0).abs() < 1.5, "{}", bank_deg(&own));
+
+        // Without self-centring the pull stays too.
+        s.self_centre = false;
+        play(
+            &mut s,
+            (&spec, &mut own),
+            0.25,
+            &input([0.0, 8.0], 0.0, 0.0),
+            true,
+        );
+        play(
+            &mut s,
+            (&spec, &mut own),
+            2.0,
+            &input([0.0; 2], 0.0, 0.0),
+            true,
+        );
+        assert!(s.turn().expect("turn").pull > 0.25);
+    }
+
+    #[test]
+    fn nearly_level_becomes_level() {
+        let (spec, mut own) = jet();
+        let mut s = with(MouseSteering::Turn);
+        play(
+            &mut s,
+            (&spec, &mut own),
+            DT,
+            &input([10.0, 0.0], 0.0, 0.0),
+            true,
+        );
+        play(
+            &mut s,
+            (&spec, &mut own),
+            5.0,
+            &input([0.0; 2], 0.0, 0.0),
+            true,
+        );
+        assert!(s.turn().expect("turn").bank_rad.abs() < 1e-3);
     }
 
     #[test]
     fn free_look_leaves_the_jet_to_the_keys_and_ends_without_a_jump() {
-        let (spec, own) = jet();
-        let mut s = with(MouseSteering::Aim);
-        for _ in 0..20 {
-            s.take(&input([15.0, 0.0], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
-        }
-        let mut c = ControlInputs::default();
-        s.fly(&spec, &own, &mut c);
-        assert!(c.roll > 0.2, "turns right: {}", c.roll);
+        let (spec, mut own) = jet();
+        let mut s = with(MouseSteering::Turn);
+        play(
+            &mut s,
+            (&spec, &mut own),
+            2.0,
+            &input([2.0, 0.0], 0.0, 0.0),
+            true,
+        );
+        assert!(bank_deg(&own) > 15.0);
 
         // In free look the same movement does nothing, and keys pass through.
-        for _ in 0..30 {
-            s.take(
-                &input([300.0, 90.0], 0.0, -0.5),
-                false,
-                DVec3::X,
-                PER_PX,
-                DT,
-            );
-            let mut c = ControlInputs {
-                roll: -0.5,
-                ..ControlInputs::default()
-            };
-            s.fly(&spec, &own, &mut c);
-            assert_eq!((c.roll, c.pitch), (-0.5, 0.0));
-            assert!(s.circle().is_none() && !s.uses_mouse());
-        }
+        let c = play(
+            &mut s,
+            (&spec, &mut own),
+            0.3,
+            &input([300.0, 90.0], 0.0, -0.5),
+            false,
+        );
+        assert_eq!((c.roll, c.pitch), (-0.5, 0.0));
+        assert!(s.turn().is_none() && !s.uses_mouse());
 
-        // Afterwards the circle sits on the nose, wherever that is now.
-        let nose = own.att * DVec3::X;
-        s.take(&input([0.0; 2], 0.0, 0.0), true, nose, PER_PX, DT);
-        assert!(s.circle().expect("circle").angle_between(nose) < 1e-6);
-        let mut c = ControlInputs::default();
-        s.fly(&spec, &own, &mut c);
-        assert!(c.roll.abs() < 0.01 && c.pitch.abs() < 0.02, "{c:?}");
+        // Afterwards the ring has the bank that the jet is rolling to.
+        let bank = own.euler_rad().2;
+        s.take(&input([0.0; 2], 0.0, 0.0), true, &own, &spec.fbw, DT);
+        let t = s.turn().expect("turn");
+        let on = own.omega_body_rad_s.x * ROLLS_ON_S;
+        assert!(
+            on < 0.0 && (t.bank_rad - bank - on).abs() < 1e-6,
+            "{t:?} {bank}"
+        );
+        assert_eq!(t.pull, 0.0);
     }
 
     #[test]
-    fn a_held_key_flies_its_axis_and_the_mouse_restarts_from_the_nose() {
-        let (spec, own) = jet();
-        let mut s = with(MouseSteering::Aim);
-        for _ in 0..20 {
-            s.take(&input([10.0, 5.0], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
-        }
-        s.take(&input([0.0; 2], 0.0, -1.0), true, DVec3::X, PER_PX, DT);
-        let mut c = ControlInputs {
-            roll: -1.0,
-            ..ControlInputs::default()
-        };
-        s.fly(&spec, &own, &mut c);
+    fn a_held_key_rolls_and_the_ring_goes_on_from_there() {
+        let (spec, mut own) = jet();
+        let mut s = with(MouseSteering::Turn);
+        let key = input([0.0, 4.0], 0.0, -1.0);
+        let c = play(&mut s, (&spec, &mut own), 0.3, &key, true);
         assert_eq!(c.roll, -1.0, "the key has the roll at once");
-        assert!(c.pitch != 0.0, "the mouse keeps the pitch");
-        s.take(&input([0.0; 2], 0.0, 0.0), true, DVec3::Y, PER_PX, DT);
-        assert!(s.circle().expect("circle").angle_between(DVec3::Y) < 1e-6);
+        assert!(c.pitch > 0.05, "the mouse keeps the pitch: {}", c.pitch);
+        let left = bank_deg(&own);
+        assert!(left < -15.0, "{left}");
+        s.take(&input([0.0; 2], 0.0, 0.0), true, &own, &spec.fbw, DT);
+        let asked = s.turn().expect("turn").bank_rad.to_degrees();
+        assert!(asked <= left && asked > left - 25.0, "{asked} after {left}");
+        // The wings never spring back towards where the key was let go.
+        let mut least = f64::MIN;
+        for _ in 0..120 {
+            play(
+                &mut s,
+                (&spec, &mut own),
+                DT,
+                &input([0.0; 2], 0.0, 0.0),
+                true,
+            );
+            least = least.max(bank_deg(&own));
+        }
+        let end = bank_deg(&own);
+        assert!(
+            least <= left && (end - asked).abs() < 2.0,
+            "{least} {end}, asked {asked}"
+        );
     }
 
     #[test]
     fn a_joystick_keeps_the_jet_until_the_mouse_moves() {
-        let mut s = with(MouseSteering::Aim);
+        let (spec, own) = jet();
+        let mut s = with(MouseSteering::Turn);
         let mut f = input([0.0; 2], 0.0, 0.4);
         f.stick_moved = true;
-        s.take(&f, true, DVec3::X, PER_PX, DT);
+        s.take(&f, true, &own, &spec.fbw, DT);
         for _ in 0..60 {
-            s.take(&input([0.0; 2], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
+            s.take(&input([0.0; 2], 0.0, 0.0), true, &own, &spec.fbw, DT);
         }
-        assert!(s.circle().is_none(), "a centred stick still flies");
-        s.take(&input([30.0, 0.0], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
-        assert!(s.circle().is_some());
+        assert!(s.turn().is_none(), "a centred stick still flies");
+        s.take(&input([30.0, 0.0], 0.0, 0.0), true, &own, &spec.fbw, DT);
+        assert!(s.turn().is_some());
+    }
+
+    #[test]
+    fn on_its_wheels_the_mouse_turns_the_nosewheel_and_asks_for_little_bank() {
+        let (spec, _) = jet();
+        let mut own = AircraftState::on_runway(&spec, 0.0, 0.0, 0.0, 0.0, 0.5);
+        own.gear.weight_on_wheels = true;
+        let mut s = with(MouseSteering::Turn);
+        for _ in 0..60 {
+            s.take(&input([20.0, 0.0], 0.0, 0.0), true, &own, &spec.fbw, DT);
+        }
+        let mut c = ControlInputs::default();
+        s.fly(&spec, &own, &mut c);
+        assert!(c.yaw > 0.95 && c.roll == 0.0, "{c:?}");
+        assert!(s.turn().expect("turn").bank_rad.to_degrees() < 15.1);
+        for _ in 0..240 {
+            s.take(&input([0.0; 2], 0.0, 0.0), true, &own, &spec.fbw, DT);
+        }
+        assert!(s.turn().expect("turn").bank_rad.abs() < 0.01);
     }
 
     #[test]
     fn the_virtual_stick_stays_put_and_is_round() {
         let (spec, own) = jet();
-        let mut s = with(MouseSteering::Stick);
-        s.take(
-            &input([350.0, -175.0], 0.0, 0.0),
-            true,
-            DVec3::X,
-            PER_PX,
-            DT,
-        );
+        let mut s = Steering {
+            self_centre: false,
+            ..with(MouseSteering::Stick)
+        };
+        let mouse = |s: &mut Steering, px| {
+            s.take(&input(px, 0.0, 0.0), true, &own, &spec.fbw, DT);
+            s.stick().expect("stick")
+        };
+        mouse(&mut s, [350.0, -175.0]);
         for _ in 0..100 {
-            s.take(&input([0.0; 2], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
+            mouse(&mut s, [0.0; 2]);
         }
         let [right, pull] = s.stick().expect("stick");
         assert!((right - 0.5).abs() < 0.01 && (pull - 0.25).abs() < 0.01);
         let mut c = ControlInputs::default();
         s.fly(&spec, &own, &mut c);
         assert!(c.roll > c.pitch && c.pitch > 0.0);
-        s.take(
-            &input([9000.0, -9000.0], 0.0, 0.0),
-            true,
-            DVec3::X,
-            PER_PX,
-            DT,
-        );
-        let [right, pull] = s.stick().expect("stick");
+        let [right, pull] = mouse(&mut s, [9000.0, -9000.0]);
         assert!((right.hypot(pull) - 1.0).abs() < 1e-3);
-    }
 
-    #[test]
-    fn at_rest_the_circle_and_stick_go_back() {
-        for (self_centre, circle_deg, stick) in [(true, 1.6, 0.01), (false, 13.0, 0.49)] {
-            let mut aim = Steering {
-                self_centre,
-                ..with(MouseSteering::Aim)
-            };
-            let mut hand = Steering {
-                self_centre,
-                ..with(MouseSteering::Stick)
-            };
-            for k in 0..300 {
-                let px = if k == 0 { [350.0, 0.0] } else { [0.0; 2] };
-                for s in [&mut aim, &mut hand] {
-                    s.take(&input(px, 0.0, 0.0), true, DVec3::X, PER_PX, DT);
-                }
-            }
-            let off = aim.circle().expect("circle").angle_between(DVec3::X);
-            let right = hand.stick().expect("stick")[0];
-            let (off, limit) = (off.to_degrees(), circle_deg);
-            assert_eq!(off < limit, self_centre, "{off} deg");
-            assert_eq!(right < stick, self_centre, "{right}");
+        s.self_centre = true;
+        for _ in 0..300 {
+            mouse(&mut s, [0.0; 2]);
         }
+        assert!(s.stick().expect("stick")[0] < 0.01);
     }
 
     #[test]
     fn a_shaking_hand_hardly_moves_the_jet() {
-        let mut s = with(MouseSteering::Aim);
-        let (mut circle, mut jet) = (0.0_f64, 0.0_f64);
+        let (spec, own) = jet();
+        let mut s = with(MouseSteering::Turn);
+        let (mut hand, mut flown) = (0.0_f64, 0.0_f64);
         for k in 0..240 {
             // 30 px to and fro, six times a second.
             let px = if (k / 5) % 2 == 0 { 6.0 } else { -6.0 };
-            s.take(&input([px, 0.0], 0.0, 0.0), true, DVec3::X, PER_PX, DT);
+            s.take(&input([px, 0.0], 0.0, 0.0), true, &own, &spec.fbw, DT);
             if k > 60 {
-                let from_middle = |d: DVec3| d.y.abs();
-                circle = circle.max(from_middle(s.circle().expect("circle")));
-                jet = jet.max(from_middle(s.view_to().expect("view")));
+                hand = hand.max(s.turn().expect("turn").bank_rad.abs());
+                flown = flown.max(s.flown.bank_rad.abs());
             }
         }
-        assert!(jet < 0.75 * circle, "{jet} of {circle}");
+        assert!(flown < 0.85 * hand, "{flown} of {hand}");
+    }
+
+    #[test]
+    fn settings_of_1_0_still_load() {
+        let old: MouseSteering = ron::from_str("Aim").expect("old name");
+        assert_eq!(old, MouseSteering::Turn);
     }
 }

@@ -1,4 +1,5 @@
-//! Flies the jet towards a direction in the sky, for mouse steering.
+//! A test pilot: flies the jet towards a direction in the sky, so that tests
+//! can bring it to a place. Only tests build this; no player steers by it.
 //!
 //! The output is ordinary stick and pedal, so the flight computer keeps its G
 //! and angle-of-attack limits. The rule: turn the path at a rate proportional
@@ -10,12 +11,13 @@
 
 use std::f64::consts::PI;
 
-use glam::{DQuat, DVec3};
+use glam::DVec3;
 
 use crate::GRAVITY_MPS2;
 use crate::aircraft::AircraftState;
 use crate::atmosphere::AtmosphereSample;
 use crate::fbw::{FbwMode, FbwSpec};
+use crate::turn::{Steer, by_law, smoothstep, stick_for};
 
 /// Turn rate asked for per radian of error, 1/s.
 const TURN_PER_S: f64 = 1.1;
@@ -39,18 +41,6 @@ const GENTLE_BANK_RAD: f64 = 1.05;
 const GENTLE_ROLL_PER_S: f64 = 0.5;
 /// Below this airspeed on the wheels the elevator does nothing useful, m/s.
 const ROTATE_FROM_MPS: f64 = 50.0;
-
-/// Stick and pedals, each `-1..=1` with the signs of
-/// [`ControlInputs`](crate::aircraft::ControlInputs).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Steer {
-    /// Pull is positive.
-    pub pitch: f64,
-    /// Right is positive.
-    pub roll: f64,
-    /// Right is positive.
-    pub yaw: f64,
-}
 
 /// Controls that bring the nose of `own` to `aim_ned`, a direction in the world.
 pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) -> Steer {
@@ -122,11 +112,7 @@ pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) 
     let (stick_back_g, stick_forward_g) = fbw.stick_g(air.dynamic_pressure_pa(own.tas_mps));
     let g = (-lift.z / GRAVITY_MPS2).clamp(stick_forward_g * (1.0 - coarse), stick_back_g);
     let hands_off = fbw.hands_off_g(-up.z);
-    let pitch = if g >= hands_off {
-        (g - hands_off) / (stick_back_g - hands_off).max(0.1)
-    } else {
-        (g - hands_off) / (hands_off - stick_forward_g).max(0.1)
-    };
+    let pitch = stick_for(g, hands_off, stick_back_g, stick_forward_g);
     // A pilot steps on the pedal of the engine that still runs.
     let feet = if own.pulls_unevenly() {
         FEET_PER_RAD * own.beta_rad
@@ -135,19 +121,8 @@ pub fn steer(own: &AircraftState, fbw: &FbwSpec, mode: FbwMode, aim_ned: DVec3) 
     };
     let yaw = (aim.y * 2.0 * (1.0 - coarse)).clamp(-0.25, 0.25) + feet.clamp(-0.6, 0.6);
 
-    let (pitch, roll) = match mode {
-        FbwMode::Normal => (pitch, roll),
-        // The stick is the tail itself here, with nobody damping it.
-        FbwMode::Direct => (
-            pitch * 0.5 - 0.6 * own.omega_body_rad_s.y,
-            roll - 0.25 * own.omega_body_rad_s.x,
-        ),
-    };
-    Steer {
-        pitch: pitch.clamp(-1.0, 1.0),
-        roll: roll.clamp(-1.0, 1.0),
-        yaw,
-    }
+    let (pitch, roll) = by_law(mode, own, pitch, roll);
+    Steer { pitch, roll, yaw }
 }
 
 /// Nosewheel towards the aim, and the nose up once fast enough to fly.
@@ -163,37 +138,6 @@ fn on_wheels(own: &AircraftState, aim: DVec3) -> Steer {
         roll: 0.0,
         yaw: (heading_error * 2.5 - own.omega_body_rad_s.z * 0.8).clamp(-1.0, 1.0),
     }
-}
-
-/// `dir` turned right and up by the given angles as somebody upright sees it,
-/// kept within `reach_rad` of `nose`. All in NED.
-pub fn push_aim(dir: DVec3, right_rad: f64, up_rad: f64, nose: DVec3, reach_rad: f64) -> DVec3 {
-    // Past straight up there is no right; near it the last few degrees hold.
-    let across = DVec3::Z.cross(dir).try_normalize().unwrap_or(DVec3::Y);
-    let elevation = (-dir.z).clamp(-1.0, 1.0).asin();
-    let most = 88f64.to_radians();
-    let up_rad = (elevation + up_rad).clamp(-most, most) - elevation;
-    // Sideways movement is an angle on the sky, not a change of heading.
-    let heading = right_rad / elevation.cos().max(0.2);
-    let turned =
-        DQuat::from_axis_angle(DVec3::Z, heading) * (DQuat::from_axis_angle(across, up_rad) * dir);
-    within(turned.normalize(), nose, reach_rad)
-}
-
-/// `dir`, or the nearest direction to it within `reach_rad` of `nose`.
-fn within(dir: DVec3, nose: DVec3, reach_rad: f64) -> DVec3 {
-    let angle = nose.dot(dir).clamp(-1.0, 1.0).acos();
-    match nose.cross(dir).try_normalize() {
-        Some(axis) if angle > reach_rad => {
-            (DQuat::from_axis_angle(axis, reach_rad) * nose).normalize()
-        }
-        _ => dir,
-    }
-}
-
-fn smoothstep((lo, hi): (f64, f64), x: f64) -> f64 {
-    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
@@ -334,22 +278,6 @@ mod tests {
                 .fold(0.0_f64, |a, b| a.max(*b));
             eprintln!("{} direct law: {late:.2} deg off in the last 5 s", spec.id);
             assert!(late < 5.0, "{late:.2}");
-        }
-    }
-
-    #[test]
-    fn the_aim_moves_evenly_and_stays_in_reach() {
-        let nose = DVec3::X;
-        let whole = push_aim(nose, 0.4, 0.2, nose, 2.0);
-        let mut parts = nose;
-        for _ in 0..100 {
-            parts = push_aim(parts, 0.004, 0.002, nose, 2.0);
-        }
-        assert!(whole.angle_between(parts).to_degrees() < 2.0);
-        assert!(whole.y > 0.0 && whole.z < 0.0, "right and up");
-        for _ in 0..500 {
-            parts = push_aim(parts, 0.01, 0.01, nose, 2.0);
-            assert!(parts.is_normalized() && nose.angle_between(parts) < 2.001);
         }
     }
 

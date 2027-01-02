@@ -10,7 +10,7 @@ pub(super) const HUD_GREEN: Rgba8 = Rgba8([92, 255, 132, 240]);
 /// Mouse steering marks: white, because they are not part of the jet's HUD.
 pub(super) const STEER_MARK: Rgba8 = Rgba8([255, 255, 255, 230]);
 pub(super) const STEER_SHADE: Rgba8 = Rgba8([16, 22, 30, 110]);
-/// The mission's marker: yellow, to stand apart from the HUD and the aim circle.
+/// The mission's marker: yellow, to stand apart from the HUD and the turn ring.
 pub(super) const GUIDE_MARK: Rgba8 = Rgba8([255, 214, 64, 250]);
 pub(super) const HUD_DIM: Rgba8 = Rgba8([78, 220, 112, 185]);
 /// Dimmed funnel in Lead pipper mode so it does not compete with the lead circle.

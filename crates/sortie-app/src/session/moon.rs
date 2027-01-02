@@ -77,8 +77,8 @@ impl FlightSession {
         true
     }
 
-    /// Gives the jet to the player as it flies: level, and with the aim circle
-    /// on the nose and not where it was before the film.
+    /// Gives the jet to the player as it flies: level, and without
+    /// the bank that the mouse asked for before the film.
     fn take_back_jet(&mut self) {
         self.steering.reset();
     }
@@ -88,7 +88,7 @@ impl FlightSession {
         let bank = self.film_bank_rad()?;
         let chase = self.chase()?;
         if !self.is_filmed() {
-            // The aim circle stays on the nose until the player has the jet.
+            // The mouse asks for nothing until the player has the jet.
             self.steering.reset();
             let st = &self.world.player().state;
             let (_, pitch, roll) = st.euler_rad();

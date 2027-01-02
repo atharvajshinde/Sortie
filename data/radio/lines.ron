@@ -31,8 +31,8 @@
     // What the instructor says while a training flight shows a message that
     // begins with `shown`. The keys are on the screen, so nobody says them.
     lessons: [
-        (mission: "00_handling", shown: "Move the white circle right", said: "Turn right to heading zero nine zero. Your heading is the number at the top of the display."),
-        (mission: "00_handling", shown: "Move the circle up", said: "Now climb above three thousand five hundred metres. Add power, so that your speed does not fall away."),
+        (mission: "00_handling", shown: "Move the mouse right", said: "Turn right to heading zero nine zero. Your heading is the number at the top of the display."),
+        (mission: "00_handling", shown: "Move the mouse forward", said: "Now climb above three thousand five hundred metres. Add power, so that your speed does not fall away."),
         (mission: "00_handling", shown: "Hold Shift until the burner lights", said: "Light the burner, lower the nose a little, and go faster than Mach zero point nine five."),
         (mission: "00_handling", shown: "Bank steeply", said: "Go into a steep bank, and pull more than five G. If your sight goes grey, ease off."),
         (mission: "00_handling", shown: "Fly to the yellow diamond", said: "Fly to the yellow diamond. If you see a yellow arrow instead, turn that way."),

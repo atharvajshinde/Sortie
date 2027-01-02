@@ -16,6 +16,7 @@
 
 pub mod aero;
 pub mod ai;
+#[cfg(any(test, feature = "test-pilot"))]
 pub mod aim;
 pub mod aircraft;
 pub mod airfield;
@@ -60,6 +61,7 @@ pub mod table;
 pub mod taxi_driver;
 #[cfg(test)]
 mod taxi_test;
+pub mod turn;
 pub mod twin;
 #[cfg(test)]
 mod unchanged_test;

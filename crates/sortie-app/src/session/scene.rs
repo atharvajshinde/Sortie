@@ -36,7 +36,9 @@ use super::{CrashDemo, FlightSession, HIT_MARKER_S, panel, runway_name};
 use crate::aftermath::{canopy_off, jumpers, loose_parts, pilot_at, rocket_fire, slots_torn};
 use crate::airflow::Viewer;
 use crate::boom::{Noisy, arrival};
-use crate::cameras::{CameraMode, CameraPose, FreeCamera};
+use crate::cameras::{CameraMode, FreeCamera};
+use sortie_sim::turn::steepest_rad;
+
 use crate::cockpit::Eye;
 use crate::drawn::Blend;
 use crate::effects_sim::burnt;
@@ -48,32 +50,16 @@ use crate::tremor::{Forces, Heard};
 use crate::wardrobe::Dress;
 
 impl FlightSession {
-    /// Marks of mouse steering on the screen; `circle` and `nose` are
-    /// directions in the world.
-    fn hud_steering(
-        &self,
-        pose: &CameraPose,
-        aspect: f32,
-        circle: Option<DVec3>,
-        nose: DVec3,
-    ) -> Option<HudSteering> {
-        let uv = |dir: DVec3| {
-            project_world_to_uv(
-                &pose.basis,
-                pose.pos_m,
-                pose.vertical_fov_rad,
-                aspect,
-                pose.pos_m + dir * 1000.0,
-            )
-        };
+    /// Marks of mouse steering on the screen.
+    fn hud_steering(&self) -> Option<HudSteering> {
         if let Some([right, pull]) = self.steering.stick() {
             return Some(HudSteering::Stick { right, pull });
         }
-        let (u, v, in_front) = uv(circle?)?;
-        Some(HudSteering::Circle {
-            uv: [u, v],
-            in_front,
-            nose_uv: uv(nose).filter(|n| n.2).map(|n| [n.0, n.1]),
+        let turn = self.steering.turn()?;
+        Some(HudSteering::Turn {
+            bank_rad: turn.bank_rad as f32,
+            steepest_rad: steepest_rad(&self.world.airframe.spec.fbw) as f32,
+            pull: turn.pull as f32,
         })
     }
 
@@ -221,11 +207,6 @@ impl FlightSession {
             self.last_climb_mps = Some(p_state.climb_rate_mps());
             0.0
         };
-        let circle = self.steering.circle().map(frames::ned_to_render_vec);
-        self.camera.steer_to = self
-            .steering
-            .view_to()
-            .map(|v| frames::ned_to_render_vec(v).as_vec3());
         let motion = Motion {
             firing: self.frame_events.player_gun_fired,
             released: self.frame_events.player_missile_launched
@@ -620,7 +601,6 @@ impl FlightSession {
                 }
             });
 
-        let nose = DVec3::from(jet_basis.2.map(f64::from));
         let radar_mode = self.hud_mode == HudMode::Aim120;
         let (zone, shoot) = if radar_mode {
             self.world
@@ -741,7 +721,7 @@ impl FlightSession {
                 .filter(|t| t.level >= 2)
                 .max_by(|a, b| a.strength.total_cmp(&b.strength))
                 .map(|t| t.azimuth_rad as f32),
-            steering: self.hud_steering(&pose, aspect, circle, nose),
+            steering: self.hud_steering(),
             taxi_too_fast: self.ramp.too_fast,
             ground_mps: p_state.vel_ned_mps.truncate().length() as f32,
             ..HudState::default()

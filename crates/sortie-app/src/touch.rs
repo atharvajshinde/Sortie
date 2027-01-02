@@ -499,11 +499,11 @@ fn layout(dpi: f32, size: (u32, u32), s: &TouchState, more: bool) -> Layout {
 /// ones come first.
 const WORDS: [(&str, &str); 26] = [
     (
-        "Move the white circle right with the mouse, or roll with D and pull with S.",
+        "Move the mouse right to bank, and back to level out. Or roll with D and pull with S.",
         "Push the stick on the left to the right to roll, then pull it down.",
     ),
     (
-        "Move the circle up, or pull gently with S. Hold Shift for more throttle,",
+        "Move the mouse forward, or pull gently with S. Hold Shift for more throttle,",
         "Pull the stick down gently. Open the throttle on the right,",
     ),
     (

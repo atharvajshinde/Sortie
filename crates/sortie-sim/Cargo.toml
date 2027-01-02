@@ -7,6 +7,10 @@ license.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+# The pilot that tests use to fly the jet to a place. Never in the game.
+test-pilot = []
+
 [dependencies]
 sortie-core.workspace = true
 glam.workspace = true

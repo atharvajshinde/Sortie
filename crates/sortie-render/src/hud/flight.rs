@@ -11,7 +11,7 @@ use super::primitives::{
 };
 use super::simple::draw_marks;
 use super::weapons::{arm_text, draw_mode_symbology, weapon_cue, weapon_text};
-use super::{HudState, HudSteering, HudStyle};
+use super::{HudState, HudStyle};
 
 /// Appends the fighter HUD to `overlay` for a `width` x `height` viewport.
 /// Green is HUD symbology; the key help at the bottom corner is a printed
@@ -43,16 +43,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
 
     overlay.set_opacity(h.brightness);
 
-    // The chase view that follows the aim circle is level and does not look
-    // along the nose, so these marks go to where the nose is.
-    let (nx, ny, roll, tilt) = match h.steering {
-        Some(HudSteering::Circle { nose_uv, .. }) if h.camera_label == "CHASE" => {
-            // Far outside the picture when the nose is behind the camera.
-            let [u, v] = nose_uv.unwrap_or([-9.0; 2]);
-            (u * w, v * ht, 0.0, h.roll_rad)
-        }
-        _ => (cx, cy, h.roll_rad, 0.0),
-    };
+    let (nx, ny, roll) = (cx, cy, h.roll_rad);
 
     // 1. Gun cross. The camera sits beside the gun line, so it is not at the
     // nose mark.
@@ -72,11 +63,8 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
     }
 
     // 2. Flight path marker (velocity vector) shifted by +alpha down, +beta right.
-    let (sj, cj) = tilt.sin_cos();
-    let fpm_x = (nx + (h.beta_rad * cj - h.alpha_rad * sj) * px_per_rad)
-        .clamp(nx - w * 0.28, nx + w * 0.28);
-    let fpm_y = (ny + (h.beta_rad * sj + h.alpha_rad * cj) * px_per_rad)
-        .clamp(ny - ht * 0.30, ny + ht * 0.30);
+    let fpm_x = (nx + h.beta_rad * px_per_rad).clamp(nx - w * 0.28, nx + w * 0.28);
+    let fpm_y = (ny + h.alpha_rad * px_per_rad).clamp(ny - ht * 0.30, ny + ht * 0.30);
     draw_fpm(overlay, fpm_x, fpm_y, 6.0 * s, 10.0 * s);
     draw_landing(overlay, [fpm_x, fpm_y], 46.0 * s, lw, h);
 
