@@ -231,6 +231,7 @@ pub struct AircraftAnim {
     /// The pilot has left, and the canopy went first.
     pub ejected: bool,
     /// Pilot and seat are left out: [`crate::jumper::Aboard`] draws finer ones.
+    /// The renderer sets it for jets near the camera.
     pub crew_apart: bool,
     /// Shift and turn, in the axes of the jet, that take a point of the shut
     /// canopy to where it flies now. Without them it is not drawn once the

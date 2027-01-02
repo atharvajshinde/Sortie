@@ -991,6 +991,16 @@ impl Renderer {
         {
             clouds.prepare(&self.gl, &scene, self.wait_for_sky)?;
         }
+        let seen = view_projection(&scene.view);
+        let pilots = self.jumpers.seat(
+            &self.gl,
+            &self.fleet,
+            &mut scene,
+            self.tier,
+            seen,
+            height,
+            self.patient,
+        )?;
         let cloud_light = self.add_sky_effects(&mut scene);
         self.light_the_ground(&mut scene);
         let lamps = self.lamps(&scene);
@@ -1113,6 +1123,17 @@ impl Renderer {
             )?;
         }
 
+        if !scene.aircraft.is_empty() {
+            self.jumpers.draw_seated(
+                &self.gl,
+                &pilots,
+                self.tier,
+                &scene.view,
+                &here,
+                view_proj,
+                (rw, rh),
+            )?;
+        }
         if scene.show_terrain {
             self.jumpers.draw(
                 &self.gl,
