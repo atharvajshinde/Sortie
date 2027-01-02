@@ -270,6 +270,8 @@ All three aircraft are G-limited to 9 g, so sustained high-speed turn rates stay
 
 ## Quality levels
 
+On Linux, the optional [RTX flight profile](tools/rtx/README.md) adds OptiX terrain shadows and DLSS Super Resolution. The guide also covers gamepad controls, vibration and assisted terrain warnings.
+
 Sortie detects your GPU and selects a quality tier automatically, and you can switch tiers anytime under **Settings > Graphics**. Lighting, atmospheric haze, and color balance stay consistent across every tier; only geometric and shader detail scale.
 
 <table>
