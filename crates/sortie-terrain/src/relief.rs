@@ -394,7 +394,15 @@ impl Relief {
             let half = self.core.spacing_m * (self.core.size - 1) as f64 * 0.5;
             let c = self.core.origin_m + half;
             let off = ((x - c.x).abs().max((z - c.y).abs()) - half).abs();
-            smoothstep(0.0, 80.0, off)
+            // So is the edge of the whole map, where the land behind begins.
+            let end = if in_core {
+                f64::INFINITY
+            } else {
+                let p = DVec2::new(x, z) - hf.origin_m();
+                let side = hf.extent_m();
+                p.x.min(p.y).min(side - p.x).min(side - p.y)
+            };
+            smoothstep(0.0, 80.0, off.min(end))
         } else {
             1.0
         };

@@ -103,34 +103,37 @@ fn the_lakes_are_level_water_at_their_own_height() {
 }
 
 #[test]
-fn every_edge_of_the_map_meets_the_plain() {
+fn nobody_meets_a_step_at_the_edge_of_the_map() {
     let t = himalayas();
-    let o = &t.outer.as_ref().expect("outer map").heightfield;
-    let last = i64::from(o.size()) - 1;
+    let far = t.far.as_ref().expect("far land").heights();
+    let (from, side) = (t.origin_m(), t.extent_m());
+    let mut worst: f64 = 0.0;
+    for k in 0..8_000 {
+        let along = (f64::from(k) + 0.5) / 8_000.0 * side;
+        for (x, z, dx, dz) in [
+            (0.0, along, 1.0, 0.0),
+            (side, along, -1.0, 0.0),
+            (along, 0.0, 0.0, 1.0),
+            (along, side, 0.0, -1.0),
+        ] {
+            // Just inside and just outside, so that no slope counts.
+            let at = |m: f64| t.height_at(from.x + x + dx * m, from.y + z + dz * m);
+            worst = worst.max((at(0.01) - at(-0.01)).abs());
+        }
+    }
+    // The map adds gullies of up to 9 m between its samples.
+    assert!(worst < 15.0, "a step of {worst:.0} m");
+    // The far land itself ends in the plain of the sky.
+    let last = i64::from(far.size()) - 1;
     for k in 0..=last {
         for (ix, iz) in [(k, 0), (k, last), (0, k), (last, k)] {
-            let h = o.height_at_sample(ix, iz);
+            let h = far.height_at_sample(ix, iz);
             assert!(
                 (h - t.desc.base_level_m).abs() < 0.2,
                 "{h:.1} at {ix}, {iz}"
             );
         }
     }
-    // No wall on the way there: real slopes here reach 180 m.
-    let mut worst: f64 = 0.0;
-    for iz in 0..last {
-        for ix in 0..last {
-            if ix.min(iz).min(last - ix).min(last - iz) < 40 {
-                let h = o.height_at_sample(ix, iz);
-                worst = worst.max((o.height_at_sample(ix + 1, iz) - h).abs());
-                worst = worst.max((o.height_at_sample(ix, iz + 1) - h).abs());
-            }
-        }
-    }
-    assert!(
-        worst < 110.0,
-        "{worst:.0} m of rise over 80 m near the edge"
-    );
 }
 
 #[test]

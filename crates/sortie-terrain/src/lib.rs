@@ -17,6 +17,7 @@
 pub mod bake;
 pub mod desc;
 pub mod error;
+pub mod far;
 pub mod heightfield;
 pub mod horizon;
 mod image_io;
@@ -28,6 +29,7 @@ pub mod pack;
 mod par;
 pub mod relief;
 pub mod sea;
+pub mod town;
 pub mod ways;
 pub mod woods;
 

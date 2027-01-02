@@ -82,37 +82,37 @@ fn.RUNWAY = (*RUNWAY_XZ, RUNWAY_ELEV_M, HEADING, RUNWAY_LEN_M, RUNWAY_WID_M)
 START = (-9_000.0, 3_200.0, 9_000.0, 40.0, 250.0)
 # The plain beyond the map: the floor of the valley.
 BASE_M = 1_575.0
-EDGE_M = ft.OUTER_EDGE_BLEND_M
+EDGE_M = ft.OUTER_EDGE_BLEND_M  # only for maps without a picture
 CLOUDS_OVER_M = 4_950.0
 
 
 # ------------------------------------------------------------------- sources
 
 
-def unpack_dem(raw: bytes) -> np.ndarray:
-    """One GLO-30 tile. Its floats are stored as differences of bytes."""
+def unpack_dem(raw: bytes, n: int = 3600) -> np.ndarray:
+    """One tile of `n` x `n` samples. Its floats are stored as differences of bytes."""
     t = fn.struct
     (at,) = t.unpack_from("<I", raw, 4)
     (count,) = t.unpack_from("<H", raw, at)
     tags = {}
     for k in range(count):
-        tag, kind, n = t.unpack_from("<HHI", raw, at + 2 + 12 * k)
+        tag, kind, many = t.unpack_from("<HHI", raw, at + 2 + 12 * k)
         if kind in (3, 4):
-            fmt = f"<{n}{'H' if kind == 3 else 'I'}"
+            fmt = f"<{many}{'H' if kind == 3 else 'I'}"
             where = at + 10 + 12 * k
             if t.calcsize(fmt) > 4:
                 (where,) = t.unpack_from("<I", raw, where)
             tags[tag] = t.unpack_from(fmt, raw, where)
-    assert (tags[256][0], tags[257][0], tags[258][0], tags[259][0], tags[317][0]) == (3600, 3600, 32, 8, 3)
+    assert (tags[256][0], tags[257][0], tags[258][0], tags[259][0], tags[317][0]) == (n, n, 32, 8, 3)
     side = tags[322][0]
-    across = -(-3600 // side)
+    across = -(-n // side)
     out = np.empty((across * side, across * side), dtype=np.float32)
     for k, (offset, size) in enumerate(zip(tags[324], tags[325])):
         rows = np.frombuffer(zlib.decompress(raw[offset : offset + size]), np.uint8).reshape(side, 4 * side)
         planes = np.cumsum(rows, axis=1, dtype=np.uint8).reshape(side, 4, side)
         y, x = k // across * side, k % across * side
         out[y : y + side, x : x + side] = np.ascontiguousarray(planes.transpose(0, 2, 1)).view(">f4")[..., 0]
-    return out[:3600, :3600]
+    return out[:n, :n]
 
 
 @functools.cache
@@ -289,7 +289,11 @@ def spread(mask: np.ndarray, r: int) -> np.ndarray:
     return np.asarray(grown.resize((AN, AN), Image.BILINEAR)).astype(np.float32) / 255.0
 
 
-def without_clouds(new: np.ndarray, old: np.ndarray, cover: np.ndarray) -> np.ndarray:
+def fitted(old: np.ndarray, fit: np.ndarray) -> np.ndarray:
+    return np.clip(old * fit[:, 0] + fit[:, 1], 0.004, 1.0)
+
+
+def without_clouds(new: np.ndarray, old: np.ndarray, cover: np.ndarray):
     """Takes the clouds of that day, their shadows and the corner that no scene
     reaches from the older mosaic, fitted to the tones of the new one."""
     old = fn.TO_LINEAR[old]
@@ -306,13 +310,32 @@ def without_clouds(new: np.ndarray, old: np.ndarray, cover: np.ndarray) -> np.nd
     shade = spread(dark & (light < 0.6 * np.median(light)), 8)
     bad = np.maximum(np.maximum(cloud, shade), spread(new.min(axis=2) <= 0, 12))[..., None]
     good = (bad[..., 0] == 0) & (light < 0.3)
-    fit = []
-    for k in range(3):
-        a, b = np.polyfit(old[good][::97, k], new[good][::97, k], 1)
-        fit.append(np.clip(old[..., k] * a + b, 0.004, 1.0))
+    fit = np.array([np.polyfit(old[good][::97, k], new[good][::97, k], 1) for k in range(3)], np.float32)
     print(f"      clouds and their shadows: {(bad > 0.5).mean():.2%}")
     bad = np.clip(bad * 2.0, 0.0, 1.0)
-    return (new * (1 - bad) + np.stack(fit, -1) * bad).astype(np.float32)
+    return new * (1 - bad) + fitted(old, fit) * bad, fit
+
+
+def without_roofs(h: np.ndarray, cover: np.ndarray, spacing: float) -> np.ndarray:
+    """The heights were measured on roofs and tree tops. Level land becomes as
+    smooth as it is, a city more so; slopes stay."""
+    def soft(a, reach_m):
+        r = max(round(reach_m / spacing), 1)
+        for axis in (0, 1):
+            pad = [(r, r) if k == axis else (0, 0) for k in (0, 1)]
+            c = np.cumsum(np.pad(a, pad, mode="edge").astype(np.float64), axis=axis)
+            c = np.concatenate([np.zeros_like(np.take(c, [0], axis)), c], axis=axis)
+            n = a.shape[axis]
+            a = ((np.take(c, range(2 * r + 1, n + 2 * r + 1), axis) - np.take(c, range(n), axis)) / (2 * r + 1)).astype(np.float32)
+        return a
+
+    smooth = soft(soft(h, 70.0), 70.0)
+    gz, gx = np.gradient(soft(smooth, 90.0), spacing)
+    level = 1.0 - ft.smoothstep(0.025, 0.070, np.hypot(gx, gz))
+    n = len(h)
+    at = np.minimum(np.arange(n) * AN // (n - 1), AN - 1)
+    built = np.clip(soft((cover == fn.BUILT)[np.ix_(at, at)].astype(np.float32), 120.0) * 1.6, 0.0, 1.0)
+    return h + (smooth - h) * (level * (0.65 + 0.35 * built)).astype(np.float32)
 
 
 def gather() -> dict[str, np.ndarray]:
@@ -325,8 +348,10 @@ def gather() -> dict[str, np.ndarray]:
     dem.cache_clear()
     src["core_c"], src["core_w"] = land_cover(CORE_M, "core", 2)
     src["outer_c"], src["outer_w"] = land_cover(OUTER_M, "outer", 4)
+    src["core_h"] = without_roofs(src["core_h"], src["core_c"], CORE_M / (HN - 1))
+    src["outer_h"] = without_roofs(src["outer_h"], src["outer_c"], OUTER_M / (2 * HN - 2))
     src["core_rgb"] = photograph(CORE_M, 0)
-    src["outer_rgb"] = without_clouds(photograph(OUTER_M, 2), satellite(OUTER_M, "outer"), src["outer_c"])
+    src["outer_rgb"], src["fit"] = without_clouds(photograph(OUTER_M, 2), satellite(OUTER_M, "outer"), src["outer_c"])
     return src
 
 
@@ -365,14 +390,6 @@ def raise_summits(h: np.ndarray) -> None:
         h[j, i] += 0.5 * lift
 
 
-def from_edge(x: np.ndarray, z: np.ndarray, wander: np.ndarray) -> np.ndarray:
-    """1 on the real land, 0 along the edge of the map, in a wandering band."""
-    edge = OUTER_M / 2 - np.maximum(np.abs(x - SHIFT_M), np.abs(z))
-    # Nothing wanders on the edge itself, where the plain begins.
-    bent = edge + 1_900.0 * wander * ft.smoothstep(0.0, 4_000.0, edge)
-    return ft.smoothstep(0.0, EDGE_M - 1_500.0, bent - 300.0).astype(np.float32)
-
-
 def rolled(outer: np.ndarray) -> np.ndarray:
     """The outer map moved so that the core is in its middle, where the
     functions of the Sierra look for it."""
@@ -405,6 +422,140 @@ def join(core: np.ndarray, outer: np.ndarray):
     return q_core, q_outer, min_m, max_m
 
 
+# ------------------------------------------------------------------- far land
+
+# The land behind the edge, three times as wide as the map: seen, and flown
+# into, but coarse.
+FAR_M, FAR_CELL_M, FAR_PIXELS = 3 * OUTER_M, 2_560.0, 1024
+FAR_DEM = (
+    "https://copernicus-dem-90m.s3.amazonaws.com/Copernicus_DSM_COG_30_{tile}_DEM/"
+    "Copernicus_DSM_COG_30_{tile}_DEM.tif"
+)
+FAR_LATS, FAR_LONS = range(31, 37), range(72, 79)
+
+
+def like_the_map(tone: np.ndarray, h: np.ndarray, outer_rgb: np.ndarray, outer_f: np.ndarray) -> np.ndarray:
+    """Colour of the far land as on the map: at each height as bright and as
+    much snow as there, and along the edge the map's own colour, mirrored. The
+    two come from pictures of different years and seasons."""
+    n = FAR_PIXELS
+    texel = FAR_M / n
+    size = len(outer_rgb)
+    lin = fn.TO_LINEAR[outer_rgb]
+    of = lambda a: a @ fn.LUMA
+    step = max((len(outer_f) - 1) // size, 1)
+    high = outer_f[:-1:step, :-1:step][:size, :size]
+    fine = lin.reshape(size, size, 3)
+    # Both as means over about the same ground.
+    k = max(round(texel / (OUTER_M / size)), 1)
+    m = size // k
+    fine = fine[: m * k, : m * k].reshape(m, k, m, k, 3).mean(axis=(1, 3))
+    s = len(high) / m
+    at = (np.arange(m) * s).astype(int)
+    high = high[at][:, at]
+    out = tone.copy()
+    light, seen = of(tone), of(fine)
+    bands = np.arange(600.0, 7_400.0, 400.0)
+    part = np.linspace(0, 1, 33)
+    total = np.zeros((n, n), np.float32)
+    mixed = np.zeros_like(tone)
+    for mid in bands:
+        here = np.abs(high - mid) < 300
+        there = np.abs(h - mid) < 400
+        if here.sum() < 200:
+            # Few places on the map are so high: its highest ground stands for them.
+            here = high >= np.sort(high, axis=None)[-200] if mid > 4_000 else here
+        if here.sum() < 200 or not there.any():
+            continue
+        a, b = np.quantile(light[there], part), np.quantile(seen[here], part)
+        want = np.interp(light[there], a, b)
+        # The hue belongs to that brightness on the map.
+        order = np.argsort(seen[here])
+        hues = fine[here][order]
+        ramp = np.stack([c.mean(0) for c in np.array_split(hues, 16)])
+        mids = of(ramp)
+        c = np.stack([np.interp(want, mids, ramp[:, q]) for q in range(3)], -1)
+        w = np.clip(1 - np.abs(h[there] - mid) / 400, 0, 1)
+        mixed[there] += (0.7 * c + 0.3 * tone[there] * (want / np.maximum(light[there], 1e-3))[:, None]) * w[:, None]
+        total[there] += w
+    good = total > 1e-3
+    out[good] = mixed[good] / total[good][:, None]
+    # Mirrored at the edge, gone after 24 km.
+    c = (np.arange(n) + 0.5) * texel - FAR_M / 2
+    half = OUTER_M / 2
+    off = np.maximum(np.abs(c) - half, 0)
+    back = np.where(np.abs(c) > half, np.sign(c) * (2 * half - np.abs(c)), c)
+    px = np.clip(((back + half) / OUTER_M * m).astype(int), 0, m - 1)
+    mirror = fine[px][:, px]
+    away = np.hypot(off[None, :], off[:, None])
+    w = 1 - ft.smoothstep(0.0, 24_000.0, away.astype(np.float32))[..., None]
+    return (out * (1 - w) + mirror * w).astype(np.float32)
+
+
+def far_land(q_outer: np.ndarray, min_m: float, max_m: float, fit: np.ndarray, outer_rgb: np.ndarray, outer_f: np.ndarray):
+    """Heights, colour and slopes of the far land. Along the edge of the map
+    and inside it the heights are those of the map."""
+    done = CACHE / "far_heights.npy"
+    n = FAR_PIXELS
+    texel = FAR_M / n
+    at = (np.arange(2 * n) + 0.5) * texel / 2 - FAR_M / 2
+    if done.is_file():
+        fine = np.load(done)
+    else:
+        def one(lat, lon):
+            tile = f"N{lat}_00_E{lon:03}_00"
+            return unpack_dem(fn.fetch(FAR_DEM.format(tile=tile), {}, f"dem90_{tile}.tif", lambda b: b[:4] == b"II*\0"), 1200)
+
+        tiles = fn.parallel([lambda a=a, b=b: one(a, b) for a in reversed(FAR_LATS) for b in FAR_LONS])
+        k = len(FAR_LONS)
+        src = np.block([tiles[i * k : (i + 1) * k] for i in range(len(FAR_LATS))])
+        # The mean of blocks of 3 x 3 samples, about as wide as the points lie.
+        src = src.reshape(len(src) // 3, 3, -1, 3).mean(axis=(1, 3))
+        e, c = centre(OUTER_M)
+        lon, lat = fn.to_lonlat(*np.meshgrid(e + at, c - at))
+        fine = src[((FAR_LATS[-1] + 1 - lat) * 400).astype(int), ((lon - FAR_LONS[0]) * 400).astype(int)].astype(np.float32)
+        np.save(done, fine)
+    h = fine.reshape(n, 2, n, 2).mean(axis=(1, 3))
+    gz, gx = np.gradient(h, texel)
+    up = 1.0 / np.sqrt(1.0 + gx * gx + gz * gz)
+    slopes = np.dstack([-gx * up, -gz * up, up])
+    cells = round(FAR_M / FAR_CELL_M)
+    knots = np.linspace(-FAR_M / 2, FAR_M / 2, cells + 1)
+    i = np.clip(((knots + FAR_M / 2) / (texel / 2)).astype(int), 2, 2 * n - 3)
+    # Ridges must not sink between points so far apart: nearer to the highest
+    # ground round each point than to the mean.
+    points = np.empty((cells + 1, cells + 1), np.float32)
+    r = 3
+    for a, y in enumerate(i):
+        for b, x in enumerate(i):
+            near = fine[max(y - r, 0) : y + r, max(x - r, 0) : x + r]
+            points[a, b] = 0.6 * near.mean() + 0.4 * near.max()
+    # At its own end it goes down to the plain of the sky.
+    rim = np.minimum(np.arange(cells + 1), cells - np.arange(cells + 1))
+    rim = ft.smoothstep(0.0, 20.0, np.minimum(rim[None], rim[:, None]).astype(np.float32))
+    points = BASE_M + (points - BASE_M) * rim
+    q = np.round(np.clip((points - min_m) / (max_m - min_m), 0, 1) * 65535).astype(np.uint16)
+    a, step = cells // 3, round(FAR_CELL_M / 80.0)
+    q[a : 2 * a + 1, a : 2 * a + 1] = q_outer[::step, ::step]
+    ring = np.linspace(-FAR_M / 2, FAR_M / 2, 65)
+    e, c = centre(OUTER_M)
+    lon, lat = fn.to_lonlat(*np.meshgrid(e + ring, c - ring))
+    box = (lon.min(), lat.min(), lon.max(), lat.max())
+    raw = fn.fetch(fn.WMS, {
+        "service": "WMS", "version": "1.1.1", "request": "GetMap", "layers": "s2cloudless", "styles": "",
+        "srs": "EPSG:4326", "bbox": ",".join(f"{v:.6f}" for v in box), "width": "3072", "height": "2560",
+        "format": "image/jpeg"}, "s2_far.jpg", lambda b: b[:2] == b"\xff\xd8")  # fmt: skip
+    wide = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+    mid = (np.arange(2 * n) + 0.5) * texel / 2 - FAR_M / 2
+    lon, lat = fn.to_lonlat(*np.meshgrid(e + mid, c - mid))
+    x = ((lon - box[0]) / (box[2] - box[0]) * wide.shape[1]).astype(int)
+    y = ((box[3] - lat) / (box[3] - box[1]) * wide.shape[0]).astype(int)
+    lin = fn.TO_LINEAR[wide[y, x]].reshape(n, 2, n, 2, 3).mean(axis=(1, 3))
+    tone = rolled_off(graded(fitted(lin, fit)))
+    tone = like_the_map(tone, h, outer_rgb, outer_f)
+    return q, fn.srgb(tone), np.round((slopes * 0.5 + 0.5) * 255).astype(np.uint8)
+
+
 # ------------------------------------------------------------------- colours
 
 # Linear light: the veil of the air over the valley taken off, then as bright as
@@ -414,10 +565,7 @@ GAIN, COLOUR = 1.75, 1.22
 # Material in alpha of land that is farmed: the shader draws its plots.
 FIELDS = 150
 MOWN = np.array([0.090, 0.105, 0.046], dtype=np.float32)
-# Ground under snow that the edge of the map has brought too low.
-SCREE = np.array([0.150, 0.132, 0.105], dtype=np.float32)
 PLAIN_SRGB = (122, 116, 98)
-PLAIN = (np.array(PLAIN_SRGB, dtype=np.float32) / 255.0) ** 2.2
 DEEP = np.array([0.016, 0.040, 0.044], dtype=np.float32)
 # Nothing below this is snow: pale roofs, gravel and polytunnels are not.
 SNOW_LINE_M = 3_300.0
@@ -425,9 +573,27 @@ SNOW_LINE_M = 3_300.0
 CONIFER_FROM_M, TREES_TO_M = 2_050.0, 3_700.0
 
 
-def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | None):
-    """Colour with material in alpha, and land use. `h` are final heights and
-    `ease` is how much is left of the real land, 0 along the edge."""
+def graded(lin: np.ndarray) -> np.ndarray:
+    """Colours of the scene as the game shows them."""
+    out = np.maximum(lin - VEIL, 0.002) * GAIN
+    grey = (out @ fn.LUMA)[..., None]
+    out = np.maximum(grey + (out - grey) * COLOUR, 0.001)
+    green = out[..., 1]
+    # What lies in shade is bluer in the scene than it is.
+    out[..., 0] = np.maximum(out[..., 0], 0.58 * green)
+    out[..., 2] = np.clip(out[..., 2], 0.34 * green, np.maximum(0.60 * green, 0.92 * out[..., 0]))
+    return out
+
+
+def rolled_off(out: np.ndarray) -> np.ndarray:
+    """Softens what is brighter than paint can be, in place."""
+    high = out > 0.38
+    out[high] = 0.38 + 0.34 * np.tanh((out[high] - 0.38) / 0.34)
+    return out
+
+
+def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float):
+    """Colour with material in alpha, and land use. `h` are final heights."""
     texel = extent_m / AN
     t = fn.on_texels(h)
     gz, gx = np.gradient(h, extent_m / (HN - 1))
@@ -444,7 +610,6 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
     line = SNOW_LINE_M + 160.0 * fn.noise(AN, (150, 420, 1100), 9)
     white = (luma > np.where(cover == fn.ICE, 0.24, 0.36)) & (pale > 0.55)
     snow = ~water & white & (t > line)
-    fallen = ~water & white & (t <= line) & (t < SNOW_LINE_M + 200.0) & (ease < 0.999 if ease is not None else False)
     tree = ~water & ~snow & (cover == fn.TREE) & (t < TREES_TO_M)
     open_low = (t < 2_300.0) & (steep < 0.05)
     grass = ~water & ~snow & np.isin(cover, (fn.GRASS, fn.CROP, fn.WETLAND, fn.SHRUB))
@@ -453,43 +618,33 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
         | (~tree & (cover != fn.BUILT) & ((steep > 0.16) | (t > 4_100.0)))
     )  # fmt: skip
 
-    out = np.maximum(lin - VEIL, 0.002) * GAIN
-    grey = (out @ fn.LUMA)[..., None]
-    out = np.maximum(grey + (out - grey) * COLOUR, 0.001)
+    out = graded(lin)
     green = out[..., 1]
-    # What lies in shade is bluer in the scene than it is.
-    out[..., 0] = np.maximum(out[..., 0], 0.58 * green)
-    out[..., 2] = np.clip(out[..., 2], 0.34 * green, np.maximum(0.60 * green, 0.92 * out[..., 0]))
     # Woods on shaded slopes come out as pale as grass.
     pale_wood = tree & (green > 0.075)
     out[pale_wood] *= (0.075 / green[pale_wood])[:, None] ** 0.7
 
     # High rock is grey. Left as warm as in the mosaic, the game takes it for
     # dry grass.
-    high = (0.62 * ft.smoothstep(2_700.0, 3_700.0, t) * ~tree)[..., None]
+    high = (0.35 * ft.smoothstep(2_700.0, 3_700.0, t) * ~tree)[..., None]
     stone = (out @ fn.LUMA)[..., None] * np.array([1.05, 0.99, 0.93], dtype=np.float32)
     out += (stone - out) * high
     bald = ~tree & (t > 3_000.0)
-    out[..., 1][bald] = np.minimum(out[..., 1], 0.5 * (out[..., 0] + out[..., 2]))[bald]
+    out[..., 1][bald] = np.minimum(out[..., 1], 0.52 * (out[..., 0] + out[..., 2]))[bald]
 
     x, z = grid(extent_m, AN, True)
     near = fn.beside_base(*fn.runway_space(x, z))
     # The real aprons round the runway go: the game builds its own base.
     mown = 0.92 * (1.0 - ft.smoothstep(150.0, 420.0, near + 110.0 * fn.noise(AN, (700, 1700), 5)))
     mottle = 0.85 + 0.30 * fn.noise(AN, (260, 900, 2048), 3)
-    for tone, much in ((MOWN, mown.astype(np.float32)), (SCREE, 0.85 * fallen.astype(np.float32))):
-        out += (tone * mottle[..., None] - out) * much[..., None]
+    out += (MOWN * mottle[..., None] - out) * mown.astype(np.float32)[..., None]
     # Roll off instead of clipping, and let snow be white.
-    high = out > 0.38
-    out[high] = 0.38 + 0.34 * np.tanh((out[high] - 0.38) / 0.34)
+    rolled_off(out)
     light = np.clip(luma / 0.75, 0.55, 1.0)[..., None]
     out[snow] = (out * 0.25 + np.array([0.82, 0.85, 0.89], dtype=np.float32) * light * 0.75)[snow]
     # Lakes keep the colour they have, glacier lakes turquoise.
     tarn = lin * 1.1 + ((lin * 1.1) @ fn.LUMA)[..., None] * 0.3
     out = np.where(water[..., None], DEEP * 0.45 + tarn * 0.55, out)
-    if ease is not None:
-        left = ft.smoothstep(0.0, 0.5, ease)[..., None]
-        out = PLAIN * (1 - left) + out * left
 
     lu = np.full((AN, AN), fn.SCRUB, dtype=np.uint8)
     low = grass & open_low
@@ -509,10 +664,6 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float, ease: np.ndarray | 
     base = near < 150.0
     lu[base] = fn.PASTURE
     alpha[base] = 128
-    if ease is not None:
-        far = ease < 0.02
-        lu[far & ~water] = fn.SCRUB
-        alpha[far & ~water] = 128
     rgba = np.empty((AN, AN, 4), dtype=np.uint8)
     rgba[..., :3] = fn.srgb(out)
     rgba[..., 3] = alpha
@@ -553,7 +704,7 @@ def write_ron(path: pathlib.Path, min_m: float, max_m: float) -> None:
     )
     path.write_text(f"""TerrainDesc(
     name: "Himalayas",
-    provenance: "Kashmir valley and the high range east of it, EPSG:32643, core {ce - half:.0f}..{ce + half:.0f} E, {cn - half:.0f}..{cn + half:.0f} N, outer {ce + SHIFT_M - far:.0f}..{ce + SHIFT_M + far:.0f} E, {cn - far:.0f}..{cn + far:.0f} N. Heights: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Colour: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. Ends of the runway: OurAirports, public domain. All changed: levelled, recoloured, two summits raised to their published heights and the land eased into a plain along the edges. The buildings of the airfield are invented. Baked by scripts/fetch_himalayas.py.",
+    provenance: "Kashmir valley and the high range east of it, EPSG:32643, core {ce - half:.0f}..{ce + half:.0f} E, {cn - half:.0f}..{cn + half:.0f} N, outer {ce + SHIFT_M - far:.0f}..{ce + SHIFT_M + far:.0f} E, {cn - far:.0f}..{cn + far:.0f} N. Heights: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Colour: nine Sentinel-2 scenes of 19 September 2022, contains modified Copernicus Sentinel data 2022; under a few clouds and behind the edge EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. Ends of the runway: OurAirports, public domain. All changed: levelled, smoothed where level, recoloured, two summits raised to their published heights. Roads, railway and streams (ways.png): © OpenStreetMap contributors, ODbL 1.0. Buildings (houses.bin): Microsoft Global ML Building Footprints and, for the bridges, © OpenStreetMap contributors, ODbL 1.0; heights, walls and roofs are invented. The buildings of the airfield are invented. Baked by scripts/fetch_himalayas.py.",
     heightfield: HeightfieldDesc(
         file: "height.png",
         spacing_m: 20.0,
@@ -576,6 +727,17 @@ def write_ron(path: pathlib.Path, min_m: float, max_m: float) -> None:
         surface_file: Some("outer_normal_ao.png"),
         // So that the airport and the summit of Nun fit on one map.
         center_x_m: {SHIFT_M:.1f},
+    )),
+    // Real but coarse land behind the edge of the map.
+    far: Some(FarLandDesc(
+        heightfield: HeightfieldDesc(
+            file: "far_height.png",
+            spacing_m: {FAR_CELL_M:.1f},
+            min_m: {min_m:.1f},
+            max_m: {max_m:.1f},
+        ),
+        color_file: "far_color.png",
+        normal_file: "far_normal.png",
     )),
     base_level_m: {BASE_M:.1f},
     // Fair-weather clouds begin 350 m above this, 3.6 km over the airport. The
@@ -634,23 +796,10 @@ def bake(out: pathlib.Path, preview: pathlib.Path | None) -> None:
     for g, share in ((core_g, src["core_w"]), (outer_g, src["outer_w"])):
         # Rivers fall all the way, so they are water without a level.
         g.stream = (share >= 128) & ~g.lake()
-    x, z = grid(OUTER_M, HN, False)
-    ease_pts = from_edge(x, z, fn.noise(HN, (14, 31, 67), 7))
-    ease = fn.on_texels(ease_pts)
-    # A lake in the band at the edge takes one level, or goes if it is high.
-    n = outer_g.level.size
-    lo, hi = np.full(n, 1.0, np.float32), np.zeros(n, np.float32)
-    np.minimum.at(lo, outer_g.part.ravel(), ease.ravel())
-    np.maximum.at(hi, outer_g.part.ravel(), ease.ravel())
-    above = outer_g.level - BASE_M
-    outer_g.drop_lakes((hi - lo) * np.abs(above) > 4.0)
-    outer_g.level = np.where(outer_g.is_lake, BASE_M + above * lo, outer_g.level).astype(np.float32)
 
     say("Heights")
     core_h = fn.core_heights(core_g)
     outer_h = fn.outer_heights(outer_g)
-    in_lake, _ = fn.lake_points(outer_g, HN)
-    outer_h = np.where(in_lake, outer_h, BASE_M + (outer_h - BASE_M) * ease_pts)
     raise_summits(outer_h)
     q_core, q_outer, min_m, max_m = join(core_h, outer_h)
     step = (max_m - min_m) / 65535.0
@@ -667,8 +816,8 @@ def bake(out: pathlib.Path, preview: pathlib.Path | None) -> None:
 
     say("Colours")
     (outer_a, outer_lu), (core_a, core_lu) = fn.parallel([
-        lambda: paint(src["outer_rgb"], outer_g, outer_f, OUTER_M, ease),
-        lambda: paint(src["core_rgb"], core_g, core_f, CORE_M, None),
+        lambda: paint(src["outer_rgb"], outer_g, outer_f, OUTER_M),
+        lambda: paint(src["core_rgb"], core_g, core_f, CORE_M),
     ])  # fmt: skip
     # Only for the slopes: a tiny picture stands in for the colours.
     ft.blend_core_maps_to_outer(
@@ -679,10 +828,15 @@ def bake(out: pathlib.Path, preview: pathlib.Path | None) -> None:
         ft.paint_airbase_on_albedo(
             a[..., :3], a[..., 3], extent, x - shift, z, HEADING, RUNWAY_LEN_M, RUNWAY_WID_M)  # fmt: skip
 
+    say("Far land")
+    far_q, far_rgb, far_slopes = far_land(q_outer, min_m, max_m, src["fit"], outer_a[..., :3], outer_f)
+    Image.frombytes("I;16", far_q.shape, far_q.tobytes()).save(out / "far_height.png", compress_level=6)
+
     say("Files")
     images = {
         "normal_ao.png": surf[0], "outer_normal_ao.png": surf[1],
         "albedo.png": core_a, "outer_albedo.png": outer_a,
+        "far_color.png": far_rgb, "far_normal.png": far_slopes,
         "landuse.png": core_lu, "outer_landuse.png": outer_lu,
     }  # fmt: skip
     fn.parallel([
@@ -691,6 +845,10 @@ def bake(out: pathlib.Path, preview: pathlib.Path | None) -> None:
     ])  # fmt: skip
     (out / "detail.png").write_bytes(pathlib.Path("data/terrain/sierra/detail.png").read_bytes())
     write_ron(out / "terrain.ron", min_m, max_m)
+    # The houses of the last run of that script stay free of trees.
+    import fetch_kashmir_houses
+
+    fetch_kashmir_houses.mark_ground(out)
 
     if preview is not None:
         preview.mkdir(parents=True, exist_ok=True)

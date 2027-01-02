@@ -16,6 +16,9 @@ out vec4 frag_color;
 uniform sampler2D u_trees;
 in float v_sun;
 #endif
+#ifdef TOWN
+in float v_sun;
+#endif
 uniform float u_mode;
 // Things only drawn close up dissolve before this distance; 0 for the rest.
 // Below zero the simple shapes that they replace dissolve the other way.
@@ -239,6 +242,9 @@ void main() {
     ao = mix(0.55, 1.0, v_uv.y);
 #else
     key = u_sun_color * 1.18 * max(dot(n, u_sun_dir), 0.0);
+#ifdef TOWN
+    key *= v_sun;
+#endif
 #endif
     vec3 sky_fill = u_sky_ambient * vec3(0.78, 0.86, 1.02);
     vec3 fill = mix(u_ground_ambient, sky_fill, 0.5 + 0.5 * n.y) * ao;

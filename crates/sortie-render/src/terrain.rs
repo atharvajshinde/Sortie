@@ -238,7 +238,8 @@ impl TerrainPass {
         }
         terrain.near_draws.retain(|d| d.quadrants != 0);
 
-        if terrain.draws.is_empty() && terrain.near_draws.is_empty() {
+        let far_only = terrain.draws.is_empty() && terrain.near_draws.is_empty();
+        if far_only && terrain.far.is_none() {
             return Ok(());
         }
 
@@ -329,6 +330,10 @@ impl TerrainPass {
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_cull(CullMode::Back);
 
+        let hidden = match &terrain.far {
+            Some(far) => far.hidden(|aabb| terrain.horizon.hides(aabb)),
+            None => Vec::new(),
+        };
         let terrain: &TerrainGpu = terrain;
         // Which program and which tile each piece of ground needs.
         let near_lamps = &scene.palette.light.near;
@@ -502,7 +507,16 @@ impl TerrainPass {
             )?;
         }
 
-        let _ = CHUNK_CELLS;
+        if let Some(far) = &terrain.far {
+            far.draw(
+                gl,
+                scene,
+                view_proj,
+                terrain.ground.noise(),
+                terrain.distant_plain_linear,
+                &hidden,
+            )?;
+        }
         Ok(())
     }
 }

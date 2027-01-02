@@ -26,8 +26,9 @@ const STEPS: usize = 93;
 /// Side of the smallest blocks, metres.
 const BLOCK_M: f64 = 160.0;
 /// The ground close by is finer than the elevation data and may be this much
-/// lower than its lowest samples: 6 m of gullies, 5 m by a pack.
-const BELOW_M: f64 = 12.0;
+/// lower than its lowest samples: 9 m of gullies in the Himalayas, 5 m by a
+/// pack.
+const BELOW_M: f64 = 16.0;
 /// It may rise this much over the box of the coarser node that it is drawn in
 /// place of, which only knows every fourth sample: 26 m, and 5 m by a pack.
 const ABOVE_M: f64 = 32.0;

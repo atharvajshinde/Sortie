@@ -9,6 +9,7 @@ mod forest;
 mod houses;
 mod plants;
 mod ramp;
+mod town;
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use sortie_terrain::heightfield::Heightfield;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::near::Surface;
 use sortie_terrain::pack::Pack;
+use sortie_terrain::town::Town;
 use sortie_terrain::woods::{DRY_VALLEY_M, Soil};
 use sortie_terrain::{SkyPreset, Terrain};
 
@@ -683,6 +685,8 @@ pub struct SceneryLayer {
     clutter: clutter::ClutterLayer,
     /// Real buildings of a pack.
     houses: Option<houses::Houses>,
+    /// Real buildings of the map itself.
+    town: Option<town::TownLayer>,
     ramp: ramp::RampLayer,
     /// Whether the driver has finished `program`; see [`NOWHERE`].
     warm: Cell<bool>,
@@ -746,6 +750,22 @@ impl SceneryLayer {
             }
             None => None,
         };
+        // The lowest tier does not even read them.
+        let homes = if tier == QualityTier::Potato {
+            None
+        } else {
+            Town::load(&terrain.dir).unwrap_or_else(|e| {
+                tracing::warn!("{e}");
+                None
+            })
+        };
+        let town = match homes {
+            Some(t) => {
+                let corner = terrain.heightfield.origin_m();
+                town::TownLayer::new(gl, &t, &surface, corner, tier)?
+            }
+            None => None,
+        };
         let ground = Arc::new(TreeGround::new(terrain, surface));
         let mut shadows = Batch::new(gl)?;
         shadows.origin = buildings.origin;
@@ -774,6 +794,7 @@ impl SceneryLayer {
             forest: forest::Forest::new(gl, &ground, tier)?,
             clutter: clutter::ClutterLayer::new(gl, terrain, &ground, tier)?,
             houses,
+            town,
             ramp: ramp::RampLayer::new(gl)?,
             warm: Cell::new(false),
         })
@@ -845,6 +866,18 @@ impl SceneryLayer {
         self.clutter
             .draw(gl, scene, view_proj, shade, self.ground_linear)?;
         self.draw_buildings(gl, scene, view_proj)?;
+        if let Some(town) = &self.town {
+            let base = self.buildings.origin;
+            town.draw(
+                gl,
+                scene,
+                view_proj,
+                shade,
+                self.ground_linear,
+                base,
+                self.rwy_dir,
+            )?;
+        }
         self.forest
             .draw(gl, scene, view_proj, shade, self.ground_linear)
     }

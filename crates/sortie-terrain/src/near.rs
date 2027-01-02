@@ -9,6 +9,7 @@
 use glam::{DVec2, DVec3};
 
 use crate::Terrain;
+use crate::far::FarGround;
 use crate::heightfield::Heightfield;
 use crate::lod::{Aabb, CHUNK_CELLS, CHUNK_VERTS, NODE_VERTS, SKIRT_LINES, skirt_line_position};
 use crate::pack::PackHeights;
@@ -19,6 +20,7 @@ use crate::relief::Relief;
 pub struct Surface {
     core: Heightfield,
     outer: Option<Heightfield>,
+    far: Option<FarGround>,
     relief: Option<Relief>,
     origin_m: DVec2,
     extent_m: f64,
@@ -43,6 +45,7 @@ impl Surface {
         Self {
             core: terrain.heightfield.clone(),
             outer: terrain.outer.as_ref().map(|o| o.heightfield.clone()),
+            far: terrain.far.clone(),
             relief: terrain.relief.clone(),
             origin_m: terrain.origin_m(),
             extent_m: terrain.extent_m(),
@@ -76,6 +79,9 @@ impl Surface {
 
     /// Height of the ground, the same as [`Terrain::height_at`].
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if let Some(far) = self.far.as_ref().filter(|_| !self.contains(x, z)) {
+            return far.height_at(x, z);
+        }
         let Some(relief) = &self.relief else {
             return self.sampled_height_at(x, z);
         };

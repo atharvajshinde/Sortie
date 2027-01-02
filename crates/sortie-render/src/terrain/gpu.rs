@@ -17,6 +17,7 @@ use sortie_terrain::pack::Pack;
 
 use crate::atmosphere::QualityTier;
 use crate::color::Srgb8;
+use crate::far_land::FarLand;
 use crate::hd_tiles::HdTiles;
 use crate::materials::GroundTextures;
 use crate::near_ground::{NearDraw, NearGround};
@@ -54,6 +55,8 @@ pub struct TerrainGpu {
     pub(super) near: NearGround,
     pub(super) horizon: Horizon,
     pub(super) hd: Option<HdTiles>,
+    /// Land behind the edge of the map.
+    pub(super) far: Option<FarLand>,
     pub(super) sea: Option<Sea>,
     pub(super) origin_m: DVec2,
     pub(super) extent_m: f64,
@@ -259,7 +262,9 @@ impl TerrainGpu {
             None
         };
 
-        let tex_bytes = macro_tex.size_bytes()
+        let far = FarLand::new(gl, terrain, tier)?;
+        let tex_bytes = far.as_ref().map_or(0, FarLand::size_bytes)
+            + macro_tex.size_bytes()
             + surface_tex.size_bytes()
             + ground.size_bytes()
             + outer_tex
@@ -295,6 +300,7 @@ impl TerrainGpu {
             near,
             horizon,
             hd,
+            far,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
             sea,

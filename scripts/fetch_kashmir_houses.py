@@ -213,6 +213,21 @@ def built_ground(folder, rows):
     Image.fromarray(lu).save(path, compress_level=6)
 
 
+def mark_ground(folder):
+    """The same for the houses that `folder` already has."""
+    path = folder / "houses.bin"
+    if not path.is_file():
+        return
+    raw = path.read_bytes()
+    count = np.frombuffer(raw, "<u4", SIDE * SIDE, 16)
+    cell = np.repeat(np.arange(SIDE * SIDE), count)
+    b = np.frombuffer(raw, np.uint8, offset=16 + 4 * SIDE * SIDE).reshape(-1, 9).astype(float)
+    x = (b[:, 0] + 256 * b[:, 1]) / 65536 * CELL_M + cell % SIDE * CELL_M - fh.CORE_M / 2
+    z = (b[:, 2] + 256 * b[:, 3]) / 65536 * CELL_M + cell // SIDE * CELL_M - fh.CORE_M / 2
+    rows = np.column_stack([x, z, b[:, 4] * UNIT_M, b[:, 5] * UNIT_M, b[:, 6] / 256 * np.pi])
+    built_ground(folder, rows[b[:, 8] < PIER])
+
+
 def pack(rows):
     x, z = rows[:, 0] + fh.CORE_M / 2, rows[:, 1] + fh.CORE_M / 2
     i, j = (x / CELL_M).astype(int), (z / CELL_M).astype(int)

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sortie_core::sun::Place;
 
 use crate::error::TerrainError;
+use crate::far::FarGround;
 use crate::heightfield::Heightfield;
 use crate::landuse::{LandUse, LandUseMap};
 use crate::relief::Relief;
@@ -139,6 +140,18 @@ pub struct OuterTerrainDesc {
     pub center_z_m: f64,
 }
 
+/// Coarse but real land behind the edge of the map, in a square around the
+/// middle of the full map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FarLandDesc {
+    /// Heights. Along the edge of the map they are those of the map.
+    pub heightfield: HeightfieldDesc,
+    /// Colour, PNG, relative to the terrain directory.
+    pub color_file: String,
+    /// Normals east, south and up around 128, PNG.
+    pub normal_file: String,
+}
+
 /// Description of one terrain, read from `<dir>/terrain.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainDesc {
@@ -166,6 +179,9 @@ pub struct TerrainDesc {
     /// Optional coarser outer terrain covering a larger area around the core.
     #[serde(default)]
     pub outer: Option<OuterTerrainDesc>,
+    /// Land behind the edge, for maps that do not blend into a plain there.
+    #[serde(default)]
+    pub far: Option<FarLandDesc>,
     /// Elevation of the plain beyond the map edge, in metres. The edge of the
     /// heightfield blends down to it, and the sky pass draws flat ground at
     /// this level out to the horizon.
@@ -276,6 +292,8 @@ pub struct Terrain {
     pub land_use: LandUseMap,
     /// Optional coarser outer terrain covering a larger area around the core.
     pub outer: Option<OuterTerrain>,
+    /// Land behind the edge of the full map.
+    pub far: Option<FarGround>,
     /// Shape between the samples; none for a map that was not loaded from
     /// files.
     pub relief: Option<Relief>,
@@ -379,6 +397,20 @@ impl Terrain {
             Some(o) => terrain.with_outer(o)?,
             None => terrain,
         };
+        if let Some(far) = &terrain.desc.far {
+            let h = &far.heightfield;
+            let hf = Heightfield::load_png(
+                &dir.join(&h.file),
+                h.spacing_m,
+                DVec2::ZERO,
+                h.min_m,
+                h.max_m,
+            )?;
+            let half = DVec2::splat(hf.extent_m() * 0.5);
+            let hf = hf.with_origin(terrain.middle_m() - half);
+            let map = (terrain.outer.as_ref()).map_or(&terrain.heightfield, |o| &o.heightfield);
+            terrain.far = Some(FarGround::new(hf, map));
+        }
         terrain.relief = Some(terrain.make_relief());
         let hf = &terrain.heightfield;
         terrain.ways = Ways::load(dir, hf.origin_m(), hf.extent_m())?;
@@ -412,6 +444,7 @@ impl Terrain {
             heightfield,
             land_use,
             outer: None,
+            far: None,
             relief: None,
             ways: None,
         })
@@ -478,6 +511,9 @@ impl Terrain {
     /// to clamped core edge when no outer map exists), with the shape between
     /// the samples.
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if let Some(far) = self.far.as_ref().filter(|_| !self.contains(x, z)) {
+            return far.height_at(x, z);
+        }
         if let Some(r) = &self.relief {
             let outer = self.outer.as_ref().map(|o| &o.heightfield);
             return r.height_at(&self.heightfield, outer, x, z);
