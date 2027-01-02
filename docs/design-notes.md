@@ -43,10 +43,21 @@ Highest numbers in a few seconds of flight at 1280 × 720 on a Core i5-1235U wit
 | Low (Potato) | Draw calls | Triangles | Textures | Frame cost |
 |---|---|---|---|---|
 | Limit | 150 | 150,000 | 128 MB | 16.7 ms |
-| Himalayas, runway | 103 | 136,421 | 57 MB | 6.4 ms |
-| Himalayas, free flight | 83 | 115,395 | 57 MB | 7.0 ms |
-| Himalayas, low | 117 | 146,091 | 57 MB | 7.0 ms |
+| Himalayas, runway | 110 | 140,563 | 76 MB | 7.0 ms |
+| Himalayas, free flight | 83 | 114,521 | 76 MB | 7.1 ms |
+| Himalayas, low | 112 | 146,999 | 76 MB | 7.8 ms |
 | Sierra, runway | 106 | 146,987 | 73 MB | 7.5 ms |
 | Sierra, low | 115 | 159,173 | 73 MB | 6.7 ms |
 | Nordland, runway | 112 | 156,109 | 73 MB | 7.0 ms |
 | Nordland, low | 90 | 132,485 | 73 MB | 6.6 ms |
+
+The lines of the Himalayas were measured again on 2 January 2027, with the houses, the land behind the edge and the airport,
+while another program was compiling. At 1920 × 1080 on the same PC, three runs each, with little else running:
+
+| | Draw calls | Triangles | GPU | Frames a second |
+|---|---|---|---|---|
+| High, Himalayas, low | 507 | 931,421 | 11.4 ms | 68 |
+| High, Sierra, low | 288 | 570,648 | 11.0 ms | 72 |
+| High, Himalayas, 4.5 km up | 268 | 492,973 | 8.5 ms | 90 |
+| High, Sierra, 4.5 km up | 166 | 374,629 | 8.0 ms | 96 |
+| Medium, Himalayas, low | 332 | 662,599 | 8.1 ms | 90 |
