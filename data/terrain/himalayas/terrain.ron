@@ -52,10 +52,10 @@ TerrainDesc(
     airfields: [
         AirfieldDesc(
             name: "Srinagar Airport (RWY 13/31)",
-            center_x_m: -10000.0,
-            center_z_m: 5000.0,
+            center_x_m: -10038.3,
+            center_z_m: 5000.7,
             elevation_m: 1654.8,
-            heading_deg: 136.5,
+            heading_deg: 136.05,
             number: Some(13),
             length_m: 3685.0,
             width_m: 45.0,

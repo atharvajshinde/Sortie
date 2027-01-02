@@ -60,21 +60,18 @@ HN, AN = ft.HEIGHT_SIZE, ft.ALBEDO_SIZE
 SHIFT_M = 40_960.0
 SHIFT_CELLS = round(SHIFT_M / 80.0)
 
-# Ends of the real runway 13/31 (OurAirports, public domain), and its published
-# length. Its middle is at x, z in the world.
-RWY_13 = (74.760696, 33.999001)
-RWY_31 = (74.787804, 33.975300)
-RUNWAY_XZ = (-10_000.0, 5_000.0)
+# The real runway 13/31: middle and heading from its line in OpenStreetMap,
+# which the photograph of 2022 confirms, and its published length. The ends that
+# OurAirports gives lie up to 43 m beside it.
+RUNWAY_XZ = (-10_038.3, 5_000.7)
+# Landing towards the south-east (13) is "along the heading".
+HEADING = 136.05
 RUNWAY_LEN_M, RUNWAY_WID_M = 3_685.0, 45.0
 # Published elevation of the airport: 5,429 ft.
 RUNWAY_ELEV_M = 1_654.8
 
-_e0, _n0 = (float(v) for v in fn.to_utm(*RWY_13))
-_e1, _n1 = (float(v) for v in fn.to_utm(*RWY_31))
-CENTRE_E = round(0.5 * (_e0 + _e1) - RUNWAY_XZ[0])
-CENTRE_N = round(0.5 * (_n0 + _n1) + RUNWAY_XZ[1])
-# Landing towards the south-east (13) is "along the heading".
-HEADING = round(math.degrees(math.atan2(_e1 - _e0, _n1 - _n0)) % 360.0, 1)
+# The middle of the world in UTM zone 43.
+CENTRE_E, CENTRE_N = 489_149, 3_765_754
 fn.RUNWAY = (*RUNWAY_XZ, RUNWAY_ELEV_M, HEADING, RUNWAY_LEN_M, RUNWAY_WID_M)
 
 # Free flight: x, altitude, z, heading, speed. Over the valley, towards the
@@ -759,7 +756,7 @@ def write_ron(path: pathlib.Path, min_m: float, max_m: float) -> None:
             center_x_m: {x:.1f},
             center_z_m: {z:.1f},
             elevation_m: {RUNWAY_ELEV_M:.1f},
-            heading_deg: {HEADING:.1f},
+            heading_deg: {HEADING:.2f},
             number: Some(13),
             length_m: {RUNWAY_LEN_M:.1f},
             width_m: {RUNWAY_WID_M:.1f},

@@ -46,7 +46,7 @@ UNIT_M, TALL_M = 0.3, 0.1
 TIN, RUST, RED, GREEN, BLUE, BROWN, PALE, SLAB = range(8)
 FLAT, PIER, DECK = 64, 254, 255
 # Middle, direction, half length and the width kept free beside two airfields.
-FIELDS = [(-10_000.0, 5_000.0, 136.5, 1_843.0, 1_000.0), (8_780.0, 17_300.0, 117.0, 1_500.0, 1_100.0)]
+FIELDS = [(-10_038.3, 5_000.7, 136.05, 1_843.0, 1_000.0), (8_780.0, 17_300.0, 117.0, 1_500.0, 1_100.0)]
 
 
 def outlines(path):
