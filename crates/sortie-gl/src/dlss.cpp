@@ -4,6 +4,7 @@
 #include <GL/glext.h>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 #include <filesystem>
 #include <memory>
 #include <vulkan/vulkan.h>
@@ -29,6 +30,35 @@
 
 namespace {
 constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+// NVX device creation can crash in the driver when CUDA masks the GL adapter.
+// Resolve the driver at runtime so the binary can also run without NVIDIA.
+bool cudaVisible(const GLubyte *uuid) {
+  auto lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (!lib)
+    return false;
+  auto init = reinterpret_cast<int (*)(unsigned)>(dlsym(lib, "cuInit"));
+  auto count = reinterpret_cast<int (*)(int *)>(dlsym(lib, "cuDeviceGetCount"));
+  auto device =
+      reinterpret_cast<int (*)(int *, int)>(dlsym(lib, "cuDeviceGet"));
+  struct Uuid {
+    char bytes[16];
+  };
+  auto id =
+      reinterpret_cast<int (*)(Uuid *, int)>(dlsym(lib, "cuDeviceGetUuid"));
+  int n = 0;
+  bool visible = false;
+  if (init && count && device && id && !init(0) && !count(&n)) {
+    for (int i = 0; i < n && !visible; i++) {
+      Uuid value{};
+      int dev;
+      visible = !device(&dev, i) && !id(&value, dev) &&
+                !memcmp(value.bytes, uuid, sizeof value.bytes);
+    }
+  }
+  dlclose(lib);
+  return visible;
+}
+
 struct Image {
   VkImage image{};
   VkDeviceMemory memory{};
@@ -180,6 +210,9 @@ struct Dlss {
   }
 
   bool init() {
+    auto folder = std::filesystem::read_symlink("/proc/self/exe").parent_path();
+    if (!std::filesystem::is_regular_file(folder / "libnvidia-ngx-dlss.so"))
+      return false;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO,
                           nullptr,
                           "Sortie",
@@ -206,7 +239,7 @@ struct Dlss {
           !memcmp(id.deviceUUID, uuid, sizeof uuid))
         gpu = d;
     }
-    if (!gpu)
+    if (!gpu || !cudaVisible(uuid))
       return false;
     vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
     std::vector<VkQueueFamilyProperties> queues(n);
@@ -241,8 +274,7 @@ struct Dlss {
         VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
         VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
     VK(vkAllocateCommandBuffers(device, &ac, &cmd));
-    auto path =
-        std::filesystem::read_symlink("/proc/self/exe").parent_path().wstring();
+    auto path = folder.wstring();
     NGX(NVSDK_NGX_VULKAN_Init_with_ProjectID(
         "2674910f-96bf-4b25-8523-8e17b807f6f8", NVSDK_NGX_ENGINE_TYPE_CUSTOM,
         "1.0", path.c_str(), instance, gpu, device, vkGetInstanceProcAddr,
