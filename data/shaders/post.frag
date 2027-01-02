@@ -29,7 +29,6 @@ uniform float u_in_cockpit;
 uniform mat4 u_world_prev;      // camera space -> previous clip space
 uniform int u_jet_count;
 uniform mat4 u_jet_local[MAX_JETS]; // camera space -> jet axes
-uniform mat4 u_jet_prev[MAX_JETS];  // jet axes -> previous clip space
 
 const int BLUR_TAPS = 10;
 // Longest blur as a part of the picture's height. More hides the view.
@@ -100,17 +99,17 @@ vec2 smear(vec2 ndc, float z) {
         return vec2(0.0);
     }
     vec4 p = vec4(ndc * u_tan_half_fov * z, -z, 1.0);
-    vec4 before = u_world_prev * p;
+    // Jets never blur.
     for (int i = 0; i < MAX_JETS; i++) {
         if (i >= u_jet_count) {
             break;
         }
         vec3 local = (u_jet_local[i] * p).xyz;
         if (all(lessThan(abs(local - u_jet_center[i]), u_jet_half[i]))) {
-            before = u_jet_prev[i] * vec4(local, 1.0);
-            break;
+            return vec2(0.0);
         }
     }
+    vec4 before = u_world_prev * p;
     if (before.w <= 0.0) {
         return vec2(0.0);
     }

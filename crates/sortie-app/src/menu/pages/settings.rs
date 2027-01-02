@@ -84,7 +84,7 @@ pub(super) fn graphics(d: &MenuData<'_>) -> Vec<Row> {
             "Motion blur",
             s.motion_blur.label(),
             Act::Set(Field::MotionBlur),
-            "Streaks the ground at speed; your jet stays sharp. Medium and High quality only.",
+            "Streaks the ground at speed; jets always stay sharp. Medium and High quality only.",
         ),
         choice(
             "Air effects",

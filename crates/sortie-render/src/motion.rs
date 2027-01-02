@@ -1,31 +1,29 @@
 //! What moved between two frames, for motion blur.
 //!
-//! The world is blurred by the camera's own motion. Each nearby jet carries
-//! its own motion instead, so the jet a chase camera follows, or a bandit the
-//! padlock view tracks, stays sharp while the ground streaks past.
+//! The world is blurred by the camera's own motion. Jets are never blurred,
+//! whatever they do: they are what the player looks at.
 
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 
+use crate::aircraft::AircraftInstance;
 use crate::lit::view_projection;
 use crate::scene::Scene;
 
-/// Jets that carry their own motion; farther ones are a few pixels wide.
-pub const MAX_JETS: usize = 4;
+/// Jets that are kept sharp; farther ones are a few pixels wide.
+pub const MAX_JETS: usize = 8;
 /// A camera that jumps farther than this in one frame was cut, not flown.
 const CUT_DISTANCE_M: f64 = 120.0;
 /// Cosine of the turn in one frame that counts as a cut (30 degrees).
 const CUT_COS: f32 = 0.866;
-/// A jet farther than this from where it was is another jet.
-const SAME_JET_M: f64 = 120.0;
 
-/// Default F-16C-sized motion-blur bounding box (center, half-extents) in jet axes, metres.
+/// Default F-16C-sized box (center, half-extents) that is kept sharp, in jet axes, metres.
 pub const DEFAULT_JET_BOX: (Vec3, Vec3) = (Vec3::new(0.0, 1.0, 0.5), Vec3::new(5.4, 2.7, 9.0));
 
-/// Motion and bounding volume of one nearby aircraft in the frame.
+/// Where a nearby jet is: nothing in this box blurs.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct JetMotion {
+pub struct SharpJet {
+    /// Camera space to the axes of the jet.
     pub local: Mat4,
-    pub prev: Mat4,
     pub center: Vec3,
     pub half: Vec3,
 }
@@ -36,8 +34,8 @@ pub struct JetMotion {
 pub struct Motion {
     /// Camera space to the previous frame's clip space.
     pub world_to_previous: Mat4,
-    /// Motion and bounds for each nearby jet.
-    pub jets: Vec<JetMotion>,
+    /// The nearby jets, which stay sharp.
+    pub jets: Vec<SharpJet>,
     /// The cockpit fills the near field; it never blurs.
     pub in_cockpit: bool,
     /// Tangents of half the horizontal and vertical field of view.
@@ -50,7 +48,6 @@ struct Pose {
     camera_m: DVec3,
     forward: Vec3,
     in_cockpit: bool,
-    jets: Vec<(DVec3, Quat, u8)>,
 }
 
 /// Remembers the last frame.
@@ -77,17 +74,6 @@ impl MotionTracker {
             camera_m: scene.camera_pos_m,
             forward: Vec3::from(basis.forward),
             in_cockpit: scene.cockpit.is_some(),
-            jets: scene
-                .aircraft
-                .iter()
-                .map(|a| {
-                    (
-                        scene.camera_pos_m + a.position_rel_m.as_dvec3(),
-                        a.rotation,
-                        a.model,
-                    )
-                })
-                .collect(),
         };
         let old = self.previous.replace(now.clone())?;
         let cut = old.in_cockpit != now.in_cockpit
@@ -104,32 +90,22 @@ impl MotionTracker {
         );
         let moved = Mat4::from_translation((now.camera_m - old.camera_m).as_vec3());
 
-        let mut near: Vec<&(DVec3, Quat, u8)> = now.jets.iter().collect();
+        let mut near: Vec<&AircraftInstance> = scene.aircraft.iter().collect();
         near.sort_by(|a, b| {
-            let d = |j: &(DVec3, Quat, u8)| j.0.distance_squared(now.camera_m);
+            let d = |j: &AircraftInstance| j.position_rel_m.length_squared();
             d(a).total_cmp(&d(b))
         });
         let jets = near
             .into_iter()
             .take(MAX_JETS)
-            .filter_map(|&(at, rotation, model)| {
-                let (was_at, was_rotation, _) = old
-                    .jets
-                    .iter()
-                    .min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))
-                    .filter(|j| j.0.distance(at) < SAME_JET_M)?;
-                let pose = Mat4::from_rotation_translation(rotation, (at - now.camera_m).as_vec3());
-                let was = Mat4::from_rotation_translation(
-                    *was_rotation,
-                    (*was_at - old.camera_m).as_vec3(),
-                );
-                let (center, half) = jet_box(model);
-                Some(JetMotion {
+            .map(|a| {
+                let pose = Mat4::from_rotation_translation(a.rotation, a.position_rel_m);
+                let (center, half) = jet_box(a.model);
+                SharpJet {
                     local: pose.inverse() * axes,
-                    prev: old.view_proj * was,
                     center,
                     half,
-                })
+                }
             })
             .collect();
         let tan_v = (scene.view.vertical_fov_rad * 0.5).tan();
@@ -184,20 +160,27 @@ mod tests {
     }
 
     #[test]
-    fn a_followed_jet_stays_sharp_while_the_world_moves() {
+    fn jets_stay_sharp_however_they_move_while_the_world_streaks() {
         let mut t = MotionTracker::default();
         let mut s = scene();
         t.advance(&s, |_| DEFAULT_JET_BOX);
-        // Camera and jet both move 4 m sideways; the jet's place relative to
-        // the camera does not change.
         s.camera_pos_m += Vec3::from(s.view.camera.right).as_dvec3() * 4.0;
+        // The jet comes from far away and turns, too.
+        s.aircraft[0].position_rel_m.x += 900.0;
+        s.aircraft[0].rotation *= glam::Quat::from_rotation_z(0.4);
         let m = t.advance(&s, |_| DEFAULT_JET_BOX).expect("motion");
         let world = ndc(m.world_to_previous, POINT) - here(&m, POINT);
         assert!(world.x > 0.02, "{world}");
-        let jet = m.jets[0];
+        // What lies in this box is left out of the blur.
         let nose = Vec3::new(0.0, 0.0, 6.0);
-        let p = jet.local.inverse().transform_point3(nose);
-        assert!((ndc(jet.prev, nose) - here(&m, p)).length() < 1e-4);
+        let jet = m.jets[0];
+        let a = &s.aircraft[0];
+        let rel = a.position_rel_m + a.rotation * nose;
+        let c = &s.view.camera;
+        let on = |v: [f32; 3]| Vec3::from(v).dot(rel);
+        let seen = Vec3::new(on(c.right), on(c.up), -on(c.forward));
+        assert!((jet.local.transform_point3(seen) - nose).length() < 1e-2);
+        assert!((nose - jet.center).abs().cmplt(jet.half).all());
     }
 
     #[test]
@@ -213,21 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_jet_far_from_the_old_one_has_no_motion() {
-        let mut t = MotionTracker::default();
-        let mut s = scene();
-        t.advance(&s, |_| DEFAULT_JET_BOX);
-        s.aircraft[0].position_rel_m.x += 900.0;
-        assert!(
-            t.advance(&s, |_| DEFAULT_JET_BOX)
-                .expect("motion")
-                .jets
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn each_model_receives_its_own_motion_bounds() {
+    fn each_model_receives_its_own_bounds() {
         let mut t = MotionTracker::default();
         let mut s = TestScene::AircraftChase.frame(1.0, 1280, 720);
         s.aircraft.truncate(2);

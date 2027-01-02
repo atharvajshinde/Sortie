@@ -259,7 +259,7 @@ struct BlurUniforms {
     u_in_cockpit: Uniform,
     u_world_prev: Uniform,
     u_jet_count: Uniform,
-    u_jets: Vec<(Uniform, Uniform, Uniform, Uniform)>,
+    u_jets: Vec<(Uniform, Uniform, Uniform)>,
 }
 
 impl BlurUniforms {
@@ -275,7 +275,6 @@ impl BlurUniforms {
                 .map(|i| {
                     (
                         p.uniform(&format!("u_jet_local[{i}]")),
-                        p.uniform(&format!("u_jet_prev[{i}]")),
                         p.uniform(&format!("u_jet_center[{i}]")),
                         p.uniform(&format!("u_jet_half[{i}]")),
                     )
@@ -291,9 +290,8 @@ impl BlurUniforms {
         p.set_f32(&self.u_in_cockpit, if m.in_cockpit { 1.0 } else { 0.0 });
         p.set_mat4(&self.u_world_prev, &m.world_to_previous.to_cols_array());
         p.set_i32(&self.u_jet_count, m.jets.len() as i32);
-        for ((u_local, u_prev, u_center, u_half), jet) in self.u_jets.iter().zip(&m.jets) {
+        for ((u_local, u_center, u_half), jet) in self.u_jets.iter().zip(&m.jets) {
             p.set_mat4(u_local, &jet.local.to_cols_array());
-            p.set_mat4(u_prev, &jet.prev.to_cols_array());
             p.set_vec3(u_center, jet.center.to_array());
             p.set_vec3(u_half, jet.half.to_array());
         }
