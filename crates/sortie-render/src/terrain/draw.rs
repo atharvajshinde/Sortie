@@ -77,6 +77,7 @@ pub(super) fn bind_common_uniforms(
             p.set_vec2(&tp.u_rwy_dir, rw.dir_xz);
             p.set_vec2(&tp.u_rwy_size, rw.size_m);
             p.set_vec4(&tp.u_rwy_digits, rw.digits);
+            p.set_vec4(&tp.u_base, rw.moved_m);
         }
         None => p.set_vec2(&tp.u_rwy_size, [0.0, 0.0]),
     }

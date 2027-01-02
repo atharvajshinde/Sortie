@@ -98,6 +98,7 @@ pub fn pavements(terrain: &Terrain) -> Vec<Pavement> {
             af.length_m,
             af.width_m,
         )
+        .with_layout(af.layout)
     };
     terrain.desc.airfields.iter().map(hard).collect()
 }

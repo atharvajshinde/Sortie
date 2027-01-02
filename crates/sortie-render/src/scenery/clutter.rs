@@ -142,14 +142,19 @@ struct ClearArea {
     frame: Frame,
     center: DVec2,
     half_length_m: f64,
+    /// `Layout::clear_m` of the field.
+    more_m: Option<(f64, f64, f64, f64)>,
 }
 
 impl ClearArea {
     fn contains(&self, x: f64, z: f64) -> bool {
         let d = DVec2::new(x, z) - self.center;
         let (from, to, beyond) = AIRFIELD_CLEAR_M;
-        (from..=to).contains(&d.dot(self.frame.right))
-            && d.dot(self.frame.along).abs() < self.half_length_m + beyond
+        let (across, along) = (d.dot(self.frame.right), d.dot(self.frame.along));
+        let more = (self.more_m).is_some_and(|(a0, a1, l0, l1)| {
+            (a0..=a1).contains(&across) && (l0..=l1).contains(&along)
+        });
+        more || (from..=to).contains(&across) && along.abs() < self.half_length_m + beyond
     }
 }
 
@@ -911,6 +916,7 @@ fn clear_area(terrain: &Terrain) -> Option<ClearArea> {
         frame: Frame::new(af),
         center: DVec2::new(af.center_x_m, af.center_z_m),
         half_length_m: af.length_m * 0.5,
+        more_m: af.layout.clear_m(),
     })
 }
 

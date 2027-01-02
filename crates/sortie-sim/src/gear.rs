@@ -3,6 +3,7 @@
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
+use sortie_core::airfield::Layout;
 
 use crate::systems::Wheel;
 use crate::{GRAVITY_MPS2, frames};
@@ -139,6 +140,8 @@ pub struct Pavement {
     pub half_length_m: f64,
     /// Half its width.
     pub half_width_m: f64,
+    /// Where taxiway, links and base lie.
+    pub layout: Layout,
 }
 
 impl Pavement {
@@ -149,7 +152,13 @@ impl Pavement {
             heading_rad: heading_deg.to_radians(),
             half_length_m: 0.5 * length_m,
             half_width_m: 0.5 * width_m,
+            layout: Layout::Standard,
         }
+    }
+
+    /// The same with this layout.
+    pub fn with_layout(self, layout: Layout) -> Self {
+        Self { layout, ..self }
     }
 
     /// Whether a point lies on the runway, its shoulders, the taxiway, the
@@ -159,7 +168,7 @@ impl Pavement {
         let (dx, dz) = (x_m - self.centre_m[0], z_m - self.centre_m[1]);
         let across = dx * c + dz * s;
         let along = dx * s - dz * c;
-        sortie_core::airfield::paved(across, along, self.half_length_m, self.half_width_m)
+        (self.layout).paved(across, along, self.half_length_m, self.half_width_m)
     }
 }
 
@@ -514,6 +523,7 @@ mod tests {
             heading_rad: 326f64.to_radians(),
             half_length_m: 1500.0,
             half_width_m: 23.0,
+            layout: Layout::Standard,
         };
         let at = |across: f64, along: f64| {
             let (s, c) = field.heading_rad.sin_cos();

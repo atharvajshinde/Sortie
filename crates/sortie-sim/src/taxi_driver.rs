@@ -86,6 +86,7 @@ mod tests {
             heading_rad: 340f64.to_radians(),
             half_length_m: 1500.0,
             half_width_m: 22.5,
+            layout: Default::default(),
         };
         let Some(spot) = parking_spot(&field, spec.aero.wingspan_m) else {
             return;

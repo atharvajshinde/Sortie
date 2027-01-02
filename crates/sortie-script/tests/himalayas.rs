@@ -38,7 +38,8 @@ fn circuit(terrain: &Terrain, id: &str, end: RunwayEnd) {
         af.heading_deg,
         af.length_m,
         af.width_m,
-    );
+    )
+    .with_layout(af.layout);
     let ground = |x: f64, z: f64| terrain.height_at(x, z);
     let heading = end.heading_rad(&field);
     let back_m = af.length_m * 0.42;

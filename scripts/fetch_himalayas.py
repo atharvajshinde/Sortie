@@ -35,7 +35,7 @@ import time
 import zlib
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 import fetch_nordland as fn
 import fetch_terrain as ft
@@ -73,6 +73,33 @@ RUNWAY_ELEV_M = 1_654.8
 # The middle of the world in UTM zone 43.
 CENTRE_E, CENTRE_N = 489_149, 3_765_754
 fn.RUNWAY = (*RUNWAY_XZ, RUNWAY_ELEV_M, HEADING, RUNWAY_LEN_M, RUNWAY_WID_M)
+
+
+def beside_airport(across, along):
+    """Metres from the ground that is level: the field, the base to the right,
+    the apron of the airliners to the left and the north-west end of the
+    taxiway (`Layout::Srinagar` in `airfield.rs`)."""
+    def outside(a0, a1, l0, l1):
+        da = np.maximum(np.maximum(a0 - across, across - a1), 0.0)
+        return np.hypot(da, np.maximum(np.maximum(l0 - along, along - l1), 0.0))
+
+    near = outside(-90.0, 262.0, -0.5 * RUNWAY_LEN_M - 90.0, 0.5 * RUNWAY_LEN_M + 90.0)
+    for more in ((186.0, 446.0, -579.0, 501.0), (-490.0, -60.0, -2_165.0, -1_530.0), (-90.0, 140.0, -2_100.0, -1_900.0)):
+        near = np.minimum(near, outside(*more))
+    return near
+
+
+
+def beside_old_aprons(across, along):
+    """Metres from the real aprons and shelters that this map leaves out."""
+    near = np.full(np.shape(across), np.inf)
+    for a0, a1, l0, l1 in ((-90.0, 470.0, -2_100.0, 1_950.0), (-330.0, 0.0, 820.0, 1_950.0), (-640.0, 0.0, -2_850.0, -2_150.0)):
+        da = np.maximum(np.maximum(a0 - across, across - a1), 0.0)
+        near = np.minimum(near, np.hypot(da, np.maximum(np.maximum(l0 - along, along - l1), 0.0)))
+    return near
+
+
+fn.beside_base = beside_airport
 
 # Free flight: x, altitude, z, heading, speed. Over the valley, towards the
 # range.
@@ -633,6 +660,8 @@ def paint(rgb, g: fn.Ground, h: np.ndarray, extent_m: float):
     near = fn.beside_base(*fn.runway_space(x, z))
     # The real aprons round the runway go: the game builds its own base.
     mown = 0.92 * (1.0 - ft.smoothstep(150.0, 420.0, near + 110.0 * fn.noise(AN, (700, 1700), 5)))
+    old = beside_old_aprons(*fn.runway_space(x, z))
+    mown = np.maximum(mown, 0.96 * (1.0 - ft.smoothstep(30.0, 190.0, old + 70.0 * fn.noise(AN, (700, 1700), 5))))
     mottle = 0.85 + 0.30 * fn.noise(AN, (260, 900, 2048), 3)
     out += (MOWN * mottle[..., None] - out) * mown.astype(np.float32)[..., None]
     # Roll off instead of clipping, and let snow be white.
@@ -679,6 +708,64 @@ def blend_core_colour(core: np.ndarray, outer: np.ndarray) -> None:
         table = fn.TO_LINEAR if k < 3 else np.arange(256, dtype=np.float32)
         mix = fn.resample(table[outer[a:b, a:b, k]], AN) * (1 - w) + table[core[..., k]] * w
         core[..., k] = fn.srgb(mix) if k < 3 else np.round(mix)
+
+
+# The apron of the airliners, across and along the runway (from OpenStreetMap).
+CIVIL_APRON = [  # fmt: skip
+    (-440.0, -1790.0), (-438.0, -1772.0), (-410.0, -1773.0), (-410.0, -1746.0), (-436.0, -1744.0),
+    (-427.0, -1570.0), (-377.0, -1570.0), (-376.0, -1590.0), (-335.0, -1588.0), (-262.0, -1702.0),
+    (-241.0, -1686.0), (-234.0, -1690.0), (-221.0, -1686.0), (-196.0, -1710.0), (-192.0, -1729.0),
+    (-202.0, -1738.0), (-128.0, -1912.0), (-150.0, -1952.0), (-221.0, -2126.0), (-284.0, -2124.0),
+    (-304.0, -2050.0), (-315.0, -2042.0), (-342.0, -2048.0), (-350.0, -2034.0), (-324.0, -2002.0),
+    (-310.0, -1954.0), (-310.0, -1927.0), (-320.0, -1889.0), (-340.0, -1860.0), (-369.0, -1836.0),
+    (-427.0, -1818.0), (-426.0, -1792.0),
+]
+
+
+def paint_airport(a: np.ndarray, extent_m: float, cx: float, cz: float) -> None:
+    """The pavement of `Layout::Srinagar` (`airfield.rs`) for the view from
+    afar; a test there compares the numbers."""
+    fine = 4
+    texel = extent_m / len(a)
+    h = math.radians(HEADING)
+    n = math.ceil(5_600.0 / texel)
+    i0, j0 = (round((v + extent_m / 2) / texel) - n // 2 for v in (cx, cz))
+
+    def at(p):
+        across, along = p
+        x = cx + math.cos(h) * across + math.sin(h) * along
+        z = cz + math.sin(h) * across - math.cos(h) * along
+        return ((x + extent_m / 2) / texel - i0) * fine, ((z + extent_m / 2) / texel - j0) * fine
+
+    def box(a0, a1, l0, l1):
+        return [(a0, l0), (a1, l0), (a1, l1), (a0, l1)]
+
+    def part(shapes):
+        im = Image.new("L", (n * fine, n * fine))
+        draw = ImageDraw.Draw(im)
+        for s in shapes:
+            draw.polygon([at(p) for p in s], fill=255)
+        return np.asarray(im.resize((n, n), Image.BOX), np.float32)[..., None] / 255.0
+
+    half = RUNWAY_LEN_M / 2
+    links = ((-1_787.0, 40.0), (-737.0, 16.0), (-39.0, 14.0), (1_108.0, 14.0), (1_387.0, 14.0), (1_750.0, 40.0))
+    concrete = [box(99.0, 123.0, -2_080.0, 1_790.0), box(121.0, 201.0, -359.0, 281.0), CIVIL_APRON]
+    concrete += [box(0.0, 111.0, at_m - w, at_m + w) for at_m, w in links]
+    for (a0, l0), (a1, l1) in (((0.0, -1_665.0), (-182.0, -1_783.0)), ((0.0, -1_757.0), (-138.0, -1_884.0))):
+        long = math.hypot(a1 - a0, l1 - l0)
+        sa, sl = -(l1 - l0) / long * 22.5, (a1 - a0) / long * 22.5
+        concrete.append([(a0 + sa, l0 + sl), (a1 + sa, l1 + sl), (a1 - sa, l1 - sl), (a0 - sa, l0 - sl)])
+    here = a[j0 : j0 + n, i0 : i0 + n]
+    rgb = here[..., :3].astype(np.float32)
+    for shapes, tone, much in (
+        ([box(201.0, 428.0, -475.0, 505.0)], (126.0, 116.0, 100.0), 0.72),
+        (concrete, (154.0, 152.0, 146.0), 1.0),
+        ([box(-22.5, 22.5, -half, half)], (54.0, 56.0, 60.0), 1.0),
+    ):
+        w = part(shapes) * much
+        rgb += (np.array(tone, np.float32) - rgb) * w
+        here[..., 3][w[..., 0] > 0.4] = 128
+    here[..., :3] = np.round(rgb).astype(np.uint8)
 
 
 # -------------------------------------------------------------------- output
@@ -760,6 +847,7 @@ def write_ron(path: pathlib.Path, min_m: float, max_m: float) -> None:
             number: Some(13),
             length_m: {RUNWAY_LEN_M:.1f},
             width_m: {RUNWAY_WID_M:.1f},
+            layout: Srinagar,
             // The ident and channel of the published VOR-DME (OurAirports).
             // The landing system is made up: sources do not agree on it.
             beacons: Some((ident: "SNG", tacan: 106, ils: (11030, 11190))),
@@ -822,8 +910,7 @@ def bake(out: pathlib.Path, preview: pathlib.Path | None) -> None:
     blend_core_colour(core_a, outer_a)
     x, z = RUNWAY_XZ
     for a, extent, shift in ((core_a, CORE_M, 0.0), (outer_a, OUTER_M, SHIFT_M)):
-        ft.paint_airbase_on_albedo(
-            a[..., :3], a[..., 3], extent, x - shift, z, HEADING, RUNWAY_LEN_M, RUNWAY_WID_M)  # fmt: skip
+        paint_airport(a, extent, x - shift, z)
 
     say("Far land")
     far_q, far_rgb, far_slopes = far_land(q_outer, min_m, max_m, src["fit"], outer_a[..., :3], outer_f)

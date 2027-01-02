@@ -34,8 +34,8 @@ valley with the airport is on the left, Nun and Kun are at the right edge.
 | A parachute also opens within 1,200 m of the ground | It normally waits for 15,000 ft above the sea, and much of this ground is higher than that. Real seats can be set for high ground; 1,200 m is estimated |
 | `number: 13` in `terrain.ron` | Real runway numbers follow the compass. The true heading, 136.5 degrees, would give 14 |
 | On Low, the distance bands of the ground are only as wide as each level needs (`LodRanges::tight`) | One very steep tile pushed every level out, and the view from low over the valley had 184,000 triangles. It now has 146,000. The other two maps are not steep enough for this and draw as before |
-| No roads | The free source, OpenStreetMap, is ODbL, which is not on the list of licences for this project |
-| No borders and no names of countries. The buildings are the game's own | The region is disputed, and the airport is also a military base. Only the published runway, height and beacon are used. The frequency of the landing system is made up, because public sources disagree |
+| Roads, houses and the civil side of the airport come from ODbL sources | No other free source has them. The map data is in files of its own, and `assets/CREDITS.md` names every place that holds such numbers |
+| No borders and no names of countries. The base is the game's own | The region is disputed, and the airport is also a military base. Runway, taxiways and the civil side follow open data; the base on the other side is an invented layout and nothing of the real one is shown. The frequency of the landing system is made up, because public sources disagree |
 
 Highest numbers in a few seconds of flight at 1280 × 720 on a Core i5-1235U with Intel Iris Xe, measured on 1 January 2027 with
 `--bench --fixed-step`. "Low" is 150 m over the ground at Mach 0.7:

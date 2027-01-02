@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
+use sortie_core::airfield::Layout;
 use sortie_gl::{
     AttribKind, Buffer, BufferKind, BufferUsage, Filter, Gl, GlError, IndexType, Texture2d,
     TextureDesc, TextureFormat, VertexArray, VertexAttribute, Wrap,
@@ -367,6 +368,10 @@ pub(super) struct RunwaySurface {
     pub(super) dir_xz: [f32; 2],
     pub(super) size_m: [f32; 2],
     pub(super) digits: [f32; 4],
+    /// `Layout::lamps_moved_m` of the field.
+    pub(super) moved_m: [f32; 4],
+    /// Whether there is pavement on the left of the runway too.
+    pub(super) civil: bool,
 }
 
 impl RunwaySurface {
@@ -378,6 +383,8 @@ impl RunwaySurface {
             dir_xz: [hdg.sin() as f32, -hdg.cos() as f32],
             size_m: [af.length_m as f32, af.width_m as f32],
             digits: [along.0, along.1, reciprocal.0, reciprocal.1],
+            moved_m: af.layout.lamps_moved_m(),
+            civil: af.layout == Layout::Srinagar,
         }
     }
 
@@ -389,9 +396,15 @@ impl RunwaySurface {
         let rel = mid_m - of(self.center_xz_m);
         let (across, along) = (rel.dot(DVec2::new(-dir.y, dir.x)), rel.dot(dir));
         // The far lamps shine to 480 m.
-        across > -0.5 * size.y - 16.0 - radius_m
+        let beside = across > -0.5 * size.y - 16.0 - radius_m
             && across < 480.0 + radius_m
-            && along.abs() < 0.5 * size.x + 80.0 + radius_m
+            && along.abs() < 0.5 * size.x + 80.0 + radius_m;
+        let civil = self.civil
+            && across > -450.0 - radius_m
+            && across < 130.0 + radius_m
+            && along > -2_140.0 - radius_m
+            && along < -1_500.0 + radius_m;
+        beside || civil
     }
 }
 

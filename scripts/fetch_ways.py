@@ -225,7 +225,7 @@ def himalayas(box):
 def runways(folder):
     """Middle, direction and half length of the airfields, x east, z south."""
     text = (folder / "terrain.ron").read_text()
-    for m in re.finditer(r"center_x_m: ([-\d.]+),\s*center_z_m: ([-\d.]+).*?heading_deg: ([\d.]+),\s*length_m: ([\d.]+)", text, re.S):
+    for m in re.finditer(r"center_x_m: ([-\d.]+),\s*center_z_m: ([-\d.]+).*?heading_deg: ([\d.]+),.*?length_m: ([\d.]+)", text, re.S):
         x, z, h, l = map(float, m.groups())
         yield x, z, math.radians(h), l / 2
 

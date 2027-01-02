@@ -29,6 +29,8 @@ fn only_ground_near_the_runway_is_airfield() {
         dir_xz: [0.0, -1.0],
         size_m: [3000.0, 45.0],
         digits: [3.0, 6.0, 1.0, 8.0],
+        moved_m: [0.0; 4],
+        civil: false,
     };
     let at = |x, z, r| rw.touches(DVec2::new(x, z), r);
     assert!(at(1000.0, 500.0, 1.0));

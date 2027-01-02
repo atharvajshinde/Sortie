@@ -45,8 +45,12 @@ UNIT_M, TALL_M = 0.3, 0.1
 # Looks: roof in the low three bits, wall in the next three, then a flat roof.
 TIN, RUST, RED, GREEN, BLUE, BROWN, PALE, SLAB = range(8)
 FLAT, PIER, DECK = 64, 254, 255
-# Middle, direction, half length and the width kept free beside two airfields.
-FIELDS = [(-10_038.3, 5_000.7, 136.05, 1_843.0, 1_000.0), (8_780.0, 17_300.0, 117.0, 1_500.0, 1_100.0)]
+# Middle, direction, and what is kept free from left to right and along two
+# airfields.
+FIELDS = [
+    (-10_038.3, 5_000.7, 136.05, (-1_000.0, 560.0), (-2_950.0, 2_100.0)),
+    (8_780.0, 17_300.0, 117.0, (-1_100.0, 1_100.0), (-2_100.0, 2_100.0)),
+]
 
 
 def outlines(path):
@@ -88,11 +92,11 @@ def outlines(path):
 
 def beside_airfields(x, z):
     gone = np.zeros(len(x), bool)
-    for fx, fz, heading, half, wide in FIELDS:
+    for fx, fz, heading, wide, long in FIELDS:
         h = np.radians(heading)
         along = (x - fx) * np.sin(h) - (z - fz) * np.cos(h)
         across = (x - fx) * np.cos(h) + (z - fz) * np.sin(h)
-        gone |= (np.abs(along) < half + 600.0) & (np.abs(across) < wide)
+        gone |= (along > long[0]) & (along < long[1]) & (across > wide[0]) & (across < wide[1])
     return gone
 
 

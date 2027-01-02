@@ -3,7 +3,8 @@
 use super::kit::{Kit, text_width};
 use super::{BLACK, Base, GLASS, LAMP_BLUE, LAMP_WHITE, STEEL, WHITE, YELLOW, rgb};
 use crate::scenery::{Finish, STAND_IN};
-use sortie_core::airfield::{CONNECTOR_AT_LENGTH, CONNECTOR_HALF_M, TAXI_OFFSET_M, stand_m};
+use sortie_core::airfield::stand_m;
+use sortie_terrain::desc::AirfieldDesc;
 
 const DARK: [u8; 4] = rgb(40, 42, 44);
 
@@ -98,11 +99,14 @@ fn taxi_sign(b: &mut Base<'_>, at: (f64, f64), turn: f64, panels: &[Panel<'_>]) 
     b.turned_footprint(at, turn, (0.2, f64::from(half)), 0.96);
 }
 
-/// Signs at the runway's holding lines, at the turns and along the apron.
-pub(super) fn taxi_signs(b: &mut Base<'_>, length_m: f64, runway: &str) {
-    let conn = CONNECTOR_AT_LENGTH * length_m;
-    let beside = CONNECTOR_HALF_M + 4.0;
-    for (name, along) in [("A1", -conn), ("A2", 0.0), ("A3", conn)] {
+/// Signs at the runway's holding lines and at the turns.
+pub(super) fn taxi_signs(b: &mut Base<'_>, af: &AirfieldDesc, runway: &str) {
+    let length_m = af.length_m;
+    let taxi = af.layout.taxi_m();
+    for (k, link) in af.layout.links(0.5 * length_m).iter().enumerate() {
+        let name = &*format!("A{}", k + 1);
+        let along = link.along_m;
+        let beside = link.half_m + 4.0;
         // Towards the runway: stop here, and where you are.
         for s in [-1.0, 1.0] {
             taxi_sign(
@@ -122,7 +126,7 @@ pub(super) fn taxi_signs(b: &mut Base<'_>, length_m: f64, runway: &str) {
         );
         // On the taxiway before the turn, from both sides, on the runway's side.
         for s in [-1.0, 1.0] {
-            let from = along - s * (CONNECTOR_HALF_M + 9.0);
+            let from = along - s * (link.half_m + 9.0);
             if from.abs() > 0.5 * length_m - 5.0 {
                 continue;
             }
@@ -134,13 +138,16 @@ pub(super) fn taxi_signs(b: &mut Base<'_>, length_m: f64, runway: &str) {
             let turn = if s > 0.0 { 0.0 } else { 180.0 };
             taxi_sign(
                 b,
-                (TAXI_OFFSET_M - 17.0, from),
+                (taxi - 17.0, from),
                 turn,
                 &[("A", BOARD_YELLOW, BLACK), (&arrow, BLACK, BOARD_YELLOW)],
             );
         }
     }
-    // Numbers of the stands on boards behind them.
+}
+
+/// Numbers of the stands on boards behind them.
+pub(super) fn stand_numbers(b: &mut Base<'_>) {
     for stand in [-3, -2, -1, 1, 2, 3] {
         let along = stand_m(stand).1;
         let number = if stand < 0 { stand + 4 } else { stand + 3 };

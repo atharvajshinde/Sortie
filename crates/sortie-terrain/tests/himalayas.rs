@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use sortie_core::airfield::{CIVIL_APRON_M, CIVIL_LINKS_M};
 use sortie_terrain::desc::AirfieldDesc;
 use sortie_terrain::landuse::LandUse;
 use sortie_terrain::lod::LodTree;
@@ -155,8 +156,13 @@ fn runway_and_base_are_flat_and_dry() {
     }
     for i in -26..=26 {
         for a in [280.0, 330.0, 380.0, 446.0] {
-            flat(a, f64::from(i) * 20.0);
+            let (a, l) = af.layout.placed((a, f64::from(i) * 20.0));
+            flat(a, l);
         }
+    }
+    // The apron of the airliners and the ways to it.
+    for (a, l) in (CIVIL_APRON_M.into_iter()).chain(CIVIL_LINKS_M.into_iter().flatten()) {
+        flat(a, l);
     }
 }
 

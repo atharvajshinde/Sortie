@@ -7,6 +7,7 @@
 //! are painted by `terrain.frag`, so other positions must agree with it.
 
 mod buildings;
+mod civil;
 mod defence;
 mod gear;
 mod kit;
@@ -19,7 +20,7 @@ use glam::{DVec2, DVec3, Vec2, Vec3};
 use sortie_terrain::Terrain;
 use sortie_terrain::desc::AirfieldDesc;
 
-use sortie_core::airfield::{CONNECTOR_AT_LENGTH, PARKED_STANDS, TAXI_OFFSET_M, stand_m};
+use sortie_core::airfield::{APRON_HALF_LEN_M, Layout, PARKED_STANDS, stand_m};
 
 use crate::atmosphere::QualityTier;
 use crate::scenery::close::ClosePart;
@@ -78,6 +79,8 @@ pub fn parked_jets(af: &AirfieldDesc) -> [ParkedJet; 4] {
 pub(crate) struct Frame {
     pub(crate) right: DVec2,
     pub(crate) along: DVec2,
+    /// Where the places of the standard base lie.
+    pub(crate) layout: Layout,
 }
 
 impl Frame {
@@ -86,11 +89,13 @@ impl Frame {
         Self {
             right: DVec2::new(h.cos(), h.sin()),
             along: DVec2::new(h.sin(), -h.cos()),
+            layout: af.layout,
         }
     }
 
-    /// World x/z offset of runway-space `(across, along)`.
+    /// World x/z offset of a place on the standard base.
     fn xz(&self, across: f64, along: f64) -> DVec2 {
+        let (across, along) = self.layout.placed((across, along));
         self.right * across + self.along * along
     }
 }
@@ -249,7 +254,8 @@ impl Base<'_> {
 
     /// Unit vector along `(across, along)` on the ground.
     fn dir(&self, across: f64, along: f64) -> Vec3 {
-        self.p(across, along, 0.0).normalize_or_zero()
+        let d = self.frame.right * across + self.frame.along * along;
+        Vec3::new(d.x as f32, 0.0, d.y as f32).normalize_or_zero()
     }
 
     fn footprint(&mut self, at: Plan, height_m: f64, ground_m: f64) {
@@ -604,7 +610,14 @@ pub(crate) fn build_airbase(terrain: &Terrain, af: &AirfieldDesc, tier: QualityT
     gear::flight_line(&mut b);
     defence::build(&mut b);
     defence::plant(&mut b);
+    // These stand in runway space, whatever the layout does with the base.
+    b.frame.layout = Layout::Standard;
     runway_furniture(&mut b, af);
+    if af.layout == Layout::Srinagar {
+        civil::build(&mut b);
+    }
+    b.frame.layout = af.layout;
+    signs::stand_numbers(&mut b);
     Airbase {
         mesh: b.mesh.bytes,
         footprints: b.footprints,
@@ -903,14 +916,18 @@ fn vehicles(b: &mut Base<'_>) {
 fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
     let half_len = 0.5 * af.length_m;
     let half_w = 0.5 * af.width_m;
+    let links = af.layout.links(af.length_m * 0.5);
+    let at_link =
+        |along: f64, room: f64| (links.iter()).any(|k| (along - k.along_m).abs() < k.half_m + room);
+    let taxi = af.layout.taxi_m();
+    let base_l = af.layout.base_m().1;
     // Edge lights every 60 m.
     let n = (af.length_m / 60.0).floor() as i32;
     for k in 0..=n {
         let along = -half_len + af.length_m * f64::from(k) / f64::from(n);
         for s in [-1.0, 1.0] {
             // Sunk into the pavement where a link joins the runway.
-            let link = CONNECTOR_AT_LENGTH * af.length_m;
-            let sunk = s > 0.0 && (along.abs() < 20.0 || (along.abs() - link).abs() < 20.0);
+            let sunk = s > 0.0 && at_link(along, 6.0);
             let at = b.p(s * (half_w + 1.5), along, if sunk { 0.03 } else { 0.45 });
             b.mesh.lamp(at, Vec3::Y, LAMP_WHITE, Finish::Lamp);
             if !sunk {
@@ -918,18 +935,17 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
             }
         }
         // Blue taxiway lights, not across the connectors or the apron.
-        let conn = 0.48 * af.length_m;
-        let clear = along.abs() > 20.0 && (along.abs() - conn).abs() > 18.0;
+        let clear = !at_link(along, 4.0);
         if clear {
-            let sides: &[f64] = if along.abs() > 325.0 {
+            let sides: &[f64] = if (along - base_l).abs() > APRON_HALF_LEN_M + 5.0 {
                 &[-13.5, 13.5]
             } else {
                 &[-13.5]
             };
             for off in sides {
-                let at = b.p(TAXI_OFFSET_M + off, along, 0.4);
+                let at = b.p(taxi + off, along, 0.4);
                 b.mesh.lamp(at, Vec3::Y, LAMP_BLUE, Finish::Lamp);
-                signs::edge_lamp(b, TAXI_OFFSET_M + off, along, true);
+                signs::edge_lamp(b, taxi + off, along, true);
             }
         }
     }
@@ -1002,7 +1018,7 @@ fn runway_furniture(b: &mut Base<'_>, af: &AirfieldDesc) {
     // Named like the painted numbers.
     let [a, c] = af.numbers();
     let runway = format!("{}-{}", a.min(c), a.max(c));
-    signs::taxi_signs(b, af.length_m, &runway);
+    signs::taxi_signs(b, af, &runway);
 }
 
 /// Orange and white sock on a mast, in the light wind down the valley.
@@ -1042,6 +1058,7 @@ fn windsock(b: &mut Base<'_>, across: f64, along: f64) {
 mod tests {
     use super::*;
     use crate::scenery::close;
+    use sortie_core::airfield::TAXI_OFFSET_M;
 
     fn sierra() -> Terrain {
         Terrain::load(std::path::Path::new(concat!(
@@ -1063,12 +1080,9 @@ mod tests {
             for c in f.corners {
                 let (across, along) = (c.dot(frame.right), c.dot(frame.along));
                 // Nothing on the runway or taxiway, no building on the apron.
-                let paved = sortie_core::airfield::paved(
-                    across,
-                    along,
-                    0.5 * af.length_m,
-                    0.5 * af.width_m,
-                );
+                let paved = af
+                    .layout
+                    .paved(across, along, 0.5 * af.length_m, 0.5 * af.width_m);
                 assert!(!paved || across > 170.0, "{across:.0}, {along:.0} m");
                 assert!(
                     f.height_m < 3.2 || across > 215.0,
@@ -1127,6 +1141,7 @@ mod tests {
                 heading_rad: af.heading_deg.to_radians(),
                 half_length_m: 0.5 * af.length_m,
                 half_width_m: 0.5 * af.width_m,
+                layout: af.layout,
             };
             // What is lower than this passes under a wing, as edge lamps do,
             // but not under a wheel.

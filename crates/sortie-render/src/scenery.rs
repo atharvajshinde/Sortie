@@ -666,8 +666,11 @@ pub struct SceneryLayer {
     u_fade_end_m: Uniform,
     u_base_rel_m: Uniform,
     u_rwy_dir: Uniform,
+    u_base: Uniform,
     /// Direction of the first runway in x and z; zero without an airfield.
     rwy_dir: [f32; 2],
+    /// `Layout::lamps_moved_m` of the field.
+    base_moved_m: [f32; 4],
     buildings: Batch,
     /// Pieces of `buildings`, so that what is behind the camera is left out.
     building_cells: Vec<close::Cell>,
@@ -719,11 +722,13 @@ impl SceneryLayer {
         let mut base_mesh = Vec::new();
         let mut close = None;
         let mut rwy_dir = [0.0; 2];
+        let mut base_moved_m = [0.0; 4];
         if let Some(af) = terrain.desc.airfields.first() {
             let base = build_airbase(terrain, af, tier);
             buildings.origin = DVec3::new(af.center_x_m, af.elevation_m, af.center_z_m);
             let (s, c) = af.heading_deg.to_radians().sin_cos();
             rwy_dir = [s as f32, -c as f32];
+            base_moved_m = af.layout.lamps_moved_m();
             base_mesh = base.mesh;
             close = Some(close::CloseLayer::new(
                 gl,
@@ -779,7 +784,9 @@ impl SceneryLayer {
             u_fade_end_m: program.uniform("u_fade_end_m"),
             u_base_rel_m: program.uniform("u_base_rel_m"),
             u_rwy_dir: program.uniform("u_rwy_dir"),
+            u_base: program.uniform("u_base"),
             rwy_dir,
+            base_moved_m,
             program,
             buildings,
             building_cells,
@@ -838,6 +845,7 @@ impl SceneryLayer {
         (self.rwy_dir != [0.0; 2]).then(|| BasePlace {
             middle_rel_m: (self.buildings.origin - cam).as_vec3(),
             along: self.rwy_dir,
+            moved_m: self.base_moved_m,
         })
     }
 
@@ -898,6 +906,7 @@ impl SceneryLayer {
         let eye = (cam - self.buildings.origin).as_vec3();
         p.set_vec3(&self.u_base_rel_m, rel(&self.buildings));
         p.set_vec2(&self.u_rwy_dir, self.rwy_dir);
+        p.set_vec4(&self.u_base, self.base_moved_m);
         let range_m = self.close.as_ref().map_or(0.0, |c| c.range_m());
         let blended = |mode: BlendMode| {
             gl.set_blend(mode);

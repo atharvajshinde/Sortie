@@ -67,7 +67,8 @@ pub fn parked(spec: &AircraftSpec, terrain: &Terrain) -> Option<AircraftState> {
         af.heading_deg,
         af.length_m,
         af.width_m,
-    );
+    )
+    .with_layout(af.layout);
     let spot = parking_spot(&field, spec.aero.wingspan_m)?;
     Some(AircraftState::parked_cold(
         spec,

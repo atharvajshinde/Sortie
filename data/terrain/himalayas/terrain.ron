@@ -59,6 +59,7 @@ TerrainDesc(
             number: Some(13),
             length_m: 3685.0,
             width_m: 45.0,
+            layout: Srinagar,
             // The ident and channel of the published VOR-DME (OurAirports).
             // The landing system is made up: sources do not agree on it.
             beacons: Some((ident: "SNG", tacan: 106, ils: (11030, 11190))),

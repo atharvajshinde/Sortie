@@ -7,6 +7,8 @@ use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use sortie_core::sun::Place;
 
+use sortie_core::airfield::Layout;
+
 use crate::error::TerrainError;
 use crate::far::FarGround;
 use crate::heightfield::Heightfield;
@@ -35,6 +37,9 @@ pub struct AirfieldDesc {
     /// is not the heading in tens of degrees: real ones follow the compass.
     #[serde(default)]
     pub number: Option<u32>,
+    /// Where its pavement and buildings lie.
+    #[serde(default)]
+    pub layout: Layout,
     /// Radio beacons, if it has any.
     #[serde(default)]
     pub beacons: Option<BeaconsDesc>,
