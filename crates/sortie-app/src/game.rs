@@ -504,6 +504,7 @@ impl Game {
                 hud.night_cards = night;
                 hud.show_panel = !quiet;
                 hud.show_hints = self.settings.flight_hints && !quiet && !self.touched;
+                hud.gamepad = !io.devices.is_empty();
                 if self.touched {
                     hud.note = touch::reword_note(hud.note);
                 }

@@ -474,6 +474,8 @@ pub struct HudState {
     pub night_cards: bool,
     /// Whether the corner says which key shows the flight keys.
     pub show_hints: bool,
+    /// A gamepad or joystick is connected; show controller controls in help.
+    pub gamepad: bool,
     /// The jet taxis too fast, and its speed over the ground.
     pub taxi_too_fast: bool,
     pub ground_mps: f32,
@@ -587,6 +589,7 @@ impl Default for HudState {
             show_panel: true,
             night_cards: false,
             show_hints: true,
+            gamepad: false,
             taxi_too_fast: false,
             ground_mps: 0.0,
         }

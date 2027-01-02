@@ -398,9 +398,14 @@ pub(super) fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &
     };
     if !h.show_help {
         if h.show_hints {
-            let hint = [("H".to_owned(), "Flight keys".to_owned())];
+            let label = if h.gamepad {
+                "Gamepad controls"
+            } else {
+                "Flight keys"
+            };
+            let hint = [("H".to_owned(), label.to_owned())];
             let tw = p.overlay.text_width(Face::UiMedium, p.m.small, "H")
-                + p.overlay.text_width(Face::Ui, p.m.small, "Flight keys")
+                + p.overlay.text_width(Face::Ui, p.m.small, label)
                 + 1.5 * u;
             let r = place(tw + 5.0 * u, line_h + 2.0 * u);
             p.card(r);
@@ -408,30 +413,60 @@ pub(super) fn draw_help_box(overlay: &mut Overlay, width: u32, height: u32, h: &
         }
         return;
     }
-    let flight: [(&str, &str); 10] = [
-        ("Mouse", "Steer"),
-        ("C + mouse", "Look"),
-        ("W/S", "Pitch"),
-        ("A/D", "Roll"),
-        ("Q/E", "Yaw"),
-        ("Shift/Ctrl", "Throttle"),
-        ("G", "Gear"),
-        ("B", "Airbrake"),
-        ("O/J", "Canopy / tailhook"),
-        ("F", "FLCS"),
-    ];
-    let combat: [(&str, &str); 10] = [
-        ("LMB / Space", "Fire gun"),
-        ("RMB / Enter", "Missile / bomb"),
-        ("M", "Switch weapon"),
-        ("Tab", "Lock target"),
-        ("N", "Master arm"),
-        ("X", "Flares & chaff"),
-        ("1-4 / V", "View"),
-        ("R / T", "Restart"),
-        ("F2 / F4", "Controls / music"),
-        ("H", "Hide"),
-    ];
+    let flight: [(&str, &str); 10] = if h.gamepad {
+        [
+            ("LS", "Pitch / roll"),
+            ("RS", "Rudder"),
+            ("L3 + RS", "Look around"),
+            ("R3", "Center view"),
+            ("LB / RB", "Throttle - / +"),
+            ("LT", "Wheel brake"),
+            ("D-pad Down", "Gear"),
+            ("D-pad Left", "Airbrake"),
+            ("Back", "Switch camera"),
+            ("Start", "Pause"),
+        ]
+    } else {
+        [
+            ("Mouse", "Steer"),
+            ("C + mouse", "Look"),
+            ("W/S", "Pitch"),
+            ("A/D", "Roll"),
+            ("Q/E", "Yaw"),
+            ("Shift/Ctrl", "Throttle"),
+            ("G", "Gear"),
+            ("B", "Airbrake"),
+            ("O/J", "Canopy / tailhook"),
+            ("F", "FLCS"),
+        ]
+    };
+    let combat: [(&str, &str); 10] = if h.gamepad {
+        [
+            ("RT / A", "Fire gun"),
+            ("B", "Missile / bomb"),
+            ("Y", "Switch weapon"),
+            ("D-pad Up", "Lock target"),
+            ("D-pad Right", "Master arm"),
+            ("X", "Flares & chaff"),
+            ("I", "Auto-start"),
+            ("R / T", "Restart"),
+            ("F2 / F4", "Controls / music"),
+            ("H", "Hide"),
+        ]
+    } else {
+        [
+            ("LMB / Space", "Fire gun"),
+            ("RMB / Enter", "Missile / bomb"),
+            ("M", "Switch weapon"),
+            ("Tab", "Lock target"),
+            ("N", "Master arm"),
+            ("X", "Flares & chaff"),
+            ("1-4 / V", "View"),
+            ("R / T", "Restart"),
+            ("F2 / F4", "Controls / music"),
+            ("H", "Hide"),
+        ]
+    };
     let col_width = |items: &[(&str, &str)]| -> f32 {
         let mut widest = 0.0_f32;
         for &(k, a) in items {
