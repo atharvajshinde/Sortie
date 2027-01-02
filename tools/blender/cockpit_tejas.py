@@ -12,8 +12,8 @@ captions along the top edge and a centre stick. A test pilot's interview
 (hushkit.net, 25 January 2020) also names the three displays, the up-front panel,
 the undercarriage panel and a control panel beside the throttle.
 ESTIMATED: every size, what the amber counters and the small keys do, and the
-side consoles, which the photos hardly show. The tub, walls and seat are the
-F-16C's.
+side consoles, which the photos hardly show. The tub and seat are the F-16C's;
+sill, arches and glass are this jet's own (`tejas_canopy.py`).
 
 Usage:
   blender --background --python tools/blender/cockpit_tejas.py -- \
@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cockpit_f16c as f16
 import cockpit_stealth as st
 import cockpit_twins as tw
+import tejas_canopy
 from cockpit_f16c import TO_BLENDER, Cockpit, Panel, Sub
 from cockpit_kit import box, extrude, frame, round_rect
 from cockpit_twins import BELOW
@@ -173,6 +174,7 @@ NOTES = {
 
 def build(high: bool, atlas_px) -> Cockpit:
     c = Cockpit(high, atlas_px)
+    tejas_canopy.fit()
     f16.glare_shield(c)
     f16.hud(c, ())
     f16.eyebrows(c)
@@ -186,8 +188,9 @@ def build(high: bool, atlas_px) -> Cockpit:
     f16.pedals(c, "pale")
     f16.tub(c)
     f16.seat(c)
-    f16.canopy(c, tw.BOW_F - 0.01)
-    tw.windscreen(c, ())
+    tejas_canopy.bulkhead(c)
+    tejas_canopy.windscreen(c)
+    tejas_canopy.hood(c)
     c.quad("hud_combiner", TO_BLENDER @ frame((0, 0.5865, -0.034), (1, 0, 0), (0, 0.18, 1)), 194, 188)
     return c
 

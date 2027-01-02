@@ -37,7 +37,7 @@ for id in f16c f15c fa18c f22a f35a tejas xf15; do
     target/release/sortie-tools bake "$out/${id}_cockpit_$tier.glb" --id "$id" --out "data/aircraft/$id" --tier "$tier" --cockpit --lod0 130000
   done
 
-  # The exteriors borrow the F-16C's baked cockpit, so it comes first.
+  # The exteriors borrow the F-16C's baked cockpit, so it comes first. The Tejas shows its own.
   if [[ "$id" == f16c ]]; then
     script f16c_external.py --input "$source/general-dynamics-f-16-fighting-falcon.glb" \
       --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
@@ -48,7 +48,7 @@ for id in f16c f15c fa18c f22a f35a tejas xf15; do
   elif [[ "$id" == tejas ]]; then
     python3 tools/blender/unpack_glb.py "$source/hal-tejas.glb" "$source/unpacked.glb"
     script tejas_external.py --input "$source/unpacked.glb" \
-      --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
+      --cockpit data/aircraft/tejas/tejas_cockpit_potato.glb --out-dir "$out"
   else
     # Blender cannot read the compression of these four downloads.
     exterior=twin_jets_external.py

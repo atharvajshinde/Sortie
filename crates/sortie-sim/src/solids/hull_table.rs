@@ -1017,7 +1017,7 @@ pub(super) static HULLS: [Hull; 7] = [
         points: &[
             HullPoint {
                 part: Fuselage,
-                at_m: [2.38, -0.84, 0.55],
+                at_m: [2.41, -0.83, 0.55],
             },
             HullPoint {
                 part: Engine,
@@ -1065,7 +1065,11 @@ pub(super) static HULLS: [Hull; 7] = [
             },
             HullPoint {
                 part: Cockpit,
-                at_m: [6.47, 0.60, -1.00],
+                at_m: [4.21, 0.30, -0.91],
+            },
+            HullPoint {
+                part: Cockpit,
+                at_m: [4.26, -0.23, -0.97],
             },
             HullPoint {
                 part: Fin,

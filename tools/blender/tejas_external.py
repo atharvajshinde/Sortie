@@ -4,9 +4,9 @@ Potato GLBs out.
 
     blender -b --python tools/blender/tejas_external.py -- --jet tejas \
         --input assets/raw/tejas/mgg8/source/unpacked.glb \
-        --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir assets/prepared/tejas
+        --cockpit data/aircraft/tejas/tejas_cockpit_potato.glb --out-dir assets/prepared/tejas
 
-Skin, canopy, fin, rudder, elevons and refuelling probe come from the CC0 model
+Skin, canopy, fin, rudder and elevons come from the CC0 model
 by mgg8. The landing gear, its bays and doors, the slats, the moving nozzle, the
 pylons and all textures are made here. The rest works as in
 `twin_jets_external.py`, whose helpers this script shares.
@@ -130,7 +130,6 @@ def fittings(j, skin):
             m.skin("fuselage", ak.decimate(j.pick(skin, V(sx, 1, 1) * c).p, n), "wing", None, SIX, density=0.7, lod=MID)
         m.skin("fuselage", j.pick(skin, (sx * 0.53, 1.48, 1.59)).p, "nac", None, SIDES, density=0.8, lod=MID)
         m.skin("fuselage", j.pick(skin, (sx * 0.52, 1.48, 1.33)).p, "nac", None, SIDES, density=0.8, lod=MID)
-    m.skin("fuselage", j.pick("adp_1", (-0.46, 2.34, 4.74)).p, "black", None, SIX, density=0.8, lod=(1.0, 0.4, 0))
     m.skin("fuselage", ak.decimate(j.pick("adp_1", (0, 1.49, 6.43)).p, 90), "probe", None, SIX, density=0.8, lod=MID)
     m.skin("fuselage", j.pick(skin, (0, 4.10, -5.51)).p, "antenna", None, SIDES, density=0.8, lod=MID)
     m.skin("fuselage", j.pick(skin, (0, 2.58, -2.95)).p, "antenna", None, SIX, density=0.8, lod=MID)
@@ -159,6 +158,10 @@ def pylon(j, k):
     j.m.copy(q, "fuselage", MIRROR)
 
 
+# The source's arch between windscreen and hood leans forward by this much for each metre up.
+LEAN = 0.653
+
+
 def canopy(j):
     """Fixed windscreen, and a hood that swings open to starboard."""
     m = j.m
@@ -169,8 +172,9 @@ def canopy(j):
     lab = ak.components(f, len(v))
     dome = glass.p[outward > 0][lab == np.bincount(lab).argmax()]
     dome = ak.decimate(dome, 1100)
-    cut = j.d["canopy_cut"] - j.cg[2]
-    planes = [(V(0, 0, cut), V(0, 0, -1))]
+    # Along the front edge of the source's arch, which belongs to the hood.
+    edge = V(0, 0.84, j.at((0, 0, j.d["canopy_cut"]))[2])
+    planes = [(edge, unit(V(0, LEAN, -1)))]
     fixed, moving = ak.carve(dome, planes)
     hinge = j.at(j.d["canopy_hinge"])
     fr = frame_z(hinge, (0, 0, 1))
@@ -180,23 +184,71 @@ def canopy(j):
         q = m.skin(node, p, "glass", field, [(0, 1, 0)], density=0.15, lod=(0.3, 0.08, 0.02))
         q.glass = True
     j.glass = glass.p
-    for sx in (1, -1):
-        front, back = ak.carve(ak.decimate(j.pick("adp_1", (sx * 0.30, 2.18, 2.77)).p, 190), planes)
-        m.skin("canopy", back, "frame", None, SIX, density=0.6, lod=MID)
-        m.skin("fuselage", front, "frame", None, SIX, density=0.6, lod=MID)
-    tree = ak.bvh_of(glass.p)
-    base = j.at((0, 2.10, 0))[1]
-    for node, z, half in (("canopy", cut - 0.03, 0.028), ("fuselage", cut + 0.025, 0.020), ("canopy", j.at((0, 0, 1.72))[2], 0.034)):
-        arc = []
-        for a in np.linspace(0, math.pi, 25):
-            o, d = V(0, base, z), V(math.cos(a), math.sin(a), 0)
-            h = tree.ray_cast(Vector(o + d * 2), Vector(-d))[0]
-            if h is not None:
-                arc.append(np.array(h))
-        arc = np.array(arc)
-        mid = arc.mean(0)
-        rows = [[q + unit(q - mid) * o + V(0, 0, s) for q in arc] for o, s in ((-0.030, half), (0.005, half), (0.005, -half), (-0.030, -half), (-0.030, half))]
-        m.part(node, sheet(rows, "frame", 30), 0.6, (0.5, 0.2, 0))
+    for centre in ((0, 2.364, 2.882), (0, 2.482, 1.611)):
+        m.skin("canopy", j.pick("adp_1", centre, 232).p, "frame", None, SIX, density=0.7, lod=MID)
+    sill(j, glass.p, edge)
+    # Arch of the windscreen, just ahead of the hood's.
+    tree, up = ak.bvh_of(glass.p), unit(V(0, 1, LEAN))
+    low = edge + up * (j.at((0, 2.125, 0))[1] - edge[1]) / up[1]
+    arc = []
+    for a in np.linspace(0, math.pi, 33):
+        d = V(math.cos(a), 0, 0) + up * math.sin(a)
+        h = tree.ray_cast(Vector(low + V(0, 0, 0.022) + d * 2), Vector(-d))[0]
+        if h is not None:
+            arc.append(np.array(h))
+    mid = np.mean(arc, axis=0)
+    rows = [[q + unit(q - mid) * o + V(0, 0, s) for q in arc] for o, s in ((-0.024, 0.016), (0.004, 0.018), (0.004, -0.018), (-0.024, -0.016), (-0.024, 0.016))]
+    m.part("fuselage", sheet(rows, "frame", 30), 0.6, (0.5, 0.2, 0))
+
+
+def rim(glass):
+    """Lower edge of the glass on the port side, rear to front, ending at its tip."""
+    out = []
+    for z in np.r_[np.linspace(2.862, 5.0, 24), np.linspace(5.06, 5.355, 9)]:
+        d = glass[:, :, 2] - z
+        hits = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            k = d[:, a] * d[:, b] < 0
+            hits.append(glass[k, a] + (glass[k, b] - glass[k, a]) * (d[k, a] / (d[k, a] - d[k, b]))[:, None])
+        q = np.concatenate(hits)
+        out.append(q[q[:, 0].argmax()])
+    return out + [V(0, out[-1][1], glass[:, :, 2].max() + 0.002)]
+
+
+def sill(j, glass, edge):
+    """Frame round the foot of the glass. Under it a skirt closes the way down to
+    the skin, which the source leaves open; part of the frame swings with the hood."""
+    m = j.m
+    side = rim(glass)
+    line = side + [q * V(-1, 1, 1) for q in side[-2::-1]]
+    skin = j.body_tree
+    out, foot = [], []
+    for i, q in enumerate(line):
+        t = unit(line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)])
+        n = unit(V(t[2], 0, -t[0]))
+        n = n if n @ (q - V(0, q[1], 4.0)) > 0 else -n
+        out.append(n)
+        p = q + n * 0.050
+        h = skin.ray_cast(Vector((p[0], q[1] + 0.03, p[2])), Vector((0, -1, 0)))[0]
+        foot.append(V(p[0], min(h[1] if h is not None else q[1], q[1] - 0.012) - 0.010, p[2]))
+    row = lambda o, u, ks: [line[i] + out[i] * o + V(0, u, 0) for i in ks]  # noqa: E731
+    section = ((-0.012, -0.010), (-0.011, 0.026), (0.018, 0.029), (0.034, 0.018), (0.038, -0.004), (-0.012, -0.010))
+    back = [i for i, q in enumerate(line) if q[2] < edge[2] + LEAN * (q[1] - edge[1])]
+    port, star = [i for i in back if i < len(line) // 2], [i for i in back if i > len(line) // 2]
+    ahead = list(range(port[-1], star[0] + 1))
+    for node, ks in (("canopy", port), ("canopy", star), ("fuselage", ahead)):
+        m.part(node, turned_out(sheet([row(o, u, ks) for o, u in section], "fus", 40), line, ks), 0.9, (0.6, 0.25, 0.1))
+    every = range(len(line))
+    above = V(0, 3, 4.0) * 1000
+    m.part("fuselage", sheet([foot, row(0.040, -0.012, every), row(0.030, -0.006, every)], "fus", 40).facing(V(0, 0.45, 4.0) * 1000).flip(), 0.9, (0.6, 0.25, 0.1))
+    # Dark ledge the hood rests on, with its seal, and the wall down into the cockpit.
+    m.part("fuselage", sheet([row(0.034, -0.008, every), row(-0.014, -0.012, every), row(-0.020, -0.120, every)], "well", 40).facing(above), 0.5, MID)
+
+
+def turned_out(part, line, ks):
+    """Turns the closed frame's faces outwards: its second strip looks up."""
+    up = sum(np.cross(np.array(p[1]) - p[0], np.array(p[2]) - p[0])[1] for p in part.p if np.mean(p, axis=0)[1] > np.mean([line[i][1] for i in ks]) * 1000 + 18)
+    return part if up > 0 else part.flip()
 
 
 def lamps(j):
@@ -239,7 +291,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--jet", default="tejas", choices=JETS)
     ap.add_argument("--input", required=True)
-    ap.add_argument("--cockpit", required=True, help="the F-16C's Potato cockpit")
+    ap.add_argument("--cockpit", required=True, help="this jet's own baked Potato cockpit")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--preview", action="store_true", help="half-size textures, few occlusion samples")
     args = ap.parse_args(argv)
