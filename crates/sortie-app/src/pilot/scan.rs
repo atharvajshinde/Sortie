@@ -154,6 +154,18 @@ fn felt_g(st: &AircraftState, seat_m: Vec3) -> Vec3 {
         .as_vec3()
 }
 
+/// Project the current path over the next four seconds, including rising terrain.
+pub fn pull_up(st: &AircraftState, ground: impl Fn(f64, f64) -> f64) -> bool {
+    if st.gear.weight_on_wheels || st.gear.deploy >= 0.5 || st.gear.crashed {
+        return false;
+    }
+    (1..=8).any(|step| {
+        let pos = st.pos_ned_m + st.vel_ned_mps * (0.5 * f64::from(step));
+        let clearance = -pos.z - ground(pos.y, -pos.x);
+        clearance < 45.0 && clearance < st.agl_m - 10.0
+    })
+}
+
 /// Buffet, `0` smooth to `1` at the stall.
 pub fn buffet(st: &AircraftState) -> f32 {
     // It starts near 15 degrees and grows evenly with the angle (NASA
@@ -196,6 +208,19 @@ mod tests {
         );
         let spec = AircraftSpec::load(std::path::Path::new(jet)).expect("f16c");
         AircraftState::airborne(&spec, DVec3::new(0.0, 0.0, -3000.0), 0.0, 200.0, 0.5, 0.5)
+    }
+
+    #[test]
+    fn warns_before_a_ridge_but_allows_level_low_flight_and_landing() {
+        let mut st = level();
+        st.agl_m = 30.;
+        st.gear.deploy = 0.;
+        st.vel_ned_mps = DVec3::X * 200.;
+        assert!(!pull_up(&st, |_, _| 2970.));
+        let ridge = |_: f64, z: f64| if z < -500. { 3010. } else { 2970. };
+        assert!(pull_up(&st, ridge));
+        st.gear.deploy = 1.;
+        assert!(!pull_up(&st, ridge));
     }
 
     #[test]

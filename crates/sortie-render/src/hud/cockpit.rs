@@ -222,7 +222,12 @@ pub fn draw_cockpit_hud(
         if h.nz_g > 7.5 { HUD_WARN } else { HUD_GREEN },
         &format!("{:+.1}G", h.nz_g),
     );
-    if let Some((cue, col)) = weapon_cue(h) {
+    let cue = if h.pull_up {
+        Some(("PULL UP", HUD_WARN))
+    } else {
+        weapon_cue(h)
+    };
+    if let Some((cue, col)) = cue {
         let max_w = (lx1 - lx0 - 8.0).max(20.0);
         let raw_w = overlay.text_width(Face::Mono, t, cue);
         let cue_t = if raw_w > max_w {

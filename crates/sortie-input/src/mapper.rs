@@ -81,6 +81,9 @@ impl InputSnapshot {
                 }
             }),
             BindingSource::GamepadButton(b) => self.gamepad_buttons.contains(b),
+            BindingSource::GamepadAxis(
+                axis @ (GamepadAxisKind::TriggerLeft | GamepadAxisKind::TriggerRight),
+            ) => self.gamepad_axes.get(axis).is_some_and(|v| *v >= 0.5),
             BindingSource::JoyAxis { .. }
             | BindingSource::GamepadAxis(_)
             | BindingSource::MouseAxis { .. } => false,
@@ -225,6 +228,15 @@ impl InputMapper {
             self.prev_held[idx] = is_down;
         }
 
+        // Only multiplex when the player has the same axis on rudder and camera.
+        let right = BindingSource::GamepadAxis(GamepadAxisKind::RightX);
+        let shared = [AxisAction::Yaw, AxisAction::LookYaw].iter().all(|a| {
+            self.config
+                .axes
+                .get(a)
+                .is_some_and(|b| b.analog.contains(&right))
+        });
+        let looking = held[ButtonAction::FreeLook.index()];
         let alpha = (1.0 - (-dt_s * f64::from(self.config.keyboard_smoothing_hz)).exp()) as f32;
         let mut throttle = current_throttle.clamp(0.0, 1.0);
 
@@ -306,6 +318,19 @@ impl InputMapper {
             let mut best_analog = 0.0_f32;
             let mut has_mouse = false;
             for src in &binding.analog {
+                if shared
+                    && matches!(
+                        src,
+                        BindingSource::GamepadAxis(
+                            GamepadAxisKind::RightX | GamepadAxisKind::RightY
+                        )
+                    )
+                    && ((action == AxisAction::Yaw && looking)
+                        || (matches!(action, AxisAction::LookYaw | AxisAction::LookPitch)
+                            && !looking))
+                {
+                    continue;
+                }
                 if let Some(px) = snap.look_px(action, src) {
                     let px = if binding.calibration.invert { -px } else { px };
                     mouse_look_px[usize::from(action == AxisAction::LookPitch)] += px;
@@ -319,6 +344,20 @@ impl InputMapper {
                         } else {
                             raw
                         }
+                    } else if let BindingSource::GamepadAxis(
+                        axis @ (GamepadAxisKind::LeftX | GamepadAxisKind::LeftY),
+                    ) = src
+                        && matches!(action, AxisAction::Roll | AxisAction::Pitch)
+                    {
+                        // Shape the radius once so shallow banks survive a hard pull.
+                        let other = if *axis == GamepadAxisKind::LeftX {
+                            GamepadAxisKind::LeftY
+                        } else {
+                            GamepadAxisKind::LeftX
+                        };
+                        let radius =
+                            raw.hypot(snap.gamepad_axes.get(&other).copied().unwrap_or_default());
+                        apply_bipolar(radius, &binding.calibration) * raw / radius.max(f32::EPSILON)
                     } else {
                         apply_bipolar(raw, &binding.calibration)
                     };
@@ -371,6 +410,14 @@ pub fn capture_binding(
     for &gb in &curr.gamepad_buttons {
         if !prev.gamepad_buttons.contains(&gb) {
             return Some(BindingSource::GamepadButton(gb));
+        }
+    }
+    if !want_analog {
+        for axis in [GamepadAxisKind::TriggerLeft, GamepadAxisKind::TriggerRight] {
+            let src = BindingSource::GamepadAxis(axis);
+            if curr.is_source_pressed(&src) && !prev.is_source_pressed(&src) {
+                return Some(src);
+            }
         }
     }
     // 4. Newly pressed joystick button or hat.
@@ -452,6 +499,53 @@ mod tests {
         assert!(f2.axis(AxisAction::Pitch) > f1.axis(AxisAction::Pitch));
         assert!(f2.is_held(ButtonAction::ToggleGear));
         assert!(!f2.just_pressed(ButtonAction::ToggleGear));
+    }
+
+    #[test]
+    fn looking_never_steers_the_rudder_and_trigger_crosses_once() {
+        let mut mapper = InputMapper::new(InputConfig::default());
+        let mut snap = InputSnapshot::default();
+        snap.gamepad_axes.insert(GamepadAxisKind::RightX, 0.8);
+        snap.gamepad_axes
+            .insert(GamepadAxisKind::TriggerRight, 0.49);
+        let fly = mapper.evaluate(&snap, 1. / 144., 0.);
+        assert!(fly.axis(AxisAction::Yaw) > 0.5);
+        assert_eq!(fly.axis(AxisAction::LookYaw), 0.);
+        assert!(!fly.is_held(ButtonAction::FireGun));
+        let before = snap.clone();
+        snap.gamepad_axes
+            .insert(GamepadAxisKind::TriggerRight, 0.51);
+        assert_eq!(
+            capture_binding(&before, &snap, false),
+            Some(BindingSource::GamepadAxis(GamepadAxisKind::TriggerRight))
+        );
+        snap.gamepad_buttons.insert(GamepadButtonKind::LeftStick);
+        let look = mapper.evaluate(&snap, 1. / 144., 0.);
+        assert_eq!(look.axis(AxisAction::Yaw), 0.);
+        assert!(look.axis(AxisAction::LookYaw) > 0.5);
+        assert!(look.just_pressed(ButtonAction::FireGun));
+        assert!(
+            !mapper
+                .evaluate(&snap, 1. / 144., 0.)
+                .just_pressed(ButtonAction::FireGun)
+        );
+    }
+
+    #[test]
+    fn flight_stick_preserves_angle_and_has_a_round_dead_zone() {
+        let mut mapper = InputMapper::new(InputConfig::default_profile());
+        let mut fly = |x, y| {
+            let mut snap = InputSnapshot::default();
+            snap.gamepad_axes.insert(GamepadAxisKind::LeftX, x);
+            snap.gamepad_axes.insert(GamepadAxisKind::LeftY, y);
+            let frame = mapper.evaluate(&snap, 1. / 144., 0.);
+            (frame.axis(AxisAction::Roll), frame.axis(AxisAction::Pitch))
+        };
+        assert_eq!(fly(0.04, 0.04), (0., 0.));
+        let (x, y) = fly(0.05, -0.8);
+        assert!((y / x + 16.).abs() < 0.001);
+        let (x, y) = fly(0.6, 0.8);
+        assert!((x.hypot(y) - 1.).abs() < 0.001);
     }
 
     #[test]

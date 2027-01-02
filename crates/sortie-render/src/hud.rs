@@ -367,6 +367,7 @@ pub struct HudState {
     pub altitude_m: f32,
     /// Height above terrain in metres.
     pub agl_m: f32,
+    pub pull_up: bool,
     /// Vertical climb rate in m/s.
     pub climb_mps: f32,
     /// Normal load factor in G.
@@ -473,6 +474,8 @@ pub struct HudState {
     pub night_cards: bool,
     /// Whether the corner says which key shows the flight keys.
     pub show_hints: bool,
+    /// A gamepad or joystick is connected; show controller controls in help.
+    pub gamepad: bool,
     /// The jet taxis too fast, and its speed over the ground.
     pub taxi_too_fast: bool,
     pub ground_mps: f32,
@@ -534,6 +537,7 @@ impl Default for HudState {
             mach: 0.0,
             altitude_m: 0.0,
             agl_m: 0.0,
+            pull_up: false,
             climb_mps: 0.0,
             nz_g: 1.0,
             throttle: 0.0,
@@ -585,6 +589,7 @@ impl Default for HudState {
             show_panel: true,
             night_cards: false,
             show_hints: true,
+            gamepad: false,
             taxi_too_fast: false,
             ground_mps: 0.0,
         }

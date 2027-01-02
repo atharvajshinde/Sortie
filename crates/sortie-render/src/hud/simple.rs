@@ -41,6 +41,9 @@ pub(super) fn status_lines(h: &HudState) -> Vec<(String, Rgba8)> {
             (format!("THR {:.0}%", h.throttle * 100.0), HUD_GREEN)
         },
     ];
+    if h.pull_up {
+        lines.push(("PULL UP".to_owned(), HUD_WARN));
+    }
     if h.armed {
         // Without a weapon chosen the trigger still fires the gun.
         let ammo = match h.mode {

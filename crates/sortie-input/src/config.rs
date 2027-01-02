@@ -254,6 +254,8 @@ pub struct InputConfig {
     pub buttons: BTreeMap<ButtonAction, Vec<BindingSource>>,
     /// Digital keyboard stick smoothing rate in `1/s`.
     pub keyboard_smoothing_hz: f32,
+    /// Gamepad motor strength, zero to disable.
+    pub rumble_percent: u8,
 }
 
 impl Default for InputConfig {
@@ -439,6 +441,7 @@ impl InputConfig {
                     button: 0,
                 },
                 BindingSource::GamepadButton(GamepadButtonKind::A),
+                BindingSource::GamepadAxis(GamepadAxisKind::TriggerRight),
             ],
         );
         bind(
@@ -477,7 +480,10 @@ impl InputConfig {
         );
         bind(
             ButtonAction::ToggleMasterArm,
-            vec![BindingSource::Key("N".to_owned())],
+            vec![
+                BindingSource::Key("N".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::DPadRight),
+            ],
         );
         bind(
             ButtonAction::ToggleGear,
@@ -553,11 +559,15 @@ impl InputConfig {
             vec![
                 BindingSource::Key("C".to_owned()),
                 BindingSource::MouseButton(2),
+                BindingSource::GamepadButton(GamepadButtonKind::LeftStick),
             ],
         );
         bind(
             ButtonAction::CenterView,
-            vec![BindingSource::Key("Kp5".to_owned())],
+            vec![
+                BindingSource::Key("Kp5".to_owned()),
+                BindingSource::GamepadButton(GamepadButtonKind::RightStick),
+            ],
         );
         bind(
             ButtonAction::CycleTarget,
@@ -611,6 +621,7 @@ impl InputConfig {
             axes,
             buttons,
             keyboard_smoothing_hz: 12.0,
+            rumble_percent: 100,
         }
     }
 

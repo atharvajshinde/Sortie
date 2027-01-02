@@ -8,8 +8,6 @@
 //! wind as a whole: everything here is laid out in the field's own frame,
 //! which [`CloudWeather::drift_m`] shifts against the world.
 
-use std::sync::Arc;
-
 use glam::{DVec2, DVec3, Mat4, Vec3};
 use sortie_core::clouds::{CloudField, CloudMap, CloudSettings, EXTINCTION_PER_M, Puff, PuffKind};
 use sortie_core::rng::{SplitMix64, hash2, hash2_unit};
@@ -27,7 +25,7 @@ use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::cloud_deck::CloudDeck;
 use crate::cloud_light::{CloudLight, CloudLightUniforms};
 use crate::cloud_quads::{CloudQuads, Look};
-use crate::cloud_volume::{CloudVolume, bake_sun_map, encode_tops};
+use crate::cloud_volume::{CloudVolume, encode_tops};
 use crate::color::Srgb8;
 use crate::high_clouds::{HighClouds, Sheet};
 use crate::light_shafts::{LightShafts, ShaftClouds};
@@ -415,7 +413,7 @@ impl CloudLayer {
         let sun_map = (tier == QualityTier::High).then(|| {
             let hf = terrain.heightfield.clone();
             let (size, extent) = (hf.size(), hf.extent_m() + hf.spacing_m());
-            SunMap::new(size, extent, Arc::new(move |sun, _| bake_sun_map(&hf, sun)))
+            SunMap::new(size, extent, crate::rtx::mountain_shadows(hf))
         });
         let hf = &terrain.heightfield;
         let sun_map_origin_m = hf.origin_m() - DVec2::splat(hf.spacing_m() * 0.5);

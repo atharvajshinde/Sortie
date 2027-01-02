@@ -296,7 +296,7 @@ pub fn draw_hud(overlay: &mut Overlay, width: u32, height: u32, h: &HudState) {
         overlay.set_opacity(1.0);
         draw_crash_notice(overlay, w, ht, h.night_cards);
         overlay.set_opacity(h.brightness);
-    } else if h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5 {
+    } else if h.pull_up || (h.agl_m < 140.0 && h.climb_mps < -12.0 && h.gear_deploy < 0.5) {
         hud_text_centre(overlay, cx, wy, warn, HUD_WARN, "PULL UP");
     } else if let Some((cue, col)) = weapon_cue(h) {
         hud_text_centre(overlay, cx, wy, warn, col, cue);

@@ -26,7 +26,7 @@ pub enum AiTactic {
 }
 
 /// Situational awareness snapshot supplied to [`AiPilot::step`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct AiSituation {
     /// Current target aircraft position in NED metres (`None` if no target).
     pub target_pos_ned: Option<DVec3>,
@@ -225,13 +225,16 @@ impl AiPilot {
         let mut weapons = AiWeaponOrders::default();
         let hand = self.skill.hand();
 
-        // 1. Check look-ahead terrain clearance (3.5 s ahead along velocity vector).
-        let look_pos = own.pos_ned_m + own.vel_ned_mps * 3.5;
-        let ground_ahead = ground_height_m(look_pos.y, -look_pos.x);
-        let alt_ahead = -look_pos.z;
-        let terrain_danger = own.agl_m < self.min_agl_m
-            || alt_ahead < ground_ahead + self.min_agl_m * 0.85
+        // Sample the corridor, including ridges hidden below the far endpoint.
+        let mut ground_ahead = f64::NEG_INFINITY;
+        let mut terrain_danger = own.agl_m < self.min_agl_m
             || own.agl_m - height_to_level_off_m(own) < 0.5 * self.min_agl_m;
+        for step in 1..=7 {
+            let pos = own.pos_ned_m + own.vel_ned_mps * (0.5 * f64::from(step));
+            let ground = ground_height_m(pos.y, -pos.x);
+            ground_ahead = ground_ahead.max(ground);
+            terrain_danger |= -pos.z < ground + self.min_agl_m * 0.85;
+        }
 
         // 2. Check defensive threat (incoming missile or enemy close behind 3-9 line).
         let missile_threat = sit
@@ -343,7 +346,15 @@ impl AiPilot {
                     && sit.gun_rounds > 0
                     && off_aim_rad < 3.0 * on_target_rad;
 
-                let target_spd = if range < 700.0 { 195.0 } else { 240.0 };
+                // In tail chase, match speed near gun range and close faster farther out.
+                let target_spd = if range < 1_800.0 && tv.dot(rel) > 0.0 {
+                    let closing = (range - 500.0) * 0.12;
+                    (tv.dot(rel.normalize()) + closing).clamp(165.0, 270.0)
+                } else if range < 700.0 {
+                    195.0
+                } else {
+                    240.0
+                };
                 (AiTactic::Attack, aim, target_spd, range > 900.0)
             } else {
                 if sit.aim120_ready && self.missile_cooldown_s <= 0.0 {
@@ -678,6 +689,32 @@ mod tests {
             assert_eq!(dec.tactic, AiTactic::Evade);
             assert!(dec.weapons.deploy_flare, "chaff works here");
             assert!(dec.controls.roll.abs() < 0.3, "{}", dec.controls.roll);
+        }
+    }
+
+    #[test]
+    fn avoids_a_ridge_between_the_jet_and_the_lookahead_endpoint() {
+        for spec in jets() {
+            let mut own =
+                AircraftState::airborne(&spec, DVec3::new(0., 0., -2000.), 0., 240., 0.65, 1.);
+            own.agl_m = 2000.;
+            let mut pilot = AiPilot::new(own.pos_ned_m);
+            let sit = AiSituation::default();
+            assert_eq!(
+                pilot.step(&own, &sit, &|_, _| 0., SIM_DT_S).tactic,
+                AiTactic::Patrol
+            );
+            let ridge = |_: f64, z: f64| {
+                if (-520.0..-320.0).contains(&z) {
+                    2100.
+                } else {
+                    0.
+                }
+            };
+            assert_eq!(
+                pilot.step(&own, &sit, &ridge, SIM_DT_S).tactic,
+                AiTactic::TerrainAvoid
+            );
         }
     }
 

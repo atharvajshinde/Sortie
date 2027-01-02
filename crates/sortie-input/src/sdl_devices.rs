@@ -19,6 +19,7 @@ pub struct SdlInputHub {
     controller_sub: Option<GameControllerSubsystem>,
     joysticks: BTreeMap<u32, Joystick>,
     controllers: BTreeMap<u32, GameController>,
+    last_rumble: Option<std::time::Instant>,
     mouse_dx: f32,
     mouse_dy: f32,
     mouse_wheel: f32,
@@ -44,12 +45,29 @@ impl SdlInputHub {
             controller_sub,
             joysticks: BTreeMap::new(),
             controllers: BTreeMap::new(),
+            last_rumble: None,
             mouse_dx: 0.0,
             mouse_dy: 0.0,
             mouse_wheel: 0.0,
         };
         hub.scan_existing();
         hub
+    }
+
+    /// Short, overlapping pulses expire automatically on pause or loss of focus.
+    pub fn rumble(&mut self, low: f32, high: f32) {
+        if low.max(high) < 0.02
+            || self
+                .last_rumble
+                .is_some_and(|t| t.elapsed().as_millis() < 32)
+        {
+            return;
+        }
+        self.last_rumble = Some(std::time::Instant::now());
+        let strength = |v: f32| (v.clamp(0., 1.) * 65535.) as u16;
+        for pad in self.controllers.values_mut().filter(|pad| pad.has_rumble()) {
+            let _ = pad.set_rumble(strength(low), strength(high), 65);
+        }
     }
 
     fn scan_existing(&mut self) {

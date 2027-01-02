@@ -965,6 +965,27 @@ impl Renderer {
         self.profiler.sections.enter(Section::CloudPrepare);
         let films = self.films(&scene);
         let (rw, rh) = self.post.begin(&self.gl, width, height, self.tier, films)?;
+        let jitter = self.post.jitter();
+        let motion = if (self.shutter > 0.0 || jitter.is_some()) && self.tier != QualityTier::Potato
+        {
+            let fleet = &self.fleet;
+            self.motion.advance(&scene, |model| {
+                fleet
+                    .get(usize::from(model))
+                    .map_or(crate::motion::DEFAULT_JET_BOX, AircraftGpu::motion_box)
+            })
+        } else {
+            None
+        };
+        if let Some([x, y]) = jitter {
+            let half = (0.5 * scene.view.vertical_fov_rad).tan();
+            let camera = &mut scene.view.camera;
+            let forward = Vec3::from(camera.forward);
+            camera.right = (Vec3::from(camera.right)
+                + forward * (2. * half * scene.view.aspect * x / rw as f32))
+                .to_array();
+            camera.up = (Vec3::from(camera.up) + forward * (2. * half * y / rh as f32)).to_array();
+        }
         self.gl.set_viewport(Viewport::full(rw, rh))?;
         if let Some(studio) = &scene.studio {
             let c = studio.paper.0.map(|v| f32::from(v) / 255.0);
@@ -1271,16 +1292,6 @@ impl Renderer {
         }
 
         self.profiler.sections.enter(Section::Post);
-        let motion = if self.shutter > 0.0 && self.tier != QualityTier::Potato {
-            let fleet = &self.fleet;
-            self.motion.advance(scene, |model| {
-                fleet
-                    .get(usize::from(model))
-                    .map_or(crate::motion::DEFAULT_JET_BOX, AircraftGpu::motion_box)
-            })
-        } else {
-            None
-        };
         let blur = motion.as_ref().map(|m| (m, self.shutter));
         let wet = clouds
             .filter(|_| self.sky_effects.drops)
