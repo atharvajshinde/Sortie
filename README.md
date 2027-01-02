@@ -44,7 +44,7 @@ Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is desi
 - **Spoken radio and spatial audio:** Synthesized wingman, controller, and instructor calls with subtitles and volume controls, plus speed-of-sound delayed launches and gunfire from other aircraft and ships.
 - **Performance and input:** Built-in AMD FSR 1 upscaling (automatic on Low when frames run late), runway rumble and camera shake, and fully rebindable keyboard, mouse, gamepad, and joystick controls.
 
-**Known limitations:** There are no moving road vehicles, no laser-guided bombs, and no public internet server browser yet. Typing radio frequencies directly in the F-35A is not yet interactive, aircraft do not cast shadows under night apron lamps, the fuselage center section does not split in half on impact, checklists are not read aloud, and the ejection parachute cannot be steered.
+**Known limitations:** There are no moving road vehicles, no laser-guided bombs, and no public internet server browser yet. Radios are set by channel (1 to 20), not by frequency, aircraft do not cast shadows under night apron lamps, the fuselage center section does not split in half on impact, checklists are not read aloud, and the ejection parachute cannot be steered.
 
 ## Screenshots
 

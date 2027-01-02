@@ -174,6 +174,15 @@ impl Page {
 }
 
 impl UpFront {
+    /// Whether the page is open that a key leads to.
+    pub fn has_open(&self, key: Switch) -> bool {
+        let leads = |k: &(Switch, Key)| match k.1 {
+            Key::Open(page, _) => k.0 == key && page == self.page,
+            _ => false,
+        };
+        KEYS.iter().any(leads)
+    }
+
     /// What has been typed. A leading zero with more behind it is a minus.
     fn number(&self) -> i32 {
         let all = &self.digits[..self.typed];
@@ -511,16 +520,10 @@ impl Navigation {
             }
             Page::Radio(i) => {
                 let r = &self.radios;
-                let guard = i == 0 && r.guard;
                 [
                     format!("COM {}", i + 1),
                     mark(0, "CHAN", format!("{}", r.channels[i])),
-                    match r.channels[i] {
-                        _ if guard => "GUARD 243.0".to_owned(),
-                        1 => "TOWER".to_owned(),
-                        2 => "FLIGHT".to_owned(),
-                        _ => "NOBODY".to_owned(),
-                    },
+                    r.station(i).to_owned(),
                     if r.codes { "CODES OK" } else { "NO CODES" }.to_owned(),
                     none(),
                 ]

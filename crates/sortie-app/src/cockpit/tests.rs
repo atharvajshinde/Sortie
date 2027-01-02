@@ -114,6 +114,7 @@ fn panel() -> Arc<Fittings> {
         controls,
         sites,
         displays,
+        glass: Vec::new(),
     };
     Arc::new(fittings)
 }
@@ -402,7 +403,7 @@ pub fn real_cockpit(jet: &str, places: &Places) -> Cockpit {
 
 /// Looks at control `i`, points at it and clicks, as a player would.
 fn click_at(cockpit: &mut Cockpit, i: usize, places: &mut Places) {
-    let site = cockpit.fittings.sites[i].expect("in the model");
+    let site = cockpit.site(i).expect("in the model");
     let to = site.centre_m;
     let eye = eye(to.x.atan2(to.z), (to.y / to.length()).asin());
     let at = eye.project(&site).expect("ahead").at;
@@ -440,7 +441,11 @@ fn every_switch_of_every_jet_is_in_the_model_and_can_be_pointed_at() {
         }
         let mut hidden = Vec::new();
         for (i, c) in fittings.controls.iter().enumerate() {
-            assert!(fittings.sites[i].is_some(), "{jet} {tier}: {}", c.id);
+            if let Some((glass, _)) = fittings.pad_key(i) {
+                assert!(cockpit.site(i).is_none(), "{jet}: {} on another page", c.id);
+                cockpit.open_page(glass.side, DisplayPage::Entry);
+            }
+            assert!(cockpit.site(i).is_some(), "{jet} {tier}: {}", c.id);
             let own = cockpit.own.clone();
             click_at(&mut cockpit, i, &mut places);
             if cockpit.hovered != Some(i) && c.kind != ControlKind::Guard {
@@ -448,6 +453,9 @@ fn every_switch_of_every_jet_is_in_the_model_and_can_be_pointed_at() {
             }
             cockpit.own = own;
             cockpit.let_go();
+            if let Some((glass, _)) = fittings.pad_key(i) {
+                cockpit.open_page(glass.side, DisplayPage::Radar);
+            }
         }
         assert!(hidden.is_empty(), "{jet} {tier}: {hidden:?}");
     }

@@ -1,9 +1,10 @@
 //! What the pages of the cockpit's screens tell, and how the HUD looks as its
 //! switches stand.
 
+use sortie_assets::displays::PAD;
 use sortie_render::avionics::{
-    AvionicsState, DisplayPage, GROUND_CELLS, GROUND_STEP_M, GroundReadout, LIST, PageText,
-    PointReadout, SituationReadout, SurfaceReadout, TankReadout, TextBlock, TextLine,
+    AvionicsState, DisplayPage, EntryReadout, GROUND_CELLS, GROUND_STEP_M, GroundReadout, LIST,
+    PageText, PointReadout, SituationReadout, SurfaceReadout, TankReadout, TextBlock, TextLine,
 };
 use sortie_render::hud::HudLook;
 use sortie_sim::systems::spec::Device;
@@ -160,6 +161,42 @@ impl FlightSession {
         };
         a.checklist = self.checklist_lines();
         a.self_test = self.self_test();
+        if self.cockpit.has_page(DisplayPage::Entry) {
+            a.entry = self.entry(a.page);
+        }
+    }
+
+    /// What is being set with the keys on a screen, and all of it while no key
+    /// has opened a page.
+    fn entry(&self, page: Option<PageText>) -> EntryReadout {
+        let nav = &self.world.nav;
+        let radios = &nav.radios;
+        let overview = || {
+            let radio = |i: usize| {
+                let (channel, station) = (radios.channels[i], radios.station(i));
+                format!("COM{}  {channel:2}  {station}", i + 1)
+            };
+            let point = nav.steerpoint().map_or("NONE", |p| p.label.as_str());
+            let tacan = nav.tacan_channel().unwrap_or(0);
+            let ils = f64::from(nav.ils_frequency().unwrap_or(0)) / 100.0;
+            PageText::new([
+                radio(0),
+                radio(1),
+                format!("STPT  {point}"),
+                format!("TCN  {tacan} X  ILS {ils:.2}"),
+                format!("M1 {:02}  M3 {:04}", radios.mode_1, radios.mode_3),
+            ])
+        };
+        let lit = PAD.iter().enumerate().filter(|(_, key)| {
+            Switch::by_id(key.id).is_some_and(|s| match s {
+                Switch::EmergencyKey => radios.guard,
+                s => nav.up_front.has_open(s),
+            })
+        });
+        EntryReadout {
+            lines: page.unwrap_or_else(overview),
+            lit: lit.fold(0, |all, (i, _)| all | 1 << i),
+        }
     }
 
     fn situation(&self, at: [f64; 2]) -> SituationReadout {

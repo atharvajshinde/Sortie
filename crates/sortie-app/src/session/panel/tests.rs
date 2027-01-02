@@ -742,3 +742,78 @@ fn switches_are_clicked_while_looking_round() {
     frame(&mut s, &no_keys());
     assert!(!s.pointer_free() && s.steering.uses_mouse());
 }
+
+/// Clicks a button and lets the jet take it in.
+fn tap(s: &mut FlightSession, terrain: &Terrain, role: Role) {
+    let mut places = s.places();
+    click_role(&mut s.cockpit, role, &mut places);
+    s.take_places(&places);
+    s.step_sim(terrain, FRAME_S, None);
+    s.cockpit.let_go();
+    for _ in 0..15 {
+        s.step_sim(terrain, FRAME_S, None);
+    }
+}
+
+#[test]
+fn the_f35a_types_channels_and_codes_on_its_glass() {
+    let (terrain, mut s) = mission_in("f35a", "00_handling");
+    s.cockpit = real_cockpit("f35a", &s.places());
+    let key = |s: &mut FlightSession, k: Switch| tap(s, &terrain, Role::Panel(k));
+    assert!(
+        !s.cockpit.has(Role::Panel(Switch::Key1)),
+        "not on the radar"
+    );
+    // Through the menu, as a pilot gets there: MENU four times, then CNI.
+    for _ in 0..4 {
+        tap(&mut s, &terrain, Role::Screen(0, 15));
+    }
+    assert!(!s.cockpit.has(Role::Panel(Switch::Key1)), "not in the menu");
+    tap(&mut s, &terrain, Role::Screen(0, 11));
+    assert!(s.cockpit.has(Role::Panel(Switch::Key1)));
+    let lines = |s: &FlightSession| {
+        let mut a = sortie_render::avionics::AvionicsState {
+            page: s.page_text(),
+            ..Default::default()
+        };
+        s.fill_pages(&mut a);
+        let lines: Vec<_> = a.entry.lines.lines().map(str::to_owned).collect();
+        (lines, a.entry.lit)
+    };
+    assert_eq!(lines(&s).0[0], "COM1   1  TOWER");
+    assert_eq!(lines(&s).1, 0);
+
+    // A digit before a page is open goes nowhere.
+    key(&mut s, Switch::Key5);
+    assert_eq!(s.world.nav.radios.channels, [1, 2]);
+    key(&mut s, Switch::PageRadio1);
+    assert_eq!(lines(&s).1, 1 << 3, "COM1 is lit");
+    key(&mut s, Switch::Key1);
+    key(&mut s, Switch::Key5);
+    assert_eq!(lines(&s).0[1], ">CHAN 15");
+    assert_eq!(s.world.nav.radios.channels, [1, 2], "not before ENT");
+    key(&mut s, Switch::KeyEnter);
+    assert_eq!(s.world.nav.radios.channels, [15, 2]);
+    // There is no channel 99.
+    key(&mut s, Switch::Key9);
+    key(&mut s, Switch::Key9);
+    key(&mut s, Switch::KeyEnter);
+    assert_eq!(s.world.nav.radios.channels, [15, 2]);
+    assert_eq!(lines(&s).0[1], ">CHAN ERROR");
+
+    // The second code is on the next line.
+    key(&mut s, Switch::PageIdentity);
+    key(&mut s, Switch::DataControl);
+    for k in [Switch::Key4, Switch::Key3, Switch::Key2, Switch::Key1] {
+        key(&mut s, k);
+    }
+    key(&mut s, Switch::KeyEnter);
+    assert_eq!(s.world.nav.radios.mode_3, 4321);
+
+    // Split, the keys are smaller and elsewhere, and still work.
+    tap(&mut s, &terrain, Role::Screen(0, 11));
+    key(&mut s, Switch::PageRadio2);
+    key(&mut s, Switch::Key7);
+    key(&mut s, Switch::KeyEnter);
+    assert_eq!(s.world.nav.radios.channels, [15, 7]);
+}

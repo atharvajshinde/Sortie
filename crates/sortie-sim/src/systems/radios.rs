@@ -58,6 +58,16 @@ impl Default for Radios {
 }
 
 impl Radios {
+    /// Who is on the channel of a radio.
+    pub fn station(&self, radio: usize) -> &'static str {
+        match self.channels[radio] {
+            _ if radio == 0 && self.guard => "GUARD 243.0",
+            TOWER => "TOWER",
+            FLIGHT => "FLIGHT",
+            _ => "NOBODY",
+        }
+    }
+
     pub(super) fn step_channel(&mut self, radio: usize, by: i32) {
         let at = i32::from(self.channels[radio]) - 1 + by;
         self.channels[radio] = at.rem_euclid(i32::from(CHANNELS)) as u8 + 1;

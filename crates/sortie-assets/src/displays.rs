@@ -50,11 +50,13 @@ pub enum DisplayPage {
     Sensor,
     /// Recorder of a test flight and its link to the ground.
     Recorder,
+    /// Radios, beacons and codes, with [`PAD`] to type them in.
+    Entry,
 }
 
 impl DisplayPage {
     /// All of them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Radar,
         Self::Stores,
         Self::Engine,
@@ -69,6 +71,7 @@ impl DisplayPage {
         Self::SelfTest,
         Self::Sensor,
         Self::Recorder,
+        Self::Entry,
     ];
 
     /// Its name in plain words.
@@ -88,8 +91,67 @@ impl DisplayPage {
             Self::SelfTest => "Self-test",
             Self::Sensor => "Camera",
             Self::Recorder => "Recorder",
+            Self::Entry => "Radios and codes",
         }
     }
+}
+
+/// A key drawn on the glass of [`DisplayPage::Entry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PadKey {
+    /// Id of the control that it stands for.
+    pub id: &'static str,
+    /// What is drawn on it.
+    pub label: &'static str,
+    /// What it does, in plain words.
+    pub words: &'static str,
+}
+
+const fn pad_key(id: &'static str, label: &'static str, words: &'static str) -> PadKey {
+    PadKey { id, label, words }
+}
+
+/// Keys in a row of [`PAD`].
+pub const PAD_COLUMNS: usize = 5;
+/// The keys, row by row from the top left. Screen and pointer both take them
+/// from here, so a key is always where it is drawn.
+pub const PAD: [PadKey; 20] = [
+    pad_key("key_1", "1", "Types a 1"),
+    pad_key("key_2", "2", "Types a 2"),
+    pad_key("key_3", "3", "Types a 3"),
+    pad_key("ufc_com_1", "COM1", "Channel of the first radio"),
+    pad_key("ufc_com_2", "COM2", "Channel of the second radio"),
+    pad_key("key_4", "4", "Types a 4"),
+    pad_key("key_5", "5", "Types a 5"),
+    pad_key("key_6", "6", "Types a 6"),
+    pad_key("ufc_nav", "STPT", "Steerpoint"),
+    pad_key("ufc_tacan", "TCN", "Channel of the TACAN beacon"),
+    pad_key("key_7", "7", "Types a 7"),
+    pad_key("key_8", "8", "Types an 8"),
+    pad_key("key_9", "9", "Types a 9"),
+    pad_key("ufc_ils", "ILS", "Frequency of the landing system"),
+    pad_key("ufc_iff", "IFF", "Codes that answer a radar"),
+    pad_key("key_clear", "CLR", "Clears the number, or closes the page"),
+    pad_key("key_0", "0", "Types a 0"),
+    pad_key("key_enter", "ENT", "Takes the number over"),
+    pad_key("ufc_data_control", "NEXT", "Next line, or next steerpoint"),
+    pad_key("ufc_emergency", "GRD", "Emergency frequency and code"),
+];
+/// Width and height of a key with its margin, as shares of the page.
+pub const PAD_STEP: [f32; 2] = [44.0 / 256.0, 32.0 / 256.0];
+/// Top left corner of the keys.
+const PAD_FROM: [f32; 2] = [18.0 / 256.0, 98.0 / 256.0];
+
+/// Middle of a key, as shares of the page from its top left corner.
+pub fn pad_middle(key: usize) -> [f32; 2] {
+    let at = [key % PAD_COLUMNS, key / PAD_COLUMNS];
+    [0, 1].map(|i| PAD_FROM[i] + (at[i] as f32 + 0.5) * PAD_STEP[i])
+}
+
+/// Where a part of a split screen begins and how large it is, as shares of the
+/// screen. The strip of keys keeps its room.
+pub fn part_place(part: usize) -> ([f32; 2], f32) {
+    ([part % 2, part / 2].map(|k| 0.5 * k as f32), 0.46)
 }
 
 /// What a button does.
