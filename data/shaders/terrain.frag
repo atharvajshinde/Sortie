@@ -831,14 +831,48 @@ void main() {
 
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
     float photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+#if defined(FINE_SNOW) && !defined(HD_TILE)
+    // The photograph only knows how much of a wide patch is white. Within it
+    // snow lies where the ground is gentle and rock stands out where it is
+    // steep.
+    float high = smoothstep(SNOW_FROM_M, SNOW_FULL_M, h_m) * (1.0 - water);
+    if (high > 0.0) {
+        float white = ramp(0.15, 0.58, photo_l);
+        float hold = 0.50 + 0.55 * (steep - length(grad)) + 0.9 * (mottle - 0.5) + 0.60 * ramp(0.8, 1.7, steep);
+        float cover = smoothstep(hold - 0.10, hold + 0.10, white);
+        // Nothing white appears where the photograph has none.
+        cover *= ramp(0.0, 0.12, white);
+        vec3 stone = mix(mac.rgb * (min(photo_l, 0.17) / photo_l), vec3(0.150, 0.138, 0.128), 0.6 * white);
+        // Steep rock is grey, and its ribs and clefts show from afar.
+        float face = high * ramp(0.45, 1.0, steep);
+        stone = mix(stone, vec3(0.158, 0.146, 0.136) * (0.55 + 0.9 * mottle), 0.6 * face);
+        vec3 snowy = vec3(0.70, 0.745, 0.80) * (0.88 + 0.24 * broad_n);
+        float sure = high * max(ramp(0.0, 0.10, white), face);
+        mac.rgb = mix(mac.rgb, mix(stone, snowy, cover), sure);
+        photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+        snow = mix(snow, cover, sure);
+        rock_mat = mix(rock_mat, 1.0 - cover, sure);
+        // Snow fills the gullies.
+        grade = grad + cut * (1.0 - 0.6 * cover * high);
+        steep = length(grade);
+    }
+#endif
     float green = (mac.g - 0.5 * (mac.r + mac.b)) / photo_l;
     float alpine = smoothstep(SNOW_FROM_M - 700.0, SNOW_FROM_M + 300.0, h_m);
 
     vec2 pick = vec2(0.0);
     float dry = 1.0 - water;
+#ifdef FINE_SNOW
+    // Where it holds is decided above.
+    offer(pick, SNOW, snow * 2.0);
+#else
     offer(pick, SNOW, snow * 1.4 * (1.0 - ramp(0.8, 1.2, steep)));
+#endif
     // Bare rock on what is too steep to hold soil, scree below it.
     float cliff = ramp(0.62, 0.98, steep + 0.25 * (mottle - 0.5));
+#ifdef FINE_SNOW
+    cliff *= 1.0 - snow;
+#endif
     float bare = max(cliff * 1.35, rock_mat * (0.35 + 0.75 * mottle));
     offer(pick, SCREE, max(rock_mat, 0.8 * alpine) * ramp(0.30, 0.52, steep) * (1.0 - ramp(0.72, 0.95, steep)) * 1.1);
     offer(pick, FOREST, forest * 1.2);
