@@ -60,6 +60,7 @@ pub mod ramp;
 pub mod range;
 mod renderer;
 pub mod rig;
+mod rtx;
 pub mod scene;
 pub mod scenery;
 pub mod sea;
