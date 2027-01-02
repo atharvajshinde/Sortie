@@ -398,6 +398,22 @@ def canopy_top(f: float) -> float:
     return -0.284 + 0.519 * math.sqrt(max(0.0, 1.0 - (f / 1.32) ** 2.0))
 
 
+def sill_shift(f: float):
+    """How far the sill of another jet lies from this one's: outwards and up."""
+    return 0.0, 0.0
+
+
+def wall_profile(f: float):
+    """Section of a side wall, from the console up to the sill."""
+    return [(0.425, -0.560), (0.446, -0.470), (0.446, -0.370), (0.428, -0.300), (0.405, -0.278)]
+
+
+# Where the glare shield ends under the windscreen.
+DECK_END = 1.30
+# How far its underside stays inside the sill.
+UNDER_INSET = 0.012
+
+
 def deck_u(r: float, f: float) -> float:
     """Top of the glare shield."""
     centre = -0.155 - 0.095 * max(0.0, (f - 0.5) / 0.8) ** 1.3
@@ -410,7 +426,7 @@ def glare_shield(c: Cockpit) -> None:
     rows, cols = c.seg(14, 7), c.seg(28, 12)
     top = []
     for i in range(rows + 1):
-        f = 0.500 + 0.80 * (i / rows)
+        f = 0.500 + (DECK_END - 0.500) * (i / rows)
         half = max(rail_r(f) - 0.018, 0.006)
         top.append([(1e3 * half * s, 1e3 * f, 1e3 * deck_u(half * s, f)) for s in np.linspace(-1, 1, cols + 1)])
     c.s(grid(top, "coaming").facing((0, 500, 900)), density=0.55)
@@ -419,6 +435,7 @@ def glare_shield(c: Cockpit) -> None:
         rs = np.linspace(0.082, rail_r(0.5) - 0.012, c.seg(14, 7))
         path = [(1e3 * side * r, 497, 1e3 * deck_u(r, 0.5) - 8.5) for r in rs]
         c.s(tube(path, 9.0, c.seg(10, 6), "coaming"), density=0.9)
+        rs = np.linspace(0.082, rail_r(0.5) - UNDER_INSET, c.seg(14, 7))
         under = [[(1e3 * side * r, f, 1e3 * deck_u(r, 0.5) - 15 - (f - 500) * 0.10) for r in rs] for f in (500, 640)]
         c.s(grid(under, "tub").facing((0, 300, -900)), density=0.3)
         # Stitch line where the cover is folded over the lip.
@@ -593,6 +610,10 @@ def drum(c: Cockpit, s: Sub, name, x, y, r, w, marks, deg_per_unit, title) -> No
     s.put(box(w, 1.0, 0.6, "yellow"), x, y, 6.6, key=f"tapebar{w}")
 
 
+# Right half of the plate behind the main panel, from the bottom up, in the plane of the panel.
+BACKING = [(470, -350), (470, -84), (400, -52), (300, -18), (120, 4)]
+
+
 def panel_base(c: Cockpit):
     """The bare main panel; also returns the maker of frames in its plane."""
     # Panel top centre at f=0.62, u=-0.20, leaning 14 deg.
@@ -605,8 +626,8 @@ def panel_base(c: Cockpit):
     p = Panel(c, fr(-150), 704, 300)
     p.put(extrude([(-352, -146), (-268, -150), (268, -150), (352, -146), (352, 70), (330, 130), (-330, 130), (-352, 70)], 4, "grey", 1), 0, 0, -4)
     # Backing plate closes the space between the panel and the side walls.
-    back = [(-470, -350), (470, -350), (470, -84), (400, -52), (300, -18), (120, 4), (-120, 4), (-300, -18), (-400, -52), (-470, -84)]
-    c.s(polygon(back, 0, "tub"), fr(0, -14), density=0.35)
+    back = [(-x, y) for x, y in BACKING[::-1]]
+    c.s(polygon(back + BACKING, 0, "tub"), fr(0, -14), density=0.35)
     return p, fr
 
 
@@ -1171,12 +1192,11 @@ def tub(c: Cockpit) -> None:
     n = c.seg(14, 6)
     fs = np.linspace(0.66, -0.62, n + 1)
     for side in (-1, 1):
-        prof = [(0.425, -0.560), (0.446, -0.470), (0.446, -0.370), (0.428, -0.300), (0.405, -0.278)]
-        pts = [[(1e3 * side * (r if f < 0.4 else r - 0.25 * (f - 0.4) ** 2), 1e3 * f, 1e3 * u) for r, u in prof] for f in fs]
+        pts = [[(1e3 * side * (r if f < 0.4 else r - 0.25 * (f - 0.4) ** 2), 1e3 * f, 1e3 * u) for r, u in wall_profile(f)] for f in fs]
         c.s(grid(pts, "wall").facing((0, 0, -300)), density=0.7)
         # Frames and a stiffener along the wall.
         for f in (0.36, 0.17, -0.02, -0.21, -0.40):
-            path = [(1e3 * side * (r - 0.004), 1e3 * f, 1e3 * u) for r, u in prof]
+            path = [(1e3 * side * (r - 0.004), 1e3 * f, 1e3 * u) for r, u in wall_profile(f)]
             c.s(tube(path, 5.5, c.seg(6, 4), "wall"), density=0.5)
         # Padded kick panels between the frames.
         for f in (0.265, 0.075, -0.115, -0.305):
@@ -1184,7 +1204,7 @@ def tub(c: Cockpit) -> None:
             c.s(extrude(round_rect(150, 92, 12, c.seg(3, 1)), 7, "tub", 3.0), m, density=0.7)
         # Wire bundles with clamps.
         for k, (r, u) in enumerate(((0.430, -0.330), (0.434, -0.345), (0.438, -0.362))[: c.seg(3, 1)]):
-            wob = [(1e3 * side * (r + 0.002 * math.sin(9 * f + k)), 1e3 * f, 1e3 * (u + 0.003 * math.sin(14 * f + 2 * k))) for f in np.linspace(0.6, -0.55, c.seg(20, 8))]
+            wob = [(1e3 * side * (r + 0.002 * math.sin(9 * f + k)), 1e3 * f, 1e3 * (u + sill_shift(f)[1] + 0.003 * math.sin(14 * f + 2 * k))) for f in np.linspace(0.6, -0.55, c.seg(20, 8))]
             c.s(tube(wob, 4.0, c.seg(6, 4), ("black", "strap", "rubber")[k]), density=0.4)
         # Inner faces of the consoles, down to the floor.
         c.s(grid([[(side * 235, f, -548), (side * 215, f, -905)] for f in np.linspace(560, -400, 5)], "tub").facing((0, 0, -700)), density=0.5)
@@ -1200,12 +1220,13 @@ def tub(c: Cockpit) -> None:
         c.s(grid([[(side * 235, -360, -548), (side * 430, -360, -548)], [(side * 235, -620, -548), (side * 430, -620, -548)]], "tub").facing((0, 0, 0)), density=0.4)
     wall_details(c)
     # Canopy jettison handle (left) and utility light (right).
-    c.s(tube([(-424, 90, -318), (-398, 90, -322), (-398, 30, -322), (-424, 30, -318)], 5.5, c.seg(8, 5), "hazard"))
-    c.s(tube([(418, 150, -300), (396, 150, -300), (384, 175, -306)], 5, c.seg(8, 5), "black"))
-    c.s(lathe([(10, 0), (13, 26), (11, 27), (0, 24)], c.seg(14, 7), "black"), translate(0.386, 0.168, -0.304) @ rotate("X", -100))
+    low = [translate(0, 0, sill_shift(f)[1]) for f in (0.06, 0.16, 0.25)]
+    c.s(tube([(-424, 90, -318), (-398, 90, -322), (-398, 30, -322), (-424, 30, -318)], 5.5, c.seg(8, 5), "hazard"), low[0])
+    c.s(tube([(418, 150, -300), (396, 150, -300), (384, 175, -306)], 5, c.seg(8, 5), "black"), low[1])
+    c.s(lathe([(10, 0), (13, 26), (11, 27), (0, 24)], c.seg(14, 7), "black"), low[1] @ translate(0.386, 0.168, -0.304) @ rotate("X", -100))
     # Spare canopy lock crank under the left rail.
-    c.s(lathe([(15, 0), (15, 6), (6, 8), (0, 8)], c.seg(14, 7), "steel"), frame((-0.424, 0.245, -0.322), (0, 1, 0), (0, 0, 1)))
-    c.s(box(12, 58, 7, "steel", 1.5), frame((-0.414, 0.262, -0.330), (0, 1, 0), (0, 0.45, 1)))
+    c.s(lathe([(15, 0), (15, 6), (6, 8), (0, 8)], c.seg(14, 7), "steel"), low[2] @ frame((-0.424, 0.245, -0.322), (0, 1, 0), (0, 0, 1)))
+    c.s(box(12, 58, 7, "steel", 1.5), low[2] @ frame((-0.414, 0.262, -0.330), (0, 1, 0), (0, 0.45, 1)))
 
 
 def wall_details(c: Cockpit) -> None:
@@ -1217,7 +1238,7 @@ def wall_details(c: Cockpit) -> None:
         texts = (("CANOPY JETTISON\nPULL", 0.06, 62), ("WARNING\nSEAT PIN", -0.16, 56)) if side < 0 else \
                 (("OXYGEN\nCHECK HOSE", 0.02, 58), ("DEFOG  VENT", 0.33, 54))
         for text, f, w in texts:
-            p = Panel(c, frame((side * 0.4405, f, -0.386), (0, -side, 0), (side * 0.10, 0, 1)), w, 22)
+            p = Panel(c, frame((side * 0.4405, f, -0.386 + sill_shift(f)[1]), (0, -side, 0), (side * 0.10, 0, 1)), w, 22)
             p.d.rect(0, 0, w, 22, (150, 30, 24, 255) if side < 0 else (30, 32, 34, 255), WHITE, 0.6)
             p.d.text(0, 0, text, 5.0)
             p.put(box(w, 22, 1.2, "face"), decal=True)
@@ -1231,15 +1252,15 @@ def wall_details(c: Cockpit) -> None:
             c.s(extrude(round_rect(92, 40, 6, c.seg(3, 1)), 14, "black", 2.5), on_wall(0.20, -0.455, 0.0))
         # Eyeball air vent near the front of each wall.
         ring = [(26, 0), (25, 7), (20, 9), (17, 5), (9, 10), (0, 11)]
-        c.s(lathe(ring, c.seg(20, 9), "black"), on_wall(0.445, -0.405, 0.010), key="vent")
+        c.s(lathe(ring, c.seg(20, 9), "black"), on_wall(0.445, -0.405 + sill_shift(0.445)[1], 0.010), key="vent")
         # Round connectors with their plugs, and rivets along the stiffeners.
         for k, f in enumerate((0.30, 0.10, -0.08, -0.27)):
             c.s(lathe([(9, 0), (9, 5), (7, 6), (7, 16), (4.5, 18), (0, 18)], c.seg(12, 6), "steel"), on_wall(f + 0.02 * (k % 2), -0.497, 0.0), key="plug", density=0.6)
         if c.high:
             for f in np.arange(-0.44, 0.40, 0.024):
-                c.s(lathe([(2.2, 0), (1.6, 0.9), (0, 1.1)], 6, "steel"), on_wall(f, -0.3745, 0.0005), key="rivet", density=0.5)
+                c.s(lathe([(2.2, 0), (1.6, 0.9), (0, 1.1)], 6, "steel"), on_wall(f, -0.3745 + min(0.0, sill_shift(f)[1]), 0.0005), key="rivet", density=0.5)
             for f in (0.36, 0.17, -0.02, -0.21, -0.40):
-                for u in np.arange(-0.54, -0.36, 0.022):
+                for u in np.arange(-0.54, -0.36 + min(0.0, sill_shift(f)[1]), 0.022):
                     r_wall = float(np.interp(u, (-0.56, -0.47, -0.37), (0.425, 0.446, 0.446)))
                     m = frame((side * (r_wall - 0.0035), f + 0.0115, u), (0, -side, 0), (0, 0, 1))
                     c.s(lathe([(2.2, 0), (1.6, 0.9), (0, 1.1)], 6, "steel"), m, key="rivet", density=0.5)
@@ -1550,14 +1571,17 @@ def export(c: Cockpit, maps, out: Path) -> None:
         q = [(sx * w / 2 * MM, sy * h / 2 * MM, 0) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         simple(name, q, [(0, 0), (1, 0), (1, 1), (0, 1)], [(0, 1, 2), (0, 2, 3)], glass if name == "hud_combiner" else display, m)
     if c.high:
-        part, m = c.plain["canopy_glass"]
         clear = flat_material("mat_canopy_glass", (0.80, 0.86, 0.88, 0.04), 0.04, True)
-        w = np.array(part.p).reshape(-1, 3) * MM
-        w = np.c_[w, np.ones(len(w))] @ TO_BLENDER.T @ np.linalg.inv(m).T
-        keys, index, inverse = np.unique(np.round(w[:, :3], 6), axis=0, return_index=True, return_inverse=True)
-        faces = inverse.reshape(-1, 3).tolist()
-        # Under a roof every pane is part of the windscreen, and none lifts.
-        simple("windscreen_glass" if c.roofed else "canopy_glass", keys, [(0.0, 0.0)] * len(keys), faces, clear, m)
+        for name in ("canopy_glass", "windscreen_glass"):
+            if name not in c.plain:
+                continue
+            part, m = c.plain[name]
+            w = np.array(part.p).reshape(-1, 3) * MM
+            w = np.c_[w, np.ones(len(w))] @ TO_BLENDER.T @ np.linalg.inv(m).T
+            keys, index, inverse = np.unique(np.round(w[:, :3], 6), axis=0, return_index=True, return_inverse=True)
+            faces = inverse.reshape(-1, 3).tolist()
+            # Under a roof every pane is part of the windscreen, and none lifts.
+            simple("windscreen_glass" if c.roofed else name, keys, [(0.0, 0.0)] * len(keys), faces, clear, m)
     eye = bpy.data.objects.new("eye_point_cockpit", None)
     bpy.context.scene.collection.objects.link(eye)
     place(eye, translate(*EYE))
@@ -1585,7 +1609,7 @@ def main(name="f16c", make=None, script="cockpit_f16c.py", notes=None) -> None:
             break
         density = c.b.pack()
         tris = c.b.triangles()
-        extra = 2 * len(c.live_quads) + 2 * len(c.plain["quads"]) + (len(c.plain["canopy_glass"][0].p) if high else 0)
+        extra = 2 * len(c.live_quads) + 2 * len(c.plain["quads"]) + (sum(len(c.plain[g][0].p) for g in ("canopy_glass", "windscreen_glass") if g in c.plain) if high else 0)
         print(f"[cockpit] {tier}: {sum(tris.values()) + extra} triangles, texels/mm {density}, geometry {time.time() - t0:.0f} s")
         print("[cockpit]", json.dumps(tris), flush=True)
         if a.preview:

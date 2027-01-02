@@ -83,6 +83,9 @@ const CANOPY_GLASS: &str = "canopy_glass";
 const WINDSCREEN_GLASS: &str = "windscreen_glass";
 /// How far the open canopy is turned up about its hinge.
 const CANOPY_OPEN_RAD: f32 = 0.52;
+/// The same for a hood that swings to the side (`canopy_open` in `tejas_external.py`).
+const CANOPY_ASIDE_RAD: f32 = 1.257;
+const HINGE_ASIDE_M: Vec3 = Vec3::new(0.40, 0.014, 0.0);
 /// How far the windscreen's bow leans aft for each metre of height: 0.20 m up to
 /// its crown, 0.465 m above the hinge (`BOW_LEAN` in `cockpit_twins.py`).
 const BOW_SLOPE: f32 = 0.43;
@@ -161,6 +164,8 @@ impl CockpitGpu {
         let (mut opaque, mut displays_prims, mut glass) = (Vec::new(), Vec::new(), Vec::new());
         let mut shadow_shapes = Vec::new();
         let frame_front = canopy_frame_front(model);
+        // A model with a pane of its own for the windscreen needs no cut.
+        let parted = model.nodes.iter().any(|n| n.name == WINDSCREEN_GLASS);
 
         for (idx, node) in model.nodes.iter().enumerate() {
             if is_switch(&node.name) {
@@ -191,7 +196,7 @@ impl CockpitGpu {
                         parent_rest,
                     )
                 };
-                if node.name == CANOPY_GLASS {
+                if node.name == CANOPY_GLASS && !parted {
                     let [lifts, fixed] = split_canopy(&prim.vertices, &prim.indices, frame_front);
                     for (part, name) in [(fixed, WINDSCREEN_GLASS), (lifts, CANOPY_GLASS)] {
                         if !part.is_empty() {
@@ -405,6 +410,15 @@ impl CockpitGpu {
             return Mat4::from_translation(Vec3::Y * 500.0);
         }
         let (node, _) = numbered(&prim.node_name);
+        if matches!(node, "canopy" | CANOPY_GLASS)
+            && let Some(hinge) = hinge_aside(&self.id)
+        {
+            let turn = swung_aside(hinge, inst.controls.canopy_open);
+            let gives = Mat4::from_translation(canopy_shift(&inst.working));
+            let rest =
+                Mat4::from_scale_rotation_translation(prim.local_s, prim.local_r, prim.local_t);
+            return prim.parent_rest * gives * rest * turn;
+        }
         let rotation = control_rotation(node, &inst.controls, self.grip)
             .or_else(|| instrument_rotation(&prim.node_name, &inst.hud, &inst.avionics));
         match rotation {
@@ -627,6 +641,19 @@ fn throttle_lever_rad(throttle: f32) -> f32 {
     let t = throttle.clamp(0.0, 1.0);
     let over = ((t - DETENT) / 0.02).clamp(0.0, 1.0);
     (t - 0.5) * 0.38 + STEP_RAD * (over - 0.5)
+}
+
+/// Where a hood that swings aside is hinged, in the space of its node: along
+/// the Z axis, which follows the sill, this far to the right.
+fn hinge_aside(jet: &str) -> Option<Vec3> {
+    (jet == "tejas").then_some(HINGE_ASIDE_M)
+}
+
+/// Lifts the left side of a hood about its hinge on the right.
+fn swung_aside(hinge: Vec3, open: f32) -> Mat4 {
+    Mat4::from_translation(hinge)
+        * Mat4::from_rotation_z(-open.clamp(0.0, 1.0) * CANOPY_ASIDE_RAD)
+        * Mat4::from_translation(-hinge)
 }
 
 /// Rotation of the pilot's controls about their pivots.
@@ -1345,7 +1372,6 @@ mod tests {
             ("f15c", false),
             ("fa18c", false),
             ("f35a", false),
-            ("tejas", false),
             ("xf15", false),
         ] {
             let path = data.join(jet).join(format!("{jet}_cockpit_high.glb"));
@@ -1391,6 +1417,43 @@ mod tests {
                         assert!(up.y > shut.y + 0.1, "{jet}: {shut} goes to {up}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hood_of_the_tejas_swings_aside_and_leaves_its_windscreen() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/aircraft/tejas/tejas_cockpit_high.glb"
+        );
+        let model = sortie_assets::load_glb(path.as_ref()).expect("cockpit");
+        let node = |name: &str| model.nodes.iter().find(|n| n.name == name).expect("pane");
+        assert!(!node(WINDSCREEN_GLASS).primitives.is_empty());
+        let hood = node(CANOPY_GLASS);
+        let rest = Mat4::from_rotation_translation(hood.local_rotation, hood.local_translation);
+        let eye = model.empties.eye_point_cockpit;
+        let hinge = hinge_aside("tejas").expect("a hinge");
+        let open = swung_aside(hinge, 1.0);
+        assert_eq!(hinge_aside("f16c"), None);
+        for v in hood.primitives.iter().flat_map(|p| &p.vertices) {
+            let at = Vec3::from_array(v.position);
+            let (shut, up) = (
+                rest.transform_point3(at),
+                rest.transform_point3(open.transform_point3(at)),
+            );
+            // The cockpit's +X is to port. The crown moves aside, the port sill up.
+            if shut.x > 0.0 {
+                assert!(up.x < shut.x - 0.3, "{shut} goes to {up}");
+            }
+            if shut.x > 0.3 {
+                assert!(up.y > shut.y + 0.3, "{shut} goes to {up}");
+            }
+            // It stays clear of the pilot's head all the way.
+            for step in 1..=10 {
+                let turn = swung_aside(hinge, step as f32 / 10.0);
+                let passes = rest.transform_point3(turn.transform_point3(at));
+                assert!(passes.distance(eye) > 0.2, "{shut} passes {passes}");
             }
         }
     }
