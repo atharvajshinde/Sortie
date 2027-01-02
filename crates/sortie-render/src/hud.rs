@@ -367,6 +367,7 @@ pub struct HudState {
     pub altitude_m: f32,
     /// Height above terrain in metres.
     pub agl_m: f32,
+    pub pull_up: bool,
     /// Vertical climb rate in m/s.
     pub climb_mps: f32,
     /// Normal load factor in G.
@@ -534,6 +535,7 @@ impl Default for HudState {
             mach: 0.0,
             altitude_m: 0.0,
             agl_m: 0.0,
+            pull_up: false,
             climb_mps: 0.0,
             nz_g: 1.0,
             throttle: 0.0,

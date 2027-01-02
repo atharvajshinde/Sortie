@@ -664,6 +664,7 @@ impl FlightSession {
             mach: p_state.mach as f32,
             altitude_m: p_state.altitude_m() as f32,
             agl_m: p_state.agl_m as f32,
+            pull_up: self.handling == super::Handling::Assisted && scan::pull_up(&p_state, ground),
             climb_mps: p_state.climb_rate_mps() as f32,
             nz_g: p_state.nz_g as f32,
             throttle: self.inputs.throttle as f32,
