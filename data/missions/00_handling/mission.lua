@@ -70,10 +70,10 @@ function step(ctx)
 
     if stage == 0 then
         return say("1/5  Turn right to heading 090",
-            "Move the white circle right with the mouse, or roll with D and pull with S. Hold 090: the number at the top of the HUD.")
+            "Move the mouse right to bank, and back to level out. Or roll with D and pull with S. Hold 090: the number at the top of the HUD.")
     elseif stage == 1 then
         return say(string.format("2/5  Climb above 3,500 m, now %.0f m", p.alt_m),
-            "Move the circle up, or pull gently with S. Hold Shift for more throttle, so that the speed does not fall away.")
+            "Move the mouse forward, or pull gently with S. Hold Shift for more throttle, so that the speed does not fall away.")
     elseif stage == 2 then
         return say(string.format("3/5  Go faster than Mach 0.95, now %.2f", p.mach),
             "Hold Shift until the burner lights, and lower the nose a little. M on the HUD is your Mach number.")

@@ -88,8 +88,8 @@ pub struct Options {
     pub dogfight_demo: bool,
     /// Mach number and height above the ground the flight starts at, metres.
     pub start_at: Option<[f64; 2]>,
-    /// Where the aim circle starts, degrees right of and above the nose.
-    pub aim: Option<[f64; 2]>,
+    /// Bank and pull the turn ring starts with, degrees and `-1..=1`.
+    pub turn: Option<[f64; 2]>,
     /// The jet dives at the bombing range and drops its bombs.
     pub bomb_demo: bool,
     /// Dive at the nearest ship of this kind instead.
@@ -177,7 +177,7 @@ impl Default for Options {
             combat_demo: false,
             dogfight_demo: false,
             start_at: None,
-            aim: None,
+            turn: None,
             bomb_demo: false,
             ship_demo: None,
             crash_demo: None,
@@ -283,7 +283,7 @@ Options:
   --combat-demo                Spawn bandit and fire gun/AIM-9/flares for combat verification
   --dogfight-demo              Watch the computer fly the jet against one enemy, without missiles
   --start-at <MACH,HEIGHT>     Start in the air at this Mach number and height above the ground in metres
-  --aim <RIGHT,UP>             Start with the aim circle this many degrees from the nose
+  --turn <BANK,PULL>           Start with the turn ring at this bank in degrees and this pull, -1 to 1
   --bomb-demo                  Dive at the bombing range and drop two bombs (needs --loadout strike)
   --ship-demo <NAME>           The same at the nearest ship on the map: cargo, fishing or warship
   --crash-demo <NAME>          Watch a flight end: belly, wreck, wrecks, water, dive, eject, chute or splash
@@ -332,7 +332,7 @@ Default flight keys (F2 in the game changes them):
   M                Weapon / HUD mode          N                   Master arm
   X                Drop flare and chaff       Tab                 Next target
   V                Next view                  1 / 2 / 3 / 4       Cockpit / chase / flyby / padlock
-  Mouse            Steer to the circle        (Settings, Pilot: circle, virtual stick or off)
+  Mouse            Bank and pull the jet      (Settings, Pilot: turn ring, virtual stick or off)
   C + mouse        Look round; the view stays and the pointer clicks switches, a tap looks ahead
   [ / ]            Zoom out / in
   R / T            Restart airborne / runway  H                   Key hints
@@ -548,14 +548,14 @@ where
                     })?;
                 opts.start_at = Some(parsed);
             }
-            "--aim" => {
-                let v = value("--aim")?;
+            "--turn" => {
+                let v = value("--turn")?;
                 let parsed = v
                     .split_once(',')
                     .and_then(|(r, u)| Some([r.trim().parse().ok()?, u.trim().parse().ok()?]))
-                    .filter(|a: &[f64; 2]| a.iter().all(|d| d.abs() <= 90.0))
-                    .ok_or_else(|| format!("--aim expects right,up in degrees, got `{v}`"))?;
-                opts.aim = Some(parsed);
+                    .filter(|a: &[f64; 2]| a[0].abs() <= 80.0 && a[1].abs() <= 1.0)
+                    .ok_or_else(|| format!("--turn expects bank,pull such as 45,0.5, got `{v}`"))?;
+                opts.turn = Some(parsed);
             }
             "--sun-rate" => {
                 let v = value("--sun-rate")?;

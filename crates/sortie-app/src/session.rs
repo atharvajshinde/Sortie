@@ -561,10 +561,10 @@ impl FlightSession {
             && !self.ramp.drives()
             && own.is_alive()
             && !own.state.gear.crashed;
-        let nose = own.state.att * DVec3::X;
+        let state = own.state;
         self.watch_idle_mouse(frame.mouse_look_px, dt_s);
-        self.steering
-            .take(frame, may_steer, nose, self.camera.rad_per_px(), dt_s);
+        let fbw = &self.world.airframe.spec.fbw;
+        self.steering.take(frame, may_steer, &state, fbw, dt_s);
     }
 
     /// Advances the fixed-timestep 120 Hz combat simulation and particle effects.

@@ -11,7 +11,7 @@ use sortie_gl::{
     ColorTarget, Gl, GlError, Program, ProgramDesc, RenderTarget, Uniform, VertexArray, Viewport,
 };
 
-use crate::hud::{HudState, HudSteering};
+use crate::hud::HudState;
 use crate::scene::Scene;
 use crate::shaders;
 
@@ -92,10 +92,6 @@ impl Lens {
         }
         h.gun_cross_uv.iter_mut().for_each(move_to);
         h.bomb.impact_uv.iter_mut().for_each(move_to);
-        if let Some(HudSteering::Circle { uv, nose_uv, .. }) = &mut h.steering {
-            move_to(uv);
-            nose_uv.iter_mut().for_each(move_to);
-        }
         h
     }
 }
@@ -339,11 +335,6 @@ mod tests {
                 jammed: false,
             }),
             gun_cross_uv: Some(edge),
-            steering: Some(HudSteering::Circle {
-                uv: edge,
-                in_front: true,
-                nose_uv: Some(edge),
-            }),
             ..HudState::default()
         };
         let moved = LENS.marks(&hud);
@@ -357,14 +348,6 @@ mod tests {
         assert_eq!(
             moved.contacts[1].map(|c| [c.screen_u, c.screen_v]),
             Some(seen)
-        );
-        assert_eq!(
-            moved.steering,
-            Some(HudSteering::Circle {
-                uv: seen,
-                in_front: true,
-                nose_uv: Some(seen),
-            })
         );
     }
 }

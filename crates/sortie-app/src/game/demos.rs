@@ -1,8 +1,6 @@
 //! Flights set up to be looked at, asked for on the command line.
 
-use glam::DVec3;
 use sortie_core::ships::ShipKind;
-use sortie_sim::aim::push_aim;
 
 use super::Game;
 use crate::cameras::FreeCamera;
@@ -26,12 +24,10 @@ impl Game {
         }
     }
 
-    /// Puts the aim circle off the nose, for screenshots.
-    pub fn point_aim(&mut self, right_rad: f64, up_rad: f64) {
+    /// Starts the turn ring at this bank and pull, for screenshots.
+    pub fn start_turn(&mut self, bank_rad: f64, pull: f64) {
         if let Some(f) = &mut self.flight {
-            let nose = f.session.world.player().state.att * DVec3::X;
-            let aim = push_aim(nose, right_rad, up_rad, nose, std::f64::consts::PI);
-            f.session.steering.point(aim);
+            f.session.steering.start_turn(bank_rad, pull);
         }
     }
 

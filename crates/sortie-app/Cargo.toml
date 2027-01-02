@@ -36,3 +36,6 @@ workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true
+
+[dev-dependencies]
+sortie-sim = { workspace = true, features = ["test-pilot"] }

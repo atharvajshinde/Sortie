@@ -244,8 +244,8 @@ fn open_game(
         if let Some([mach, agl_m]) = opts.start_at {
             game.start_at(mach, agl_m);
         }
-        if let Some([right, up]) = opts.aim {
-            game.point_aim(right.to_radians(), up.to_radians());
+        if let Some([bank, pull]) = opts.turn {
+            game.start_turn(bank.to_radians(), pull);
         }
         if let Some(path) = &opts.reel {
             game.set_reel(path);

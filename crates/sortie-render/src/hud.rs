@@ -328,14 +328,14 @@ pub struct HudGaze {
 /// Marks of flying with the mouse. Screen positions are `0..1` from the top left.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HudSteering {
-    /// The jet flies to a circle in the sky.
-    Circle {
-        /// Middle of the circle.
-        uv: [f32; 2],
-        /// It is ahead of the camera, not behind.
-        in_front: bool,
-        /// Where the nose points, if that is ahead of the camera.
-        nose_uv: Option<[f32; 2]>,
+    /// The turn ring: what the mouse asks of the jet. A gauge, not a place.
+    Turn {
+        /// Bank asked for, radians, right is positive.
+        bank_rad: f32,
+        /// The steepest it goes.
+        steepest_rad: f32,
+        /// More or less pull than a level turn needs, `-1..=1`.
+        pull: f32,
     },
     /// The mouse holds the stick; both `-1..=1`.
     Stick {

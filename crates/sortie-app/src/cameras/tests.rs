@@ -210,43 +210,6 @@ fn frame(yaw: f32, zoom: f32) -> ActionFrame {
 }
 
 #[test]
-fn the_head_goes_part_of_the_way_to_the_aim_circle() {
-    let quiet = sight(DVec3::ZERO, None);
-    let looks = |deg: f32, mode| {
-        let mut rig = CameraRig::new(mode, DVec3::ZERO, DVec3::NEG_Z);
-        let a = deg.to_radians();
-        rig.steer_to = Some(Vec3::new(a.sin(), 0.0, -a.cos()));
-        for _ in 0..180 {
-            rig.look(&quiet, &Motion::default(), 1.0 / 60.0);
-        }
-        rig.head.yaw_rad().to_degrees()
-    };
-    assert!((looks(20.0, CameraMode::Cockpit) - 7.0).abs() < 0.5);
-    assert!((looks(-80.0, CameraMode::Cockpit) + 58.0).abs() < 0.5);
-    assert!(looks(40.0, CameraMode::Padlock).abs() < 0.5);
-}
-
-#[test]
-fn the_chase_view_follows_the_aim_circle_and_goes_back() {
-    let mut rig = CameraRig::new(CameraMode::Chase, DVec3::Y * 2000.0, DVec3::NEG_Z);
-    let jet = DVec3::Y * 2000.0;
-    rig.chase_orbit_yaw = 1.0;
-    rig.steer_to = Some(Vec3::X);
-    let mut last = Vec3::from(cockpit_pose(&mut rig, jet).basis.forward);
-    let mut fly = |rig: &mut CameraRig| {
-        for _ in 0..240 {
-            let f = Vec3::from(cockpit_pose(rig, jet).basis.forward);
-            assert!(f.angle_between(last).to_degrees() < 9.0, "a jump");
-            last = f;
-        }
-        last
-    };
-    assert!(fly(&mut rig).dot(Vec3::X) > 0.98);
-    rig.steer_to = None;
-    assert!(fly(&mut rig).dot(Vec3::NEG_Z) > 0.98);
-}
-
-#[test]
 fn cockpit_head_look_and_zoom_respect_limits_and_center() {
     let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
     let quiet = sight(DVec3::ZERO, None);
@@ -307,8 +270,6 @@ fn the_view_stays_after_free_look_and_a_tap_brings_it_back() {
     for (mode, sight) in modes.into_iter().zip([&bandit, &bandit, &quiet]) {
         let mut rig = CameraRig::new(CameraMode::Cockpit, DVec3::ZERO, DVec3::NEG_Z);
         rig.attention.settings.mode = mode;
-        // The aim circle and fear do not take the view either.
-        rig.steer_to = Some(Vec3::new(0.3, 0.0, -1.0).normalize());
         play(&mut rig, &quiet, &[ButtonAction::FreeLook], true, 0.0);
         for k in 0..60 {
             play(&mut rig, sight, &[], true, if k < 40 { 10.0 } else { 0.0 });
@@ -321,8 +282,6 @@ fn the_view_stays_after_free_look_and_a_tap_brings_it_back() {
         }
         assert!((rig.head.yaw_rad() - left).abs() < 0.01, "{mode:?}");
         assert!(rig.looks_round() && !rig.free_look_on() && !rig.uses_mouse());
-
-        rig.steer_to = None;
         rig.cockpit_fov_deg = 40.0;
         play(&mut rig, &quiet, &[ButtonAction::FreeLook], true, 0.0);
         let mut last = rig.head.yaw_rad();
@@ -368,27 +327,6 @@ fn a_quick_flick_is_no_tap_and_center_view_looks_ahead_too() {
 }
 
 #[test]
-fn the_chase_view_keeps_its_place_beside_the_aim_circle() {
-    let quiet = sight(DVec3::ZERO, None);
-    let jet = DVec3::Y * 2000.0;
-    let mut rig = CameraRig::new(CameraMode::Chase, jet, DVec3::NEG_Z);
-    play(&mut rig, &quiet, &[ButtonAction::FreeLook], true, 0.0);
-    for _ in 0..40 {
-        play(&mut rig, &quiet, &[], true, 10.0);
-    }
-    play(&mut rig, &quiet, &[], false, 0.0);
-    let left = rig.chase_orbit_yaw;
-    rig.steer_to = Some(Vec3::X);
-    for _ in 0..240 {
-        cockpit_pose(&mut rig, jet);
-    }
-    assert!(left > 0.5 && rig.chase_orbit_yaw == left);
-    play(&mut rig, &quiet, &[ButtonAction::FreeLook], true, 0.0);
-    play(&mut rig, &quiet, &[], false, 0.0);
-    assert_eq!(rig.chase_orbit_yaw, 0.0);
-}
-
-#[test]
 fn with_auto_look_off_nothing_turns_the_view() {
     let mut busy = sight(DVec3::ZERO, Some(DVec3::new(2000.0, 300.0, -600.0)));
     busy.missiles = busy.bandits.clone();
@@ -403,7 +341,6 @@ fn with_auto_look_off_nothing_turns_the_view() {
             pitch_rad: 0.2,
             steered: false,
         });
-        rig.steer_to = Some(Vec3::new(0.3, 0.0, -1.0).normalize());
         let still = cockpit_pose(&mut rig, DVec3::Y * 1500.0).basis;
         let mut farthest = 0.0_f32;
         for k in 0..600 {

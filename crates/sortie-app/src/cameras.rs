@@ -26,16 +26,6 @@ const CHASE_HEIGHT_M: f64 = 3.6;
 const CHASE_SPAN_M: f64 = 18.0;
 /// Rate at which the chase boom swings round to follow the jet's attitude, 1/s.
 const CHASE_SWING_PER_S: f64 = 6.0;
-/// The same while it follows the aim circle, which the hand moves.
-const CHASE_SWING_AIM_PER_S: f64 = 14.0;
-/// Rate at which the chase view goes over to the aim circle and back, 1/s.
-const CHASE_AIM_BLEND_PER_S: f64 = 5.0;
-/// The head turns a third of the way to the aim circle, or more to keep the circle this
-/// near the middle of the view.
-const AIM_FOLLOW: f32 = 0.35;
-const AIM_IN_VIEW_RAD: f32 = 22.0 * std::f32::consts::PI / 180.0;
-/// With the circle farther from the nose than this, auto look waits.
-const AIM_BUSY_RAD: f32 = 12.0 * std::f32::consts::PI / 180.0;
 /// Most the view widens with speed, degrees.
 const SPEED_FOV_DEG: f64 = 8.0;
 /// True airspeeds at which it starts to widen and is widest, m/s.
@@ -183,13 +173,8 @@ pub struct CameraRig {
     stays: bool,
     /// Speed of the mouse in free look, 1 is normal; negative pitch inverts.
     pub mouse_look: [f32; 2],
-    /// Direction of the aim circle in the world, while the mouse steers by it.
-    pub steer_to: Option<Vec3>,
     /// Where fear makes the pilot look, over everything else.
     pub gripped: Option<Aim>,
-    /// How far the chase view has gone over to the circle, `0..=1`, and where
-    /// the circle was last.
-    chase_aim: (f64, DVec3),
     /// What the pilot looks at now.
     pub focus: Option<Focus>,
     /// Cockpit FOV in degrees.
@@ -240,8 +225,6 @@ impl CameraRig {
             stays: false,
             mouse_look: [1.0; 2],
             gripped: None,
-            steer_to: None,
-            chase_aim: (0.0, jet_fwd),
             focus: None,
             cockpit_fov_deg: COCKPIT_DEFAULT_FOV_DEG,
             external_fov_deg: EXTERNAL_DEFAULT_FOV_DEG,
@@ -283,8 +266,6 @@ impl CameraRig {
         self.own_look = None;
         self.stays = false;
         self.focus = None;
-        self.steer_to = None;
-        self.chase_aim = (0.0, jet_fwd);
     }
 
     /// Follows the jet's speed, which widens the view and lets the chase
@@ -332,18 +313,7 @@ impl CameraRig {
             }
             _ => self.attention.update(sight, gaze, dt),
         };
-        let circle = self
-            .steer_to
-            .filter(|_| self.mode == CameraMode::Cockpit && !self.attention.is_steered())
-            .map(|to| {
-                let off = self.attention.settings.mode == AutoLook::Off;
-                towards_circle(sight, to, if off { 0.0 } else { AIM_FOLLOW })
-            });
-        if circle.is_some_and(|(off_nose, _)| off_nose > AIM_BUSY_RAD) {
-            self.focus = None;
-        }
         let taken_over = self.focus.is_some()
-            || (circle.is_some() && self.attention.settings.mode != AutoLook::Off)
             || (!self.attention.is_steered()
                 && (self.mode == CameraMode::Padlock
                     || self.attention.settings.mode == AutoLook::Always));
@@ -354,7 +324,6 @@ impl CameraRig {
             .focus
             .map(|f| f.aim)
             .or(self.own_look)
-            .or(circle.map(|(_, aim)| aim))
             .unwrap_or(Aim::REST);
         let gripped = (self.gripped).filter(|_| self.attention.settings.mode != AutoLook::Off);
         let aim = gripped.unwrap_or(aim);
@@ -594,33 +563,6 @@ impl CameraRig {
         };
     }
 
-    /// Forward, up and right for the chase camera, and how far they are the
-    /// aim circle's: the jet's own axes, or a level view towards the circle.
-    fn chase_axes(&mut self, fwd: DVec3, up: DVec3, dt_s: f64) -> (DVec3, DVec3, DVec3, f64) {
-        let (blend, last) = &mut self.chase_aim;
-        let goal = if let Some(to) = self.steer_to {
-            *last = to.as_dvec3();
-            // Only a look that the player has left there stays as an offset.
-            if !self.stays {
-                let ease = 1.0 - (-dt_s * CHASE_AIM_BLEND_PER_S).exp();
-                self.chase_orbit_yaw -= self.chase_orbit_yaw * ease as f32;
-                self.chase_orbit_pitch -= self.chase_orbit_pitch * ease as f32;
-            }
-            1.0
-        } else {
-            0.0
-        };
-        *blend += (goal - *blend) * (1.0 - (-dt_s * CHASE_AIM_BLEND_PER_S).exp());
-        if *blend < 1e-3 {
-            return (fwd, up, fwd.cross(up).normalize(), 0.0);
-        }
-        let aimed_up = last.cross(DVec3::Y).cross(*last).normalize_or(up);
-        let forward = fwd.lerp(*last, *blend).normalize_or(fwd);
-        let up = up.lerp(aimed_up, *blend);
-        let right = forward.cross(up).normalize_or(fwd.cross(DVec3::Y));
-        (forward, right.cross(forward), right, *blend)
-    }
-
     /// Evaluates the world-space camera pose for the current frame, strictly
     /// clamping above terrain in every mode.
     #[allow(clippy::too_many_arguments)]
@@ -670,8 +612,8 @@ impl CameraRig {
                 }
             }
             CameraMode::Chase => {
-                let (fwd_d, up_d, right_d, aimed) =
-                    self.chase_axes(fwd_v.as_dvec3(), up_v.as_dvec3(), dt_s);
+                let (fwd_d, up_d) = (fwd_v.as_dvec3(), up_v.as_dvec3());
+                let right_d = fwd_d.cross(up_d).normalize();
 
                 let (sy, cy) = (self.chase_orbit_yaw as f64).sin_cos();
                 let (sp, cp) = (self.chase_orbit_pitch as f64).sin_cos();
@@ -684,8 +626,7 @@ impl CameraRig {
 
                 // Swing the boom, then restore its length: a straight blend
                 // between two directions would cut the corner through the jet.
-                let swing = CHASE_SWING_PER_S + (CHASE_SWING_AIM_PER_S - CHASE_SWING_PER_S) * aimed;
-                let lag = 1.0 - (-dt_s * swing).exp();
+                let lag = 1.0 - (-dt_s * CHASE_SWING_PER_S).exp();
                 let swung = self.chase_offset_m.lerp(target_offset, lag);
                 self.chase_offset_m = swung
                     .try_normalize()
@@ -779,30 +720,6 @@ impl CameraRig {
 /// Chase boom offset directly behind and above a jet pointing along `jet_fwd`.
 fn chase_rest_offset(jet_fwd: DVec3) -> DVec3 {
     -jet_fwd * CHASE_ARM_M + DVec3::Y * CHASE_HEIGHT_M
-}
-
-/// Angle between the nose and the aim circle, and where the head turns for it:
-/// by the share `follow` of the way, or more so that the circle stays in view.
-fn towards_circle(sight: &Sight, to: Vec3, follow: f32) -> (f32, Aim) {
-    let off_nose = sight.forward.angle_between(to);
-    let turn = (off_nose * follow).max(off_nose - AIM_IN_VIEW_RAD);
-    let gaze = match sight.forward.cross(to).try_normalize() {
-        Some(axis) => Quat::from_axis_angle(axis, turn) * sight.forward,
-        None => sight.forward,
-    };
-    let (x, y, z) = (
-        gaze.dot(sight.right),
-        gaze.dot(sight.up),
-        gaze.dot(sight.forward),
-    );
-    // The resting view looks a little down; that fades as the head turns.
-    let rest = Aim::REST.pitch_rad * (1.0 - turn / AIM_IN_VIEW_RAD).max(0.0);
-    let aim = Aim {
-        yaw_rad: x.atan2(z),
-        pitch_rad: y.atan2(x.hypot(z)) + rest,
-        steered: false,
-    };
-    (off_nose, aim.clamped())
 }
 
 /// Turns the pilot's view inside the aircraft body frame by `yaw_rad` and

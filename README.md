@@ -467,7 +467,7 @@ cargo run --release -p sortie-net --bin sortie-server -- --start runway
 | `0` | Cycle taxi light, landing light, off | `O` | Open/close canopy (on ground) |
 | `Alt` | Toggle/hold cockpit switch pointer | `C` / Middle mouse | Hold and move the mouse to look round; tap to look ahead |
 | `1` `2` `3` | Cockpit, chase, flyby camera | `4` | Padlock: keep the target in view |
-| Mouse | Fly toward aim circle | `L` | Auto look on or off |
+| Mouse | Bank (sideways) and pull (forward) | `L` | Auto look on or off |
 | `U` | Hold for online scoreboard | `Y` | Online chat |
 | `Backspace` | Hold 0.5 s to eject | `9` | Autopilot (altitude & heading hold) |
 | `H` | Toggle in-flight key hints | `Esc` | Pause |
@@ -477,7 +477,7 @@ cargo run --release -p sortie-net --bin sortie-server -- --start runway
 - **HUD style:** **Simple** (the default) shows speed, altitude, throttle, ammunition and flares in a corner, with the gun cross, lead mark, target box and missile warning on the picture. **Tactical** shows the full flight data, and **Minimal** keeps to the cues of the real F-16 HUD. Change it under **Settings > Interface**.
 - **Cinema mode:** **Settings > Graphics > Cinema mode** shows the flight as a film camera would: a wide, slightly bent lens, stronger glare, dark plain colors, and light grain. It is off by default. Target marks and cockpit switches stay where you see them.
 - **HUD glass:** In the F-16C and F-22A the pane mirrors the sky behind you and your helmet. **Settings > Graphics > HUD glass** has **Real**, **Clear** and **Off**.
-- **Pilot view and mouse flight:** The view moves only when you move it. Hold `C` or the middle mouse button and move the mouse to look round. The view stays where you leave it, and a left click there works the switch under the pointer. Tap `C` to look ahead again. `L` turns on **Auto look**, with which the pilot's head follows threats by itself (**Settings > Pilot**). Under **Settings > Pilot**, you can adjust mouse aim speed, switch to a virtual stick, disable mouse steering, or turn off the pre-crash **Last seconds** view.
+- **Pilot view and mouse flight:** The view moves only when you move it. Hold `C` or the middle mouse button and move the mouse to look round. The view stays where you leave it, and a left click there works the switch under the pointer. Tap `C` to look ahead again. `L` turns on **Auto look**, with which the pilot's head follows threats by itself (**Settings > Pilot**). Under **Settings > Pilot**, you can adjust the speed of the mouse, switch from the turn ring to a virtual stick, disable mouse steering, or turn off the pre-crash **Last seconds** view.
 - **Rebinding:** Press `F2` at any time to inspect or rebind controls.
 
 <details>

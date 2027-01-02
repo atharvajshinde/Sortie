@@ -480,7 +480,7 @@ pub(super) fn pilot(d: &MenuData<'_>) -> Vec<Row> {
             "The mouse moves",
             p.mouse_steering.label(),
             Act::Set(Field::MouseSteering),
-            "A circle the jet flies to, or the stick. Keys fly the jet while you look round.",
+            "Turn ring: sideways banks, up pulls. Or the stick itself. Keys fly the jet while you look round.",
         ),
         slider(
             "Steering speed",
@@ -488,13 +488,13 @@ pub(super) fn pilot(d: &MenuData<'_>) -> Vec<Row> {
             p.mouse_steer_percent,
             PilotSettings::MOUSE_LOOK,
             Field::MouseSteer,
-            "How far the circle or stick goes when you move the mouse.",
+            "How far the ring or stick goes when you move the mouse.",
         ),
         choice(
             "Self-centring",
             on_off(p.mouse_self_centre),
             Act::Set(Field::MouseSelfCentre),
-            "The circle or stick goes back to the middle when the mouse rests.",
+            "When the mouse rests the pull ends, and the stick goes to the middle. The bank stays.",
         ),
         choice(
             "Invert steering",
