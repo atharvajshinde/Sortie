@@ -64,6 +64,8 @@ print_stdout = "warn"
 [profile.dev]
 # Keep debug builds usable for interactive testing of a real-time renderer.
 opt-level = 1
+# Line numbers only: full debug data made target/ many GB larger.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
