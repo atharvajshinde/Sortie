@@ -82,6 +82,9 @@ SHOTS = {
     "f35a_cockpit": ("3200x1800", None, "2400x1350",
                      "--aircraft f35a --camera cockpit --frames 40 --sky morning",
                      "--aircraft f35a --camera cockpit --frames 40 --sky dusk"),
+    "tejas_cockpit": ("3200x1800", None, "2400x1350",
+                      "--aircraft tejas --camera cockpit --frames 40 --sky morning",
+                      "--aircraft tejas --camera cockpit --frames 40 --sky dusk"),
     "xf15_cockpit": ("3200x1800", None, "2400x1350",
                      "--aircraft xf15 --camera cockpit --frames 40 --sky morning",
                      "--aircraft xf15 --camera cockpit --frames 40 --sky dusk"),
@@ -117,6 +120,7 @@ LOW = ("sierra", 6000.0, 1900.0, 12000.0, 320.0)
 F16C = flown("f16c", (13, 9, -1), (0, -2, 0), 46)
 F15C = flown("f15c", (-15, 12, 3.5), (2, -3, 0), 50)
 FA18C = flown("fa18c", (15, -10, -2), (0, 3, 0.5), 48, bank=-35)
+TEJAS = flown("tejas", (11, 8, 2.5), (0, -1, 0), 46, bank=-20)
 F22A = flown("f22a", (16, 12, 1), (0, -3, 0), 48, mate=(-18, -20, 1))
 F35A = flown("f35a", (-13, -10, 2.5), (2, 2, 0), 50, place=FJORD)
 BURNER = flown("f16c", (-13, 5, 1.2), (-3, 0, 0), 40)
@@ -128,6 +132,7 @@ FLIGHTS = {
     "f15c": (F15C, "2400x1350", "--sky golden_hour", "--sky dusk"),
     "fa18c": (FA18C, "2400x1350", "--sky noon", "--sky dusk"),
     "f22a": (F22A, "2400x1350", "--sky dawn", "--sky dusk"),
+    "tejas": (TEJAS, "2400x1350", "--sky morning", "--sky dusk"),
     "f35a": (F35A, "2400x1350", "--sky morning", "--sky dusk"),
 }
 

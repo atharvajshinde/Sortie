@@ -10,7 +10,7 @@ use std::path::Path;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-pub use sortie_core::stores::StoreKind;
+pub use sortie_core::stores::{MissileMake, StoreKind};
 
 use crate::SimError;
 use crate::aircraft::{AircraftSpec, AircraftState};
@@ -120,6 +120,9 @@ pub struct StoresSpec {
     /// and its balance moves as the bombs leave.
     #[serde(default)]
     pub bombs_only: bool,
+    /// Whose missiles it fires.
+    #[serde(default)]
+    pub missiles: MissileMake,
     /// Where the two AIM-9Ms of every flight hang: the port one, model axes.
     pub pair_pos_m: (f64, f64, f64),
     /// Whether the aircraft model has that pair already.
@@ -272,7 +275,9 @@ impl StoresSpec {
             .into_iter()
             .filter(|_| !self.pair_in_model && !self.unarmed && !self.bombs_only)
             .map(|(x, slot)| {
-                let part = StoreKind::Aim9m.part().to_owned();
+                let kind = StoreKind::Aim9m;
+                let own = self.store(kind).and_then(|s| s.part.as_deref());
+                let part = own.unwrap_or(kind.part()).to_owned();
                 (part, DVec3::new(x, y, z), Some(slot))
             });
         let probe = (self.probe_m.iter())
@@ -380,6 +385,10 @@ impl StoresState {
         let (x, y, z) = spec.pair_pos_m;
         for (slot, side) in s.slots.iter_mut().zip([1.0, -1.0]) {
             slot.pos_body_m = DVec3::new(z, side * x, -y);
+            if let Some(own) = spec.store(slot.kind) {
+                s.counted_mass_kg += own.mass_kg - slot.mass_kg;
+                slot.mass_kg = own.mass_kg;
+            }
         }
         let Some(l) = spec.loadouts.get(index) else {
             return s;

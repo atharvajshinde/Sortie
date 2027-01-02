@@ -17,7 +17,7 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "website/media/plan"
-JETS = ("f16c", "fa18c", "f35a", "f15c", "f22a", "xf15")
+JETS = ("tejas", "f16c", "fa18c", "f35a", "f15c", "f22a", "xf15")
 WIDTH_M, HEIGHT_M = 14.4, 20.8
 PX_PER_M = 60
 

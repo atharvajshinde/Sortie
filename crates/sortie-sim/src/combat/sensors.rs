@@ -4,11 +4,12 @@ use glam::{DQuat, DVec3};
 
 use crate::aircraft::AircraftState;
 use crate::missile::{
-    ActiveMissile, Dlz, IrAircraftSource, MissileTrack, SeekerStatus, evaluate_seeker,
+    ActiveMissile, Dlz, IrAircraftSource, MissileSpec, MissileTrack, SeekerStatus, evaluate_seeker,
 };
 use crate::radar_missile::{SEEKER_RANGE_M, launch_zone};
 use crate::sensors::{RadarContactSim, SensorTarget, has_terrain_los, scan_radar};
 use crate::ship_defence::{self, Crew, ship_id};
+use crate::stores::MissileMake;
 use crate::systems::{FLAME_SEEN_M, Panel, RadarHealth, RadarMode, Radios, Switch, Track};
 
 use super::{CombatAircraft, CombatWorld, PLAYER_ID, RwrThreatSim};
@@ -187,7 +188,7 @@ impl CombatWorld {
             .map(CombatAircraft::ir_source)
             .collect();
         evaluate_seeker(
-            &self.aim9_spec,
+            self.infrared_spec(p),
             PLAYER_ID,
             p.state.pos_ned_m,
             p.state.vel_ned_mps,
@@ -221,16 +222,33 @@ impl CombatWorld {
                 .any(|c| !c.jammed)
     }
 
+    /// The infrared missile that this jet fires.
+    pub fn infrared_spec(&self, own: &CombatAircraft) -> &MissileSpec {
+        match own.airframe.missiles() {
+            MissileMake::American => &self.aim9_spec,
+            MissileMake::Indian => &self.indian_specs[0],
+        }
+    }
+
+    /// The radar missile that this jet fires.
+    pub fn radar_spec(&self, own: &CombatAircraft) -> &MissileSpec {
+        match own.airframe.missiles() {
+            MissileMake::American => &self.aim120_spec,
+            MissileMake::Indian => &self.indian_specs[1],
+        }
+    }
+
     /// Launch zone of an AIM-120 from `own` against `target`, and whether the
     /// target is inside it.
-    fn aim120_zone(&self, own: &AircraftState, target: &AircraftState) -> (Dlz, bool) {
+    fn aim120_zone(&self, own: &CombatAircraft, target: &AircraftState) -> (Dlz, bool) {
+        let (spec, own) = (self.radar_spec(own), &own.state);
         let rel = target.pos_ned_m - own.pos_ned_m;
         let range = rel.length().max(1.0);
         let closure = -(target.vel_ned_mps - own.vel_ned_mps).dot(rel / range);
         // It climbs or dives to the target, so the air halfway counts.
         let altitude_m = -0.5 * (own.pos_ned_m.z + target.pos_ned_m.z);
         let speed = own.vel_ned_mps.length();
-        let zone = launch_zone(&self.aim120_spec, altitude_m, speed, closure);
+        let zone = launch_zone(spec, altitude_m, speed, closure);
         (zone, (zone.r_min_m..=zone.r_max_m).contains(&range))
     }
 
@@ -248,7 +266,7 @@ impl CombatWorld {
         if own.aim120_count == 0 {
             return false;
         }
-        let (zone, _) = self.aim120_zone(&own.state, &target.state);
+        let (zone, _) = self.aim120_zone(own, &target.state);
         let range = (target.state.pos_ned_m - own.state.pos_ned_m).length();
         range > zone.r_min_m
             && range < AI_REACH_SHARE * zone.r_max_m
@@ -286,7 +304,7 @@ impl CombatWorld {
         let Some(t) = target.filter(|t| t.is_alive() && p.aim120_count > 0) else {
             return (Dlz::default(), false);
         };
-        let (zone, inside) = self.aim120_zone(&p.state, &t.state);
+        let (zone, inside) = self.aim120_zone(p, &t.state);
         (zone, inside && master_arm)
     }
 

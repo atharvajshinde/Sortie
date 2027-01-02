@@ -67,9 +67,9 @@ impl FlightSession {
             let nose = (player.state.att * DVec3::X).normalize();
             let off_bore = nose.dot(rel / range).clamp(-1.0, 1.0).acos();
             let max_ir = tgt.ir_source().lock_range_m(player.state.pos_ned_m);
-            let gimbal = self.world.aim9_spec.gimbal_limit_rad * 0.75;
+            let gimbal = self.world.infrared_spec(player).gimbal_limit_rad * 0.75;
             if range > max_ir {
-                return "TOO FAR FOR AIM-9";
+                return self.say("TOO FAR FOR AIM-9", "TOO FAR FOR R-73");
             }
             if off_bore > gimbal {
                 return "POINT NOSE AT TARGET";
@@ -82,7 +82,11 @@ impl FlightSession {
     fn try_launch_aim9(&mut self, terrain: &Terrain) {
         let player = self.world.player();
         if player.aim9_count == 0 {
-            self.set_note("NO AIM-9 LEFT", panel::NOTE_S, true);
+            self.set_note(
+                self.say("NO AIM-9 LEFT", "NO R-73 LEFT"),
+                panel::NOTE_S,
+                true,
+            );
             return;
         }
         if let Some(why) = self.missile_waits(StoreKind::Aim9m) {
@@ -99,14 +103,22 @@ impl FlightSession {
             return;
         }
         self.pending_fire_missile = true;
-        self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
+        self.set_note(
+            self.say("AIM-9 LAUNCHED", "R-73 LAUNCHED"),
+            panel::NOTE_S,
+            false,
+        );
     }
 
     /// Attempts to launch an AIM-120 with clear feedback when blocked.
     fn try_launch_aim120(&mut self, terrain: &Terrain) {
         let player = self.world.player();
         if player.aim120_count == 0 {
-            self.set_note("NO AIM-120 LEFT", panel::NOTE_S, true);
+            self.set_note(
+                self.say("NO AIM-120 LEFT", "NO DERBY LEFT"),
+                panel::NOTE_S,
+                true,
+            );
             return;
         }
         if player.state.gear.weight_on_wheels {
@@ -139,7 +151,11 @@ impl FlightSession {
             return;
         }
         self.pending_fire_aim120 = true;
-        self.set_note("AIM-120 LAUNCHED", panel::NOTE_S, false);
+        self.set_note(
+            self.say("AIM-120 LAUNCHED", "DERBY LAUNCHED"),
+            panel::NOTE_S,
+            false,
+        );
     }
 
     /// Fires or drops the selected weapon, or says why not.
@@ -190,7 +206,11 @@ impl FlightSession {
                         && (seeker.locked_target_id.is_some() || !self.require_missile_lock)
                     {
                         self.pending_fire_missile = true;
-                        self.set_note("AIM-9 LAUNCHED", panel::NOTE_S, false);
+                        self.set_note(
+                            self.say("AIM-9 LAUNCHED", "R-73 LAUNCHED"),
+                            panel::NOTE_S,
+                            false,
+                        );
                     } else if aim9s > 0 {
                         self.hud_mode = HudMode::Aim9;
                         let reason = self.aim9_no_lock_reason();

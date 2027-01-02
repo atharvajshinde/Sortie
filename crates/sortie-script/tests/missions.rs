@@ -265,11 +265,11 @@ fn fly_takeoff(st: &AircraftState) -> ControlInputs {
 #[test]
 fn discovers_the_shipped_missions_training_first() {
     let list = discover_missions(&data_dir()).expect("discover");
-    assert_eq!(list.len(), 43);
+    assert_eq!(list.len(), 45);
     let training = list
         .iter()
         .take_while(|m| m.desc.kind == MissionKind::Training);
-    assert_eq!(training.count(), 27);
+    assert_eq!(training.count(), 29);
     assert!(list.iter().any(|m| m.desc.id == "02_intercept"));
 }
 
@@ -302,7 +302,7 @@ fn a_check_flight_is_lost_with_its_jet() {
         rt.evaluate(&mut world).expect("eval");
         assert_eq!(rt.latest.outcome, MissionOutcome::Lost, "{id}");
     }
-    assert_eq!(checks, 6);
+    assert_eq!(checks, 7);
 }
 
 #[test]
@@ -482,7 +482,7 @@ fn intercept_mission_scripted_win_and_lose() {
 }
 
 /// The jets that a mission can be flown in.
-const JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas"];
 
 /// Flies the lesson `id` in `jet` until it ends. `fly` gives the controls;
 /// the lesson has to be won within `limit_s`, or to reach stage `enough`.

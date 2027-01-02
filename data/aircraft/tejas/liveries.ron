@@ -1,0 +1,11 @@
+// The liveries of this jet, in the order the Hangar shows them. The first is
+// the paint inside the model. Each of the others has a colour picture per
+// tier, `<picture>_high.png` and `<picture>_potato.png`, painted by
+// tools/blender/liveries.py. `roughness` below 1 is glossier than standard.
+(liveries: [
+    (id: "standard", name: "Standard grey"),
+    (id: "aggressor", name: "Aggressor", picture: Some("liveries/aggressor")),
+    (id: "display", name: "Display team", picture: Some("liveries/display"), roughness: 0.62),
+    (id: "leader", name: "Squadron leader", picture: Some("liveries/leader"), wingmen: Some("standard")),
+    (id: "black", name: "Night black", picture: Some("liveries/black"), roughness: 0.85),
+])

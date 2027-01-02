@@ -280,6 +280,7 @@ mod tests {
             let scene = MissileScene {
                 aim9: &aim9,
                 aim120: &aim120,
+                indian: &[MissileSpec::r73(), MissileSpec::derby()],
                 ship: &aim120,
                 targets: &[target],
                 flares,

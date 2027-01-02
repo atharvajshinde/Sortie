@@ -126,6 +126,7 @@ JETS = {
     "f15c": centre_stick("EAGLE", "F-15C", "6100 KG", "27.5 DEG"),
     "xf15": centre_stick("ALTAIR", "XF-15", "6100 KG", "35 DEG", (("CANARDS", "FREE"), ("NOZZLES", "20 DEG"), ("SEAT", "ARMED"))),
     "fa18c": centre_stick("HORNET", "F/A-18C", "4930 KG", "25 DEG"),
+    "tejas": centre_stick("TEJAS", "TEJAS MK 1", "2458 KG", "24 DEG"),
     "f22a": side_stick("RAPTOR", "F-22A",
                        (("GEAR", "3 GREEN"), ("FUEL, FULL", "8165 KG"), ("AOA LIMIT", "27.5 DEG"), ("BINGO", "900 KG"), ("GUN", "UNDER 900 M"), ("SEAT", "ARMED"))),
     "f35a": side_stick("PANTHER", "F-35A",

@@ -58,7 +58,7 @@ fn fly(
 
 #[test]
 fn the_autopilot_key_works_in_every_jet_and_in_the_film() {
-    for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+    for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
         let (terrain, mut s) = mission_in(jet, "00_handling");
         let step = |s: &mut FlightSession, seconds: f64| {
             for _ in 0..(seconds / FRAME_S) as usize {

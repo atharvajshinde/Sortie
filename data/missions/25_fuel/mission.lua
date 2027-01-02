@@ -40,7 +40,7 @@ function step(ctx)
 
     if stage == 0 then
         burner = math.max(burner, flow)
-        held_s = flow > 4 and held_s + dt or 0
+        held_s = p.burner > 0.5 and held_s + dt or 0
         if held_s > 3 then
             stage = 1
             held_s = 0

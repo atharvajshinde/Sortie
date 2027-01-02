@@ -120,6 +120,7 @@ mod tests {
             ("fa18c", 6),
             ("f22a", 6),
             ("f35a", 5),
+            ("tejas", 7),
             ("xf15", 5),
         ] {
             let bundle = load_external_bundle(&base.join(id), id, AircraftAssetTier::Potato)

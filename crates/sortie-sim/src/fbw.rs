@@ -453,6 +453,8 @@ impl FbwState {
             target_rud = part(2.0) * aero.max_rudder_rad;
         }
 
+        let (target_stab, target_ail) = aero.mixed(target_stab, target_ail);
+
         // First-order hydraulic actuator lag for every control surface.
         let a_fast = 1.0 - (-dt_s / fbw.actuator_tau_s.max(0.01)).exp();
         let a_slow = 1.0 - (-dt_s / 0.45).exp();

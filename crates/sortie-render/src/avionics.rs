@@ -6,7 +6,7 @@
 
 pub use sortie_assets::displays::{BUTTONS, DisplayPage, SCREENS};
 
-use sortie_core::stores::StoreKind;
+use sortie_core::stores::{MissileMake, StoreKind};
 
 use crate::camera::CameraBasis;
 
@@ -209,6 +209,8 @@ pub struct StoresReadout {
     pub selected: SelectedWeapon,
     /// Cannon rounds left.
     pub gun_rounds: u16,
+    /// Whose missiles the jet has, for their names.
+    pub missiles: MissileMake,
     /// AIM-9 missiles left.
     pub aim9_count: u8,
     /// AIM-9s at the start of the sortie.

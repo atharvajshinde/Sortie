@@ -2,6 +2,51 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Whose missiles a jet fires. A store of kind [`StoreKind::Aim9m`] or
+/// [`StoreKind::Aim120c`] is the infrared or the radar missile of its jet's make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MissileMake {
+    /// AIM-9M and AIM-120C.
+    #[default]
+    American,
+    /// R-73 and Derby, as on the Tejas.
+    Indian,
+}
+
+impl MissileMake {
+    /// Short name of the infrared missile.
+    pub const fn infrared(self) -> &'static str {
+        match self {
+            Self::American => "AIM-9",
+            Self::Indian => "R-73",
+        }
+    }
+
+    /// Short name of the radar missile.
+    pub const fn radar(self) -> &'static str {
+        match self {
+            Self::American => "AIM-120",
+            Self::Indian => "DERBY",
+        }
+    }
+
+    /// Names with their version, for the menus: infrared and radar.
+    pub const fn full(self) -> [&'static str; 2] {
+        match self {
+            Self::American => ["AIM-9M", "AIM-120C"],
+            Self::Indian => ["R-73", "Derby"],
+        }
+    }
+
+    /// The shortest names, for a HUD with little on it: infrared and radar.
+    pub const fn brief(self) -> [&'static str; 2] {
+        match self {
+            Self::American => ["9M", "120C"],
+            Self::Indian => ["R73", "DERBY"],
+        }
+    }
+}
+
 /// A weapon that can hang on a station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StoreKind {

@@ -48,7 +48,7 @@ BEAT = 12
 """Pictures of one beat: the music has 150 a minute."""
 
 # Eye point of each pilot: metres ahead of the middle of the jet and above it.
-EYES = {"f16c": (3.92, 0.85), "f15c": (5.72, 1.0), "fa18c": (5.0, 1.0), "f22a": (6.38, 0.93), "f35a": (5.07, 0.84), "xf15": (5.72, 1.0)}
+EYES = {"f16c": (3.92, 0.85), "f15c": (5.72, 1.0), "fa18c": (5.0, 1.0), "f22a": (6.38, 0.93), "f35a": (5.07, 0.84), "tejas": (3.72, 0.84), "xf15": (5.72, 1.0)}
 
 
 def mount(kind, eye, aim, fov):

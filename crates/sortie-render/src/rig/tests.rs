@@ -17,13 +17,14 @@ fn jet_of(id: &str) -> (ModelAsset, Rig) {
 }
 
 /// The jets with twin fins, and how far their wheels hang below the centre of
-/// gravity.
-const TWINS: [(&str, f32); 5] = [
+/// gravity. The Tejas has one engine and is built by the same scripts.
+const TWINS: [(&str, f32); 6] = [
     ("f15c", 2.30),
     ("xf15", 2.30),
     ("fa18c", 2.05),
     ("f22a", 2.05),
     ("f35a", 1.95),
+    ("tejas", 1.62),
 ];
 
 /// Those that carry their weapons inside and brake with their other surfaces.
@@ -411,7 +412,7 @@ fn twins_rest_as_modelled_and_fit_the_palette() {
 
 #[test]
 fn twins_surfaces_move_the_way_the_simulation_means() {
-    for (id, _) in TWINS {
+    for (id, _) in TWINS.into_iter().filter(|(id, _)| *id != "tejas") {
         let (model, rig) = jet_of(id);
         let rest = gear_down();
         let shift = |a: AircraftAnim, name: &str| {
@@ -463,6 +464,28 @@ fn twins_surfaces_move_the_way_the_simulation_means() {
         };
         assert!(shift(hook, "tailhook").y < -0.3, "{id}: hook drops");
     }
+}
+
+#[test]
+fn the_elevons_and_the_rudder_of_the_tejas_move() {
+    let (model, rig) = jet_of("tejas");
+    let rest = gear_down();
+    let shift = |a: AircraftAnim, name: &str| {
+        tail_end(&points(&model, &rig, &a, name)) - tail_end(&points(&model, &rig, &rest, name))
+    };
+    let down = AircraftAnim {
+        flaperon_l_rad: 0.2,
+        flaperon_r_rad: 0.2,
+        stabilator_l_rad: 0.2,
+        stabilator_r_rad: 0.2,
+        rudder_rad: 0.2,
+        ..rest
+    };
+    for name in ["flaperon_L", "flaperon_R", "stabilator_L", "stabilator_R"] {
+        let d = shift(down, name);
+        assert!(d.y < -0.05, "{name} moves {d}");
+    }
+    assert!(shift(down, "rudder").x > 0.05);
 }
 
 #[test]

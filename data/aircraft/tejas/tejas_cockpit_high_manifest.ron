@@ -1,0 +1,20 @@
+(
+    id: "tejas",
+    tier: "high",
+    cockpit: true,
+    source_file: "tejas_cockpit_high.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "tejas_cockpit_high.glb",
+            triangles: 45434,
+            vertices: 81623,
+            acmr_before: 1.931,
+            acmr_after: 1.819,
+            overdraw_after: 1.033,
+            fetch_ratio_after: 1.005,
+            file_bytes: 20528812,
+            content_hash: "86ab18e86ae6fe4c",
+        ),
+    ],
+)

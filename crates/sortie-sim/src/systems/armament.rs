@@ -653,10 +653,14 @@ mod tests {
             ("fa18c", 578),
             ("f22a", 480),
             ("f35a", 180),
+            ("tejas", 220),
         ] {
             let (full, fired) = fires(jet, true);
             assert_eq!(full, rounds, "{jet}");
-            let most = if jet == "f35a" { 60..90 } else { 120..150 };
+            let most = match jet {
+                "f35a" | "tejas" => 60..90,
+                _ => 120..150,
+            };
             assert!(most.contains(&fired), "{jet}: {fired}");
             assert_eq!(fires(jet, false).1, 0, "{jet}");
         }

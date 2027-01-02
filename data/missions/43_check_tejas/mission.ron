@@ -1,0 +1,37 @@
+MissionDesc(
+    id: "43_check_tejas",
+    title: "Check flight Tejas",
+    kind: Training,
+    theatre: "sierra",
+    sky: "morning",
+    aircraft: Some("tejas"),
+    exam: true,
+    briefing: "A whole flight alone: cold start, take-off, a drone to shoot down, a generator that fails, and the landing. No hints, no lists, and nobody does a step for you.",
+    script_file: "mission.lua",
+    seed: 1043,
+    player_start: Parked,
+    enemies: [
+        EnemySpawn(
+            callsign: "DRONE",
+            aircraft: Some("f16c"),
+            friendly: false,
+            render_x_m: 7800.0,
+            altitude_m: 3500.0,
+            render_z_m: -4000.0,
+            heading_deg: 340.0,
+            speed_mps: 180.0,
+            flares: 0,
+            aim9_count: 0,
+            drone: true,
+            group: 1,
+        ),
+    ],
+    waypoints: [
+        WaypointDef(
+            label: "RWY34",
+            render_x_m: 10312.0,
+            altitude_m: 1126.0,
+            render_z_m: 8976.8,
+        ),
+    ],
+)

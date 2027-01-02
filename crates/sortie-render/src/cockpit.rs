@@ -1345,6 +1345,7 @@ mod tests {
             ("f15c", false),
             ("fa18c", false),
             ("f35a", false),
+            ("tejas", false),
             ("xf15", false),
         ] {
             let path = data.join(jet).join(format!("{jet}_cockpit_high.glb"));

@@ -16,6 +16,8 @@ mod simple;
 mod tests;
 mod weapons;
 
+use sortie_core::stores::MissileMake;
+
 use crate::avionics::PageText;
 
 pub use cockpit::draw_cockpit_hud;
@@ -414,6 +416,8 @@ pub struct HudState {
     pub gun_rounds: u16,
     /// The jet has a gun at all.
     pub has_gun: bool,
+    /// Whose missiles the jet has, for their names.
+    pub missiles: MissileMake,
     /// AIM-9 missiles remaining.
     pub aim9_count: u8,
     /// AIM-120 missiles remaining.
@@ -557,6 +561,7 @@ impl Default for HudState {
             armed: true,
             gun_rounds: 511,
             has_gun: true,
+            missiles: MissileMake::American,
             aim9_count: 2,
             aim120_count: 0,
             aim120_clock: None,

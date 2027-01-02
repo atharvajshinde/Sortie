@@ -57,7 +57,8 @@ def fill(s: Sub, *rows) -> None:
                 up, down, pos = (*more, "", "", 1)[:3] if len(more) == 3 else ("ON", "OFF", more[0] if more else 1)
                 s.toggle(x - 3, y, name, up, down, pos)
             elif kind == "K":
-                s.knob(x, y, 8, 12, name, centre="centre" in more)
+                marks = next((m for m in more if isinstance(m, tuple)), ())
+                s.knob(x, y, 8, 12, name, marks, centre="centre" in more)
             elif kind == "G":
                 s.guarded(x, y - 2, name, more[0] if more else "red")
             else:

@@ -19,7 +19,7 @@ use crate::wire::quant::Signed;
 /// flies, because the client works out its own flight ahead of the server, or
 /// to the height of the ground, or to what a radar sees, because the client
 /// works out its own display.
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 15;
 /// Bits for a loadout index in an aircraft's `stores.ron`.
 pub const LOADOUT_BITS: u32 = 4;
 /// Port used when none is given.

@@ -615,7 +615,7 @@ mod tests {
                 used.insert(call);
             }
         }
-        assert_eq!(flights, 27);
+        assert_eq!(flights, 29);
         for (i, l) in book.lessons().iter().enumerate() {
             assert!(used.contains(&Call::Lesson(i)), "never shown: {l:?}");
         }

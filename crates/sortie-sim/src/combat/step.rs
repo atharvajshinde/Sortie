@@ -271,7 +271,7 @@ impl CombatWorld {
         let hit = rammed.or(hit);
         events.impacts.extend(hit.map(|h| (ac_id, h)));
         let seeker = evaluate_seeker(
-            &self.aim9_spec,
+            self.infrared_spec(&self.aircraft[idx]),
             ac_id,
             self.aircraft[idx].state.pos_ned_m,
             self.aircraft[idx].state.vel_ned_mps,
@@ -392,7 +392,7 @@ impl CombatWorld {
             .is_some_and(|t| self.good_aim120_shot(&self.aircraft[idx], t, ground_height_m));
 
         let seeker = evaluate_seeker(
-            &self.aim9_spec,
+            self.infrared_spec(&self.aircraft[idx]),
             ac_id,
             own_pos,
             own_vel,

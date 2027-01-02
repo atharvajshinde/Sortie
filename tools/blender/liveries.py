@@ -42,6 +42,7 @@ except ImportError:
 import airframe_kit as ak  # noqa: E402
 import f16c_paint as fp  # noqa: E402
 import stealth_jets_paint as sp  # noqa: E402
+import tejas_paint as ep  # noqa: E402
 import twin_jets_paint as tp  # noqa: E402
 from cockpit_kit import linear_to_srgb  # noqa: E402
 from f16c_paint import lin, mix, step  # noqa: E402
@@ -70,6 +71,10 @@ class Jet:
 
     def at(self, p):
         return np.asarray(p, float) - self.cg
+
+    def emblem(self, size, colour):
+        """The national marking and its pixels per metre."""
+        return tp.star(size, colour), 700
 
     def is_nozzle(self, centre):
         """Whether a chart around this point is bare metal of a nozzle."""
@@ -298,7 +303,45 @@ class F35(Stealth):
         return g((0, 1.86, 5.95)), 0.07, "U.S. AIR FORCE"
 
 
-JETS = {j.name: j for j in (F16(), F15(), F18(), F22(), F35())}
+class Tejas(Twin):
+    """A jet painted by `tejas_paint.py`, with India's markings."""
+
+    name = "tejas"
+    skins = ("fus", "nac", "wing", "fin")
+    cg = np.array([0.0, 1.62, -1.22])
+    nozzles, radome_z = [(0.0, 1.63, -6.60)], ep.RADOME["tejas"]
+    nose, tail, half = 7.9, -5.6, 4.1
+    fin_y, fin_z, fin_top, fin_x, fin_w = 0.85, -1.9, 2.70, 0.0, 0.30
+    wing_x, belly_y, side_line = 1.0, -0.15, 0.05
+    code, number, badge = None, None, (0.55, 0.28)
+    star_side, star_wing = (4.24, 0.20, 0.30), (3.05, -1.80, 0.42)
+    # Invented, like the serial of the standard paint.
+    serials = {"aggressor": "LA-5161", "display": "LA-5107", "leader": "LA-5101", "black": "LA-5113"}
+
+    def old_grey(self, tx, col, rough, n4):
+        ep.camouflage(self, tx, col, rough)
+
+    def panels(self):
+        return ep.panels(self)
+
+    def old_marks(self, font, tpm):
+        self.font = font
+        return [(d.axes, d.lo, d.hi, d.facing) for d in ep.markings(self, tpm)]
+
+    def emblem(self, size, colour):
+        return ep.roundel(size), 900
+
+    def stencils(self, t, ink, pale):
+        g = self.at
+        for f, sx in ((L, 1), (R, -1)):
+            t.text("RESCUE", g((0, 1.56, 3.08)), 0.050, f, ("body",), AMBER)
+            t.text("NO STEP", g((sx * 2.3, 0, -3.62)), 0.060, UP, ("wing",), pale)
+            t.text("NO STEP", g((sx * 3.3, 0, -3.74)), 0.060, UP, ("wing",), pale)
+            t.image(seat_triangle(), g((0, 1.85, 2.66)), 1000, f, ("body",))
+        return g((0, 1.86, 3.78)), 0.10, "TEJAS"
+
+
+JETS = {j.name: j for j in (F16(), F15(), F18(), F22(), F35(), Tejas())}
 
 
 # --------------------------------------------------------------------------
@@ -394,6 +437,8 @@ def aggressor(jet, tx, grey, z):
         light, mid, dark, below = (176, 186, 194), (98, 120, 144), (46, 56, 70), (168, 174, 180)
     elif jet.name == "f35a":  # timber-stone splinter
         light, mid, dark, below = (164, 158, 136), (108, 114, 96), (58, 64, 58), (154, 156, 148)
+    elif jet.name == "tejas":  # green and earth
+        light, mid, dark, below = (150, 142, 112), (92, 106, 78), (84, 66, 50), (152, 162, 168)
     else:
         light, mid, dark, below = (142, 158, 172), (92, 116, 140), (54, 70, 90), (150, 160, 168)
     if jet.name in ("f15c", "f22a", "f35a"):
@@ -459,6 +504,7 @@ def leader(jet, tx, grey, z):
         "fa18c": ((26, 48, 98), (212, 214, 208)),
         "f22a": ((32, 54, 92), (214, 172, 68)),
         "f35a": ((132, 34, 34), (208, 212, 214)),
+        "tejas": ((24, 46, 92), (214, 112, 48)),
     }[jet.name]
     # Coloured above a slanted line, with a double band along it.
     slant = y - jet.fin_y - 0.20 - 0.10 * (z - jet.fin_z)
@@ -500,6 +546,11 @@ LOOKS = {
 }
 
 
+def with_place(emblem, place):
+    picture, density = emblem
+    return picture, place, density
+
+
 def marks(jet, name, look, tpm):
     """Lettering, badges and national markings, as `fp.Decal`s."""
     t = fp.Lettering(FONT, tpm)
@@ -511,9 +562,14 @@ def marks(jet, name, look, tpm):
     side_star = (66, 72, 77) if name == "leader" else star
     for f in (L, R):
         z, y, h = jet.star_side
-        t.image(tp.star(h, side_star), (0, y, z), 700, f, ("body",))
+        t.image(*with_place(jet.emblem(h, side_star), (0, y, z)), f, ("body",))
         t.text(title, place, size, f, ("body",), colour)
-        if look.code:
+        if jet.code is None:
+            # India paints a serial and a flash where others have a code.
+            g = jet.at
+            t.text(jet.serials[name], g((0, 3.36, -5.02)), 0.13, f, ("fin",), look.ink if name != "leader" else (212, 206, 186))
+            t.image(ep.flash(0.40, 0.27, f == L), g((0, 2.98, -5.02)), 900, f, ("fin",))
+        elif look.code:
             text, c = look.code
             if name == "aggressor" and jet.name == "f22a":
                 c = (218, 222, 224)
@@ -525,8 +581,11 @@ def marks(jet, name, look, tpm):
         if look.badge:
             t.image(badge(*look.badge), (0, jet.badge[1], jet.badge[0]), 1000, f, ("body",))
     x, z, h = jet.star_wing
-    t.image(tp.star(h, star), (x, 0, z), 700, UP, ("wing",))
-    t.image(tp.star(h, under), (-x, 0, z), 700, DN, ("wing",))
+    t.image(*with_place(jet.emblem(h, star), (x, 0, z)), UP, ("wing",))
+    t.image(*with_place(jet.emblem(h, under), (-x, 0, z)), DN, ("wing",))
+    if jet.code is None:  # India marks both wings, above and below
+        t.image(*with_place(jet.emblem(h, star), (-x, 0, z)), UP, ("wing",))
+        t.image(*with_place(jet.emblem(h, under), (x, 0, z)), DN, ("wing",))
     return t.out
 
 

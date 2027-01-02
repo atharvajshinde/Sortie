@@ -26,7 +26,12 @@ JETS = {
     "f22a": (2.1, 0.85),
     "f35a": (1.9, 0.8),
     "xf15": (1.9, 0.95),
+    "tejas": (1.05, 1.0),
 }
+# Jets whose elevons are part of the wing: nothing of theirs counts as a tailplane.
+TAILLESS = ("tejas",)
+# The engine lies behind this place, metres; the one of the Tejas is long for so short a jet.
+ENGINE_FROM = {"tejas": -1.5}
 BODY_SLICES, WING_STRIPS, FIN_STEPS = 7, 5, 2
 # Directions looked at for the points that stand out, and how close two may be, metres.
 DIRECTIONS, APART = 160, 0.45
@@ -97,7 +102,7 @@ def boxes(jet):
     tail = np.concatenate([v for k, v in parts.items() if k.startswith("stabilator")])
     tris = np.concatenate([v for k, v in parts.items() if not k.startswith(SKIP)])
     pts = tris.reshape(-1, 3)
-    tail_from = tail[..., 0].max()
+    tail_from = -99.0 if jet in TAILLESS else tail[..., 0].max()
     out = []
 
     def add(part, lo, hi):
@@ -111,7 +116,7 @@ def boxes(jet):
         if x1 < 1.0:
             c = c[c[:, 2] >= -deck]
         w = min(np.abs(c[:, 1]).max(), half_body)
-        part = "Cockpit" if x0 > 1.0 else "Engine" if x1 < -2.0 else "Fuselage"
+        part = "Cockpit" if x0 > 1.0 else "Engine" if x1 < ENGINE_FROM.get(jet, -2.0) else "Fuselage"
         add(part, (x0, -w, c[:, 2].min()), (x1, w, c[:, 2].max()))
     # Wings and tail in strips, without the fins on them.
     tip = np.abs(pts[:, 1]).max()

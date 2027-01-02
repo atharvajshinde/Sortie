@@ -82,7 +82,8 @@ pub struct HullPoint {
 pub struct Hull {
     /// The `id` in the jet's data file.
     pub id: &'static str,
-    /// The tailplane begins here; farther aft a wing box is the tail.
+    /// The tailplane begins here; farther aft a wing box is the tail. Far behind
+    /// the jet when it has none.
     pub tail_from_m: f64,
     /// Its boxes.
     pub boxes: &'static [HullBox],

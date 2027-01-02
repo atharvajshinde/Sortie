@@ -142,6 +142,11 @@
         (mission: "34_meet_f35a", shown: "Electric motors", said: "Electric motors move the tail and the ailerons here. Bank to the left, more than fifty degrees."),
         (mission: "34_meet_f35a", shown: "And now to", said: "And now to the right. It still does what you ask."),
         (mission: "34_meet_f35a", shown: "You could steer", said: "You could steer until the end. Watch your height, and try again."),
+        (mission: "42_meet_tejas", shown: "Point the nose", said: "Point the nose at the drone, lock it, and fire. The missile hangs under the tip of the wing."),
+        (mission: "42_meet_tejas", shown: "There is no", said: "There is no tailplane. The flaps along the wing do its work, and roll the jet too. Bank to the left, more than fifty degrees."),
+        (mission: "42_meet_tejas", shown: "And now to", said: "And now to the right, as fast as it goes."),
+        (mission: "42_meet_tejas", shown: "Level the wings", said: "Level the wings, and take the power off. When you are slow, hold the stick all the way back. The computer keeps the wing from stalling."),
+        (mission: "42_meet_tejas", shown: "A nose held", said: "A nose held high costs speed, and then height. Lower it sooner, and try again."),
 
         (mission: "35_meet_xf15", shown: "Throttle back", said: "Throttle back until you are slow, then hold the stick all the way back."),
         (mission: "35_meet_xf15", shown: "Now lower", said: "Now lower the nose, and light both burners. This is what the jet was built for. You can watch the fuel go."),
@@ -152,6 +157,7 @@
         (mission: "38_check_fa18c", shown: "No check flight", said: "No check flight is passed without its jet. Go back to the lesson that you need, then try again."),
         (mission: "39_check_f22a", shown: "No check flight", said: "No check flight is passed without its jet. Go back to the lesson that you need, then try again."),
         (mission: "40_check_f35a", shown: "No check flight", said: "No check flight is passed without its jet. Go back to the lesson that you need, then try again."),
+        (mission: "43_check_tejas", shown: "No check flight", said: "No check flight is passed without its jet. Go back to the lesson that you need, then try again."),
         (mission: "41_check_xf15", shown: "No check flight", said: "No check flight is passed without its jet. Go back to the lesson that you need, then try again."),
     ],
 )

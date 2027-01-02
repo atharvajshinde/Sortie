@@ -1,0 +1,20 @@
+(
+    id: "tejas",
+    tier: "potato",
+    cockpit: true,
+    source_file: "tejas_cockpit_potato.glb",
+    lods: [
+        (
+            lod: "cockpit",
+            file: "tejas_cockpit_potato.glb",
+            triangles: 18295,
+            vertices: 35333,
+            acmr_before: 1.986,
+            acmr_after: 1.935,
+            overdraw_after: 1.033,
+            fetch_ratio_after: 1.002,
+            file_bytes: 3299684,
+            content_hash: "877f3bc4684957f4",
+        ),
+    ],
+)

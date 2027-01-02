@@ -18,7 +18,7 @@ use crate::cockpit::Fittings;
 use crate::hangar::ModelSize;
 
 /// Folder names under `data/aircraft` available to fly, in the order the Hangar shows them.
-pub const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
+pub const JETS: [&str; 7] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"];
 /// The jet of a new player and of every fixed-length run.
 pub const DEFAULT_JET: &str = "f16c";
 
@@ -30,6 +30,7 @@ pub fn short_name(id: &str) -> &str {
         "fa18c" => "F/A-18C",
         "f22a" => "F-22A",
         "f35a" => "F-35A",
+        "tejas" => "Tejas",
         "xf15" => "XF-15",
         "b52h" => "B-52H",
         "b1b" => "B-1B",

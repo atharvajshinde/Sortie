@@ -216,6 +216,8 @@ pub struct CombatWorld {
     pub aim9_spec: MissileSpec,
     /// AIM-120 specification.
     pub aim120_spec: MissileSpec,
+    /// R-73 and Derby specifications.
+    pub indian_specs: [MissileSpec; 2],
     /// Bomb specification.
     pub bomb_spec: BombSpec,
     /// Falling bombs.
@@ -334,6 +336,7 @@ impl CombatWorld {
             gun_spec,
             aim9_spec,
             aim120_spec: MissileSpec::aim120c(),
+            indian_specs: [MissileSpec::r73(), MissileSpec::derby()],
             bomb_spec: BombSpec::mk82(),
             bombs: Vec::new(),
             ground_targets: Vec::new(),

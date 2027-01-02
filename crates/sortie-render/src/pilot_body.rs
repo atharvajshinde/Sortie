@@ -602,7 +602,7 @@ mod tests {
         // Farthest a centre stick leans in `cockpit.rs`.
         const LEAN_RAD: f32 = 0.15;
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {
                 let dir = data.join(id);
                 let body = load_pilot(&dir, id, tier).expect("loads").expect(id);

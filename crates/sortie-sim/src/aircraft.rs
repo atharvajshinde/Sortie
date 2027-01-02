@@ -523,14 +523,20 @@ impl AircraftState {
     /// Builds the animation snapshot for glTF rendering.
     pub fn animation_state(&self, spec: &AircraftSpec) -> AircraftAnimationState {
         let s = self.fbw.surfaces;
+        let elevons = spec.aero.elevons;
         // Flaperons combine symmetric trailing-edge landing flap + differential roll.
-        let flap_rad = s.flap_frac * 20f64.to_radians();
+        // Elevons turn as one along the whole wing and never droop as flaps.
+        let flap_rad = if elevons {
+            s.stabilator_rad
+        } else {
+            s.flap_frac * 20f64.to_radians()
+        };
         let flaperon_l = (flap_rad + s.aileron_rad)
             .clamp(-spec.aero.max_flaperon_rad, spec.aero.max_flaperon_rad);
         let flaperon_r = (flap_rad - s.aileron_rad)
             .clamp(-spec.aero.max_flaperon_rad, spec.aero.max_flaperon_rad);
         // Modern jets also mix differential stabilator for high-speed roll authority.
-        let diff_stab = 0.28 * s.aileron_rad;
+        let diff_stab = if elevons { 1.0 } else { 0.28 } * s.aileron_rad;
         let stab_l = (s.stabilator_rad + diff_stab)
             .clamp(-spec.aero.max_stabilator_rad, spec.aero.max_stabilator_rad);
         let stab_r = (s.stabilator_rad - diff_stab)
@@ -994,7 +1000,7 @@ fn move_toward(curr: f64, target: f64, max_delta: f64) -> f64 {
 
 /// Every jet in the game, by its folder under `data/aircraft`, in the order
 /// the Hangar shows them.
-pub const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
+pub const JETS: [&str; 7] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"];
 
 /// Every jet, for tests that must hold for all of them.
 #[cfg(test)]

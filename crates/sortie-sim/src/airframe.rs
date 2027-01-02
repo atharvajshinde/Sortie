@@ -10,7 +10,7 @@ use crate::aircraft::AircraftSpec;
 use crate::bays::BaySpec;
 use crate::echo::EchoSpec;
 use crate::gun::{HitVolume, hit_volumes};
-use crate::stores::{GunFit, StoresSpec};
+use crate::stores::{GunFit, MissileMake, StoresSpec};
 
 /// Where the first two AIM-9Ms hang if nothing else is known: the wingtips of
 /// the F-16C, metres from the middle.
@@ -83,6 +83,13 @@ impl Airframe {
     /// Its cannon, if that is not the F-16C's.
     pub fn gun(&self) -> Option<&GunFit> {
         self.stores.as_ref()?.gun.as_ref()
+    }
+
+    /// Whose missiles it fires.
+    pub fn missiles(&self) -> MissileMake {
+        self.stores
+            .as_ref()
+            .map_or_else(MissileMake::default, |s| s.missiles)
     }
 
     /// Number of valid loadouts for this jet (at least 1: the bare pair).

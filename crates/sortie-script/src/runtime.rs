@@ -507,6 +507,8 @@ impl MissionRuntime {
         let s = &me.state.systems;
         let flow: f64 = me.state.engines().iter().map(|e| e.fuel_flow_kg_s).sum();
         pt.set("fuel_flow_kg_s", flow)?;
+        let lit = me.state.engines().iter().map(|e| e.afterburner);
+        pt.set("burner", lit.fold(0.0, f64::max))?;
         let on = me.state.engines().iter().filter(|e| e.running).count();
         pt.set("engines_on", on)?;
         pt.set("refuel_door", s.fuel.door)?;

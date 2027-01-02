@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the exteriors and cockpits of the six jets in Blender 5 and bakes them into data/aircraft/.
+# Builds the exteriors and cockpits of the seven jets in Blender 5 and bakes them into data/aircraft/.
 #
-# First download the five CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
+# First download the six CC0 models by mgg8 (links in assets/CREDITS.md) into assets/raw/<id>/mgg8/source/, and:
 #   cargo build --release -p sortie-tools
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,7 +15,7 @@ python3 tools/blender/fetch_assets.py
 
 script ships.py --out data/ships/ships.glb
 
-for id in f16c f15c fa18c f22a f35a xf15; do
+for id in f16c f15c fa18c f22a f35a tejas xf15; do
   echo "=== $id ==="
   out="assets/prepared/$id"
   source="$RAW/$id/mgg8/source"
@@ -26,6 +26,8 @@ for id in f16c f15c fa18c f22a f35a xf15; do
     script cockpit_f16c.py --out-dir "$out" --tier both
   elif [[ "$id" == f22a || "$id" == f35a ]]; then
     script cockpit_stealth.py --jet "$id" --out-dir "$out" --tier both
+  elif [[ "$id" == tejas ]]; then
+    script cockpit_tejas.py --out-dir "$out" --tier both
   else
     script cockpit_twins.py --jet "$id" --out-dir "$out" --tier both
   fi
@@ -43,6 +45,10 @@ for id in f16c f15c fa18c f22a f35a xf15; do
     # It paints its four liveries itself, because each is a whole scheme and not a coat over the first.
     script altair_external.py --input "$source/unpacked.glb" \
       --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out" --liveries "data/aircraft/$id/liveries"
+  elif [[ "$id" == tejas ]]; then
+    python3 tools/blender/unpack_glb.py "$source/hal-tejas.glb" "$source/unpacked.glb"
+    script tejas_external.py --input "$source/unpacked.glb" \
+      --cockpit data/aircraft/f16c/f16c_cockpit_potato.glb --out-dir "$out"
   else
     # Blender cannot read the compression of these four downloads.
     exterior=twin_jets_external.py

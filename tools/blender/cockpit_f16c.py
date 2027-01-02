@@ -53,6 +53,8 @@ RED = (196, 34, 26, 255)
 SURFACES = {
     # Dark gull grey panel paint, close to FS 36231.
     "grey": Surface((0.120, 0.134, 0.142), 0.58, 0.0, wear=0.55, grain=0.10, grain_mm=1.6),
+    # Light grey paint of the panel of the Tejas.
+    "pale": Surface((0.40, 0.40, 0.37), 0.55, 0.0, wear=0.35, wear_color=(0.20, 0.20, 0.19), grain=0.08, grain_mm=1.6),
     "wall": Surface((0.150, 0.164, 0.170), 0.70, 0.0, wear=0.35, grain=0.16, grain_mm=2.4, mottle=0.12),
     "black": Surface((0.020, 0.021, 0.023), 0.46, 0.0, wear=0.60, wear_color=(0.20, 0.20, 0.19), grain=0.08),
     "rubber": Surface((0.017, 0.017, 0.018), 0.74, 0.0, grain=0.12, grain_mm=1.2),
@@ -1151,11 +1153,11 @@ def throttle(c: Cockpit) -> None:
     add(box(12, 8, 5, "steel", 1.0), grip_m @ translate(-0.022, 0.002, 0.018) @ rotate("Y", -90))
 
 
-def pedals(c: Cockpit) -> None:
+def pedals(c: Cockpit, plate="steel") -> None:
     m = node_frame(c, "pedals", (0.0, 0.83, -0.80))
     for side in (-1, 1):
         base = m @ translate(side * 0.135, 0, 0) @ rotate("X", 62)
-        c.b.add(extrude(round_rect(96, 128, 10, c.seg(3, 1)), 10, "steel", 2.0), base, "pedals", "tub", "pedal")
+        c.b.add(extrude(round_rect(96, 128, 10, c.seg(3, 1)), 10, plate, 2.0), base, "pedals", "tub", "pedal")
         for k in range(c.seg(6, 0)):
             c.b.add(box(78, 7, 4, "rubber", 1.0), base @ translate(0, -0.045 + 0.018 * k, 0.010), "pedals", "tub", "tread", 0.5)
         c.b.add(box(100, 14, 26, "steel", 2.0), base @ translate(0, -0.070, 0), "pedals", "tub", "toe", 0.6)

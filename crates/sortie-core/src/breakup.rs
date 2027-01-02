@@ -152,13 +152,14 @@ mod tests {
 
     #[test]
     fn every_jet_has_its_pieces_on_the_right_side() {
-        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             let b = Breaks::of(id);
             assert_eq!(b.id, id);
             let y = |s| b.shape(s).middle_m[1];
             assert!(y(Section::WingL) < -b.wing_from_m && y(Section::WingR) > b.wing_from_m);
             assert!(y(Section::TailL) < 0.0 && y(Section::TailR) > 0.0);
-            assert_eq!(b.has(Section::FinR), id != "f16c", "{id}");
+            let one_fin = matches!(id, "f16c" | "tejas");
+            assert_eq!(b.has(Section::FinR), !one_fin, "{id}");
             for s in Section::ALL.into_iter().filter(|s| b.has(*s)) {
                 assert!(b.shape(s).points_m.len() >= 4 && b.shape(s).stub_m.len() >= 2);
             }

@@ -220,16 +220,19 @@ impl CombatWorld {
                 let rail_side = ac.next_rail_side;
                 ac.next_rail_side = -ac.next_rail_side;
                 let seed = self.rng.next_u64();
-                self.missiles.push(ActiveMissile::launch(
-                    self.next_missile_id,
-                    ac.id,
-                    order.aim9_target,
-                    ac.state.pos_ned_m,
-                    ac.state.vel_ned_mps,
-                    ac.state.att,
-                    rail_side * ac.airframe.rail_half_span_m,
-                    seed,
-                ));
+                self.missiles.push(
+                    ActiveMissile::launch(
+                        self.next_missile_id,
+                        ac.id,
+                        order.aim9_target,
+                        ac.state.pos_ned_m,
+                        ac.state.vel_ned_mps,
+                        ac.state.att,
+                        rail_side * ac.airframe.rail_half_span_m,
+                        seed,
+                    )
+                    .of(ac.airframe.missiles()),
+                );
                 self.next_missile_id += 1;
                 if ac.is_player {
                     events.player_missile_launched = true;
@@ -316,13 +319,16 @@ impl CombatWorld {
             return false;
         };
         let st = &own.state;
-        self.missiles.push(ActiveMissile::launch_radar(
-            self.next_missile_id,
-            own.id,
-            &target.ir_source(),
-            from_body_m,
-            (st.pos_ned_m, st.vel_ned_mps, st.att),
-        ));
+        self.missiles.push(
+            ActiveMissile::launch_radar(
+                self.next_missile_id,
+                own.id,
+                &target.ir_source(),
+                from_body_m,
+                (st.pos_ned_m, st.vel_ned_mps, st.att),
+            )
+            .of(own.airframe.missiles()),
+        );
         self.next_missile_id += 1;
         let ac = &mut self.aircraft[idx];
         ac.aim120_count -= 1;
