@@ -202,7 +202,34 @@ float spots(vec2 p, float cell, float share, vec2 fw) {
 #endif
 
 // Grounds east of the apron: pads, roads, the vehicle park and packed gravel.
-// Returns linear albedo and coverage.
+// The base, and with it the layout of Srinagar, was moved.
+bool srinagar() {
+    return u_base.z != 0.0;
+}
+
+// Links between runway and taxiway at `y` along the runway: pavement in x,
+// their centrelines in y.
+vec2 links(float y, float fw) {
+    if (srinagar()) {
+        vec2 on = vec2(0.0);
+        for (int i = 0; i < LINKS; i++) {
+            float d = abs(y - LINK[i].x);
+            on = max(on, vec2(band(d, -1.0, LINK[i].y, fw), band(d, -0.15, 0.15, fw)));
+        }
+        return on;
+    }
+    float at = CONNECTOR_AT_LENGTH * u_rwy_size.x;
+    return vec2(max(band(y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw),
+                    band(abs(y), at - CONNECTOR_HALF_M, at + CONNECTOR_HALF_M, fw)),
+                max(band(y, -0.15, 0.15, fw), band(abs(y), at - 0.15, at + 0.15, fw)));
+}
+
+// How far from the runway's middle the last link of this end lies.
+float end_link(float y) {
+    return srinagar() ? (y < 0.0 ? -END_LINKS.x : END_LINKS.y) : CONNECTOR_AT_LENGTH * u_rwy_size.x;
+}
+
+// Returns linear albedo and coverage. `lp` is a place on the standard base.
 vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     const vec3 ASPHALT = vec3(0.105, 0.104, 0.102);
     const vec3 CONCRETE = vec3(0.30, 0.29, 0.27);
@@ -212,7 +239,11 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     if (inside < -14.0 && lp.x < BASE_FAR_M) {
         return vec4(0.0);
     }
+    // Pads belong to buildings, which the layout may have put elsewhere.
+    vec3 from = srinagar() ? block_source(lp) : vec3(lp, 1.0);
+    vec2 pp = from.xy;
     float q = abs(lp.y);
+    float pq = abs(pp.y);
     float pad;
     float road;
     float lot = 0.0;
@@ -220,19 +251,19 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     // pixel only pays for the shapes it can touch.
     if (lp.x < 282.0) {
         // Pads joining the apron to the shelters, hangars and tower.
-        pad = max(band(lp.x, 215.0, 233.0, fw.x) * max(band(q, 217.0, 308.0, fw.y), band(q, 86.0, 160.0, fw.y)),
-                  rect(lp, vec2(215.0, -26.0), vec2(266.0, 20.0), fw));
+        pad = max(band(lp.x, 215.0, 233.0, fw.x) * max(band(pq, 217.0, 308.0, fw.y), band(pq, 86.0, 160.0, fw.y)),
+                  rect(pp, vec2(215.0, -26.0), vec2(266.0, 20.0), fw));
         road = band(q, 181.0, 189.0, fw.y);
     } else if (lp.x < 294.0) {
-        pad = max(band(lp.y, 18.0, 62.0, fw.y), band(lp.y, 412.0, 512.0, fw.y)) * band(lp.x, 292.0, 300.0, fw.x);
+        pad = max(band(pp.y, 18.0, 62.0, fw.y), band(pp.y, 412.0, 512.0, fw.y)) * band(lp.x, 292.0, 300.0, fw.x);
         road = rect(lp, vec2(284.0, -430.0), vec2(292.0, 540.0), fw);
         road = max(road, band(lp.x, 270.0, 284.0, fw.x) * band(q, 181.0, 189.0, fw.y));
         road = max(road, band(lp.x, 292.0, 300.0, fw.x)
             * max(max(band(lp.y, 68.0, 76.0, fw.y), band(lp.y, -90.0, -82.0, fw.y)), band(lp.y, -430.0, -422.0, fw.y)));
     } else {
         // Fire station forecourt, fuel farm and magazines.
-        pad = max(rect(lp, vec2(290.0, 18.0), vec2(307.0, 62.0), fw), rect(lp, vec2(290.0, 412.0), vec2(358.0, 512.0), fw));
-        pad = max(pad, rect(lp, vec2(325.0, -406.0), vec2(336.0, -318.0), fw));
+        pad = max(rect(pp, vec2(290.0, 18.0), vec2(307.0, 62.0), fw), rect(pp, vec2(290.0, 412.0), vec2(358.0, 512.0), fw));
+        pad = max(pad, rect(pp, vec2(325.0, -406.0), vec2(336.0, -318.0), fw));
         road = band(lp.x, 290.0, 452.0, fw.x) * band(lp.y, 68.0, 76.0, fw.y);
         road = max(road, band(lp.x, 290.0, 399.0, fw.x) * band(lp.y, -90.0, -82.0, fw.y));
         road = max(road, rect(lp, vec2(391.0, -165.0), vec2(399.0, 226.0), fw));
@@ -244,6 +275,7 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
         road = max(road, rect(lp, vec2(436.0, 60.0), vec2(448.0, 84.0), fw));
         pad = max(pad, rect(lp, vec2(420.0, 132.0), vec2(436.0, 148.0), fw));
     }
+    pad *= from.z;
     // Packed gravel between everything, breaking up at its edges.
     float gravel = 0.72 * smoothstep(-2.0, 10.0, inside + 7.0 * g);
     vec3 col = GRAVEL * (1.0 + 0.30 * g);
@@ -278,6 +310,48 @@ vec4 base_grounds(vec2 lp, vec2 fw, float g) {
     }
 #endif
     return vec4(col, max(gravel, max(pad, tar)));
+}
+
+// The apron of the airliners at Srinagar and its two taxiways, left of the
+// runway. Returns linear albedo and coverage.
+vec4 civil_surface(vec2 lp, vec2 fw, float g) {
+    const vec3 CONCRETE = vec3(0.30, 0.29, 0.27);
+    const vec3 YELLOW = vec3(0.60, 0.40, 0.035);
+    float f = max(fw.x, fw.y);
+    // Distance to the outline, negative inside.
+    float d2 = 1e9;
+    bool odd = false;
+    vec2 a = CIVIL_APRON[CIVIL - 1];
+    for (int i = 0; i < CIVIL; i++) {
+        vec2 b = CIVIL_APRON[i];
+        vec2 e = b - a;
+        vec2 w = lp - a;
+        vec2 o = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        d2 = min(d2, dot(o, o));
+        if ((a.y > lp.y) != (b.y > lp.y) && lp.x < a.x + e.x * (lp.y - a.y) / e.y) {
+            odd = !odd;
+        }
+        a = b;
+    }
+    float apron = sqrt(d2) * (odd ? -1.0 : 1.0);
+    float strip = 1e9;
+    float line = 0.0;
+    for (int i = 0; i < 4; i += 2) {
+        vec2 e = CIVIL_LINK[i + 1] - CIVIL_LINK[i];
+        vec2 w = lp - CIVIL_LINK[i];
+        float o = length(w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0));
+        strip = min(strip, o - CIVIL_LINK_HALF_M);
+        line = max(line, 1.0 - smoothstep(0.15, 0.15 + f, o));
+    }
+    float cover = 1.0 - smoothstep(-0.5 * f, 0.5 * f, min(apron, strip));
+    float joints = max(stripes(lp.x, 7.5, 0.25, fw.x), stripes(lp.y, 7.5, 0.25, fw.y));
+    vec3 col = CONCRETE * (1.0 + 0.10 * g) * (1.0 - 0.22 * joints);
+    col *= 1.0 + 0.08 * slab_tone(lp, vec2(7.5), fw);
+    // Double line along the edge of the apron.
+    float edge = band(apron, -1.9, -1.7, f) + band(apron, -1.5, -1.3, f);
+    line = max(line, edge * step(0.0, strip));
+    col = mix(col, YELLOW * (0.9 + 0.2 * g), clamp(line, 0.0, 1.0) * 0.85);
+    return vec4(col, cover);
 }
 
 // Runway, shoulders, taxiway, connectors and apron drawn in runway space so
@@ -383,7 +457,7 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
                 paint = max(paint, min(tdz_y, 1.0) * min(tdz_x, 1.0));
             }
             // Yellow turns from the outer links onto the centreline.
-            float link = CONNECTOR_AT_LENGTH * u_rwy_size.x;
+            float link = end_link(lp.y);
             vec2 lead = vec2(lp.x, link - abs(lp.y));
             if (lead.x > -1.0 && lead.x < TURN_M && lead.y > -1.0 && lead.y < TURN_M) {
                 yellow = turn_line(lead, 0.15, max(fw.x, fw.y));
@@ -406,27 +480,28 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         cover *= max(on_rwy, 1.0 - smoothstep(-1.5, 1.5, ragged));
         if (lp.x > half_w) {
             // Where the connectors meet the runway edge.
-            float conn_y = CONNECTOR_AT_LENGTH * u_rwy_size.x;
-            float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
-                * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
-                      band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
+            vec2 on_link = links(lp.y, fw.y);
+            float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x) * on_link.x;
             col = mix(col, CONCRETE * (1.0 + 0.10 * g + 0.2 * grit), conn);
             cover = max(cover, conn);
-            float line = conn * band(lp.x, half_w, half_w + 13.0, fw.x)
-                * max(band(lp.y, -0.15, 0.15, fw.y), band(abs(lp.y), conn_y - 0.15, conn_y + 0.15, fw.y));
+            float line = conn * band(lp.x, half_w, half_w + 13.0, fw.x) * on_link.y;
             col = mix(col, YELLOW * (0.9 + 0.2 * g), line * 0.85);
         }
-    } else if (lp.x > APRON_FAR_M) {
-        vec4 grounds = base_grounds(lp, fw, g);
+    } else if (lp.x - u_base.x > APRON_FAR_M) {
+        vec4 grounds = base_grounds(lp - u_base.xy, fw, g);
         col = grounds.rgb * (1.0 + 0.25 * grit);
         cover = grounds.a;
     } else {
         // Taxiway, connectors and apron in concrete with expansion joints.
-        float conn_y = CONNECTOR_AT_LENGTH * u_rwy_size.x;
-        float taxi = rect(lp, vec2(TAXI_OFFSET_M - TAXI_HALF_M, -half_len), vec2(TAXI_OFFSET_M + TAXI_HALF_M, half_len), fw);
-        float conn = band(lp.x, half_w, APRON_NEAR_M, fw.x)
-            * max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
-                  band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y));
+        float on_y = lp.y;
+        float conn_y = end_link(lp.y);
+        vec2 on_link = links(lp.y, fw.y);
+        float hold_x = lp.x;
+        vec2 run = srinagar() ? TAXIWAY : vec2(-half_len, half_len);
+        // From here on a place on the standard base.
+        lp -= u_base.xy;
+        float taxi = rect(vec2(lp.x, on_y), vec2(TAXI_OFFSET_M - TAXI_HALF_M, run.x), vec2(TAXI_OFFSET_M + TAXI_HALF_M, run.y), fw);
+        float conn = band(hold_x, half_w, APRON_NEAR_M + u_base.x, fw.x) * on_link.x;
         float apron = rect(lp, vec2(APRON_NEAR_M, -APRON_HALF_LEN_M), vec2(APRON_FAR_M, APRON_HALF_LEN_M), fw);
         cover = max(max(taxi, conn), apron);
         float joints = max(stripes(lp.x, 7.5, 0.25, fw.x), stripes(lp.y, 7.5, 0.25, fw.y));
@@ -438,29 +513,27 @@ vec4 airfield_surface(vec2 lp, vec2 fw, float dist, float grain) {
         // Yellow taxi lines: taxiway centreline and connector centrelines.
         float taxi_line = band(lp.x, TAXI_OFFSET_M - 0.15, TAXI_OFFSET_M + 0.15, fw.x) * taxi;
         // A link's line ends where its turns onto the taxiway begin.
-        float conn_line = band(lp.x, half_w + 6.0, TAXI_OFFSET_M - TURN_M, fw.x)
-            * max(band(lp.y, -0.15, 0.15, fw.y), band(abs(lp.y), conn_y - 0.15, conn_y + 0.15, fw.y));
+        float conn_line = band(hold_x, half_w + 6.0, TAXI_OFFSET_M + u_base.x - TURN_M, fw.x) * on_link.y;
         float f1 = max(fw.x, fw.y);
         float west = TAXI_OFFSET_M - lp.x;
         if (west > -1.0 && west < TURN_M) {
             // Both ways from the middle link, towards the apron from the outer.
             conn_line = max(conn_line, turn_line(vec2(west, abs(lp.y)), 0.15, f1));
-            conn_line = max(conn_line, turn_line(vec2(west, conn_y - abs(lp.y)), 0.15, f1));
+            conn_line = max(conn_line, turn_line(vec2(west, conn_y - abs(on_y)), 0.15, f1));
         }
         float yellow = max(taxi_line, conn_line);
         // Double edge lines, open at the connectors and along the apron.
         float edge = band(abs(lp.x - TAXI_OFFSET_M), TAXI_HALF_M - 0.9, TAXI_HALF_M - 0.75, fw.x)
             + band(abs(lp.x - TAXI_OFFSET_M), TAXI_HALF_M - 0.6, TAXI_HALF_M - 0.45, fw.x);
         float open_side = lp.x < TAXI_OFFSET_M
-            ? max(band(lp.y, -CONNECTOR_HALF_M, CONNECTOR_HALF_M, fw.y),
-                  band(abs(lp.y), conn_y - CONNECTOR_HALF_M, conn_y + CONNECTOR_HALF_M, fw.y))
+            ? on_link.x
             : band(lp.y, -APRON_HALF_LEN_M, APRON_HALF_LEN_M, fw.y);
         yellow = max(yellow, edge * taxi * (1.0 - open_side));
         // Runway holding position: two solid lines on the taxiway side, two
         // dashed on the runway side.
-        if (lp.x > 74.0 && lp.x < 80.0) {
-            float solid = band(lp.x, 78.4, 78.7, fw.x) + band(lp.x, 77.8, 78.1, fw.x);
-            float dashed = band(lp.x, 77.2, 77.5, fw.x) + band(lp.x, 76.6, 76.9, fw.x);
+        if (hold_x > 74.0 && hold_x < 80.0) {
+            float solid = band(hold_x, 78.4, 78.7, fw.x) + band(hold_x, 77.8, 78.1, fw.x);
+            float dashed = band(hold_x, 77.2, 77.5, fw.x) + band(hold_x, 76.6, 76.9, fw.x);
             yellow = max(yellow, (solid + dashed * stripes(lp.y, 1.8, 0.9, fw.y)) * conn);
         }
         float white = 0.0;
@@ -758,14 +831,48 @@ void main() {
 
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
     float photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+#if defined(FINE_SNOW) && !defined(HD_TILE)
+    // The photograph only knows how much of a wide patch is white. Within it
+    // snow lies where the ground is gentle and rock stands out where it is
+    // steep.
+    float high = smoothstep(SNOW_FROM_M, SNOW_FULL_M, h_m) * (1.0 - water);
+    if (high > 0.0) {
+        float white = ramp(0.15, 0.58, photo_l);
+        float hold = 0.50 + 0.55 * (steep - length(grad)) + 0.9 * (mottle - 0.5) + 0.60 * ramp(0.8, 1.7, steep);
+        float cover = smoothstep(hold - 0.10, hold + 0.10, white);
+        // Nothing white appears where the photograph has none.
+        cover *= ramp(0.0, 0.12, white);
+        vec3 stone = mix(mac.rgb * (min(photo_l, 0.17) / photo_l), vec3(0.150, 0.138, 0.128), 0.6 * white);
+        // Steep rock is grey, and its ribs and clefts show from afar.
+        float face = high * ramp(0.45, 1.0, steep);
+        stone = mix(stone, vec3(0.158, 0.146, 0.136) * (0.55 + 0.9 * mottle), 0.6 * face);
+        vec3 snowy = vec3(0.70, 0.745, 0.80) * (0.88 + 0.24 * broad_n);
+        float sure = high * max(ramp(0.0, 0.10, white), face);
+        mac.rgb = mix(mac.rgb, mix(stone, snowy, cover), sure);
+        photo_l = max(dot(mac.rgb, LUM), 1.0e-3);
+        snow = mix(snow, cover, sure);
+        rock_mat = mix(rock_mat, 1.0 - cover, sure);
+        // Snow fills the gullies.
+        grade = grad + cut * (1.0 - 0.6 * cover * high);
+        steep = length(grade);
+    }
+#endif
     float green = (mac.g - 0.5 * (mac.r + mac.b)) / photo_l;
     float alpine = smoothstep(SNOW_FROM_M - 700.0, SNOW_FROM_M + 300.0, h_m);
 
     vec2 pick = vec2(0.0);
     float dry = 1.0 - water;
+#ifdef FINE_SNOW
+    // Where it holds is decided above.
+    offer(pick, SNOW, snow * 2.0);
+#else
     offer(pick, SNOW, snow * 1.4 * (1.0 - ramp(0.8, 1.2, steep)));
+#endif
     // Bare rock on what is too steep to hold soil, scree below it.
     float cliff = ramp(0.62, 0.98, steep + 0.25 * (mottle - 0.5));
+#ifdef FINE_SNOW
+    cliff *= 1.0 - snow;
+#endif
     float bare = max(cliff * 1.35, rock_mat * (0.35 + 0.75 * mottle));
     offer(pick, SCREE, max(rock_mat, 0.8 * alpine) * ramp(0.30, 0.52, steep) * (1.0 - ramp(0.72, 0.95, steep)) * 1.1);
     offer(pick, FOREST, forest * 1.2);
@@ -915,10 +1022,14 @@ void main() {
     vec2 rwy_lp = vec2(dot(rwy_rel, vec2(-u_rwy_dir.y, u_rwy_dir.x)), dot(rwy_rel, u_rwy_dir));
     vec2 rwy_fw = max(fwidth(rwy_lp), vec2(1e-3));
     if (dist < AIRFIELD_FAR_M
-        && abs(rwy_lp.y) < 0.5 * u_rwy_size.x + 80.0
-        && rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 && rwy_lp.x < BASE_FAR_M + 8.0) {
+        && abs(rwy_lp.y) < (srinagar() ? 2090.0 : 0.5 * u_rwy_size.x + 80.0)
+        && rwy_lp.x > (srinagar() && rwy_lp.y < -1540.0 ? -450.0 : -0.5 * u_rwy_size.y - 16.0) && rwy_lp.x < BASE_FAR_M + 8.0) {
         float grain = textureGrad(u_materials, vec3(v_world_xz * (1.0 / 23.0), float(SAND)), dFdx(v_world_xz) * (1.0 / 23.0), dFdy(v_world_xz) * (1.0 / 23.0)).r;
-        vec4 af = airfield_surface(rwy_lp, rwy_fw, dist, grain);
+        vec4 af = rwy_lp.x > -0.5 * u_rwy_size.y - 16.0 ? airfield_surface(rwy_lp, rwy_fw, dist, grain) : vec4(0.0);
+        if (srinagar() && rwy_lp.x < -0.5 * u_rwy_size.y && rwy_lp.y < -1540.0) {
+            vec4 civil = civil_surface(rwy_lp, rwy_fw, grain * 2.0 - 1.0);
+            af = vec4(mix(af.rgb, civil.rgb, civil.a), max(af.a, civil.a));
+        }
         albedo = mix(albedo, af.rgb, af.a);
         paved = af.a;
     }
@@ -946,10 +1057,11 @@ void main() {
     if (dist < AIRFIELD_FAR_M) {
         posts = base_light(rwy_lp, 0.0, n_lit, u_rwy_dir);
         // Blue pools round the taxiway's lamps, one every 60 m.
-        float off = abs(rwy_lp.x - TAXI_OFFSET_M) - 13.5;
+        float off = abs(rwy_lp.x - u_base.x - TAXI_OFFSET_M) - 13.5;
         float edge_y = abs(rwy_lp.y);
+        float apron_y = abs(rwy_lp.y - u_base.y);
         if (abs(off) < 3.5 && edge_y > 15.0 && edge_y < 0.5 * u_rwy_size.x + 3.0
-            && (rwy_lp.x < TAXI_OFFSET_M || edge_y > APRON_HALF_LEN_M)) {
+            && (rwy_lp.x - u_base.x < TAXI_OFFSET_M || apron_y > APRON_HALF_LEN_M)) {
             float gap = u_rwy_size.x / floor(u_rwy_size.x / 60.0);
             float y = rwy_lp.y + 0.5 * u_rwy_size.x;
             y -= gap * floor(y / gap + 0.5);

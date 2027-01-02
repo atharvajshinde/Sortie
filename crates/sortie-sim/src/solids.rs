@@ -365,9 +365,22 @@ impl Solids {
                 reach_m: half.length(),
             }
         };
-        let boxes: Vec<Standing> = base().into_iter().map(stand).collect();
+        // The layout moves the base's things, not those beside it.
+        let moved = |s: Solid| Solid {
+            centre_m: field.layout.placed(s.centre_m),
+            ..s
+        };
+        let boxes: Vec<Standing> = (base().into_iter().map(moved))
+            .chain(field.layout.others())
+            .map(stand)
+            .collect();
         let parked: Vec<_> = (PARKED_STANDS.iter())
-            .map(|s| (place(stand_m(*s)), field.heading_rad + PARKED_TURN_RAD))
+            .map(|s| {
+                (
+                    place(field.layout.placed(stand_m(*s))),
+                    field.heading_rad + PARKED_TURN_RAD,
+                )
+            })
             .collect();
         let ats = || boxes.iter().map(|b| b.at).chain(parked.iter().map(|p| p.0));
         let middle = ats().sum::<DVec2>() / ats().count().max(1) as f64;

@@ -146,6 +146,8 @@ WEB_FLIGHTS = {
 MAP_SHOTS = {
     "nordland": ("nordland", "1500,260,13800,60,-6"),
     "lofoten": ("nordland", "-47000,900,-57000,300,-4"),
+    "kashmir": ("himalayas", "-13000,2300,9500,38,-6"),
+    "nun": ("himalayas", "98500,6900,9500,58,-4"),
 }
 
 # Liveries for the website, taken by sortie-tools. name: (jet, livery)

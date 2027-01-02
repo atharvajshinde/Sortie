@@ -151,7 +151,8 @@ fn golden(a: &GoldenArgs) -> Result<bool, HarnessError> {
     use sortie_render::scene::TestScene;
     let scenes = TestScene::GOLDEN_BASE
         .into_iter()
-        .chain(TestScene::GOLDEN_NORDLAND);
+        .chain(TestScene::GOLDEN_NORDLAND)
+        .chain(TestScene::GOLDEN_HIMALAYAS);
     for scene in scenes {
         let tol = match scene {
             TestScene::NordlandSea => Tolerance::CROSS_DRIVER_SEA,

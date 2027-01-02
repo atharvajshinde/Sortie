@@ -66,6 +66,8 @@ pub(crate) struct BasePlace {
     pub middle_rel_m: Vec3,
     /// Direction of the runway in x and z.
     pub along: [f32; 2],
+    /// `Layout::lamps_moved_m` of the field.
+    pub moved_m: [f32; 4],
 }
 
 /// One lamp.
@@ -368,19 +370,25 @@ fn base_lamps(place: &BasePlace) -> Vec<Lamp> {
     let [x, z] = place.along;
     let along = Vec3::new(x, 0.0, z);
     let right = Vec3::new(-z, 0.0, x);
-    let at =
-        |across: f32, l: f32, h: f32| place.middle_rel_m + right * across + along * l + Vec3::Y * h;
+    let [base_a, base_l, hangar, tower] = place.moved_m;
+    let at = |across: f32, l: f32, h: f32| {
+        place.middle_rel_m + right * (across + base_a) + along * (l + base_l) + Vec3::Y * h
+    };
     let floods = FLOOD_ALONG_M.map(|l| Lamp {
         at_rel_m: at(FLOOD_ACROSS_M, l, FLOOD_HEIGHT_M),
         power: POST_COLOR * FLOOD_POWER,
         soft_m2: FLOOD_SOFT_M2,
         faces: Some(-right),
     });
-    let posts = POSTS.map(|[across, l, h, power]| Lamp {
-        at_rel_m: at(across, l, h),
-        power: POST_COLOR * power,
-        soft_m2: POST_SOFT_M2,
-        faces: None,
+    let moved = [hangar, 0.0, 0.0, 0.0, tower, 0.0];
+    let posts = std::array::from_fn::<_, { POSTS.len() }, _>(|k| {
+        let [across, l, h, power] = POSTS[k];
+        Lamp {
+            at_rel_m: at(across, l + moved[k], h),
+            power: POST_COLOR * power,
+            soft_m2: POST_SOFT_M2,
+            faces: None,
+        }
     });
     floods.into_iter().chain(posts).collect()
 }
@@ -397,6 +405,7 @@ mod tests {
     const BASE: BasePlace = BasePlace {
         middle_rel_m: Vec3::new(-100.0, 0.0, 30.0),
         along: [0.0, -1.0],
+        moved_m: [0.0; 4],
     };
 
     fn night() -> AirLight {

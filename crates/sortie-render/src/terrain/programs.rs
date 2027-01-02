@@ -131,6 +131,7 @@ pub(super) struct TerrainProgram {
     pub(super) u_rwy_dir: Uniform,
     pub(super) u_rwy_size: Uniform,
     pub(super) u_rwy_digits: Uniform,
+    pub(super) u_base: Uniform,
     pub(super) u_waves: Uniform,
     pub(super) u_sea_time_s: Uniform,
 }
@@ -187,6 +188,7 @@ impl TerrainProgram {
             u_rwy_dir: program.uniform("u_rwy_dir"),
             u_rwy_size: program.uniform("u_rwy_size"),
             u_rwy_digits: program.uniform("u_rwy_digits"),
+            u_base: program.uniform("u_base"),
             u_waves: program.uniform("u_waves"),
             u_sea_time_s: program.uniform("u_sea_time_s"),
             program,

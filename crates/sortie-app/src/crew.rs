@@ -642,7 +642,7 @@ fn seed(k: usize) -> f32 {
 
 /// Runway space to `(x, z)` from the field's centre.
 fn place(field: &Pavement, centre: DVec2, (across, along): (f32, f32)) -> Vec2 {
-    let at = DVec2::from(field.world_xz(f64::from(across), f64::from(along)));
+    let at = DVec2::from(field.base_xz(f64::from(across), f64::from(along)));
     (at - centre).as_vec2()
 }
 

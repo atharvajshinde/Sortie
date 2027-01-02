@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use sortie_core::airfield::Layout;
 use sortie_core::solids::{PARKED_TURN_RAD, Solid, base};
 use sortie_render::people::motion::balls_m;
 use sortie_sim::SIM_DT_S;
@@ -29,10 +30,17 @@ fn field() -> Pavement {
         heading_rad: 340f64.to_radians(),
         half_length_m: 1500.0,
         half_width_m: 22.5,
+        layout: Layout::Standard,
     }
 }
 
+/// Srinagar's, where the base is arranged in another way.
+fn srinagar() -> Pavement {
+    Pavement::new([-10_038.3, 5_000.7], 136.05, 3_685.0, 45.0).with_layout(Layout::Srinagar)
+}
+
 struct Trip {
+    field: Pavement,
     spec: AircraftSpec,
     world: CombatWorld,
     route: TaxiRoute,
@@ -47,7 +55,16 @@ struct Trip {
 
 impl Trip {
     fn new(id: &str, route: impl Fn(&Pavement, &ParkingSpot) -> TaxiRoute, comes_in: bool) -> Self {
-        let (f, spec) = (field(), spec(id));
+        Self::at(field(), id, route, comes_in)
+    }
+
+    fn at(
+        f: Pavement,
+        id: &str,
+        route: impl Fn(&Pavement, &ParkingSpot) -> TaxiRoute,
+        comes_in: bool,
+    ) -> Self {
+        let spec = spec(id);
         let spot = parking_spot(&f, spec.aero.wingspan_m).expect("spot");
         let route = route(&f, &spot);
         let first = route.points[0];
@@ -56,6 +73,7 @@ impl Trip {
         let mut world = CombatWorld::new(spec.clone(), state, 5);
         world.set_airfields(vec![f]);
         Self {
+            field: f,
             spec,
             world,
             route,
@@ -94,7 +112,7 @@ impl Trip {
             comes_in: self.comes_in,
             online: false,
         };
-        self.crew.step(&field(), &jet, SIM_DT_S);
+        self.crew.step(&self.field, &jet, SIM_DT_S);
         self.keeps_clear(&jet);
         let act = self.crew.people[MARSHALLER].walker.act();
         if self.signals.last().map(|s| s.1) != Some(act) {
@@ -177,9 +195,9 @@ fn every_jet(check: impl Fn(&'static str) + Sync) {
     });
 }
 
-fn departure(end: RunwayEnd, turn: Act) {
+fn departure(field: Pavement, end: RunwayEnd, turn: Act) {
     every_jet(|id| {
-        let mut t = Trip::new(id, |f, s| taxi_route(f, s, end), false);
+        let mut t = Trip::at(field, id, |f, s| taxi_route(f, s, end), false);
         t.wait(8.0);
         assert_eq!(t.crew.state(), ChocksIn);
         assert_eq!(t.crew.chocks, [Chocks::Wheel; 2]);
@@ -211,17 +229,22 @@ fn departure(end: RunwayEnd, turn: Act) {
 
 #[test]
 fn a_departure_to_the_near_end() {
-    departure(RunwayEnd::Near, Act::TurnLeft);
+    departure(field(), RunwayEnd::Near, Act::TurnLeft);
+}
+
+#[test]
+fn a_departure_from_srinagar() {
+    departure(srinagar(), RunwayEnd::Near, Act::TurnLeft);
 }
 
 #[test]
 fn a_departure_to_the_far_end() {
-    departure(RunwayEnd::Far, Act::TurnRight);
+    departure(field(), RunwayEnd::Far, Act::TurnRight);
 }
 
-fn arrival(run: RunwayEnd, exit: Exit) {
+fn arrival(field: Pavement, run: RunwayEnd, exit: Exit) {
     every_jet(|id| {
-        let mut t = Trip::new(id, |f, s| arrival_route(f, s, run, exit), true);
+        let mut t = Trip::at(field, id, |f, s| arrival_route(f, s, run, exit), true);
         t.drive_until(420.0, |t| t.crew.state() == CrewState::Stopped);
         let end = t.route.points[t.route.points.len() - 1];
         let at = t.state().render_pos_m();
@@ -245,22 +268,27 @@ fn arrival(run: RunwayEnd, exit: Exit) {
 
 #[test]
 fn an_arrival_by_the_middle() {
-    arrival(RunwayEnd::Near, Exit::Middle);
+    arrival(field(), RunwayEnd::Near, Exit::Middle);
 }
 
 #[test]
 fn an_arrival_by_the_middle_from_the_other_side() {
-    arrival(RunwayEnd::Far, Exit::Middle);
+    arrival(field(), RunwayEnd::Far, Exit::Middle);
+}
+
+#[test]
+fn an_arrival_at_srinagar() {
+    arrival(srinagar(), RunwayEnd::Near, Exit::Middle);
 }
 
 #[test]
 fn an_arrival_by_the_last_link() {
-    arrival(RunwayEnd::Near, Exit::Last);
+    arrival(field(), RunwayEnd::Near, Exit::Last);
 }
 
 #[test]
 fn an_arrival_by_the_last_link_from_the_other_side() {
-    arrival(RunwayEnd::Far, Exit::Last);
+    arrival(field(), RunwayEnd::Far, Exit::Last);
 }
 
 #[test]
@@ -331,8 +359,26 @@ fn inside(s: &Solid, (across, along): (f32, f32), room: f64) -> bool {
 
 #[test]
 fn nobody_walks_through_anything() {
-    let solids = base();
-    let f = field();
+    nobody_walks_through_anything_at(field());
+}
+
+#[test]
+fn nobody_walks_through_anything_at_srinagar() {
+    nobody_walks_through_anything_at(srinagar());
+}
+
+/// In runway space, where the layout has put both people and things.
+fn nobody_walks_through_anything_at(f: Pavement) {
+    let solids: Vec<Solid> = (base().into_iter())
+        .map(|s| Solid {
+            centre_m: f.layout.placed(s.centre_m),
+            ..s
+        })
+        .collect();
+    let placed = |(across, along): (f32, f32)| {
+        let (a, l) = f.layout.placed((f64::from(across), f64::from(along)));
+        (a as f32, l as f32)
+    };
     let centre = DVec2::from(f.centre_m);
     let near = |s: &&Solid, p: (f32, f32)| {
         (s.centre_m.0 - f64::from(p.0)).hypot(s.centre_m.1 - f64::from(p.1)) < 60.0
@@ -341,12 +387,10 @@ fn nobody_walks_through_anything() {
     for (who, r) in ROUNDS.iter().enumerate() {
         for (k, a) in r.stops.iter().enumerate() {
             let b = r.stops[(k + 1) % r.stops.len()];
+            let (from, to) = (placed(a.at_m), placed(b.at_m));
             for i in 0..=40 {
                 let t = i as f32 / 40.0;
-                let p = (
-                    a.at_m.0 + (b.at_m.0 - a.at_m.0) * t,
-                    a.at_m.1 + (b.at_m.1 - a.at_m.1) * t,
-                );
+                let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
                 if let Some(s) = (solids.iter().filter(|s| near(s, p))).find(|s| inside(s, p, 0.28))
                 {
                     hits.push(format!("{who} from stop {k} at {p:?}: {:?}", s.centre_m));
@@ -357,7 +401,7 @@ fn nobody_walks_through_anything() {
                 for stand in sortie_core::airfield::PARKED_STANDS {
                     let (sa, sl) = sortie_core::airfield::stand_m(stand);
                     let heading = f.heading_rad + PARKED_TURN_RAD;
-                    let d = DVec2::new(x, z) - DVec2::from(f.world_xz(sa, sl));
+                    let d = DVec2::new(x, z) - DVec2::from(f.base_xz(sa, sl));
                     let (sin, cos) = heading.sin_cos();
                     let (ahead, side) = (d.x * sin - d.y * cos, d.x * cos + d.y * sin);
                     for id in JETS {

@@ -32,6 +32,7 @@ use sortie_sim::systems::spec::Device;
 use sortie_sim::systems::{Failures, Group, Groups, Handling, Helper, Source, Station, Steerpoint};
 use sortie_sim::wind::Wind;
 use sortie_terrain::Terrain;
+use sortie_terrain::desc::AirfieldDesc;
 use sortie_terrain::landuse::LandUse;
 
 use crate::airflow::Airflow;
@@ -894,7 +895,7 @@ impl FlightSession {
             .map(|at| point("RANGE", at.x, at.z, at.y));
         let way = mission.and_then(|rt| points.get(rt.latest.active_waypoint?).cloned());
         points.extend(fields.iter().map(|f| {
-            let name = runway_name(f.heading_deg);
+            let name = runway_name(f);
             point(name.as_str(), f.center_x_m, f.center_z_m, f.elevation_m)
         }));
         let home = points.get(ways.len()).cloned();
@@ -997,10 +998,9 @@ impl FlightSession {
     }
 }
 
-/// The name painted on a runway of this heading, `RWY34` for 340 degrees.
-fn runway_name(heading_deg: f64) -> SteerName {
-    let tens = (heading_deg / 10.0).round().rem_euclid(36.0) as u32;
-    SteerName::new(&format!("RWY{:02}", if tens == 0 { 36 } else { tens }))
+/// The name painted on a runway, `RWY34` for a heading of 340 degrees.
+fn runway_name(af: &AirfieldDesc) -> SteerName {
+    SteerName::new(&format!("RWY{:02}", af.numbers()[0]))
 }
 
 /// Seconds the result of a bomb stays on the HUD.

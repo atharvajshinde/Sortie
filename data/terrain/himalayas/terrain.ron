@@ -1,0 +1,89 @@
+TerrainDesc(
+    name: "Himalayas",
+    provenance: "Kashmir valley and the high range east of it, EPSG:32643, core 468669..509629 E, 3745274..3786234 N, outer 448189..612029 E, 3683834..3847674 N. Heights: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Colour: nine Sentinel-2 scenes of 19 September 2022, contains modified Copernicus Sentinel data 2022; under a few clouds and behind the edge EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0. Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, CC BY 4.0. Beacon, length and height of the runway: OurAirports, public domain. All changed: levelled, smoothed where level, recoloured, two summits raised to their published heights. Roads, railway and streams (ways.png), line of the runway and civil side of the airport: © OpenStreetMap contributors, ODbL 1.0. Buildings (houses.bin): Microsoft Global ML Building Footprints and, for the bridges, © OpenStreetMap contributors, ODbL 1.0; heights, walls and roofs are invented. The base beside the airport is invented. Baked by scripts/fetch_himalayas.py.",
+    heightfield: HeightfieldDesc(
+        file: "height.png",
+        spacing_m: 20.0,
+        min_m: 666.0,
+        max_m: 7135.0,
+    ),
+    land_use_file: "landuse.png",
+    albedo_file: Some("albedo.png"),
+    surface_file: Some("normal_ao.png"),
+    detail_file: Some("detail.png"),
+    outer: Some(OuterTerrainDesc(
+        heightfield: HeightfieldDesc(
+            file: "outer_height.png",
+            spacing_m: 80.0,
+            min_m: 666.0,
+            max_m: 7135.0,
+        ),
+        land_use_file: "outer_landuse.png",
+        albedo_file: Some("outer_albedo.png"),
+        surface_file: Some("outer_normal_ao.png"),
+        // So that the airport and the summit of Nun fit on one map.
+        center_x_m: 40960.0,
+    )),
+    // Real but coarse land behind the edge of the map.
+    far: Some(FarLandDesc(
+        heightfield: HeightfieldDesc(
+            file: "far_height.png",
+            spacing_m: 2560.0,
+            min_m: 666.0,
+            max_m: 7135.0,
+        ),
+        color_file: "far_color.png",
+        normal_file: "far_normal.png",
+    )),
+    base_level_m: 1575.0,
+    // Fair-weather clouds begin 350 m above this, 3.6 km over the airport. The
+    // highest summits stand among them.
+    clouds_over_m: Some(4950.0),
+    edge_blend_m: 12000.0,
+    free_flight: FreeFlightStart(
+        x_m: -9000.0,
+        altitude_m: 3200.0,
+        z_m: 9000.0,
+        heading_deg: 40.0,
+        speed_mps: 250.0,
+    ),
+    sky: HighMountain,
+    location: (latitude_deg: 34.0, longitude_deg: 74.8, utc_offset_h: 5.5),
+    airfields: [
+        AirfieldDesc(
+            name: "Srinagar Airport (RWY 13/31)",
+            center_x_m: -10038.3,
+            center_z_m: 5000.7,
+            elevation_m: 1654.8,
+            heading_deg: 136.05,
+            number: Some(13),
+            length_m: 3685.0,
+            width_m: 45.0,
+            layout: Srinagar,
+            // The ident and channel of the published VOR-DME (OurAirports).
+            // The landing system is made up: sources do not agree on it.
+            beacons: Some((ident: "SNG", tacan: 106, ils: (11030, 11190))),
+        ),
+    ],
+    palette: LandPalette(
+        classes: {
+            Pasture: ClassStyle(albedo: (106, 120, 72), variation: 0.08, mottle: 0.12),
+            Meadow: ClassStyle(albedo: (88, 110, 62), variation: 0.08, mottle: 0.12),
+            Wheat: ClassStyle(albedo: (154, 142, 102), variation: 0.08, mottle: 0.12),
+            Barley: ClassStyle(albedo: (132, 136, 84), variation: 0.08, mottle: 0.12),
+            Ploughed: ClassStyle(albedo: (120, 100, 78), variation: 0.08, mottle: 0.12),
+            Fallow: ClassStyle(albedo: (136, 124, 92), variation: 0.08, mottle: 0.12),
+            RootCrop: ClassStyle(albedo: (82, 102, 62), variation: 0.08, mottle: 0.12),
+            Hedgerow: ClassStyle(albedo: (58, 74, 46), variation: 0.08, mottle: 0.12),
+            Deciduous: ClassStyle(albedo: (68, 88, 50), variation: 0.08, mottle: 0.12),
+            Conifer: ClassStyle(albedo: (44, 62, 44), variation: 0.08, mottle: 0.12),
+            Scrub: ClassStyle(albedo: (118, 112, 84), variation: 0.08, mottle: 0.12),
+            Rock: ClassStyle(albedo: (132, 126, 116), variation: 0.08, mottle: 0.12),
+            Orchard: ClassStyle(albedo: (78, 98, 58), variation: 0.08, mottle: 0.12),
+            Village: ClassStyle(albedo: (136, 124, 114), variation: 0.08, mottle: 0.12),
+            Road: ClassStyle(albedo: (100, 96, 90), variation: 0.08, mottle: 0.12),
+            Water: ClassStyle(albedo: (30, 54, 58), variation: 0.08, mottle: 0.12),
+        },
+        distant_plain: (122, 116, 98),
+    ),
+)

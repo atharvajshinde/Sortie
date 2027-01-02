@@ -1,7 +1,7 @@
 //! Frustum culling and tier-calibrated CDLOD range selection.
 
 use glam::{DVec3, Mat4, Vec3, Vec4};
-use sortie_terrain::lod::{Aabb, LodSettings, LodTree};
+use sortie_terrain::lod::{Aabb, LodRanges, LodSettings, LodTree};
 
 use crate::atmosphere::QualityTier;
 
@@ -62,10 +62,15 @@ impl Frustum {
     }
 }
 
+/// Farthest that Potato lets one steep tile push out the finest ground,
+/// metres. The Sierra needs 5,573 m; the Himalayas would need 6,132 m, and the
+/// triangles around the eye grow with the square of it.
+const POTATO_RANGE_M: f64 = 5_600.0;
+
 /// LOD settings calibrated for `tier` and `tree`'s cell size so
 /// `LodRanges::validate` holds (no cracks, no pops) on any heightfield spacing
 /// while keeping Potato comfortably inside its draw-call and triangle budgets.
-pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
+pub fn lod_for_tier(tier: QualityTier, tree: &LodTree) -> (LodSettings, LodRanges) {
     // Morphing starts this far through each level's band. A node may reach
     // one diagonal beyond its range, and that must still be before the next
     // level starts morphing, so the finest range must be at least
@@ -83,20 +88,25 @@ pub fn lod_settings_for_tier(tier: QualityTier, tree: &LodTree) -> LodSettings {
     let mut max_diag = 0.0_f64;
     let start_level = finest_level.max(tree.built_min_level());
     for level in start_level..tree.root_level() {
-        let (xs, zs) = tree.level_node_range(level);
         let scale = f64::from(1u32 << (level - finest_level));
-        for iz in zs {
-            for ix in xs.clone() {
-                let d = tree.node_bounds(level, ix, iz).diagonal() / scale;
-                max_diag = max_diag.max(d);
-            }
-        }
+        max_diag = max_diag.max(tree.widest_node_m(level) / scale);
     }
     let min_safe_range = max_diag / morph_start_ratio * 1.03;
-    let finest_range_m = (target_cells * tree.cell_size_m(finest_level)).max(min_safe_range);
-    LodSettings {
+    let target_m = target_cells * tree.cell_size_m(finest_level);
+    let tight = tier == QualityTier::Potato && min_safe_range > POTATO_RANGE_M;
+    let settings = LodSettings {
         finest_level,
-        finest_range_m,
+        finest_range_m: if tight {
+            target_m
+        } else {
+            target_m.max(min_safe_range)
+        },
         morph_start_ratio,
-    }
+    };
+    let ranges = if tight {
+        LodRanges::tight(tree, &settings)
+    } else {
+        LodRanges::new(tree.levels(), &settings)
+    };
+    (settings, ranges)
 }

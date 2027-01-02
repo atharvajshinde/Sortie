@@ -175,16 +175,24 @@ const BASE_ACROSS_M: (f64, f64) = (-140.0, 640.0);
 const BASE_BEYOND_M: f64 = 420.0;
 /// The invented shape fades in over this distance outside of it.
 const BASE_FADE_M: f64 = 260.0;
+/// Spacing of the heights of a core map.
+const CORE_POINT_M: f64 = 20.0;
 
 /// 0 on the airfield, 1 well away from it.
 fn off_base(fields: &[AirfieldDesc], x: f64, z: f64) -> f64 {
     fields.iter().fold(1.0, |free, af| {
         let (s, c) = af.heading_deg.to_radians().sin_cos();
         let d = DVec2::new(x - af.center_x_m, z - af.center_z_m);
-        let along = (d.x * s - d.y * c).abs() - (af.length_m * 0.5 + BASE_BEYOND_M);
-        let across = d.x * c + d.y * s;
-        let across = (BASE_ACROSS_M.0 - across).max(across - BASE_ACROSS_M.1);
-        free.min(smoothstep(0.0, BASE_FADE_M, along.max(across)))
+        let (a, l) = (d.x * c + d.y * s, d.x * s - d.y * c);
+        let along = l.abs() - (af.length_m * 0.5 + BASE_BEYOND_M);
+        let across = (BASE_ACROSS_M.0 - a).max(a - BASE_ACROSS_M.1);
+        let mut outside = along.max(across);
+        if let Some((a0, a1, l0, l1)) = af.layout.clear_m() {
+            // Two more points of the map's heights, as they are blended.
+            let beside = (a0 - a).max(a - a1).max(l0 - l).max(l - l1) - 2.0 * CORE_POINT_M;
+            outside = outside.min(beside);
+        }
+        free.min(smoothstep(0.0, BASE_FADE_M, outside))
     })
 }
 
@@ -394,7 +402,15 @@ impl Relief {
             let half = self.core.spacing_m * (self.core.size - 1) as f64 * 0.5;
             let c = self.core.origin_m + half;
             let off = ((x - c.x).abs().max((z - c.y).abs()) - half).abs();
-            smoothstep(0.0, 80.0, off)
+            // So is the edge of the whole map, where the land behind begins.
+            let end = if in_core {
+                f64::INFINITY
+            } else {
+                let p = DVec2::new(x, z) - hf.origin_m();
+                let side = hf.extent_m();
+                p.x.min(p.y).min(side - p.x).min(side - p.y)
+            };
+            smoothstep(0.0, 80.0, off.min(end))
         } else {
             1.0
         };
@@ -487,6 +503,8 @@ mod tests {
             heading_deg: 0.0,
             length_m: 600.0,
             width_m: 45.0,
+            number: None,
+            layout: Default::default(),
             beacons: None,
         }
     }

@@ -152,6 +152,11 @@ impl GroundTextures {
         self.ways.bind(WAYS_UNIT)
     }
 
+    /// Patches of light and dark that repeat.
+    pub(crate) fn noise(&self) -> &Texture2d {
+        &self.noise
+    }
+
     pub(crate) fn size_bytes(&self) -> usize {
         self.materials.size_bytes()
             + self.noise.size_bytes()

@@ -16,6 +16,10 @@ const vec4 POST[POSTS] = vec4[POSTS](
     vec4(300.0, 40.0, 6.0, 70.0));   // fire station
 const vec3 POST_COLOR = vec3(1.0, 0.88, 0.70);
 
+// How far this map's layout moved the base, across and along, and how far
+// along it the open hangar and the tower. Zero on most maps.
+uniform vec4 u_base;
+
 // 1 in starlight, 0 by day, like the jet's own lamp (lamp.rs).
 float night_share() {
     vec3 up = u_sun_color * max(u_sun_dir.y, 0.0) + u_sky_ambient;
@@ -27,6 +31,7 @@ float night_share() {
 // the world normal `n`. `dir` is the runway's direction in x and z.
 vec3 base_light(vec2 lp, float h, vec3 n, vec2 dir) {
     float night = night_share();
+    lp -= u_base.xy;
     if (night < 0.02 || lp.x < 90.0 || lp.x > 480.0 || abs(lp.y) > 330.0) {
         return vec3(0.0);
     }
@@ -42,7 +47,8 @@ vec3 base_light(vec2 lp, float h, vec3 n, vec2 dir) {
         lit += 1500.0 * beam * max(dot(nl, d) * inv, 0.0) / (r2 + 60.0);
     }
     for (int i = 0; i < POSTS; i++) {
-        vec3 d = vec3(POST[i].x - lp.x, POST[i].z - h, POST[i].y - lp.y);
+        float moved = i == 0 ? u_base.z : i == 4 ? u_base.w : 0.0;
+        vec3 d = vec3(POST[i].x - lp.x, POST[i].z - h, POST[i].y + moved - lp.y);
         float r2 = dot(d, d);
         lit += POST[i].w * max(dot(nl, d), 0.0) * inversesqrt(r2) / (r2 + 12.0);
     }

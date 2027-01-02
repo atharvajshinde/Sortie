@@ -138,8 +138,15 @@ fn a_parked_jet_stops_the_players_and_it_is_told_felt_and_heard() {
 
 #[test]
 fn runways_are_named_by_their_heading() {
-    for (heading, name) in [(340.0, "RWY34"), (73.0, "RWY07"), (358.0, "RWY36")] {
-        assert_eq!(runway_name(heading).as_str(), name);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/terrain");
+    // The last one follows the compass, not the true heading of 136.5 degrees.
+    for (map, name) in [
+        ("sierra", "RWY34"),
+        ("nordland", "RWY07"),
+        ("himalayas", "RWY13"),
+    ] {
+        let t = Terrain::load(&dir.join(map)).expect("map");
+        assert_eq!(runway_name(&t.desc.airfields[0]).as_str(), name);
     }
 }
 

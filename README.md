@@ -23,7 +23,7 @@
 
 </div>
 
-Fly six modern tactical jets (**F-16C**, **F-15C**, **F/A-18C**, **F-22A**, **F-35A**, and the fictional **[XF-15 Altair](#the-xf-15-altair)**) across two 164 × 164 km theaters built from real elevation surveys and satellite imagery: California's **Sierra Nevada** and Norway's **Nordland** coast around Bodø. Each aircraft has its own 6-DOF flight model, fly-by-wire control laws, interactive 3D cockpit, and weapons suite.
+Fly six modern tactical jets (**F-16C**, **F-15C**, **F/A-18C**, **F-22A**, **F-35A**, and the fictional **[XF-15 Altair](#the-xf-15-altair)**) across three 164 × 164 km theaters built from real elevation data and satellite imagery: California's **Sierra Nevada**, Norway's **Nordland** coast around Bodø, and the Kashmir valley below the high **Himalayas**. Each aircraft has its own 6-DOF flight model, fly-by-wire control laws, interactive 3D cockpit, and weapons suite.
 
 Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is designed to hold 60 fps on integrated Intel graphics, Steam Deck, and Raspberry Pi 5 (see [Frame cost](#frame-cost) for what has and has not been benchmarked so far).
 
@@ -34,7 +34,7 @@ Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is desi
 - **Air-to-air and air-to-ground combat:** 20 mm cannon, AIM-9 heat-seeking and AIM-120 radar-guided missiles, Mk 82 bombs, flares, chaff, ECM jammers, and stealth detection modeling (radars spot the F-22A and F-35A much later head-on, earlier from the beam, and immediately when their weapon bays open).
 - **43 missions, a campaign, and free flight:** 27 training flights, 15 combat missions across Sierra Nevada and Nordland, *Racing the Moon* for the XF-15 Altair, a 10-mission campaign with five airframes to lose, and free flight.
 - **[Structured training](#training) and logbook:** Per-jet progression from Assisted (the game handles untouched switches) to Full (every switch is yours), with scored lessons, a check flight, and a logbook tracking hours, landings, losses, and qualification across all six jets.
-- **Two real-world maps and optional [HD Terrain Packs](#terrain-packs):** Sierra Nevada and Nordland (open sea, fjords, and the Lofoten islands), with close-up rock, grass, roads, and streams. Optional packs add 2.5–5 m elevation, thousands of real buildings, and high-resolution orthoimagery (Sierra) on Medium and High.
+- **Three real-world maps and optional [HD Terrain Packs](#terrain-packs):** Sierra Nevada, Nordland (open sea, fjords, and the Lofoten islands) and the Himalayas (Srinagar airport at 1,655 m, lakes, and Nun at 7,135 m), with close-up rock, grass, and streams. The Himalayas are for free flight and online play: they have no missions, roads, or pack yet, and the airport buildings are the game's own. Optional packs for the other two add 2.5–5 m elevation, thousands of real buildings, and high-resolution orthoimagery (Sierra) on Medium and High.
 - **Ships and naval air defense:** Cargo vessels, fishing boats, and an armed warship patrol Nordland with wakes, night lamps, solid collisions, and synchronized online state. The warship engages with an 11 km radar missile and twin close-in guns inside 1.5 km; staying low over the water, dropping chaff, and beaming its radar are the way in.
 - **Cold start, taxi, and an active airbase:** Manual or one-key startup from battery to generator, ground crew pulling chocks, real marshalling hand signals out to the runway and back onto the stand, apron personnel, and solid buildings and vehicles.
 - **Damage, crashes, and ejection:** Collapsing gear, survivable belly landings, break-away wings/tails/noses, and persistent burning wrecks. The ejection seat follows real-world envelope limits: canopy jettison, rocket rails, drogue chute, main canopy, and landing roll or life raft on water, for both you and AI pilots.
@@ -95,6 +95,22 @@ Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is desi
   <img src="docs/media/lofoten_light.jpg" width="400" alt="Steep green peaks of the Lofoten islands rising from the sea" />
 </picture>
 <br><sub>The tip of the Lofoten islands across the Vestfjord.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/kashmir_dark.jpg">
+  <img src="docs/media/kashmir_light.jpg" width="400" alt="Fields and woods of the Kashmir valley, with a wall of snowy mountains behind" />
+</picture>
+<br><sub>The Kashmir valley, with the Himalayas behind it.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/nun_dark.jpg">
+  <img src="docs/media/nun_light.jpg" width="400" alt="Two steep snow peaks above a glacier" />
+</picture>
+<br><sub>Nun (7,135 m) and Kun, the highest peaks on the map.</sub>
 </td>
 </tr>
 <tr>
@@ -591,7 +607,7 @@ Developer tasks are run with [`just`](https://github.com/casey/just); linting al
 
 ## Credits
 
-Sierra terrain uses public-domain US Geological Survey data. Nordland uses elevation from Kartverket, imagery from EOxCloudless (modified Copernicus Sentinel data 2016), and land cover from ESA WorldCover, all CC BY 4.0 and adapted for Sortie. Optional HD Terrain Packs incorporate USA Structures and N50 building footprints (CC BY 4.0).
+Sierra terrain uses public-domain US Geological Survey data. Nordland uses elevation from Kartverket, imagery from EOxCloudless (modified Copernicus Sentinel data 2016), and land cover from ESA WorldCover, all CC BY 4.0 and adapted for Sortie. The Himalayas use the same imagery and land cover, with heights produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Those heights are under the free [Copernicus DEM licence](assets/CREDITS.md#terrain-data-himalayas), not CC BY. Optional HD Terrain Packs incorporate USA Structures and N50 building footprints (CC BY 4.0).
 
 The airframes are derived from CC0 models by `mgg8`. The pilot helmet is adapted from Chenzoss and the ejection seat from LM3D (both CC BY 4.0). UI and cockpit lettering uses [B612](https://github.com/polarsys/b612). Full author, license, and source attributions are listed in [`assets/CREDITS.md`](assets/CREDITS.md).
 

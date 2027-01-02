@@ -24,6 +24,8 @@ pub struct GroundLook {
     /// Lasting snow begins between these heights, metres, if not where it
     /// does in the Sierra.
     snow_m: Option<[f32; 2]>,
+    /// The edges of the snow are drawn finer than the photograph has them.
+    fine_snow: bool,
     /// Northern ground: heath and grey rock instead of desert.
     nordic: bool,
     /// Fewer texture reads for the ground (Potato and Medium).
@@ -45,8 +47,11 @@ impl GroundLook {
                 .map(|_| tier == QualityTier::Potato),
             snow_m: match terrain.desc.sky {
                 SkyPreset::Nordic => Some([450.0, 700.0]),
+                // As low as the satellite saw it lie in shade.
+                SkyPreset::HighMountain => Some([3_300.0, 3_650.0]),
                 SkyPreset::Temperate | SkyPreset::HighDesert => None,
             },
+            fine_snow: terrain.desc.sky == SkyPreset::HighMountain,
             nordic: terrain.desc.sky == SkyPreset::Nordic,
             light_ground: tier != QualityTier::High,
             plain_ground: tier == QualityTier::Potato,
@@ -68,6 +73,9 @@ impl GroundLook {
         }
         if self.nordic {
             text += "#define NORDIC 1\n";
+        }
+        if self.fine_snow {
+            text += "#define FINE_SNOW 1\n";
         }
         if self.light_ground {
             text += "#define LIGHT_GROUND 1\n";

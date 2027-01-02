@@ -3,7 +3,8 @@
 Every asset shipped with Sortie is original work of the Sortie contributors or
 licensed CC0 / CC-BY (strictly permissive and compatible with `MIT OR Apache-2.0`;
 no GPL, no NC/ND, no game rips), and is listed here with its exact author,
-licence, and source URL.
+licence, and source URL. One source has its own free licence, which is neither CC0
+nor CC-BY: the heights of the [Himalayas](#terrain-data-himalayas).
 
 ## Built-in Engine Assets
 
@@ -77,6 +78,30 @@ All of it is changed: levelled, recoloured and, along the land edges of the map,
 | **Sentinel-2 cloudless 2016** (colour, core 10 m + outer 40 m) | `data/terrain/nordland/{albedo,outer_albedo,landuse,outer_landuse}.png` | EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (2016 only; later years are non-commercial and are not used) | https://cloudless.eox.at |
 | **ESA WorldCover 2021 v200** (land cover and water) | `data/terrain/nordland/{landuse,outer_landuse,albedo,outer_albedo,height,outer_height}.png` | © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://esa-worldcover.org |
 | **Poly Haven Terrain Micro-Detail** (same file as Sierra) | `data/terrain/nordland/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
+
+## Terrain Data (Himalayas)
+
+All of it is changed: levelled, recoloured, two summits raised to their published heights and the land far behind the
+edges of the map eased into a plain (`scripts/fetch_himalayas.py`). At the airport, the runway, the taxiways and the outlines of
+the civil buildings follow OpenStreetMap; those numbers, in `crates/sortie-core/src/{airfield,srinagar}.rs` and
+`scripts/fetch_himalayas.py`, are under the ODbL 1.0. Heights and looks of those buildings are estimated. The base on the other
+side of the runway is invented and does not show the real one. Roads, railway, streams, houses and bridges come from databases under the ODbL 1.0. They are kept in files of their
+own, which are under the ODbL 1.0 too, as is `landuse.png`, where the ground under the houses is marked. Heights, walls and
+roofs of the houses are invented.
+
+| Asset | Local Path | Attribution | Licence | Source URL |
+|-------|------------|-------------|---------|------------|
+| **Copernicus DEM GLO-30** (heights, core 20 m + outer 80 m, EPSG:32643; GLO-90 behind the edge) | `data/terrain/himalayas/{height,outer_height,normal_ao,outer_normal_ao,far_height,far_normal}.png` | produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved | [Copernicus DEM licence](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM.html): free, and allows copying, sharing and changing, with the notice beside and the one below. **Not CC0 or CC BY** | https://copernicus-dem-30m.s3.amazonaws.com |
+| **Sentinel-2 L2A, nine scenes of 19 September 2022** (colour) | `data/terrain/himalayas/{albedo,outer_albedo,far_color}.png` | Contains modified Copernicus Sentinel data 2022 | [Free, full and open](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice) | https://registry.opendata.aws/sentinel-2-l2a-cogs/ |
+| **Microsoft Global ML Building Footprints** (place and size of the houses) | `data/terrain/himalayas/{houses.bin,landuse.png}` | Microsoft | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | https://github.com/microsoft/GlobalMLBuildingFootprints |
+| **OpenStreetMap** (roads, railway, streams, bridges; runway, taxiways and civil buildings of the airport) | `data/terrain/himalayas/{ways.png,houses.bin,terrain.ron}`, `crates/sortie-core/src/{airfield,srinagar}.rs` | © OpenStreetMap contributors | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | https://www.openstreetmap.org/copyright |
+| **Sentinel-2 cloudless 2016** (colour under a few clouds and behind the edge) | `data/terrain/himalayas/{albedo,outer_albedo,far_color}.png` | EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (2016 only; later years are non-commercial and are not used) | https://cloudless.eox.at |
+| **ESA WorldCover 2021 v200** (land cover and water) | `data/terrain/himalayas/{landuse,outer_landuse,albedo,outer_albedo,height,outer_height}.png` | © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://esa-worldcover.org |
+| **Radio beacon, length and height of the runway** | `data/terrain/himalayas/terrain.ron` | OurAirports | Public domain | https://ourairports.com/data/ |
+| **Poly Haven Terrain Micro-Detail** (same file as Sierra) | `data/terrain/himalayas/detail.png` | Poly Haven contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://polyhaven.com/textures |
+
+The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the
+Copernicus WorldDEM-30. Anyone who passes these heights on must pass on both notices.
 
 ## Stars (sky plan S5)
 

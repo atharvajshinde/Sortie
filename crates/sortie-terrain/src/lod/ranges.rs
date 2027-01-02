@@ -116,6 +116,22 @@ impl LodRanges {
         }
     }
 
+    /// Ranges for `tree` that are no longer than [`Self::validate`] asks for.
+    /// With doubled ranges one steep node of the finest level pushes out every
+    /// level; here each band is only as wide as its own steepest node needs.
+    pub fn tight(tree: &LodTree, s: &LodSettings) -> Self {
+        let mut r = Self::new(tree.levels(), s);
+        for level in r.finest.max(tree.built_min_level())..tree.root_level() {
+            let k = level as usize;
+            let band_m = 1.03 * tree.widest_node_m(level) / s.morph_start_ratio;
+            if r.range[k + 1].is_finite() {
+                r.range[k + 1] = r.range[k] + band_m;
+            }
+            r.morph_start[k + 1] = r.range[k] + band_m * s.morph_start_ratio;
+        }
+        r
+    }
+
     /// The same ranges with still finer chunks ([`crate::near`]) in front of
     /// the finest level, which then starts to morph later, like the others.
     pub fn with_finer(mut self, morph_start_ratio: f64) -> Self {
@@ -160,14 +176,7 @@ impl LodRanges {
     pub fn validate(&self, tree: &LodTree) -> Result<(), String> {
         let start_level = self.finest.max(tree.built_min_level());
         for level in start_level..tree.root_level() {
-            let (xs, zs) = tree.level_node_range(level);
-            let mut diag: f64 = 0.0;
-            for iz in zs {
-                for ix in xs.clone() {
-                    diag = diag.max(tree.node_bounds(level, ix, iz).diagonal());
-                }
-            }
-            let reach = self.range[level as usize] + diag;
+            let reach = self.range[level as usize] + tree.widest_node_m(level);
             let next_start = self.morph_start[level as usize + 1];
             if reach > next_start {
                 return Err(format!(

@@ -26,8 +26,9 @@ const STEPS: usize = 93;
 /// Side of the smallest blocks, metres.
 const BLOCK_M: f64 = 160.0;
 /// The ground close by is finer than the elevation data and may be this much
-/// lower than its lowest samples: 6 m of gullies, 5 m by a pack.
-const BELOW_M: f64 = 12.0;
+/// lower than its lowest samples: 9 m of gullies in the Himalayas, 5 m by a
+/// pack.
+const BELOW_M: f64 = 16.0;
 /// It may rise this much over the box of the coarser node that it is drawn in
 /// place of, which only knows every fourth sample: 26 m, and 5 m by a pack.
 const ABOVE_M: f64 = 32.0;
@@ -252,6 +253,14 @@ mod tests {
                     [16_000.0, 400.0, 8_000.0],
                 ],
             ),
+            (
+                "himalayas",
+                [
+                    [3_000.0, 60.0, -2_000.0],
+                    [60_000.0, 100.0, 0.0],
+                    [100_000.0, 300.0, 9_000.0],
+                ],
+            ),
         ] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../data/terrain")
@@ -308,7 +317,7 @@ mod tests {
     /// The ground close by is finer than the data, but stays within the margins.
     #[test]
     fn the_margins_cover_the_shape_between_the_samples() {
-        for map in ["sierra", "nordland"] {
+        for map in ["sierra", "nordland", "himalayas"] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../data/terrain")
                 .join(map);

@@ -153,10 +153,16 @@ pub enum TestScene {
     NordlandFjord,
     /// High over the islands of Nordland.
     NordlandHigh,
+    /// Over the airport of Srinagar, towards the lake and the range.
+    HimalayasValley,
+    /// Beside Nun, the highest summit of the maps.
+    HimalayasPeak,
 }
 
-/// Where the camera of a Nordland scene is and how the sun stands.
-struct NordlandView {
+/// Where the camera of a scene on another map is and how the sun stands.
+struct MapView {
+    map: &'static str,
+    air: SkyPalette,
     at_m: [f64; 3],
     heading_deg: f32,
     pitch_deg: f32,
@@ -171,6 +177,7 @@ pub fn map_air(sky: sortie_terrain::SkyPreset) -> SkyPalette {
         SkyPreset::Temperate => SkyPalette::temperate(),
         SkyPreset::HighDesert => SkyPalette::sierra(),
         SkyPreset::Nordic => SkyPalette::nordic(),
+        SkyPreset::HighMountain => SkyPalette::kashmir(),
     }
 }
 
@@ -186,8 +193,11 @@ impl TestScene {
         Self::NordlandHigh,
     ];
 
+    /// Scenes of the Himalayas map, with golden images of their own.
+    pub const GOLDEN_HIMALAYAS: [Self; 2] = [Self::HimalayasValley, Self::HimalayasPeak];
+
     /// Every verification scene, in harness order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Sky,
         Self::LitMesh,
         Self::Terrain,
@@ -198,6 +208,8 @@ impl TestScene {
         Self::NordlandCoast,
         Self::NordlandFjord,
         Self::NordlandHigh,
+        Self::HimalayasValley,
+        Self::HimalayasPeak,
     ];
 
     /// Stable name used on the command line and in golden-image file names.
@@ -213,27 +225,38 @@ impl TestScene {
             Self::NordlandCoast => "nordland-coast",
             Self::NordlandFjord => "nordland-fjord",
             Self::NordlandHigh => "nordland-high",
+            Self::HimalayasValley => "himalayas-valley",
+            Self::HimalayasPeak => "himalayas-peak",
         }
     }
 
     /// The map it shows: a folder name in `data/terrain/`.
     pub fn map(self) -> &'static str {
-        match self.nordland() {
-            Some(_) => "nordland",
-            None => "sierra",
-        }
+        self.on_a_map().map_or("sierra", |v| v.map)
     }
 
-    fn nordland(self) -> Option<NordlandView> {
-        let view = |at_m, heading_deg, pitch_deg, sun_deg| {
-            Some(NordlandView {
+    fn on_a_map(self) -> Option<MapView> {
+        let on = |map, air, at_m, heading_deg, pitch_deg, sun_deg| {
+            Some(MapView {
+                map,
+                air,
                 at_m,
                 heading_deg,
                 pitch_deg,
                 sun_deg,
             })
         };
+        let view = |at_m, heading_deg, pitch_deg, sun_deg| {
+            let air = SkyPalette::nordic();
+            on("nordland", air, at_m, heading_deg, pitch_deg, sun_deg)
+        };
+        let high = |at_m, heading_deg, pitch_deg, sun_deg| {
+            let air = SkyPalette::kashmir();
+            on("himalayas", air, at_m, heading_deg, pitch_deg, sun_deg)
+        };
         match self {
+            Self::HimalayasValley => high([-13_000.0, 2_300.0, 9_500.0], 38.0, -6.0, [150.0, 38.0]),
+            Self::HimalayasPeak => high([98_500.0, 6_900.0, 9_500.0], 58.0, -4.0, [150.0, 34.0]),
             Self::NordlandSea => view([-42_000.0, 60.0, 5_000.0], 215.0, -3.0, [205.0, 16.0]),
             Self::NordlandCoast => view([-1_500.0, 450.0, 13_500.0], 60.0, -9.0, [200.0, 22.0]),
             Self::NordlandFjord => view([3_000.0, 900.0, 19_500.0], 75.0, -9.0, [205.0, 20.0]),
@@ -276,9 +299,14 @@ impl TestScene {
         let sun_dir = direction(32f32.to_radians(), 24f32.to_radians());
         let sierra_sun = direction(118f32.to_radians(), 28f32.to_radians());
         match self {
-            Self::NordlandSea | Self::NordlandCoast | Self::NordlandFjord | Self::NordlandHigh => {
+            Self::NordlandSea
+            | Self::NordlandCoast
+            | Self::NordlandFjord
+            | Self::NordlandHigh
+            | Self::HimalayasValley
+            | Self::HimalayasPeak => {
                 let base = Self::Terrain.frame(time_s, width, height);
-                self.nordland().map_or(base.clone(), |v| Scene {
+                self.on_a_map().map_or(base.clone(), |v| Scene {
                     view: SkyView {
                         camera: CameraBasis::from_heading_pitch(
                             v.heading_deg.to_radians(),
@@ -289,7 +317,7 @@ impl TestScene {
                         ..base.view
                     },
                     camera_pos_m: DVec3::from_array(v.at_m),
-                    palette: SkyPalette::nordic(),
+                    palette: v.air,
                     ..base
                 })
             }

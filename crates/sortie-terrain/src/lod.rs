@@ -443,6 +443,14 @@ impl LodTree {
         self.origin_m + DVec2::new(f64::from(ix), f64::from(iz)) * self.node_size_m(level)
     }
 
+    /// Longest diagonal of a node of `level`, height included, metres.
+    pub fn widest_node_m(&self, level: u32) -> f64 {
+        let (xs, zs) = self.level_node_range(level);
+        zs.flat_map(|iz| xs.clone().map(move |ix| (ix, iz)))
+            .map(|(ix, iz)| self.node_bounds(level, ix, iz).diagonal())
+            .fold(0.0, f64::max)
+    }
+
     /// World bounds of a node.
     pub fn node_bounds(&self, level: u32, ix: u32, iz: u32) -> Aabb {
         let o = self.node_origin(level, ix, iz);

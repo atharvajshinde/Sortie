@@ -7,7 +7,10 @@ use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use sortie_core::sun::Place;
 
+use sortie_core::airfield::Layout;
+
 use crate::error::TerrainError;
+use crate::far::FarGround;
 use crate::heightfield::Heightfield;
 use crate::landuse::{LandUse, LandUseMap};
 use crate::relief::Relief;
@@ -30,9 +33,25 @@ pub struct AirfieldDesc {
     pub length_m: f64,
     /// Runway width in metres.
     pub width_m: f64,
+    /// Number painted on the end that is landed on along the heading, where it
+    /// is not the heading in tens of degrees: real ones follow the compass.
+    #[serde(default)]
+    pub number: Option<u32>,
+    /// Where its pavement and buildings lie.
+    #[serde(default)]
+    pub layout: Layout,
     /// Radio beacons, if it has any.
     #[serde(default)]
     pub beacons: Option<BeaconsDesc>,
+}
+
+impl AirfieldDesc {
+    /// Numbers of the runway, 1 to 36: along its heading and the other way.
+    pub fn numbers(&self) -> [u32; 2] {
+        let tens = (self.heading_deg / 10.0).round().rem_euclid(36.0) as u32;
+        let along = self.number.unwrap_or(tens);
+        [along, along + 18].map(|n| (n + 35) % 36 + 1)
+    }
 }
 
 /// The beacons of an airfield.
@@ -85,6 +104,8 @@ pub enum SkyPreset {
     HighDesert,
     /// Clean, cool air over a northern sea.
     Nordic,
+    /// Thin, clear air over a green valley among very high mountains.
+    HighMountain,
 }
 
 /// Place used by maps that name none: central Germany.
@@ -96,9 +117,8 @@ pub(crate) fn temperate_europe() -> Place {
     }
 }
 
-/// Optional coarser outer terrain surrounding the high-resolution core.
-/// Both share world (0, 0) as their centre and use the same height range
-/// (`min_m..=max_m`).
+/// Optional coarser outer terrain surrounding the high-resolution core, whose
+/// centre is world (0, 0). Both use the same height range (`min_m..=max_m`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OuterTerrainDesc {
     /// Elevation raster (same `min_m` and `max_m` as the core heightfield).
@@ -115,6 +135,26 @@ pub struct OuterTerrainDesc {
     /// When absent, [`crate::bake::load_or_bake_outer_surface`] bakes one on CPU.
     #[serde(default)]
     pub surface_file: Option<String>,
+    /// World X and Z of its centre in metres, for a core that is not in the
+    /// middle. Multiples of half the core keep the core on whole nodes of the
+    /// terrain's tree.
+    #[serde(default)]
+    pub center_x_m: f64,
+    /// See [`Self::center_x_m`].
+    #[serde(default)]
+    pub center_z_m: f64,
+}
+
+/// Coarse but real land behind the edge of the map, in a square around the
+/// middle of the full map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FarLandDesc {
+    /// Heights. Along the edge of the map they are those of the map.
+    pub heightfield: HeightfieldDesc,
+    /// Colour, PNG, relative to the terrain directory.
+    pub color_file: String,
+    /// Normals east, south and up around 128, PNG.
+    pub normal_file: String,
 }
 
 /// Description of one terrain, read from `<dir>/terrain.ron`.
@@ -144,6 +184,9 @@ pub struct TerrainDesc {
     /// Optional coarser outer terrain covering a larger area around the core.
     #[serde(default)]
     pub outer: Option<OuterTerrainDesc>,
+    /// Land behind the edge, for maps that do not blend into a plain there.
+    #[serde(default)]
+    pub far: Option<FarLandDesc>,
     /// Elevation of the plain beyond the map edge, in metres. The edge of the
     /// heightfield blends down to it, and the sky pass draws flat ground at
     /// this level out to the horizon.
@@ -152,6 +195,10 @@ pub struct TerrainDesc {
     /// beyond the map is then sea at this level instead of a plain.
     #[serde(default)]
     pub sea_level_m: Option<f64>,
+    /// Height that fair-weather clouds stay above, in metres, for a map whose
+    /// few highest summits may stand among them. Otherwise the highest point.
+    #[serde(default)]
+    pub clouds_over_m: Option<f64>,
     /// Width of the band along the map edge where colours blend into the
     /// distant-plain albedo, in metres.
     pub edge_blend_m: f64,
@@ -250,6 +297,8 @@ pub struct Terrain {
     pub land_use: LandUseMap,
     /// Optional coarser outer terrain covering a larger area around the core.
     pub outer: Option<OuterTerrain>,
+    /// Land behind the edge of the full map.
+    pub far: Option<FarGround>,
     /// Shape between the samples; none for a map that was not loaded from
     /// files.
     pub relief: Option<Relief>,
@@ -337,8 +386,9 @@ impl Terrain {
                 oh.min_m,
                 oh.max_m,
             )?;
-            let outer_half = outer_hf.extent_m() * 0.5;
-            let outer_hf = outer_hf.with_origin(DVec2::splat(-outer_half));
+            let outer_half = DVec2::splat(outer_hf.extent_m() * 0.5);
+            let centre = DVec2::new(od.center_x_m, od.center_z_m);
+            let outer_hf = outer_hf.with_origin(centre - outer_half);
             let outer_lu = LandUseMap::load_png(&dir.join(&od.land_use_file))?;
             Some(OuterTerrain {
                 heightfield: outer_hf,
@@ -352,6 +402,20 @@ impl Terrain {
             Some(o) => terrain.with_outer(o)?,
             None => terrain,
         };
+        if let Some(far) = &terrain.desc.far {
+            let h = &far.heightfield;
+            let hf = Heightfield::load_png(
+                &dir.join(&h.file),
+                h.spacing_m,
+                DVec2::ZERO,
+                h.min_m,
+                h.max_m,
+            )?;
+            let half = DVec2::splat(hf.extent_m() * 0.5);
+            let hf = hf.with_origin(terrain.middle_m() - half);
+            let map = (terrain.outer.as_ref()).map_or(&terrain.heightfield, |o| &o.heightfield);
+            terrain.far = Some(FarGround::new(hf, map));
+        }
         terrain.relief = Some(terrain.make_relief());
         let hf = &terrain.heightfield;
         terrain.ways = Ways::load(dir, hf.origin_m(), hf.extent_m())?;
@@ -385,6 +449,7 @@ impl Terrain {
             heightfield,
             land_use,
             outer: None,
+            far: None,
             relief: None,
             ways: None,
         })
@@ -451,6 +516,9 @@ impl Terrain {
     /// to clamped core edge when no outer map exists), with the shape between
     /// the samples.
     pub fn height_at(&self, x: f64, z: f64) -> f64 {
+        if let Some(far) = self.far.as_ref().filter(|_| !self.contains(x, z)) {
+            return far.height_at(x, z);
+        }
         if let Some(r) = &self.relief {
             let outer = self.outer.as_ref().map(|o| &o.heightfield);
             return r.height_at(&self.heightfield, outer, x, z);
@@ -478,6 +546,16 @@ impl Terrain {
             .as_ref()
             .map_or(&self.heightfield, |o| &o.heightfield)
             .origin_m()
+    }
+
+    /// Middle of the full map, world X and Z in metres.
+    pub fn middle_m(&self) -> DVec2 {
+        self.origin_m() + DVec2::splat(0.5 * self.extent_m())
+    }
+
+    /// Height that fair-weather clouds stay above, in metres.
+    pub fn clouds_over_m(&self) -> f64 {
+        self.desc.clouds_over_m.unwrap_or_else(|| self.max_m())
     }
 
     /// Side length of the full map in metres.

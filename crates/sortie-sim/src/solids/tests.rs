@@ -6,9 +6,15 @@ use crate::circuit::APPROACH_MPS;
 use crate::combat::{CombatWorld, PlayerCombatCommands};
 use crate::flight_test::land_north;
 use crate::taxi_driver::drive;
+use sortie_core::airfield::Layout;
 
 fn field() -> Pavement {
     Pavement::new([9840.0, 7680.0], 340.0, 3000.0, 45.0)
+}
+
+/// Srinagar's runway.
+fn srinagar() -> Pavement {
+    Pavement::new([-10_038.3, 5_000.7], 136.05, 3_685.0, 45.0).with_layout(Layout::Srinagar)
 }
 
 /// A world with one jet that rolls at `speed` on the apron, its nose turned
@@ -130,9 +136,7 @@ fn taxi(jet: &AircraftSpec, f: Pavement, route: &TaxiRoute, name: &str) {
     );
 }
 
-#[test]
-fn both_ways_to_the_runway_are_free_for_every_jet() {
-    let f = field();
+fn both_ways_are_free(f: Pavement) {
     for jet in test_jets() {
         let Some(spot) = parking_spot(&f, jet.aero.wingspan_m) else {
             continue;
@@ -144,8 +148,16 @@ fn both_ways_to_the_runway_are_free_for_every_jet() {
 }
 
 #[test]
-fn every_way_back_to_the_stand_is_free_for_every_jet() {
-    let f = field();
+fn both_ways_to_the_runway_are_free_for_every_jet() {
+    both_ways_are_free(field());
+}
+
+#[test]
+fn both_ways_to_the_runway_of_srinagar_are_free_for_every_jet() {
+    both_ways_are_free(srinagar());
+}
+
+fn every_way_back_is_free(f: Pavement) {
     for jet in test_jets() {
         let Some(spot) = parking_spot(&f, jet.aero.wingspan_m) else {
             continue;
@@ -157,6 +169,16 @@ fn every_way_back_to_the_stand_is_free_for_every_jet() {
             }
         }
     }
+}
+
+#[test]
+fn every_way_back_to_the_stand_is_free_for_every_jet() {
+    every_way_back_is_free(field());
+}
+
+#[test]
+fn every_way_back_to_the_stand_of_srinagar_is_free_for_every_jet() {
+    every_way_back_is_free(srinagar());
 }
 
 #[test]
@@ -289,15 +311,18 @@ fn a_client_that_flies_the_crash_again_gets_what_the_server_got() {
 
 #[test]
 fn the_air_above_and_the_runway_are_free() {
-    let f = field();
-    let s = Solids::of(&f);
-    for b in &s.boxes {
-        let (across, _) = f.runway_space(b.at.y, -b.at.x);
-        // The carts beside the parked jets come nearest.
-        assert!(across - b.reach_m > 176.0, "{across}");
-        assert!(b.middle_m + b.half.z < HIGHEST_M - 10.0);
+    for f in [field(), srinagar()] {
+        let s = Solids::of(&f);
+        for b in &s.boxes {
+            let (across, _) = f.runway_space(b.at.y, -b.at.x);
+            // The carts beside the parked jets come nearest; on the other side
+            // nothing stands near the runway.
+            let clear = across - b.reach_m > 51.0 + f.layout.taxi_m();
+            assert!(clear || across + b.reach_m < -75.0, "{across}");
+            assert!(b.middle_m + b.half.z < HIGHEST_M - 10.0);
+        }
+        assert!(s.parked.len() == PARKED_STANDS.len());
     }
-    assert!(s.parked.len() == PARKED_STANDS.len());
 }
 
 #[test]

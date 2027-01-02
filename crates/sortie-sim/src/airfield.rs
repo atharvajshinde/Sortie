@@ -1,6 +1,6 @@
 //! Parking stands and taxi routes of an airfield, as plain numbers.
 //!
-//! Every airfield has the layout of `sortie_core::airfield`, in runway space (metres):
+//! Every airfield has a layout of `sortie_core::airfield`, in runway space (metres):
 //! `across` to the right of the runway heading and `along` it, from the
 //! runway's midpoint. `terrain.frag` paints the lines that the routes follow
 //! and `airbase.rs` in `sortie-render` puts jets, vehicles and buildings
@@ -9,9 +9,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::DVec2;
-use sortie_core::airfield::{
-    CONNECTOR_AT_LENGTH, PARKED_STANDS, PLAYER_STAND, STAND_ACROSS_M, STAND_M, TAXI_OFFSET_M,
-};
+use sortie_core::airfield::{PARKED_STANDS, PLAYER_STAND, STAND_ACROSS_M, STAND_M};
 
 use crate::gear::Pavement;
 
@@ -22,8 +20,6 @@ pub const WIDEST_JET_M: f64 = 13.56;
 /// Least room between two wingtips on the stands (estimated).
 const WINGTIP_ROOM_M: f64 = 4.0;
 
-/// The outer connectors lie at this part of half the runway's length.
-const CONNECTOR_PART: f64 = 2.0 * CONNECTOR_AT_LENGTH;
 /// Where a jet waits before the runway: just short of the painted lines.
 const HOLD_ACROSS_M: f64 = 80.0;
 /// Radius of a turn's middle line. Keeps the widest wing over the pavement.
@@ -145,6 +141,19 @@ impl Pavement {
         ]
     }
 
+    /// Render-world `[x, z]` of a place on the standard base, which the
+    /// layout of this field may have put elsewhere.
+    pub fn base_xz(&self, across_m: f64, along_m: f64) -> [f64; 2] {
+        let (across, along) = self.layout.placed((across_m, along_m));
+        self.world_xz(across, along)
+    }
+
+    /// The link at the end of the runway that lies towards `sign`.
+    fn end_link_m(&self, sign: f64) -> f64 {
+        let (near, _, far) = self.layout.link_ends_m(self.half_length_m);
+        if sign < 0.0 { near } else { far }
+    }
+
     /// `(across, along)` of a render-world point.
     pub fn runway_space(&self, x_m: f64, z_m: f64) -> (f64, f64) {
         let (s, c) = self.heading_rad.sin_cos();
@@ -162,7 +171,7 @@ impl Pavement {
 /// The stand for a jet of this wingspan, or `None` if it is too wide for all.
 pub fn parking_spot(field: &Pavement, wingspan_m: f64) -> Option<ParkingSpot> {
     let place = |across_m: f64, stand: i32| ParkingSpot {
-        ground_m: field.world_xz(across_m, f64::from(stand) * STAND_M),
+        ground_m: field.base_xz(across_m, f64::from(stand) * STAND_M),
         heading_rad: (field.heading_rad - FRAC_PI_2).rem_euclid(2.0 * PI),
         stand,
     };
@@ -184,12 +193,13 @@ pub fn parking_spot(field: &Pavement, wingspan_m: f64) -> Option<ParkingSpot> {
 /// run at `end`, with the last metres on the runway's centreline.
 pub fn taxi_route(field: &Pavement, spot: &ParkingSpot, end: RunwayEnd) -> TaxiRoute {
     let (across, along) = field.runway_space(spot.ground_m[0], spot.ground_m[1]);
-    let connector = -end.sign() * CONNECTOR_PART * field.half_length_m;
+    let connector = field.end_link_m(-end.sign());
+    let taxi = field.layout.taxi_m();
     let line_up = connector + end.sign() * (TURN_RADIUS_M + LINE_UP_M);
     let corners = [
         DVec2::new(across, along),
-        DVec2::new(TAXI_OFFSET_M, along),
-        DVec2::new(TAXI_OFFSET_M, connector),
+        DVec2::new(taxi, along),
+        DVec2::new(taxi, connector),
         DVec2::new(0.0, connector),
         DVec2::new(0.0, line_up),
     ];
@@ -209,17 +219,18 @@ pub fn arrival_route(
     let come_in = along + COME_IN_BESIDE_M;
     let round = across + TURNED_BEFORE_M + STAND_TURN_M;
     let off = match exit {
-        Exit::Middle => 0.0,
-        Exit::Last => run.sign() * CONNECTOR_PART * field.half_length_m,
+        Exit::Middle => field.layout.link_ends_m(field.half_length_m).1,
+        Exit::Last => field.end_link_m(run.sign()),
     };
+    let taxi = field.layout.taxi_m();
     let mut corners = vec![
         DVec2::new(0.0, off - run.sign() * (TURN_RADIUS_M + LINE_UP_M)),
         DVec2::new(0.0, off),
     ];
     // The middle link leads straight to the way in.
     if (off - come_in).abs() > 1.0 {
-        corners.push(DVec2::new(TAXI_OFFSET_M, off));
-        corners.push(DVec2::new(TAXI_OFFSET_M, come_in));
+        corners.push(DVec2::new(taxi, off));
+        corners.push(DVec2::new(taxi, come_in));
     }
     let wide = corners.len() - 1;
     corners.extend([
@@ -377,20 +388,26 @@ impl TaxiRoute {
 mod tests {
     use super::*;
     use crate::aircraft::test_jets;
+    use sortie_core::airfield::Layout;
 
-    /// Airfields of several headings and sizes; the first is the Sierra's.
-    fn fields() -> [Pavement; 3] {
+    /// Airfields of several headings, sizes and layouts; the first is the
+    /// Sierra's, the last Srinagar's.
+    fn fields() -> [Pavement; 4] {
         [
-            (340.0, 3000.0, 45.0),
-            (75.0, 2400.0, 45.0),
-            (200.0, 3600.0, 60.0),
+            (340.0, 3000.0, 45.0, Layout::Standard),
+            (75.0, 2400.0, 45.0, Layout::Standard),
+            (200.0, 3600.0, 60.0, Layout::Standard),
+            (136.05, 3685.0, 45.0, Layout::Srinagar),
         ]
-        .map(|(heading, length, width): (f64, f64, f64)| Pavement {
-            centre_m: [9840.0, 7680.0],
-            heading_rad: heading.to_radians(),
-            half_length_m: 0.5 * length,
-            half_width_m: 0.5 * width,
-        })
+        .map(
+            |(heading, length, width, layout): (f64, f64, f64, _)| Pavement {
+                centre_m: [9840.0, 7680.0],
+                heading_rad: heading.to_radians(),
+                half_length_m: 0.5 * length,
+                half_width_m: 0.5 * width,
+                layout,
+            },
+        )
     }
 
     fn routes() -> impl Iterator<Item = (Pavement, ParkingSpot, RunwayEnd, TaxiRoute)> {
@@ -420,7 +437,10 @@ mod tests {
                 assert!(!PARKED_STANDS.contains(&spot.stand));
                 let (_, along) = f.runway_space(spot.ground_m[0], spot.ground_m[1]);
                 for taken in PARKED_STANDS {
-                    let between = (along - f64::from(taken) * STAND_M).abs();
+                    let taken = f
+                        .layout
+                        .placed((STAND_ACROSS_M, f64::from(taken) * STAND_M));
+                    let between = (along - taken.1).abs();
                     assert!(between - 0.5 * (span + WIDEST_JET_M) >= WINGTIP_ROOM_M);
                 }
             }

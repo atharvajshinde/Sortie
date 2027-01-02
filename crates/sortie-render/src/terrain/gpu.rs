@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
+use sortie_core::airfield::Layout;
 use sortie_gl::{
     AttribKind, Buffer, BufferKind, BufferUsage, Filter, Gl, GlError, IndexType, Texture2d,
     TextureDesc, TextureFormat, VertexArray, VertexAttribute, Wrap,
@@ -17,12 +18,13 @@ use sortie_terrain::pack::Pack;
 
 use crate::atmosphere::QualityTier;
 use crate::color::Srgb8;
+use crate::far_land::FarLand;
 use crate::hd_tiles::HdTiles;
 use crate::materials::GroundTextures;
 use crate::near_ground::{NearDraw, NearGround};
 use crate::sea::{Reach, Sea, ShoreMap};
 
-use super::culling::lod_settings_for_tier;
+use super::culling::lod_for_tier;
 use super::{ATTR_GRID, HEIGHT_ATTRIBUTE, HEIGHT_STRIDE_BYTES};
 
 /// Outer map textures and world mapping for a nested terrain.
@@ -54,6 +56,8 @@ pub struct TerrainGpu {
     pub(super) near: NearGround,
     pub(super) horizon: Horizon,
     pub(super) hd: Option<HdTiles>,
+    /// Land behind the edge of the map.
+    pub(super) far: Option<FarLand>,
     pub(super) sea: Option<Sea>,
     pub(super) origin_m: DVec2,
     pub(super) extent_m: f64,
@@ -94,9 +98,8 @@ impl TerrainGpu {
                     terrain.heightfield.size()
                 ),
             })?;
-        let settings = lod_settings_for_tier(tier, &tree);
-        let ranges =
-            LodRanges::new(tree.levels(), &settings).with_finer(settings.morph_start_ratio);
+        let (settings, ranges) = lod_for_tier(tier, &tree);
+        let ranges = ranges.with_finer(settings.morph_start_ratio);
         let heights = surface.pack_heights().cloned();
         let near = NearGround::new(
             surface,
@@ -260,7 +263,9 @@ impl TerrainGpu {
             None
         };
 
-        let tex_bytes = macro_tex.size_bytes()
+        let far = FarLand::new(gl, terrain, tier)?;
+        let tex_bytes = far.as_ref().map_or(0, FarLand::size_bytes)
+            + macro_tex.size_bytes()
             + surface_tex.size_bytes()
             + ground.size_bytes()
             + outer_tex
@@ -296,6 +301,7 @@ impl TerrainGpu {
             near,
             horizon,
             hd,
+            far,
             origin_m: terrain.heightfield.origin_m(),
             extent_m: terrain.heightfield.extent_m(),
             sea,
@@ -362,18 +368,23 @@ pub(super) struct RunwaySurface {
     pub(super) dir_xz: [f32; 2],
     pub(super) size_m: [f32; 2],
     pub(super) digits: [f32; 4],
+    /// `Layout::lamps_moved_m` of the field.
+    pub(super) moved_m: [f32; 4],
+    /// Whether there is pavement on the left of the runway too.
+    pub(super) civil: bool,
 }
 
 impl RunwaySurface {
     fn from_desc(af: &sortie_terrain::desc::AirfieldDesc) -> Self {
         let hdg = af.heading_deg.to_radians();
-        let along = runway_designator(af.heading_deg);
-        let reciprocal = runway_designator(af.heading_deg + 180.0);
+        let [along, reciprocal] = af.numbers().map(painted_digits);
         Self {
             center_xz_m: [af.center_x_m as f32, af.center_z_m as f32],
             dir_xz: [hdg.sin() as f32, -hdg.cos() as f32],
             size_m: [af.length_m as f32, af.width_m as f32],
             digits: [along.0, along.1, reciprocal.0, reciprocal.1],
+            moved_m: af.layout.lamps_moved_m(),
+            civil: af.layout == Layout::Srinagar,
         }
     }
 
@@ -385,22 +396,24 @@ impl RunwaySurface {
         let rel = mid_m - of(self.center_xz_m);
         let (across, along) = (rel.dot(DVec2::new(-dir.y, dir.x)), rel.dot(dir));
         // The far lamps shine to 480 m.
-        across > -0.5 * size.y - 16.0 - radius_m
+        let beside = across > -0.5 * size.y - 16.0 - radius_m
             && across < 480.0 + radius_m
-            && along.abs() < 0.5 * size.x + 80.0 + radius_m
+            && along.abs() < 0.5 * size.x + 80.0 + radius_m;
+        let civil = self.civil
+            && across > -450.0 - radius_m
+            && across < 130.0 + radius_m
+            && along > -2_140.0 - radius_m
+            && along < -1_500.0 + radius_m;
+        beside || civil
     }
 }
 
 /// `AIRFIELD_FAR_M` in `terrain.frag`: from here on the airfield is faded out.
 const AIRFIELD_FAR_M: f64 = 5000.0;
 
-/// Painted designator for a runway heading in degrees, as (tens, units);
-/// tens is -1 for single-digit numbers, which carry no leading zero.
-pub(super) fn runway_designator(heading_deg: f64) -> (f32, f32) {
-    let mut n = (heading_deg.rem_euclid(360.0) / 10.0).round() as i32 % 36;
-    if n == 0 {
-        n = 36;
-    }
+/// A runway number as it is painted, (tens, units); tens is -1 for
+/// single-digit numbers, which carry no leading zero.
+pub(super) fn painted_digits(n: u32) -> (f32, f32) {
     let tens = if n >= 10 { (n / 10) as f32 } else { -1.0 };
     (tens, (n % 10) as f32)
 }
