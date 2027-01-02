@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn every_shipped_livery_fits_its_model() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             let dir = data.join(jet);
             let all = Liveries::load(&dir).expect("liveries.ron");
             // The Altair never fights or flies in a squadron.

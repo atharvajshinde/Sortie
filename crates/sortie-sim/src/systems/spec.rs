@@ -641,12 +641,13 @@ mod tests {
     use crate::aircraft::AircraftSpec;
     use crate::stores::StoresSpec;
 
-    const JETS: [(&str, usize); 6] = [
+    const JETS: [(&str, usize); 7] = [
         ("f16c", 1),
         ("f15c", 2),
         ("fa18c", 2),
         ("f22a", 2),
         ("f35a", 1),
+        ("tejas", 1),
         ("xf15", 2),
     ];
 

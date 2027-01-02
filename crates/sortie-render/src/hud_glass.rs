@@ -175,7 +175,7 @@ mod tests {
             corner(-0.097, -0.0925),
         ];
         let pane = |id| Pane::of(id, Some(corners), eye);
-        for id in ["f15c", "fa18c", "f35a", "xf15"] {
+        for id in ["f15c", "fa18c", "f35a", "tejas", "xf15"] {
             assert_eq!(pane(id), None, "{id}");
         }
         for id in ["f16c", "f22a"] {

@@ -382,16 +382,17 @@ pub(super) fn load_rows(d: &MenuData<'_>, loadout: &str) -> Vec<Row> {
             fuel,
         ];
     }
+    let [infrared, guided] = d.stores.missiles.full();
     let mut rows = vec![
         fact("Gun", format!("{name}, {rounds} rounds")),
         fact(
             "Heat-seeking",
-            format!("{} × AIM-9M", hung.count(StoreKind::Aim9m)),
+            format!("{} × {infrared}", hung.count(StoreKind::Aim9m)),
         ),
     ];
     let radar = hung.count(StoreKind::Aim120c);
     if radar > 0 {
-        rows.push(fact("Radar-guided", format!("{radar} × AIM-120C")));
+        rows.push(fact("Radar-guided", format!("{radar} × {guided}")));
     }
     let bombs = hung.count(StoreKind::Mk82);
     if bombs > 0 {

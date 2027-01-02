@@ -15,6 +15,7 @@ use std::f64::consts::PI;
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 use sortie_core::rng::SplitMix64;
+use sortie_core::stores::MissileMake;
 
 use crate::GRAVITY_MPS2;
 use crate::atmosphere::AtmosphereSample;
@@ -146,6 +147,42 @@ impl MissileSpec {
                 (3.50, 0.31),
                 (4.50, 0.27),
             ]),
+        }
+    }
+
+    /// R-73. Mass, size and warhead are published; the rest is estimated, from the
+    /// AIM-9M by mass: a bigger motor, and vanes in its jet for tighter turns.
+    pub fn r73() -> Self {
+        Self {
+            name: "R-73".to_owned(),
+            source: "Export catalogue of the Russian FSVTS: 105 kg, 0.17 m. Rosoboronexport: 8 kg warhead"
+                .to_owned(),
+            launch_mass_kg: 105.0,
+            burnout_mass_kg: 72.0,
+            diameter_m: 0.170,
+            burn_time_s: 5.5,
+            thrust_n: 15_000.0,
+            max_g: 40.0,
+            gimbal_limit_rad: 45.0f64.to_radians(),
+            ..Self::aim9m()
+        }
+    }
+
+    /// Derby. Mass and size are published; the rest is estimated, from the
+    /// AIM-120C by mass: a smaller motor, and so less reach.
+    pub fn derby() -> Self {
+        Self {
+            name: "Derby".to_owned(),
+            source:
+                "Flight International: 118 kg, 3.6 m, 0.16 m. Airforce Technology: 23 kg warhead"
+                    .to_owned(),
+            launch_mass_kg: 118.0,
+            burnout_mass_kg: 82.0,
+            diameter_m: 0.160,
+            burn_time_s: 6.5,
+            thrust_n: 12_500.0,
+            max_flight_time_s: 65.0,
+            ..Self::aim120c()
         }
     }
 
@@ -453,6 +490,8 @@ pub struct ActiveMissile {
     pub id: u64,
     /// Launching aircraft entity id.
     pub shooter_id: u32,
+    /// Whose it is, which says how it flies.
+    pub make: MissileMake,
     /// What it follows.
     pub track: MissileTrack,
     /// Radar guidance of an AIM-120C; an AIM-9 has none.
@@ -495,6 +534,7 @@ impl ActiveMissile {
         Self {
             id,
             shooter_id,
+            make: MissileMake::default(),
             track: target_id.map_or(MissileTrack::Lost, MissileTrack::Aircraft),
             radar: None,
             prev_pos_ned_m: pos,
@@ -537,6 +577,7 @@ impl ActiveMissile {
         Self {
             id: 0,
             shooter_id,
+            make: MissileMake::default(),
             track: MissileTrack::Aircraft(target.id),
             radar: Some(RadarGuide::from_ship(target)),
             prev_pos_ned_m: pos_ned_m,
@@ -548,6 +589,12 @@ impl ActiveMissile {
             rng: SplitMix64::new(0),
             decoy_check_accum_s: 0.0,
         }
+    }
+
+    /// The same missile of another make.
+    pub fn of(mut self, make: MissileMake) -> Self {
+        self.make = make;
+        self
     }
 
     /// The same missile with a number, and luck of its own.
@@ -585,6 +632,8 @@ pub struct MissileScene<'a> {
     pub aim9: &'a MissileSpec,
     /// AIM-120C.
     pub aim120: &'a MissileSpec,
+    /// R-73 and Derby.
+    pub indian: &'a [MissileSpec; 2],
     /// What a warship fires.
     pub ship: &'a MissileSpec,
     /// Every aircraft.
@@ -622,8 +671,11 @@ where
         let mut m = missiles[i].clone();
         let spec = match m.radar {
             Some(g) if g.needs_light => scene.ship,
-            Some(_) => scene.aim120,
-            None => scene.aim9,
+            radar => match (m.make, radar.is_some()) {
+                (MissileMake::American, false) => scene.aim9,
+                (MissileMake::American, true) => scene.aim120,
+                (MissileMake::Indian, radar) => &scene.indian[usize::from(radar)],
+            },
         };
         let area = spec.ref_area_m2();
         m.prev_pos_ned_m = m.pos_ned_m;
@@ -852,6 +904,7 @@ mod tests {
 
     fn scene<'a>(
         aim9: &'a MissileSpec,
+        indian: &'a [MissileSpec; 2],
         targets: &'a [IrAircraftSource],
         flares: &'a [Flare],
         clouds: &'a Clouds,
@@ -859,6 +912,7 @@ mod tests {
         MissileScene {
             aim9,
             aim120: aim9,
+            indian,
             ship: aim9,
             targets,
             flares,
@@ -991,7 +1045,13 @@ mod tests {
                 peak_speed = peak_speed.max(m.vel_ned_mps.length());
             }
             let dets = step_missiles(
-                &scene(&spec, &[tgt], &[], &Clouds::default()),
+                &scene(
+                    &spec,
+                    &[MissileSpec::r73(), MissileSpec::derby()],
+                    &[tgt],
+                    &[],
+                    &Clouds::default(),
+                ),
                 &mut missiles,
                 &still,
                 &ground,
@@ -1040,7 +1100,13 @@ mod tests {
         let mut hit = None;
         for _ in 0..(30 * 120) {
             let dets = step_missiles(
-                &scene(&spec, &[tgt_gimbal], &[], &Clouds::default()),
+                &scene(
+                    &spec,
+                    &[MissileSpec::r73(), MissileSpec::derby()],
+                    &[tgt_gimbal],
+                    &[],
+                    &Clouds::default(),
+                ),
                 &mut missiles,
                 &still,
                 &ground,
@@ -1108,7 +1174,13 @@ mod tests {
 
             step_flares(&mut flares, &still, &ground, SIM_DT_S);
             let dets = step_missiles(
-                &scene(&spec, &[tgt], &flares, &Clouds::default()),
+                &scene(
+                    &spec,
+                    &[MissileSpec::r73(), MissileSpec::derby()],
+                    &[tgt],
+                    &flares,
+                    &Clouds::default(),
+                ),
                 &mut missiles,
                 &still,
                 &ground,

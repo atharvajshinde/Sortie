@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs/aircraft-gallery/liveries.jpg"
-JETS = {"f16c": "F-16C", "f15c": "F-15C", "fa18c": "F/A-18C", "f22a": "F-22A", "f35a": "F-35A"}
+JETS = {"f16c": "F-16C", "f15c": "F-15C", "fa18c": "F/A-18C", "f22a": "F-22A", "f35a": "F-35A", "tejas": "Tejas"}
 LIVERIES = ("standard", "aggressor", "display", "leader", "black")
 ROWS = (("high", "quarter"), ("high", "rear-quarter"), ("potato", "quarter"))
 CELL = (480, 270)

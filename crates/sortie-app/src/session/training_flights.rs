@@ -268,7 +268,7 @@ impl Pilot {
                 level(s, drone.pos_ned_m, 4_500.0, 230.0);
                 s.locked_target_id = Some(near);
             }
-            ("40_check_f35a", 2) => self.fight(s, &ground, true),
+            ("40_check_f35a" | "43_check_tejas", 2) => self.fight(s, &ground, true),
             (_, 2) if !high => sink(s, ahead, 5_000.0, 230.0, 40.0),
             (_, 2) => {
                 self.away = true;
@@ -347,7 +347,7 @@ impl Pilot {
                     s.pending_fire_aim120 = true;
                 }
             }
-            ("33_meet_f22a", _) | ("35_meet_xf15", 0) => {
+            ("33_meet_f22a", _) | ("35_meet_xf15", 0) | ("42_meet_tejas", 3) => {
                 let slow = st.tas_mps < 125.0;
                 let by = ControlInputs {
                     roll: (-roll * 1.5).clamp(-0.5, 0.5),
@@ -360,9 +360,10 @@ impl Pilot {
             ("35_meet_xf15", _) => {
                 sink(s, ahead, (alt - 800.0).max(6_500.0), 900.0, 60.0);
             }
-            ("34_meet_f35a", 0) => self.fight(s, ground, true),
+            ("34_meet_f35a" | "42_meet_tejas", 0) => self.fight(s, ground, true),
             ("34_meet_f35a", 1) => level(s, ahead, alt, 220.0),
             ("34_meet_f35a", _) => bank(s, if stage == 2 { -1.2 } else { 1.2 }, 0.1),
+            ("42_meet_tejas", _) => bank(s, if stage == 1 { -1.2 } else { 1.2 }, 0.1),
             _ => panic!("nobody has met {id}"),
         }
     }
@@ -903,6 +904,11 @@ fn every_lesson_of_the_f22a_is_won() {
 #[test]
 fn every_lesson_of_the_f35a_is_won() {
     programme_is_won("f35a");
+}
+
+#[test]
+fn every_lesson_of_the_tejas_is_won() {
+    programme_is_won("tejas");
 }
 
 #[test]

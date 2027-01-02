@@ -1,5 +1,5 @@
-"""External stores: AIM-9M, AIM-120C, Mk 82, a twin bomb rack, fuel tanks and
-the F/A-18C's refuelling probe.
+"""External stores: AIM-9M, AIM-120C, R-73, Derby, Mk 82, a twin bomb rack, fuel
+tanks and the F/A-18C's refuelling probe.
 
     python tools/blender/stores.py --out-dir data/stores
 
@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONT = Path(__file__).resolve().parents[2] / "data/fonts/src/B612-Bold.ttf"
-ATLAS = (2048, 1024)
+ATLAS = (2048, 1536)
 PX_PER_M = 540.0
 PAD = 4
 
@@ -31,6 +31,8 @@ PAD = 4
 AIM120 = (3.655, 0.089)
 AIM9 = (2.870, 0.0635)
 MK82 = (2.220, 0.1365)
+R73 = (2.920, 0.085)
+DERBY = (3.620, 0.080)
 
 # Atlas rectangles in pixels: x, y, width, height.
 RECTS = {
@@ -44,6 +46,12 @@ RECTS = {
     "fin82": (1550, 446, 230, 90),
     "rack": (1212, 600, 820, 170),
     "tank": (1566, 862, 470, 154),
+    "r73": (4, 1030, 1577, 288),
+    "derby": (4, 1326, 1955, 200),
+    "fin73": (1590, 1030, 200, 130),
+    "tail73": (1590, 1168, 200, 140),
+    "finderby": (1800, 1030, 200, 130),
+    "tailderby": (1800, 1168, 230, 140),
     "steel": (1570, 790, 60, 60),
     "black": (1640, 790, 60, 60),
 }
@@ -242,6 +250,46 @@ def aim9(tier, lod):
     return m
 
 
+def r73(tier, lod):
+    """R-73: length and diameter published; the places of its fins are estimates."""
+    m, (ln, r) = Mesh(), R73
+    segs, steps = DETAIL[tier][lod]
+    dome = [(0.0, 0.0), (0.008, 0.024), (0.026, 0.042), (0.055, 0.052)] if lod == 0 else [(0.0, 0.0), (0.040, 0.050)]
+    prof = dome + [(0.075, 0.056), (0.30, 0.070), (0.62, 0.080), (0.86, r), (ln - 0.03, r), (ln, r * 0.92)]
+    prof += [(ln, r * 0.66), (ln - 0.07, r * 0.42), (ln - 0.07, 0.0)] if lod == 0 else [(ln, 0.0)]
+    lathe(m, ln, prof, segs, "r73")
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        fin(m, ln, (0.30, 0.42), (0.36, 0.42), 0.066, 0.125, 0.008, a, "fin73", lod == 2)
+        fin(m, ln, (0.62, 0.84), (0.74, 0.84), 0.076, 0.190, 0.012, a, "fin73", lod == 2)
+        fin(m, ln, (2.36, 2.86), (2.62, 2.86), r * 0.95, 0.255, 0.013, a, "tail73", lod == 2)
+        if lod == 0:
+            # Vanes in the jet of the motor.
+            c = (math.sin(a) * r * 0.5, math.cos(a) * r * 0.5, -ln / 2 - 0.012)
+            box(m, c, (0.006, 0.040, 0.030), "steel", -a)
+    if lod == 0:
+        for s in (1.10, 1.75, 2.25):
+            box(m, (0, r + 0.010, ln / 2 - s), (0.034, 0.032, 0.062), "steel")
+    return m
+
+
+def derby(tier, lod):
+    """Derby: length and diameter published; its fins are estimates."""
+    m, (ln, r) = Mesh(), DERBY
+    segs, steps = DETAIL[tier][lod]
+    prof = ogive(0.48, r, 0.0, steps) + [(ln - 0.03, r), (ln, r * 0.92)]
+    prof += [(ln, r * 0.70), (ln - 0.08, r * 0.44), (ln - 0.08, 0.0)] if lod == 0 else [(ln, 0.0)]
+    lathe(m, ln, prof, segs, "derby")
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        fin(m, ln, (1.02, 1.26), (1.17, 1.26), r * 0.95, 0.215, 0.012, a, "finderby", lod == 2)
+        fin(m, ln, (2.92, 3.50), (3.28, 3.50), r * 0.95, 0.320, 0.014, a, "tailderby", lod == 2)
+    if lod == 0:
+        for s in (1.45, 2.10, 2.75):
+            box(m, (0, r + 0.008, ln / 2 - s), (0.034, 0.030, 0.070), "steel")
+    return m
+
+
 def mk82(tier, lod):
     m, (ln, r) = Mesh(), MK82
     segs, steps = DETAIL[tier][lod]
@@ -306,6 +354,8 @@ TANKS = {
     "tank_330_body": (4.70, 0.365, 0.06),
     "tank_610": (6.10, 0.420, 0.10),  # F-15C, on the pylon of its model
     "tank_600": (6.10, 0.420, 0.30),  # F-22A
+    "tank_1200l": (5.00, 0.330, 0.02),  # Tejas, on the pylons of its model
+    "tank_725l": (4.20, 0.280, 0.02),
 }
 
 
@@ -440,7 +490,32 @@ def paint():
         p.groove("mk82", ln, s)
     p.screws("mk82", ln, 1.60, 12)
     p.text("mk82", ln, 0.98, "BOMB 500 LB MK 82", 28, (186, 152, 48))
-    for name, rgb in (("wing120", grey), ("tail120", grey), ("canard9", (158, 163, 166)), ("tail9", (158, 163, 166)), ("fin82", (68, 72, 52))):
+    # R-73: white, a dark seeker and a metal tail. Derby: pale grey.
+    ln = R73[0]
+    white = (196, 198, 196)
+    p.ring("r73", ln, 0, ln, white, 0.45)
+    p.ring("r73", ln, 0, 0.058, (20, 18, 22), 0.10)
+    p.ring("r73", ln, 0.058, 0.30, (128, 130, 131), 0.38, 0.6)
+    p.ring("r73", ln, 1.02, 1.06, (186, 146, 34), 0.50)
+    p.ring("r73", ln, 1.30, 1.34, (98, 62, 38), 0.50)
+    p.ring("r73", ln, ln - 0.06, ln, dark, 0.45, 0.7)
+    for s in (0.30, 0.58, 0.90, 1.22, 2.32):
+        p.groove("r73", ln, s)
+    for s in (0.55, 0.94, 1.26):
+        p.screws("r73", ln, s, 10)
+    p.text("r73", ln, 1.62, "R-73", 34, (52, 55, 58))
+    ln = DERBY[0]
+    p.ring("derby", ln, 0, ln, (172, 176, 178), 0.48)
+    p.ring("derby", ln, 0, 0.48, (190, 188, 180), 0.40)
+    p.ring("derby", ln, 1.34, 1.39, (186, 146, 34), 0.50)
+    p.ring("derby", ln, 1.84, 1.89, (98, 62, 38), 0.50)
+    p.ring("derby", ln, ln - 0.06, ln, dark, 0.45, 0.7)
+    for s in (0.48, 0.96, 1.32, 1.78, 2.86):
+        p.groove("derby", ln, s)
+    for s in (0.52, 1.36, 1.82):
+        p.screws("derby", ln, s, 10)
+    p.text("derby", ln, 2.30, "DERBY", 30, (52, 55, 58))
+    for name, rgb in (("fin73", white), ("tail73", white), ("finderby", (172, 176, 178)), ("tailderby", (172, 176, 178)), ("wing120", grey), ("tail120", grey), ("canard9", (158, 163, 166)), ("tail9", (158, 163, 166)), ("fin82", (68, 72, 52))):
         x, y, w, h = RECTS[name]
         p.fill((x - PAD, y - PAD, x + w + PAD, y + h + PAD), rgb, 0.50)
         # Worn leading edges and a hinge line at the root.
@@ -548,7 +623,7 @@ def write_glb(path, meshes, images):
     path.write_bytes(out + struct.pack("<I4s", len(blob), b"BIN\0") + bytes(blob))
 
 
-BUILD = {"aim9m": aim9, "aim120c": aim120, "mk82": mk82, "rack_twin": rack, "probe": probe}
+BUILD = {"aim9m": aim9, "aim120c": aim120, "r73": r73, "derby": derby, "mk82": mk82, "rack_twin": rack, "probe": probe}
 BUILD |= {name: tank(size) for name, size in TANKS.items()}
 
 

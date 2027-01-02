@@ -10,9 +10,9 @@ use sortie_sim::airframe::Airframe;
 /// this list is what goes over the network, so a change needs a new protocol
 /// version. It is shorter than [`sortie_sim::aircraft::JETS`], all the jets of
 /// the game: the XF-15, which only flies alone, is missing.
-pub const ONLINE_JETS: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+pub const ONLINE_JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas"];
 /// Their short names, in the same order.
-pub const JET_NAMES: [&str; 5] = ["F-16C", "F-15C", "F/A-18C", "F-22A", "F-35A"];
+pub const JET_NAMES: [&str; 6] = ["F-16C", "F-15C", "F/A-18C", "F-22A", "F-35A", "Tejas"];
 /// Bits for a place in [`ONLINE_JETS`].
 pub(crate) const JET_BITS: u32 = 3;
 

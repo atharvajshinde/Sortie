@@ -16,6 +16,8 @@ the look of the world is in [`art-bible.md`](art-bible.md), and the models and t
 | Numbers of aircraft name a public source, or say `estimated` | A reader can check them |
 | SI units inside, with the unit in the name (`speed_mps`) | Units are converted only on the screen and in files |
 | No game engine, no copyleft code | It keeps the build small and the licence MIT or Apache 2.0. `cargo deny` checks it |
+| A store file says `missiles: Indian`; the code knows one heat seeker and one radar missile per jet | The Tejas fires the R-73 and the Derby through the same seats, keys and network messages as the AIM-9 and AIM-120 |
+| The inner elevons of the Tejas are the nodes `stabilator_*`, the outer ones `flaperon_*` | A tailless jet needs no new surfaces in the rig, the damage model or the network |
 
 ## The Himalayas
 

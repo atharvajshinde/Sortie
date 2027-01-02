@@ -2,7 +2,8 @@
 
 Each petal is a node of its own, hinged at the collar: `nozzle_petal_L_0` and so
 on. It is exported at its narrowest, and `<node>_alt` holds the widest, as on
-the F-16C. The collar stays the source's; its petals, one fixed cone, go.
+the F-16C. A jet with one engine (`single`) has one set, `nozzle_petal_0` and so on.
+The collar stays the source's; its petals, one fixed cone, go.
 
 The number of petals is that of the real engines: 15 on the F100, 12 on the
 F404. The radii are estimates: the source's own cone lies between the narrow
@@ -61,9 +62,10 @@ def build(j, pieces):
         parts.append(tb([o + V(0, 0, deep - 0.17) + d * bore * 0.25, o + V(0, 0, deep - 0.18) + d * bore], 0.010, 4, "burner", (False, False)))
     parts.append(lathe([(bore + 0.01, deep), (0.14, deep), (0.11, deep - 0.12), (0.0005, deep - 0.30)], 24, "turbine", at(o)).flip())
     collar.append(m.part("fuselage", merge(*parts), 0.45, MID))
-    for q in collar:
+    sides = (1,) if s.get("single") else (1, -1)
+    for q in collar if len(sides) > 1 else ():
         m.copy(q, "fuselage", across)
-    for sx in (1, -1):
+    for sx in sides:
         j.shells.append((skin if sx > 0 else skin + across[:3, 3], ("petal",), 10))
     petals(j, s, V(o[0], o[1], hinge), hinge - lip, across)
     m.node("nozzle_exit_radii", "root", at(V(s["narrow"], s["wide"], 0)))
@@ -124,10 +126,11 @@ def petals(j, s, c, length, across):
         q.p, q.n = q.p @ turn[:3, :3].T + turn[:3, 3], q.n @ turn[:3, :3].T
         made[key] = (q, turn)
 
-    for side, shift in (("L", np.eye(4)), ("R", across)):
+    sides = (("", np.eye(4)),) if s.get("single") else (("L_", np.eye(4)), ("R_", across))
+    for side, shift in sides:
         for k in range(n):
             turn = shift @ at(c) @ rot((0, 0, 1), pitch * k) @ at(-c)
-            name = f"nozzle_petal_{side}_{k}"
+            name = f"nozzle_petal_{side}{k}"
             m.node(name, "root", turn @ base, alt=turn @ lift @ base)
             place("blade", blade, name, turn, 0.9, (0.5, 0.0, 0.0))
             deep = 2 if n % 2 and k == n - 1 else k % 2

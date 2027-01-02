@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn store_stations_are_the_hardpoints_of_the_model() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a"] {
+        for id in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas"] {
             let dir = data.join("aircraft").join(id);
             let spec = StoresSpec::load(&dir.join("stores.ron")).expect("stores.ron");
             for tier in [AircraftAssetTier::High, AircraftAssetTier::Potato] {

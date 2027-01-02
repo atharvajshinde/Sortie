@@ -21,6 +21,8 @@ const DISPLAY_QUAD_NAMES: &[&str] = &[
     "mfd_C",
     "rwr",
     "ded",
+    "standby_L",
+    "standby_R",
 ];
 
 /// Loads a single `.glb` file from disk, decoding all embedded textures.

@@ -6,7 +6,7 @@ use sortie_render::avionics::{MOST_STATIONS, StationMark, StoresReadout, TextLin
 use sortie_sim::SIM_DT_S;
 use sortie_sim::combat::CombatTickEvents;
 use sortie_sim::frames::render_to_ned_pos;
-use sortie_sim::stores::{StoreKind, StoresState};
+use sortie_sim::stores::{MissileMake, StoreKind, StoresState};
 use sortie_sim::systems::{BOMB_COUNT, BOMB_SPACING_M, Refusal, Switch, station};
 use sortie_terrain::Terrain;
 
@@ -125,6 +125,14 @@ impl FlightSession {
         slot.map(|s| s.pos_body_m)
     }
 
+    /// The note with the name of the jet's own missile.
+    pub(super) fn say(&self, american: &'static str, indian: &'static str) -> &'static str {
+        match self.stores_spec.missiles {
+            MissileMake::American => american,
+            MissileMake::Indian => indian,
+        }
+    }
+
     /// Why an AIM-9 or an AIM-120 cannot leave yet.
     pub(super) fn missile_waits(&self, kind: StoreKind) -> Option<&'static str> {
         let player = self.world.player();
@@ -139,9 +147,9 @@ impl FlightSession {
         if self.stores_spec.bays.is_some() && self.inputs.panel.on(doors) {
             Some("BAY DOORS SHUT")
         } else if main && player.armament.warmed < 1.0 {
-            Some("AIM-120 WARMING UP")
+            Some(self.say("AIM-120 WARMING UP", "DERBY WARMING UP"))
         } else if !main && !player.armament.seeker_is_cold() {
-            Some("AIM-9 SEEKER COOLING")
+            Some(self.say("AIM-9 SEEKER COOLING", "R-73 SEEKER COOLING"))
         } else if self.stores().next(kind, false).is_none() && self.stores().count(kind) > 0 {
             Some("MISSILE HUNG: JETTISON IT")
         } else {
@@ -220,7 +228,7 @@ mod tests {
     use super::*;
     use crate::cockpit::Role;
 
-    const ARMED: [&str; 5] = ["f16c", "f15c", "fa18c", "f22a", "f35a"];
+    const ARMED: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas"];
 
     /// A jet in the air with this loadout, the weapons live.
     fn armed(jet: &str, loadout: usize) -> (Terrain, FlightSession) {

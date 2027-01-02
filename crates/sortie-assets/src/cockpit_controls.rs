@@ -230,13 +230,16 @@ mod tests {
             ("fa18c", 2, 20),
             ("f22a", 2, 20),
             ("f35a", 1, 5),
+            ("tejas", 1, 20),
             ("xf15", 2, 20),
         ] {
             let dir = data.join(jet);
             let all = CockpitControls::load(&dir).expect("cockpit_controls.ron");
             for id in REQUIRED {
                 // The test jet has nothing to arm, select or release.
-                let wanted = jet != "xf15" || !WEAPONS.contains(&id);
+                // The Tejas stops with its wheels alone and has no hook.
+                let wanted =
+                    (jet != "xf15" || !WEAPONS.contains(&id)) && (jet, id) != ("tejas", "hook");
                 assert_eq!(
                     all.find(id).is_some_and(|c| c.simulated),
                     wanted,
@@ -270,7 +273,7 @@ mod tests {
     fn ids_say_what_a_control_does() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
         let mut without_function = 0;
-        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             let all = CockpitControls::load(&data.join(jet)).expect("cockpit_controls.ron");
             for c in all.iter() {
                 assert!(!c.id.starts_with("ns_"), "{jet} {} is a number", c.id);

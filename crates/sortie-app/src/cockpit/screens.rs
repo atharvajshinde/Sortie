@@ -147,8 +147,10 @@ pub struct Screens {
 
 impl Screens {
     pub fn new(displays: &Displays) -> Self {
+        let mut all: [Screen; SCREENS] = Default::default();
+        all[SCREENS - 1].page = displays.knees;
         Self {
-            all: Default::default(),
+            all,
             slots: displays.slots.clone(),
             camera: Camera::default(),
         }

@@ -52,7 +52,7 @@ nav a:hover{text-decoration:underline}
 .drum i span{display:block;transform:translateY(calc(var(--n)*-1*var(--tall)));transition:transform 1.3s cubic-bezier(.2,.7,.2,1)}
 
 /* --m is one metre on the sheet. The jets and the 2 m grid both use it, so the drawing is to scale. */
-.sheet{--m:calc((100vw - 2*var(--gut))/82);border-block:1px solid var(--ink);background:var(--sheet)}
+.sheet{--m:calc((100vw - 2*var(--gut))/91);border-block:1px solid var(--ink);background:var(--sheet)}
 .jets{position:relative;display:flex;justify-content:space-between;padding:46px var(--gut) 0;background:linear-gradient(var(--grid) 1px,#0000 1px) 0 0/100% calc(2*var(--m)),linear-gradient(90deg,var(--grid) 1px,#0000 1px) var(--gut) 0/calc(2*var(--m)) 100%}
 .jets legend{position:absolute;top:14px;left:var(--gut);padding-right:8px;background:var(--sheet);color:var(--dim);font-size:.89em}
 .jets label{display:flex;flex-direction:column;align-items:center;width:calc(var(--w)*var(--m));cursor:pointer}

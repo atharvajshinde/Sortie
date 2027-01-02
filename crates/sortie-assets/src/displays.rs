@@ -188,6 +188,9 @@ pub struct Displays {
     /// Pages kept under numbers on the left and the right screen.
     #[serde(default)]
     pub slots: [Vec<DisplayPage>; 2],
+    /// What the screen between the knees begins with, if not the compass.
+    #[serde(default)]
+    pub knees: Option<DisplayPage>,
 }
 
 impl Displays {
@@ -232,7 +235,7 @@ mod tests {
     #[test]
     fn every_page_of_every_jet_can_be_reached_and_no_button_is_taken_twice() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             let d = Displays::load(&data.join(jet)).expect("displays.ron");
             let menus = d.menus.iter().flatten();
             let opened: Vec<_> = (menus.chain(&d.frame))

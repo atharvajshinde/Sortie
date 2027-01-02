@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes data/aircraft/{f15c,fa18c,f22a,f35a,xf15}/aircraft.ron.
+"""Writes data/aircraft/{f15c,fa18c,f22a,f35a,xf15,tejas}/aircraft.ron.
 
 F/A-18C: the aerodynamics are the published fits to NASA's F/A-18 HARV data in
 Chakraborty, Seiler and Balas, "Applications of Linear and Nonlinear Robustness
@@ -26,6 +26,10 @@ XF-15 Altair: a fictional jet. It is the F-15C above with two F119-class
 engines, canards and round nozzles that swing every way, as on NASA's F-15
 ACTIVE. Nothing about it was ever measured: every number is the F-15C's, or an
 estimate with its reason beside it, and what it can do is what comes out.
+
+Tejas: size, weights, thrust and limits are published. NAL's reports on its wind
+tunnel and flight tests exist, but could not be read, so its curves are
+estimates: those of a slender tailless delta of aspect ratio 1.75.
 
 All effects of Mach number are estimates, set so that the jets reach their
 published speeds. Run from the repository root after changing anything here.
@@ -391,6 +395,66 @@ def start(crank_n2, crank_s, light_off_n2, run_up_s, source):
 """
 
 
+def tejas():
+    # A slender delta: a shallow slope, and lift from vortices up to a high angle.
+    lift = [(0, 0.0), (5, 0.21), (10, 0.44), (15, 0.68), (20, 0.91), (25, 1.11), (30, 1.25), (35, 1.31), (40, 1.27), (50, 1.10), (60, 0.88), (75, 0.45), (90, 0.0)]
+    k = 0.205
+    j = hornet()
+    j.update(
+        id="tejas", name="Tejas Mk 1",
+        sources=[
+            "Department of Defence Production, Government of India, LCA Tejas product page: length, span, height, 13,500 kg at most, 85 kN, +8 and -3.5 g, Mach 1.6, 50,000 ft",
+            "ADA brochure as quoted second hand: 6,560 kg empty. Wing area 38.4 m2, internal fuel 2,458 kg and dry thrust 53.9 kN: common published figures",
+            "ADA programme director, SP's MAI, January 2014: designed for an angle of attack of 24 degrees",
+            "Aerodynamic curves and inertias: estimates, see tools/aero/twin_jets.py",
+        ],
+        empty=6560.0, fuel=2458.0, stores=250.0,
+        inertia=scaled(hornet()["inertia"], 8040 / 14363, 8.2 / 11.43, 13.2 / 17.07), ixz=-300 * SLUG_FT2,
+        ref_mass=8040.0, mass_source="Weights: see the sources above. Inertia: scaled from the F/A-18's by mass and size",
+        mass_estimated="true",
+        area=38.4, span=8.2, chord=5.3, elevons=True,
+        cl=around(lift), cd_sep=separation(lift, k, {0: 0, 5: 0, 10: 0.0, 15: 0.15, 20: 0.45, 25: 0.8}),
+        cd0=[(0, 0.0180), (0.7, 0.0183), (0.85, 0.0200), (0.95, 0.0275), (1.05, 0.0370), (1.2, 0.0370), (1.5, 0.0338), (1.6, 0.0338), (1.8, 0.0400), (2.0, 0.0450)],
+        k=[(0, k), (0.8, 0.21), (1.05, 0.25), (1.4, 0.33), (2.0, 0.44)],
+        mach_cl=[(0, 1.0), (0.85, 1.07), (1.05, 1.05), (1.4, 0.92), (2.0, 0.74)],
+        # Said to be unstable when slow. Close to neutral here, held by the computer.
+        cm=[(-180, 0.0), (-90, 0.7), (-20, 0.02), (0, 0.004), (10, 0.004), (20, -0.012), (30, -0.070), (40, -0.170), (60, -0.380), (90, -0.650), (135, -0.4), (180, 0.0)],
+        # Elevons sit close behind the centre of gravity: less grip than a tail.
+        up=[(-20, 0.17), (0, 0.18), (20, 0.17), (30, 0.145), (45, 0.10), (60, 0.07), (90, 0.03)],
+        down=[(-20, -0.15), (0, -0.16), (20, -0.16), (30, -0.14), (45, -0.11), (60, -0.08), (90, -0.04)],
+        mach_cm=[(0, 0.0), (0.85, 0.0), (1.15, -0.055), (2.0, -0.07)],
+        cl_lef=0.08, cl_flap=0.0, cl_de=0.55,
+        cm_q=[(-20, -1.3), (0, -1.2), (30, -1.5), (90, -1.0)], cm_adot=-0.4,
+        cy_beta=-0.65, cy_dr=0.14,
+        clb=[(-20, 0.03), (0, -0.04), (10, -0.10), (20, -0.15), (30, -0.12), (45, -0.06), (90, -0.04)],
+        clp=[(-20, -0.22), (0, -0.23), (20, -0.20), (30, -0.15), (45, -0.11), (90, -0.10)],
+        clr=[(-20, -0.05), (0, 0.06), (20, 0.18), (40, 0.14), (90, 0.0)],
+        cl_da=0.095, cl_dr=0.006,
+        cnb=[(-20, 0.11), (0, 0.12), (15, 0.10), (25, 0.06), (30, 0.02), (35, -0.02), (45, -0.02), (60, 0.0), (90, 0.0)],
+        cnp=[(0, -0.02), (30, 0.03), (60, 0.0), (90, 0.0)],
+        cnr=[(-20, -0.32), (0, -0.32), (30, -0.38), (60, -0.22), (90, -0.12)],
+        cn_da=-0.008, cn_dr=-0.085,
+        drags=(0.050, 0.030, 0.0, 0.60),
+        surfaces=(25, 25, 25, 25, 45),
+        count=1, engine="General Electric F404-GE-IN20",
+        negative_g=None,  # none was published
+        engine_source="85 kN with afterburner: Department of Defence Production. 53.9 kN dry: common published figure",
+        taxi_steer="45 deg, estimated = true: as the F-15C",
+        start=(0.22, 10.0, 0.10, 26.0,
+               "No published figures: estimated from the F/A-18C's engine of the same family"),
+        thrust=(1400.0, 53900.0, 85000.0), spool=(1.7, 0.8, 1.1, 0.3), tsfc=(2.3e-5, 5.0e-5, 0.085),
+        dry=[(0, 1.0), (0.3, 0.93), (0.7, 0.98), (0.85, 1.0), (1.1, 1.0), (1.2, 1.0), (1.6, 0.95), (2.0, 0.6)],
+        ab=[(0, 1.0), (0.3, 0.94), (0.7, 0.99), (0.85, 1.04), (0.95, 1.12), (1.1, 1.40), (1.2, 1.60), (1.4, 2.08), (1.6, 2.50), (1.8, 1.50), (2.0, 0.90)],
+        g=(8.0, -3.5), aoa=24.0, trim=-9.0, roll=220.0, gains=(0.050, 0.080, 0.40), roll_gains=(0.24, 0.35, 0.25),
+        lag=0.04, rates=(60.0, 60.0, 60.0, 25.0), full_g=17700.0, alpha_gains=(0.25, 1.5, 0.7),
+        wheels=((3.81, 1.62), (-0.54, 1.08, 1.62)), load=8600.0,
+        vne=350.0, mach_limit=1.6,
+        targets=(345.0, 472.0, 170.0, 54.5, 420.0, 70.0),
+        target_source="Mach 1.6: Department of Defence Production. Speed at sea level, climb, rotation and take-off roll: estimates, no official figure was found. Stall: the lift above at the limit of 24 degrees",
+    )
+    return j
+
+
 def pair(j):
     if j.get("count", 2) != 2:
         return ""
@@ -544,7 +608,7 @@ AircraftSpec(
         max_rudder_rad: {rad(j['surfaces'][2])},
         max_lef_rad: {rad(j['surfaces'][3])},
         max_airbrake_rad: {rad(j['surfaces'][4])},
-{canards(j.get('canards'))}    ),
+{"        elevons: true," + chr(10) if j.get("elevons") else ""}{canards(j.get('canards'))}    ),
     engine: EngineSpec(
         name: "{j['engine']}",
         source: "{j['engine_source']}",
@@ -625,3 +689,4 @@ write(eagle())
 write(raptor())
 write(lightning())
 write(altair())
+write(tejas())

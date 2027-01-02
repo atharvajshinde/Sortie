@@ -1155,6 +1155,8 @@ impl<T: Transport> Client<T> {
                 events.player_missile_launched = true;
             }
             let target = Some(m.target).filter(|t| *t != 0).map(local);
+            let shooter = world.aircraft_by_id(local(m.shooter));
+            let make = shooter.map_or_else(Default::default, |a| a.airframe.missiles());
             let mut out = old.cloned().unwrap_or_else(|| {
                 ActiveMissile::launch(
                     id,
@@ -1166,6 +1168,7 @@ impl<T: Transport> Client<T> {
                     0.0,
                     id,
                 )
+                .of(make)
             });
             out.prev_pos_ned_m = old.map_or(pos, |o| o.pos_ned_m);
             // Eased, because each snapshot moves it a little.

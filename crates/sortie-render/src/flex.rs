@@ -41,6 +41,11 @@ pub(crate) struct FlexShape {
     fin_min_x: f32,
 }
 
+/// A delta's elevons hinge on one line, less than this apart, metres.
+const ONE_HINGE_LINE_M: f32 = 0.5;
+/// Behind every jet.
+const NO_TAIL_Z: f32 = -1.0e3;
+
 /// Aileron hinge to the line the wing twists about.
 const AXIS_AHEAD_OF_HINGE_M: f32 = 0.85;
 
@@ -60,15 +65,25 @@ impl FlexShape {
         let most = |i, f: fn(Vec3) -> f32| points(i).map(f).fold(f32::NEG_INFINITY, f32::max);
 
         let aileron = find("flaperon_L")?;
-        let inboard = find("flap_L").unwrap_or(aileron);
         let tail = find("stabilator_L")?;
         let twin_rudder = find("rudder_L");
         let rudder = twin_rudder.or_else(|| find("rudder"))?;
         let fuselage = find("fuselage")?;
         let hinge = |i| model.rest_world_matrix(i).w_axis.truncate();
         let tail_root_x = hinge(tail).x;
-        let wing: Vec<Vec3> = points(aileron).chain(points(inboard)).collect();
-        let (tail_z, tail_sweep) = tail_line(&wing, &points(tail).collect::<Vec<_>>(), tail_root_x);
+        // Without a tailplane the "stabilators" are the inner part of the wing.
+        let tailless = (hinge(tail).z - hinge(aileron).z).abs() < ONE_HINGE_LINE_M;
+        let inboard = if tailless {
+            tail
+        } else {
+            find("flap_L").unwrap_or(aileron)
+        };
+        let (tail_z, tail_sweep) = if tailless {
+            (NO_TAIL_Z, 0.0)
+        } else {
+            let wing: Vec<Vec3> = points(aileron).chain(points(inboard)).collect();
+            tail_line(&wing, &points(tail).collect::<Vec<_>>(), tail_root_x)
+        };
         let shape = Self {
             wing_root_x: least(inboard, |p| p.x),
             wing_tip_x: model.empties.contrail_l?.x,
@@ -183,7 +198,7 @@ mod tests {
 
     use super::*;
 
-    const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
+    const JETS: [&str; 7] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"];
 
     fn jet(id: &str) -> (ModelAsset, FlexShape) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

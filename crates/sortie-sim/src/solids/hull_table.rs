@@ -6,7 +6,7 @@ use crate::gun::HitPart::{Cockpit, Engine, Fin, Fuselage, WingLeft, WingRight};
 /// The jets and bombers, by the `id` in their data files.
 // Some measured lengths happen to be close to pi.
 #[allow(clippy::approx_constant)]
-pub(super) static HULLS: [Hull; 6] = [
+pub(super) static HULLS: [Hull; 7] = [
     Hull {
         id: "f16c",
         tail_from_m: -3.58,
@@ -911,6 +911,165 @@ pub(super) static HULLS: [Hull; 6] = [
             HullPoint {
                 part: Fin,
                 at_m: [-4.73, -2.19, -2.40],
+            },
+        ],
+    },
+    Hull {
+        id: "tejas",
+        tail_from_m: -99.00,
+        boxes: &[
+            HullBox {
+                part: Engine,
+                centre_m: [-4.44, 0.00, -0.25],
+                half_m: [0.94, 0.70, 0.72],
+            },
+            HullBox {
+                part: Engine,
+                centre_m: [-2.55, 0.00, -0.14],
+                half_m: [0.94, 1.05, 0.78],
+            },
+            HullBox {
+                part: Fuselage,
+                centre_m: [-0.67, 0.00, -0.09],
+                half_m: [0.94, 1.05, 0.78],
+            },
+            HullBox {
+                part: Fuselage,
+                centre_m: [1.22, 0.00, -0.13],
+                half_m: [0.94, 1.05, 0.79],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [3.11, 0.00, -0.28],
+                half_m: [0.94, 0.54, 0.80],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [4.99, 0.00, -0.10],
+                half_m: [0.94, 0.46, 0.58],
+            },
+            HullBox {
+                part: Cockpit,
+                centre_m: [6.88, 0.00, 0.09],
+                half_m: [0.94, 0.18, 0.19],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-0.70, -1.36, -0.07],
+                half_m: [2.86, 0.31, 0.18],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-0.70, 1.36, -0.07],
+                half_m: [2.86, 0.31, 0.18],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-1.12, -1.97, -0.03],
+                half_m: [2.38, 0.31, 0.13],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-1.12, 1.97, -0.03],
+                half_m: [2.38, 0.31, 0.13],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-1.65, -2.58, -0.01],
+                half_m: [1.81, 0.31, 0.10],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-1.65, 2.58, -0.01],
+                half_m: [1.81, 0.31, 0.10],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-2.18, -3.19, 0.01],
+                half_m: [1.23, 0.31, 0.08],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-2.18, 3.19, 0.01],
+                half_m: [1.23, 0.31, 0.08],
+            },
+            HullBox {
+                part: WingLeft,
+                centre_m: [-2.71, -3.80, 0.02],
+                half_m: [0.65, 0.31, 0.05],
+            },
+            HullBox {
+                part: WingRight,
+                centre_m: [-2.71, 3.80, 0.02],
+                half_m: [0.65, 0.31, 0.05],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-4.02, 0.00, -1.44],
+                half_m: [1.08, 0.05, 0.44],
+            },
+            HullBox {
+                part: Fin,
+                centre_m: [-4.66, 0.00, -2.31],
+                half_m: [0.59, 0.05, 0.44],
+            },
+        ],
+        points: &[
+            HullPoint {
+                part: Fuselage,
+                at_m: [2.38, -0.84, 0.55],
+            },
+            HullPoint {
+                part: Engine,
+                at_m: [-4.33, 0.05, 0.48],
+            },
+            HullPoint {
+                part: Cockpit,
+                at_m: [7.82, 0.00, 0.13],
+            },
+            HullPoint {
+                part: WingLeft,
+                at_m: [-3.34, -4.09, 0.07],
+            },
+            HullPoint {
+                part: WingRight,
+                at_m: [-3.34, 4.09, 0.07],
+            },
+            HullPoint {
+                part: Engine,
+                at_m: [-5.32, 0.00, 0.30],
+            },
+            HullPoint {
+                part: WingRight,
+                at_m: [-1.49, 3.73, 0.22],
+            },
+            HullPoint {
+                part: WingLeft,
+                at_m: [-1.49, -3.73, 0.22],
+            },
+            HullPoint {
+                part: WingRight,
+                at_m: [-2.49, 4.02, -0.01],
+            },
+            HullPoint {
+                part: WingLeft,
+                at_m: [-2.79, -4.08, 0.00],
+            },
+            HullPoint {
+                part: Engine,
+                at_m: [-5.38, 0.24, -0.14],
+            },
+            HullPoint {
+                part: Fin,
+                at_m: [-5.31, 0.00, -2.60],
+            },
+            HullPoint {
+                part: Cockpit,
+                at_m: [6.47, 0.60, -1.00],
+            },
+            HullPoint {
+                part: Fin,
+                at_m: [-4.72, 0.00, -2.75],
             },
         ],
     },

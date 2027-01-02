@@ -1,0 +1,116 @@
+// External stores of the Tejas Mk 1. Positions are in the
+// model's axes, metres: +X port, +Y up, +Z nose. `hardpoints` must equal the
+// `hardpoint_*` empties of the aircraft model; a test compares them.
+// The pylons are part of the aircraft model. Which missile hangs on which of
+// them is an estimate after photos; both were fired from the Tejas in trials.
+StoresSpec(
+    missiles: Indian,
+    pair_pos_m: (3.74, -0.305, -1.90),
+    pair_in_model: false,
+    gun: Some((
+        name: "GSh-23",
+        rounds: 220,
+        rate: 0.57,
+        punch: 1.7,
+        source: "Twin-barrelled 23 mm GSh-23 with 220 rounds, 3,400 a minute: common published figures. Energy of a hit: mass of the projectile, 175 g (Wikipedia, 23x115 mm), beside 102 g; its lower speed is left out",
+        estimated: true,
+    )),
+    hardpoints: [
+        (id: 1, pos_m: (3.74, -0.22, -2.08)),
+        (id: 2, pos_m: (2.64, -0.34, -1.18)),
+        (id: 3, pos_m: (1.57, -0.38, -0.08)),
+        (id: 4, pos_m: (0.0, -0.78, 1.46)),
+        (id: 5, pos_m: (-1.57, -0.38, -0.08)),
+        (id: 6, pos_m: (-2.64, -0.34, -1.18)),
+        (id: 7, pos_m: (-3.74, -0.22, -2.08)),
+    ],
+    // `drag_area_m2` is drag coefficient times area, carried, below Mach 0.85.
+    // The first pair of R-73s adds none: the airframe's own drag table has it.
+    stores: [
+        (
+            kind: Aim9m,
+            part: Some("r73"),
+            mass_kg: 105.0,
+            drag_area_m2: 0.014,
+            source: "R-73. Mass: export catalogue of the Russian FSVTS. Drag: estimate from frontal area",
+            estimated: true,
+        ),
+        (
+            kind: Aim120c,
+            part: Some("derby"),
+            mass_kg: 118.0,
+            drag_area_m2: 0.015,
+            source: "Derby. Mass: Flight International. Drag: estimate from frontal area",
+            estimated: true,
+        ),
+        (
+            kind: Mk82,
+            mass_kg: 231.0,
+            drag_area_m2: 0.022,
+            source: "The only bomb of the game stands in for those of the Tejas. Mass: 510 lb, published Mk 82 LDGP figure. Drag: estimate",
+            estimated: true,
+        ),
+        (
+            kind: WingTank,
+            part: Some("tank_1200l"),
+            mass_kg: 130.0,
+            drag_area_m2: 0.055,
+            source: "Size, mass, drag: estimates. Fuel: systems.ron",
+            estimated: true,
+        ),
+        (
+            kind: CentreTank,
+            part: Some("tank_725l"),
+            mass_kg: 90.0,
+            drag_area_m2: 0.040,
+            source: "Size, mass, drag: estimates. Fuel: systems.ron",
+            estimated: true,
+        ),
+    ],
+    racks: [],
+    // Stores leave in the order listed, after the first pair of R-73s.
+    loadouts: [
+        (id: "light", name: "2 × R-73", mounts: [], racks: []),
+        (
+            id: "dogfight",
+            name: "4 × R-73",
+            mounts: [
+                (kind: Aim9m, hardpoint: 6, offset_m: (0.0, -0.085, 0.18)),
+                (kind: Aim9m, hardpoint: 2, offset_m: (0.0, -0.085, 0.18)),
+            ],
+            racks: [],
+        ),
+        (
+            id: "intercept",
+            name: "2 × R-73, 2 × Derby",
+            mounts: [
+                (kind: Aim120c, hardpoint: 6, offset_m: (0.0, -0.080, 0.30)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.080, 0.30)),
+            ],
+            racks: [],
+        ),
+        (
+            id: "strike",
+            name: "2 × R-73, 2 × Derby, 2 × Mk 82",
+            mounts: [
+                (kind: Aim120c, hardpoint: 6, offset_m: (0.0, -0.080, 0.30)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.080, 0.30)),
+                (kind: Mk82, hardpoint: 5, offset_m: (0.0, -0.150, 0.0)),
+                (kind: Mk82, hardpoint: 3, offset_m: (0.0, -0.150, 0.0)),
+            ],
+            racks: [],
+        ),
+        (
+            id: "long_range",
+            name: "2 × R-73, 2 × Derby, 3 tanks",
+            mounts: [
+                (kind: Aim120c, hardpoint: 6, offset_m: (0.0, -0.080, 0.30)),
+                (kind: Aim120c, hardpoint: 2, offset_m: (0.0, -0.080, 0.30)),
+                (kind: WingTank, hardpoint: 5, offset_m: (0.0, -0.350, 0.10)),
+                (kind: WingTank, hardpoint: 3, offset_m: (0.0, -0.350, 0.10)),
+                (kind: CentreTank, hardpoint: 4, offset_m: (0.0, -0.300, -0.50)),
+            ],
+            racks: [],
+        ),
+    ],
+)

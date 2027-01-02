@@ -435,7 +435,9 @@ fn servers_are_found_and_forgotten() {
 
 #[test]
 fn everybody_sees_which_jet_the_others_fly() {
-    let mut g = Game::new(config(Mode::FreeForAll, 10), &[LinkProfile::BROADBAND; 3]);
+    // The computer's jets go through the kinds in pairs.
+    let ai = 2 * ONLINE_JETS.len() as u8;
+    let mut g = Game::new(config(Mode::FreeForAll, ai), &[LinkProfile::BROADBAND; 3]);
     g.weave(5.0);
     let kinds = |w: &CombatWorld| {
         let mut all: Vec<_> = w
@@ -447,7 +449,7 @@ fn everybody_sees_which_jet_the_others_fly() {
         all
     };
     let real = kinds(g.server.world());
-    assert_eq!(real.len(), 13);
+    assert_eq!(real.len(), 3 + usize::from(ai));
     for id in ONLINE_JETS {
         assert!(real.iter().any(|k| k == id), "no {id} in {real:?}");
     }

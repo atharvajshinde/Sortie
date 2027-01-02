@@ -11,6 +11,7 @@ mod lamps;
 mod more_pages;
 mod pages;
 mod sensor_pages;
+mod standby;
 
 use sortie_gl::{Filter, Gl, GlError, Texture2d, TextureDesc, TextureFormat, Wrap};
 
@@ -41,11 +42,12 @@ const LAMP_COLS: u32 = 8;
 const LAMP_W: u32 = 64;
 const LAMP_H: u32 = 32;
 
-const SURFACES: usize = 7;
+const SURFACES: usize = 9;
 /// The surface with the lamps and digit windows.
 const LAMPS: usize = 4;
-/// The last two are there only in jets whose model has them: a threat display
-/// with buttons, in the place of the small one, and one between the knees.
+/// From `mfd_T` on they are there only in jets whose model has them: a threat
+/// display with buttons, in the place of the small one, one between the knees,
+/// and two small standby screens.
 const NAMES: [&str; SURFACES] = [
     "mfd_L",
     "mfd_R",
@@ -54,7 +56,12 @@ const NAMES: [&str; SURFACES] = [
     "indicators",
     "mfd_T",
     "mfd_C",
+    "standby_L",
+    "standby_R",
 ];
+/// The standby screens, and how fine they are.
+const STANDBY: [usize; 2] = [7, 8];
+const STANDBY_PX: u32 = 160;
 const SIZES: [(u32, u32); SURFACES] = [
     (256, 256),
     (256, 256),
@@ -63,6 +70,8 @@ const SIZES: [(u32, u32); SURFACES] = [
     (512, 256),
     (256, 256),
     (256, 256),
+    (STANDBY_PX, STANDBY_PX),
+    (STANDBY_PX, STANDBY_PX),
 ];
 /// A screen wider than this, m, can be split into parts and has a finer picture.
 const WIDE_M: f32 = 0.15;
@@ -220,6 +229,7 @@ fn paint(
     let live = match surface {
         _ if screen.is_some() => a.power.screens,
         2 => a.power.threats,
+        _ if STANDBY.contains(&surface) => a.power.dials,
         _ => a.power.up_front,
     };
     (c.view, c.ink) = (([0.0; 2], 1.0), 1.0);
@@ -229,6 +239,14 @@ fn paint(
     }
     let Some(screen) = screen.map(|i| &a.screens[i]) else {
         c.clear(SCREEN);
+        if STANDBY.contains(&surface) {
+            if surface == STANDBY[0] {
+                standby::flight_page(c, h);
+            } else {
+                standby::engine_page(c, h, a);
+            }
+            return true;
+        }
         // The small displays also work while the large ones have no power.
         match a.booting.filter(|_| a.power.screens) {
             Some(done) => boot_page(c, surface, done),

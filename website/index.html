@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Sortie, a free jet combat simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A free, open-source jet combat simulator. Six jets, 43 missions and online dogfights over the real Sierra Nevada and the coast of Norway. Download the Sortie setup program or build it on Linux.">
+<meta name="description" content="A free, open-source jet combat simulator. Seven jets, 45 missions and online dogfights over the real Sierra Nevada and the coast of Norway. Download the Sortie setup program or build it on Linux.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Sortie, a free jet combat simulator">
 <meta property="og:image" content="https://atharvajshinde.github.io/Sortie/media/hero_light.jpg">
@@ -37,7 +37,8 @@
 
 <form class="sheet" id="jets" autocomplete="off">
   <fieldset class="jets">
-    <legend>Choose a jet. All six are drawn to the same scale.</legend>
+    <legend>Choose a jet. All seven are drawn to the same scale.</legend>
+    <label style="--w:8.8" data-jet="tejas" data-name="Tejas Mk 1" data-span="8.2 m" data-speed="Mach 1.53 at 12 km" data-climb="167 m/s" data-roll="402 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="tejas"><img src="media/plan/tejas_standard.webp" width="864" height="1248" alt="Tejas Mk 1 from above"><b>Tejas</b></label>
     <label style="--w:10.1" data-jet="f16c" data-name="F-16C Fighting Falcon" data-span="9.45 m" data-speed="Mach 1.97 at 12 km" data-climb="267 m/s" data-roll="457 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f16c" checked><img src="media/plan/f16c_standard.webp" width="864" height="1248" alt="F-16C Fighting Falcon from above"><b>F-16C</b></label>
     <label style="--w:10.9" data-jet="f35a" data-name="F-35A Lightning II" data-span="10.7 m" data-speed="Mach 1.62 at 12 km" data-climb="203 m/s" data-roll="453 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="f35a"><img src="media/plan/f35a_standard.webp" width="864" height="1248" alt="F-35A Lightning II from above"><b>F-35A</b></label>
     <label style="--w:12.2" data-jet="fa18c" data-name="F/A-18C Hornet" data-span="11.43 m" data-speed="Mach 1.80 at 12 km" data-climb="223 m/s" data-roll="384 m" data-paints="standard:Standard grey|aggressor:Aggressor|display:Display team|leader:Squadron leader|black:Night black"><input type="radio" name="jet" value="fa18c"><img src="media/plan/fa18c_standard.webp" width="864" height="1248" alt="F/A-18C Hornet from above"><b>F/A-18C</b></label>
@@ -86,12 +87,12 @@
 
 <section class="wrap" id="cockpit">
   <h2>Every switch does something</h2>
-  <p>Electrics, fuel, hydraulics, oxygen, radios, navigation, radar, jammer and stores all run behind the panels of all six jets. A hit breaks what it strikes: a lamp lights, a voice in your helmet names it, and a card shows the checklist.</p>
+  <p>Electrics, fuel, hydraulics, oxygen, radios, navigation, radar, jammer and stores all run behind the panels of all seven jets. A hit breaks what it strikes: a lamp lights, a voice in your helmet names it, and a card shows the checklist.</p>
   <p>You need none of it to begin. In <b>Assisted</b> the game sets every switch that you leave alone; in <b>Full</b> nobody helps. What the jets do inside follows open sources where there are any, and <a href="https://github.com/atharvajshinde/Sortie#what-is-estimated">much of it is an estimate</a>.</p>
 </section>
 
 <section class="wrap" id="missions">
-  <h2>43 missions</h2>
+  <h2>45 missions</h2>
   <div class="missions">
     <div>
       <h3>Training</h3>
@@ -111,8 +112,8 @@
       <div><dt>Radar</dt><dd>Two drones, and nobody shoots: search, follow one alone, and lock at close range.</dd></div>
       <div><dt>Jammer and dispenser</dt><dd>Warm up the jammer, set the dispenser to automatic, and outlive two radar missiles.</dd></div>
       <div><dt>Emergencies</dt><dd>Oxygen fails at 9,000 m, then a pump and a generator. Bring the jet back.</dd></div>
-      <div><dt>Meet the jet</dt><dd>Six short flights, one for each jet, on what only that one does well.</dd></div>
-      <div><dt>Check flight</dt><dd>Six again. Start, fly, handle a fault and land, all without a hint.</dd></div>
+      <div><dt>Meet the jet</dt><dd>Seven short flights, one for each jet, on what only that one does well.</dd></div>
+      <div><dt>Check flight</dt><dd>Seven again. Start, fly, handle a fault and land, all without a hint.</dd></div>
       </dl>
     </div>
     <div>

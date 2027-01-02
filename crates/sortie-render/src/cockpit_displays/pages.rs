@@ -296,7 +296,12 @@ pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
             c.rect(18.0, y - 15.0, 112.0, 20.0, WHITE);
         }
     };
-    row(c, 176.0, aim9, &format!("{} AIM-9", s.aim9_count));
+    row(
+        c,
+        176.0,
+        aim9,
+        &format!("{} {}", s.aim9_count, s.missiles.infrared()),
+    );
     row(
         c,
         202.0,
@@ -307,7 +312,7 @@ pub(super) fn stores_page(c: &mut Canvas, a: &AvionicsState) {
         row(c, 228.0, bomb, &format!("{} MK82", s.bombs));
     }
     if s.aim120_carried > 0 {
-        let text = format!("{} AIM-120", s.aim120_count);
+        let text = format!("{} {}", s.aim120_count, s.missiles.radar());
         c.text(
             148.0,
             228.0,

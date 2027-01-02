@@ -4,7 +4,7 @@ use sortie_assets::load_glb_without_images;
 
 use super::*;
 
-const JETS: [&str; 6] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"];
+const JETS: [&str; 7] = ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"];
 
 fn cut_lod(id: &str, lod: usize) -> (Skinned, Skinned, Skinned, &'static Breaks) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

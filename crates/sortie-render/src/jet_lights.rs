@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn every_jet_has_every_lamp_on_its_skin() {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aircraft");
-        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "xf15"] {
+        for jet in ["f16c", "f15c", "fa18c", "f22a", "f35a", "tejas", "xf15"] {
             let path = data.join(jet).join(format!("{jet}_high_lod0.glb"));
             let model = sortie_assets::load_glb(&path).expect("jet");
             let lamps = JetLights::from_model(&model).lamps;

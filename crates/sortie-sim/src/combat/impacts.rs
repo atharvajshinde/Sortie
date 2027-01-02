@@ -327,6 +327,7 @@ impl CombatWorld {
             &MissileScene {
                 aim9: &self.aim9_spec,
                 aim120: &self.aim120_spec,
+                indian: &self.indian_specs,
                 ship: &self.ship_missile_spec,
                 targets: &ir_post,
                 flares: &self.flares,

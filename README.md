@@ -23,18 +23,18 @@
 
 </div>
 
-Fly six modern tactical jets (**F-16C**, **F-15C**, **F/A-18C**, **F-22A**, **F-35A**, and the fictional **[XF-15 Altair](#the-xf-15-altair)**) across three 164 × 164 km theaters built from real elevation data and satellite imagery: California's **Sierra Nevada**, Norway's **Nordland** coast around Bodø, and the Kashmir valley below the high **Himalayas**. Each aircraft has its own 6-DOF flight model, fly-by-wire control laws, interactive 3D cockpit, and weapons suite.
+Fly seven modern tactical jets (**F-16C**, **F-15C**, **F/A-18C**, **F-22A**, **F-35A**, **Tejas Mk 1**, and the fictional **[XF-15 Altair](#the-xf-15-altair)**) across three 164 × 164 km theaters built from real elevation data and satellite imagery: California's **Sierra Nevada**, Norway's **Nordland** coast around Bodø, and the Kashmir valley below the high **Himalayas**. Each aircraft has its own 6-DOF flight model, fly-by-wire control laws, interactive 3D cockpit, and weapons suite.
 
 Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is designed to hold 60 fps on integrated Intel graphics, Steam Deck, and Raspberry Pi 5 (see [Frame cost](#frame-cost) for what has and has not been benchmarked so far).
 
 ## Overview
 
-- **Six playable jets:** F-16C, F-15C, F/A-18C, F-22A, F-35A, and the unarmed fictional XF-15 Altair. Afterburners, animated exhaust nozzles, angle-of-attack and G limiters, and moving gear, flaps, and airbrakes. Twin-engine aircraft simulate, damage, and shut down each engine independently. The F-22A and F-35A carry their weapons internally behind bay doors that open to fire.
+- **Seven playable jets:** F-16C, F-15C, F/A-18C, F-22A, F-35A, Tejas Mk 1, and the unarmed fictional XF-15 Altair. Afterburners, animated exhaust nozzles, angle-of-attack and G limiters, and moving gear, flaps, and airbrakes. Twin-engine aircraft simulate, damage, and shut down each engine independently. The F-22A and F-35A carry their weapons internally behind bay doors that open to fire.
 - **Interactive 3D cockpits:** Every switch, knob, and MFD bezel button works. Behind the panel sit simulated electrics, fuel, hydraulics, environmental/oxygen, engines, flight computer, navigation, radios, radar, countermeasures, and stores. Battle damage and mishandling trigger localized failures, warning lights, audio cautions, and in-cockpit checklists. Much of the internal systems behavior is [estimated from public sources](#what-is-estimated).
-- **Air-to-air and air-to-ground combat:** 20 mm cannon, AIM-9 heat-seeking and AIM-120 radar-guided missiles, Mk 82 bombs, flares, chaff, ECM jammers, and stealth detection modeling (radars spot the F-22A and F-35A much later head-on, earlier from the beam, and immediately when their weapon bays open).
-- **43 missions, a campaign, and free flight:** 27 training flights, 15 combat missions across Sierra Nevada and Nordland, *Racing the Moon* for the XF-15 Altair, a 10-mission campaign with five airframes to lose, and free flight.
-- **[Structured training](#training) and logbook:** Per-jet progression from Assisted (the game handles untouched switches) to Full (every switch is yours), with scored lessons, a check flight, and a logbook tracking hours, landings, losses, and qualification across all six jets.
-- **Three real-world maps and optional [HD Terrain Packs](#terrain-packs):** Sierra Nevada, Nordland (open sea, fjords, and the Lofoten islands) and the Himalayas (Srinagar airport at 1,655 m, lakes, and Nun at 7,135 m), with close-up rock, grass, and streams. The Himalayas are for free flight and online play: they have no missions, roads, or pack yet, and the airport buildings are the game's own. Optional packs for the other two add 2.5–5 m elevation, thousands of real buildings, and high-resolution orthoimagery (Sierra) on Medium and High.
+- **Air-to-air and air-to-ground combat:** Cannon, heat-seeking missiles (AIM-9, and R-73 on the Tejas) and radar-guided ones (AIM-120, and Derby on the Tejas), Mk 82 bombs, flares, chaff, ECM jammers, and stealth detection modeling (radars spot the F-22A and F-35A much later head-on, earlier from the beam, and immediately when their weapon bays open).
+- **45 missions, a campaign, and free flight:** 29 training flights, 15 combat missions across Sierra Nevada and Nordland, *Racing the Moon* for the XF-15 Altair, a 10-mission campaign with five airframes to lose, and free flight.
+- **[Structured training](#training) and logbook:** Per-jet progression from Assisted (the game handles untouched switches) to Full (every switch is yours), with scored lessons, a check flight, and a logbook tracking hours, landings, losses, and qualification across all seven jets.
+- **Three real-world maps and optional [HD Terrain Packs](#terrain-packs):** Sierra Nevada, Nordland (open sea, fjords, and the Lofoten islands) and the Himalayas (Srinagar airport at 1,655 m, lakes, and Nun at 7,135 m), with close-up rock, grass, and streams. In the Himalayas the houses, roads, and the civil side of the airport stand where the real ones do; the map is for free flight and online play and has no missions or pack yet. Optional packs for the other two add 2.5–5 m elevation, thousands of real buildings, and high-resolution orthoimagery (Sierra) on Medium and High.
 - **Ships and naval air defense:** Cargo vessels, fishing boats, and an armed warship patrol Nordland with wakes, night lamps, solid collisions, and synchronized online state. The warship engages with an 11 km radar missile and twin close-in guns inside 1.5 km; staying low over the water, dropping chaff, and beaming its radar are the way in.
 - **Cold start, taxi, and an active airbase:** Manual or one-key startup from battery to generator, ground crew pulling chocks, real marshalling hand signals out to the runway and back onto the stand, apron personnel, and solid buildings and vehicles.
 - **Damage, crashes, and ejection:** Collapsing gear, survivable belly landings, break-away wings/tails/noses, and persistent burning wrecks. The ejection seat follows real-world envelope limits: canopy jettison, rocket rails, drogue chute, main canopy, and landing roll or life raft on water, for both you and AI pilots.
@@ -175,6 +175,22 @@ Sortie is written from scratch in Rust on OpenGL 3.3 / OpenGL ES 3.0. It is desi
   <img src="docs/media/f35a_cockpit_light.jpg" width="400" alt="View from the F-35A cockpit, with one wide display and no HUD glass" />
 </picture>
 <br><sub>F-35A cockpit, with a single panoramic display and helmet-mounted HUD symbology.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/tejas_dark.jpg">
+  <img src="docs/media/tejas_light.jpg" width="400" alt="A Tejas Mk 1 over the Sierra Nevada" />
+</picture>
+<br><sub>Tejas Mk 1, a tailless delta with one engine.</sub>
+</td>
+<td width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/tejas_cockpit_dark.jpg">
+  <img src="docs/media/tejas_cockpit_light.jpg" width="400" alt="View from the Tejas cockpit, with a pale grey panel and three displays" />
+</picture>
+<br><sub>Tejas cockpit, with three displays and two small standby screens.</sub>
 </td>
 </tr>
 <tr>
@@ -498,14 +514,14 @@ In flight, `P` plays/pauses and `,` / `.` skip tracks. The player supports volum
 
 An automated flight-test suite flies every real fighter at combat weight and compares simulated performance against published or estimated targets (in parentheses). Measurements below are at sea level unless noted:
 
-| Metric | F-16C | F-15C | F/A-18C | F-22A | F-35A |
-|---|---|---|---|---|---|
-| Top speed (sea level) | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) | 400 m/s, Mach 1.18 (405*) | 366 m/s, Mach 1.08 (360) |
-| Top speed (12 km) | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) | 597 m/s, Mach 2.02 (590) | 479 m/s, Mach 1.62 (472) |
-| Climb rate | 266 m/s (255) | 254 m/s (254) | 224 m/s (228) | 304 m/s (315*) | 203 m/s (203*) |
-| Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) | 59.4 m/s (59.0*) | 68.4 m/s (69.0*) |
-| Takeoff roll | 457 m (520) | 287 m (275) | 384 m (430*) | 306 m (330*) | 453 m (480*) |
-| Sustained turn (Mach 0.85) | 17.6°/s | 17.5°/s | 14.5°/s | 17.5°/s | 14.3°/s |
+| Metric | F-16C | F-15C | F/A-18C | F-22A | F-35A | Tejas Mk 1 |
+|---|---|---|---|---|---|---|
+| Top speed (sea level) | 404 m/s, Mach 1.19 (408) | 405 m/s, Mach 1.19 (408) | 365 m/s, Mach 1.07 (367*) | 400 m/s, Mach 1.18 (405*) | 366 m/s, Mach 1.08 (360) | 342 m/s, Mach 1.01 (345*) |
+| Top speed (12 km) | 580 m/s, Mach 1.97 (590) | 737 m/s, Mach 2.50 (737) | 531 m/s, Mach 1.80 (531) | 597 m/s, Mach 2.02 (590) | 479 m/s, Mach 1.62 (472) | 452 m/s, Mach 1.53 (472) |
+| Climb rate | 266 m/s (255) | 254 m/s (254) | 224 m/s (228) | 304 m/s (315*) | 203 m/s (203*) | 167 m/s (170*) |
+| Stall speed | 59.9 m/s (62.2) | 57.5 m/s (59.4*) | 65.4 m/s (67.6*) | 59.4 m/s (59.0*) | 68.4 m/s (69.0*) | 54.4 m/s (54.5*) |
+| Takeoff roll | 457 m (520) | 287 m (275) | 384 m (430*) | 306 m (330*) | 453 m (480*) | 402 m (420*) |
+| Sustained turn (Mach 0.85) | 17.6°/s | 17.5°/s | 14.5°/s | 17.5°/s | 14.3°/s | 15.5°/s |
 
 - Targets marked `*` are estimates derived from our lift curves or widely cited unofficial figures; the rest are published numbers.
 - Automated tests enforce ±5% on speed, climb, and stall speed, and ±15% on takeoff roll.

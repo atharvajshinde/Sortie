@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glam::{Mat4, Vec3};
+use sortie_assets::displays::{DisplayPage, Displays};
 use sortie_assets::{CockpitControls, Control};
 use thiserror::Error;
 
@@ -184,10 +185,13 @@ pub fn validate_glb(
                 errors.push(format!("missing required cockpit node `{req}`"));
             }
         }
-        if !["rwr", "mfd_T"].iter().any(|t| node_names.contains(*t)) {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        // A jet without a display for threats alone begins with them elsewhere.
+        let at_the_knees = node_names.contains("mfd_C")
+            && Displays::load(dir).is_ok_and(|d| d.knees == Some(DisplayPage::Threats));
+        if !at_the_knees && !["rwr", "mfd_T"].iter().any(|t| node_names.contains(*t)) {
             errors.push("missing threat display `rwr` or `mfd_T`".to_owned());
         }
-        let dir = path.parent().unwrap_or(Path::new("."));
         match CockpitControls::load(dir) {
             Ok(controls) => check_controls(&doc, &controls, &mut errors),
             Err(e) => errors.push(e.to_string()),

@@ -95,6 +95,10 @@ pub struct AeroSpec {
     pub max_lef_rad: f64,
     /// Maximum speedbrake opening angle in radians.
     pub max_airbrake_rad: f64,
+    /// A jet without a tailplane: flaps along the wing's rear edge turn together
+    /// for pitch and against each other for roll, within one travel.
+    #[serde(default)]
+    pub elevons: bool,
     /// Small wings ahead of the main one; most jets have none.
     #[serde(default)]
     pub canards: Option<CanardSpec>,
@@ -278,6 +282,24 @@ pub struct SurfaceShares {
     pub roll: f64,
     /// Rudder, positive nose left.
     pub rudder: f64,
+}
+
+/// Share of its elevons' travel that a tailless jet always keeps for roll.
+const ELEVON_ROLL_SHARE: f64 = 0.25;
+
+impl AeroSpec {
+    /// Pitch and roll commands, radians, as the jet's surfaces can give them.
+    /// Elevons do both at once: pitch goes first, but roll keeps a part.
+    pub fn mixed(&self, pitch_rad: f64, roll_rad: f64) -> (f64, f64) {
+        if !self.elevons {
+            return (pitch_rad, roll_rad);
+        }
+        let most = self.max_stabilator_rad;
+        let for_roll = (most - pitch_rad.abs()).max(ELEVON_ROLL_SHARE * most);
+        let roll = roll_rad.clamp(-for_roll, for_roll);
+        let left = most - roll.abs();
+        (pitch_rad.clamp(-left, left), roll)
+    }
 }
 
 impl SurfaceDeflections {

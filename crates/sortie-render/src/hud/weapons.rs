@@ -1,5 +1,7 @@
 //! Weapon mode symbology, gunsight funnel, Dynamic Launch Zone, and firing cues.
 
+use sortie_core::stores::MissileMake;
+
 use crate::color::Rgba8;
 use crate::font::Face;
 use crate::overlay::Overlay;
@@ -180,7 +182,7 @@ pub(super) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
         }
         HudMode::Aim9 => {
             if h.aim9_count == 0 {
-                return Some(("NO AIM-9", HUD_WARN));
+                return Some((no_missile(h), HUD_WARN));
             }
             if h.missile.in_shoot_zone {
                 return Some(("SHOOT", HUD_AB));
@@ -213,7 +215,7 @@ pub(super) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
         }
         HudMode::Aim120 => {
             if h.aim120_count == 0 {
-                return Some(("NO AIM-120", HUD_WARN));
+                return Some((no_missile(h), HUD_WARN));
             }
             let Some(tgt) = h.target else {
                 return Some(("TAB TO LOCK", HUD_AB));
@@ -242,6 +244,16 @@ pub(super) fn weapon_cue(h: &HudState) -> Option<(&'static str, Rgba8)> {
     }
 }
 
+/// What to say when the selected missiles are used up.
+fn no_missile(h: &HudState) -> &'static str {
+    match (h.missiles, h.mode) {
+        (MissileMake::American, HudMode::Aim120) => "NO AIM-120",
+        (MissileMake::American, _) => "NO AIM-9",
+        (MissileMake::Indian, HudMode::Aim120) => "NO DERBY",
+        (MissileMake::Indian, _) => "NO R-73",
+    }
+}
+
 /// The master arm switch.
 pub(super) fn arm_text(h: &HudState) -> (Rgba8, &'static str) {
     if h.master_arm {
@@ -257,14 +269,18 @@ pub(super) fn weapon_text(h: &HudState) -> String {
         (_, HudMode::Nav) => "NAV".to_owned(),
         (_, HudMode::Gun) => format!("GUN {:03}", h.gun_rounds),
         (HudStyle::Simple | HudStyle::Tactical, HudMode::Aim9) => {
-            format!("AIM-9 ×{}", h.aim9_count)
+            format!("{} ×{}", h.missiles.infrared(), h.aim9_count)
         }
         (HudStyle::Simple | HudStyle::Tactical, HudMode::Aim120) => {
-            format!("AIM-120 ×{}", h.aim120_count)
+            format!("{} ×{}", h.missiles.radar(), h.aim120_count)
         }
         (HudStyle::Simple | HudStyle::Tactical, HudMode::Bomb) => format!("BOMB ×{}", h.bomb.count),
-        (HudStyle::Minimal, HudMode::Aim9) => format!("9M ×{}", h.aim9_count),
-        (HudStyle::Minimal, HudMode::Aim120) => format!("120C ×{}", h.aim120_count),
+        (HudStyle::Minimal, HudMode::Aim9) => {
+            format!("{} ×{}", h.missiles.brief()[0], h.aim9_count)
+        }
+        (HudStyle::Minimal, HudMode::Aim120) => {
+            format!("{} ×{}", h.missiles.brief()[1], h.aim120_count)
+        }
         (HudStyle::Minimal, HudMode::Bomb) => format!("MK82 ×{}", h.bomb.count),
     }
 }
