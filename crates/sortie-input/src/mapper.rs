@@ -81,6 +81,9 @@ impl InputSnapshot {
                 }
             }),
             BindingSource::GamepadButton(b) => self.gamepad_buttons.contains(b),
+            BindingSource::GamepadAxis(
+                axis @ (GamepadAxisKind::TriggerLeft | GamepadAxisKind::TriggerRight),
+            ) => self.gamepad_axes.get(axis).is_some_and(|v| *v >= 0.5),
             BindingSource::JoyAxis { .. }
             | BindingSource::GamepadAxis(_)
             | BindingSource::MouseAxis { .. } => false,
@@ -225,6 +228,15 @@ impl InputMapper {
             self.prev_held[idx] = is_down;
         }
 
+        // Only multiplex when the player has the same axis on rudder and camera.
+        let right = BindingSource::GamepadAxis(GamepadAxisKind::RightX);
+        let shared = [AxisAction::Yaw, AxisAction::LookYaw].iter().all(|a| {
+            self.config
+                .axes
+                .get(a)
+                .is_some_and(|b| b.analog.contains(&right))
+        });
+        let looking = held[ButtonAction::FreeLook.index()];
         let alpha = (1.0 - (-dt_s * f64::from(self.config.keyboard_smoothing_hz)).exp()) as f32;
         let mut throttle = current_throttle.clamp(0.0, 1.0);
 
@@ -306,6 +318,19 @@ impl InputMapper {
             let mut best_analog = 0.0_f32;
             let mut has_mouse = false;
             for src in &binding.analog {
+                if shared
+                    && matches!(
+                        src,
+                        BindingSource::GamepadAxis(
+                            GamepadAxisKind::RightX | GamepadAxisKind::RightY
+                        )
+                    )
+                    && ((action == AxisAction::Yaw && looking)
+                        || (matches!(action, AxisAction::LookYaw | AxisAction::LookPitch)
+                            && !looking))
+                {
+                    continue;
+                }
                 if let Some(px) = snap.look_px(action, src) {
                     let px = if binding.calibration.invert { -px } else { px };
                     mouse_look_px[usize::from(action == AxisAction::LookPitch)] += px;
@@ -387,6 +412,14 @@ pub fn capture_binding(
             return Some(BindingSource::GamepadButton(gb));
         }
     }
+    if !want_analog {
+        for axis in [GamepadAxisKind::TriggerLeft, GamepadAxisKind::TriggerRight] {
+            let src = BindingSource::GamepadAxis(axis);
+            if curr.is_source_pressed(&src) && !prev.is_source_pressed(&src) {
+                return Some(src);
+            }
+        }
+    }
     // 4. Newly pressed joystick button or hat.
     for (ji, js) in curr.joysticks.iter().enumerate() {
         let prev_js = prev.joysticks.get(ji);
@@ -466,6 +499,36 @@ mod tests {
         assert!(f2.axis(AxisAction::Pitch) > f1.axis(AxisAction::Pitch));
         assert!(f2.is_held(ButtonAction::ToggleGear));
         assert!(!f2.just_pressed(ButtonAction::ToggleGear));
+    }
+
+    #[test]
+    fn looking_never_steers_the_rudder_and_trigger_crosses_once() {
+        let mut mapper = InputMapper::new(InputConfig::default());
+        let mut snap = InputSnapshot::default();
+        snap.gamepad_axes.insert(GamepadAxisKind::RightX, 0.8);
+        snap.gamepad_axes
+            .insert(GamepadAxisKind::TriggerRight, 0.49);
+        let fly = mapper.evaluate(&snap, 1. / 144., 0.);
+        assert!(fly.axis(AxisAction::Yaw) > 0.5);
+        assert_eq!(fly.axis(AxisAction::LookYaw), 0.);
+        assert!(!fly.is_held(ButtonAction::FireGun));
+        let before = snap.clone();
+        snap.gamepad_axes
+            .insert(GamepadAxisKind::TriggerRight, 0.51);
+        assert_eq!(
+            capture_binding(&before, &snap, false),
+            Some(BindingSource::GamepadAxis(GamepadAxisKind::TriggerRight))
+        );
+        snap.gamepad_buttons.insert(GamepadButtonKind::LeftStick);
+        let look = mapper.evaluate(&snap, 1. / 144., 0.);
+        assert_eq!(look.axis(AxisAction::Yaw), 0.);
+        assert!(look.axis(AxisAction::LookYaw) > 0.5);
+        assert!(look.just_pressed(ButtonAction::FireGun));
+        assert!(
+            !mapper
+                .evaluate(&snap, 1. / 144., 0.)
+                .just_pressed(ButtonAction::FireGun)
+        );
     }
 
     #[test]

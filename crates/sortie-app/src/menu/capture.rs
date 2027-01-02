@@ -57,6 +57,15 @@ impl BindTarget {
     }
 
     fn accepts(self, source: &BindingSource) -> bool {
+        if matches!(
+            source,
+            BindingSource::GamepadAxis(
+                sortie_input::GamepadAxisKind::TriggerLeft
+                    | sortie_input::GamepadAxisKind::TriggerRight
+            )
+        ) {
+            return true;
+        }
         let analog = matches!(
             source,
             BindingSource::JoyAxis { .. } | BindingSource::GamepadAxis(_)

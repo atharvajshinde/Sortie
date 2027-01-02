@@ -695,7 +695,8 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                 }
                 if !snap.gamepad_axes.is_empty() && window.window().has_input_focus() {
                     let (low, high) = g.vibration();
-                    input_hub.rumble(low, high);
+                    let strength = f32::from(mapper.config.rumble_percent.min(100)) / 100.;
+                    input_hub.rumble(low * strength, high * strength);
                 }
                 let s = &g.settings;
                 if s.fullscreen != applied.fullscreen
