@@ -144,12 +144,23 @@ pub struct PostPass {
     vao: VertexArray,
     target: Option<RenderTarget>,
     upscale: Upscale,
+    dlss_requested: bool,
+    dlss: Option<Reconstruction>,
     controller: ScaleController,
     fixed_scale: Option<f32>,
     /// Whether the driver has prepared the upscaling.
     warm: bool,
     /// Set by `begin` when the scene goes offscreen this frame.
     active: Option<Active>,
+}
+
+#[derive(Debug)]
+struct Reconstruction {
+    engine: sortie_gl::Dlss,
+    inputs: PostProgram,
+    phase: usize,
+    jitter: [f32; 2],
+    fresh: bool,
 }
 
 /// What the final pass does besides anti-aliasing.
@@ -197,12 +208,19 @@ struct PostProgram {
 
 impl PostProgram {
     fn new(gl: &Gl, look: Look) -> Result<Self, GlError> {
+        Self::compile(gl, look, false)
+    }
+
+    fn compile(gl: &Gl, look: Look, dlss: bool) -> Result<Self, GlError> {
         let Look {
             blurred,
             canopy,
             cinema,
         } = look;
         let mut fragment = String::new();
+        if dlss {
+            fragment += "#define DLSS_INPUTS 1\n";
+        }
         if blurred {
             fragment += &format!("#define MOTION_BLUR 1\n#define MAX_JETS {MAX_JETS}\n");
         }
@@ -234,7 +252,7 @@ impl PostProgram {
             },
             fragment: &fragment,
             attributes: &[],
-            fragment_output: "frag_color",
+            fragment_output: if dlss { "frag_color[0]" } else { "frag_color" },
         })?;
         Ok(Self {
             u_scene: program.uniform("u_scene"),
@@ -429,6 +447,8 @@ impl PostPass {
             vao: gl.create_empty_vertex_array()?,
             target: None,
             upscale: Upscale::new(gl)?,
+            dlss_requested: std::env::var("SORTIE_DLSS").as_deref() == Ok("1"),
+            dlss: None,
             controller: ScaleController::default(),
             fixed_scale: None,
             warm: false,
@@ -486,7 +506,49 @@ impl PostPass {
     ) -> Result<(u32, u32), GlError> {
         self.active = None;
         let mode = PostMode::for_tier(tier);
-        let scale = self.scale(tier);
+        let eligible = self.dlss_requested
+            && mode != PostMode::Direct
+            && !cinema
+            && width >= 320
+            && height >= 180;
+        if !eligible
+            || self
+                .target
+                .as_ref()
+                .is_none_or(|t| (t.width(), t.height()) != (width, height))
+        {
+            self.dlss = None;
+        }
+        if eligible && self.dlss.is_none() {
+            let input = [width, height].map(|n| (n as f32 * (2. / 3.)).round() as u32);
+            if let Some(engine) = sortie_gl::Dlss::new(gl, input, [width, height])
+                && let Ok(inputs) = PostProgram::compile(
+                    gl,
+                    Look {
+                        blurred: true,
+                        ..Default::default()
+                    },
+                    true,
+                )
+            {
+                self.dlss = Some(Reconstruction {
+                    engine,
+                    inputs,
+                    phase: 0,
+                    jitter: [0.; 2],
+                    fresh: true,
+                });
+                tracing::info!("DLSS Quality initialized: {input:?} to {width}x{height}");
+            } else {
+                tracing::warn!("DLSS unavailable, using configured resolution");
+                self.dlss_requested = false;
+            }
+        }
+        let scale = if self.dlss.is_some() {
+            2. / 3.
+        } else {
+            self.scale(tier)
+        };
         let whole = mode == PostMode::Direct && scale >= 1.0 && !cinema;
         // The resolution may drop at any time in flight: be ready for it.
         let warm_up = !self.warm && mode == PostMode::Direct && self.fixed_scale.is_none();
@@ -518,6 +580,24 @@ impl PostPass {
             mode,
         });
         Ok((w, h))
+    }
+
+    pub(crate) fn jitter(&mut self) -> Option<[f32; 2]> {
+        let d = self.dlss.as_mut()?;
+        // Eight centered Halton samples in render pixels.
+        const SAMPLES: [[f32; 2]; 8] = [
+            [0., -1. / 6.],
+            [-0.25, 1. / 6.],
+            [0.25, -7. / 18.],
+            [-0.375, -1. / 18.],
+            [0.125, 5. / 18.],
+            [-0.125, -5. / 18.],
+            [0.375, 1. / 18.],
+            [-0.4375, 7. / 18.],
+        ];
+        d.jitter = SAMPLES[d.phase];
+        d.phase = (d.phase + 1) % SAMPLES.len();
+        Some(d.jitter)
     }
 
     /// Draws the upscaling once, so that the driver has it ready before the
@@ -609,7 +689,7 @@ impl PostPass {
         }
         if finish {
             let wanted = Look {
-                blurred: blur.is_some(),
+                blurred: blur.is_some_and(|(_, shutter)| shutter > 0.),
                 canopy: canopy.is_some(),
                 cinema: cinema.is_some(),
             };
@@ -643,13 +723,55 @@ impl PostPass {
                 &post.u_uv_scale,
                 [a.width as f32 / tw, a.height as f32 / th],
             );
-            p.set_f32(&post.u_mode, a.mode.number());
+            // Let temporal reconstruction handle edges without a preceding FXAA pass.
+            p.set_f32(
+                &post.u_mode,
+                if self.dlss.is_some() {
+                    -a.mode.number()
+                } else {
+                    a.mode.number()
+                },
+            );
             gl.draw_triangles(&self.vao, 0, 3)?;
         }
         if !reduced {
             return Ok(());
         }
         let source = finished.map_or(target.color(), ColorTarget::color);
+        if let Some(d) = self.dlss.as_mut() {
+            gl.restore_target(a.output);
+            source.bind(0)?;
+            target.bind_depth(1)?;
+            let p = &d.inputs.program;
+            p.bind();
+            p.set_i32(&d.inputs.u_scene, 0);
+            p.set_i32(&d.inputs.u_depth, 1);
+            p.set_vec2(&d.inputs.u_texel, [1. / width as f32, 1. / height as f32]);
+            p.set_vec2(
+                &d.inputs.u_uv_scale,
+                [
+                    a.width as f32 / width as f32,
+                    a.height as f32 / height as f32,
+                ],
+            );
+            p.set_vec2(&p.uniform("u_jitter"), d.jitter);
+            let reset = d.fresh || blur.is_none();
+            p.set_i32(&p.uniform("u_reset"), i32::from(reset));
+            if let (Some((motion, _)), Some(u)) = (blur, &d.inputs.blur) {
+                u.apply(p, motion, 0.);
+            }
+            if d.engine.evaluate(d.jitter, reset) {
+                if d.fresh {
+                    tracing::info!("DLSS Super Resolution evaluated");
+                }
+                d.fresh = false;
+                gl.set_viewport(Viewport::full(width, height))?;
+                return Ok(());
+            }
+            tracing::warn!("DLSS evaluation failed, reverting to spatial scaling");
+            self.dlss = None;
+            self.dlss_requested = false;
+        }
         self.upscale.draw(
             gl,
             &self.vao,

@@ -40,6 +40,8 @@ mod color_target;
 mod compressed;
 mod context;
 mod depth_target;
+mod dlss;
+pub use dlss::Dlss;
 mod error;
 mod lap_timer;
 mod readback;

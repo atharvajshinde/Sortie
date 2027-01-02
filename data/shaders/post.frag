@@ -9,7 +9,13 @@
 // adds the grain, which must not be stretched.
 
 in vec2 v_ndc;
+#ifdef DLSS_INPUTS
+out vec4 frag_color[3];
+uniform vec2 u_jitter;
+uniform int u_reset;
+#else
 out vec4 frag_color;
+#endif
 
 uniform sampler2D u_scene;
 uniform vec2 u_texel;     // 1 / scene size in pixels
@@ -114,11 +120,15 @@ vec2 smear(vec2 ndc, float z) {
     if (before.w <= 0.0) {
         return vec2(0.0);
     }
+#ifdef DLSS_INPUTS
+    return before.xy / before.w - ndc;
+#else
     vec2 v = (ndc - before.xy / before.w) * u_shutter;
     float aspect = u_tan_half_fov.x / u_tan_half_fov.y;
     float len = length(v * vec2(aspect, 1.0));
     // NDC spans 2 across the height.
     return v * min(1.0, 2.0 * BLUR_MAX / max(len, 1e-6));
+#endif
 }
 
 vec3 motion_blur(vec3 c, vec2 uv, vec2 ndc) {
@@ -216,13 +226,15 @@ void main() {
         c = scene_at(uv);
     }
 #ifdef MOTION_BLUR
+#ifndef DLSS_INPUTS
     c = motion_blur(c, uv, ndc);
+#endif
 #endif
 #ifdef CINEMA
     float r2 = lens_r2(v_ndc);
     c = lens_blur(c, uv, r2);
 #else
-    if (u_mode > 2.5) {
+    if (abs(u_mode) > 2.5) {
         c = grade(c);
     }
 #endif
@@ -236,6 +248,15 @@ void main() {
     c = 1.0 - (1.0 - c) * (1.0 - light);
     c = with_grain(cinema_grade(c, r2));
 #endif
+#ifdef DLSS_INPUTS
+    frag_color[0] = vec4(c, 1.0);
+    frag_color[1] = vec4(depth_at(uv));
+    vec2 pixels = u_uv_scale / u_texel;
+    vec2 unjittered = ndc - 2.0 * u_jitter / pixels;
+    vec2 velocity = u_reset != 0 ? vec2(0.0) : smear(unjittered, view_distance(uv)) * (0.5 * pixels);
+    frag_color[2] = vec4(velocity, 0.0, 0.0);
+#else
     frag_color = vec4(c, 1.0);
+#endif
 }
 #endif
