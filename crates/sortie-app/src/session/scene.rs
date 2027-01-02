@@ -911,7 +911,6 @@ impl FlightSession {
             range: self.range.props(&self.world.ground_targets),
             jumpers: jumpers(&self.world, blend, cam_pos, &ground),
             aboard: None,
-            aboard_comes: self.night_film.is_some() && self.wants_film || self.reel.is_some(),
         };
 
         let ships = || ShipScene {

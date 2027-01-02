@@ -52,10 +52,8 @@ pub struct Ordnance {
     pub range: Vec<RangeProp>,
     /// Ejections on their way.
     pub jumpers: Vec<Jumper>,
-    /// The player at the controls, for a camera on the jet.
+    /// The player as a film has them act. The renderer seats all others itself.
     pub aboard: Option<Aboard>,
-    /// This flight will show them so: what it takes is made ready early.
-    pub aboard_comes: bool,
 }
 
 /// Everything the renderer needs for one frame.

@@ -201,6 +201,8 @@ struct PilotHead {
     /// point.
     crew: Option<u8>,
     eye: Vec3,
+    /// The eye point in the axes of the jet.
+    eye_in_jet: Vec3,
 }
 
 /// Whether each point of a mesh is on the pilot or the seat; `eye` is the eye
@@ -309,7 +311,7 @@ pub struct Rig {
 /// Bone matrices of one posed aircraft, in model space.
 #[derive(Debug, Clone)]
 pub struct Pose {
-    bones: Vec<Mat4>,
+    pub(crate) bones: Vec<Mat4>,
 }
 
 impl Pose {
@@ -509,6 +511,7 @@ impl Rig {
                     neck: to_node.transform_point3(eye + NECK_FROM_EYE_M),
                     crew: (bones + 1 < MAX_BONES).then_some(bone + 1),
                     eye: to_node.transform_point3(eye),
+                    eye_in_jet: eye,
                 }
             });
         bones += head.map_or(0, |h| 1 + usize::from(h.crew.is_some()));
@@ -599,6 +602,12 @@ impl Rig {
         out
     }
 
+    /// The eye point, in the axes of the jet, of a model whose pilot and seat
+    /// can be left out ([`AircraftAnim::crew_apart`]).
+    pub(crate) fn free_seat(&self) -> Option<Vec3> {
+        self.head.filter(|h| h.crew.is_some()).map(|h| h.eye_in_jet)
+    }
+
     /// Bone matrices for `anim`. Hidden parts collapse to a point.
     pub fn pose(&self, anim: &AircraftAnim) -> Pose {
         let world = self.worlds(anim);
@@ -617,6 +626,7 @@ impl Rig {
         }
         if let Some((h, crew)) = self.head.and_then(|h| Some((h, h.crew?)))
             && !anim.crew_apart
+            && !anim.ejected
         {
             bones[usize::from(crew)] = world[h.node];
         }

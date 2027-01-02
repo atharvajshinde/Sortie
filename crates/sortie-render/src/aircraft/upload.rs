@@ -122,6 +122,12 @@ impl AircraftGpu {
         self.rig.is_some()
     }
 
+    /// Where the eyes of a finer pilot go, in the axes of the jet, if the
+    /// model can leave out its own.
+    pub(crate) fn free_seat(&self) -> Option<Vec3> {
+        self.rig.as_ref()?.rig.free_seat()
+    }
+
     /// The opaque meshes of a hinged model for `anim` with the bones of each:
     /// one while the jet is whole, two once something has broken off.
     pub(crate) fn rig_opaque(

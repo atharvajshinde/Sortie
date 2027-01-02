@@ -5,6 +5,8 @@
 //! ejection costs four draws: bodies, cloth, and once the sky is there the
 //! lines and shade that are blended over it. Medium and High add two for the
 //! shadow of the nearest one ([`shadow`]).
+//!
+//! The same pilot and seat sit in the jets near the camera ([`seated`]).
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sortie_gl::{
@@ -12,6 +14,7 @@ use sortie_gl::{
     ProgramDesc, Uniform, VertexArray,
 };
 
+use crate::aircraft::AircraftGpu;
 use crate::atmosphere::{AtmosphereUniforms, QualityTier};
 use crate::livery::block_format;
 use crate::near_lamps::NearLamps;
@@ -20,17 +23,19 @@ use crate::people::{
     sun_patch,
 };
 use crate::renderer::NOWHERE;
-use crate::scene::Ordnance;
+use crate::scene::{Ordnance, Scene};
 use crate::shaders;
 use crate::sky::{SkyPalette, SkyView};
 use crate::worker::{Job, Progress};
 
 mod cloth;
 mod figures;
+mod seated;
 mod shadow;
 
 pub use cloth::Parachute;
 pub use figures::{Aboard, JumperPose};
+pub(crate) use seated::Seated;
 
 use cloth::{Cloth, Detail, Hold};
 use figures::{Bodies, Figures, Piece, Prepared, level, pose};
@@ -244,7 +249,7 @@ pub(crate) struct JumperPass {
     bodies: Bodies,
     /// Whether the driver has finished the programs; see [`NOWHERE`].
     warm: (bool, bool),
-    /// Made in flights that need it only.
+    /// Made once the models are here.
     aboard: Option<AboardPass>,
 }
 
@@ -257,8 +262,9 @@ struct AboardPass {
     shadow: Option<FigureShadow>,
     stream: Stream,
     bodies: Bodies,
-    /// Level of detail of what is in the buffers.
-    level: Option<usize>,
+    /// Level of detail of each pilot in the buffers, and where the indices of
+    /// each end.
+    parts: Vec<(usize, usize)>,
     warm: bool,
 }
 
@@ -279,7 +285,7 @@ impl AboardPass {
             shadow,
             stream: Stream::new(gl, STRIDE, &BODY_ATTRIBUTES)?,
             bodies: Bodies::default(),
-            level: None,
+            parts: Vec::new(),
             warm: false,
         })
     }
@@ -405,18 +411,7 @@ impl JumperPass {
     ) -> Result<(), GlError> {
         let jumpers = &ordnance.jumpers[..];
         if flying || !jumpers.is_empty() {
-            self.load(gl, tier, !jumpers.is_empty() || ordnance.aboard.is_some())?;
-            if ordnance.aboard.is_some() || ordnance.aboard_comes {
-                self.draw_aboard(
-                    gl,
-                    ordnance.aboard.as_ref(),
-                    tier,
-                    view,
-                    palette,
-                    view_proj,
-                    size,
-                )?;
-            }
+            self.load(gl, tier, !jumpers.is_empty())?;
         }
         self.bodies.clear();
         let detail = match tier {
@@ -494,76 +489,129 @@ impl JumperPass {
         Ok(())
     }
 
-    /// Draws the pilot at the controls, or only makes it ready.
+    /// Seats pilots in the jets of `scene` that are near enough, and takes the
+    /// simple ones of their models out. Until the figures are read, those stay;
+    /// `now` waits for them. Draw them with [`Self::draw_seated`].
     #[allow(clippy::too_many_arguments)]
-    fn draw_aboard(
+    pub(crate) fn seat(
         &mut self,
         gl: &Gl,
-        aboard: Option<&Aboard>,
+        fleet: &[AircraftGpu],
+        scene: &mut Scene,
+        tier: QualityTier,
+        view_proj: Mat4,
+        height_px: u32,
+        now: bool,
+    ) -> Result<Vec<Seated>, GlError> {
+        if scene.aircraft.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filmed = scene.ordnance.aboard;
+        self.load(gl, tier, now || filmed.is_some())?;
+        if !matches!(self.models, Models::Here(_)) {
+            return Ok(Vec::new());
+        }
+        // Most cameras of a film look away from the pilot, whose shadow falls on
+        // nothing but the pilot and the seat.
+        let filmed = filmed.filter(|a| {
+            let (middle, radius_m) = a.reach();
+            in_view_within(view_proj, middle, radius_m)
+        });
+        let filmed = filmed.map(|who| Seated {
+            who,
+            level: match tier {
+                // The camera may be an arm's length away.
+                QualityTier::Potato => 1,
+                QualityTier::Medium => level(Detail::Middle, who.eye.0.length()),
+                QualityTier::High => 0,
+            },
+        });
+        let others = seated::seat(fleet, scene, tier, view_proj, height_px);
+        Ok(filmed.into_iter().chain(others).collect())
+    }
+
+    /// Draws the pilots in their jets, or only makes ready what it takes.
+    /// `size` is that of the picture in pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_seated(
+        &mut self,
+        gl: &Gl,
+        seated: &[Seated],
         tier: QualityTier,
         view: &SkyView,
         palette: &SkyPalette,
         view_proj: Mat4,
         size: (u32, u32),
     ) -> Result<(), GlError> {
+        let (Models::Here(figures), Some(pictures)) = (&self.models, &self.pictures) else {
+            return Ok(());
+        };
         let pass = match &mut self.aboard {
             Some(pass) => pass,
             None => self.aboard.insert(AboardPass::new(gl, tier)?),
         };
-        let (Models::Here(figures), Some(pictures)) = (&self.models, &self.pictures) else {
-            return Ok(());
-        };
-        // Most cameras of a film look away from the pilot, whose shadow falls on
-        // nothing but the pilot and the seat.
-        let aboard = aboard.filter(|a| {
-            let (middle, radius_m) = a.reach();
-            in_view_within(view_proj, middle, radius_m)
-        });
-        if aboard.is_none() && pass.warm {
+        if seated.is_empty() && pass.warm {
             return Ok(());
         }
         pass.warm = true;
-        let shown = aboard.is_some();
-        let a = aboard.unwrap_or(&Aboard::AHEAD);
-        let level = match tier {
-            // The camera may be an arm's length away.
-            QualityTier::Potato => 1,
-            QualityTier::Medium => level(Detail::Middle, a.eye.0.length()),
-            QualityTier::High => 0,
+        let nobody = [Seated {
+            who: Aboard::AHEAD,
+            level: 2,
+        }];
+        let (seated, place) = if seated.is_empty() {
+            (&nobody[..], NOWHERE)
+        } else {
+            (seated, view_proj)
         };
+        let levels = || seated.iter().map(|s| s.level);
         let bodies = &mut pass.bodies;
-        bodies.same = pass.level == Some(level);
+        bodies.same = pass.parts.iter().map(|p| p.0).eq(levels());
         bodies.clear();
-        let (hips, to_head) = figures.add_aboard(bodies, level, a);
+        if !bodies.same {
+            pass.parts.clear();
+        }
+        let mut heads = Vec::with_capacity(seated.len());
+        for s in seated {
+            heads.push(figures.add_aboard(bodies, s.level, &s.who));
+            if !bodies.same {
+                pass.parts.push((s.level, bodies.indices.len() / 4));
+            }
+        }
         if bodies.same {
             pass.stream.vbo.upload(&bodies.vertices)?;
         } else {
             pass.stream.upload(&bodies.vertices, &bodies.indices)?;
-            pass.level = Some(level);
         }
-        let count = bodies.indices.len() / 4;
         if let Some(shadow) = &mut pass.shadow {
-            let caster = Caster {
-                middle: hips + Vec3::Y * 0.2,
-                ground: None,
-            };
+            // The nearest comes first. In the coarsest shape the shadow of an
+            // arm is smaller than a pixel.
+            let first = (seated.first().zip(heads.first()))
+                .filter(|(s, _)| s.level < 2 || place == NOWHERE)
+                .map(|(_, (hips, _))| Caster {
+                    middle: *hips + Vec3::Y * 0.2,
+                    ground: None,
+                });
+            let count = pass.parts.first().map_or(0, |p| p.1);
             let sun = Vec3::from_array(view.sun_dir);
-            shadow.cast(gl, Some(caster), sun, (&pass.stream.vao, count), size)?;
+            shadow.cast(gl, first, sun, (&pass.stream.vao, count), size)?;
         }
         gl.set_depth(DepthMode::TestAndWrite);
         gl.set_blend(BlendMode::Opaque);
         gl.set_cull(CullMode::None);
-        let place = if shown { view_proj } else { NOWHERE };
         let people = &pass.people;
         people.begin(view, palette, place, 1.0e6, pictures)?;
         people
             .atmo
             .light_object(&people.program, palette, &NearLamps::default(), true);
-        (people.program).set_mat4(&pass.u_head, &to_head.to_cols_array());
         if let Some(shadow) = &pass.shadow {
             shadow.apply(people)?;
         }
-        gl.draw_indexed_triangles(&pass.stream.vao, 0, count)?;
+        let mut from = 0;
+        for ((_, to_head), (_, end)) in heads.iter().zip(&pass.parts) {
+            (people.program).set_mat4(&pass.u_head, &to_head.to_cols_array());
+            gl.draw_indexed_triangles(&pass.stream.vao, from, end - from)?;
+            from = *end;
+        }
         gl.set_cull(CullMode::Back);
         Ok(())
     }
