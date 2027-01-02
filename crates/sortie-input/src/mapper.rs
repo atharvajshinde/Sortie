@@ -319,6 +319,20 @@ impl InputMapper {
                         } else {
                             raw
                         }
+                    } else if let BindingSource::GamepadAxis(
+                        axis @ (GamepadAxisKind::LeftX | GamepadAxisKind::LeftY),
+                    ) = src
+                        && matches!(action, AxisAction::Roll | AxisAction::Pitch)
+                    {
+                        // Shape the radius once so shallow banks survive a hard pull.
+                        let other = if *axis == GamepadAxisKind::LeftX {
+                            GamepadAxisKind::LeftY
+                        } else {
+                            GamepadAxisKind::LeftX
+                        };
+                        let radius =
+                            raw.hypot(snap.gamepad_axes.get(&other).copied().unwrap_or_default());
+                        apply_bipolar(radius, &binding.calibration) * raw / radius.max(f32::EPSILON)
                     } else {
                         apply_bipolar(raw, &binding.calibration)
                     };
@@ -452,6 +466,23 @@ mod tests {
         assert!(f2.axis(AxisAction::Pitch) > f1.axis(AxisAction::Pitch));
         assert!(f2.is_held(ButtonAction::ToggleGear));
         assert!(!f2.just_pressed(ButtonAction::ToggleGear));
+    }
+
+    #[test]
+    fn flight_stick_preserves_angle_and_has_a_round_dead_zone() {
+        let mut mapper = InputMapper::new(InputConfig::default_profile());
+        let mut fly = |x, y| {
+            let mut snap = InputSnapshot::default();
+            snap.gamepad_axes.insert(GamepadAxisKind::LeftX, x);
+            snap.gamepad_axes.insert(GamepadAxisKind::LeftY, y);
+            let frame = mapper.evaluate(&snap, 1. / 144., 0.);
+            (frame.axis(AxisAction::Roll), frame.axis(AxisAction::Pitch))
+        };
+        assert_eq!(fly(0.04, 0.04), (0., 0.));
+        let (x, y) = fly(0.05, -0.8);
+        assert!((y / x + 16.).abs() < 0.001);
+        let (x, y) = fly(0.6, 0.8);
+        assert!((x.hypot(y) - 1.).abs() < 0.001);
     }
 
     #[test]

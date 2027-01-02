@@ -301,6 +301,24 @@ impl Game {
             .filter(|s| !open && s.pointer_free())
     }
 
+    pub fn vibration(&self) -> (f32, f32) {
+        let Some(flight) = &self.flight else {
+            return (0., 0.);
+        };
+        let s = &flight.session;
+        let st = &s.world.player().state;
+        if self.menu.is_open() || self.aside.is_some() || s.is_filmed() || st.gear.crashed {
+            return (0., 0.);
+        }
+        let load = ((st.nz_g.abs() as f32 - 3.) / 6.).clamp(0., 1.);
+        let wheels = if st.gear.weight_on_wheels {
+            (st.vel_ned_mps.truncate().length() as f32 / 90.).min(1.) * 0.28
+        } else {
+            0.
+        };
+        (wheels.max(0.65 * load), crate::pilot::scan::buffet(st))
+    }
+
     fn run(&mut self, command: Command, renderer: &mut Renderer) -> Result<bool, AppError> {
         match command {
             Command::StartMission(i) => self.request(Launch::Mission(i), renderer)?,

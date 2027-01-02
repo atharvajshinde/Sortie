@@ -693,6 +693,10 @@ pub fn run(opts: &Options) -> Result<(), AppError> {
                     g.finish(&mut music);
                     break 'main;
                 }
+                if !snap.gamepad_axes.is_empty() && window.window().has_input_focus() {
+                    let (low, high) = g.vibration();
+                    input_hub.rumble(low, high);
+                }
                 let s = &g.settings;
                 if s.fullscreen != applied.fullscreen
                     && let Err(e) = window.set_fullscreen(s.fullscreen)
